@@ -469,6 +469,21 @@ fn protocol_repeated_extending_reports_each_clause() {
 }
 
 #[test]
+fn protocol_extending_after_a_signature_is_also_a_targeted_error() {
+    let (_, diagnostics) = parse(lex_with_eof(
+        "Protocol define: P
+  foo -> Object
+  extending: Q",
+    ));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("`extending:` has been removed")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn parse_protocol_no_methods() {
     // A protocol with no method signatures (just the definition)
     let module = parse_ok("Protocol define: Marker");

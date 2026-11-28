@@ -7,7 +7,7 @@ use crate::ast::{
     CommentAttachment, Identifier, MethodDefinition, NativeDeclaration, ParameterDefinition,
     ProtocolDefinition, ProtocolMethodSignature, TypeAliasDefinition, TypeAnnotation,
 };
-use crate::source_analysis::TokenKind;
+use crate::source_analysis::{Span, TokenKind};
 
 use super::declarations::{
     SelectorContext, is_class_state_keyword, is_state_like_declaration_keyword, is_uses_keyword,
@@ -160,24 +160,17 @@ impl Parser {
             self.advance(); // consume `extending:`
             let parent_follows = matches!(self.current_kind(), TokenKind::Identifier(_))
                 && !self.current_token().has_leading_newline();
-            let (message, span) = if parent_follows {
+            let (parent, span) = if parent_follows {
                 let parent = self.parse_identifier("Expected protocol name after 'extending:'");
-                (
-                    format!(
-                        "protocol `extending:` has been removed; compose protocols with an intersection type (`{} & {}`)",
-                        name.name, parent.name
-                    ),
-                    kw_span.merge(parent.span),
-                )
+                let span = kw_span.merge(parent.span);
+                (Some(parent.name), span)
             } else {
-                (
-                    "protocol `extending:` has been removed; compose protocols with an intersection type (`P & Q`)"
-                        .to_string(),
-                    kw_span,
-                )
+                (None, kw_span)
             };
-            self.diagnostics.push(Diagnostic::error(message, span).with_hint(
-                "use an intersection type `P & Q` where both protocols are required, e.g. `x :: Sortable & Comparable`",
+            self.diagnostics.push(removed_protocol_extending_diagnostic(
+                Some(&name.name),
+                parent.as_deref(),
+                span,
             ));
         }
 
@@ -556,4 +549,29 @@ impl Parser {
             span,
         })
     }
+}
+
+/// The error for the removed protocol `extending:` clause (BT-5354, ADR 0068
+/// amendment), pointing at intersection types as the replacement. One
+/// definition for both positions the parser can meet the clause in: the
+/// header (`protocol` and `parent` known) and inside the body (`protocol`
+/// unknown, `parent` unknown).
+pub(super) fn removed_protocol_extending_diagnostic(
+    protocol: Option<&str>,
+    parent: Option<&str>,
+    span: Span,
+) -> Diagnostic {
+    let example = match (protocol, parent) {
+        (Some(p), Some(q)) => format!("{p} & {q}"),
+        _ => "P & Q".to_string(),
+    };
+    Diagnostic::error(
+        format!(
+            "protocol `extending:` has been removed; compose protocols with an intersection type (`{example}`)"
+        ),
+        span,
+    )
+    .with_hint(
+        "use an intersection type `P & Q` where both protocols are required, e.g. `x :: Sortable & Comparable`",
+    )
 }

@@ -467,7 +467,7 @@ impl ProtocolRegistry {
         }
         // Unconditional: every file seeds the baked stdlib protocols, so all
         // files agree on what conformance to them requires.
-        self.seed_stdlib_parents(module, current_package, hierarchy);
+        self.seed_stdlib_protocols(module, current_package, hierarchy);
         if !module.protocols.is_empty() {
             diagnostics.extend(self.register_module(module, hierarchy));
         }
@@ -486,7 +486,7 @@ impl ProtocolRegistry {
     /// name that is not a protocol's synthetic class entry keeps the name (as
     /// in `add_pre_loaded`). `seeded_only` records the names for
     /// [`Self::is_seeded_only`].
-    fn seed_stdlib_parents(
+    fn seed_stdlib_protocols(
         &mut self,
         module: &Module,
         current_package: Option<&str>,
