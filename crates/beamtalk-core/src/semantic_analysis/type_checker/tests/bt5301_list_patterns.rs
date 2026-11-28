@@ -274,3 +274,11 @@ fn result_payload_variables_are_typed() {
     );
     assert_eq!(mismatches(&err), 1, "{err:?}");
 }
+
+#[test]
+fn binary_segment_variable_shadowing_the_scrutinee_resets_to_dynamic() {
+    let diags = analyse_diags(
+        "typed Object subclass: Demo\n  class run: p :: Tuple(Symbol, Object) -> String =>\n    p match: [{#ok, <<p:8>>} -> p; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&diags), 0, "{diags:?}");
+}

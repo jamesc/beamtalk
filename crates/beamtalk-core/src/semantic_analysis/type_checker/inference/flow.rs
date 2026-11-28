@@ -58,9 +58,10 @@ impl TypeChecker {
     /// (`narrow_in_position`), at any depth: a tuple element is typed like
     /// `t at: i` would be (see `infer_literal_index_tuple_at`), a list element
     /// is `T` and a list tail `List(T)` over a `List(T)`, a map value takes its
-    /// shape type, and a `Result ok:`/`error:` slot its payload type. An
-    /// `Object`, `Dynamic`, unresolved-generic or unknown position binds as
-    /// `Dynamic(Unknown)`: `Object` is never a useful typed-send target.
+    /// shape type as is (`Object` included, ADR 0147), and a `Result`
+    /// `ok:`/`error:` slot its payload type. Any other `Object`, `Dynamic`,
+    /// unresolved-generic or unknown position binds as `Dynamic(Unknown)`:
+    /// `Object` is never a useful typed-send target.
     ///
     /// `Nil` is dropped from the right-hand side (a nil value raises
     /// `#pattern_mismatch`). A tuple position needs a `Tuple(..)` of the
@@ -317,6 +318,12 @@ impl TypeChecker {
                 for (i, e) in elements.iter().enumerate() {
                     let pos = positions.as_ref().and_then(|p| p.get(i));
                     self.narrow_in_position(e, pos, narrow_types, hierarchy, env);
+                }
+            }
+            // A segment value has no position type: it shadows as `Dynamic`.
+            Pattern::Binary { segments, .. } => {
+                for segment in segments {
+                    self.narrow_in_position(&segment.value, None, narrow_types, hierarchy, env);
                 }
             }
             Pattern::Array { elements, .. } => {
