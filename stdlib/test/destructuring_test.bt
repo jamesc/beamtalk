@@ -387,6 +387,16 @@ TestCase subclass: DestructuringTest
     #(_, _, ...rest) := #(1, 2)
     self assert: rest equals: #()
 
+  testListRestPatternIsAListInstance =>
+    #(_, ...rest) := #(1, 2, 3)
+    self assert: rest class equals: List
+    self assert: rest size equals: 2
+
+  testListRestPatternWithAnnotatedElement =>
+    #(a :: Integer, ...rest) := #(7, 8, 9)
+    self assert: a + 1 equals: 8
+    self assert: rest equals: #(8, 9)
+
   testListRestPatternOnArrayIsArray =>
     // Array source: rest stays an Array
     #(_, ...rest) := #[1, 2, 3]

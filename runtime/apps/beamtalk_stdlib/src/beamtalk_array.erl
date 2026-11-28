@@ -361,10 +361,7 @@ slice_from(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, From) when
             new(data_from_list(Rest))
     end;
 slice_from(List, From) when is_list(List), is_integer(From), From >= 1 ->
-    case From > length(List) of
-        true -> [];
-        false -> lists:nthtail(From - 1, List)
-    end;
+    beamtalk_list:drop('List', List, From - 1);
 slice_from(Seq, From) when is_integer(From), From < 1 ->
     beamtalk_error:raise(
         beamtalk_error:new(
