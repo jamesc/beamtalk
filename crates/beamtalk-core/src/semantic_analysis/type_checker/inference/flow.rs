@@ -989,6 +989,8 @@ impl TypeChecker {
                 let outer_deferred = std::mem::take(&mut self.deferred_block_widenings);
                 if let Some(guard) = &arm.guard {
                     self.infer_expr(guard, hierarchy, &mut arm_env, in_abstract_method);
+                    // BT-5362: an ordering guard never matches operands it cannot order.
+                    self.check_guard_ordering(guard, hierarchy);
                 }
                 let body_ty =
                     self.infer_expr(&arm.body, hierarchy, &mut arm_env, in_abstract_method);
