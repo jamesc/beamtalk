@@ -23,7 +23,7 @@ use super::super::threaded_ir::{ThreadedValue, VersionPrefix};
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::binary_patterns::{binary_needs_segmented, nested_split_span, pattern_has_binary};
 use super::optional_map_keys::pattern_has_optional_key;
-use super::type_tests::pattern_has_nested_type;
+use super::type_tests::{NON_SYMBOL_ATOMS, pattern_has_nested_type};
 use crate::core_erlang::operators::{
     OrderingKind, is_arithmetic_operator, is_ordering_comparison, proven_comparison_kind,
 };
@@ -1142,7 +1142,7 @@ impl CoreErlangGenerator {
                 if !is_ordering_comparison(op) {
                     return Ok(comparison);
                 }
-                Ok(Self::kind_checked_ordering(
+                Ok(self.kind_checked_ordering(
                     comparison,
                     (receiver, &left),
                     (&arguments[0], &right),
@@ -1169,22 +1169,26 @@ impl CoreErlangGenerator {
     /// An operand whose kind the syntax proves ([`guard_operand_kind`]) is not
     /// tested, and fixes the kind the other operand is tested for.
     fn kind_checked_ordering(
+        &self,
         comparison: Document<'static>,
         (left_expr, left): (&Expression, &Document<'static>),
         (right_expr, right): (&Expression, &Document<'static>),
     ) -> Document<'static> {
         let and = |a, b| form::call("erlang", "and", [a, b]);
-        let kind_test = match (
-            guard_operand_kind(left_expr),
-            guard_operand_kind(right_expr),
-        ) {
-            (Some(l), Some(r)) if l == r => return comparison,
-            // Two proven kinds that differ: the comparison raises outside a
-            // guard, so the guard is false (the type checker warns).
-            (Some(_), Some(_)) => return leaf::atom("false"),
-            (Some(kind), None) => kind.test_of(right),
-            (None, Some(kind)) => kind.test_of(left),
-            (None, None) => OrderingKind::ALL
+        let class = self.self_instance_class();
+        let kind = |expr| guard_operand_kind(expr, class.as_deref());
+        let kind_test = match (kind(left_expr), kind(right_expr)) {
+            (OperandKind::Orderable(l), OperandKind::Orderable(r)) if l == r => {
+                return comparison;
+            }
+            // Two proven kinds that differ, or a Boolean operand: the
+            // comparison raises outside a guard, so the guard is false.
+            (OperandKind::Orderable(_), OperandKind::Orderable(_))
+            | (OperandKind::Boolean, _)
+            | (_, OperandKind::Boolean) => return leaf::atom("false"),
+            (OperandKind::Orderable(kind), OperandKind::Unknown) => kind.test_of(right),
+            (OperandKind::Unknown, OperandKind::Orderable(kind)) => kind.test_of(left),
+            (OperandKind::Unknown, OperandKind::Unknown) => OrderingKind::ALL
                 .iter()
                 .map(|kind| and(kind.test_of(left), kind.test_of(right)))
                 .reduce(|a, b| form::call("erlang", "or", [a, b]))
@@ -1329,22 +1333,45 @@ fn sealed_constructor_fields(class: &str, selector: &str) -> Option<ConstructorP
     }
 }
 
-/// The [`OrderingKind`] a `when:` guard operand has by its syntax alone
-/// (BT-5355): a number, character, `String` or `Symbol` literal, or the
-/// result of guard arithmetic (`+ - * /` answer a number or raise, and a
-/// raise fails the guard). `None` when only a run-time test can tell.
-fn guard_operand_kind(expr: &Expression) -> Option<OrderingKind> {
+/// What the syntax of a `when:` guard operand proves about its kind
+/// ([`guard_operand_kind`], BT-5355).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OperandKind {
+    /// A number, `String` or `Symbol`.
+    Orderable(OrderingKind),
+    /// A comparison's `true` or `false`, which orders against nothing.
+    Boolean,
+    /// Only a run-time test can tell.
+    Unknown,
+}
+
+/// The kind a `when:` guard operand has by its syntax alone (BT-5355): a
+/// number, character, `String` or `Symbol` literal, `self` in `Integer`,
+/// `Float`, `Character` or `String` (`class` is the class whose instance
+/// `self` is), the result of guard arithmetic (`+ - * /` answer a number or
+/// raise, and a raise fails the guard), or a comparison (a Boolean).
+fn guard_operand_kind(expr: &Expression, class: Option<&str>) -> OperandKind {
     use beamtalk_core::ast::Literal;
     match expr {
-        Expression::Parenthesized { expression, .. } => guard_operand_kind(expression),
+        Expression::Parenthesized { expression, .. } => guard_operand_kind(expression, class),
+        // `#nil`, `#true` and `#false` are not `Symbol`s at run time.
         Expression::Literal(Literal::Symbol(name), _) => {
-            // `#nil`, `#true` and `#false` are not `Symbol`s at run time.
-            (!matches!(name.as_str(), "nil" | "true" | "false")).then_some(OrderingKind::Symbol)
+            if NON_SYMBOL_ATOMS.contains(&name.as_str()) {
+                OperandKind::Unknown
+            } else {
+                OperandKind::Orderable(OrderingKind::Symbol)
+            }
         }
         Expression::MessageSend {
             selector: MessageSelector::Binary(op),
             ..
-        } if is_arithmetic_operator(op) => Some(OrderingKind::Number),
-        _ => proven_comparison_kind(expr, None).map(OrderingKind::from),
+        } => match guard_operator_bif(op) {
+            Some(_) if is_arithmetic_operator(op) => OperandKind::Orderable(OrderingKind::Number),
+            Some(_) => OperandKind::Boolean,
+            None => OperandKind::Unknown,
+        },
+        _ => proven_comparison_kind(expr, class).map_or(OperandKind::Unknown, |kind| {
+            OperandKind::Orderable(kind.into())
+        }),
     }
 }

@@ -43,7 +43,7 @@ fn string_tag_size() -> i64 {
 /// `false` belong to `UndefinedObject` and `Boolean`. Shared by the `case`
 /// renderer ([`CoreErlangGenerator::wrap_symbol_test`]) and the expression
 /// renderer ([`guard_boolean_test`]).
-const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
+pub(super) const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
 
 /// The expression form of a routing [`Guard`]: one guard-safe boolean built
 /// only from `erlang` type-test and comparison BIFs, for a site that needs

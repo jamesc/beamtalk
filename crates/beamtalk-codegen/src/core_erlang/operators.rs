@@ -612,7 +612,7 @@ impl CoreErlangGenerator {
     /// The class whose instance `self` is, for proving `self`'s kind: the
     /// class being compiled in an instance method, `None` in a class method
     /// (where `self` is the class object, never a number or string).
-    fn self_instance_class(&self) -> Option<String> {
+    pub(in crate::core_erlang) fn self_instance_class(&self) -> Option<String> {
         (!self.in_class_method()).then(|| self.class_name())
     }
 

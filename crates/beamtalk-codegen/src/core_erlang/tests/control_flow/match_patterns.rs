@@ -946,7 +946,7 @@ fn test_match_optional_map_key_nested_match_guard_is_kind_checked() {
 
 // --- BT-5355: ordering guards order only same-kind operands ---
 
-/// The guard `when: [<guard>]` on a one-variable arm over `x`.
+/// The guard `when: [<guard>]` on a `{a, b}` arm over `{x, y}`.
 fn ordering_guard_code(guard: &str) -> String {
     let src = format!(
         "Object subclass: Foo\n  test: x y: y =>\n    {{x, y}} match: [\n      {{a, b}} when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
@@ -1058,6 +1058,30 @@ fn test_ordering_guard_between_proven_kinds() {
     );
     let differ = ordering_guard_code("5 < \"b\"");
     assert_lacks("no comparison", &differ, &["call 'erlang':'<'("]);
+}
+
+#[test]
+fn test_ordering_guard_on_a_comparison_is_false() {
+    // A comparison answers a Boolean, which orders against nothing.
+    let code = ordering_guard_code("(a < b) < 5");
+    assert_has("folded to false", &code, &["when 'false'"]);
+    assert_lacks(
+        "no comparison against 5",
+        &code,
+        &["call 'erlang':'<'(call"],
+    );
+}
+
+#[test]
+fn test_ordering_guard_on_self_in_integer_is_proven() {
+    let src = "sealed Object subclass: Integer\n  probe =>\n    3 match: [\n      _ when: [self < 0] -> #neg;\n      _ -> #other\n    ]\n";
+    let code = codegen_named(src, "integer");
+    assert_has(
+        "the bare comparison",
+        &code,
+        &["call 'erlang':'<'(Self, 0)"],
+    );
+    assert_lacks("self is proven a number", &code, &["is_number(Self"]);
 }
 
 #[test]
