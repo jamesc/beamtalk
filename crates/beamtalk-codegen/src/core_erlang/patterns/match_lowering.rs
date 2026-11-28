@@ -24,6 +24,9 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::binary_patterns::{binary_needs_segmented, nested_split_span, pattern_has_binary};
 use super::optional_map_keys::pattern_has_optional_key;
 use super::type_tests::pattern_has_nested_type;
+use crate::core_erlang::operators::{
+    OrderingKind, is_arithmetic_operator, is_ordering_comparison, proven_comparison_kind,
+};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -1136,25 +1139,14 @@ impl CoreErlangGenerator {
                     right.clone(),
                     ")",
                 ];
-                // ADR 0155: an absent optional key binds `nil`; ordering it
-                // fails the guard instead of comparing by term order.
-                if !matches!(op.as_str(), "<" | ">" | "<=" | ">=") {
+                if !is_ordering_comparison(op) {
                     return Ok(comparison);
                 }
-                let mut guarded = comparison;
-                for (operand, doc) in [(&arguments[0], right), (receiver.as_ref(), left)] {
-                    if self.is_nil_when_absent_guard_operand(operand) {
-                        guarded = form::call(
-                            "erlang",
-                            "and",
-                            [
-                                form::call("erlang", "=/=", [doc, leaf::atom("nil")]),
-                                guarded,
-                            ],
-                        );
-                    }
-                }
-                Ok(guarded)
+                Ok(Self::kind_checked_ordering(
+                    comparison,
+                    (receiver, &left),
+                    (&arguments[0], &right),
+                ))
             }
             _ => Err(CodeGenError::UnsupportedFeature {
                 feature: "complex guard expression (only comparisons and arithmetic allowed)"
@@ -1164,14 +1156,41 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// Whether `operand` names an optional map-key binding that is `nil`
-    /// when its key is absent (ADR 0155), while its arm's guard lowers.
-    fn is_nil_when_absent_guard_operand(&self, operand: &Expression) -> bool {
-        let Expression::Identifier(id) = operand else {
-            return false;
+    /// BT-5355: an ordering guard (`<`, `>`, `<=`, `>=`) answers only where
+    /// the same comparison outside a guard answers. The BIF orders any two
+    /// terms by Erlang term order and never raises, so `nil > 5` would hold.
+    /// Outside a guard a number, a `String` or a `Symbol` orders only against
+    /// its own kind, and anything else raises (`does_not_understand` or a
+    /// `type_error`). A guard cannot send a message, and a guard that raises
+    /// fails, so the comparison runs only when both operands are of one
+    /// [`OrderingKind`], and the arm falls through otherwise. A value type's
+    /// own `<` is never sent from a guard, as its `+` is not.
+    ///
+    /// An operand whose kind the syntax proves ([`guard_operand_kind`]) is not
+    /// tested, and fixes the kind the other operand is tested for.
+    fn kind_checked_ordering(
+        comparison: Document<'static>,
+        (left_expr, left): (&Expression, &Document<'static>),
+        (right_expr, right): (&Expression, &Document<'static>),
+    ) -> Document<'static> {
+        let and = |a, b| form::call("erlang", "and", [a, b]);
+        let kind_test = match (
+            guard_operand_kind(left_expr),
+            guard_operand_kind(right_expr),
+        ) {
+            (Some(l), Some(r)) if l == r => return comparison,
+            // Two proven kinds that differ: the comparison raises outside a
+            // guard, so the guard is false (the type checker warns).
+            (Some(_), Some(_)) => return leaf::atom("false"),
+            (Some(kind), None) => kind.test_of(right),
+            (None, Some(kind)) => kind.test_of(left),
+            (None, None) => OrderingKind::ALL
+                .iter()
+                .map(|kind| and(kind.test_of(left), kind.test_of(right)))
+                .reduce(|a, b| form::call("erlang", "or", [a, b]))
+                .unwrap_or_else(|| unreachable!("OrderingKind::ALL is not empty")),
         };
-        self.lookup_var(&id.name)
-            .is_some_and(|var| self.nil_when_absent_guard_vars.contains(var))
+        and(kind_test, comparison)
     }
 
     /// Collects all variable names from a pattern and calls the callback
@@ -1307,5 +1326,25 @@ fn sealed_constructor_fields(class: &str, selector: &str) -> Option<ConstructorP
             binding_fields: vec!["errReason"],
         }),
         _ => None,
+    }
+}
+
+/// The [`OrderingKind`] a `when:` guard operand has by its syntax alone
+/// (BT-5355): a number, character, `String` or `Symbol` literal, or the
+/// result of guard arithmetic (`+ - * /` answer a number or raise, and a
+/// raise fails the guard). `None` when only a run-time test can tell.
+fn guard_operand_kind(expr: &Expression) -> Option<OrderingKind> {
+    use beamtalk_core::ast::Literal;
+    match expr {
+        Expression::Parenthesized { expression, .. } => guard_operand_kind(expression),
+        Expression::Literal(Literal::Symbol(name), _) => {
+            // `#nil`, `#true` and `#false` are not `Symbol`s at run time.
+            (!matches!(name.as_str(), "nil" | "true" | "false")).then_some(OrderingKind::Symbol)
+        }
+        Expression::MessageSend {
+            selector: MessageSelector::Binary(op),
+            ..
+        } if is_arithmetic_operator(op) => Some(OrderingKind::Number),
+        _ => proven_comparison_kind(expr, None).map(OrderingKind::from),
     }
 }

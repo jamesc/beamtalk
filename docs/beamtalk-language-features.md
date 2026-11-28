@@ -5617,6 +5617,14 @@ Plain `match:`'s advisory warning behaviour is unchanged by `matchExhaustive:` â
 
 **Guard expressions** support: `>`, `<`, `>=`, `<=`, `=:=`, `=/=`, `/=`, `+`, `-`, `*`, `/`
 
+A guard cannot send a message, and a guard that cannot be evaluated is false: the arm falls through to the next one, as when `n + 1` meets a non-number. An ordering guard (`<`, `>`, `<=`, `>=`) answers only where the same comparison outside a guard answers. It compares two numbers (a `Character` is a codepoint, so `$a < 98` holds), two `String`s, or two `Symbol`s. Any other pair raises outside a guard (`nil > 5`, `"a" < 5`, `#a < "a"`, a list or a tuple), so the arm falls through instead of ordering by the BEAM's term order (BT-5355). A value type's own `<` is never sent from a guard, just as its `+` is not: compare such values in the arm body.
+
+```beamtalk
+nil match: [n when: [n > 5] -> #big; _ -> #other]        // => #other
+{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => #desc
+{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => #other
+```
+
 ### Destructuring in Match Arms
 
 Pattern matching can bind variables in match arms:

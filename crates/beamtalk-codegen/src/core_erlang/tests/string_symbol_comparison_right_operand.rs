@@ -19,7 +19,7 @@ use super::{assert_compiles_through_erlc, codegen};
 use crate::core_erlang::CoreErlangGenerator;
 use crate::core_erlang::patterns::guard_boolean_test;
 use crate::core_erlang::routing::{self, Guard};
-use beamtalk_cerl_doc::Document;
+use beamtalk_cerl_doc::{Document, leaf};
 
 /// The Core Erlang of the method `selector`: from its function head to the
 /// next one.
@@ -253,8 +253,8 @@ fn boolean_guard_tests_agree_with_the_case_renderers() {
             Document::Str("'true'"),
             &Document::Str("'false'"),
         );
-        let as_bool =
-            guard_boolean_test(*guard, "X").unwrap_or_else(|| panic!("{name}: no expression form"));
+        let as_bool = guard_boolean_test(*guard, &leaf::var("X"))
+            .unwrap_or_else(|| panic!("{name}: no expression form"));
         for (kind, body) in [("case", as_case), ("bool", as_bool)] {
             let fname = format!("{kind}_{name}");
             exports.push(format!("'{fname}'/1"));

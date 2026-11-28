@@ -195,15 +195,24 @@ impl OrderingKind {
     /// [`routing::type_test`], in expression form), so "is a `String`"
     /// has one definition.
     pub(in crate::core_erlang) fn test_doc(self, v: &str) -> Document<'static> {
+        self.test_of(&var(v.to_string()))
+    }
+
+    /// [`Self::test_doc`] over any guard-safe `subject` expression (a
+    /// `when:` guard operand, BT-5355).
+    pub(in crate::core_erlang) fn test_of(self, subject: &Document<'static>) -> Document<'static> {
         let class = match self {
-            Self::Number => return form::call("erlang", "is_number", [var(v.to_string())]),
+            Self::Number => return form::call("erlang", "is_number", [subject.clone()]),
             Self::String => "String",
             Self::Symbol => "Symbol",
         };
         routing::type_test(class)
-            .and_then(|guard| guard_boolean_test(guard, v))
+            .and_then(|guard| guard_boolean_test(guard, subject))
             .unwrap_or_else(|| unreachable!("{class} has a boolean routing guard"))
     }
+
+    /// Every kind, in the order a `when:` guard tests them (BT-5355).
+    pub(in crate::core_erlang) const ALL: [Self; 3] = [Self::Number, Self::String, Self::Symbol];
 }
 
 impl From<ProvenKind> for OrderingKind {

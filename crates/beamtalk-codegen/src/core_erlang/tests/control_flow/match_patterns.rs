@@ -917,74 +917,155 @@ fn test_match_optional_map_key_guard_sees_binding() {
 }
 
 #[test]
-fn test_match_optional_map_key_ordering_guard_requires_non_nil() {
-    // An absent optional key with no default binds `nil`; an ordering guard
-    // on it must fail rather than compare by Erlang term order (an atom is
-    // greater than every number). A key with a default needs no such check.
+fn test_match_optional_map_key_ordering_guard_is_kind_checked() {
+    // BT-5355 replaced ADR 0155's optional-binding nil check: an absent
+    // optional key binds `nil`, and the general ordering-guard kind check
+    // already fails on it, like on any other `nil`.
     let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{?#n => n, ?#m => m = 0} when: [n > m] -> #big;\n      _ -> #small\n    ]\n";
     let code = codegen_named(src, "foo");
     assert_has(
-        "the nil check wraps the comparison",
+        "both unknown operands are kind-tested",
         &code,
-        &[
-            "call 'erlang':'and'(call 'erlang':'=/='(_OptNil",
-            ", 'nil'), call 'erlang':'>'(_OptNil",
-        ],
+        &["call 'erlang':'is_number'(N", "call 'erlang':'is_number'(M"],
     );
-    assert_lacks(
-        "no nil check for the defaulted key",
-        &code,
-        &["'=/='(M@, 'nil')"],
-    );
+    assert_lacks("no per-binding nil-check variable", &code, &["_OptNil"]);
+    assert_compiles_through_erlc("foo", &code);
 }
 
 #[test]
-fn test_match_optional_map_key_parenthesised_guard_operand_requires_non_nil() {
-    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{?#p => p} when: [(p) > 5] -> #big;\n      _ -> #small\n    ]\n";
-    let code = codegen_named(src, "foo");
-    assert_has(
-        "nil check on a parenthesised operand",
-        &code,
-        &["'=/='(_OptNil"],
-    );
-}
-
-#[test]
-fn test_match_optional_map_key_nested_match_guard_requires_non_nil() {
-    // A guard of a `match:` nested in the arm body that orders the outer
-    // optional binding gets the same nil check.
+fn test_match_optional_map_key_nested_match_guard_is_kind_checked() {
     let src = "Object subclass: Foo\n  test: x y: y =>\n    x match: [\n      #{?#p => p} -> y match: [_ when: [p > 5] -> #big; _ -> #small];\n      _ -> #none\n    ]\n";
     let code = codegen_named(src, "foo");
-    assert_has("nil check in the nested guard", &code, &["'=/='(_OptNil"]);
-}
-
-#[test]
-fn test_match_required_map_key_ordering_guard_is_unchanged() {
-    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{#n => n} when: [n > 5] -> #big;\n      _ -> #small\n    ]\n";
-    let code = codegen_named(src, "foo");
-    assert_lacks(
-        "no nil check outside optional-key arms",
-        &code,
-        &["'=/='(N@, 'nil')"],
-    );
-}
-
-#[test]
-fn test_match_optional_map_key_shadowing_nested_binding_has_no_nil_check() {
-    // A nested arm that rebinds `p` from a required key is not optional: its
-    // guard compares like the same `match:` outside an optional arm.
-    let src = "Object subclass: Foo\n  test: x y: y =>\n    x match: [\n      #{?#p => p} -> y match: [#{#p => p} when: [p > 5] -> #big; _ -> #small];\n      _ -> #none\n    ]\n";
-    let code = codegen_named(src, "foo");
     assert_has(
-        "the inner guard compares the inner binding",
+        "kind test in the nested guard",
         &code,
-        &["call 'erlang':'>'(P@, 5)"],
+        &["call 'erlang':'and'(call 'erlang':'is_number'(P"],
     );
+    assert_compiles_through_erlc("foo", &code);
+}
+
+// --- BT-5355: ordering guards order only same-kind operands ---
+
+/// The guard `when: [<guard>]` on a one-variable arm over `x`.
+fn ordering_guard_code(guard: &str) -> String {
+    let src = format!(
+        "Object subclass: Foo\n  test: x y: y =>\n    {{x, y}} match: [\n      {{a, b}} when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
+    );
+    let code = codegen_named(&src, "foo");
+    assert_compiles_through_erlc("foo", &code);
+    code
+}
+
+#[test]
+fn test_ordering_guard_against_number_literal_tests_is_number() {
+    for op in ["<", ">", "<=", ">="] {
+        let code = ordering_guard_code(&format!("a {op} 5"));
+        assert_has(
+            op,
+            &code,
+            &["call 'erlang':'and'(call 'erlang':'is_number'(A"],
+        );
+        assert_lacks(op, &code, &["is_record", "is_atom"]);
+    }
+}
+
+#[test]
+fn test_ordering_guard_number_literal_on_the_left_tests_the_right() {
+    let code = ordering_guard_code("5.5 < a");
+    assert_has(
+        "right operand tested",
+        &code,
+        &[
+            "call 'erlang':'and'(call 'erlang':'is_number'(A",
+            "call 'erlang':'<'(5.5, A",
+        ],
+    );
+}
+
+#[test]
+fn test_ordering_guard_character_literal_is_a_number() {
+    let code = ordering_guard_code("a < $z");
+    assert_has("is_number", &code, &["call 'erlang':'is_number'(A"]);
+    assert_lacks("no other kind", &code, &["is_record", "is_atom"]);
+}
+
+#[test]
+fn test_ordering_guard_against_string_literal_tests_the_string_tag() {
+    let code = ordering_guard_code("a < \"m\"");
+    assert_has(
+        "String tag test",
+        &code,
+        &["call 'erlang':'is_record'(A", "'beamtalk_string'"],
+    );
+    assert_lacks("no number test", &code, &["is_number"]);
+}
+
+#[test]
+fn test_ordering_guard_against_symbol_literal_tests_symbol() {
+    let code = ordering_guard_code("a < #m");
+    assert_has(
+        "Symbol test excludes nil, true and false",
+        &code,
+        &[
+            "call 'erlang':'is_atom'(A",
+            "'=/='(A@",
+            ", 'nil')",
+            ", 'true')",
+            ", 'false')",
+        ],
+    );
+    assert_lacks("no number test", &code, &["is_number", "is_record"]);
+}
+
+#[test]
+fn test_ordering_guard_between_unknowns_tests_every_kind_pairwise() {
+    let code = ordering_guard_code("a < b");
+    assert_has(
+        "a disjunction of same-kind pairs",
+        &code,
+        &[
+            "call 'erlang':'or'(",
+            "call 'erlang':'is_number'(A",
+            "call 'erlang':'is_number'(B",
+            "call 'erlang':'is_record'(A",
+            "call 'erlang':'is_record'(B",
+            "call 'erlang':'is_atom'(A",
+            "call 'erlang':'is_atom'(B",
+            "call 'erlang':'<'(A",
+        ],
+    );
+}
+
+#[test]
+fn test_ordering_guard_over_arithmetic_is_a_number() {
+    let code = ordering_guard_code("(a + 1) > b");
+    assert_has(
+        "only the right is tested",
+        &code,
+        &["call 'erlang':'is_number'(B"],
+    );
+    assert_lacks("no other kind", &code, &["is_record", "is_atom"]);
+}
+
+#[test]
+fn test_ordering_guard_between_proven_kinds() {
+    // Same kind: the bare comparison. Different kinds: never true.
+    let same = ordering_guard_code("\"a\" < \"b\"");
     assert_lacks(
-        "no nil check on the shadowing binding",
-        &code,
-        &["'=/='(P@, 'nil')", "'=/='(_OptNil"],
+        "no test for two literals",
+        &same,
+        &["is_record", "is_number"],
     );
+    let differ = ordering_guard_code("5 < \"b\"");
+    assert_lacks("no comparison", &differ, &["call 'erlang':'<'("]);
+}
+
+#[test]
+fn test_equality_guard_is_not_kind_checked() {
+    for op in ["=:=", "=/=", "/="] {
+        let code = ordering_guard_code(&format!("a {op} 5"));
+        assert_lacks(op, &code, &["is_number", "is_record", "is_atom"]);
+    }
 }
 
 #[test]
