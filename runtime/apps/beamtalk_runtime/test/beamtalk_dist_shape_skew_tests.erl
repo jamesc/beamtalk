@@ -497,6 +497,7 @@ earlier_connection_notification_dropped(Peer, PeerNode) ->
         ),
         await_connect_checks_done(Peer),
         ?assertEqual(Before, peer_count(Peer)),
+        ?assert(peer_call(Peer, has_monitor_entry, [node()])),
         ?assertEqual(undefined, peer_call(Peer, reload_seq_of, [node(), Class])),
         receive
             {peer_got, 'NodeShapeSkew', #{className := Class} = Event} ->
@@ -514,9 +515,9 @@ right after `reconnect/1` can reach the peer before its monitor has
 handled the `nodeup` that opens its entry for this node. That state is
 correct (an entry exists exactly while the monitor knows the peer is
 connected); the reads polled in waits must take it as "not yet". The
-peer's monitor is held with its `nodeup` queued, so the window is open for
-as long as the scenario needs, and released after a delay while the
-waits poll.
+peer's monitor is held with its `nodeup` queued, so the window stays open
+while the reads, and the predicate the generation-exchange waits poll,
+run in it; then it is released and the waits finish.
 """.
 peer_reads_before_its_nodeup(Peer, PeerNode) ->
     Me = node(),
@@ -530,13 +531,11 @@ peer_reads_before_its_nodeup(Peer, PeerNode) ->
         ?assertEqual(undefined, peer_call(Peer, reload_seq_of, [Me, 'Bt5357Class'])),
         ?assertEqual(undefined, peer_call(Peer, local_gen, [Me])),
         ?assertEqual(undefined, peer_call(Peer, peer_gen_of, [Me])),
-        %% Keep the peer's `nodeup` queued while the waits below poll.
-        {ok, _} = timer:apply_after(300, peer, call, [Peer, ?MODULE, resume_monitor, []]),
-        await_connect_checks_done(Peer)
+        ?assertNot(gens_exchanged(Peer, PeerNode))
     after
-        %% Resuming a running monitor is a no-op if the timer got there first.
-        _ = peer_call(Peer, resume_monitor, [])
+        ok = peer_call(Peer, resume_monitor, [])
     end,
+    await_connect_checks_done(Peer),
     ?assert(peer_call(Peer, has_monitor_entry, [Me])),
     ?assertEqual(local_gen(PeerNode), peer_call(Peer, peer_gen_of, [Me])).
 
@@ -648,6 +647,7 @@ peer_without_hello_announced_once(Peer, PeerNode) ->
         await_local_checks_done(),
         expect_no_skew_event(Class, 1000),
         ?assertEqual({skewed, 1, 2}, class_result(PeerNode, Class)),
+        ?assert(has_monitor_entry(PeerNode)),
         ?assertEqual(undefined, peer_gen_of(PeerNode))
     after
         beamtalk_announcements:unsubscribe(Sub),
@@ -655,11 +655,14 @@ peer_without_hello_announced_once(Peer, PeerNode) ->
     end.
 
 %% This node's monitor entry for `Node`, or `undefined` while it has none:
-%% before it has handled `Node`'s `nodeup`, or after its `nodedown`. The
-%% readers below run on the peer via `peer_call/3`, whose control channel
-%% is not ordered with distribution, so a read right after `reconnect/1`
-%% can find no entry yet (BT-5357); they return `undefined` then, and a
-%% wait polling them keeps waiting.
+%% before it has handled `Node`'s `nodeup`, or after its `nodedown`.
+%% `local_gen/1`, `peer_gen_of/1` and `reload_seq_of/2` run on the peer via
+%% `peer_call/3`, whose control channel is not ordered with distribution,
+%% so a read right after `reconnect/1` can find no entry yet (BT-5357);
+%% they return `undefined` then, and a wait polling them keeps waiting.
+%% `local_hello_at/1` and `class_result/2` are only read on this node after
+%% its monitor has handled the `nodeup`, and fail with
+%% `{no_monitor_entry, Node}` without one.
 monitor_entry(Node) ->
     maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor)), undefined).
 
@@ -674,7 +677,7 @@ local_gen(Node) ->
 
 %% The stamp of this node's monitor's last `hello` to `Node`.
 local_hello_at(Node) ->
-    #{hello_at := HelloAt} = monitor_entry(Node),
+    #{hello_at := HelloAt} = existing_entry(Node),
     HelloAt.
 
 %% The generation `Node`'s monitor sent this node's monitor in its `hello`,
@@ -686,6 +689,12 @@ peer_gen_of(Node) ->
 %% `Node`, or `undefined` (none, or no entry).
 reload_seq_of(Node, ClassName) ->
     maps:get(ClassName, entry_field(Node, reload_seq, #{}), undefined).
+
+existing_entry(Node) ->
+    case monitor_entry(Node) of
+        undefined -> erlang:error({no_monitor_entry, Node});
+        Entry -> Entry
+    end.
 
 entry_field(Node, Field, Default) ->
     case monitor_entry(Node) of
@@ -704,7 +713,7 @@ flush_events() ->
 
 %% The result this node's tally holds for `ClassName` against `Node`.
 class_result(Node, ClassName) ->
-    #{classes := Classes} = monitor_entry(Node),
+    #{classes := Classes} = existing_entry(Node),
     {_Stamp, Result} = maps:get(ClassName, Classes),
     Result.
 
