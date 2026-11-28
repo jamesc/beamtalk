@@ -670,13 +670,38 @@ jobs:
             "Nightly Build (${NIGHTLY_DATE}, ${NIGHTLY_SHA})" nightly-notes.md \
             dist-artifacts/*
 
+  # ─── LiveView IDE archives (ADR 0154 § 13, BT-5325) ─────────────────
+  # Build-and-attach (liveview-release.yml) onto the rolling `nightly` release,
+  # so uat's J7 can run nightly. A separate job after publish-nightly, so:
+  #   - an IDE failure never holds back the core bundle: publish-nightly does
+  #     not need it, and it shows as its own red job;
+  #   - publish-nightly's replace-in-place cleanup (which drops assets the core
+  #     build does not ship) has already run, so these assets are not removed.
+  # The called workflow runs publish-guard.sh (`rolling`) before it builds or
+  # uploads: attaching to the nightly release is publishing.
+  liveview-ide:
+    needs: publish-nightly
+    if: ${{ github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
+    permissions:
+      contents: write # attach the archives to the nightly release
+    uses: ./.github/workflows/liveview-release.yml
+    with:
+      ref: ${{ github.sha }}
+      attach: true
+      rolling: true
+      tag: nightly
+      version: nightly
+
   # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
   # Hands uat the exact published bytes: every asset's sha256 plus the OTP window.
   # A separate job so a failed dispatch can be re-run on its own, without
   # rebuilding or re-publishing the release.
+  # Runs once the IDE job has finished, pass or fail, so the payload lists
+  # whichever IDE archives got attached; it only needs the core publish to
+  # have succeeded (BT-5325).
   notify-uat:
-    needs: [publish-nightly]
-    if: github.ref == 'refs/heads/main'
+    needs: [publish-nightly, liveview-ide]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.publish-nightly.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
