@@ -1439,3 +1439,24 @@ mod number_fallback_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod guard_orderable_roots_tests {
+    use super::*;
+    use beamtalk_core::semantic_analysis::type_checker::GUARD_ORDERABLE_ROOTS;
+
+    /// BT-5362: the type checker's "a `when:` guard can order this class"
+    /// roots are the class names of [`OrderingKind::ALL`].
+    #[test]
+    fn guard_orderable_roots_match_ordering_kind() {
+        let from_codegen: Vec<&str> = OrderingKind::ALL
+            .iter()
+            .map(|kind| match kind {
+                OrderingKind::Number => "Number",
+                OrderingKind::String => "String",
+                OrderingKind::Symbol => "Symbol",
+            })
+            .collect();
+        assert_eq!(from_codegen, GUARD_ORDERABLE_ROOTS);
+    }
+}

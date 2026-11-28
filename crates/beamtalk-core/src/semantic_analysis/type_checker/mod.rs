@@ -58,6 +58,7 @@ mod diagnostic_facts;
 mod env_key;
 mod exhaustiveness;
 mod guard_ordering;
+pub use guard_ordering::GUARD_ORDERABLE_ROOTS;
 mod inference;
 // ADR 0126 §6: known-remote flow-fact classification, shared between the
 // live-`TypeEnv` message-argument check (`validation/`) and the

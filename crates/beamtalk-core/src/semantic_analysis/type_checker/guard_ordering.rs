@@ -16,7 +16,8 @@
 //! that type can be a number, `String` or `Symbol`**: a class that is neither
 //! one of those, a subclass of one (`Character` and `Float` are `Number`s),
 //! nor one of their ancestors (an `Object` or `Magnitude` operand may hold a
-//! number). A union fires only when every member is such a class. `Dynamic`,
+//! number). A name that is not a nominal class (a singleton `#sym`, a
+//! protocol, a type variable) is never flagged. A union fires only when every member is such a class. `Dynamic`,
 //! `Never` and every other shape stay silent (ADR 0100 Rule 1).
 
 use ecow::EcoString;
@@ -29,7 +30,10 @@ use super::{InferredType, TypeChecker};
 
 /// The classes whose instances an ordering guard can order (BT-5355). A
 /// `Character` is an `Integer` codepoint, so `Number` covers it.
-const ORDERABLE_ROOTS: [&str; 3] = ["Number", "String", "Symbol"];
+///
+/// Kept in step with the code generator's `OrderingKind` by
+/// `guard_orderable_roots_match_ordering_kind` in `beamtalk-codegen`.
+pub const GUARD_ORDERABLE_ROOTS: [&str; 3] = ["Number", "String", "Symbol"];
 
 /// Whether `op` is an ordering comparison.
 fn is_ordering_op(op: &str) -> bool {
@@ -38,7 +42,13 @@ fn is_ordering_op(op: &str) -> bool {
 
 /// Whether some value of class `name` may be a number, `String` or `Symbol`.
 fn class_may_be_orderable(name: &str, hierarchy: &ClassHierarchy) -> bool {
-    ORDERABLE_ROOTS
+    // Not a nominal class: a singleton Symbol type (`#b`), a protocol
+    // (`Comparable`) or a type variable. Any of them may hold an orderable
+    // value, so stay silent.
+    if !hierarchy.has_class(name) {
+        return true;
+    }
+    GUARD_ORDERABLE_ROOTS
         .iter()
         .any(|root| hierarchy.is_subclass_of(name, root) || hierarchy.is_subclass_of(root, name))
 }
@@ -59,6 +69,18 @@ fn unorderable_display(ty: &InferredType, hierarchy: &ClassHierarchy) -> Option<
             .then(|| ty.display_for_diagnostic())?,
         _ => None,
     }
+}
+
+/// The orderable root a single known class belongs to (`Number`, `String` or
+/// `Symbol`), or `None` for any other type (a union, an ancestor like
+/// `Object`, a non-class name).
+fn definite_kind(ty: &InferredType, hierarchy: &ClassHierarchy) -> Option<&'static str> {
+    let InferredType::Known { class_name, .. } = ty else {
+        return None;
+    };
+    GUARD_ORDERABLE_ROOTS
+        .into_iter()
+        .find(|root| hierarchy.is_subclass_of(class_name, root))
 }
 
 impl TypeChecker {
@@ -107,7 +129,33 @@ impl TypeChecker {
                         .with_category(DiagnosticCategory::Type),
                     );
                     // One warning per comparison is enough.
-                    break;
+                    return;
+                }
+                // Both operands are orderable but of different kinds
+                // (`Integer < String`): codegen lowers that to `false`.
+                let kinds: Vec<_> = std::iter::once(receiver.as_ref())
+                    .chain(arguments)
+                    .filter_map(|e| self.type_map.get(e.span()))
+                    .map(|ty| definite_kind(ty, hierarchy))
+                    .collect();
+                if let [Some(l), Some(r)] = kinds[..]
+                    && l != r
+                {
+                    self.diagnostics.push(
+                        Diagnostic::warning(
+                            format!(
+                                "this `{op}` guard never matches: a `when:` guard orders a {l} \
+                                 only against a {l}, and the other operand is a {r}"
+                            ),
+                            guard.span(),
+                        )
+                        .with_hint(
+                            "A guard cannot send a message, so the arm falls through. \
+                             Compare in the arm body instead."
+                                .to_string(),
+                        )
+                        .with_category(DiagnosticCategory::Type),
+                    );
                 }
             }
             _ => {}

@@ -109,3 +109,19 @@ fn union_warns_only_when_no_member_is_orderable() {
 fn equality_guards_never_warn() {
     assert!(warnings("Money", "x =:= y").is_empty());
 }
+
+#[test]
+fn singleton_symbols_protocols_and_type_variables_stay_silent() {
+    assert!(warnings("Symbol", "x < #b").is_empty());
+    assert!(warnings("#a | #b", "x < y").is_empty());
+    assert!(warnings("Comparable", "x < y").is_empty());
+    assert!(warnings("Magnitude", "x < y").is_empty());
+}
+
+#[test]
+fn mixed_orderable_kinds_warn() {
+    let w = warnings("Integer", "x < \"a\"");
+    assert_eq!(w.len(), 1, "got {w:#?}");
+    assert_eq!(warnings("Symbol", "x < 5").len(), 1);
+    assert!(warnings("Integer", "x < 2.5").is_empty());
+}
