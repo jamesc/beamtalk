@@ -108,8 +108,10 @@ on:
 
 concurrency:
   # Keyed by tag/commit too: two release.yml runs from one branch must not
-  # cancel each other's lane and leave a half-attached pre-release.
-  group: liveview-release-${{ inputs.tag || inputs.ref || github.ref }}-${{ inputs.publish && 'publish' || 'build' }}
+  # cancel each other's lane and leave a half-attached pre-release. A rolling
+  # caller (nightly) adds its run id: two runs share the one `nightly` tag, and
+  # one must not be killed mid-upload by the other.
+  group: liveview-release-${{ inputs.tag || inputs.ref || github.ref }}-${{ inputs.publish && 'publish' || 'build' }}${{ inputs.rolling && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
