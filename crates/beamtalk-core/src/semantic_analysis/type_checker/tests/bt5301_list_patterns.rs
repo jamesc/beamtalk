@@ -158,3 +158,84 @@ fn nested_type_pattern_in_list_narrows_and_annotates() {
     );
     assert_eq!(mismatches(&destructure), 1, "{destructure:?}");
 }
+
+// BT-5351: plain variables in nested positions are typed by the same walk
+// as a nested `x :: T`.
+
+fn tuple_method(ret: &str, body: &str) -> Vec<Diagnostic> {
+    analyse_diags(&format!(
+        "typed Object subclass: Demo\n  class run: p :: Tuple(Symbol, List(Integer)) -> {ret} =>\n    {body}\n"
+    ))
+}
+
+#[test]
+fn list_pattern_inside_tuple_arm_types_head_and_tail() {
+    let head = tuple_method("String", "p match: [{#ok, #(h | t)} -> h; _ -> \"\"]");
+    assert_eq!(mismatches(&head), 1, "{head:?}");
+    let tail = tuple_method("String", "p match: [{#ok, #(h | t)} -> t; _ -> \"\"]");
+    assert_eq!(mismatches(&tail), 1, "{tail:?}");
+    let ok = tuple_method(
+        "Integer",
+        "p match: [{#ok, #(h | t)} -> h + t size; _ -> 0]",
+    );
+    assert!(errors(&ok).is_empty() && mismatches(&ok) == 0, "{ok:?}");
+}
+
+#[test]
+fn list_pattern_inside_tuple_destructure_types_head_and_tail() {
+    let head = tuple_method("String", "{_, #(h | _)} := p\n    h");
+    assert_eq!(mismatches(&head), 1, "{head:?}");
+    let tail = tuple_method("String", "{_, #(_ | t)} := p\n    t");
+    assert_eq!(mismatches(&tail), 1, "{tail:?}");
+}
+
+#[test]
+fn wrong_use_of_nested_head_is_diagnosed() {
+    // `h` is an Integer, so `h foo` is a does-not-understand hint/warning.
+    let diags = tuple_method("Integer", "p match: [{#ok, #(h | _)} -> h foo; _ -> 0]");
+    assert!(diags.iter().any(|d| d.message.contains("foo")), "{diags:?}");
+}
+
+#[test]
+fn list_of_lists_types_inner_head_and_tail() {
+    let src = |body: &str, ret: &str| {
+        analyse_diags(&format!(
+            "typed Object subclass: Demo\n  class run: xs :: List(List(Integer)) -> {ret} =>\n    {body}\n"
+        ))
+    };
+    let inner_head = src("xs match: [#(#(a | t) | rest) -> a; _ -> \"\"]", "String");
+    assert_eq!(mismatches(&inner_head), 1, "{inner_head:?}");
+    let inner_tail = src("xs match: [#(#(a | t) | rest) -> t; _ -> \"\"]", "String");
+    assert_eq!(mismatches(&inner_tail), 1, "{inner_tail:?}");
+    let outer_tail = src(
+        "xs match: [#(#(a | t) | rest) -> rest; _ -> \"\"]",
+        "String",
+    );
+    assert_eq!(mismatches(&outer_tail), 1, "{outer_tail:?}");
+    let ok = src(
+        "xs match: [#(#(a | t) | rest) -> a + t size + rest size; _ -> 0]",
+        "Integer",
+    );
+    assert!(errors(&ok).is_empty() && mismatches(&ok) == 0, "{ok:?}");
+}
+
+#[test]
+fn tail_over_object_list_is_the_list_type() {
+    let diags = analyse_diags(
+        "typed Object subclass: Demo\n  class run: xs :: List(Object) -> String =>\n    xs match: [#(_ | t) -> t; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&diags), 1, "{diags:?}");
+    // The element over `List(Object)` stays Dynamic, never a false type.
+    let head = analyse_diags(
+        "typed Object subclass: Demo\n  class run: xs :: List(Object) -> String =>\n    xs match: [#(h | _) -> h; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&head), 0, "{head:?}");
+}
+
+#[test]
+fn unknown_position_stays_dynamic() {
+    let diags = analyse_diags(
+        "typed Object subclass: Demo\n  class run: p :: Tuple(Symbol, Object) -> String =>\n    p match: [{#ok, #(h | t)} -> h; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&diags), 0, "{diags:?}");
+}
