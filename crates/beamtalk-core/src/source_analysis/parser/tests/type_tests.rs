@@ -326,7 +326,6 @@ fn parse_protocol_printable() {
     let proto = &module.protocols[0];
     assert_eq!(proto.name.name, "Printable");
     assert!(proto.type_params.is_empty());
-    assert!(proto.extending.is_none());
     assert_eq!(proto.method_signatures.len(), 1);
 
     let sig = &proto.method_signatures[0];
@@ -410,21 +409,28 @@ fn parse_protocol_generic_collection() {
 }
 
 #[test]
-fn parse_protocol_extending() {
-    let module = parse_ok(
+fn protocol_extending_is_a_targeted_error_pointing_at_intersection_types() {
+    // BT-5354: `extending:` was removed (ADR 0068 amendment); the error must
+    // name the intersection-type replacement, not be a generic parse error.
+    let (module, diagnostics) = parse(lex_with_eof(
         "Protocol define: Sortable
   extending: Comparable
   /// The key used for sort ordering.
   sortKey -> Object",
+    ));
+    let diag = diagnostics
+        .iter()
+        .find(|d| d.message.contains("extending:"))
+        .unwrap_or_else(|| panic!("expected an `extending:` diagnostic, got {diagnostics:?}"));
+    assert!(
+        diag.message.contains("Sortable & Comparable") || diag.message.contains("P & Q"),
+        "message should point at `&`: {}",
+        diag.message
     );
+    assert!(diag.hint.as_deref().is_some_and(|h| h.contains('&')));
+    // Recovery: the body still parses.
     assert_eq!(module.protocols.len(), 1);
-    let proto = &module.protocols[0];
-    assert_eq!(proto.name.name, "Sortable");
-    assert!(proto.type_params.is_empty());
-    let extending = proto.extending.as_ref().unwrap();
-    assert_eq!(extending.name, "Comparable");
-    assert_eq!(proto.method_signatures.len(), 1);
-    assert_eq!(proto.method_signatures[0].selector.name(), "sortKey");
+    assert_eq!(module.protocols[0].method_signatures.len(), 1);
 }
 
 #[test]
