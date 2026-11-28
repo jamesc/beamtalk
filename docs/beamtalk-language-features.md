@@ -5572,7 +5572,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals) |
 | Array | `#[a, b]` | Match and destructure an Array by exact size; nested arrays supported; element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
-| Array rest | `#[a, ...rest]` | Destructure first elements, bind remaining to a sub-array (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
+| Array rest | `#[a, ...rest]` | Destructure first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
 | Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
 | Constructor | `Result ok: v` | Match sealed type by constructor (Phase 1: Result only) |
 | Binary | `<<n:8, payload:n/binary>>` | Match bytes/bits; sizes may name earlier segments, params/locals, or parenthesized exprs; `bits` for unaligned tails; `utf8`/`utf16`/`utf32` and `unit:N`; integer, float, character and string literal values; a misfit literal warns (BT-663, BT-4096, BT-4097, BT-4143, BT-4376) |
@@ -5820,6 +5820,17 @@ The `...identifier` syntax in array destructuring captures remaining elements:
 ```
 
 The rest element must be the last in the pattern. Rest patterns are supported in destructuring assignment only — they are not yet supported in `match:` arms.
+
+**Rest over a List (BT-5346).** `...rest` slices the value it destructures and keeps its kind: an Array gives an Array, a List gives a List. This holds for both `#[...]` and `#(...)` patterns, so the pattern brackets do not decide the result.
+
+```beamtalk
+#(a, ...rest) := #(1, 2, 3)    // a = 1, rest = #(2, 3)
+#(a, ...rest) := #[1, 2, 3]    // a = 1, rest = #[2, 3]
+#[a, ...rest] := #(1, 2, 3)    // a = 1, rest = #(2, 3)
+#(a, b, ...rest) := #(1, 2)    // rest = #()
+```
+
+A source with fewer elements than the positional slots raises `#index_out_of_bounds` from the positional read. A source that is neither a List nor an Array (`#(...rest) := 42`) raises a structured `#type_error`, never an internal error. For an exact list shape, use a cons pattern (`#(h | t) := xs`, see [List Patterns](#list-patterns-bt-5301)).
 
 **Duplicate names in destructuring patterns (BT-5052, BT-5050).** Every element and rest name in a destructuring array pattern must be distinct. `#[a, a] := #[1, 2]` and `#[a, ...a] := #[1, 2, 3]` are compile errors ("Variable 'a' is bound multiple times in pattern"). Nested arrays are covered: `#[a, #[b, a]] := ...` is also an error. `match:` arms are unaffected — `#[a, a] -> ...` still matches only when both elements are equal.
 
