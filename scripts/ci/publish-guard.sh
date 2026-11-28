@@ -20,24 +20,39 @@
 # In a reusable workflow GITHUB_WORKFLOW_REF names the top-level caller, so a
 # publish job calls this first to learn who started the run.
 #
-# Usage: scripts/ci/publish-guard.sh <what>   (e.g. "VS Code Marketplace")
+# A rolling channel (the `nightly` release, BT-5325) has no promotion: it is
+# published by nightly.yml on main. Pass `rolling` as the second argument and
+# that caller is allowed in `promote` mode too; promote.yml still is, and any
+# other caller is refused.
+#
+# Usage: scripts/ci/publish-guard.sh <what> [rolling]   (e.g. "VS Code Marketplace")
 # Env:   RELEASE_PUBLISH_MODE, GITHUB_WORKFLOW_REF, GITHUB_REPOSITORY
 
 set -euo pipefail
 
-WHAT="${1:?Usage: publish-guard.sh <what>}"
+WHAT="${1:?Usage: publish-guard.sh <what> [rolling]}"
+KIND="${2:-}"
+case "${KIND}" in
+    "" | rolling) ;;
+    *) echo "::error::${WHAT}: second argument must be 'rolling' or omitted, got '${KIND}'." >&2; exit 2 ;;
+esac
 MODE="${RELEASE_PUBLISH_MODE:-legacy}"
 CALLER="${GITHUB_WORKFLOW_REF:?GITHUB_WORKFLOW_REF is not set}"
 REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 PROMOTE="${REPO}/.github/workflows/promote.yml@refs/heads/main"
+NIGHTLY="${REPO}/.github/workflows/nightly.yml@refs/heads/main"
 
 case "${MODE}" in
     legacy)
         echo "::notice::${WHAT}: RELEASE_PUBLISH_MODE is legacy, so ${CALLER} may publish (set it to 'promote' once promote.yml lands, BT-5315)."
         ;;
     promote)
-        if [ "${CALLER}" != "${PROMOTE}" ]; then
-            echo "::error::${WHAT}: only ${PROMOTE} may publish (RELEASE_PUBLISH_MODE=promote); this run was started by ${CALLER}."
+        if [ "${CALLER}" = "${PROMOTE}" ] || { [ "${KIND}" = rolling ] && [ "${CALLER}" = "${NIGHTLY}" ]; }; then
+            :
+        else
+            allowed="${PROMOTE}"
+            [ "${KIND}" = rolling ] && allowed="${PROMOTE} or ${NIGHTLY}"
+            echo "::error::${WHAT}: only ${allowed} may publish (RELEASE_PUBLISH_MODE=promote); this run was started by ${CALLER}."
             exit 1
         fi
         echo "${WHAT}: publishing from ${CALLER}."

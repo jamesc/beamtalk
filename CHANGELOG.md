@@ -12,6 +12,8 @@
 
 - **Fix: `late` field reads evaluate in source order in operand lists (BT-5339).** With two unassigned `late` fields, a list, map or tuple literal, an actor send or a self-send argument list that read both raised `uninitialized_state_error` for the second field in release builds; it now names the first.
 
+- **Internal: the nightly release carries the LiveView IDE archives (BT-5325).** `nightly.yml` attaches `beamtalk-ide-nightly-<platform>.tar.gz` and `.sha256` for linux-x86_64, macos-arm64 and macos-x86_64, and the uat dispatch payload lists them. An IDE build failure does not block the core nightly bundle; it is reported as its own job.
+
 - **Internal: Windows nightly Test Erlang runtime failures fixed (BT-4775); the coverage workflow fits both legs under their timeouts and goes red when a leg fails (BT-5356); a downstream feature-adoption report adds real examples to the language reference (BT-5227).**
 
 - **New: `beamtalk agents refresh` and `beamtalk agents check` (BT-5228).** The generated region of a project's `AGENTS.md` and `.github/copilot-instructions.md` (between the `beamtalk:template` markers) can be rewritten from the installed toolchain's template, or checked for drift with a non-zero exit. The template now teaches agents the pattern-matching and type-annotation features, and the checked-in `examples/*/AGENTS.md` files are regenerated.

@@ -30,6 +30,13 @@
 #     BT-5315, promote.yml (publish).
 #   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
 #
+# Nightly (BT-5325): nightly.yml calls the build-and-attach half with
+# `tag: nightly`, `version: nightly` and `rolling: true`. The rolling `nightly`
+# release has no promotion step, so attaching there IS publishing: with
+# `rolling` the build job runs scripts/ci/publish-guard.sh first, before it
+# builds or uploads anything. The archives are named
+# beamtalk-ide-nightly-<platform>.tar.gz (ADR 0154 § 13).
+#
 # Windows is out of scope: per ADR 0091 the remote IDE host is Linux/macOS;
 # Windows is a browser-only client.
 #
@@ -56,6 +63,16 @@ on:
         required: false
         type: string
         default: ''
+      version:
+        description: 'Archive version label (default: the VERSION file); `nightly` names beamtalk-ide-nightly-<platform>'
+        required: false
+        type: string
+        default: ''
+      rolling:
+        description: '`tag` is a rolling channel release (nightly): attaching publishes, so the publish guard runs first'
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -78,11 +95,23 @@ on:
         required: false
         type: string
         default: ''
+      version:
+        description: 'Archive version label (default: the VERSION file); `nightly` names beamtalk-ide-nightly-<platform>'
+        required: false
+        type: string
+        default: ''
+      rolling:
+        description: '`tag` is a rolling channel release (nightly): attaching publishes, so the publish guard runs first'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   # Keyed by tag/commit too: two release.yml runs from one branch must not
-  # cancel each other's lane and leave a half-attached pre-release.
-  group: liveview-release-${{ inputs.tag || inputs.ref || github.ref }}-${{ inputs.publish && 'publish' || 'build' }}
+  # cancel each other's lane and leave a half-attached pre-release. A rolling
+  # caller (nightly) adds its run id: two runs share the one `nightly` tag, and
+  # one must not be killed mid-upload by the other.
+  group: liveview-release-${{ inputs.tag || inputs.ref || github.ref }}-${{ inputs.publish && 'publish' || 'build' }}${{ inputs.rolling && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -116,13 +145,33 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
+      # A rolling channel has no promotion step: attaching to it publishes.
+      # Ask the guard before anything is built or uploaded (BT-5325).
+      - name: Check this caller may publish to the rolling release
+        if: ${{ inputs.attach && inputs.rolling }}
+        env:
+          RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
+        run: scripts/ci/publish-guard.sh "LiveView IDE nightly archive publish" rolling
+
       # The IDE version tracks the repo VERSION file (BT-2514), matching the
       # version mix.exs embeds in the release — so the archive name agrees with
-      # what `bin/bt_attach version` reports.
+      # what `bin/bt_attach version` reports. `version` overrides only the
+      # archive label (nightly), not what is embedded.
       - name: Determine version
         id: version
         shell: bash
-        run: echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION_LABEL: ${{ inputs.version }}
+        run: |
+          if [ -n "${VERSION_LABEL}" ]; then
+            if ! [[ "${VERSION_LABEL}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+              echo "::error::version label '${VERSION_LABEL}' has characters not allowed in an asset name"
+              exit 1
+            fi
+            echo "version=${VERSION_LABEL}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+          fi
 
       # Erlang/Elixir versions come from the repo-root .tool-versions — the
       # single source of truth shared with mise (dev machines, devcontainer),

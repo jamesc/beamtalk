@@ -43,6 +43,16 @@ Each channel workflow has two entry points, as inputs:
 
 The archives and installers have no channel of their own: users get them when the release is marked latest.
 
+**Nightly IDE archives (BT-5325).** `nightly.yml` has a `liveview-ide` job that calls `liveview-release.yml`'s build-and-attach half with `tag: nightly`, `version: nightly` and `rolling: true`. It attaches `beamtalk-ide-nightly-<platform>.tar.gz` and its `.sha256` for linux-x86_64, macos-arm64 and macos-x86_64 to the rolling `nightly` release (main only). The job:
+
+- runs after `publish-nightly`, because that job's replace-in-place cleanup drops assets the core build does not ship;
+- is not a dependency of `publish-nightly`, so an IDE build failure never holds back the core bundle. It shows as its own failed job, and `notify-uat` still dispatches, listing whichever IDE archives were attached;
+- the `nightly` release has no promotion step, so attaching there is publishing: the build job runs `scripts/ci/publish-guard.sh ... rolling` before it builds or uploads. `rolling` lets `nightly.yml` on `main` through in `promote` mode as well as `promote.yml`; any other caller is refused.
+
+The previous night's IDE archives are removed when `publish-nightly` replaces the release, so for the minutes until `liveview-ide` finishes (or for good, if it fails) the release has none. A failed leg leaves a partial set, which the payload shows by its missing `beamtalk-ide-nightly-*` names.
+
+Edge carries no IDE archives.
+
 **Who may publish.** Every publish half first runs `scripts/ci/publish-guard.sh`, which reads the repository variable `RELEASE_PUBLISH_MODE`:
 
 - unset or `legacy` (today): any caller may publish. On a tag push, once the four platform bundles are attached, `release.yml`'s `interim-*` jobs publish every channel, and once every lane is attached too they mark the release latest. This keeps the pre-BT-5313 behaviour until `promote.yml` exists.
