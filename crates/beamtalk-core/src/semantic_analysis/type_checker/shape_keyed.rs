@@ -456,18 +456,11 @@ impl TypeChecker {
         })
     }
 
-    /// Types the variables of a top-level map pattern `#{#k => v}` matched
-    /// against `scrutinee_ty` (a shape, or a union of shapes and `Nil`):
-    /// `v :: T` for a named key, `v :: Object` for an unnamed key of an open
-    /// shape. A pattern on a key every closed shape lacks can never match.
-    /// Any non-shape member leaves the variables as `bind_pattern_vars` set
-    /// them.
-    pub(super) fn bind_map_pattern_types(
-        &mut self,
-        pattern: &Pattern,
-        scrutinee_ty: &InferredType,
-        env: &mut TypeEnv,
-    ) {
+    /// Warns on a top-level map pattern `#{#k => v}` whose key no closed shape
+    /// of `scrutinee_ty` names (it can never match, or is always absent for an
+    /// optional key). The variables' types come from the position walk
+    /// (`narrow_in_position`, BT-5351).
+    pub(super) fn warn_map_pattern_keys(&mut self, pattern: &Pattern, scrutinee_ty: &InferredType) {
         let Pattern::Map { pairs, .. } = pattern else {
             return;
         };
@@ -491,8 +484,6 @@ impl TypeChecker {
                     "This pattern can never match"
                 };
                 self.warn_key_not_in_shape(scrutinee_ty, &split, key, consequence, pair.span);
-            } else if let Pattern::Variable(id) = &pair.value {
-                env.set_local(id.name.clone(), InferredType::union_of(&parts));
             }
         }
     }
