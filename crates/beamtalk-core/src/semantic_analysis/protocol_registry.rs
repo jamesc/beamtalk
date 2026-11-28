@@ -681,12 +681,11 @@ impl ProtocolRegistry {
             return Ok(());
         };
 
-        self.check_conformance_to_protocol(class_name, protocol, hierarchy)
+        Self::check_conformance_to_protocol(class_name, protocol, hierarchy)
     }
 
     /// Check conformance against a specific `ProtocolInfo` (internal).
     fn check_conformance_to_protocol(
-        &self,
         class_name: &str,
         protocol: &ProtocolInfo,
         hierarchy: &ClassHierarchy,
@@ -700,7 +699,7 @@ impl ProtocolRegistry {
             return Ok(());
         }
 
-        let missing = self.missing_conformance_selectors(class_name, protocol, hierarchy);
+        let missing = Self::missing_conformance_selectors(class_name, protocol, hierarchy);
         if missing.is_empty() {
             Ok(())
         } else {
@@ -715,7 +714,6 @@ impl ProtocolRegistry {
     /// [`conforms_by_known_surface`](Self::conforms_by_known_surface) (which
     /// consults it directly).
     fn missing_conformance_selectors(
-        &self,
         class_name: &str,
         protocol: &ProtocolInfo,
         hierarchy: &ClassHierarchy,
@@ -764,7 +762,7 @@ impl ProtocolRegistry {
     /// [`TypeChecker::is_return_type_refinement`](crate::semantic_analysis::type_checker::TypeChecker::is_return_type_refinement).
     /// Requirements or methods without a declared return type are skipped,
     /// as is any requirement whose return type names a type parameter of the
-    /// protocol or of any protocol it extends (no substitution context here). A mismatch that an
+    /// protocol (no substitution context here). A mismatch that an
     /// override introduces by widening an inherited, conforming return type
     /// is skipped: the override check reports it once at the definition.
     /// Both sides: `class` requirements are judged against the class's
@@ -905,7 +903,7 @@ impl ProtocolRegistry {
         let Some(protocol) = self.get(protocol_name) else {
             return false;
         };
-        self.missing_conformance_selectors(class_name, protocol, hierarchy)
+        Self::missing_conformance_selectors(class_name, protocol, hierarchy)
             .is_empty()
     }
 
