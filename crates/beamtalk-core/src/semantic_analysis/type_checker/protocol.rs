@@ -136,7 +136,11 @@ impl TypeChecker {
                     // part independently instead of treating the
                     // whole compound string as one (unregistered)
                     // name.
-                    let expected_ty = expected_ty.clone();
+                    //
+                    // An alias to an intersection (`type Pet = Animal &
+                    // Barker`) is split the same way, from its spelled
+                    // expansion (BT-5360).
+                    let expected_ty = self.spelled_alias_expansion(expected_ty);
                     if let Some(parts) = Self::split_intersection_type_string(&expected_ty) {
                         for part in parts {
                             if Self::is_protocol_type(part, hierarchy, protocol_registry) {
@@ -705,63 +709,71 @@ impl TypeChecker {
                         {
                             continue;
                         }
-                        // `type_string_references_class_param` /
-                        // `is_assignable_to_with_variance` below are
-                        // string-level helpers (`DeclaredType`
-                        // is out of scope here) — render the structured type once
-                        // at this boundary (byte-identical to the
-                        // old stored string) and keep them
-                        // unchanged; `resolve_type_param` itself
-                        // takes the structured `DeclaredType`
-                        // directly.
-                        let expected_declared_str: EcoString = expected_declared.to_string().into();
-                        let substituted_expected;
-                        let expected_ty = if !class_subst.is_empty()
-                            && TypeChecker::type_string_references_class_param(
-                                &expected_declared_str,
-                                &class_subst,
-                            ) {
-                            substituted_expected = TypeChecker::resolve_type_param(
-                                expected_declared,
-                                &class_subst,
-                                &HashMap::new(),
-                                hierarchy,
-                            )
-                            .display_name();
-                            &substituted_expected
-                        } else {
-                            &expected_declared_str
-                        };
-                        // Only check when expected type is generic
-                        if expected_ty.contains('(')
-                            && let Some(arg_type) = self.type_map.get(arg.span())
-                            && let InferredType::Known { type_args, .. } = arg_type
-                            && !type_args.is_empty()
-                        {
-                            let arg_str = arg_type.display_annotation();
-                            if !Self::is_assignable_to_with_variance(
-                                &arg_str,
-                                expected_ty,
-                                hierarchy,
-                                protocol_registry,
-                            ) {
-                                let param_pos = i + 1;
-                                // Render `UndefinedObject` as `Nil` in user-facing messages.
-                                let expected_display =
-                                    InferredType::class_name_for_diagnostic(expected_ty.as_str());
-                                let arg_display =
-                                    InferredType::class_name_for_diagnostic(arg_str.as_str());
-                                let message = format!(
-                                    "Argument {param_pos} of '{sel_name}' on {class_name} expects {expected_display}, got {arg_display}"
-                                );
-                                let hint = format!(
-                                    "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
-                                );
-                                self.diagnostics.push(
-                                    Diagnostic::warning(message, arg.span())
-                                        .with_category(DiagnosticCategory::Type)
-                                        .with_hint(hint),
-                                );
+                        // ADR 0102: a value of `A & B` is a value of each
+                        // operand, so each generic operand is checked on its
+                        // own; the whole `A(X) & P` rendering is no generic
+                        // type the variance rule can compare (BT-5360).
+                        for expected_declared in expected_declared.intersection_operands() {
+                            // `type_string_references_class_param` /
+                            // `is_assignable_to_with_variance` below are
+                            // string-level helpers (`DeclaredType`
+                            // is out of scope here) — render the structured type once
+                            // at this boundary (byte-identical to the
+                            // old stored string) and keep them
+                            // unchanged; `resolve_type_param` itself
+                            // takes the structured `DeclaredType`
+                            // directly.
+                            let expected_declared_str: EcoString =
+                                expected_declared.to_string().into();
+                            let substituted_expected;
+                            let expected_ty = if !class_subst.is_empty()
+                                && TypeChecker::type_string_references_class_param(
+                                    &expected_declared_str,
+                                    &class_subst,
+                                ) {
+                                substituted_expected = TypeChecker::resolve_type_param(
+                                    expected_declared,
+                                    &class_subst,
+                                    &HashMap::new(),
+                                    hierarchy,
+                                )
+                                .display_name();
+                                &substituted_expected
+                            } else {
+                                &expected_declared_str
+                            };
+                            // Only check when expected type is generic
+                            if expected_ty.contains('(')
+                                && let Some(arg_type) = self.type_map.get(arg.span())
+                                && let InferredType::Known { type_args, .. } = arg_type
+                                && !type_args.is_empty()
+                            {
+                                let arg_str = arg_type.display_annotation();
+                                if !Self::is_assignable_to_with_variance(
+                                    &arg_str,
+                                    expected_ty,
+                                    hierarchy,
+                                    protocol_registry,
+                                ) {
+                                    let param_pos = i + 1;
+                                    // Render `UndefinedObject` as `Nil` in user-facing messages.
+                                    let expected_display = InferredType::class_name_for_diagnostic(
+                                        expected_ty.as_str(),
+                                    );
+                                    let arg_display =
+                                        InferredType::class_name_for_diagnostic(arg_str.as_str());
+                                    let message = format!(
+                                        "Argument {param_pos} of '{sel_name}' on {class_name} expects {expected_display}, got {arg_display}"
+                                    );
+                                    let hint = format!(
+                                        "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
+                                    );
+                                    self.diagnostics.push(
+                                        Diagnostic::warning(message, arg.span())
+                                            .with_category(DiagnosticCategory::Type)
+                                            .with_hint(hint),
+                                    );
+                                }
                             }
                         }
                     }

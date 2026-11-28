@@ -980,6 +980,165 @@ impl TypeChecker {
         (resolved.display_annotation(), deps)
     }
 
+    /// `type_name` with a registered alias name replaced by its right-hand
+    /// side as spelled (`Pet` for `type Pet = Animal & Barker` becomes
+    /// `"Animal & Barker"`), following a chain of aliases; anything else is
+    /// returned unchanged. For the string-keyed protocol checks, which split
+    /// an intersection by its spelling: the resolved expansion would not do,
+    /// since without a protocol registry `Animal & Barker` resolves to
+    /// `Never`. Records the aliases it expanded.
+    pub(in super::super) fn spelled_alias_expansion(&mut self, type_name: &str) -> String {
+        let mut spelled = type_name.to_string();
+        let Some(registry) = self.alias_registry.clone() else {
+            return spelled;
+        };
+        // An alias cycle is a reported compile error; the bound only keeps
+        // this loop finite on one.
+        for _ in 0..16 {
+            let Some(info) = registry.get(&spelled) else {
+                break;
+            };
+            self.referenced_aliases.insert(info.name.clone());
+            spelled = DeclaredType::from(&info.annotation).to_string();
+        }
+        spelled
+    }
+
+    /// Whether a value of type `value` fits a slot whose declared type
+    /// resolved to a set-theoretic operator type (ADR 0102 §1): `Some(fits)`
+    /// for a [`Negation`](InferredType::Negation) (`Symbol \ #north`) or an
+    /// [`Intersection`](InferredType::Intersection) (`Integer & Comparable`),
+    /// `None` for any other declared type (the caller's ordinary rules apply).
+    ///
+    /// The name-based rules ([`Self::is_type_compatible`],
+    /// [`Self::is_assignable_to`]) know neither operator: a rendered
+    /// `Symbol \ #north` or `Integer & Comparable` is "an unknown class" to
+    /// them, which they wave through (BT-5360).
+    ///
+    /// - **Negation**, judged by the type algebra: `value` fits iff
+    ///   `value ∩ declared = value`, so `#south` fits `Symbol \ #north`
+    ///   while `#north`, a plain `Symbol` and a `String` do not, and a value
+    ///   already narrowed to `Symbol \ #north` does.
+    /// - **Intersection** of named types: `value` must fit every *class* member by the
+    ///   nominal rule. Protocol members are left to the structural
+    ///   conformance check (`check_protocol_argument_conformance`), which
+    ///   already splits an `&` parameter into its protocols.
+    ///
+    /// Gradual typing (ADR 0100, BT-5338): a `Dynamic` or `Never` value, a
+    /// type variable or a class unknown to the hierarchy, or a union with
+    /// such a member, fits; strictness for untyped values is
+    /// the "Dynamic in typed class" lint's job (BT-5345).
+    pub(in super::super) fn set_operator_accepts(
+        value: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> Option<bool> {
+        // Like the nominal rules, a value the hierarchy cannot judge — a type
+        // variable placeholder (`T`, BT-4210) or a class it does not know —
+        // is not rejected.
+        let unjudged = |v: &InferredType| match v {
+            InferredType::Dynamic(_) => true,
+            InferredType::Known { class_name, .. } => {
+                super::super::is_type_var_placeholder(class_name, hierarchy)
+                    || (!hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name))
+            }
+            _ => false,
+        };
+        let fits_any = match value {
+            InferredType::Never => true,
+            InferredType::Union { members, .. } => members.iter().any(unjudged),
+            other => unjudged(other),
+        };
+        match declared {
+            InferredType::Negation { .. } => Some(
+                fits_any
+                    || InferredType::intersect(
+                        value,
+                        declared,
+                        super::super::TypeProvenance::Inferred(Span::default()),
+                        Some(hierarchy),
+                        protocol_registry,
+                    ) == *value,
+            ),
+            // A metatype intersection (`P class & Q class`, ADR 0144) keeps
+            // its own slot rule (`metatype_assignable_to`).
+            InferredType::Intersection { members, .. }
+                if members
+                    .iter()
+                    .all(|m| matches!(m, InferredType::Known { .. })) =>
+            {
+                Some(
+                    fits_any
+                        || Self::intersection_classes(members, hierarchy, protocol_registry).all(
+                            |class| {
+                                Self::fits_class_member(value, class, hierarchy, protocol_registry)
+                            },
+                        ),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// The class (non-protocol) members of a stored intersection's
+    /// `members`, in order.
+    pub(in super::super) fn intersection_classes<'a>(
+        members: &'a [InferredType],
+        hierarchy: &'a ClassHierarchy,
+        protocol_registry: Option<&'a ProtocolRegistry>,
+    ) -> impl Iterator<Item = &'a InferredType> + 'a {
+        members.iter().filter(move |m| {
+            matches!(m, InferredType::Known { class_name, .. }
+                if !Self::names_protocol(class_name, hierarchy, protocol_registry))
+        })
+    }
+
+    /// Whether `name` names a protocol: a registered protocol that is not a
+    /// real class ([`Self::is_protocol_type`]), or, with no registry, a
+    /// synthetic protocol entry in the hierarchy.
+    pub(in super::super) fn names_protocol(
+        name: &str,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        hierarchy.is_protocol_class(name)
+            || protocol_registry
+                .is_some_and(|registry| Self::is_protocol_type(name, hierarchy, registry))
+    }
+
+    /// Whether every member of `value` is nominally a `class` (one class
+    /// member of a declared intersection; see [`Self::set_operator_accepts`]).
+    /// A negation is judged by its base (`Symbol \ #a` is a `Symbol`); a
+    /// stored intersection value fits when one of its class members does, or
+    /// when it has none (protocols only). A member the nominal rule cannot
+    /// judge (a class object, a shape) passes (open world, ADR 0100).
+    fn fits_class_member(
+        value: &InferredType,
+        class: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        match value {
+            InferredType::Known { class_name, .. } => {
+                Self::is_type_compatible(class_name, &class.display_name(), hierarchy)
+            }
+            InferredType::Union { members, .. } => members
+                .iter()
+                .all(|m| Self::fits_class_member(m, class, hierarchy, protocol_registry)),
+            InferredType::Negation { base, .. } => {
+                Self::fits_class_member(base, class, hierarchy, protocol_registry)
+            }
+            InferredType::Intersection { members, .. } => {
+                let mut own =
+                    Self::intersection_classes(members, hierarchy, protocol_registry).peekable();
+                own.peek().is_none()
+                    || own.any(|m| Self::fits_class_member(m, class, hierarchy, protocol_registry))
+            }
+            _ => true,
+        }
+    }
+
     // ── Renderers for facts `inference/` detects ──────────────
     //
     // Each of these four takes the plain data record `inference/` built

@@ -22,8 +22,9 @@ TestCase subclass: SetTheoreticDocsExamplesTest
     self assert: (self countOrdered: "abc") equals: 3
 
   // --- `\`: difference over symbols ----------------------------------------
-  // Only pins that the `\` annotation resolves and runs; the checker does not
-  // reject `#north` here today, so this proves no exclusion.
+  // Pins that the `\` annotation resolves and runs. The call-site rejection of
+  // `#north` is a warning, so it is pinned in
+  // `type_checker/tests/bt5360_set_operator_params.rs` (BT-5360).
   testDifferenceParameter =>
     self assert: (self describeHeading: #south) equals: "south"
 

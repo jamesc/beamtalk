@@ -259,6 +259,13 @@ impl TypeChecker {
             }
         }
 
+        // ADR 0102 / ADR 0068: an intersection-typed receiver (BT-5360).
+        if let Some(ty) =
+            self.infer_intersection_receiver_send(&ctx, &arg_types, binary_operand_check_ran, env)
+        {
+            return ty;
+        }
+
         // A standalone singleton (in)equality send (`flag := unionVar
         // =:= #west`) is statically decidable when `#west` can never be a member
         // of the union — but `infer_union_message_send` short-circuits equality
@@ -313,6 +320,88 @@ impl TypeChecker {
         } else {
             DynamicReason::DynamicReceiver
         })
+    }
+
+    /// A send to an intersection-typed receiver (ADR 0102 §1, ADR 0068 §
+    /// Protocol Composition), judged as a send to the member that answers
+    /// the selector: a class member first (its signature gives the better
+    /// result type), then a protocol member. When no member answers, the
+    /// send is judged against the first class member, whose ordinary path
+    /// reports the DNU (and keeps that path's open-world downgrades). `None`
+    /// when the receiver is not an intersection or no member has a name to
+    /// dispatch on. A value of an intersection is a value of every member,
+    /// so it understands a selector when any member does.
+    fn infer_intersection_receiver_send(
+        &mut self,
+        ctx: &SendCtx<'_>,
+        arg_types: &[InferredType],
+        binary_operand_check_ran: bool,
+        env: &mut TypeEnv,
+    ) -> Option<InferredType> {
+        let InferredType::Intersection { members, .. } = ctx.receiver_ty else {
+            return None;
+        };
+        let hierarchy = ctx.hierarchy;
+        let selector = ctx.selector_name.as_str();
+        let named = |m: &&InferredType| matches!(m, InferredType::Known { .. });
+        let protocol_registry = self.protocol_registry.as_deref();
+        let is_protocol = |m: &InferredType| {
+            m.as_known()
+                .is_some_and(|n| Self::names_protocol(n, hierarchy, protocol_registry))
+        };
+        let answers = |this: &Self, m: &InferredType| {
+            let Some(name) = m.as_known() else {
+                return false;
+            };
+            match this.protocol_send_resolution(name, selector, hierarchy) {
+                Some(ProtocolSendResolution::Protocol | ProtocolSendResolution::Object) => true,
+                Some(ProtocolSendResolution::Unknown) => false,
+                None => hierarchy
+                    .resolves_selector(super::super::method_resolution_class(name), selector),
+            }
+        };
+        let target = members
+            .iter()
+            .filter(named)
+            .filter(|m| !is_protocol(m))
+            .chain(members.iter().filter(named).filter(|m| is_protocol(m)))
+            .find(|m| answers(self, m))
+            .or_else(|| {
+                members
+                    .iter()
+                    .filter(named)
+                    .find(|m| !is_protocol(m))
+                    .or_else(|| members.iter().find(named))
+            })?;
+        let InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } = target
+        else {
+            return None;
+        };
+        let member_ctx = SendCtx {
+            receiver_ty: target,
+            ..*ctx
+        };
+        Some(
+            match self.infer_known_receiver_send(
+                &member_ctx,
+                class_name,
+                type_args,
+                arg_types,
+                binary_operand_check_ran,
+                env,
+            ) {
+                ControlFlow::Break(ty) => ty,
+                ControlFlow::Continue(unannotated) => InferredType::Dynamic(if unannotated {
+                    DynamicReason::UnannotatedReturn
+                } else {
+                    DynamicReason::DynamicReceiver
+                }),
+            },
+        )
     }
 
     /// ADR 0102 §5 and ADR 0147: the receiver type a send is judged under.
