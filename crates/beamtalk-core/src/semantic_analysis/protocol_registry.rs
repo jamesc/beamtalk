@@ -793,7 +793,9 @@ impl ProtocolRegistry {
         // at the override's definition, because the class really does answer
         // a type the protocol does not promise.
         for req in protocol
-            .methods.iter().collect::<Vec<_>>()
+            .methods
+            .iter()
+            .collect::<Vec<_>>()
             .into_iter()
             .chain(protocol.provided.iter().collect::<Vec<_>>())
         {
@@ -903,8 +905,7 @@ impl ProtocolRegistry {
         let Some(protocol) = self.get(protocol_name) else {
             return false;
         };
-        Self::missing_conformance_selectors(class_name, protocol, hierarchy)
-            .is_empty()
+        Self::missing_conformance_selectors(class_name, protocol, hierarchy).is_empty()
     }
 
     /// Check if the *class side* of a class conforms to a protocol.
@@ -1921,5 +1922,4 @@ Value subclass: Version
         assert!(registry.has_protocol("JsonRepresentable"));
         assert!(registry.is_seeded_only("JsonRepresentable"));
     }
-
 }
