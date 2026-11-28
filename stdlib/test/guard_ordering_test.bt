@@ -75,7 +75,7 @@ TestCase subclass: GuardOrderingTest
     self assert: (self ascending: {2.5, 1}) equals: #notAscending
 
   testFloatAgainstOtherKindFallsThrough =>
-    self assert: (self aboveFive: 5.5) equals: #big
+    self assert: (self belowM: 5.5) equals: #other
     self assert: (self ascending: {2.5, "a"}) equals: #other
     self assert: (self ascending: {2.5, nil}) equals: #other
     self assert: (self nested: {2.5} limit: #a) equals: #incomparable
