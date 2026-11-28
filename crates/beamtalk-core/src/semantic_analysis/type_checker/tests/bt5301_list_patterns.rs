@@ -193,7 +193,12 @@ fn list_pattern_inside_tuple_destructure_types_head_and_tail() {
 fn wrong_use_of_nested_head_is_diagnosed() {
     // `h` is an Integer, so `h foo` is a does-not-understand hint/warning.
     let diags = tuple_method("Integer", "p match: [{#ok, #(h | _)} -> h foo; _ -> 0]");
-    assert!(diags.iter().any(|d| d.message.contains("foo")), "{diags:?}");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("Integer") && d.message.contains("foo")),
+        "{diags:?}"
+    );
 }
 
 #[test]
@@ -256,4 +261,16 @@ fn nested_variable_shadowing_the_scrutinee_resets_to_dynamic() {
         "typed Object subclass: Demo\n  class run: p :: Tuple(Symbol, Object) -> String =>\n    p match: [{#ok, p} -> p; _ -> \"\"]\n",
     );
     assert_eq!(mismatches(&diags), 0, "{diags:?}");
+}
+
+#[test]
+fn result_payload_variables_are_typed() {
+    let ok = analyse_diags(
+        "typed Object subclass: Demo\n  class run: r :: Result(Integer, String) -> String =>\n    r match: [Result ok: v -> v; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&ok), 1, "{ok:?}");
+    let err = analyse_diags(
+        "typed Object subclass: Demo\n  class run: r :: Result(String, Integer) -> String =>\n    r match: [Result error: e -> e; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&err), 1, "{err:?}");
 }

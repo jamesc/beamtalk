@@ -51,23 +51,24 @@ impl TypeChecker {
         }
     }
 
-    /// Bind the variables of a destructuring assignment, typing flat tuple
-    /// patterns from the right-hand side's positional type (BT-4487).
+    /// Bind the variables of a destructuring assignment from the right-hand
+    /// side's type (BT-4487, BT-5351).
     ///
-    /// A plain-variable element of a `{a, b}` pattern is typed like
-    /// `t at: i` would be (see `infer_literal_index_tuple_at`), except that an
-    /// `Object`, `Dynamic` or unresolved-generic position binds as
+    /// Every plain variable is typed by the one position walk
+    /// (`narrow_in_position`), at any depth: a tuple element is typed like
+    /// `t at: i` would be (see `infer_literal_index_tuple_at`), a list element
+    /// is `T` and a list tail `List(T)` over a `List(T)`, a map value takes its
+    /// shape type, and a `Result ok:`/`error:` slot its payload type. An
+    /// `Object`, `Dynamic`, unresolved-generic or unknown position binds as
     /// `Dynamic(Unknown)`: `Object` is never a useful typed-send target.
     ///
     /// `Nil` is dropped from the right-hand side (a nil value raises
-    /// `#pattern_mismatch`). The result must be a `Tuple(..)` whose arity
-    /// equals the pattern's, or a union whose every member is one; element
-    /// types are then the per-position union. Anything else (bare `Tuple`,
-    /// arity mismatch, mixed union, non-tuple patterns) falls back to
-    /// [`Self::bind_pattern_vars`]. Wildcard and literal elements bind nothing.
-    /// Nested positions (a list pattern inside a tuple, a tuple inside a
-    /// list) are typed by the same walk (BT-5351), including list patterns:
-    /// over a `List(T)` an element is `T` and the tail `List(T)`.
+    /// `#pattern_mismatch`). A tuple position needs a `Tuple(..)` of the
+    /// pattern's arity, or a union whose every member is one (the element type
+    /// is then the per-position union); otherwise its variables stay
+    /// `Dynamic`, as [`Self::bind_pattern_vars`] left them. Wildcard and
+    /// literal elements bind nothing, and `x :: T` is left to
+    /// `bind_annotated_destructure_vars`.
     pub(in crate::semantic_analysis::type_checker) fn bind_destructure_vars(
         &mut self,
         pattern: &Pattern,
