@@ -3359,15 +3359,15 @@ Most code never needs either operator: the checker infers them for you (see the 
 countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
 ```
 
-At a call site the checker tests both halves. `self countOrdered: "abc"` compiles (a `String` is a `Collection` and is `Comparable`). `self countOrdered: 42` is rejected (`Argument 1 of 'countOrdered:' … expects Collection(Object) & Comparable, got Integer`), and `self countOrdered: #(1, 2)` is rejected because `List does not conform to protocol Comparable`. Inside the method, `items` is typed as the intersection; the checker does not report a DNU for sends to an intersection-typed receiver today, so the constraint is enforced at call sites, not on the body. Use a plain protocol type when only one half matters; `&` earns its keep when a class constraint and a protocol constraint both do. Two unrelated sealed classes intersect to `Never`, so `Integer & String` is never useful.
+At a call site the checker tests both halves. `self countOrdered: "abc"` compiles (a `String` is a `Collection` and is `Comparable`). `self countOrdered: 42` is rejected with an `Argument 1 of 'countOrdered:' … expects Collection(Object) & Comparable, got Integer` diagnostic, and `self countOrdered: #(1, 2)` is rejected because `List does not conform to protocol Comparable`. The wording of these messages may change. Inside the method, `items` is typed as the intersection; the checker does not report a DNU for sends to an intersection-typed receiver today, so the constraint is enforced at call sites, not on the body. Use a plain protocol type when only one half matters; `&` earns its keep when a class constraint and a protocol constraint both do. Two unrelated sealed classes intersect to `Never`, so `Integer & String` is never useful.
 
-**`\` — a symbol parameter with some members ruled out.** Only symbol singletons can be subtracted, and only from `Symbol` (or from an earlier `\`-chain). `Object \ Number` is not defined; see the limit above.
+**`\` — documenting a symbol set with members ruled out.** Only symbol singletons can be subtracted, and only from `Symbol` (or from an earlier `\`-chain). `Object \ Number` is not defined; see the limit above.
 
 ```beamtalk
 describeHeading: heading :: Symbol \ #north -> String => heading asString
 ```
 
-For a closed set of tags, prefer a [`type` alias](#named-type-aliases-type-declarations-adr-0108) over a union written inline; reach for `\` when the set is *open* and you only want to exclude a few reserved members (`type PublicTag = Symbol \ (#reserved | #internal)`).
+Today the annotation is documentation plus a narrowing target: the checker does not reject a call that passes `#north` to this parameter, or a plain `Symbol`. It does check the type when a value flows into an annotated local, as in the next example, where a plain `Symbol` draws a `Type mismatch` warning until a guard has narrowed it. For a closed set of tags, prefer a [`type` alias](#named-type-aliases-type-declarations-adr-0108) of a union; reach for `\` when the set is *open* and you want to exclude a few reserved members (`type PublicTag = Symbol \ (#reserved | #internal)`).
 
 **What the checker infers.** The same operators appear in inferred types and diagnostics, so you can read them without having written them:
 

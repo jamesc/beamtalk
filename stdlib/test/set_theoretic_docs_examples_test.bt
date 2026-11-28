@@ -22,6 +22,8 @@ TestCase subclass: SetTheoreticDocsExamplesTest
     self assert: (self countOrdered: "abc") equals: 3
 
   // --- `\`: difference over symbols ----------------------------------------
+  // Only pins that the `\` annotation resolves and runs; the checker does not
+  // reject `#north` here today, so this proves no exclusion.
   testDifferenceParameter =>
     self assert: (self describeHeading: #south) equals: "south"
 
