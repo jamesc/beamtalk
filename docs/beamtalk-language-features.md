@@ -3349,6 +3349,45 @@ The lexer also greedily merges `\\` (two backslashes) into the Smalltalk modulo 
 
 Difference types show up in [Control Flow Narrowing](#control-flow-narrowing) too: the false branch of a singleton equality test (`x =:= #foo`) narrows `x` to `Symbol \ #foo`, and hover displays that co-finite type directly.
 
+#### When to write `&` or `\`
+
+Most code never needs either operator: the checker infers them for you (see the last part of this section). Write one by hand in two cases.
+
+**`&` — a parameter that must satisfy a class *and* a protocol.** `Collection(Object) & Comparable` ([ADR 0068](ADR/0068-parametric-types-and-protocols.md) § Protocol Composition) accepts a value only if it is a collection *and* conforms to `Comparable`:
+
+```beamtalk
+countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
+```
+
+At a call site the checker tests both halves. `self countOrdered: "abc"` compiles (a `String` is a `Collection` and is `Comparable`). `self countOrdered: 42` is rejected with an `Argument 1 of 'countOrdered:' … expects Collection(Object) & Comparable, got Integer` diagnostic, and `self countOrdered: #(1, 2)` is rejected because `List does not conform to protocol Comparable`. The wording of these messages may change. Inside the method, `items` is typed as the intersection; the checker does not report a DNU for sends to an intersection-typed receiver today, so the constraint is enforced at call sites, not on the body. Use a plain protocol type when only one half matters; `&` earns its keep when a class constraint and a protocol constraint both do. Two unrelated sealed classes intersect to `Never`, so `Integer & String` is never useful.
+
+**`\` — documenting a symbol set with members ruled out.** Only symbol singletons can be subtracted, and only from `Symbol` (or from an earlier `\`-chain). `Object \ Number` is not defined; see the limit above.
+
+```beamtalk
+describeHeading: heading :: Symbol \ #north -> String => heading asString
+```
+
+Today the annotation is documentation plus a narrowing target: the checker does not reject a call that passes `#north` to this parameter, or a plain `Symbol`. It does check the type when a value flows into an annotated local, as in the next example, where a plain `Symbol` draws a `Type mismatch` warning until a guard has narrowed it. For a closed set of tags, prefer a [`type` alias](#named-type-aliases-type-declarations-adr-0108) of a union; reach for `\` when the set is *open* and you want to exclude a few reserved members (`type PublicTag = Symbol \ (#reserved | #internal)`).
+
+**What the checker infers.** The same operators appear in inferred types and diagnostics, so you can read them without having written them:
+
+```beamtalk
+stopOrGo: signal :: Symbol -> String =>
+  signal =:= #stop ifTrue: [^"stopped"]
+  rest :: Symbol \ #stop := signal   // narrowed by the guard, so this is accepted
+  rest asString
+
+incrementIfInteger: x :: Object -> Integer =>
+  (x isKindOf: Integer) ifFalse: [^0]
+  x + 1                              // x is Integer for the rest of the method
+```
+
+- After `signal =:= #stop ifTrue: [^...]` (or `==`), `signal` is `Symbol \ #stop` for the rest of the method. Annotating a local with a *narrower* type than the checker knows, such as `kept :: #stop := signal` after the guard, reports `Type mismatch: declared as #stop, got Symbol \ #stop`.
+- After `(x isKindOf: Foo) ifTrue: [^...]`, the checker tracks the rest of the method as `T \ Foo`. It appears in diagnostics (for example ``comparison can never be true: `Object \ Integer` is never a `Integer` ``) but it is a display of the narrowing, not a type you can usefully annotate by hand.
+- A `match:` over a closed singleton union reports what its arms left out, again as a residual: with arms for `#north`, `#south` and `#east` only, a scrutinee typed `#north | #south | #east | #west` gets the advisory warning ``non-exhaustive match: `#west` is not handled (residual type: `#west`)``. Add the missing arm or a `_ ->` wildcard.
+
+The examples above are compiled with the rest of the stdlib tests, in `stdlib/test/set_theoretic_docs_examples_test.bt`. The residual warning is a warning, so it is pinned separately in `test-package-compiler/cases/set_theoretic_operators/main.bt`. See [ADR 0102](ADR/0102-set-theoretic-type-operators.md) for the operators and [ADR 0068](ADR/0068-parametric-types-and-protocols.md) for protocols.
+
 ### Named Type Aliases (`type` Declarations) (ADR 0108)
 
 A `type` declaration names an existing type annotation for reuse across signatures:
