@@ -16,13 +16,13 @@ fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
 
 # guard <mode|-> <caller>: exit status of the guard (mode '-' = unset)
 guard() {
-    local mode="$1" caller="$2"
+    local mode="$1" caller="$2" kind="${3:-}"
     if [ "${mode}" = - ]; then
         env -u RELEASE_PUBLISH_MODE GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF="${caller}" \
-            "${here}/publish-guard.sh" test >/dev/null 2>&1
+            "${here}/publish-guard.sh" test ${kind:+"${kind}"} >/dev/null 2>&1
     else
         RELEASE_PUBLISH_MODE="${mode}" GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF="${caller}" \
-            "${here}/publish-guard.sh" test >/dev/null 2>&1
+            "${here}/publish-guard.sh" test ${kind:+"${kind}"} >/dev/null 2>&1
     fi
 }
 PROMOTE="o/r/.github/workflows/promote.yml@refs/heads/main"
@@ -36,6 +36,16 @@ guard promote "o/r/.github/workflows/promote.yml@refs/heads/feature" \
     && fail "promote: promote.yml on a branch was allowed" || pass "promote: promote.yml off main is refused"
 guard promote "x/r/.github/workflows/promote.yml@refs/heads/main" \
     && fail "promote: another repo's promote.yml was allowed" || pass "promote: another repo is refused"
+# Rolling channel (nightly, BT-5325): nightly.yml on main is allowed, only there.
+NIGHTLY="o/r/.github/workflows/nightly.yml@refs/heads/main"
+guard legacy "${NIGHTLY}" rolling && pass "legacy: nightly.yml may publish the rolling release" || fail "legacy refused nightly.yml (rolling)"
+guard promote "${NIGHTLY}" rolling && pass "promote: nightly.yml on main may publish the rolling release" || fail "promote refused nightly.yml (rolling)"
+guard promote "${PROMOTE}" rolling && pass "promote: promote.yml may still publish the rolling release" || fail "promote refused promote.yml (rolling)"
+guard promote "${NIGHTLY}" && fail "promote: nightly.yml was allowed to publish a non-rolling channel" || pass "promote: nightly.yml is refused for a non-rolling channel"
+guard promote "o/r/.github/workflows/nightly.yml@refs/heads/feature" rolling \
+    && fail "promote: nightly.yml off main was allowed" || pass "promote: nightly.yml off main is refused (rolling)"
+guard promote "${RELEASE}" rolling && fail "promote: release.yml was allowed (rolling)" || pass "promote: release.yml is refused (rolling)"
+guard promote "${PROMOTE}" bogus && fail "an unknown kind was allowed" || pass "an unknown kind is refused"
 guard bogus "${PROMOTE}" && fail "an unknown mode was allowed" || pass "an unknown mode is refused"
 
 # ─── verify-release-assets.sh ────────────────────────────────────────────
