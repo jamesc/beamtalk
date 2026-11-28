@@ -5782,6 +5782,17 @@ The `...identifier` syntax in array destructuring captures remaining elements:
 
 The rest element must be the last in the pattern. Rest patterns are supported in destructuring assignment only — they are not yet supported in `match:` arms.
 
+**Rest over a List (BT-5346).** `...rest` slices the value it destructures and keeps its kind: an Array gives an Array, a List gives a List. This holds for both `#[...]` and `#(...)` patterns, so the pattern brackets do not decide the result.
+
+```beamtalk
+#(a, ...rest) := #(1, 2, 3)    // a = 1, rest = #(2, 3)
+#(a, ...rest) := #[1, 2, 3]    // a = 1, rest = #[2, 3]
+#[a, ...rest] := #(1, 2, 3)    // a = 1, rest = #(2, 3)
+#(a, b, ...rest) := #(1, 2)    // rest = #()
+```
+
+A source with fewer elements than the positional slots raises `#index_out_of_bounds` from the positional read. A source that is neither a List nor an Array (`#(...rest) := 42`) raises a structured `#type_error`, never an internal error. For an exact list shape, use a cons pattern (`#(h | t) := xs`, see [List Patterns](#list-patterns-bt-5301)).
+
 **Duplicate names in destructuring patterns (BT-5052, BT-5050).** Every element and rest name in a destructuring array pattern must be distinct. `#[a, a] := #[1, 2]` and `#[a, ...a] := #[1, 2, 3]` are compile errors ("Variable 'a' is bound multiple times in pattern"). Nested arrays are covered: `#[a, #[b, a]] := ...` is also an error. `match:` arms are unaffected — `#[a, a] -> ...` still matches only when both elements are equal.
 
 > **Note:** Tuple destructuring works in both assignment (`{x, y} := expr`) and `match:` arms. A tuple pattern may end with a trailing comma (`{x, y,} := expr`), like the tuple literal it mirrors. `collect:` with pattern blocks is not yet supported.

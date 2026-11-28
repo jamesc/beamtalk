@@ -467,3 +467,20 @@ slice_from_negative_index_test() ->
 slice_from_non_integer_index_test() ->
     A = make_array([1, 2, 3]),
     ?assertBtError(type_error, beamtalk_array:slice_from(A, <<"1">>)).
+
+%% BT-5346: a List source slices to a List.
+slice_from_list_test() ->
+    ?assertEqual([3, 4], beamtalk_array:slice_from([1, 2, 3, 4], 3)),
+    ?assertEqual([1, 2], beamtalk_array:slice_from([1, 2], 1)).
+
+slice_from_list_past_end_test() ->
+    ?assertEqual([], beamtalk_array:slice_from([1, 2], 3)),
+    ?assertEqual([], beamtalk_array:slice_from([], 1)).
+
+slice_from_list_zero_index_test() ->
+    ?assertBtError(index_out_of_bounds, beamtalk_array:slice_from([1], 0)).
+
+slice_from_unsliceable_test() ->
+    ?assertBtError(type_error, beamtalk_array:slice_from(42, 1)),
+    ?assertBtError(type_error, beamtalk_array:slice_from(<<"abc">>, 1)),
+    ?assertBtError(type_error, beamtalk_array:slice_from(nil, 1)).
