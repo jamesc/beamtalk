@@ -1,0 +1,140 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5355: an ordering `when:` guard (`<`, `>`, `<=`, `>=`) orders only what
+// the same comparison orders outside a guard: numbers (and characters, which
+// are codepoints) against numbers, a `String` against a `String`, a `Symbol`
+// against a `Symbol`. Any other pair raises outside a guard, so in a guard
+// the arm falls through instead of comparing by Erlang term order (where an
+// atom such as `nil` sorts above every number). Scrutinees go through
+// `Object`-typed helpers so the type checker does not see literal kinds.
+
+TestCase subclass: GuardOrderingTest
+
+  // --- one operand against a literal ---
+  aboveFive: x :: Object -> Symbol =>
+    x match: [
+      n when: [n > 5] -> #big;
+      n when: [n <= 5] -> #small;
+      _ -> #other
+    ]
+
+  belowM: x :: Object -> Symbol =>
+    x match: [
+      s when: [s < "m"] -> #early;
+      s when: [s >= "m"] -> #late;
+      _ -> #other
+    ]
+
+  beforeSymbolM: x :: Object -> Symbol =>
+    x match: [
+      s when: [s < #m] -> #early;
+      s when: [s >= #m] -> #late;
+      _ -> #other
+    ]
+
+  // --- both operands unknown ---
+  ascending: pair :: Object -> Symbol =>
+    pair match: [
+      {a, b} when: [a < b] -> #ascending;
+      {a, b} when: [a >= b] -> #notAscending;
+      _ -> #other
+    ]
+
+  // --- a guard in a match: nested in an arm body ---
+  nested: x :: Object limit: limit :: Object -> Symbol =>
+    x match: [
+      {n} -> limit match: [
+        l when: [n > l] -> #over;
+        l when: [n <= l] -> #within;
+        _ -> #incomparable
+      ];
+      _ -> #notATuple
+    ]
+
+  // --- a guard over arithmetic ---
+  nextAboveFive: x :: Object -> Symbol =>
+    x match: [
+      n when: [(n + 1) > 5] -> #big;
+      _ -> #other
+    ]
+
+  testIntegerOrders =>
+    self assert: (self aboveFive: 7) equals: #big
+    self assert: (self aboveFive: 5) equals: #small
+
+  testIntegerAgainstOtherKindFallsThrough =>
+    self assert: (self ascending: {1, "a"}) equals: #other
+    self assert: (self ascending: {1, #a}) equals: #other
+    self assert: (self ascending: {1, {2}}) equals: #other
+
+  testFloatOrders =>
+    self assert: (self aboveFive: 5.5) equals: #big
+    self assert: (self aboveFive: 4.5) equals: #small
+    self assert: (self ascending: {1, 2.5}) equals: #ascending
+    self assert: (self ascending: {2.5, 1}) equals: #notAscending
+
+  testFloatAgainstOtherKindFallsThrough =>
+    self assert: (self belowM: 5.5) equals: #other
+    self assert: (self ascending: {2.5, "a"}) equals: #other
+    self assert: (self ascending: {2.5, nil}) equals: #other
+    self assert: (self nested: {2.5} limit: #a) equals: #incomparable
+
+  testCharacterOrdersAsCodepoint =>
+    self assert: (self ascending: {$a, $b}) equals: #ascending
+    self assert: (self ascending: {$a, 98}) equals: #ascending
+
+  testNilFallsThrough =>
+    self assert: (self aboveFive: nil) equals: #other
+    self assert: (self ascending: {nil, 5}) equals: #other
+    self assert: (self ascending: {5, nil}) equals: #other
+    self assert: (self ascending: {nil, nil}) equals: #other
+
+  testBooleanFallsThrough =>
+    self assert: (self aboveFive: true) equals: #other
+    self assert: (self aboveFive: false) equals: #other
+    self assert: (self ascending: {true, false}) equals: #other
+
+  testStringOrders =>
+    self assert: (self belowM: "apple") equals: #early
+    self assert: (self belowM: "zebra") equals: #late
+    self assert: (self ascending: {"abc", "abd"}) equals: #ascending
+    self assert: (self ascending: {"b", "a"}) equals: #notAscending
+
+  testStringAgainstOtherKindFallsThrough =>
+    self assert: (self aboveFive: "x") equals: #other
+    self assert: (self belowM: 5) equals: #other
+    self assert: (self belowM: #a) equals: #other
+    self assert: (self ascending: {"a", 5}) equals: #other
+
+  testSymbolOrders =>
+    self assert: (self beforeSymbolM: #apple) equals: #early
+    self assert: (self beforeSymbolM: #zebra) equals: #late
+    self assert: (self ascending: {#a, #b}) equals: #ascending
+
+  testSymbolAgainstOtherKindFallsThrough =>
+    self assert: (self aboveFive: #big) equals: #other
+    self assert: (self beforeSymbolM: nil) equals: #other
+    self assert: (self beforeSymbolM: true) equals: #other
+    self assert: (self beforeSymbolM: "a") equals: #other
+    self assert: (self ascending: {#a, "a"}) equals: #other
+
+  testMixedKindsFallThrough =>
+    self assert: (self ascending: {1, #x}) equals: #other
+    self assert: (self ascending: {#x, "s"}) equals: #other
+    self assert: (self ascending: {{1}, {2}}) equals: #other
+    self assert: (self ascending: {#(1), #(2)}) equals: #other
+
+  testNestedMatchGuard =>
+    self assert: (self nested: {7} limit: 5) equals: #over
+    self assert: (self nested: {3} limit: 5) equals: #within
+    self assert: (self nested: {nil} limit: 5) equals: #incomparable
+    self assert: (self nested: {7} limit: nil) equals: #incomparable
+    self assert: (self nested: {"b"} limit: "a") equals: #over
+    self assert: (self nested: {"b"} limit: 5) equals: #incomparable
+    self assert: (self nested: {#b} limit: #a) equals: #over
+    self assert: (self nested: {#b} limit: "a") equals: #incomparable
+
+  testArithmeticGuardOperand =>
+    self assert: (self nextAboveFive: 5) equals: #big
+    self assert: (self nextAboveFive: nil) equals: #other

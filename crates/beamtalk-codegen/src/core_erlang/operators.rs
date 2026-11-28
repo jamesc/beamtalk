@@ -195,15 +195,24 @@ impl OrderingKind {
     /// [`routing::type_test`], in expression form), so "is a `String`"
     /// has one definition.
     pub(in crate::core_erlang) fn test_doc(self, v: &str) -> Document<'static> {
+        self.test_of(&var(v.to_string()))
+    }
+
+    /// [`Self::test_doc`] over any guard-safe `subject` expression (a
+    /// `when:` guard operand, BT-5355).
+    pub(in crate::core_erlang) fn test_of(self, subject: &Document<'static>) -> Document<'static> {
         let class = match self {
-            Self::Number => return form::call("erlang", "is_number", [var(v.to_string())]),
+            Self::Number => return form::call("erlang", "is_number", [subject.clone()]),
             Self::String => "String",
             Self::Symbol => "Symbol",
         };
         routing::type_test(class)
-            .and_then(|guard| guard_boolean_test(guard, v))
+            .and_then(|guard| guard_boolean_test(guard, subject))
             .unwrap_or_else(|| unreachable!("{class} has a boolean routing guard"))
     }
+
+    /// Every kind, in the order a `when:` guard tests them (BT-5355).
+    pub(in crate::core_erlang) const ALL: [Self; 3] = [Self::Number, Self::String, Self::Symbol];
 }
 
 impl From<ProvenKind> for OrderingKind {
@@ -603,7 +612,7 @@ impl CoreErlangGenerator {
     /// The class whose instance `self` is, for proving `self`'s kind: the
     /// class being compiled in an instance method, `None` in a class method
     /// (where `self` is the class object, never a number or string).
-    fn self_instance_class(&self) -> Option<String> {
+    pub(in crate::core_erlang) fn self_instance_class(&self) -> Option<String> {
         (!self.in_class_method()).then(|| self.class_name())
     }
 

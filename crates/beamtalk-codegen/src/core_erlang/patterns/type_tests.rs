@@ -43,7 +43,7 @@ fn string_tag_size() -> i64 {
 /// `false` belong to `UndefinedObject` and `Boolean`. Shared by the `case`
 /// renderer ([`CoreErlangGenerator::wrap_symbol_test`]) and the expression
 /// renderer ([`guard_boolean_test`]).
-const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
+pub(super) const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
 
 /// The expression form of a routing [`Guard`]: one guard-safe boolean built
 /// only from `erlang` type-test and comparison BIFs, for a site that needs
@@ -54,11 +54,14 @@ const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
 /// ([`CoreErlangGenerator::render_type_test`]) stay the renderers of record;
 /// `patterns::tests::boolean_guard_tests_agree_with_the_case_renderers` runs
 /// both over the same terms.
+///
+/// `subject` is any guard-safe expression, not just a variable: a `when:`
+/// guard cannot bind one, so it repeats the operand (BT-5355).
 pub(in crate::core_erlang) fn guard_boolean_test(
     guard: Guard,
-    var: &str,
+    subject: &Document<'static>,
 ) -> Option<Document<'static>> {
-    let subject = || leaf::var(var.to_string());
+    let subject = || subject.clone();
     match guard {
         Guard::Bif(bif) => Some(form::call("erlang", bif, [subject()])),
         Guard::StringTag => Some(form::call(
