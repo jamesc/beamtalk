@@ -133,7 +133,7 @@ port_forwards() -> ?PORT_FORWARDS.
     %% casts from `beamtalk_protocol_registry:register_protocol/1` /
     %% `unregister_protocol/1` instead of class (de)registration. Maps
     %% protocol name atom -> its `register_protocol/1` `Info` map (`name`,
-    %% `required_methods`, `type_params`, `extending`, ...). Threaded into
+    %% `required_methods`, `type_params`, ...). Threaded into
     %% `diagnostics/3` alongside `classes` (same `class_hierarchy => true`
     %% opt-in — see that function's moduledoc) so the runtime-seeded checker
     %% path can recognise a cross-file protocol instead of only ever seeing

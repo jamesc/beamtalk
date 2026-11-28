@@ -101,7 +101,7 @@ impl TypeChecker {
             Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
                 .get(protocol_name)
                 .and_then(|info| {
-                    info.all_class_requirements(protocol_registry)
+                    info.class_methods.iter().collect::<Vec<_>>()
                         .into_iter()
                         .find(|req| req.selector == sel_name)
                 })

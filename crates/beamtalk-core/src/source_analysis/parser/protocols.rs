@@ -105,7 +105,6 @@ impl Parser {
     /// Syntax:
     /// ```text
     /// Protocol define: <Name>
-    ///   extending: <OtherProtocol>        // optional
     ///   selectorName -> ReturnType
     ///   + other :: Self -> Boolean
     ///   doSomething: arg :: Type -> ReturnType
@@ -127,7 +126,6 @@ impl Parser {
             return ProtocolDefinition {
                 name: Identifier::new("Error", start),
                 type_params: Vec::new(),
-                extending: None,
                 method_signatures: Vec::new(),
                 class_method_signatures: Vec::new(),
                 provided_methods: Vec::new(),
@@ -148,18 +146,30 @@ impl Parser {
         // Collect a trailing end-of-line comment on the declaration header
         // line (e.g. `Protocol define: Sortable // comment`), mirroring the
         // identical handling for `type` declarations. Collected before
-        // `extending:`/the body since those start on their own indented
+        // the body since it starts on their own indented
         // lines and aren't part of the header.
         comments.trailing = self.collect_trailing_comment();
 
-        // Parse optional `extending:` clause
-        let extending = if matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:")
-        {
+        // `extending:` was removed (BT-5354, ADR 0068 amendment). Parse and
+        // discard the clause so the body still parses, and report a targeted
+        // error pointing at intersection types.
+        if matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:") {
+            let kw_span = self.current_token().span();
             self.advance(); // consume `extending:`
-            Some(self.parse_identifier("Expected protocol name after 'extending:'"))
-        } else {
-            None
-        };
+            let parent = self.parse_identifier("Expected protocol name after 'extending:'");
+            self.diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "protocol `extending:` has been removed; compose protocols with an intersection type (`{} & {}`)",
+                        name.name, parent.name
+                    ),
+                    kw_span.merge(parent.span),
+                )
+                .with_hint(
+                    "use an intersection type `P & Q` where both protocols are required, e.g. `x :: Sortable & Comparable`",
+                ),
+            );
+        }
 
         // Parse protocol body: required signatures (no `=>`) and provided
         // methods (`=>` body — ADR 0127 §1).
@@ -173,9 +183,6 @@ impl Parser {
         let mut end = name.span;
         if let Some(tp) = type_params.last() {
             end = end.merge(tp.span);
-        }
-        if let Some(ref ext) = extending {
-            end = end.merge(ext.span);
         }
         if let Some(sig) = method_signatures.last() {
             end = end.merge(sig.span);
@@ -191,7 +198,6 @@ impl Parser {
         ProtocolDefinition {
             name,
             type_params,
-            extending,
             method_signatures,
             class_method_signatures,
             provided_methods,

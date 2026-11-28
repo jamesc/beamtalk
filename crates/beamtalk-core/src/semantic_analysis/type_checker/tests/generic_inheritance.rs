@@ -312,7 +312,6 @@ fn type_param_bounds_conforming_type_no_warning() {
         protocols: vec![crate::ast::ProtocolDefinition {
             name: crate::ast::Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![crate::ast::ProtocolMethodSignature {
                 selector: crate::ast::MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -363,7 +362,6 @@ fn type_param_bounds_non_conforming_type_warns() {
         protocols: vec![crate::ast::ProtocolDefinition {
             name: crate::ast::Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![crate::ast::ProtocolMethodSignature {
                 selector: crate::ast::MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -615,7 +613,6 @@ fn setup_variance_test_env() -> (ClassHierarchy, ProtocolRegistry) {
         name: eco_string("Printable"),
         type_params: vec![],
         type_param_bounds: vec![],
-        extending: None,
         methods: vec![ProtocolMethodRequirement {
             selector: eco_string("asString"),
             arity: 0,

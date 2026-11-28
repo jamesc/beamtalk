@@ -500,7 +500,7 @@ impl TypeChecker {
         let info = registry.get(name)?;
         Some(
             if info
-                .all_conformance_selectors(registry)
+                .conformance_selectors()
                 .iter()
                 .any(|s| s.as_str() == selector)
             {

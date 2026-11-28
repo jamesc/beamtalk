@@ -699,7 +699,6 @@ mod tests {
             name: "Printable".into(),
             type_params: vec![],
             type_param_bounds: vec![],
-            extending: None,
             methods: vec![],
             class_methods: vec![],
             package: None,

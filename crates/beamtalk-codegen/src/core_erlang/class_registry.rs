@@ -784,13 +784,6 @@ impl CoreErlangGenerator {
                 .collect();
             let type_params_doc = Self::meta_atom_list(&type_params);
 
-            // Build extending value
-            let extending_doc: Document<'static> = if let Some(ref ext) = protocol.extending {
-                leaf::atom(ext.name.to_string())
-            } else {
-                Document::Str("'undefined'")
-            };
-
             // Build doc value — propagate doc comments to runtime for protocol class objects
             let doc_doc: Document<'static> = if let Some(ref doc) = protocol.doc_comment {
                 leaf::binary_lit(doc)
@@ -814,8 +807,6 @@ impl CoreErlangGenerator {
                 provided_methods_doc,
                 ", 'type_params' => ",
                 type_params_doc,
-                ", 'extending' => ",
-                extending_doc,
                 ", 'doc' => ",
                 doc_doc,
                 "}~) in",

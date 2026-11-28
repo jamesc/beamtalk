@@ -2182,8 +2182,7 @@ protocol_setup() ->
             #{selector => 'printString', arity => 0}
         ],
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     #{
         proto_name => ProtoName,

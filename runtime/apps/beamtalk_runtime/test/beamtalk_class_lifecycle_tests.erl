@@ -114,8 +114,7 @@ class_removed_unregisters_protocol_by_module_test_() ->
                     name => 'BT3105LifecycleProto',
                     module => Module,
                     required_methods => [],
-                    type_params => [],
-                    extending => undefined
+                    type_params => []
                 }),
                 ?assert(beamtalk_protocol_registry:is_protocol('BT3105LifecycleProto')),
 
@@ -210,8 +209,7 @@ class_removed_purges_all_registries_together_test_() ->
                         name => ClassName,
                         module => Module,
                         required_methods => [],
-                        type_params => [],
-                        extending => undefined
+                        type_params => []
                     }),
 
                     CompilerOk = compiler_server_available(),

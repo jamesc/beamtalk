@@ -706,8 +706,7 @@ protocol_setup() ->
         module => nav_test_protocol_mod,
         required_methods => [#{selector => 'printOn:', arity => 1}],
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ok.
 

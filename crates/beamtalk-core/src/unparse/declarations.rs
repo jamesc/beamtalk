@@ -504,12 +504,6 @@ fn unparse_protocol_definition(protocol: &ProtocolDefinition) -> Document<'stati
         docs.push(unparse_comment(trail));
     }
 
-    // `extending: ParentProtocol`
-    if let Some(ext) = &protocol.extending {
-        docs.push(line());
-        docs.push(docvec!["  extending: ", leaf::ident(&ext.name)]);
-    }
-
     // Instance and class method signatures (indented by 2 spaces). Tracked
     // across both lists with a single `first_signature` flag so a blank
     // line is preserved at the instance/class boundary too (a `class`

@@ -411,7 +411,7 @@ fn resolve_signature(
         let registry = lookup.protocol_registry;
         if let Some(requirement) = registry
             .get(protocol_name)
-            .and_then(|protocol| protocol.find_class_requirement(registry, selector_name))
+            .and_then(|protocol| protocol.find_class_requirement(selector_name))
         {
             return Some(build_requirement_signature_help(
                 requirement,

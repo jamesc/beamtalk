@@ -220,7 +220,6 @@ fn test_is_protocol_type_with_registered_protocol_classes() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -301,7 +300,6 @@ fn setup_json_class_side_fixture(
             ProtocolDefinition {
                 name: Identifier::new("Printable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],
@@ -320,7 +318,6 @@ fn setup_json_class_side_fixture(
             ProtocolDefinition {
                 name: Identifier::new("Serializable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("serialize".into()),
                     parameters: vec![],
@@ -605,7 +602,6 @@ fn test_protocol_typed_param_non_conforming_still_warns() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Serializable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("serialize".into()),
                 parameters: vec![],
@@ -708,7 +704,6 @@ fn setup_intersection_param_fixture() -> (
             ProtocolDefinition {
                 name: Identifier::new("Printable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],
@@ -727,7 +722,6 @@ fn setup_intersection_param_fixture() -> (
             ProtocolDefinition {
                 name: Identifier::new("Serializable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("serialize".into()),
                     parameters: vec![],
@@ -749,7 +743,6 @@ fn setup_intersection_param_fixture() -> (
             ProtocolDefinition {
                 name: Identifier::new("Describable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("printString".into()),
                     parameters: vec![],

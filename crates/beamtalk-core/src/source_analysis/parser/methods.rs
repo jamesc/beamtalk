@@ -180,11 +180,7 @@ impl Parser {
                 Some((selector, vec![param]))
             }
             // Keyword: `at: index put: value` or `deposit: amount :: Integer`
-            TokenKind::Keyword(kw) => {
-                // Protocol bodies: `extending:` is the protocol extension keyword.
-                if in_protocol && kw == "extending:" {
-                    return None;
-                }
+            TokenKind::Keyword(_) => {
                 let mut keywords = Vec::new();
                 let mut parameters = Vec::new();
 

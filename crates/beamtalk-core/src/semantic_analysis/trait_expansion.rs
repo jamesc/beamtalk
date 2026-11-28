@@ -1602,7 +1602,7 @@ fn check_protocol_provisions(
     // set `check_conformance_to_protocol` uses for the same reason.
     let mut allowed_self_sends: HashSet<String> = HashSet::new();
     if let Some(info) = protocol_registry.get(&protocol.name.name) {
-        for selector in info.all_conformance_selectors(protocol_registry) {
+        for selector in info.conformance_selectors() {
             allowed_self_sends.insert(selector.to_string());
         }
     } else {

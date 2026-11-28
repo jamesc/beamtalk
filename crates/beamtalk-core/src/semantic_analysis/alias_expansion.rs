@@ -617,7 +617,6 @@ mod tests {
             name: "Mapping".into(),
             type_params: vec!["Key".into()],
             type_param_bounds: vec![None],
-            extending: None,
             methods: vec![ProtocolMethodRequirement {
                 selector: "at:".into(),
                 arity: 1,

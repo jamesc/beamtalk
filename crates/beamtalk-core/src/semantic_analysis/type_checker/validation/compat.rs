@@ -479,7 +479,7 @@ impl TypeChecker {
                     ClassObjectType::Protocol(protocol_name) => {
                         match (registry.get(protocol_name), registry.get(declared_base)) {
                             (Some(value_protocol), Some(declared_protocol)) => value_protocol
-                                .subsumes_conformance_to(declared_protocol, registry, hierarchy),
+                                .subsumes_conformance_to(declared_protocol, hierarchy),
                             _ => false,
                         }
                     }
