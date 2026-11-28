@@ -17,13 +17,11 @@
 TestCase subclass: SetTheoreticDocsExamplesTest
 
   // --- `&`: protocol composition (ADR 0068) -------------------------------
-
   testIntersectionParameterAcceptsConformingCollection =>
     // A String is a Collection and is Comparable, so it satisfies both halves.
     self assert: (self countOrdered: "abc") equals: 3
 
   // --- `\`: difference over symbols ----------------------------------------
-
   testDifferenceParameter =>
     self assert: (self describeHeading: #south) equals: "south"
 
@@ -32,14 +30,13 @@ TestCase subclass: SetTheoreticDocsExamplesTest
     self assert: (self stopOrGo: #go) equals: "go"
 
   // --- narrowing by `isKindOf:` --------------------------------------------
-
   testKindGuardNarrows =>
     self assert: (self incrementIfInteger: 41) equals: 42
     self assert: (self incrementIfInteger: "x") equals: 0
 
   // --- examples under test -------------------------------------------------
-
-  countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
+  countOrdered: items :: Collection(Object) & Comparable -> Integer =>
+    items size
 
   describeHeading: heading :: Symbol \ #north -> String => heading asString
 
