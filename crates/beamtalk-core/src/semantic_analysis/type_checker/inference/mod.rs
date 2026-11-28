@@ -1023,7 +1023,7 @@ impl TypeChecker {
             Expression::DestructureAssignment { pattern, value, .. } => {
                 let value_ty = self.infer_expr(value, hierarchy, env, in_abstract_method);
                 self.bind_destructure_vars(pattern, &value_ty, hierarchy, env);
-                self.bind_map_pattern_types(pattern, &value_ty);
+                self.warn_map_pattern_keys(pattern, &value_ty);
                 self.bind_annotated_destructure_vars(pattern, &value_ty, hierarchy, env);
                 self.widen_optional_map_key_types(pattern, &value_ty, hierarchy, env);
                 InferredType::Dynamic(DynamicReason::Unknown)

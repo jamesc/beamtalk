@@ -298,12 +298,14 @@ impl TypeChecker {
         env: &mut TypeEnv,
     ) {
         match pattern {
+            // A pattern variable always shadows an outer local of its name,
+            // so an unknown or `Object` position resets it to `Dynamic`.
             Pattern::Variable(id) => {
-                if let Some(pos) = position
-                    && !Self::is_dynamic_position(pos, hierarchy)
-                {
-                    env.set_local(id.name.clone(), pos.clone());
-                }
+                let bound = match position {
+                    Some(pos) if !Self::is_dynamic_position(pos, hierarchy) => pos.clone(),
+                    _ => InferredType::Dynamic(DynamicReason::Unknown),
+                };
+                env.set_local(id.name.clone(), bound);
             }
             Pattern::Type { binding, class, .. } if narrow_types => {
                 self.narrow_type_pattern(binding, class, position, hierarchy, env);
@@ -898,7 +900,7 @@ impl TypeChecker {
                 Self::bind_pattern_vars(&arm.pattern, &mut arm_env);
                 // ADR 0147: a map pattern types its variables from a shape
                 // scrutinee.
-                self.bind_map_pattern_types(&arm.pattern, &residual_scrutinee_ty);
+                self.warn_map_pattern_keys(&arm.pattern, &residual_scrutinee_ty);
 
                 // ADR 0107 Phase A: a `binding :: ClassName`
                 // arm narrows `binding` to `ClassName`, computed the

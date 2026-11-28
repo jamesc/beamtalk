@@ -239,3 +239,21 @@ fn unknown_position_stays_dynamic() {
     );
     assert_eq!(mismatches(&diags), 0, "{diags:?}");
 }
+
+#[test]
+fn nested_map_value_is_typed_from_the_shape() {
+    let diags = analyse_diags(
+        "typed Object subclass: Demo\n  class run: p :: Tuple(Symbol, #{#a => Integer}) -> String =>\n    p match: [{#ok, #{#a => v}} -> v; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&diags), 1, "{diags:?}");
+}
+
+#[test]
+fn nested_variable_shadowing_the_scrutinee_resets_to_dynamic() {
+    // `p` inside the arm is the pattern variable at an `Object` position,
+    // not the scrutinee tuple.
+    let diags = analyse_diags(
+        "typed Object subclass: Demo\n  class run: p :: Tuple(Symbol, Object) -> String =>\n    p match: [{#ok, p} -> p; _ -> \"\"]\n",
+    );
+    assert_eq!(mismatches(&diags), 0, "{diags:?}");
+}

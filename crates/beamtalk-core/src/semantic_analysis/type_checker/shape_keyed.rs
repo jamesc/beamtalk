@@ -460,11 +460,7 @@ impl TypeChecker {
     /// of `scrutinee_ty` names (it can never match, or is always absent for an
     /// optional key). The variables' types come from the position walk
     /// (`narrow_in_position`, BT-5351).
-    pub(super) fn bind_map_pattern_types(
-        &mut self,
-        pattern: &Pattern,
-        scrutinee_ty: &InferredType,
-    ) {
+    pub(super) fn warn_map_pattern_keys(&mut self, pattern: &Pattern, scrutinee_ty: &InferredType) {
         let Pattern::Map { pairs, .. } = pattern else {
             return;
         };
