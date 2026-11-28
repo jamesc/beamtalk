@@ -45,7 +45,7 @@ fn class_may_be_orderable(name: &str, hierarchy: &ClassHierarchy) -> bool {
     // Not a nominal class: a singleton Symbol type (`#b`), a protocol
     // (`Comparable`) or a type variable. Any of them may hold an orderable
     // value, so stay silent.
-    if !hierarchy.has_class(name) {
+    if !hierarchy.has_class(name) || hierarchy.is_protocol_class(name) {
         return true;
     }
     GUARD_ORDERABLE_ROOTS

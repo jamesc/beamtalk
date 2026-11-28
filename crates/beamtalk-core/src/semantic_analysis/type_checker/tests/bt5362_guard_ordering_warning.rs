@@ -125,3 +125,32 @@ fn mixed_orderable_kinds_warn() {
     assert_eq!(warnings("Symbol", "x < 5").len(), 1);
     assert!(warnings("Integer", "x < 2.5").is_empty());
 }
+
+#[test]
+fn protocol_defined_in_the_same_source_stays_silent() {
+    let src = r"
+Protocol define: MyOrd
+  < other :: Object -> Boolean
+
+typed Object subclass: Repro
+  class go: x :: MyOrd other: y :: MyOrd -> Integer =>
+    x match: [
+      n when: [x < y] -> 1;
+      _ -> 0
+    ]
+";
+    // The language service registers a module's protocols as synthetic
+    // classes after `build()`, so `has_class("MyOrd")` holds.
+    let module = parse_source(src);
+    let mut hierarchy = crate::semantic_analysis::class_hierarchy::ClassHierarchy::build(&module).0;
+    hierarchy.register_protocol_classes(&module);
+    assert!(hierarchy.has_class("MyOrd") && hierarchy.is_protocol_class("MyOrd"));
+    let mut checker = crate::semantic_analysis::TypeChecker::new();
+    checker.check_module(&module, &hierarchy);
+    let w: Vec<_> = checker
+        .take_diagnostics()
+        .into_iter()
+        .filter(|d| d.message.contains("guard never matches"))
+        .collect();
+    assert!(w.is_empty(), "got {w:#?}");
+}
