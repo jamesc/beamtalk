@@ -228,7 +228,7 @@ impl TypeChecker {
     /// narrowed by `infer_match` itself, from the scrutinee's residual type,
     /// and a top-level variable keeps the arm's own binding (BT-5351 types
     /// nested positions only); `_ :: T` binds nothing.
-    fn narrow_nested_type_patterns(
+    fn type_nested_pattern_positions(
         &mut self,
         pattern: &Pattern,
         scrutinee_ty: &InferredType,
@@ -908,7 +908,7 @@ impl TypeChecker {
                 Self::bind_pattern_vars(&arm.pattern, &mut arm_env);
                 // ADR 0147: warn on a map-pattern key no closed shape of the
                 // scrutinee names; the variables are typed by the position
-                // walk in `narrow_nested_type_patterns` (BT-5351).
+                // walk in `type_nested_pattern_positions` (BT-5351).
                 self.warn_map_pattern_keys(&arm.pattern, &residual_scrutinee_ty);
 
                 // ADR 0107 Phase A: a `binding :: ClassName`
@@ -966,7 +966,7 @@ impl TypeChecker {
                 // (intersected with the position type when known), after the scrutinee-key
                 // rewrite above so a nested binding that shadows the
                 // scrutinee variable keeps its narrowed type.
-                self.narrow_nested_type_patterns(
+                self.type_nested_pattern_positions(
                     &arm.pattern,
                     &residual_scrutinee_ty,
                     hierarchy,
