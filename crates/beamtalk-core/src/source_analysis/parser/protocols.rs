@@ -145,30 +145,40 @@ impl Parser {
 
         // Collect a trailing end-of-line comment on the declaration header
         // line (e.g. `Protocol define: Sortable // comment`), mirroring the
-        // identical handling for `type` declarations. Collected before
-        // the body since it starts on their own indented
-        // lines and aren't part of the header.
+        // identical handling for `type` declarations. Collected before the
+        // body, which starts on its own indented lines and is not part of
+        // the header.
         comments.trailing = self.collect_trailing_comment();
 
         // `extending:` was removed (BT-5354, ADR 0068 amendment). Parse and
-        // discard the clause so the body still parses, and report a targeted
-        // error pointing at intersection types.
-        if matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:") {
+        // discard each clause (so the body still parses) and report a
+        // targeted error pointing at intersection types. A bare
+        // `extending:` with no parent name on its line does not swallow the
+        // first signature of the body.
+        while matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:") {
             let kw_span = self.current_token().span();
             self.advance(); // consume `extending:`
-            let parent = self.parse_identifier("Expected protocol name after 'extending:'");
-            self.diagnostics.push(
-                Diagnostic::error(
+            let parent_follows = matches!(self.current_kind(), TokenKind::Identifier(_))
+                && !self.current_token().has_leading_newline();
+            let (message, span) = if parent_follows {
+                let parent = self.parse_identifier("Expected protocol name after 'extending:'");
+                (
                     format!(
                         "protocol `extending:` has been removed; compose protocols with an intersection type (`{} & {}`)",
                         name.name, parent.name
                     ),
                     kw_span.merge(parent.span),
                 )
-                .with_hint(
-                    "use an intersection type `P & Q` where both protocols are required, e.g. `x :: Sortable & Comparable`",
-                ),
-            );
+            } else {
+                (
+                    "protocol `extending:` has been removed; compose protocols with an intersection type (`P & Q`)"
+                        .to_string(),
+                    kw_span,
+                )
+            };
+            self.diagnostics.push(Diagnostic::error(message, span).with_hint(
+                "use an intersection type `P & Q` where both protocols are required, e.g. `x :: Sortable & Comparable`",
+            ));
         }
 
         // Parse protocol body: required signatures (no `=>`) and provided

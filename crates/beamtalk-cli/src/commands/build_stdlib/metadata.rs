@@ -510,7 +510,7 @@ pub(super) fn collect_stdlib_alias_sources(
 /// `uses:` line naming a trait declared in a *different* stdlib file
 /// flattens (mirrors this function's own `ProtocolInfo` pre-pass reasoning,
 /// one level deeper: the same cross-file gap `ProtocolInfo` closes for
-/// conformance/`extending:` resolution exists for provisions, since
+/// conformance resolution exists for provisions, since
 /// `trait_expansion::expand_module`'s own-module-only fallback would
 /// otherwise report every cross-file stdlib trait as "unknown protocol").
 ///

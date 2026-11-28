@@ -503,7 +503,7 @@ fn intersection_of_protocol_metatypes_is_not_never() {
 
 #[test]
 fn protocol_metatype_assignability_between_protocols_is_structural() {
-    // `Wire` restates `Labelled`'s requirement without `extending:` it:
+    // `Wire` restates `Labelled`'s requirement without declaring a relationship to it:
     // every `Wire` conformer conforms to `Labelled`, so `Wire class` flows
     // into `Labelled class` — the same structural rule as `check_conformance`.
     // `Counted` needs a class selector `Wire` lacks, so it stays a mismatch.

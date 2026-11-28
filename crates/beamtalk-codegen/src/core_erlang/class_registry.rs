@@ -579,7 +579,7 @@ impl CoreErlangGenerator {
     ///
     /// For each `ProtocolDefinition` in the module, emits a call to
     /// `beamtalk_protocol_registry:register_protocol/1` with a map containing
-    /// the protocol's name, required methods, type parameters, extending clause,
+    /// the protocol's name, required methods, type parameters,
     /// and the defining BEAM module.
     ///
     /// The `module` key records the module the protocol was defined in

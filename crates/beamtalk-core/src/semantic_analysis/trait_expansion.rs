@@ -1546,8 +1546,8 @@ const OVERRIDE_ALLOWLIST_ROOTS: &[&str] = &["Object", "Value"];
 ///
 /// Called by `analyse_full` right after `ProtocolRegistry` is registered
 /// (Phase 0.5) — both class-side checks (`resolves_selector`, the
-/// superclass-chain walk) and protocol-side checks (`all_conformance_selectors`,
-/// which needs the registry for `extending:` transitivity) depend on it.
+/// superclass-chain walk) and protocol-side checks (`conformance_selectors`)
+/// depend on it.
 ///
 /// `external_protocols` and `current_package` must be those [`expand_module_in_package`]
 /// flattened `module` against (BT-3591) — a class-side check for a `uses:` line that
@@ -1597,8 +1597,8 @@ fn check_protocol_provisions(
     }
 
     // §5: "self bounded by the protocol's required ∪ provided selectors plus
-    // `Object`'s". `all_conformance_selectors` already gives required ∪
-    // provided, transitively through `extending:` (ADR 0127 §8) — the exact
+    // `Object`'s". `conformance_selectors` already gives required ∪
+    // provided (ADR 0127 §8) — the exact
     // set `check_conformance_to_protocol` uses for the same reason.
     let mut allowed_self_sends: HashSet<String> = HashSet::new();
     if let Some(info) = protocol_registry.get(&protocol.name.name) {
@@ -1608,7 +1608,7 @@ fn check_protocol_provisions(
     } else {
         // Not found in the registry (e.g. a namespace collision already
         // reported elsewhere) — fall back to this definition's own
-        // required/provided selectors with no `extending:` transitivity, so
+        // required/provided selectors, so
         // the self-send check still runs rather than silently skipping the
         // protocol.
         for sig in &protocol.method_signatures {

@@ -434,6 +434,41 @@ fn protocol_extending_is_a_targeted_error_pointing_at_intersection_types() {
 }
 
 #[test]
+fn protocol_extending_without_parent_does_not_swallow_the_first_signature() {
+    let (module, diagnostics) = parse(lex_with_eof(
+        "Protocol define: Sortable
+  extending:
+  sortKey -> Object",
+    ));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("`extending:` has been removed")),
+        "{diagnostics:?}"
+    );
+    assert_eq!(module.protocols[0].method_signatures.len(), 1);
+    assert_eq!(
+        module.protocols[0].method_signatures[0].selector.name(),
+        "sortKey"
+    );
+}
+
+#[test]
+fn protocol_repeated_extending_reports_each_clause() {
+    let (_, diagnostics) = parse(lex_with_eof(
+        "Protocol define: P
+  extending: A
+  extending: B
+  foo -> Object",
+    ));
+    let n = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("`extending:` has been removed"))
+        .count();
+    assert_eq!(n, 2, "{diagnostics:?}");
+}
+
+#[test]
 fn parse_protocol_no_methods() {
     // A protocol with no method signatures (just the definition)
     let module = parse_ok("Protocol define: Marker");
@@ -702,20 +737,6 @@ fn incomplete_protocol_define_with_multiple_methods() {
     // Still incomplete even with multiple methods — needs blank line to submit
     assert!(!is_input_complete(
         "Protocol define: Serializable\n  serialize -> String\n  deserialize: data :: String -> Self"
-    ));
-}
-
-#[test]
-fn incomplete_protocol_define_extending_only() {
-    assert!(!is_input_complete(
-        "Protocol define: PrettyPrintable\n  extending: Greetable"
-    ));
-}
-
-#[test]
-fn incomplete_protocol_define_extending_with_method() {
-    assert!(!is_input_complete(
-        "Protocol define: PrettyPrintable\n  extending: Greetable\n  prettyPrint -> String"
     ));
 }
 

@@ -48,7 +48,7 @@ pub struct ClassHierarchyContext {
     /// the compilation unit, or from a resolved dependency (ADR 0127 §10a;
     /// BT-3591) — the trait-flattening counterpart to `pre_loaded_protocols`
     /// above. `pre_loaded_protocols` carries name/signature metadata only,
-    /// enough for `extending:`/conformance resolution; flattening a
+    /// enough for conformance resolution; flattening a
     /// cross-file or cross-package `uses:` needs the provided methods'
     /// actual bodies, which only live here.
     pub pre_loaded_protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,

@@ -444,7 +444,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
 /// Builds a [`Document`] for a [`ProtocolDefinition`] (ADR 0068 Phase 2a).
 ///
 /// Emits the protocol header (`Protocol define: Name`) followed by
-/// optional type parameters, `extending:` clause, and method signatures.
+/// optional type parameters and method signatures.
 #[must_use]
 fn unparse_protocol_definition(protocol: &ProtocolDefinition) -> Document<'static> {
     let mut docs: Vec<Document<'static>> = Vec::new();
@@ -498,7 +498,7 @@ fn unparse_protocol_definition(protocol: &ProtocolDefinition) -> Document<'stati
     // Trailing end-of-line comment on the declaration header line, e.g.
     // `Protocol define: Sortable // comment`. Emitted right after
     // the header, matching where the parser collects it — before
-    // `extending:`/the body, which start on their own indented lines.
+    // the body, which starts on its own indented lines.
     if let Some(trail) = &protocol.comments.trailing {
         docs.push(Document::Str("  "));
         docs.push(unparse_comment(trail));
@@ -548,8 +548,7 @@ fn unparse_protocol_definition(protocol: &ProtocolDefinition) -> Document<'stati
 ///
 /// Emits the header (`declare native: <module>`) followed by the typed
 /// method signatures. Structurally a slimmed-down
-/// [`unparse_protocol_definition`]: no type parameters, no `extending:`
-/// clause, no class-side signatures, no provided methods — signature
+/// [`unparse_protocol_definition`]: no type parameters, no class-side signatures, no provided methods — signature
 /// entries (including their doc comments and inter-signature blank lines)
 /// reuse [`unparse_protocol_signature_entry`] directly.
 #[must_use]
@@ -609,8 +608,8 @@ fn unparse_native_declaration(native: &NativeDeclaration) -> Document<'static> {
 /// within `unparse_protocol_definition`'s signature list — the separating
 /// `line()` before it, plus an extra blank line re-emitted when
 /// the signature had one before it in the source. Skipped for the very
-/// first signature in the body — a blank line there (between the header/
-/// `extending:` clause and the first signature) is dropped, same as
+/// first signature in the body — a blank line there (between the header
+/// and the first signature) is dropped, same as
 /// pre-existing behaviour and mirroring the top-level-declaration
 /// handling; only inter-signature gaps are preserved.
 fn unparse_protocol_signature_entry(

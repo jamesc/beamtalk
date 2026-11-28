@@ -13,9 +13,8 @@
 //!
 //! References are collected by walking the AST of each file:
 //! - **Class/protocol references**: All `Identifier` and `ClassReference` nodes matching the name,
-//!   plus class definitions referencing it as a superclass, plus protocol definitions referencing
-//!   plus `TypeParamDecl` protocol bounds on both class and protocol
-//!   generic type parameters. Classes and protocols share a namespace and are collected
+//!   plus class definitions referencing it as a superclass, plus `TypeParamDecl` protocol bounds
+//!   on both class and protocol generic type parameters. Classes and protocols share a namespace and are collected
 //!   through the same entry point.
 //! - **Method selector references**: All `MessageSend` and `Cascade` nodes with matching selector,
 //!   plus method definitions with matching selector
@@ -789,6 +788,26 @@ mod tests {
         let refs = find_class_references("Printable", [(&file, &module)]);
         assert_eq!(refs.len(), 1, "definition site should be reported once");
         assert_eq!(refs[0].span, module.protocols[0].name.span);
+    }
+
+    #[test]
+    fn find_references_protocol_bound_on_class_type_param() {
+        let file = Utf8PathBuf::from("logger.bt");
+        let module = parse_source(
+            "Protocol define: Printable\n  asString -> String\n\
+             Actor subclass: Logger(T :: Printable)\n  \
+             log: msg => self\n",
+        );
+
+        let refs = find_class_references("Printable", [(&file, &module)]);
+        // Expect: Printable definition name + bound reference on Logger's T.
+        assert_eq!(refs.len(), 2, "expected 2 refs, got {refs:?}");
+        let bound_span = module.classes[0].type_params[0]
+            .bound
+            .as_ref()
+            .unwrap()
+            .span;
+        assert!(refs.iter().any(|r| r.span == bound_span));
     }
 
     #[test]

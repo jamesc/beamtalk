@@ -103,8 +103,6 @@ impl TypeChecker {
                 .and_then(|info| {
                     info.class_methods
                         .iter()
-                        .collect::<Vec<_>>()
-                        .into_iter()
                         .find(|req| req.selector == sel_name)
                 })
                 .map(|req| {

@@ -228,7 +228,7 @@ impl SimpleLanguageService {
             }
         }
 
-        // Check protocol definitions (name, extending, type-param bounds, method sigs)
+        // Check protocol definitions (name, type-param bounds, method sigs)
         for protocol in &file_data.module.protocols {
             if let Some(ident) = Self::find_identifier_in_protocol(protocol, offset_val) {
                 return Some(ident);

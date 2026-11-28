@@ -262,8 +262,9 @@ Duplicate registrations overwrite the previous entry (idempotent for hot reload)
 -spec register_protocol(map()) -> ok.
 register_protocol(#{name := Name} = Info) ->
     ets:insert(?PROTOCOL_TABLE, {Name, Info}),
-    %% A (re-)registered protocol can change required_methods for Name, so every cached conforms_to/2 result naming it —
-    %% for any class — is potentially stale.
+    %% A (re-)registered protocol can change required_methods for Name, so
+    %% every cached conforms_to/2 result naming it — for any class — is
+    %% potentially stale.
     invalidate_conforms_cache(),
     ?LOG_DEBUG(
         "Registered protocol ~p",

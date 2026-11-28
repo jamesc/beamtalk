@@ -792,13 +792,7 @@ impl ProtocolRegistry {
         // provision: it is reported here at each `:: P` call site as well as
         // at the override's definition, because the class really does answer
         // a type the protocol does not promise.
-        for req in protocol
-            .methods
-            .iter()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .chain(protocol.provided.iter().collect::<Vec<_>>())
-        {
+        for req in protocol.methods.iter().chain(protocol.provided.iter()) {
             let Some(expected) = req.judged_return_type(&type_params) else {
                 continue;
             };
@@ -842,7 +836,7 @@ impl ProtocolRegistry {
                 mismatches.push(mismatch);
             }
         }
-        for req in protocol.class_methods.iter().collect::<Vec<_>>() {
+        for req in &protocol.class_methods {
             let Some(expected) = req.judged_return_type(&type_params) else {
                 continue;
             };
