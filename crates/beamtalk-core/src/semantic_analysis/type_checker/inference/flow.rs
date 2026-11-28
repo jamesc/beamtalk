@@ -899,8 +899,9 @@ impl TypeChecker {
             .map(|arm| {
                 let mut arm_env = env.child();
                 Self::bind_pattern_vars(&arm.pattern, &mut arm_env);
-                // ADR 0147: a map pattern types its variables from a shape
-                // scrutinee.
+                // ADR 0147: warn on a map-pattern key no closed shape of the
+                // scrutinee names; the variables are typed by the position
+                // walk in `narrow_nested_type_patterns` (BT-5351).
                 self.warn_map_pattern_keys(&arm.pattern, &residual_scrutinee_ty);
 
                 // ADR 0107 Phase A: a `binding :: ClassName`
