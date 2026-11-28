@@ -74,6 +74,7 @@ peer, so the local connect-time check sees a mismatch or a failed read.
     local_gen/1,
     peer_gen_of/1,
     reload_seq_of/2,
+    has_monitor_entry/1,
     suspend_monitor/0,
     resume_monitor/0,
     stop_monitor/0,
@@ -181,6 +182,8 @@ shape_skew_test_() ->
                     {timeout, 60, fun() ->
                         earlier_connection_notification_dropped(Peer, PeerNode)
                     end}},
+                {"peer state is read safely before the peer has handled our nodeup",
+                    {timeout, 60, fun() -> peer_reads_before_its_nodeup(Peer, PeerNode) end}},
                 {"a peer reload made before the peer handled our nodeup is counted",
                     {timeout, 60, fun() ->
                         peer_reload_before_its_nodeup_counted(Peer, PeerNode)
@@ -331,10 +334,7 @@ casts the checks sent.
 await_connect_checks_done(Peer) ->
     PeerNode = peer:call(Peer, erlang, node, []),
     beamtalk_test_wait:until(
-        fun() ->
-            peer_gen_of(PeerNode) =:= peer_call(Peer, local_gen, [node()]) andalso
-                peer_call(Peer, peer_gen_of, [node()]) =:= local_gen(PeerNode)
-        end,
+        fun() -> gens_exchanged(Peer, PeerNode) end,
         10000
     ),
     beamtalk_test_wait:until(
@@ -347,6 +347,16 @@ await_connect_checks_done(Peer) ->
     _ = sys:get_state(beamtalk_node_monitor),
     _ = peer:call(Peer, sys, get_state, [beamtalk_node_monitor]),
     ok.
+
+%% Whether each side's monitor holds the other's current generation, both
+%% sides having one: either side may have no entry yet (`undefined`), and
+%% two `undefined`s must not count as a match.
+gens_exchanged(Peer, PeerNode) ->
+    LocalGen = local_gen(PeerNode),
+    PeerLocalGen = peer_call(Peer, local_gen, [node()]),
+    is_reference(LocalGen) andalso is_reference(PeerLocalGen) andalso
+        peer_gen_of(PeerNode) =:= PeerLocalGen andalso
+        peer_call(Peer, peer_gen_of, [node()]) =:= LocalGen.
 
 -doc "Whether a monitor check (connect, reload or peer reload) is running on this node.".
 -spec connect_checks_running() -> boolean().
@@ -474,6 +484,7 @@ earlier_connection_notification_dropped(Peer, PeerNode) ->
         end,
         _ = sys:get_state(beamtalk_node_monitor),
         NewGen = local_gen(PeerNode),
+        ?assert(is_reference(NewGen)),
         ?assertNotEqual(OldGen, NewGen),
         MarkerSeq = local_hello_at(PeerNode) + 1,
         gen_server:cast(
@@ -495,6 +506,39 @@ earlier_connection_notification_dropped(Peer, PeerNode) ->
     after
         Forwarder ! stop
     end.
+
+-doc """
+BT-5357. `peer_call/3` reads the peer monitor's state over `peer`'s
+control channel, which is not ordered with distribution, so a read made
+right after `reconnect/1` can reach the peer before its monitor has
+handled the `nodeup` that opens its entry for this node. That state is
+correct (an entry exists exactly while the monitor knows the peer is
+connected); the reads polled in waits must take it as "not yet". The
+peer's monitor is held with its `nodeup` queued, so the window is open for
+as long as the scenario needs, and released after a delay while the
+waits poll.
+""".
+peer_reads_before_its_nodeup(Peer, PeerNode) ->
+    Me = node(),
+    force_disconnect(PeerNode),
+    beamtalk_test_wait:until(fun() -> not peer_call(Peer, has_monitor_entry, [Me]) end, 10000),
+    ok = peer_call(Peer, suspend_monitor, []),
+    try
+        reconnect(PeerNode),
+        _ = sys:get_state(beamtalk_node_monitor),
+        ?assertNot(peer_call(Peer, has_monitor_entry, [Me])),
+        ?assertEqual(undefined, peer_call(Peer, reload_seq_of, [Me, 'Bt5357Class'])),
+        ?assertEqual(undefined, peer_call(Peer, local_gen, [Me])),
+        ?assertEqual(undefined, peer_call(Peer, peer_gen_of, [Me])),
+        %% Keep the peer's `nodeup` queued while the waits below poll.
+        {ok, _} = timer:apply_after(300, peer, call, [Peer, ?MODULE, resume_monitor, []]),
+        await_connect_checks_done(Peer)
+    after
+        %% Resuming a running monitor is a no-op if the timer got there first.
+        _ = peer_call(Peer, resume_monitor, [])
+    end,
+    ?assert(peer_call(Peer, has_monitor_entry, [Me])),
+    ?assertEqual(local_gen(PeerNode), peer_call(Peer, peer_gen_of, [Me])).
 
 -doc """
 A peer reload that its monitor handles before its `nodeup` for this node
@@ -556,10 +600,7 @@ restarted_monitor_notified(Peer, PeerNode) ->
     ok = peer_call(Peer, restart_monitor, []),
     %% Each side holds the other's current generation.
     beamtalk_test_wait:until(
-        fun() ->
-            peer_call(Peer, peer_gen_of, [node()]) =:= local_gen(PeerNode) andalso
-                peer_gen_of(PeerNode) =:= peer_call(Peer, local_gen, [node()])
-        end,
+        fun() -> gens_exchanged(Peer, PeerNode) end,
         10000
     ),
     await_connect_checks_done(Peer),
@@ -613,25 +654,44 @@ peer_without_hello_announced_once(Peer, PeerNode) ->
         ok = peer_call(Peer, start_monitor, [])
     end.
 
-%% This node's monitor generation for its connection to `Node`.
+%% This node's monitor entry for `Node`, or `undefined` while it has none:
+%% before it has handled `Node`'s `nodeup`, or after its `nodedown`. The
+%% readers below run on the peer via `peer_call/3`, whose control channel
+%% is not ordered with distribution, so a read right after `reconnect/1`
+%% can find no entry yet (BT-5357); they return `undefined` then, and a
+%% wait polling them keeps waiting.
+monitor_entry(Node) ->
+    maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor)), undefined).
+
+%% Whether this node's monitor has an entry for `Node`.
+has_monitor_entry(Node) ->
+    monitor_entry(Node) =/= undefined.
+
+%% This node's monitor generation for its connection to `Node`, or
+%% `undefined` with no entry.
 local_gen(Node) ->
-    #{gen := Gen} = maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor))),
-    Gen.
+    entry_field(Node, gen, undefined).
 
 %% The stamp of this node's monitor's last `hello` to `Node`.
 local_hello_at(Node) ->
-    #{hello_at := HelloAt} = maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor))),
+    #{hello_at := HelloAt} = monitor_entry(Node),
     HelloAt.
 
-%% The generation `Node`'s monitor sent this node's monitor in its `hello`.
+%% The generation `Node`'s monitor sent this node's monitor in its `hello`,
+%% or `undefined` (no `hello` yet, or no entry).
 peer_gen_of(Node) ->
-    maps:get(peer_gen, maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor))), undefined).
+    entry_field(Node, peer_gen, undefined).
 
 %% The newest reload stamp of `ClassName` this node's monitor accepted from
-%% `Node`, or `undefined`.
+%% `Node`, or `undefined` (none, or no entry).
 reload_seq_of(Node, ClassName) ->
-    #{reload_seq := Seqs} = maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor))),
-    maps:get(ClassName, Seqs, undefined).
+    maps:get(ClassName, entry_field(Node, reload_seq, #{}), undefined).
+
+entry_field(Node, Field, Default) ->
+    case monitor_entry(Node) of
+        undefined -> Default;
+        Entry -> maps:get(Field, Entry)
+    end.
 
 %% Drop announcement events earlier scenarios' subscriptions delivered to
 %% this (shared) test process after they ended.
@@ -644,7 +704,7 @@ flush_events() ->
 
 %% The result this node's tally holds for `ClassName` against `Node`.
 class_result(Node, ClassName) ->
-    #{classes := Classes} = maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor))),
+    #{classes := Classes} = monitor_entry(Node),
     {_Stamp, Result} = maps:get(ClassName, Classes),
     Result.
 
