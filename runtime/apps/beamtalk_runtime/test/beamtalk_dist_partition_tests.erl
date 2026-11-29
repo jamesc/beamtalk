@@ -40,7 +40,7 @@ setup() ->
 cleanup({Peer, PeerNode}) ->
     %% A failed test can leave the partition in place; never leak it.
     try
-        beamtalk_dist_test_helper:heal(PeerNode)
+        beamtalk_dist_test_helper:heal(Peer, PeerNode)
     catch
         _:_ -> ok
     end,
@@ -48,16 +48,16 @@ cleanup({Peer, PeerNode}) ->
 
 partition_test_() ->
     {timeout, 120,
-        {setup, fun setup/0, fun cleanup/1, fun({_Peer, PeerNode}) ->
+        {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode}) ->
             [
                 {"remote kill across a partition raises node_down; the actor survives", fun() ->
-                    kill_across_partition(PeerNode)
+                    kill_across_partition(Peer, PeerNode)
                 end},
                 {"remote stop across a partition raises node_down; the actor survives", fun() ->
-                    sync_stop_across_partition(PeerNode)
+                    sync_stop_across_partition(Peer, PeerNode)
                 end},
                 {"remote async stop across a partition rejects with node_down", fun() ->
-                    async_stop_across_partition(PeerNode)
+                    async_stop_across_partition(Peer, PeerNode)
                 end},
                 {"remote isAlive asks the node: true for a live actor, false for a dead one",
                     fun() -> is_alive_asks_remote_node(PeerNode) end},
@@ -65,13 +65,13 @@ partition_test_() ->
                     is_alive_of_earlier_node_incarnation_is_false(PeerNode)
                 end},
                 {"remote isAlive across a partition raises node_down", fun() ->
-                    is_alive_across_partition(PeerNode)
+                    is_alive_across_partition(Peer, PeerNode)
                 end},
                 {"remote async isAlive across a partition rejects with node_down", fun() ->
-                    async_is_alive_across_partition(PeerNode)
+                    async_is_alive_across_partition(Peer, PeerNode)
                 end},
                 {"remote supervisor isAlive asks the node", fun() ->
-                    supervisor_is_alive_asks_remote_node(PeerNode)
+                    supervisor_is_alive_asks_remote_node(Peer, PeerNode)
                 end},
                 {"a send to a remote name registered to a port is no_such_process", fun() ->
                     remote_name_registered_to_port(PeerNode)
@@ -95,12 +95,12 @@ remote_alive(PeerNode, Pid) ->
     rpc:call(PeerNode, erlang, is_process_alive, [Pid]).
 
 %% Run `Fun` while partitioned from `PeerNode`, then heal, whatever `Fun` does.
-across_partition(PeerNode, Fun) ->
+across_partition(Peer, PeerNode, Fun) ->
     ok = beamtalk_dist_test_helper:partition(PeerNode),
     try
         Fun()
     after
-        ok = beamtalk_dist_test_helper:heal(PeerNode)
+        ok = beamtalk_dist_test_helper:heal(Peer, PeerNode)
     end.
 
 %% `{error, Error}` returned (a raising op converts its own error with
@@ -124,10 +124,10 @@ is_unexpected_result_error(_) ->
 %% 1. kill
 %%====================================================================
 
-kill_across_partition(PeerNode) ->
+kill_across_partition(Peer, PeerNode) ->
     Pid = start_remote_counter(PeerNode),
     try
-        across_partition(PeerNode, fun() ->
+        across_partition(Peer, PeerNode, fun() ->
             ?assertBtErrorDetails(
                 node_down, _, kill, #{node := PeerNode}, beamtalk_actor:sync_send(Pid, kill, [])
             )
@@ -141,10 +141,10 @@ kill_across_partition(PeerNode) ->
 %% 2. stop
 %%====================================================================
 
-sync_stop_across_partition(PeerNode) ->
+sync_stop_across_partition(Peer, PeerNode) ->
     Pid = start_remote_counter(PeerNode),
     try
-        across_partition(PeerNode, fun() ->
+        across_partition(Peer, PeerNode, fun() ->
             ?assertBtErrorDetails(
                 node_down, _, stop, #{node := PeerNode}, beamtalk_actor:sync_send(Pid, stop, [])
             )
@@ -157,10 +157,10 @@ sync_stop_across_partition(PeerNode) ->
         rpc:call(PeerNode, erlang, exit, [Pid, kill])
     end.
 
-async_stop_across_partition(PeerNode) ->
+async_stop_across_partition(Peer, PeerNode) ->
     Pid = start_remote_counter(PeerNode),
     try
-        across_partition(PeerNode, fun() ->
+        across_partition(Peer, PeerNode, fun() ->
             Future = beamtalk_future:new(),
             ok = beamtalk_actor:async_send(Pid, stop, [], Future),
             try beamtalk_future:await(Future, 10000) of
@@ -212,10 +212,10 @@ with_other_creation(Pid) ->
     <<Head:Size/binary, Creation:32>> = Rest,
     binary_to_term(<<131, 88, Head/binary, (Creation bxor 1):32>>).
 
-is_alive_across_partition(PeerNode) ->
+is_alive_across_partition(Peer, PeerNode) ->
     Pid = start_remote_counter(PeerNode),
     try
-        across_partition(PeerNode, fun() ->
+        across_partition(Peer, PeerNode, fun() ->
             ?assertBtErrorDetails(
                 node_down,
                 _,
@@ -229,10 +229,10 @@ is_alive_across_partition(PeerNode) ->
         rpc:call(PeerNode, erlang, exit, [Pid, kill])
     end.
 
-async_is_alive_across_partition(PeerNode) ->
+async_is_alive_across_partition(Peer, PeerNode) ->
     Pid = start_remote_counter(PeerNode),
     try
-        across_partition(PeerNode, fun() ->
+        across_partition(Peer, PeerNode, fun() ->
             Future = beamtalk_future:new(),
             ok = beamtalk_actor:async_send(Pid, isAlive, [], Future),
             ?assertThrow(
@@ -249,13 +249,13 @@ async_is_alive_across_partition(PeerNode) ->
         rpc:call(PeerNode, erlang, exit, [Pid, kill])
     end.
 
-supervisor_is_alive_asks_remote_node(PeerNode) ->
+supervisor_is_alive_asks_remote_node(Peer, PeerNode) ->
     %% Any remote pid behind a supervisor handle: isAlive only reads liveness.
     Pid = start_remote_counter(PeerNode),
     Handle = {beamtalk_supervisor, 'BT5192RemoteSup', bt5192_remote_sup, Pid},
     ?assertEqual(true, beamtalk_supervisor:isAlive(Handle)),
     try
-        across_partition(PeerNode, fun() ->
+        across_partition(Peer, PeerNode, fun() ->
             ?assertBtErrorDetails(
                 node_down,
                 'BT5192RemoteSup',

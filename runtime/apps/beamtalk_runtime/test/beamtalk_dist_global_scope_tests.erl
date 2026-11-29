@@ -259,37 +259,30 @@ netsplit_heal_conflict_test_() ->
             ]
         end}}.
 
-%% Simulate a netsplit that stays split until `heal/1` (BT-5252). A bare
+%% Simulate a netsplit that stays split until `heal/2` (BT-5252). A bare
 %% `disconnect_node/1` is not enough: the peer's `global` (and anything else
 %% that messages this node) auto-reconnects within milliseconds on a busy
 %% runner, so the "partitioned" registrations can land on a re-formed mesh and
-%% no conflict ever arises. Pointing this node's cookie for the peer at a value
-%% the peer does not hold makes every reconnect handshake fail until `heal/1`
-%% restores it. Then wait until the peer has processed the nodedown: `nodes()`
-%% updates when the link drops, `global_name_server` handles its own `nodedown`
-%% later from its mailbox, so a synchronous call to it (queued behind that
-%% message) confirms it. `peer:call/4` uses the separate `standard_io` channel,
-%% so it keeps working while distribution is down.
+%% no conflict ever arises. `beamtalk_dist_test_helper:partition/1` makes every
+%% reconnect handshake fail until `heal/2`. Then wait until the peer has
+%% processed the nodedown: `nodes()` updates when the link drops,
+%% `global_name_server` handles its own `nodedown` later from its mailbox, so a
+%% synchronous call to it (queued behind that message) confirms it.
+%% `peer:call/4` uses the separate `standard_io` channel, so it keeps working
+%% while distribution is down.
 sever(Peer, PeerNode) ->
-    %% A failed earlier test can leave the split cookie in place (the peer is
-    %% shared across the group); never capture that as the cookie to restore.
-    PeerCookie =
-        case erlang:get_cookie(PeerNode) of
-            beamtalk_test_split_cookie -> beamtalk_dist_test_helper:peer_cookie();
-            Real -> Real
-        end,
-    true = erlang:set_cookie(PeerNode, beamtalk_test_split_cookie),
-    true = erlang:disconnect_node(PeerNode),
+    ok = beamtalk_dist_test_helper:partition(PeerNode),
     ok = beamtalk_test_wait:until(fun() ->
         not lists:member(node(), peer:call(Peer, erlang, nodes, []))
     end),
     _ = peer:call(Peer, sys, get_state, [global_name_server]),
-    PeerCookie.
+    ok.
 
-%% Undo `sever/2`: restore the cookie it returned and reconnect.
-heal(PeerNode, PeerCookie) ->
-    true = erlang:set_cookie(PeerNode, PeerCookie),
-    ok = beamtalk_test_wait:until(fun() -> net_adm:ping(PeerNode) =:= pong end).
+%% Undo `sever/2`. The helper dials from the node that wins a simultaneous
+%% connect; a ping from this node could wait out `net_setuptime` behind a
+%% peer dial rejected during the split (BT-5365, see its doc).
+heal(Peer, PeerNode) ->
+    beamtalk_dist_test_helper:heal(Peer, PeerNode).
 
 %% Subscribe self() to ActorStopped, forwarding matching events back as
 %% plain messages — mirrors beamtalk_system_announcements_tests.erl's
@@ -308,7 +301,7 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
     %% nodes. Each side can now register the SAME global name independently
     %% (neither can see the other's global_name_server), exactly like two
     %% real partitions that both kept taking traffic.
-    PeerCookie = sever(Peer, PeerNode),
+    ok = sever(Peer, PeerNode),
 
     %% Register the OLDER registrant on the peer side first — via
     %% `peer:call/4`'s own control channel (ordinary `rpc:call/4` would fail;
@@ -353,7 +346,7 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
     %% `Name` registered on both (previously partitioned) sides and invokes
     %% the resolver both registrations were bound to,
     %% `beamtalk_actor_registry:resolve_global_conflict/3`.
-    ok = heal(PeerNode, PeerCookie),
+    ok = heal(Peer, PeerNode),
     %% Blocks until this node's global_name_server has fully synced with
     %% every currently-connected node — the conflict is resolved by the
     %% time this returns.
@@ -436,7 +429,7 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
     _Sub = subscribe_self('ActorStopped'),
     Name = beamtalk_test_unique:atom("bt5231_supervised"),
     Args = child_args(Mod),
-    PeerCookie = sever(Peer, PeerNode),
+    ok = sever(Peer, PeerNode),
     %% The older registrant, on the peer (unlinked: see
     %% netsplit_heal_resolves_conflict/2).
     {ok, PeerPid} = peer:call(Peer, erlang, apply, [
@@ -473,7 +466,7 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
         LoserMon = erlang:monitor(process, LoserPid),
         beamtalk_test_log:with_capture(warning, fun() ->
             %% Heal. The conflict is resolved when global:sync/0 returns.
-            ok = heal(PeerNode, PeerCookie),
+            ok = heal(Peer, PeerNode),
             ok = global:sync(),
             ?assertEqual(PeerPid, global:whereis_name(Name)),
             ?awaitMessage(

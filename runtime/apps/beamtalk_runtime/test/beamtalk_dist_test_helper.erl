@@ -52,13 +52,12 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 
 -export([
     ensure_distribution/0,
-    peer_cookie/0,
     start_peer/0,
     start_peer/1,
     start_peer/2,
     stop_peer/1,
     partition/1,
-    heal/1,
+    heal/2,
     unreachable_pid/1
 ]).
 
@@ -72,6 +71,9 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 %% (BT-3933): up to PING_ATTEMPTS pings, PING_INTERVAL_MS apart.
 -define(PING_ATTEMPTS, 50).
 -define(PING_INTERVAL_MS, 100).
+
+%% One heal/2 poll's control-channel call to the peer — see peer_connect/2.
+-define(PEER_CONNECT_CALL_MS, 2000).
 
 %% `peer`'s control channel unless a caller picks one — see start_peer/2's doc.
 -define(PEER_CONNECTION_DEFAULT, standard_io).
@@ -420,7 +422,7 @@ ensure_epmd() ->
 
 -doc """
 Partition this node from `PeerNode` (BT-5192): the peer keeps running, but
-neither side can reach the other until `heal/1`.
+neither side can reach the other until `heal/2`.
 
 `erlang:disconnect_node/1` alone is not a partition: the next send or monitor
 auto-connects again. So this node first switches the cookie it uses for
@@ -439,12 +441,50 @@ partition(PeerNode) ->
     pang = net_adm:ping(PeerNode),
     ok.
 
--doc "Undo `partition/1`: restore the peer cookie and reconnect (answers once connected).".
--spec heal(node()) -> ok.
-heal(PeerNode) ->
+-doc """
+Undo `partition/1`: restore the peer cookie and reconnect (answers once
+connected). `Peer` is the peer's control handle from start_peer/2.
+
+The reconnect is dialled from whichever of the two nodes has the greater
+name, never blindly from this one (BT-5365). When both nodes dial at once,
+`net_kernel` keeps the greater node's attempt: the greater node answers the
+smaller one's `nok`, and the smaller one's attempt then waits to be replaced
+by the greater one's. During a partition, processes on the peer still
+message this node and so dial it, and this node rejects each dial with
+"Invalid challenge reply". If the greater node has not yet reaped a
+rejected dial when the smaller node's reconnect reaches it, it still counts
+that dial as pending and answers `nok`. Nothing then replaces the smaller
+node's attempt, which waits out the whole `net_setuptime` (7 s): longer
+than any heal budget, so `heal` timed out under CPU load. The smaller node
+always accepts the greater node's attempt, so that attempt never waits for
+one that will not come: at worst it waits for its own stale dial to be
+reaped, and then the next poll dials again.
+""".
+-spec heal(peer:server_ref(), node()) -> ok.
+heal(Peer, PeerNode) ->
     true = erlang:set_cookie(PeerNode, peer_cookie()),
-    pong = await_ping(PeerNode, ?PING_ATTEMPTS),
+    Self = node(),
+    Dial =
+        case PeerNode > Self of
+            true -> fun() -> peer_connect(Peer, Self) end;
+            false -> fun() -> net_kernel:connect_node(PeerNode) end
+        end,
+    ok = beamtalk_test_wait:until(Dial),
+    %% Up on this side too: a ping now joins the connection being finished
+    %% here, or rides the one already up; it never starts a second dial.
+    pong = net_adm:ping(PeerNode),
     ok.
+
+%% `net_kernel:connect_node(Node)` run on the peer. A connect that outlasts
+%% the control-channel call (a loaded peer still reaping a stale dial) is "not
+%% yet": the next poll joins the same connection attempt.
+-spec peer_connect(peer:server_ref(), node()) -> boolean().
+peer_connect(Peer, Node) ->
+    try
+        peer:call(Peer, net_kernel, connect_node, [Node], ?PEER_CONNECT_CALL_MS)
+    catch
+        exit:{timeout, _} -> false
+    end.
 
 -doc """
 A deterministic pid on `Name@localhost`, a node that is never started, built
