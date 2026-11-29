@@ -585,11 +585,61 @@ impl TypeChecker {
             || self.declared_may_be_shape(expected_declared))
         .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
         .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
-        if let Some(expected_resolved) = expected_resolved {
+        // `handled`: the shape or set-operator rules took the argument;
+        // `set_operator_verdict`: `union_accepts` judged it, protocols
+        // included.
+        let (handled, set_operator_verdict) = if let Some(expected_resolved) = expected_resolved {
             self.check_shape_arg(site, arg_ty, &expected_resolved, hierarchy);
-            return true;
+            (true, false)
+        } else {
+            let judged = self.check_set_operator_arg(
+                site,
+                arg_ty,
+                expected_declared,
+                class_subst,
+                hierarchy,
+            );
+            (judged, judged)
+        };
+        if !set_operator_verdict
+            && self.intersection_has_union_operand(expected_declared, &mut Vec::new())
+        {
+            self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
         }
-        self.check_set_operator_arg(site, arg_ty, expected_declared, class_subst, hierarchy)
+        handled
+    }
+
+    /// The protocol operands of an intersection with a union operand
+    /// (`(A | B) & P`), checked by structural conformance when the argument
+    /// check reached no verdict on it (the shape rules took the argument, or
+    /// the distributed union could not be judged). The protocol-conformance
+    /// pass always leaves such a parameter to this check (BT-5363), so this
+    /// is the one place its protocols are reported in that case.
+    fn check_distributed_protocols(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(registry) = self.protocol_registry.clone() else {
+            return;
+        };
+        let span = site
+            .arg_exprs
+            .and_then(|exprs| exprs.get(site.index))
+            .map_or(site.span, Expression::span);
+        let mut protocols = Vec::new();
+        self.protocol_operands(
+            expected_declared,
+            hierarchy,
+            &registry,
+            &mut Vec::new(),
+            &mut protocols,
+        );
+        for protocol in protocols {
+            self.check_protocol_argument_conformance(arg_ty, &protocol, span, hierarchy, &registry);
+        }
     }
 
     /// ADR 0102: judges an argument against a `\` or `&` parameter (or an
@@ -617,21 +667,47 @@ impl TypeChecker {
             Some(op) => self.resolve_set_operator_operands(op, class_subst, hierarchy),
             None => self.resolve_declared_recording_aliases(expected_declared, class_subst),
         };
+        // An intersection with a union operand (`Animal & (Barker | Nil)`,
+        // `(A | B) & P`) distributes, so the conformance pass cannot split
+        // its protocols out and leaves it alone; judge them here. Any other
+        // `&` keeps its protocol operands for that pass (BT-5360).
+        let distributed_intersection =
+            if self.intersection_has_union_operand(expected_declared, &mut Vec::new()) {
+                let protocol_registry = self.protocol_registry.as_deref();
+                match &expected_resolved {
+                    InferredType::Union { members, .. } => {
+                        Self::union_accepts(arg_ty, members, hierarchy, protocol_registry)
+                    }
+                    resolved @ (InferredType::Known { .. } | InferredType::Intersection { .. }) => {
+                        Self::union_accepts(
+                            arg_ty,
+                            std::slice::from_ref(resolved),
+                            hierarchy,
+                            protocol_registry,
+                        )
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
         let protocol_registry = self.protocol_registry.as_deref();
-        let Some(fits) =
-            Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
-                .or_else(|| {
-                    spelled
-                        .then(|| {
-                            Self::collapsed_operator_accepts(
-                                arg_ty,
-                                &expected_resolved,
-                                hierarchy,
-                                protocol_registry,
-                            )
-                        })
-                        .flatten()
-                })
+        let Some(fits) = distributed_intersection
+            .or_else(|| {
+                Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
+            })
+            .or_else(|| {
+                spelled
+                    .then(|| {
+                        Self::collapsed_operator_accepts(
+                            arg_ty,
+                            &expected_resolved,
+                            hierarchy,
+                            protocol_registry,
+                        )
+                    })
+                    .flatten()
+            })
         else {
             return false;
         };
@@ -650,23 +726,53 @@ impl TypeChecker {
         true
     }
 
-    /// `declared` as a spelled `A & B` / `A \ B`: itself when spelled so, or
-    /// the right-hand side of the alias (chain) it names when that is spelled
-    /// so, recording the aliases it expands; `None` otherwise.
+    /// `declared` as a spelled `A & B` / `A \ B`, or a union with such a
+    /// member (BT-5363): itself when spelled so, or the right-hand side of
+    /// the alias (chain) it names when that is spelled so, with each union
+    /// member that is (an alias to) such a type expanded the same way.
+    /// Records the aliases it expands; `None` when no set operator is
+    /// spelled.
     fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
-        let is_operator = |d: &DeclaredType| {
-            matches!(
-                d,
-                DeclaredType::Difference { .. } | DeclaredType::Intersection { .. }
-            )
-        };
-        if is_operator(declared) {
-            return Some(declared.clone());
+        self.spelled_operator_on_path(declared, &mut Vec::new())
+    }
+
+    /// [`Self::spelled_operator`], with `path` holding the aliases being
+    /// expanded: an alias cycle (`type T = T | Nil`) is a reported compile
+    /// error, and stopping at a repeat keeps this walk linear on one.
+    fn spelled_operator_on_path(
+        &mut self,
+        declared: &DeclaredType,
+        path: &mut Vec<EcoString>,
+    ) -> Option<DeclaredType> {
+        match declared {
+            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
+                Some(declared.clone())
+            }
+            DeclaredType::Union(members) => {
+                let mut any = false;
+                let expanded = members
+                    .iter()
+                    .map(|m| {
+                        self.spelled_operator_on_path(m, path).map_or_else(
+                            || m.clone(),
+                            |op| {
+                                any = true;
+                                op
+                            },
+                        )
+                    })
+                    .collect();
+                any.then_some(DeclaredType::Union(expanded))
+            }
+            DeclaredType::Simple(name) if !path.contains(name) => {
+                let expansion = self.alias_expansion(name)?;
+                path.push(name.clone());
+                let operator = self.spelled_operator_on_path(&expansion, path);
+                path.pop();
+                operator
+            }
+            _ => None,
         }
-        let DeclaredType::Simple(name) = declared else {
-            return None;
-        };
-        self.alias_expansion(name).filter(is_operator)
     }
 
     /// `declared` resolved with the class hierarchy at each spelled `&` / `\`
@@ -698,13 +804,20 @@ impl TypeChecker {
                 let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
                 InferredType::difference(&base, &excluded, provenance, Some(hierarchy))
             }
+            DeclaredType::Union(members) => {
+                let members: Vec<InferredType> = members
+                    .iter()
+                    .map(|m| self.resolve_set_operator_operands(m, class_subst, hierarchy))
+                    .collect();
+                InferredType::union_of(&members)
+            }
             other => self.resolve_declared_recording_aliases(other, class_subst),
         }
     }
 
     /// Whether `declared` may resolve to a set-operator type (ADR 0102):
-    /// spelled `A \ B` or `A & B`, or a registered alias name (whose
-    /// expansion may be one). Keeps the resolution in
+    /// spelled `A \ B` or `A & B`, a registered alias name (whose expansion
+    /// may be one), or a union with such a member (BT-5363). Keeps the resolution in
     /// [`Self::check_args_against_param_types`] off the common path.
     fn declared_may_be_set_operator(&self, declared: &DeclaredType) -> bool {
         match declared {
@@ -713,6 +826,9 @@ impl TypeChecker {
                 .alias_registry
                 .as_ref()
                 .is_some_and(|registry| registry.get(name).is_some()),
+            DeclaredType::Union(members) => {
+                members.iter().any(|m| self.declared_may_be_set_operator(m))
+            }
             _ => false,
         }
     }

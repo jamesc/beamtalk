@@ -13,8 +13,9 @@
 use std::collections::HashMap;
 
 use crate::ast::{Module, TypeAnnotation};
-use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::string_utils::intersection_parts;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
@@ -89,26 +90,27 @@ impl TypeChecker {
         // Instance-side receivers resolve against instance methods;
         // Meta (class object) receivers against class-side methods.
         let sel_name = selector.name();
-        let param_types: Option<Vec<Option<String>>> = match self.type_map.get(receiver.span()) {
-            Some(InferredType::Known { class_name, .. }) => hierarchy
-                .find_method(class_name, &sel_name)
-                .map(|m| Self::param_type_strings(&m.param_types)),
-            Some(InferredType::Meta { class_name, .. }) => hierarchy
-                .find_class_method(class_name, &sel_name)
-                .map(|m| Self::param_type_strings(&m.param_types)),
-            // ADR 0144: a `P class` receiver's parameters come
-            // from `P`'s matching `class` requirement.
-            Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
-                .get(protocol_name)
-                .and_then(|info| info.find_class_requirement(&sel_name))
-                .map(|req| {
-                    req.param_types
-                        .iter()
-                        .map(|t| t.as_ref().map(ToString::to_string))
-                        .collect()
-                }),
-            _ => None,
-        };
+        let param_types: Option<Vec<Option<DeclaredType>>> =
+            match self.type_map.get(receiver.span()) {
+                Some(InferredType::Known { class_name, .. }) => hierarchy
+                    .find_method(class_name, &sel_name)
+                    .map(|m| m.param_types.clone()),
+                Some(InferredType::Meta { class_name, .. }) => hierarchy
+                    .find_class_method(class_name, &sel_name)
+                    .map(|m| m.param_types.clone()),
+                // ADR 0144: a `P class` receiver's parameters come
+                // from `P`'s matching `class` requirement.
+                Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
+                    .get(protocol_name)
+                    .and_then(|info| info.find_class_requirement(&sel_name))
+                    .map(|req| {
+                        req.param_types
+                            .iter()
+                            .map(|t| t.as_deref().map(DeclaredType::parse))
+                            .collect()
+                    }),
+                _ => None,
+            };
         if let Some(param_types) = param_types {
             for (i, arg) in arguments.iter().enumerate() {
                 if let Some(Some(expected_ty)) = param_types.get(i) {
@@ -116,43 +118,33 @@ impl TypeChecker {
                         continue;
                     };
                     let arg_type = arg_type.clone();
-                    // `split_intersection_type_string` / `is_protocol_type`
-                    // / `check_protocol_argument_conformance` key
-                    // protocol/hierarchy lookups by name string, not a
-                    // resolved `InferredType` — `Display` renders the
-                    // same text `type_name()` used to (byte-identical,
-                    // see `DeclaredType`'s doc), so this is a pure
-                    // representation swap, not a behaviour change.
-                    //
-                    // ADR 0068 §Protocol Composition / ADR 0102
-                    // §1/§3: a parameter declared
-                    // `:: P1 & P2` requires conformance to
-                    // *every* protocol part. The rendered form is
-                    // `"P1 & P2"`; split it and check each protocol
-                    // part independently instead of treating the
-                    // whole compound string as one (unregistered)
-                    // name.
-                    //
-                    // An alias to an intersection (`type Pet = Animal &
-                    // Barker`) is split the same way, from its spelled
-                    // expansion (BT-5360).
-                    let expected_ty = self.spelled_alias_expansion(expected_ty);
-                    if let Some(parts) = Self::split_intersection_type_string(&expected_ty) {
-                        for part in parts {
-                            if Self::is_protocol_type(part, hierarchy, protocol_registry) {
-                                self.check_protocol_argument_conformance(
-                                    &arg_type,
-                                    part,
-                                    arg.span(),
-                                    hierarchy,
-                                    protocol_registry,
-                                );
-                            }
-                        }
-                    } else if Self::is_protocol_type(&expected_ty, hierarchy, protocol_registry) {
+                    // ADR 0068 §Protocol Composition / ADR 0102 §1/§3: a
+                    // parameter declared `:: P1 & P2` requires conformance
+                    // to *every* protocol operand. Each operand is resolved
+                    // through its alias (chain) first, so `Animal & Noisy`
+                    // with `type Noisy = Barker` checks `Barker` (BT-5364),
+                    // and an alias to an intersection (`type Pet = Animal &
+                    // Barker`) is split the same way (BT-5360). A union
+                    // parameter, or an intersection with a union operand
+                    // (which distributes), is judged by the argument check
+                    // instead (`union_accepts`, BT-5363), which also reports
+                    // the protocol operands itself when it reaches no verdict
+                    // (`check_distributed_protocols`).
+                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new()) {
+                        continue;
+                    }
+                    let mut protocols = Vec::new();
+                    self.protocol_operands(
+                        expected_ty,
+                        hierarchy,
+                        protocol_registry,
+                        &mut Vec::new(),
+                        &mut protocols,
+                    );
+                    for protocol in protocols {
                         self.check_protocol_argument_conformance(
                             &arg_type,
-                            &expected_ty,
+                            &protocol,
                             arg.span(),
                             hierarchy,
                             protocol_registry,
@@ -163,15 +155,61 @@ impl TypeChecker {
         }
     }
 
-    /// A method's declared parameter types rendered as the name strings the
-    /// protocol checks key on (`None` = unannotated).
-    fn param_type_strings(
-        param_types: &[Option<crate::semantic_analysis::class_hierarchy::DeclaredType>],
-    ) -> Vec<Option<String>> {
-        param_types
-            .iter()
-            .map(|t| t.as_ref().map(ToString::to_string))
-            .collect()
+    /// The protocols a value of the declared type `declared` must conform
+    /// to, rendered as the names the conformance check keys on: `declared`
+    /// itself when it names a protocol, or each protocol operand of an
+    /// intersection (spelled, or rendered into one name), with every alias
+    /// (chain) expanded first, at any depth. Records the aliases it expands.
+    /// A union contributes none. `path` holds the aliases being expanded: an
+    /// alias cycle is a reported compile error, and stopping at a repeat
+    /// keeps this walk linear on one.
+    pub(super) fn protocol_operands(
+        &mut self,
+        declared: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        path: &mut Vec<EcoString>,
+        out: &mut Vec<String>,
+    ) {
+        match declared {
+            DeclaredType::Intersection { left, right } => {
+                self.protocol_operands(left, hierarchy, protocol_registry, path, out);
+                self.protocol_operands(right, hierarchy, protocol_registry, path, out);
+            }
+            DeclaredType::Union(_) => {}
+            DeclaredType::Simple(name) if path.contains(name) => {}
+            other => {
+                if let DeclaredType::Simple(name) = other
+                    && let Some(expansion) = self.alias_expansion(name)
+                {
+                    path.push(name.clone());
+                    self.protocol_operands(&expansion, hierarchy, protocol_registry, path, out);
+                    path.pop();
+                    return;
+                }
+                // A rendered `A & B` held as one leaf, which
+                // `DeclaredType::parse` (BEAM metadata, protocol requirements)
+                // has no grammar for; it may even read `F(A) & G(B)` as one
+                // generic.
+                let name = other.to_string();
+                let parts = intersection_parts(&name);
+                if parts.len() > 1 {
+                    for part in parts {
+                        self.protocol_operands(
+                            &DeclaredType::parse(part),
+                            hierarchy,
+                            protocol_registry,
+                            path,
+                            out,
+                        );
+                    }
+                } else if Self::is_protocol_type(&name, hierarchy, protocol_registry)
+                    && !out.contains(&name)
+                {
+                    out.push(name);
+                }
+            }
+        }
     }
 
     /// Records every alias name a protocol's declared method signatures
