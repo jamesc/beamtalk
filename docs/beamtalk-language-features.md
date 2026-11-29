@@ -5654,6 +5654,8 @@ Plain `match:`'s advisory warning behaviour is unchanged by `matchExhaustive:` â
 
 A guard cannot send a message, and a guard that cannot be evaluated is false: the arm falls through to the next one, as when `n + 1` meets a non-number. An ordering guard (`<`, `>`, `<=`, `>=`) answers only where the same comparison outside a guard answers. It compares two numbers (a `Character` is a codepoint, so `$a < 98` holds), two `String`s, or two `Symbol`s. Any other pair raises outside a guard (`nil > 5`, `"a" < 5`, `#a < "a"`, a list or a tuple), so the arm falls through instead of ordering by the BEAM's term order (BT-5355). A guard never sends a message, so it differs from a body in two places, just as `+` does: a value type's own `<` (`Duration`, `DateTime`, a user `Value`) is not sent, and a number on the left does not send the argument its reflected hook (`lessThanFromNumber:` â€¦). Such a guard falls through; compare those values in the arm body.
 
+The type checker warns "this guard never matches" (BT-5362) when an operand's static type can never be a number, `String` or `Symbol` (for example a `Duration` or a `Boolean`), or when the two operands are of different orderable kinds (`Integer < String`). `Dynamic` and wider types such as `Object` stay silent.
+
 ```beamtalk
 nil match: [n when: [n > 5] -> #big; _ -> #other]        // => #other
 {"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => #desc
