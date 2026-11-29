@@ -660,15 +660,6 @@ pub(crate) fn check_value_slot_assignment(
     }
 }
 
-/// Capitalise the first character of a string (used to build `with<Slot>:` selectors).
-fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(c) => c.to_uppercase().to_string() + chars.as_str(),
-    }
-}
-
 /// Checks a single `self.slot := value` node and reports diagnostics.
 ///
 /// Reports an error for value-type classes and a warning for actor classes
@@ -682,7 +673,7 @@ fn report_self_slot_assignment(
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let with_selector = format!("with{}:", capitalize_first(slot_name));
+    let with_selector = crate::synthetic_selectors::with_star_selector(slot_name);
     if is_value {
         diagnostics.push(
             Diagnostic::error(
