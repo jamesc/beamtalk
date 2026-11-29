@@ -128,7 +128,15 @@ impl TypeChecker {
                         )
             )
         };
-        if is_type_var(inferred_ty) || is_type_var(declared) {
+        // ADR 0102 (BT-5360): the name rules below cannot read `Symbol \ #x`;
+        // a value that fits it by the type algebra is accepted, and anything
+        // else (a plain `Symbol`, until a guard narrows it) falls through.
+        if is_type_var(inferred_ty)
+            || is_type_var(declared)
+            || (matches!(declared, InferredType::Negation { .. })
+                && Self::set_operator_accepts(inferred_ty, declared, hierarchy, protocol_registry)
+                    == Some(true))
+        {
             return None;
         }
         // ADR 0083 / ADR 0144: class objects — bare, or members of a union
@@ -373,6 +381,14 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
+        // ADR 0102 (BT-5360): as for an annotated local, a value that fits a
+        // `Symbol \ #x` slot by the type algebra is accepted.
+        if matches!(declared, InferredType::Negation { .. })
+            && Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
+                == Some(true)
+        {
+            return true;
+        }
         if Self::protocol_involved(value, declared, hierarchy, protocol_registry) {
             Self::instances_widen(
                 std::slice::from_ref(value),

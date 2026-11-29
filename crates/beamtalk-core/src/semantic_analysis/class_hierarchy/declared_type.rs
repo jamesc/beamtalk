@@ -341,6 +341,21 @@ impl DeclaredType {
         }
     }
 
+    /// The operands of an intersection (`A & B & C`), flattened; any other
+    /// type is its own single operand. A value of an intersection type is a
+    /// value of each operand, so a per-operand check applies to each.
+    #[must_use]
+    pub fn intersection_operands(&self) -> Vec<&DeclaredType> {
+        match self {
+            DeclaredType::Intersection { left, right } => {
+                let mut operands = left.intersection_operands();
+                operands.extend(right.intersection_operands());
+                operands
+            }
+            other => vec![other],
+        }
+    }
+
     /// Compact constructor for [`DeclaredType::Simple`] — takes anything
     /// convertible to an [`EcoString`] so call sites can write
     /// `DeclaredType::simple("Integer")` instead of

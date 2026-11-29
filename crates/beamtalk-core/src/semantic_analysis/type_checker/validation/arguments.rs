@@ -434,16 +434,10 @@ impl TypeChecker {
             // type once at this boundary (byte-
             // identical to the old stored string); `resolve_type_param`
             // itself takes the structured `DeclaredType` directly.
-            // ADR 0147: a shape on either side (an alias to one included) is
-            // judged structurally; everything else keeps the string-level
-            // nominal rules below, which know no `#{...}` class.
-            let expected_resolved = (arg_ty.contains_shape()
-                || class_subst.values().any(InferredType::contains_shape)
-                || self.declared_may_be_shape(expected_declared))
-            .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
-            .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
-            if let Some(expected_resolved) = expected_resolved {
-                self.check_shape_arg(&site, arg_ty, &expected_resolved, hierarchy);
+            // A shape (ADR 0147) or a `\` / `&` type (ADR 0102) is judged
+            // structurally; everything else keeps the string-level nominal
+            // rules below, which know neither.
+            if self.check_structural_arg(&site, arg_ty, expected_declared, class_subst, hierarchy) {
                 continue;
             }
             let expected_declared_str: EcoString = expected_declared.to_string().into();
@@ -570,6 +564,191 @@ impl TypeChecker {
                 | InferredType::Shape { .. } => {}
             }
         }
+    }
+
+    /// Judges an argument structurally when a shape (ADR 0147) or a set
+    /// operator (ADR 0102) is involved; `true` when it did (the argument is
+    /// then fully judged), `false` to leave it to the nominal rules of
+    /// [`Self::check_args_against_param_types`].
+    fn check_structural_arg(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        // ADR 0147: a shape on either side (an alias to one included) is
+        // judged structurally; the nominal rules know no `#{...}` class.
+        let expected_resolved = (arg_ty.contains_shape()
+            || class_subst.values().any(InferredType::contains_shape)
+            || self.declared_may_be_shape(expected_declared))
+        .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
+        .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
+        if let Some(expected_resolved) = expected_resolved {
+            self.check_shape_arg(site, arg_ty, &expected_resolved, hierarchy);
+            return true;
+        }
+        self.check_set_operator_arg(site, arg_ty, expected_declared, class_subst, hierarchy)
+    }
+
+    /// ADR 0102: judges an argument against a `\` or `&` parameter (or an
+    /// alias to one) by the type algebra, since the name-based rules of
+    /// [`Self::check_args_against_param_types`] would read its rendering as an
+    /// unknown class and accept anything (BT-5360). `true` when the parameter
+    /// was such a type (the argument is then fully judged here).
+    fn check_set_operator_arg(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        if !self.declared_may_be_set_operator(expected_declared) {
+            return false;
+        }
+        // A spelled `&` / `\`, or an alias whose right-hand side is one
+        // (`type Puppy = Animal & Dog`), is resolved operand by operand with
+        // the hierarchy; any other alias resolves as usual.
+        let operator = self.spelled_operator(expected_declared);
+        let spelled = operator.is_some();
+        let expected_resolved = match &operator {
+            Some(op) => self.resolve_set_operator_operands(op, class_subst, hierarchy),
+            None => self.resolve_declared_recording_aliases(expected_declared, class_subst),
+        };
+        let protocol_registry = self.protocol_registry.as_deref();
+        let Some(fits) =
+            Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
+                .or_else(|| {
+                    spelled
+                        .then(|| {
+                            Self::collapsed_operator_accepts(
+                                arg_ty,
+                                &expected_resolved,
+                                hierarchy,
+                                protocol_registry,
+                            )
+                        })
+                        .flatten()
+                })
+        else {
+            return false;
+        };
+        if !fits {
+            // The source spelling (`Integer & Comparable`, not the normalised
+            // `Comparable & Integer`); an alias renders as `Alias (expansion)`.
+            let expected_display: EcoString = match (expected_declared, &operator) {
+                (DeclaredType::Simple(name), Some(op)) => format!("{name} ({op})").into(),
+                (DeclaredType::Simple(_), None) => expected_resolved
+                    .display_for_diagnostic()
+                    .unwrap_or_else(|| expected_declared.to_string().into()),
+                _ => expected_declared.to_string().into(),
+            };
+            self.push_set_operator_arg_mismatch(site, arg_ty, &expected_display);
+        }
+        true
+    }
+
+    /// `declared` as a spelled `A & B` / `A \ B`: itself when spelled so, or
+    /// the right-hand side of the alias (chain) it names when that is spelled
+    /// so, recording the aliases it expands; `None` otherwise.
+    fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
+        let is_operator = |d: &DeclaredType| {
+            matches!(
+                d,
+                DeclaredType::Difference { .. } | DeclaredType::Intersection { .. }
+            )
+        };
+        if is_operator(declared) {
+            return Some(declared.clone());
+        }
+        let DeclaredType::Simple(name) = declared else {
+            return None;
+        };
+        self.alias_expansion(name).filter(is_operator)
+    }
+
+    /// `declared` resolved with the class hierarchy at each spelled `&` / `\`
+    /// (ADR 0102 §1), so `Animal & Dog` is `Dog` rather than the
+    /// hierarchy-blind resolver's `Never`; any other type (an alias included)
+    /// resolves as usual.
+    fn resolve_set_operator_operands(
+        &mut self,
+        declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        let provenance = super::super::TypeProvenance::Inferred(Span::default());
+        match declared {
+            DeclaredType::Intersection { left, right } => {
+                let left = self.resolve_set_operator_operands(left, class_subst, hierarchy);
+                let right = self.resolve_set_operator_operands(right, class_subst, hierarchy);
+                let protocol_registry = self.protocol_registry.clone();
+                InferredType::intersect(
+                    &left,
+                    &right,
+                    provenance,
+                    Some(hierarchy),
+                    protocol_registry.as_deref(),
+                )
+            }
+            DeclaredType::Difference { base, excluded } => {
+                let base = self.resolve_set_operator_operands(base, class_subst, hierarchy);
+                let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
+                InferredType::difference(&base, &excluded, provenance, Some(hierarchy))
+            }
+            other => self.resolve_declared_recording_aliases(other, class_subst),
+        }
+    }
+
+    /// Whether `declared` may resolve to a set-operator type (ADR 0102):
+    /// spelled `A \ B` or `A & B`, or a registered alias name (whose
+    /// expansion may be one). Keeps the resolution in
+    /// [`Self::check_args_against_param_types`] off the common path.
+    fn declared_may_be_set_operator(&self, declared: &DeclaredType) -> bool {
+        match declared {
+            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => true,
+            DeclaredType::Simple(name) => self
+                .alias_registry
+                .as_ref()
+                .is_some_and(|registry| registry.get(name).is_some()),
+            _ => false,
+        }
+    }
+
+    /// The warning for an argument that does not fit a `\` / `&` parameter
+    /// (see [`Self::set_operator_accepts`]). One argument of
+    /// [`Self::check_args_against_param_types`].
+    fn push_set_operator_arg_mismatch(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_display: &EcoString,
+    ) {
+        let ArgSite {
+            class_name,
+            selector,
+            index: i,
+            span,
+            ..
+        } = *site;
+        let param_pos = i + 1;
+        let actual_display = arg_ty
+            .display_for_diagnostic()
+            .unwrap_or_else(|| EcoString::from("Dynamic"));
+        let diag = Diagnostic::warning(
+            format!(
+                "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {actual_display}"
+            ),
+            span,
+        )
+        .with_hint(format!(
+            "Expected {expected_display}, got {actual_display}"
+        ));
+        let diag = Self::with_arg_origin_note(diag, site);
+        self.diagnostics
+            .push(diag.with_category(DiagnosticCategory::Type));
     }
 
     /// When `arg_ty` is a bare `Known` type naming a registered alias,
