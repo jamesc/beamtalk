@@ -34,6 +34,8 @@ Object subclass: Sink
   aliasNotNorth: _d :: NotNorth -> Integer => 1
   aliasBoth: _n :: IntCmp -> Integer => 1
   aliasPet: _a :: Pet -> Integer => 1
+  collapsed: _d :: Animal & Dog -> Integer => 1
+  impossible: _n :: Integer & String -> Integer => 1
 "#;
 
 /// The argument-mismatch warnings for the sends in `body`, a method of a
@@ -310,4 +312,24 @@ fn difference_state_slot_and_field_accept_a_fitting_singleton() {
         vec!["Type mismatch: field `heading` declared as Symbol \\ #north, got #north".to_string()],
         "only `#north` is rejected: {msgs:?}"
     );
+}
+
+#[test]
+fn intersection_the_resolver_collapses_is_still_enforced() {
+    // `Animal & Dog` resolves to `Dog`, `Integer & String` to `Never`; the
+    // rendered spelling must not reach the name rules (unknown class).
+    assert_rejected(
+        "  go -> Integer => Sink new collapsed: \"str\"",
+        "expects Animal & Dog, got String",
+    );
+    assert_rejected(
+        "  go -> Integer => Sink new collapsed: Cat new",
+        "expects Animal & Dog, got Cat",
+    );
+    assert_accepted("  go -> Integer => Sink new collapsed: Dog new");
+    assert_rejected(
+        "  go -> Integer => Sink new impossible: 3",
+        "expects Integer & String, got Integer",
+    );
+    assert_accepted("  go: v -> Integer => Sink new impossible: v");
 }

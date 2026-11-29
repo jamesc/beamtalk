@@ -609,13 +609,27 @@ impl TypeChecker {
             return false;
         }
         let expected_resolved =
-            self.resolve_declared_recording_aliases(expected_declared, class_subst);
-        let Some(fits) = Self::set_operator_accepts(
-            arg_ty,
-            &expected_resolved,
-            hierarchy,
-            self.protocol_registry.as_deref(),
-        ) else {
+            self.resolve_set_operator_operands(expected_declared, class_subst, hierarchy);
+        let protocol_registry = self.protocol_registry.as_deref();
+        let spelled = matches!(
+            expected_declared,
+            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. }
+        );
+        let Some(fits) =
+            Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
+                .or_else(|| {
+                    spelled
+                        .then(|| {
+                            Self::collapsed_operator_accepts(
+                                arg_ty,
+                                &expected_resolved,
+                                hierarchy,
+                                protocol_registry,
+                            )
+                        })
+                        .flatten()
+                })
+        else {
             return false;
         };
         if !fits {
@@ -627,6 +641,39 @@ impl TypeChecker {
             );
         }
         true
+    }
+
+    /// `declared` resolved with the class hierarchy at each spelled `&` / `\`
+    /// (ADR 0102 §1), so `Animal & Dog` is `Dog` rather than the
+    /// hierarchy-blind resolver's `Never`; any other type (an alias included)
+    /// resolves as usual.
+    fn resolve_set_operator_operands(
+        &mut self,
+        declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        let provenance = super::super::TypeProvenance::Inferred(Span::default());
+        match declared {
+            DeclaredType::Intersection { left, right } => {
+                let left = self.resolve_set_operator_operands(left, class_subst, hierarchy);
+                let right = self.resolve_set_operator_operands(right, class_subst, hierarchy);
+                let protocol_registry = self.protocol_registry.clone();
+                InferredType::intersect(
+                    &left,
+                    &right,
+                    provenance,
+                    Some(hierarchy),
+                    protocol_registry.as_deref(),
+                )
+            }
+            DeclaredType::Difference { base, excluded } => {
+                let base = self.resolve_set_operator_operands(base, class_subst, hierarchy);
+                let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
+                InferredType::difference(&base, &excluded, provenance, Some(hierarchy))
+            }
+            other => self.resolve_declared_recording_aliases(other, class_subst),
+        }
     }
 
     /// Whether `declared` may resolve to a set-operator type (ADR 0102):

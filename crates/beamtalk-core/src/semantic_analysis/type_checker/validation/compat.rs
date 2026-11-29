@@ -1034,22 +1034,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<bool> {
-        // Like the nominal rules, a value the hierarchy cannot judge — a type
-        // variable placeholder (`T`, BT-4210) or a class it does not know —
-        // is not rejected.
-        let unjudged = |v: &InferredType| match v {
-            InferredType::Dynamic(_) => true,
-            InferredType::Known { class_name, .. } => {
-                super::super::is_type_var_placeholder(class_name, hierarchy)
-                    || (!hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name))
-            }
-            _ => false,
-        };
-        let fits_any = match value {
-            InferredType::Never => true,
-            InferredType::Union { members, .. } => members.iter().any(unjudged),
-            other => unjudged(other),
-        };
+        let fits_any = Self::fits_any_slot(value, hierarchy);
         match declared {
             InferredType::Negation { .. } => Some(
                 fits_any
@@ -1078,6 +1063,53 @@ impl TypeChecker {
                 )
             }
             _ => None,
+        }
+    }
+
+    /// A spelled `A & B` or `A \ B` parameter the resolver collapsed to a
+    /// plain type (`Animal & Dog` to `Dog`, `Integer & String` to `Never`),
+    /// judged against what it collapsed to: `Some(fits)` for a class or
+    /// `Never`, `None` for anything else (the caller's rules apply). The
+    /// rendered spelling must not reach the name rules, which would read it
+    /// as an unknown class and accept anything (BT-5360).
+    pub(in super::super) fn collapsed_operator_accepts(
+        value: &InferredType,
+        resolved: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> Option<bool> {
+        let fits_any = Self::fits_any_slot(value, hierarchy);
+        match resolved {
+            InferredType::Never => Some(fits_any),
+            InferredType::Known { class_name, .. }
+                if !Self::names_protocol(class_name, hierarchy, protocol_registry) =>
+            {
+                Some(
+                    fits_any
+                        || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `value` fits any slot type for the gradual and open-world
+    /// rules alone: `Never`, `Dynamic`, a type variable placeholder (`T`,
+    /// BT-4210) or a class the hierarchy does not know, or a union with such
+    /// a member. Like the nominal rules, these are never rejected.
+    fn fits_any_slot(value: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+        let unjudged = |v: &InferredType| match v {
+            InferredType::Dynamic(_) => true,
+            InferredType::Known { class_name, .. } => {
+                super::super::is_type_var_placeholder(class_name, hierarchy)
+                    || (!hierarchy.has_class(class_name) && !is_symbol_singleton_name(class_name))
+            }
+            _ => false,
+        };
+        match value {
+            InferredType::Never => true,
+            InferredType::Union { members, .. } => members.iter().any(unjudged),
+            other => unjudged(other),
         }
     }
 
