@@ -626,13 +626,12 @@ impl TypeChecker {
                 let protocol_registry = self.protocol_registry.as_deref();
                 match &expected_resolved {
                     InferredType::Union { members, .. } => {
-                        Self::union_accepts(arg_ty, members, true, hierarchy, protocol_registry)
+                        Self::union_accepts(arg_ty, members, hierarchy, protocol_registry)
                     }
                     resolved @ (InferredType::Known { .. } | InferredType::Intersection { .. }) => {
                         Self::union_accepts(
                             arg_ty,
                             std::slice::from_ref(resolved),
-                            true,
                             hierarchy,
                             protocol_registry,
                         )

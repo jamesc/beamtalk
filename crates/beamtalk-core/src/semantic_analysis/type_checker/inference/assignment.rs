@@ -312,7 +312,6 @@ impl TypeChecker {
                     && Self::union_accepts(
                         member,
                         std::slice::from_ref(value),
-                        true,
                         hierarchy,
                         protocol_registry,
                     ) == Some(true)

@@ -1069,7 +1069,7 @@ impl TypeChecker {
             InferredType::Union { members, .. }
                 if members.iter().any(Self::is_set_operator_member) =>
             {
-                Self::union_accepts(value, members, true, hierarchy, protocol_registry)
+                Self::union_accepts(value, members, hierarchy, protocol_registry)
             }
             _ => None,
         }
@@ -1139,11 +1139,11 @@ impl TypeChecker {
     /// structural conformance, and a class by the nominal rule; an instance
     /// never fits a class-object member.
     ///
-    /// With `judge_protocols`, the protocol operands of an `&` member are
-    /// judged here too, since the protocol-conformance pass does not look
-    /// inside a union (BT-5364). A parameter that is itself an `&` (`(A | B)
-    /// & P`) passes `false`: the conformance pass already reports `P`, as it
-    /// does for a plain `A & P` (BT-5360).
+    /// The protocol operands of an `&` member are judged here too, since the
+    /// protocol-conformance pass does not look inside a union (BT-5364), nor
+    /// into an `&` with a union operand (`(A | B) & P`), which distributes
+    /// into one and is left to this check. A plain `A & P` never reaches
+    /// here: the conformance pass reports `P` (BT-5360).
     ///
     /// A value fits as a whole or not at all: a union value with a member
     /// outside the declared union is rejected, as for a non-union `\` / `&`
@@ -1153,7 +1153,6 @@ impl TypeChecker {
     pub(in super::super) fn union_accepts(
         value: &InferredType,
         members: &[InferredType],
-        judge_protocols: bool,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<bool> {
@@ -1170,9 +1169,9 @@ impl TypeChecker {
             return Some(true);
         }
         Some(value_members.iter().all(|v| {
-            members.iter().any(|d| {
-                Self::fits_union_member(v, d, judge_protocols, hierarchy, protocol_registry)
-            })
+            members
+                .iter()
+                .any(|d| Self::fits_union_member(v, d, hierarchy, protocol_registry))
         }))
     }
 
@@ -1183,7 +1182,6 @@ impl TypeChecker {
     fn fits_union_member(
         value: &InferredType,
         declared: &InferredType,
-        judge_protocols: bool,
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
@@ -1210,15 +1208,9 @@ impl TypeChecker {
             {
                 Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
                     == Some(true)
-                    && (!judge_protocols
-                        || members.iter().filter(|m| is_protocol(m)).all(|protocol| {
-                            Self::conforms_to_protocol(
-                                value,
-                                protocol,
-                                hierarchy,
-                                protocol_registry,
-                            )
-                        }))
+                    && (members.iter().filter(|m| is_protocol(m)).all(|protocol| {
+                        Self::conforms_to_protocol(value, protocol, hierarchy, protocol_registry)
+                    }))
             }
             InferredType::Negation { .. } => {
                 Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
@@ -1281,7 +1273,7 @@ impl TypeChecker {
             // A spelled union whose `&` / `\` members all collapsed
             // (`(Animal & Dog) | Nil` to `Dog | Nil`, BT-5363).
             InferredType::Union { members, .. } => {
-                Self::union_accepts(value, members, true, hierarchy, protocol_registry)
+                Self::union_accepts(value, members, hierarchy, protocol_registry)
             }
             _ => None,
         }
