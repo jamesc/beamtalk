@@ -39,6 +39,8 @@ Object subclass: Sink
   optNoisy: _a :: (Animal & Noisy) | Nil -> Integer => 1
   ordOrNil: _n :: Integer & (Ord | Nil) -> Integer => 1
   intOrStrCmp: _x :: (Integer | String) & Comparable -> Integer => 1
+  notNorthOrMeta: _x :: (Symbol \ #north) | Barker class -> Integer => 1
+  dogOrCatBarker: _x :: (Dog | Cat) & Barker -> Integer => 1
   notNorthOrBarker: _x :: (Symbol \ #north) | Barker -> Integer => 1
 "#;
 
@@ -283,4 +285,48 @@ fn union_inside_an_intersection_is_enforced() {
         "got List",
     );
     assert_accepted("  go: v -> Integer => Sink new intOrStrCmp: v");
+}
+
+#[test]
+fn class_object_member_does_not_accept_an_instance() {
+    assert_rejected(
+        "  go -> Integer => Sink new notNorthOrMeta: #north",
+        "got #north",
+    );
+    assert_accepted("  go -> Integer => Sink new notNorthOrMeta: #south");
+}
+
+#[test]
+fn distributed_intersection_reports_the_protocol_half_once() {
+    // `(Dog | Cat) & Barker`: a `Cat` fits the class half, so the only
+    // diagnostic is the conformance pass's, not also an argument mismatch.
+    assert_eq!(
+        arg_problems("  go -> Integer => Sink new dogOrCatBarker: Cat new"),
+        vec!["Cat does not conform to protocol Barker".to_string()]
+    );
+    assert_accepted("  go -> Integer => Sink new dogOrCatBarker: Dog new");
+}
+
+#[test]
+fn union_local_and_slot_share_the_narrowing_escape_hatch() {
+    let local = "Object subclass: H\n  go: o :: Object -> Integer =>\n    _w :: (Symbol \\ #north) | Nil := o\n    1\n";
+    assert!(
+        type_mismatches(local).is_empty(),
+        "{:?}",
+        type_mismatches(local)
+    );
+    let slot = "Actor subclass: S\n  state: h :: (Symbol \\ #north) | Nil = nil\n  put: o :: Object =>\n    self.h := o\n    1\n";
+    assert!(
+        type_mismatches(slot).is_empty(),
+        "{:?}",
+        type_mismatches(slot)
+    );
+}
+
+#[test]
+fn branching_alias_cycles_stay_linear() {
+    // Each self-reference would re-expand the alias on every branch without
+    // a visited path (3^16 / 4^16 expansions).
+    let source = "type Tee = Tee | Tee | Tee | Nil\ntype Ay = Ay & Ay & Ay & Ay\nObject subclass: S\n  take: _x :: (Symbol \\ #a) | Tee -> Integer => 1\n  both: _x :: Ay -> Integer => 1\n  go -> Integer =>\n    self take: #b\n    self both: 3\n";
+    let _ = analyse_diags(source);
 }

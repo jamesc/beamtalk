@@ -132,7 +132,7 @@ impl TypeChecker {
                         expected_ty,
                         hierarchy,
                         protocol_registry,
-                        0,
+                        &mut Vec::new(),
                         &mut protocols,
                     );
                     for protocol in protocols {
@@ -153,58 +153,51 @@ impl TypeChecker {
     /// to, rendered as the names the conformance check keys on: `declared`
     /// itself when it names a protocol, or each protocol operand of an
     /// intersection (spelled, or rendered into one name), with every alias
-    /// (chain) expanded first, at any depth.
-    /// Records the aliases it expands. A union contributes none.
+    /// (chain) expanded first, at any depth. Records the aliases it expands.
+    /// A union contributes none. `path` holds the aliases being expanded: an
+    /// alias cycle is a reported compile error, and stopping at a repeat
+    /// keeps this walk linear on one.
     fn protocol_operands(
         &mut self,
         declared: &DeclaredType,
         hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
-        depth: usize,
+        path: &mut Vec<EcoString>,
         out: &mut Vec<String>,
     ) {
-        // An alias cycle is a reported compile error; the bound only keeps
-        // this recursion finite on one.
-        if depth > 16 {
-            return;
-        }
         match declared {
             DeclaredType::Intersection { left, right } => {
-                self.protocol_operands(left, hierarchy, protocol_registry, depth + 1, out);
-                self.protocol_operands(right, hierarchy, protocol_registry, depth + 1, out);
+                self.protocol_operands(left, hierarchy, protocol_registry, path, out);
+                self.protocol_operands(right, hierarchy, protocol_registry, path, out);
             }
             DeclaredType::Union(_) => {}
+            DeclaredType::Simple(name) if path.contains(name) => {}
             other => {
-                if let DeclaredType::Simple(name) = other {
-                    if let Some(expansion) = self.alias_expansion(name) {
+                if let DeclaredType::Simple(name) = other
+                    && let Some(expansion) = self.alias_expansion(name)
+                {
+                    path.push(name.clone());
+                    self.protocol_operands(&expansion, hierarchy, protocol_registry, path, out);
+                    path.pop();
+                    return;
+                }
+                // A rendered `A & B` held as one leaf, which
+                // `DeclaredType::parse` (BEAM metadata, protocol requirements)
+                // has no grammar for; it may even read `F(A) & G(B)` as one
+                // generic.
+                let name = other.to_string();
+                let parts = intersection_parts(&name);
+                if parts.len() > 1 {
+                    for part in parts {
                         self.protocol_operands(
-                            &expansion,
+                            &DeclaredType::parse(part),
                             hierarchy,
                             protocol_registry,
-                            depth + 1,
+                            path,
                             out,
                         );
-                        return;
                     }
-                    // A rendered `A & B` held as one name, which
-                    // `DeclaredType::parse` (BEAM metadata, protocol
-                    // requirements) has no grammar for.
-                    let parts = intersection_parts(name);
-                    if parts.len() > 1 {
-                        for part in parts {
-                            self.protocol_operands(
-                                &DeclaredType::parse(part),
-                                hierarchy,
-                                protocol_registry,
-                                depth + 1,
-                                out,
-                            );
-                        }
-                        return;
-                    }
-                }
-                let name = other.to_string();
-                if Self::is_protocol_type(&name, hierarchy, protocol_registry)
+                } else if Self::is_protocol_type(&name, hierarchy, protocol_registry)
                     && !out.contains(&name)
                 {
                     out.push(name);

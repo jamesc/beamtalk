@@ -244,7 +244,9 @@ impl TypeChecker {
     }
 
     /// The verdict of the type algebra on assigning `inferred_ty` to a
-    /// declared set-operator type, for [`Self::detect_assignment_type_mismatch`]:
+    /// declared set-operator type, shared by an annotated local
+    /// ([`Self::detect_assignment_type_mismatch`]) and a state slot
+    /// ([`Self::slot_accepts`]):
     /// `Some(true)` to accept, `Some(false)` to refuse, `None` to leave it to
     /// the name rules.
     ///
@@ -279,9 +281,10 @@ impl TypeChecker {
                     fits || Self::union_accepts(
                         declared,
                         Self::union_members(inferred_ty),
+                        true,
                         hierarchy,
                         protocol_registry,
-                    ),
+                    ) == Some(true),
                 )
             }
             _ => None,
@@ -437,26 +440,12 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
-        // ADR 0102 (BT-5360): as for an annotated local, a value that fits a
-        // `Symbol \ #x` slot by the type algebra is accepted.
-        // A union with a `\` / `&` member is judged by the type algebra
-        // alone (BT-5363): the name rules would read that member as an
-        // unknown class and accept anything.
-        match declared {
-            InferredType::Negation { .. }
-                if Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
-                    == Some(true) =>
-            {
-                return true;
-            }
-            InferredType::Union { .. } => {
-                if let Some(fits) =
-                    Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
-                {
-                    return fits;
-                }
-            }
-            _ => {}
+        // ADR 0102 (BT-5360, BT-5363): the same type-algebra verdict as for
+        // an annotated local.
+        if let Some(verdict) =
+            Self::set_operator_assignment_verdict(value, declared, hierarchy, protocol_registry)
+        {
+            return verdict;
         }
         if Self::protocol_involved(value, declared, hierarchy, protocol_registry) {
             Self::instances_widen(
@@ -524,7 +513,7 @@ impl TypeChecker {
     /// is one of several, where [`Self::is_assignable_to`] judges a
     /// non-protocol member by [`Self::is_type_compatible`] (unknown classes
     /// accepted) — kept so a protocol in the union changes nothing else.
-    fn conforms_structurally(
+    pub(in crate::semantic_analysis::type_checker) fn conforms_structurally(
         value: &InferredType,
         declared: &InferredType,
         union: bool,

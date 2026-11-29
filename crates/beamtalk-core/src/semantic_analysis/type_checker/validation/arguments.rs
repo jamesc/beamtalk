@@ -618,20 +618,30 @@ impl TypeChecker {
             None => self.resolve_declared_recording_aliases(expected_declared, class_subst),
         };
         let protocol_registry = self.protocol_registry.as_deref();
-        let Some(fits) =
-            Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
-                .or_else(|| {
-                    spelled
-                        .then(|| {
-                            Self::collapsed_operator_accepts(
-                                arg_ty,
-                                &expected_resolved,
-                                hierarchy,
-                                protocol_registry,
-                            )
-                        })
-                        .flatten()
-                })
+        // `(A | B) & P` distributes to a union; its protocol operands are left
+        // to the conformance pass, which reports them for any `&` parameter.
+        let distributed_intersection = match (&operator, &expected_resolved) {
+            (Some(DeclaredType::Intersection { .. }), InferredType::Union { members, .. }) => {
+                Self::union_accepts(arg_ty, members, false, hierarchy, protocol_registry)
+            }
+            _ => None,
+        };
+        let Some(fits) = distributed_intersection
+            .or_else(|| {
+                Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
+            })
+            .or_else(|| {
+                spelled
+                    .then(|| {
+                        Self::collapsed_operator_accepts(
+                            arg_ty,
+                            &expected_resolved,
+                            hierarchy,
+                            protocol_registry,
+                        )
+                    })
+                    .flatten()
+            })
         else {
             return false;
         };
@@ -657,20 +667,17 @@ impl TypeChecker {
     /// Records the aliases it expands; `None` when no set operator is
     /// spelled.
     fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
-        self.spelled_operator_bounded(declared, 0)
+        self.spelled_operator_on_path(declared, &mut Vec::new())
     }
 
-    /// [`Self::spelled_operator`], with the alias depth bounded: an alias
-    /// cycle through a union (`type T = T | Nil`) is a reported compile
-    /// error, and the bound only keeps this recursion finite on one.
-    fn spelled_operator_bounded(
+    /// [`Self::spelled_operator`], with `path` holding the aliases being
+    /// expanded: an alias cycle (`type T = T | Nil`) is a reported compile
+    /// error, and stopping at a repeat keeps this walk linear on one.
+    fn spelled_operator_on_path(
         &mut self,
         declared: &DeclaredType,
-        depth: usize,
+        path: &mut Vec<EcoString>,
     ) -> Option<DeclaredType> {
-        if depth > 16 {
-            return None;
-        }
         match declared {
             DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
                 Some(declared.clone())
@@ -680,7 +687,7 @@ impl TypeChecker {
                 let expanded = members
                     .iter()
                     .map(|m| {
-                        self.spelled_operator_bounded(m, depth).map_or_else(
+                        self.spelled_operator_on_path(m, path).map_or_else(
                             || m.clone(),
                             |op| {
                                 any = true;
@@ -691,9 +698,12 @@ impl TypeChecker {
                     .collect();
                 any.then_some(DeclaredType::Union(expanded))
             }
-            DeclaredType::Simple(name) => {
+            DeclaredType::Simple(name) if !path.contains(name) => {
                 let expansion = self.alias_expansion(name)?;
-                self.spelled_operator_bounded(&expansion, depth + 1)
+                path.push(name.clone());
+                let operator = self.spelled_operator_on_path(&expansion, path);
+                path.pop();
+                operator
             }
             _ => None,
         }
