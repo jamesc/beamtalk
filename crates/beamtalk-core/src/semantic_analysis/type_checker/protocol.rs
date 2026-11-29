@@ -125,8 +125,12 @@ impl TypeChecker {
                     // with `type Noisy = Barker` checks `Barker` (BT-5364),
                     // and an alias to an intersection (`type Pet = Animal &
                     // Barker`) is split the same way (BT-5360). A union
-                    // parameter is judged by the argument check instead
-                    // (`union_accepts`, BT-5363).
+                    // parameter, or an intersection with a union operand
+                    // (which distributes), is judged by the argument check
+                    // instead (`union_accepts`, BT-5363).
+                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new()) {
+                        continue;
+                    }
                     let mut protocols = Vec::new();
                     self.protocol_operands(
                         expected_ty,

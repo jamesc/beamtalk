@@ -278,17 +278,46 @@ impl TypeChecker {
                     protocol_registry,
                 )?;
                 Some(
-                    fits || Self::union_accepts(
+                    fits || Self::set_operator_union_narrows(
                         declared,
                         Self::union_members(inferred_ty),
-                        true,
                         hierarchy,
                         protocol_registry,
-                    ) == Some(true),
+                    ),
                 )
             }
             _ => None,
         }
+    }
+
+    /// The narrowing escape hatch for a declared union with a `\` / `&`
+    /// member: every declared member fits some member of the value (`:=
+    /// anObject`). A `\` member narrows a value member only when its base is
+    /// strictly wider than that member, never equal: `Symbol \ #north` does
+    /// not narrow a plain `Symbol`, which may be `#north` (as for a non-union
+    /// `\`, BT-5360).
+    fn set_operator_union_narrows(
+        declared: &InferredType,
+        value_members: &[InferredType],
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        Self::union_members(declared).iter().all(|member| {
+            let (member, strictly) = match member {
+                InferredType::Negation { base, .. } => (base.as_ref(), true),
+                other => (other, false),
+            };
+            value_members.iter().any(|value| {
+                !(strictly && value.display_name() == member.display_name())
+                    && Self::union_accepts(
+                        member,
+                        std::slice::from_ref(value),
+                        true,
+                        hierarchy,
+                        protocol_registry,
+                    ) == Some(true)
+            })
+        })
     }
 
     /// Whether the non-class-object members of a value (`instances`) all

@@ -617,15 +617,32 @@ impl TypeChecker {
             Some(op) => self.resolve_set_operator_operands(op, class_subst, hierarchy),
             None => self.resolve_declared_recording_aliases(expected_declared, class_subst),
         };
+        // An intersection with a union operand (`Animal & (Barker | Nil)`,
+        // `(A | B) & P`) distributes, so the conformance pass cannot split
+        // its protocols out and leaves it alone; judge them here. Any other
+        // `&` keeps its protocol operands for that pass (BT-5360).
+        let distributed_intersection =
+            if self.intersection_has_union_operand(expected_declared, &mut Vec::new()) {
+                let protocol_registry = self.protocol_registry.as_deref();
+                match &expected_resolved {
+                    InferredType::Union { members, .. } => {
+                        Self::union_accepts(arg_ty, members, true, hierarchy, protocol_registry)
+                    }
+                    resolved @ (InferredType::Known { .. } | InferredType::Intersection { .. }) => {
+                        Self::union_accepts(
+                            arg_ty,
+                            std::slice::from_ref(resolved),
+                            true,
+                            hierarchy,
+                            protocol_registry,
+                        )
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
         let protocol_registry = self.protocol_registry.as_deref();
-        // `(A | B) & P` distributes to a union; its protocol operands are left
-        // to the conformance pass, which reports them for any `&` parameter.
-        let distributed_intersection = match (&operator, &expected_resolved) {
-            (Some(DeclaredType::Intersection { .. }), InferredType::Union { members, .. }) => {
-                Self::union_accepts(arg_ty, members, false, hierarchy, protocol_registry)
-            }
-            _ => None,
-        };
         let Some(fits) = distributed_intersection
             .or_else(|| {
                 Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)

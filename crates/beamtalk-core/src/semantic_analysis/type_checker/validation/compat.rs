@@ -1075,6 +1075,52 @@ impl TypeChecker {
         }
     }
 
+    /// Whether `declared` (an alias to one included) is an intersection with
+    /// a union operand at some depth, aliases expanded: `Animal & (Barker |
+    /// Nil)`, `(A | B) & P`. Such a type distributes into a union whose
+    /// protocol operands only the argument check can judge, so the
+    /// conformance pass leaves it alone. `path` holds the aliases being
+    /// expanded, stopping at a repeat (an alias cycle is a reported error).
+    pub(in super::super) fn intersection_has_union_operand(
+        &mut self,
+        declared: &DeclaredType,
+        path: &mut Vec<EcoString>,
+    ) -> bool {
+        match declared {
+            DeclaredType::Intersection { left, right } => {
+                self.operand_has_union(left, path) || self.operand_has_union(right, path)
+            }
+            DeclaredType::Simple(name) if !path.contains(name) => {
+                let Some(expansion) = self.alias_expansion(name) else {
+                    return false;
+                };
+                path.push(name.clone());
+                let found = self.intersection_has_union_operand(&expansion, path);
+                path.pop();
+                found
+            }
+            _ => false,
+        }
+    }
+
+    /// One operand of [`Self::intersection_has_union_operand`]'s
+    /// intersection: a union, or (an alias to) an intersection with one.
+    fn operand_has_union(&mut self, operand: &DeclaredType, path: &mut Vec<EcoString>) -> bool {
+        match operand {
+            DeclaredType::Union(_) => true,
+            DeclaredType::Simple(name) if !path.contains(name) => {
+                let Some(expansion) = self.alias_expansion(name) else {
+                    return false;
+                };
+                path.push(name.clone());
+                let found = self.operand_has_union(&expansion, path);
+                path.pop();
+                found
+            }
+            other => self.intersection_has_union_operand(other, path),
+        }
+    }
+
     /// Whether `member` is a set-operator type [`Self::set_operator_accepts`]
     /// judges: a negation, or an intersection of named types.
     fn is_set_operator_member(member: &InferredType) -> bool {
@@ -1102,9 +1148,8 @@ impl TypeChecker {
     /// A value fits as a whole or not at all: a union value with a member
     /// outside the declared union is rejected, as for a non-union `\` / `&`
     /// parameter (BT-5360). The gradual rules of [`Self::fits_any_slot`]
-    /// apply first. `None` when a shape or a class object is involved (a
-    /// declared shape member, or a value that is a class object or a shape):
-    /// the caller's shape and slot rules judge those.
+    /// apply first. `None` when a shape is involved on either side: the
+    /// caller's shape rules judge those.
     pub(in super::super) fn union_accepts(
         value: &InferredType,
         members: &[InferredType],
@@ -1117,13 +1162,7 @@ impl TypeChecker {
             other => std::slice::from_ref(other),
         };
         if members.iter().any(InferredType::contains_shape)
-            || value_members.iter().any(|v| {
-                v.contains_shape()
-                    || matches!(
-                        v,
-                        InferredType::Meta { .. } | InferredType::ProtocolMeta { .. }
-                    )
-            })
+            || value_members.iter().any(InferredType::contains_shape)
         {
             return None;
         }
@@ -1137,8 +1176,10 @@ impl TypeChecker {
         }))
     }
 
-    /// Whether the (non-union, instance) value `value` fits the declared
-    /// union member `declared`; see [`Self::union_accepts`].
+    /// Whether the (non-union) value `value` fits the declared union member
+    /// `declared`; see [`Self::union_accepts`]. A class object is judged by
+    /// the class-object slot rule ([`Self::metatype_assignable_to`]), a `\`
+    /// member by its base.
     fn fits_union_member(
         value: &InferredType,
         declared: &InferredType,
@@ -1146,6 +1187,19 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
+        if let Some(class_object) = ClassObjectType::of(value) {
+            let declared = match declared {
+                InferredType::Negation { base, .. } => base.as_ref(),
+                other => other,
+            };
+            return Self::metatype_assignable_to(
+                class_object,
+                &declared.display_name(),
+                hierarchy,
+                protocol_registry,
+                Self::is_type_compatible,
+            );
+        }
         let is_protocol = |m: &InferredType| {
             matches!(m, InferredType::Known { class_name, .. }
                 if Self::names_protocol(class_name, hierarchy, protocol_registry))

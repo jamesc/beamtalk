@@ -28,6 +28,7 @@ type NoisyPet = Animal & Noisy
 type NotNorth = Symbol \ #north
 type MaybeNotNorth = NotNorth | Nil
 type Ord = Comparable
+type MaybeBarker = Barker | Nil
 
 Object subclass: Sink
   optNotNorth: _d :: (Symbol \ #north) | Nil -> Integer => 1
@@ -41,6 +42,8 @@ Object subclass: Sink
   intOrStrCmp: _x :: (Integer | String) & Comparable -> Integer => 1
   notNorthOrMeta: _x :: (Symbol \ #north) | Barker class -> Integer => 1
   dogOrCatBarker: _x :: (Dog | Cat) & Barker -> Integer => 1
+  animalMaybeBarker: _x :: Animal & (Barker | Nil) -> Integer => 1
+  animalAliasMaybeBarker: _x :: Animal & MaybeBarker -> Integer => 1
   notNorthOrBarker: _x :: (Symbol \ #north) | Barker -> Integer => 1
 "#;
 
@@ -298,13 +301,45 @@ fn class_object_member_does_not_accept_an_instance() {
 
 #[test]
 fn distributed_intersection_reports_the_protocol_half_once() {
-    // `(Dog | Cat) & Barker`: a `Cat` fits the class half, so the only
-    // diagnostic is the conformance pass's, not also an argument mismatch.
+    // `(Dog | Cat) & Barker` distributes to a union, so the argument check
+    // judges the protocol half, and the conformance pass stays out of it.
     assert_eq!(
-        arg_problems("  go -> Integer => Sink new dogOrCatBarker: Cat new"),
-        vec!["Cat does not conform to protocol Barker".to_string()]
+        arg_problems("  go -> Integer => Sink new dogOrCatBarker: Cat new").len(),
+        1,
+        "{:?}",
+        arg_problems("  go -> Integer => Sink new dogOrCatBarker: Cat new")
+    );
+    assert_rejected(
+        "  go -> Integer => Sink new dogOrCatBarker: Cat new",
+        "got Cat",
     );
     assert_accepted("  go -> Integer => Sink new dogOrCatBarker: Dog new");
+}
+
+#[test]
+fn protocol_inside_a_union_operand_of_an_intersection_is_checked() {
+    // `Animal & (Barker | Nil)` is `Animal & Barker` once distributed.
+    for sel in ["animalMaybeBarker:", "animalAliasMaybeBarker:"] {
+        assert_rejected(
+            &format!("  go -> Integer => Sink new {sel} Cat new"),
+            "got Cat",
+        );
+        assert_accepted(&format!("  go -> Integer => Sink new {sel} Dog new"));
+        assert_accepted(&format!("  go: v -> Integer => Sink new {sel} v"));
+    }
+}
+
+#[test]
+fn class_object_argument_to_a_set_operator_union_is_judged() {
+    assert_rejected(
+        "  go -> Integer => Sink new optNotNorth: Integer",
+        "got Integer class",
+    );
+    assert_accepted("  go -> Integer => Sink new notNorthOrMeta: Dog");
+    assert_rejected(
+        "  go -> Integer => Sink new notNorthOrMeta: Cat",
+        "got Cat class",
+    );
 }
 
 #[test]
@@ -316,6 +351,28 @@ fn union_local_and_slot_share_the_narrowing_escape_hatch() {
         type_mismatches(local)
     );
     let slot = "Actor subclass: S\n  state: h :: (Symbol \\ #north) | Nil = nil\n  put: o :: Object =>\n    self.h := o\n    1\n";
+    // A plain `Symbol` may be `#north`: no escape hatch, as for a non-union
+    // `Symbol \ #north` (BT-5360), whether or not the value is nilable.
+    for value in ["Symbol", "Symbol | Nil"] {
+        let local = format!(
+            "Object subclass: H\n  go: s :: {value} -> Integer =>\n    _w :: (Symbol \\ #north) | Nil := s\n    1\n"
+        );
+        assert_eq!(
+            type_mismatches(&local).len(),
+            1,
+            "{value}: {:?}",
+            type_mismatches(&local)
+        );
+        let slot = format!(
+            "Actor subclass: S\n  state: h :: (Symbol \\ #north) | Nil = nil\n  put: s :: {value} =>\n    self.h := s\n    1\n"
+        );
+        assert_eq!(
+            type_mismatches(&slot).len(),
+            1,
+            "{value}: {:?}",
+            type_mismatches(&slot)
+        );
+    }
     assert!(
         type_mismatches(slot).is_empty(),
         "{:?}",
