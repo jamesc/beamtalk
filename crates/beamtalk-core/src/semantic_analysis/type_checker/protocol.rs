@@ -111,6 +111,14 @@ impl TypeChecker {
                     }),
                 _ => None,
             };
+        // A shape bound to one of the receiver's type parameters reaches the
+        // argument check through its substitution, which then defers to the
+        // shape rules (`check_structural_arg`).
+        let receiver_binds_shape = matches!(
+            self.type_map.get(receiver.span()),
+            Some(InferredType::Known { type_args, .. })
+                if type_args.iter().any(InferredType::contains_shape)
+        );
         if let Some(param_types) = param_types {
             for (i, arg) in arguments.iter().enumerate() {
                 if let Some(Some(expected_ty)) = param_types.get(i) {
@@ -132,6 +140,7 @@ impl TypeChecker {
                     // so the protocol operands are still checked here.
                     if self.intersection_has_union_operand(expected_ty, &mut Vec::new())
                         && !arg_type.contains_shape()
+                        && !receiver_binds_shape
                         && !self.declared_has_shape_through_aliases(expected_ty)
                     {
                         continue;
