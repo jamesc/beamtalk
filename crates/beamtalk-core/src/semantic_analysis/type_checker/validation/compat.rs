@@ -1208,9 +1208,9 @@ impl TypeChecker {
             {
                 Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
                     == Some(true)
-                    && (members.iter().filter(|m| is_protocol(m)).all(|protocol| {
+                    && members.iter().filter(|m| is_protocol(m)).all(|protocol| {
                         Self::conforms_to_protocol(value, protocol, hierarchy, protocol_registry)
-                    }))
+                    })
             }
             InferredType::Negation { .. } => {
                 Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)

@@ -546,6 +546,36 @@ impl TypeChecker {
         true
     }
 
+    /// Whether `declared` contains a shape, with every alias name expanded
+    /// (unlike the cheap [`Self::declared_may_be_shape`]). An alias cycle is
+    /// a reported compile error; a name already being expanded counts as no
+    /// shape.
+    pub(super) fn declared_has_shape_through_aliases(&self, declared: &DeclaredType) -> bool {
+        fn walk(
+            ty: &DeclaredType,
+            registry: Option<&crate::semantic_analysis::alias_registry::AliasRegistry>,
+            path: &std::cell::RefCell<Vec<String>>,
+        ) -> bool {
+            declared_type_any_shape(ty, &|name| {
+                let Some(info) = registry.and_then(|r| r.get(name)) else {
+                    return false;
+                };
+                if path.borrow().iter().any(|n| n == name) {
+                    return false;
+                }
+                path.borrow_mut().push(name.to_string());
+                let found = walk(&DeclaredType::from(&info.annotation), registry, path);
+                path.borrow_mut().pop();
+                found
+            })
+        }
+        walk(
+            declared,
+            self.alias_registry.as_deref(),
+            &std::cell::RefCell::new(Vec::new()),
+        )
+    }
+
     /// Cheap pre-check: can `declared` be, or contain, a shape? True for a
     /// syntactic shape or any name that is a registered alias (which may
     /// expand to one).

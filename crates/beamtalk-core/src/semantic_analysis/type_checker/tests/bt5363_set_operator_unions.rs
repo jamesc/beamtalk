@@ -44,6 +44,7 @@ Object subclass: Sink
   dogOrCatBarker: _x :: (Dog | Cat) & Barker -> Integer => 1
   animalMaybeBarker: _x :: Animal & (Barker | Nil) -> Integer => 1
   animalAliasMaybeBarker: _x :: Animal & MaybeBarker -> Integer => 1
+  dogOrShapeBarker: _x :: (Dog | #{#a => Integer}) & Barker -> Integer => 1
   notNorthOrBarker: _x :: (Symbol \ #north) | Barker -> Integer => 1
 "#;
 
@@ -386,4 +387,14 @@ fn branching_alias_cycles_stay_linear() {
     // a visited path (3^16 / 4^16 expansions).
     let source = "type Tee = Tee | Tee | Tee | Nil\ntype Ay = Ay & Ay & Ay & Ay\nObject subclass: S\n  take: _x :: (Symbol \\ #a) | Tee -> Integer => 1\n  both: _x :: Ay -> Integer => 1\n  go -> Integer =>\n    self take: #b\n    self both: 3\n";
     let _ = analyse_diags(source);
+}
+
+#[test]
+fn distributed_intersection_with_a_shape_still_checks_the_protocol() {
+    // The argument check leaves a shape to the shape rules, so the
+    // conformance pass keeps the protocol operand.
+    assert_rejected(
+        "  go -> Integer => Sink new dogOrShapeBarker: Cat new",
+        "Cat does not conform to protocol Barker",
+    );
 }

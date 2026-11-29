@@ -127,8 +127,13 @@ impl TypeChecker {
                     // Barker`) is split the same way (BT-5360). A union
                     // parameter, or an intersection with a union operand
                     // (which distributes), is judged by the argument check
-                    // instead (`union_accepts`, BT-5363).
-                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new()) {
+                    // instead (`union_accepts`, BT-5363) — unless a shape is
+                    // involved, which that check leaves to the shape rules,
+                    // so the protocol operands are still checked here.
+                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new())
+                        && !arg_type.contains_shape()
+                        && !self.declared_has_shape_through_aliases(expected_ty)
+                    {
                         continue;
                     }
                     let mut protocols = Vec::new();
