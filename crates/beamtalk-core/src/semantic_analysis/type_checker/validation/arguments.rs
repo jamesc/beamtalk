@@ -650,23 +650,53 @@ impl TypeChecker {
         true
     }
 
-    /// `declared` as a spelled `A & B` / `A \ B`: itself when spelled so, or
-    /// the right-hand side of the alias (chain) it names when that is spelled
-    /// so, recording the aliases it expands; `None` otherwise.
+    /// `declared` as a spelled `A & B` / `A \ B`, or a union with such a
+    /// member (BT-5363): itself when spelled so, or the right-hand side of
+    /// the alias (chain) it names when that is spelled so, with each union
+    /// member that is (an alias to) such a type expanded the same way.
+    /// Records the aliases it expands; `None` when no set operator is
+    /// spelled.
     fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
-        let is_operator = |d: &DeclaredType| {
-            matches!(
-                d,
-                DeclaredType::Difference { .. } | DeclaredType::Intersection { .. }
-            )
-        };
-        if is_operator(declared) {
-            return Some(declared.clone());
-        }
-        let DeclaredType::Simple(name) = declared else {
+        self.spelled_operator_bounded(declared, 0)
+    }
+
+    /// [`Self::spelled_operator`], with the alias depth bounded: an alias
+    /// cycle through a union (`type T = T | Nil`) is a reported compile
+    /// error, and the bound only keeps this recursion finite on one.
+    fn spelled_operator_bounded(
+        &mut self,
+        declared: &DeclaredType,
+        depth: usize,
+    ) -> Option<DeclaredType> {
+        if depth > 16 {
             return None;
-        };
-        self.alias_expansion(name).filter(is_operator)
+        }
+        match declared {
+            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
+                Some(declared.clone())
+            }
+            DeclaredType::Union(members) => {
+                let mut any = false;
+                let expanded = members
+                    .iter()
+                    .map(|m| {
+                        self.spelled_operator_bounded(m, depth).map_or_else(
+                            || m.clone(),
+                            |op| {
+                                any = true;
+                                op
+                            },
+                        )
+                    })
+                    .collect();
+                any.then_some(DeclaredType::Union(expanded))
+            }
+            DeclaredType::Simple(name) => {
+                let expansion = self.alias_expansion(name)?;
+                self.spelled_operator_bounded(&expansion, depth + 1)
+            }
+            _ => None,
+        }
     }
 
     /// `declared` resolved with the class hierarchy at each spelled `&` / `\`
@@ -698,13 +728,20 @@ impl TypeChecker {
                 let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
                 InferredType::difference(&base, &excluded, provenance, Some(hierarchy))
             }
+            DeclaredType::Union(members) => {
+                let members: Vec<InferredType> = members
+                    .iter()
+                    .map(|m| self.resolve_set_operator_operands(m, class_subst, hierarchy))
+                    .collect();
+                InferredType::union_of(&members)
+            }
             other => self.resolve_declared_recording_aliases(other, class_subst),
         }
     }
 
     /// Whether `declared` may resolve to a set-operator type (ADR 0102):
-    /// spelled `A \ B` or `A & B`, or a registered alias name (whose
-    /// expansion may be one). Keeps the resolution in
+    /// spelled `A \ B` or `A & B`, a registered alias name (whose expansion
+    /// may be one), or a union with such a member (BT-5363). Keeps the resolution in
     /// [`Self::check_args_against_param_types`] off the common path.
     fn declared_may_be_set_operator(&self, declared: &DeclaredType) -> bool {
         match declared {
@@ -713,6 +750,9 @@ impl TypeChecker {
                 .alias_registry
                 .as_ref()
                 .is_some_and(|registry| registry.get(name).is_some()),
+            DeclaredType::Union(members) => {
+                members.iter().any(|m| self.declared_may_be_set_operator(m))
+            }
             _ => false,
         }
     }

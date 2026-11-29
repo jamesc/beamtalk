@@ -349,7 +349,7 @@ fn alias_to_an_intersection_the_resolver_collapses_is_still_enforced() {
 
 #[test]
 fn alias_to_a_plain_protocol_reports_nonconformance_once() {
-    // `spelled_alias_expansion` also expands an alias to a plain protocol
+    // The conformance pass also expands an alias to a plain protocol
     // before the conformance check: a non-conforming argument gets the one
     // conformance warning, and a conforming one none.
     let source =

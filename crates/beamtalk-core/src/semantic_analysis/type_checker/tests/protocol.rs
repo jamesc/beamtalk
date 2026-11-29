@@ -1239,30 +1239,6 @@ fn test_class_object_arg_intersection_param_missing_one_warns() {
     );
 }
 
-#[test]
-fn test_split_intersection_type_string() {
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("Printable & Serializable"),
-        Some(vec!["Printable", "Serializable"])
-    );
-    // Chained `&` (left-associative AST, flat `type_name()` rendering).
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("A & B & C"),
-        Some(vec!["A", "B", "C"])
-    );
-    // No top-level `&` — not an intersection annotation.
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("Printable"),
-        None
-    );
-    // A `&` nested inside a generic type argument's own parens must not be
-    // mistaken for a top-level split point.
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("Collection(A & B)"),
-        None
-    );
-}
-
 /// A project-complete hierarchy still warns when a receiver provably does not
 /// conform to the protocol.
 #[test]

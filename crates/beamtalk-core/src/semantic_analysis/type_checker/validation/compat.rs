@@ -981,18 +981,6 @@ impl TypeChecker {
         (resolved.display_annotation(), deps)
     }
 
-    /// `type_name` with a registered alias name replaced by its right-hand
-    /// side as spelled (`Pet` for `type Pet = Animal & Barker` becomes
-    /// `"Animal & Barker"`), following a chain of aliases; anything else is
-    /// returned unchanged. For the string-keyed protocol checks, which split
-    /// an intersection by its spelling: the resolved expansion would not do,
-    /// since without a protocol registry `Animal & Barker` resolves to
-    /// `Never`. Records the aliases it expanded.
-    pub(in super::super) fn spelled_alias_expansion(&mut self, type_name: &str) -> String {
-        self.alias_expansion(type_name)
-            .map_or_else(|| type_name.to_string(), |expansion| expansion.to_string())
-    }
-
     /// The right-hand side of the alias `name` names, as declared, following
     /// a chain of aliases (`None` when `name` is not an alias). Records the
     /// aliases it expanded.
@@ -1076,7 +1064,154 @@ impl TypeChecker {
                         ),
                 )
             }
+            // BT-5363: a union with a `\` / `&` member (`(Symbol \ #north) |
+            // Nil`).
+            InferredType::Union { members, .. }
+                if members.iter().any(Self::is_set_operator_member) =>
+            {
+                Some(Self::union_accepts(
+                    value,
+                    members,
+                    hierarchy,
+                    protocol_registry,
+                ))
+            }
             _ => None,
+        }
+    }
+
+    /// Whether `member` is a set-operator type [`Self::set_operator_accepts`]
+    /// judges: a negation, or an intersection of named types.
+    fn is_set_operator_member(member: &InferredType) -> bool {
+        match member {
+            InferredType::Negation { .. } => true,
+            InferredType::Intersection { members, .. } => members
+                .iter()
+                .all(|m| matches!(m, InferredType::Known { .. })),
+            _ => false,
+        }
+    }
+
+    /// Whether `value` fits the union of `members` (BT-5363): every member
+    /// of `value` fits some declared member. A `\` / `&` member is judged by
+    /// the type algebra ([`Self::set_operator_accepts`]), a protocol by
+    /// structural conformance, and a class by the nominal rule. Inside a
+    /// union an `&` member's protocol operands are judged here too: the
+    /// protocol-conformance pass only splits a parameter that is itself an
+    /// intersection (BT-5364).
+    ///
+    /// A value fits as a whole or not at all: a union value with a member
+    /// outside the declared union is rejected, as for a non-union `\` / `&`
+    /// parameter (BT-5360). The gradual rules of [`Self::fits_any_slot`]
+    /// apply first.
+    pub(in super::super) fn union_accepts(
+        value: &InferredType,
+        members: &[InferredType],
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        if Self::fits_any_slot(value, hierarchy) {
+            return true;
+        }
+        let value_members: &[InferredType] = match value {
+            InferredType::Union { members, .. } => members,
+            other => std::slice::from_ref(other),
+        };
+        value_members.iter().all(|v| {
+            members
+                .iter()
+                .any(|d| Self::fits_union_member(v, d, hierarchy, protocol_registry))
+        })
+    }
+
+    /// Whether the (non-union) value `value` fits the declared union member
+    /// `declared`; see [`Self::union_accepts`].
+    fn fits_union_member(
+        value: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        match declared {
+            InferredType::Intersection { members, .. }
+                if Self::is_set_operator_member(declared) =>
+            {
+                Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
+                    == Some(true)
+                    && members.iter().all(|m| match m {
+                        InferredType::Known { class_name, .. }
+                            if Self::names_protocol(class_name, hierarchy, protocol_registry) =>
+                        {
+                            Self::conforms_to_protocol(
+                                value,
+                                class_name,
+                                hierarchy,
+                                protocol_registry,
+                            )
+                        }
+                        _ => true,
+                    })
+            }
+            InferredType::Negation { .. } => {
+                Self::set_operator_accepts(value, declared, hierarchy, protocol_registry)
+                    == Some(true)
+            }
+            InferredType::Known { class_name, .. }
+                if Self::names_protocol(class_name, hierarchy, protocol_registry) =>
+            {
+                Self::conforms_to_protocol(value, class_name, hierarchy, protocol_registry)
+            }
+            InferredType::Known { .. } => {
+                Self::fits_class_member(value, declared, hierarchy, protocol_registry)
+            }
+            // A member the rules here cannot judge (a class object, a
+            // shape) passes (open world, ADR 0100).
+            _ => true,
+        }
+    }
+
+    /// Whether `value` structurally conforms to the protocol `protocol`: a
+    /// class by the registry's selector check, a negation by its base, a
+    /// stored intersection when it names the protocol or one of its class
+    /// members conforms. Anything the registry cannot judge (no registry, a
+    /// protocol-typed value, a class object) conforms (ADR 0100).
+    fn conforms_to_protocol(
+        value: &InferredType,
+        protocol: &str,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        let Some(registry) = protocol_registry else {
+            return true;
+        };
+        match value {
+            InferredType::Known { class_name, .. } => {
+                // A symbol singleton (`#north`) is a `Symbol`.
+                let class_name = if is_symbol_singleton_name(class_name) {
+                    "Symbol"
+                } else {
+                    class_name.as_str()
+                };
+                class_name == protocol
+                    || Self::names_protocol(class_name, hierarchy, protocol_registry)
+                    || registry
+                        .check_conformance(
+                            type_resolver::base_name_of_string(class_name),
+                            type_resolver::base_name_of_string(protocol),
+                            hierarchy,
+                        )
+                        .is_ok()
+            }
+            InferredType::Union { members, .. } => members
+                .iter()
+                .all(|m| Self::conforms_to_protocol(m, protocol, hierarchy, protocol_registry)),
+            InferredType::Negation { base, .. } => {
+                Self::conforms_to_protocol(base, protocol, hierarchy, protocol_registry)
+            }
+            InferredType::Intersection { members, .. } => members
+                .iter()
+                .any(|m| Self::conforms_to_protocol(m, protocol, hierarchy, protocol_registry)),
+            _ => true,
         }
     }
 
@@ -1103,6 +1238,14 @@ impl TypeChecker {
                         || Self::fits_class_member(value, resolved, hierarchy, protocol_registry),
                 )
             }
+            // A spelled union whose `&` / `\` members all collapsed
+            // (`(Animal & Dog) | Nil` to `Dog | Nil`, BT-5363).
+            InferredType::Union { members, .. } => Some(Self::union_accepts(
+                value,
+                members,
+                hierarchy,
+                protocol_registry,
+            )),
             _ => None,
         }
     }
@@ -1209,33 +1352,6 @@ impl TypeChecker {
         // or only present as a synthetic protocol class entry (added by register_protocol_classes)
         protocol_registry.has_protocol(base_name)
             && (!hierarchy.has_class(base_name) || hierarchy.is_protocol_class(base_name))
-    }
-
-    /// Splits a `type_name()`-rendered intersection string (`"P1 & P2 & …"`,
-    /// ADR 0068 §Protocol Composition / ADR 0102 §1/§3) into its
-    /// top-level `&`-joined parts.
-    ///
-    /// Respects parenthesis nesting so a generic type argument's own
-    /// annotation (which may itself contain `(`/`)`) is never mistaken for a
-    /// top-level split point. Returns `None` when the string has no
-    /// top-level `&` — i.e. it isn't an intersection annotation, and callers
-    /// should fall back to single-type handling (`is_protocol_type` /
-    /// `check_protocol_argument_conformance`).
-    ///
-    /// Used by [`check_protocol_conformance_in_expr`](super::super::protocol::TypeChecker::check_protocol_conformance_in_expr)
-    /// so a parameter declared `:: P1 & P2` is checked for conformance to
-    /// **both** protocol parts, per ADR 0068's protocol-composition use case.
-    ///
-    /// Thin wrapper over the shared nesting-aware scanner
-    /// (`string_utils::intersection_parts`), layering on "no top-level
-    /// `&` found ⇒ `None`" — the one behavioural difference this consumer
-    /// actually needs (see doc comment above): callers use `None` to detect
-    /// "not an intersection annotation at all" and fall back to single-type
-    /// handling, which a bare 1-element `Vec` can't distinguish from "an
-    /// intersection of one part".
-    pub(in super::super) fn split_intersection_type_string(type_name: &str) -> Option<Vec<&str>> {
-        let parts = intersection_parts(type_name);
-        if parts.len() < 2 { None } else { Some(parts) }
     }
 
     /// Check type parameter bounds for a generic type application (ADR 0068 Phase 2d).
