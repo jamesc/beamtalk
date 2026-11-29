@@ -393,26 +393,36 @@ fn branching_alias_cycles_stay_linear() {
 fn distributed_intersection_with_a_shape_still_checks_the_protocol() {
     // The argument check leaves a shape to the shape rules, so the
     // conformance pass keeps the protocol operand.
-    assert_rejected(
-        "  go -> Integer => Sink new dogOrShapeBarker: Cat new",
-        "Cat does not conform to protocol Barker",
+    assert_eq!(
+        arg_problems("  go -> Integer => Sink new dogOrShapeBarker: Cat new"),
+        vec!["Cat does not conform to protocol Barker".to_string()]
     );
+}
+
+/// The argument-mismatch and conformance diagnostics for a send to a
+/// `Box(T)` receiver bound to a shape, whose `take:` is declared `param`.
+fn shape_bound_receiver_problems(param: &str) -> Vec<String> {
+    let source = format!(
+        "{DEMO}\nObject subclass: Box(T)\n  take: _x :: {param} -> Integer => 1\nObject subclass: H\n  go: b :: Box(#{{#a => Integer}}) -> Integer => b take: Cat new\n"
+    );
+    analyse_diags(&source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .filter(|m| m.contains("take:") || m.contains("does not conform to protocol"))
+        .collect()
 }
 
 #[test]
 fn distributed_intersection_with_a_shape_type_argument_still_checks_the_protocol() {
-    // A shape bound to the receiver's type parameter sends the argument
-    // check to the shape rules too, so the conformance pass keeps `Barker`.
-    let source = format!(
-        "{DEMO}\nObject subclass: Box(T)\n  take: _x :: (T | Dog) & Barker -> Integer => 1\nObject subclass: H\n  go: b :: Box(#{{#a => Integer}}) -> Integer => b take: Cat new\n"
+    // `T` is bound to a shape, so the argument check defers to the shape
+    // rules and the conformance pass keeps `Barker`: reported once.
+    assert_eq!(
+        shape_bound_receiver_problems("(T | Dog) & Barker"),
+        vec!["Cat does not conform to protocol Barker".to_string()]
     );
-    let msgs: Vec<_> = analyse_diags(&source)
-        .iter()
-        .map(|d| d.message.to_string())
-        .collect();
-    assert!(
-        msgs.iter()
-            .any(|m| m.contains("Cat does not conform to protocol Barker") || m.contains("got Cat")),
-        "{msgs:?}"
-    );
+    // A parameter that does not mention `T` is judged by the argument check
+    // alone, so the conformance pass stays out: reported once.
+    let msgs = shape_bound_receiver_problems("(Dog | Cat) & Barker");
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(msgs[0].contains("got Cat"), "{msgs:?}");
 }

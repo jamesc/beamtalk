@@ -585,11 +585,61 @@ impl TypeChecker {
             || self.declared_may_be_shape(expected_declared))
         .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
         .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
-        if let Some(expected_resolved) = expected_resolved {
+        // `handled`: the shape or set-operator rules took the argument;
+        // `set_operator_verdict`: `union_accepts` judged it, protocols
+        // included.
+        let (handled, set_operator_verdict) = if let Some(expected_resolved) = expected_resolved {
             self.check_shape_arg(site, arg_ty, &expected_resolved, hierarchy);
-            return true;
+            (true, false)
+        } else {
+            let judged = self.check_set_operator_arg(
+                site,
+                arg_ty,
+                expected_declared,
+                class_subst,
+                hierarchy,
+            );
+            (judged, judged)
+        };
+        if !set_operator_verdict
+            && self.intersection_has_union_operand(expected_declared, &mut Vec::new())
+        {
+            self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
         }
-        self.check_set_operator_arg(site, arg_ty, expected_declared, class_subst, hierarchy)
+        handled
+    }
+
+    /// The protocol operands of an intersection with a union operand
+    /// (`(A | B) & P`), checked by structural conformance when the argument
+    /// check reached no verdict on it (the shape rules took the argument, or
+    /// the distributed union could not be judged). The protocol-conformance
+    /// pass always leaves such a parameter to this check (BT-5363), so this
+    /// is the one place its protocols are reported in that case.
+    fn check_distributed_protocols(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(registry) = self.protocol_registry.clone() else {
+            return;
+        };
+        let span = site
+            .arg_exprs
+            .and_then(|exprs| exprs.get(site.index))
+            .map_or(site.span, Expression::span);
+        let mut protocols = Vec::new();
+        self.protocol_operands(
+            expected_declared,
+            hierarchy,
+            &registry,
+            &mut Vec::new(),
+            &mut protocols,
+        );
+        for protocol in protocols {
+            self.check_protocol_argument_conformance(arg_ty, &protocol, span, hierarchy, &registry);
+        }
     }
 
     /// ADR 0102: judges an argument against a `\` or `&` parameter (or an

@@ -111,14 +111,6 @@ impl TypeChecker {
                     }),
                 _ => None,
             };
-        // A shape bound to one of the receiver's type parameters reaches the
-        // argument check through its substitution, which then defers to the
-        // shape rules (`check_structural_arg`).
-        let receiver_binds_shape = matches!(
-            self.type_map.get(receiver.span()),
-            Some(InferredType::Known { type_args, .. })
-                if type_args.iter().any(InferredType::contains_shape)
-        );
         if let Some(param_types) = param_types {
             for (i, arg) in arguments.iter().enumerate() {
                 if let Some(Some(expected_ty)) = param_types.get(i) {
@@ -135,14 +127,10 @@ impl TypeChecker {
                     // Barker`) is split the same way (BT-5360). A union
                     // parameter, or an intersection with a union operand
                     // (which distributes), is judged by the argument check
-                    // instead (`union_accepts`, BT-5363) — unless a shape is
-                    // involved, which that check leaves to the shape rules,
-                    // so the protocol operands are still checked here.
-                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new())
-                        && !arg_type.contains_shape()
-                        && !receiver_binds_shape
-                        && !self.declared_has_shape_through_aliases(expected_ty)
-                    {
+                    // instead (`union_accepts`, BT-5363), which also reports
+                    // the protocol operands itself when it reaches no verdict
+                    // (`check_distributed_protocols`).
+                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new()) {
                         continue;
                     }
                     let mut protocols = Vec::new();
@@ -175,7 +163,7 @@ impl TypeChecker {
     /// A union contributes none. `path` holds the aliases being expanded: an
     /// alias cycle is a reported compile error, and stopping at a repeat
     /// keeps this walk linear on one.
-    fn protocol_operands(
+    pub(super) fn protocol_operands(
         &mut self,
         declared: &DeclaredType,
         hierarchy: &ClassHierarchy,
