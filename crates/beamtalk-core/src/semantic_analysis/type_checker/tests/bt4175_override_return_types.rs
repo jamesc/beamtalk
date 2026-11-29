@@ -386,36 +386,6 @@ Object subclass: Caller
     );
 }
 
-/// BT-4239: a requirement inherited from an extended protocol may name that
-/// protocol's own type parameter. It is skipped like the base protocol's own
-/// params, even when the (multi-letter) name collides with a real class.
-#[test]
-fn extended_protocol_type_param_return_is_not_judged_nominally() {
-    let source = r"
-Object subclass: Item
-
-Protocol define: Source(Item)
-  next -> Item
-
-Protocol define: Pipe
-  extending: Source
-  close -> Nil
-
-Object subclass: Widget
-  next -> Integer => 1
-  close -> Nil => nil
-
-Object subclass: Caller
-  use: p :: Pipe -> Nil => nil
-  run => self use: Widget new
-";
-    let diags = analyse_type_diags(source);
-    assert!(
-        protocol_return_warnings(&diags).is_empty(),
-        "`Item` is Source's type parameter, not the class: {diags:#?}"
-    );
-}
-
 /// BT-4239: each definition is judged on its own annotation. A class-body
 /// `value -> Integer` and a standalone `Derived >> value -> String` over a
 /// parent's `value -> Integer` report exactly one warning, for the String one.

@@ -180,10 +180,17 @@ impl Parser {
                 Some((selector, vec![param]))
             }
             // Keyword: `at: index put: value` or `deposit: amount :: Integer`
-            TokenKind::Keyword(kw) => {
-                // Protocol bodies: `extending:` is the protocol extension keyword.
-                if in_protocol && kw == "extending:" {
-                    return None;
+            TokenKind::Keyword(_) => {
+                // A removed `extending: <Protocol>` clause past the header
+                // (after a signature): report the same targeted error, then
+                // parse it as an ordinary signature so recovery stays local.
+                // A real `extending: x :: T -> R` requirement is untouched.
+                if in_protocol && self.at_removed_protocol_extending(false) {
+                    let span = self.current_token().span();
+                    self.diagnostics
+                        .push(super::protocols::removed_protocol_extending_diagnostic(
+                            None, None, span,
+                        ));
                 }
                 let mut keywords = Vec::new();
                 let mut parameters = Vec::new();

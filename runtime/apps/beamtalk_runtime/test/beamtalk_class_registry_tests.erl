@@ -1856,8 +1856,7 @@ bt3826_conforms_to_no_cross_class_deadlock_test_() ->
             name => Proto,
             required_methods => [#{selector => bt3826Foo, arity => 0}],
             required_class_methods => [#{selector => bt3826Probe, arity => 1}],
-            type_params => [],
-            extending => undefined
+            type_params => []
         }),
         Extra = #{
             instance_methods => #{bt3826Foo => #{block => fun() -> ok end, arity => 0}}

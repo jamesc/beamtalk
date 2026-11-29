@@ -411,7 +411,7 @@ fn resolve_signature(
         let registry = lookup.protocol_registry;
         if let Some(requirement) = registry
             .get(protocol_name)
-            .and_then(|protocol| protocol.find_class_requirement(registry, selector_name))
+            .and_then(|protocol| protocol.find_class_requirement(selector_name))
         {
             return Some(build_requirement_signature_help(
                 requirement,
@@ -840,32 +840,6 @@ mod tests {
             help.signatures[0].label.starts_with("respondsTo:"),
             "got {}",
             help.signatures[0].label
-        );
-    }
-
-    /// A `class` requirement inherited through `extending:` resolves too.
-    #[test]
-    fn protocol_metatype_signature_help_shows_inherited_class_requirement() {
-        let source = "Protocol define: Wire\n  class send: data :: Object to: port :: Integer -> Boolean\n\nProtocol define: SecureWire\n  extending: Wire\n  class cert -> String\n\nObject subclass: Caller\n  run: w :: SecureWire class =>\n    w send: 1 to: 2\n";
-        let (module, _) = parse(lex_with_eof(source));
-        let hierarchy = wire_hierarchy(&module);
-        let help = compute_signature_help(
-            &module,
-            source,
-            Position::new(9, 19),
-            &hierarchy,
-            None,
-            None,
-            None,
-        )
-        .expect("the inherited class requirement's signature is shown");
-        assert_eq!(
-            help.signatures[0].label.as_str(),
-            "send: Object to: Integer -> Boolean"
-        );
-        assert_eq!(
-            help.signatures[0].documentation.as_deref(),
-            Some("class requirement of protocol `SecureWire`")
         );
     }
 

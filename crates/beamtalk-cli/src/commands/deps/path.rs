@@ -41,7 +41,7 @@ pub struct ResolvedDependency {
     pub class_infos: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
     /// Full protocol metadata from the dependency's source files.
     ///
-    /// Lets a consumer's `extending:`/conformance checks resolve protocol
+    /// Lets a consumer's conformance checks resolve protocol
     /// names exported by this dependency. Protocols have no `internal`
     /// modifier at the AST level, so every declared protocol is exported —
     /// unlike `alias_infos`, there is no seeding-boundary filter to apply.
@@ -1000,7 +1000,7 @@ fn scan_dep_index(dep_root: &Utf8Path, dep_name: &str) -> Result<Option<DepIndex
 ///
 /// Scans the dependency's source files and extracts class-to-module mappings,
 /// plus protocol and type-alias metadata for cross-package
-/// `extending:`/`:: Alias` resolution. This is the fast path used when deps
+/// `:: Alias` resolution. This is the fast path used when deps
 /// are fresh and don't need recompilation.
 ///
 /// Protocol and alias extraction reuses `build_class_module_index`'s cached,
@@ -1253,7 +1253,7 @@ mod tests {
 
     /// `build_dep_class_index` must extract a dependency's protocol
     /// and type-alias declarations alongside its classes, so that a
-    /// consumer's cross-package `extending:`/`:: Alias` resolution can be
+    /// consumer's cross-package `:: Alias` resolution can be
     /// wired from `ResolvedDependency.protocol_infos`/`alias_infos`.
     ///
     /// Each `AliasInfo` (public and `internal`) must be stamped with

@@ -756,7 +756,6 @@ fn protocol_registry_with(
             .map(|name| ProtocolDefinition {
                 name: crate::ast::Identifier::new(*name, Span::default()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![],
                 class_method_signatures: vec![],
                 provided_methods: vec![],

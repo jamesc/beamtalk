@@ -16,7 +16,6 @@ fn protocol_only_module_generates_register_class() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Displayable", Span::new(0, 0)),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],

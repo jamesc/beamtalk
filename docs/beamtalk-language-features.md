@@ -2812,13 +2812,9 @@ Classes that override `doesNotUnderstand:` conform to every protocol (they can r
 ```beamtalk
 // Require multiple protocols
 sort: items :: Collection(Object) & Comparable => ...
-
-// Protocol extending another
-Protocol define: Sortable
-  extending: Comparable
-  /// The key used for sort ordering.
-  sortKey -> Object
 ```
+
+> **Removed (BT-5354):** protocol `extending:` (`Protocol define: Sortable extending: Comparable`) no longer exists — ADR 0068 amended. Using it is a compile error that points to intersection types. Write `Sortable & Comparable` (as in the `Collection(Object) & Comparable` example above) where a value must satisfy both protocols.
 
 ### Class Method Requirements (BT-1611)
 

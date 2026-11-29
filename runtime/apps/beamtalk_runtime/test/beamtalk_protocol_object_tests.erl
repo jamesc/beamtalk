@@ -108,8 +108,7 @@ register_creates_class() ->
         name => 'TestProto1',
         required_methods => [#{selector => 'foo', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     %% Class process should now exist
@@ -122,8 +121,7 @@ protocol_class_is_sealed_abstract() ->
         name => 'TestProto1',
         required_methods => [#{selector => 'foo', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProto1'),
@@ -135,8 +133,7 @@ protocol_class_superclass() ->
         name => 'TestProto1',
         required_methods => [#{selector => 'foo', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProto1'),
@@ -147,8 +144,7 @@ protocol_in_live_entries() ->
         name => 'TestProto2',
         required_methods => [#{selector => 'bar', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Entries = beamtalk_class_registry:live_class_entries(),
@@ -163,8 +159,7 @@ required_methods_dispatch() ->
             #{selector => 'bar:', arity => 1}
         ],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProto1'),
@@ -178,8 +173,7 @@ conforming_classes_dispatch() ->
         name => 'TestProto1',
         required_methods => [#{selector => 'foo', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid = beamtalk_class_registry:whereis_class('TestProto1'),
@@ -193,7 +187,6 @@ doc_propagation() ->
         required_methods => [#{selector => 'render', arity => 0}],
         required_class_methods => [],
         type_params => [],
-        extending => undefined,
         doc => <<"A test protocol for rendering.">>
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
@@ -206,8 +199,7 @@ idempotent_reregistration() ->
         name => 'TestProto1',
         required_methods => [#{selector => 'foo', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Pid1 = beamtalk_class_registry:whereis_class('TestProto1'),
@@ -243,8 +235,7 @@ protocol_name_from_class_self_test_() ->
                     name => 'TestProto1',
                     required_methods => [#{selector => 'foo', arity => 0}],
                     required_class_methods => [],
-                    type_params => [],
-                    extending => undefined
+                    type_params => []
                 },
                 ok = beamtalk_protocol_registry:register_protocol(Proto),
                 ClassSelf = #beamtalk_object{
@@ -258,8 +249,7 @@ protocol_name_from_class_self_test_() ->
                     name => 'TestProto1',
                     required_methods => [#{selector => 'foo', arity => 0}],
                     required_class_methods => [],
-                    type_params => [],
-                    extending => undefined
+                    type_params => []
                 },
                 ok = beamtalk_protocol_registry:register_protocol(Proto),
                 ClassSelf = #beamtalk_object{

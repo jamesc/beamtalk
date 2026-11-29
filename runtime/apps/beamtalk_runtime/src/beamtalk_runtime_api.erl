@@ -328,7 +328,7 @@ is_protocol(ClassName) ->
 Full protocol metadata for a registered protocol, or `undefined` (ADR 0068).
 
 The map carries `required_methods` / `required_class_methods` (each a list of
-`#{selector, arity}`), `type_params`, `extending`, and `doc` — pure registry
+`#{selector, arity}`), `type_params`, and `doc` — pure registry
 reflection, no user code. Used by the System Browser to surface a protocol's
 required members.
 """.

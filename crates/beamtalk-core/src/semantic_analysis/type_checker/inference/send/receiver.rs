@@ -1657,8 +1657,8 @@ impl TypeChecker {
     ) -> Option<MethodInfo> {
         let registry = self.protocol_registry.as_deref()?;
         let info = registry.get(protocol_name)?;
-        let requirement = info.find_class_requirement(registry, selector)?;
-        let type_params = info.all_type_params(registry);
+        let requirement = info.find_class_requirement(selector)?;
+        let type_params = info.type_params.clone();
         Some(MethodInfo {
             arity: requirement.arity,
             ..MethodInfo::synthesized(
@@ -1704,8 +1704,8 @@ impl TypeChecker {
         let Some((requirement, type_params)) = self.protocol_registry.as_deref().and_then(|r| {
             r.get(protocol_name).map(|info| {
                 (
-                    info.find_class_requirement(r, selector).cloned(),
-                    info.all_type_params(r),
+                    info.find_class_requirement(selector).cloned(),
+                    info.type_params.clone(),
                 )
             })
         }) else {

@@ -168,30 +168,9 @@ fn goto_definition_protocol_from_class_type_param_bound() {
 }
 
 #[test]
-fn goto_definition_protocol_from_extending_clause() {
-    // Click on `Comparable` inside `extending: Comparable`.
-    let mut service = SimpleLanguageService::new();
-    let file = Utf8PathBuf::from("protocols.bt");
-    service.update_file(
-        file.clone(),
-        "Protocol define: Comparable\n  < other :: Self -> Boolean\n\n\
-         Protocol define: Sortable\n  extending: Comparable\n  sortKey -> Object"
-            .to_string(),
-    );
-
-    // Line 4 (0-indexed) is `  extending: Comparable`
-    //   0         1         2
-    //   01234567890123456789012345
-    //   "  extending: Comparable"  — "Comparable" starts at col 13.
-    let def = service.goto_definition(&file, Position::new(4, 15));
-    let loc = def.expect("goto-def should find Comparable protocol");
-    assert_eq!(loc.file, file);
-}
-
-#[test]
 fn find_references_protocol_from_definition_site() {
     // Click on the protocol definition name and find: the definition itself
-    // plus all usages (extending target, type-param bounds).
+    // plus all usages (type-param bounds).
     let mut service = SimpleLanguageService::new();
     let file_proto = Utf8PathBuf::from("printable.bt");
     let file_logger = Utf8PathBuf::from("logger.bt");
@@ -207,12 +186,12 @@ fn find_references_protocol_from_definition_site() {
     );
     service.update_file(
         file_sortable.clone(),
-        "Protocol define: Sortable\n  extending: Printable\n  sortKey -> Object".to_string(),
+        "Protocol define: Mapper(T :: Printable)\n  map: x :: T -> Object".to_string(),
     );
 
     // "Protocol define: Printable" — `Printable` starts at column 17.
     let refs = service.find_references(&file_proto, Position::new(0, 20));
-    // Expect: definition (file_proto) + bound (file_logger) + extending (file_sortable) = 3.
+    // Expect: definition (file_proto) + bound (file_logger) + bound (file_sortable) = 3.
     assert_eq!(
         refs.len(),
         3,
