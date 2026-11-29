@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Fix: `\` and `&` parameter types are enforced at call sites (BT-5360).** A parameter typed `Symbol \ #north` or `Integer & Comparable` (or an alias to one) used to accept anything. `self notNorth: #north` and `self both: "seven"` now warn, a guard-narrowed `Symbol \ #north` is accepted, and a send to an intersection-typed receiver dispatches to the member that answers the selector (or is a does-not-understand if none does). `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.
+
+- **Removed: protocol `extending:` (BT-5354, ADR 0068).** `Protocol define: Sortable extending: Comparable` is now a compile error that points to intersection types; write `Sortable & Comparable` where a value must satisfy both protocols.
+
+- **New: warning when a `match:` ordering guard compares values it cannot order (BT-5362).** A `<`, `>`, `<=` or `>=` guard whose operand type can never be a number, `String` or `Symbol` (or whose two operands are of different orderable kinds) is reported as "this guard never matches", with a hint to compare in the arm body.
+
+- **Fix: ordering guards in `match:` arms compare only numbers, Strings or Symbols (BT-5355).** Any other pair makes the arm fall through instead of ordering by Erlang term order, so `nil match: [n when: [n > 5] -> #big; _ -> #other]` answers `#other`. A guard never sends a message, so a value type's own `<` (`Duration`, `DateTime`) is not used; compare those in the arm body. See `docs/beamtalk-language-features.md` § Match Expression.
+
+- **Fix: plain variables in nested list and tuple patterns are typed from their position (BT-5351).** Over a `Tuple(Symbol, List(Integer))`, `{#ok, #(h | t)}` types `h :: Integer` and `t :: List(Integer)`; a tail over `List(Object)` is `List(Object)` while the head stays `Dynamic`.
+
+- **Fix: a rest pattern slices a List (BT-5346).** `#(a, ...rest) := aList` crashed with an internal `function_clause`. `...rest` now keeps the kind of its source (a List gives a List, an Array an Array), and a source that is neither raises a structured `type_error`. See `docs/beamtalk-language-features.md` § Rest Patterns in Destructuring.
+
 - **New: list patterns `#()`, `#(a, b)`, `#(h | t)` in `match:` arms and destructuring (BT-5301).** `#( ... )` is now a pattern as well as a literal. Without `|` it matches exactly that many elements; with `|` at least that many, the tail binding the rest, and elements and the tail are full patterns, so lists nest (`#(a | #(b | t))`). Over a `List(T)` an element binds `T` and a tail binds `List(T)`, and `matchExhaustive:` treats `#()` plus `#(h | t)` as exhaustive and names a missing shape. A fixed-length `#(a, b) := xs` keeps its positional `at:` meaning; a cons or empty destructure is a strict list match. `beamtalk fmt` prints list patterns as `#( ... )` (they used to print as `[ ... ]`). See `docs/beamtalk-language-features.md` § List Patterns.
 
 - **New: optional keys in map patterns, `?key => v` and `?key => v = default` (BT-5344, ADR 0155).** In a `match:` arm or `:=` destructuring, a `?`-marked symbol or string key matches when absent, binding `nil` or the literal default; a present value (even `nil`) binds as is. Types are `T | Nil`, or `T` with a default. `_ :: T` as a map-pattern value now works too (BT-5294). `beamtalk fmt` and LSP hover cover the new form. See `docs/beamtalk-language-features.md` § Optional Map Keys.
