@@ -70,16 +70,7 @@ impl TypeChecker {
         mutation: &CrossObjectFieldMutation,
         span: Span,
     ) {
-        let with_sel = {
-            let mut chars = mutation.field_name.chars();
-            match chars.next() {
-                None => "with:".to_string(),
-                Some(first) => {
-                    let cap: String = first.to_uppercase().collect();
-                    format!("with{}{}:", cap, chars.as_str())
-                }
-            }
-        };
+        let with_sel = crate::synthetic_selectors::with_star_selector(&mutation.field_name);
         let recv_name = &mutation.receiver_name;
         let field_name = &mutation.field_name;
         self.diagnostics.push(
