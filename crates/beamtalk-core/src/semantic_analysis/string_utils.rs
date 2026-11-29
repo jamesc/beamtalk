@@ -20,9 +20,7 @@
 /// This is the single nesting-aware scanner behind every "split a stored
 /// type-name string on some top-level separator" need in the type checker:
 /// type-parameter lists (`,`), union members (`|`), and intersection members
-/// (`&`, see [`super::type_checker::validation`]'s
-/// `split_intersection_type_string`, which layers "no separator found ⇒
-/// `None`" semantics on top for its caller).
+/// (`&`).
 ///
 /// **Unbalanced-delimiter behaviour:** a stray extra `)` or `}` clamps depth
 /// at zero via `saturating_sub` rather than going negative. Depth is only
