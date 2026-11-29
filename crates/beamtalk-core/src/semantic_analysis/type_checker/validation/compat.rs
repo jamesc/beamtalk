@@ -988,20 +988,33 @@ impl TypeChecker {
     /// since without a protocol registry `Animal & Barker` resolves to
     /// `Never`. Records the aliases it expanded.
     pub(in super::super) fn spelled_alias_expansion(&mut self, type_name: &str) -> String {
-        let mut spelled = type_name.to_string();
-        let Some(registry) = self.alias_registry.clone() else {
-            return spelled;
-        };
+        self.alias_expansion(type_name)
+            .map_or_else(|| type_name.to_string(), |expansion| expansion.to_string())
+    }
+
+    /// The right-hand side of the alias `name` names, as declared, following
+    /// a chain of aliases (`None` when `name` is not an alias). Records the
+    /// aliases it expanded.
+    pub(in super::super) fn alias_expansion(&mut self, name: &str) -> Option<DeclaredType> {
+        let registry = self.alias_registry.clone()?;
+        let mut expansion: Option<DeclaredType> = None;
+        let mut current = name.to_string();
         // An alias cycle is a reported compile error; the bound only keeps
         // this loop finite on one.
         for _ in 0..16 {
-            let Some(info) = registry.get(&spelled) else {
+            let Some(info) = registry.get(&current) else {
                 break;
             };
             self.referenced_aliases.insert(info.name.clone());
-            spelled = DeclaredType::from(&info.annotation).to_string();
+            let next = DeclaredType::from(&info.annotation);
+            current = next.to_string();
+            let is_alias_name = matches!(next, DeclaredType::Simple(_));
+            expansion = Some(next);
+            if !is_alias_name {
+                break;
+            }
         }
-        spelled
+        expansion
     }
 
     /// Whether a value of type `value` fits a slot whose declared type

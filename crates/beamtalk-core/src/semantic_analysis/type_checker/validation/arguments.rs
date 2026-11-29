@@ -608,13 +608,16 @@ impl TypeChecker {
         if !self.declared_may_be_set_operator(expected_declared) {
             return false;
         }
-        let expected_resolved =
-            self.resolve_set_operator_operands(expected_declared, class_subst, hierarchy);
+        // A spelled `&` / `\`, or an alias whose right-hand side is one
+        // (`type Puppy = Animal & Dog`), is resolved operand by operand with
+        // the hierarchy; any other alias resolves as usual.
+        let operator = self.spelled_operator(expected_declared);
+        let spelled = operator.is_some();
+        let expected_resolved = match &operator {
+            Some(op) => self.resolve_set_operator_operands(op, class_subst, hierarchy),
+            None => self.resolve_declared_recording_aliases(expected_declared, class_subst),
+        };
         let protocol_registry = self.protocol_registry.as_deref();
-        let spelled = matches!(
-            expected_declared,
-            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. }
-        );
         let Some(fits) =
             Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
                 .or_else(|| {
@@ -633,14 +636,37 @@ impl TypeChecker {
             return false;
         };
         if !fits {
-            self.push_set_operator_arg_mismatch(
-                site,
-                arg_ty,
-                expected_declared,
-                &expected_resolved,
-            );
+            // The source spelling (`Integer & Comparable`, not the normalised
+            // `Comparable & Integer`); an alias renders as `Alias (expansion)`.
+            let expected_display: EcoString = match (expected_declared, &operator) {
+                (DeclaredType::Simple(name), Some(op)) => format!("{name} ({op})").into(),
+                (DeclaredType::Simple(_), None) => expected_resolved
+                    .display_for_diagnostic()
+                    .unwrap_or_else(|| expected_declared.to_string().into()),
+                _ => expected_declared.to_string().into(),
+            };
+            self.push_set_operator_arg_mismatch(site, arg_ty, &expected_display);
         }
         true
+    }
+
+    /// `declared` as a spelled `A & B` / `A \ B`: itself when spelled so, or
+    /// the right-hand side of the alias (chain) it names when that is spelled
+    /// so, recording the aliases it expands; `None` otherwise.
+    fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
+        let is_operator = |d: &DeclaredType| {
+            matches!(
+                d,
+                DeclaredType::Difference { .. } | DeclaredType::Intersection { .. }
+            )
+        };
+        if is_operator(declared) {
+            return Some(declared.clone());
+        }
+        let DeclaredType::Simple(name) = declared else {
+            return None;
+        };
+        self.alias_expansion(name).filter(is_operator)
     }
 
     /// `declared` resolved with the class hierarchy at each spelled `&` / `\`
@@ -698,8 +724,7 @@ impl TypeChecker {
         &mut self,
         site: &ArgSite<'_>,
         arg_ty: &InferredType,
-        expected_declared: &DeclaredType,
-        expected_resolved: &InferredType,
+        expected_display: &EcoString,
     ) {
         let ArgSite {
             class_name,
@@ -709,14 +734,6 @@ impl TypeChecker {
             ..
         } = *site;
         let param_pos = i + 1;
-        // The source spelling (`Integer & Comparable`, not the normalised
-        // `Comparable & Integer`); an alias renders as `Alias (expansion)`
-        // from its resolved, alias-tagged type.
-        let expected_display = match expected_declared {
-            DeclaredType::Simple(_) => expected_resolved.display_for_diagnostic(),
-            _ => None,
-        }
-        .unwrap_or_else(|| expected_declared.to_string().into());
         let actual_display = arg_ty
             .display_for_diagnostic()
             .unwrap_or_else(|| EcoString::from("Dynamic"));

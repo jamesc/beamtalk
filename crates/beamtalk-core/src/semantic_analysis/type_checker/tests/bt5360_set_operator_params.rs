@@ -25,6 +25,8 @@ Animal subclass: Cat
 type NotNorth = Symbol \ #north
 type IntCmp = Integer & Comparable
 type Pet = Animal & Barker
+type Puppy = Animal & Dog
+type Ord = Comparable
 
 Object subclass: Sink
   notNorth: _d :: Symbol \ #north -> Integer => 1
@@ -35,6 +37,8 @@ Object subclass: Sink
   aliasBoth: _n :: IntCmp -> Integer => 1
   aliasPet: _a :: Pet -> Integer => 1
   collapsed: _d :: Animal & Dog -> Integer => 1
+  adopt: _p :: Puppy -> Integer => 1
+  ordered1: _o :: Ord -> Integer => 1
   impossible: _n :: Integer & String -> Integer => 1
 "#;
 
@@ -178,7 +182,7 @@ fn intersection_param_rejects_a_subclass_missing_the_protocol_half() {
 fn intersection_alias_param_is_enforced() {
     assert_rejected(
         "  go -> Integer => Sink new aliasBoth: \"seven\"",
-        "expects IntCmp (Comparable & Integer), got String",
+        "expects IntCmp (Integer & Comparable), got String",
     );
     assert_accepted("  go -> Integer => Sink new aliasBoth: 4");
 }
@@ -332,4 +336,32 @@ fn intersection_the_resolver_collapses_is_still_enforced() {
         "expects Integer & String, got Integer",
     );
     assert_accepted("  go: v -> Integer => Sink new impossible: v");
+}
+
+#[test]
+fn alias_to_an_intersection_the_resolver_collapses_is_still_enforced() {
+    assert_rejected(
+        "  go -> Integer => Sink new adopt: \"woof\"",
+        "expects Puppy (Animal & Dog), got String",
+    );
+    assert_accepted("  go -> Integer => Sink new adopt: Dog new");
+}
+
+#[test]
+fn alias_to_a_plain_protocol_reports_nonconformance_once() {
+    // `spelled_alias_expansion` also expands an alias to a plain protocol
+    // before the conformance check: a non-conforming argument gets the one
+    // conformance warning, and a conforming one none.
+    let source =
+        format!("{DEMO}\nObject subclass: H\n  go -> Integer => Sink new ordered1: Cat new\n");
+    let msgs: Vec<_> = analyse_diags(&source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .filter(|m| m.contains("Comparable") || m.contains("ordered1:"))
+        .collect();
+    assert_eq!(
+        msgs,
+        vec!["Cat does not conform to protocol Comparable".to_string()]
+    );
+    assert_accepted("  go -> Integer => Sink new ordered1: 3");
 }
