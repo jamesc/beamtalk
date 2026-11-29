@@ -484,6 +484,24 @@ fn protocol_extending_after_a_signature_is_also_a_targeted_error() {
 }
 
 #[test]
+fn protocol_requirement_named_extending_is_still_a_signature() {
+    // A genuine keyword requirement spelled `extending:` is not the removed
+    // clause (it has a parameter, not a protocol name).
+    let (module, diagnostics) = parse(lex_with_eof(
+        "Protocol define: Builder
+  build -> Object
+  extending: other :: Builder -> Builder",
+    ));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("`extending:` has been removed")),
+        "{diagnostics:?}"
+    );
+    assert_eq!(module.protocols[0].method_signatures.len(), 2);
+}
+
+#[test]
 fn parse_protocol_no_methods() {
     // A protocol with no method signatures (just the definition)
     let module = parse_ok("Protocol define: Marker");

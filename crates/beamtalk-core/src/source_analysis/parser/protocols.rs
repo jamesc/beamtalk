@@ -7,7 +7,7 @@ use crate::ast::{
     CommentAttachment, Identifier, MethodDefinition, NativeDeclaration, ParameterDefinition,
     ProtocolDefinition, ProtocolMethodSignature, TypeAliasDefinition, TypeAnnotation,
 };
-use crate::source_analysis::{Span, TokenKind};
+use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::declarations::{
     SelectorContext, is_class_state_keyword, is_state_like_declaration_keyword, is_uses_keyword,
@@ -155,11 +155,10 @@ impl Parser {
         // targeted error pointing at intersection types. A bare
         // `extending:` with no parent name on its line does not swallow the
         // first signature of the body.
-        while matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:") {
+        while self.at_removed_protocol_extending(true) {
             let kw_span = self.current_token().span();
             self.advance(); // consume `extending:`
-            let parent_follows = matches!(self.current_kind(), TokenKind::Identifier(_))
-                && !self.current_token().has_leading_newline();
+            let parent_follows = self.is_protocol_name_on_this_line();
             let (parent, span) = if parent_follows {
                 let parent = self.parse_identifier("Expected protocol name after 'extending:'");
                 let span = kw_span.merge(parent.span);
@@ -209,6 +208,43 @@ impl Parser {
             doc_comment,
             span,
         }
+    }
+
+    /// `true` when the current token is the removed protocol `extending:`
+    /// clause (BT-5354).
+    ///
+    /// The removed clause always had the shape `extending: <ProtocolName>`:
+    /// an uppercase name on the same line, not followed by `::` or `->`. Only
+    /// that shape is reported, so a genuine requirement such as
+    /// `extending: other :: Builder -> Builder` keeps compiling. In the
+    /// header (`in_header`), a bare `extending:` with nothing after it also
+    /// counts, because no signature can start there.
+    pub(super) fn at_removed_protocol_extending(&self, in_header: bool) -> bool {
+        if !matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:") {
+            return false;
+        }
+        let name_follows = matches!(
+            self.peek_at(1),
+            Some(TokenKind::Identifier(n)) if n.chars().next().is_some_and(char::is_uppercase)
+        ) && self
+            .peek_token_at(1)
+            .is_some_and(|t| !t.has_leading_newline());
+        if name_follows {
+            return !matches!(
+                self.peek_at(2),
+                Some(TokenKind::DoubleColon | TokenKind::Arrow)
+            );
+        }
+        in_header && self.peek_token_at(1).is_none_or(Token::has_leading_newline)
+    }
+
+    /// `true` when the current token is a protocol name on the same line as
+    /// the previous token (the parent of a removed `extending:` clause).
+    fn is_protocol_name_on_this_line(&self) -> bool {
+        matches!(
+            self.current_kind(),
+            TokenKind::Identifier(n) if n.chars().next().is_some_and(char::is_uppercase)
+        ) && !self.current_token().has_leading_newline()
     }
 
     /// Parses a native (Erlang FFI) type declaration (ADR 0075, Phase 2).

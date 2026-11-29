@@ -180,11 +180,12 @@ impl Parser {
                 Some((selector, vec![param]))
             }
             // Keyword: `at: index put: value` or `deposit: amount :: Integer`
-            TokenKind::Keyword(kw) => {
-                // A removed `extending:` clause past the header (after a
-                // signature): report the same targeted error, then parse
-                // it as an ordinary signature so recovery stays local.
-                if in_protocol && kw == "extending:" {
+            TokenKind::Keyword(_) => {
+                // A removed `extending: <Protocol>` clause past the header
+                // (after a signature): report the same targeted error, then
+                // parse it as an ordinary signature so recovery stays local.
+                // A real `extending: x :: T -> R` requirement is untouched.
+                if in_protocol && self.at_removed_protocol_extending(false) {
                     let span = self.current_token().span();
                     self.diagnostics
                         .push(super::protocols::removed_protocol_extending_diagnostic(
