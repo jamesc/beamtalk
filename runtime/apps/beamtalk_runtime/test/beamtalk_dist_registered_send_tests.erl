@@ -39,7 +39,7 @@ setup() ->
 cleanup({Peer, PeerNode}) ->
     %% A failed test can leave the partition in place; never leak it.
     try
-        beamtalk_dist_test_helper:heal(PeerNode)
+        beamtalk_dist_test_helper:heal(Peer, PeerNode)
     catch
         _:_ -> ok
     end,
@@ -47,7 +47,7 @@ cleanup({Peer, PeerNode}) ->
 
 registered_send_test_() ->
     {timeout, 120,
-        {setup, fun setup/0, fun cleanup/1, fun({_Peer, PeerNode}) ->
+        {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode}) ->
             [
                 {"a sync send to a remote named ref makes no whereis round trip", fun() ->
                     sync_send_makes_no_whereis(PeerNode)
@@ -65,7 +65,7 @@ registered_send_test_() ->
                     unregistered_name_is_no_such_process(PeerNode)
                 end},
                 {"a remote named send across a partition is node_down", fun() ->
-                    named_send_across_partition_is_node_down(PeerNode)
+                    named_send_across_partition_is_node_down(Peer, PeerNode)
                 end},
                 {"lifecycle selectors on a remote named ref keep their answers", fun() ->
                     lifecycle_selectors_keep_their_answers(PeerNode)
@@ -263,7 +263,7 @@ unregistered_name_is_no_such_process(PeerNode) ->
     %% A cast to it is a silent no-op.
     ?assertEqual(ok, beamtalk_actor:cast_send(Ref, 'setValue:', [1])).
 
-named_send_across_partition_is_node_down(PeerNode) ->
+named_send_across_partition_is_node_down(Peer, PeerNode) ->
     {Name, Pid} = start_named_counter(PeerNode, 3),
     Ref = {registered, Name, PeerNode},
     try
@@ -284,7 +284,7 @@ named_send_across_partition_is_node_down(PeerNode) ->
             %% to a remote pid), so it sets the value the actor already holds.
             ?assertEqual(ok, beamtalk_actor:cast_send(Ref, 'setValue:', [3]))
         after
-            ok = beamtalk_dist_test_helper:heal(PeerNode)
+            ok = beamtalk_dist_test_helper:heal(Peer, PeerNode)
         end,
         %% The actor was never touched: node_down, not dead.
         ?assertEqual(3, beamtalk_actor:sync_send(Ref, getValue, []))
