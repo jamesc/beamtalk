@@ -72,6 +72,9 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 -define(PING_ATTEMPTS, 50).
 -define(PING_INTERVAL_MS, 100).
 
+%% One heal/2 poll's control-channel call to the peer — see peer_connect/2.
+-define(PEER_CONNECT_CALL_MS, 2000).
+
 %% `peer`'s control channel unless a caller picks one — see start_peer/2's doc.
 -define(PEER_CONNECTION_DEFAULT, standard_io).
 
@@ -463,7 +466,7 @@ heal(Peer, PeerNode) ->
     Self = node(),
     Dial =
         case PeerNode > Self of
-            true -> fun() -> peer:call(Peer, net_kernel, connect_node, [Self]) end;
+            true -> fun() -> peer_connect(Peer, Self) end;
             false -> fun() -> net_kernel:connect_node(PeerNode) end
         end,
     ok = beamtalk_test_wait:until(Dial),
@@ -471,6 +474,17 @@ heal(Peer, PeerNode) ->
     %% here, or rides the one already up; it never starts a second dial.
     pong = net_adm:ping(PeerNode),
     ok.
+
+%% `net_kernel:connect_node(Node)` run on the peer. A connect that outlasts
+%% the control-channel call (a loaded peer still reaping a stale dial) is "not
+%% yet": the next poll joins the same connection attempt.
+-spec peer_connect(peer:server_ref(), node()) -> boolean().
+peer_connect(Peer, Node) ->
+    try
+        peer:call(Peer, net_kernel, connect_node, [Node], ?PEER_CONNECT_CALL_MS)
+    catch
+        exit:{timeout, _} -> false
+    end.
 
 -doc """
 A deterministic pid on `Name@localhost`, a node that is never started, built
