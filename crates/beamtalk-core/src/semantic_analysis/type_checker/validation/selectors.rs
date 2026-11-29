@@ -479,7 +479,7 @@ impl TypeChecker {
     /// entries, which inherit `Object` already — or an unknown name).
     ///
     /// A protocol-typed value is still an object (BT-4594): the protocol's
-    /// own selectors (required ∪ provided, through `extending:`) win, then
+    /// own selectors (required ∪ provided) win, then
     /// the methods every object answers (`Object`/`ProtoObject`). This is
     /// the one rule both DNU validation ([`Self::check_instance_selector`])
     /// and inference (the `Known` and union receiver paths) read, so they
@@ -500,7 +500,7 @@ impl TypeChecker {
         let info = registry.get(name)?;
         Some(
             if info
-                .all_conformance_selectors(registry)
+                .conformance_selectors()
                 .iter()
                 .any(|s| s.as_str() == selector)
             {

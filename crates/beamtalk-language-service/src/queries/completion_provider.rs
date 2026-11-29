@@ -1181,7 +1181,7 @@ fn add_receiver_type_completions(
             // The protocol's `class` requirements first — the selectors the
             // type checker resolves a `P class` send against (ADR 0144).
             let receiver_display = format!("{protocol_name} class");
-            for requirement in protocol.all_class_requirements(protocol_registry) {
+            for requirement in &protocol.class_methods {
                 if seen.insert(requirement.selector.clone()) {
                     completions.push(
                         Completion::new(requirement.selector.as_str(), CompletionKind::Function)

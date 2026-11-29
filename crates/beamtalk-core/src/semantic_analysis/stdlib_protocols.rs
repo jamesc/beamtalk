@@ -139,7 +139,7 @@ pub(crate) fn stdlib_protocol_names() -> &'static [EcoString] {
 
 /// The definition of baked stdlib protocol `name` (bare), provision-bearing or
 /// not, for seeding the type checker's registry (BT-5338). Bare names only: a
-/// `stdlib@`-qualified `extending:` parent resolves through the `uses:`
+/// `stdlib@`-qualified name resolves through the `uses:`
 /// resolver, so only provision-bearing protocols match it.
 pub(crate) fn stdlib_protocol_definition(name: &str) -> Option<&'static ProtocolDefinition> {
     stdlib_protocols().all.get(name)

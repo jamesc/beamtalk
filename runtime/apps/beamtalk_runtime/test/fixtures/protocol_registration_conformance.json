@@ -9,7 +9,6 @@
     "required_class_methods",
     "provided_methods",
     "type_params",
-    "extending",
     "doc"
   ],
   "provided_method_keys": [

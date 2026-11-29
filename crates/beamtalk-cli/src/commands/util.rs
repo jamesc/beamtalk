@@ -265,7 +265,6 @@ pub(crate) fn protocol_surface_value(
         "name": p.name.as_str(),
         "type_params": p.type_params,
         "type_param_bounds": p.type_param_bounds,
-        "extending": p.extending.as_deref(),
         "methods": requirements(&p.methods),
         "class_methods": requirements(&p.class_methods),
         "provided": requirements(&p.provided),

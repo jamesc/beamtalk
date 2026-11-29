@@ -321,8 +321,7 @@ protocol_registry_register_notifies_compiler_server() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'TestBT3473Registry',
         required_methods => [#{selector => foo, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Protocols = beamtalk_compiler_server:get_protocols(),
     ?assertMatch(#{name := 'TestBT3473Registry'}, maps:get('TestBT3473Registry', Protocols)).
@@ -337,8 +336,7 @@ protocol_registry_unregister_notifies_compiler_server() ->
         name => 'TestBT3473RegistryB',
         module => 'test_bt3473_registry_b_mod',
         required_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ?assert(maps:is_key('TestBT3473RegistryB', beamtalk_compiler_server:get_protocols())),
 
@@ -452,8 +450,7 @@ api_diagnostics_protocol_registry_suppresses_false_protocol_mismatch() ->
             #{selector => cancel, arity => 0},
             #{selector => isActive, arity => 0}
         ],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
 
     {ok, DiagsAfter} = beamtalk_compiler_server:diagnostics(Source, <<"expression">>, #{
@@ -525,8 +522,7 @@ api_compile_protocol_registry_suppresses_false_protocol_mismatch() ->
             #{selector => cancel, arity => 0},
             #{selector => isActive, arity => 0}
         ],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
 
     {ok, #{warnings := WarningsAfter}} = beamtalk_compiler_server:compile(Source, #{
@@ -578,8 +574,7 @@ api_compile_method_protocol_registry_suppresses_false_protocol_mismatch() ->
             #{selector => cancel, arity => 0},
             #{selector => isActive, arity => 0}
         ],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
 
     {ok, #{warnings := WarningsAfter}} = beamtalk_compiler_server:compile_method(
@@ -940,8 +935,7 @@ port_close_keeps_ambient_caches() ->
     beamtalk_compiler_server:register_protocol('BT5021Proto', #{
         name => 'BT5021Proto',
         required_methods => [#{selector => foo, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     beamtalk_compiler_server:register_class('BT5021NoModule', #{
         class => 'BT5021NoModule', superclass => 'Object'

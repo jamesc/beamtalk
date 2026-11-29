@@ -494,7 +494,6 @@ pub struct StandaloneMethodDefinition {
 ///   collect: block :: Block(E, Object) -> Self
 ///
 /// Protocol define: Sortable
-///   extending: Comparable
 ///   sortKey -> Object
 /// ```
 ///
@@ -510,10 +509,6 @@ pub struct ProtocolDefinition {
     /// Empty for non-generic protocols.
     /// Each parameter may optionally carry a protocol bound (ADR 0068 Phase 2d).
     pub type_params: Vec<TypeParamDecl>,
-    /// The protocol this one extends, if any.
-    ///
-    /// Example: `extending: Comparable` in `Sortable`.
-    pub extending: Option<Identifier>,
     /// Required instance method signatures.
     pub method_signatures: Vec<ProtocolMethodSignature>,
     /// Required class method signatures.

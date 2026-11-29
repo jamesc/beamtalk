@@ -442,7 +442,6 @@ fn union_protocol_all_conform_no_warning() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -487,7 +486,6 @@ fn union_protocol_none_conform_warns() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -564,7 +562,6 @@ fn union_protocol_mixed_conformance_hints() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -623,7 +620,6 @@ fn union_type_param_bounds_all_conform_no_warning() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -671,7 +667,6 @@ fn union_type_param_bounds_none_conform_warns() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -752,7 +747,6 @@ fn union_type_param_bounds_mixed_conformance_hints() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],

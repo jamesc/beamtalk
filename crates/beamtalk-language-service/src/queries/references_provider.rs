@@ -13,9 +13,8 @@
 //!
 //! References are collected by walking the AST of each file:
 //! - **Class/protocol references**: All `Identifier` and `ClassReference` nodes matching the name,
-//!   plus class definitions referencing it as a superclass, plus protocol definitions referencing
-//!   it as an `extending:` target, plus `TypeParamDecl` protocol bounds on both class and protocol
-//!   generic type parameters. Classes and protocols share a namespace and are collected
+//!   plus class definitions referencing it as a superclass, plus `TypeParamDecl` protocol bounds
+//!   on both class and protocol generic type parameters. Classes and protocols share a namespace and are collected
 //!   through the same entry point.
 //! - **Method selector references**: All `MessageSend` and `Cascade` nodes with matching selector,
 //!   plus method definitions with matching selector
@@ -54,7 +53,6 @@ use camino::Utf8PathBuf;
 /// - A superclass in class definitions
 /// - A class definition name
 /// - A protocol definition name
-/// - An `extending:` target in another protocol
 /// - A protocol bound on a generic type parameter — e.g. `T :: Printable` —
 ///   on either a class or a protocol definition
 pub fn find_class_references<'a>(
@@ -69,7 +67,7 @@ pub fn find_class_references<'a>(
             collect_class_definition_refs(class, class_name, file_path, &mut results);
         }
 
-        // Protocol definitions: name, `extending:` target, and type-parameter bounds.
+        // Protocol definitions: name and type-parameter bounds.
         for protocol in &module.protocols {
             collect_protocol_definition_refs(protocol, class_name, file_path, &mut results);
         }
@@ -157,7 +155,7 @@ fn collect_class_definition_refs(
     }
 }
 
-/// Emit protocol-definition references (definition name, `extending:`,
+/// Emit protocol-definition references (definition name,
 /// type-parameter bounds, method signature type annotations).
 fn collect_protocol_definition_refs(
     protocol: &ProtocolDefinition,
@@ -167,11 +165,6 @@ fn collect_protocol_definition_refs(
 ) {
     if protocol.name.name == name {
         results.push(Location::new(file_path.clone(), protocol.name.span));
-    }
-    if let Some(ref extending) = protocol.extending
-        && extending.name == name
-    {
-        results.push(Location::new(file_path.clone(), extending.span));
     }
     collect_type_param_bound_refs(&protocol.type_params, name, file_path, results);
 
@@ -783,7 +776,7 @@ mod tests {
     // Find-references for protocol names.
     //
     // `find_class_references` now also walks `module.protocols`, protocol
-    // `extending:` targets, and `TypeParamDecl` bounds on class and protocol
+    // and `TypeParamDecl` bounds on class and protocol
     // type-parameter lists. Expression-site references were already covered
     // by `collect_class_refs` — the regression test below pins that behaviour.
 
@@ -795,27 +788,6 @@ mod tests {
         let refs = find_class_references("Printable", [(&file, &module)]);
         assert_eq!(refs.len(), 1, "definition site should be reported once");
         assert_eq!(refs[0].span, module.protocols[0].name.span);
-    }
-
-    #[test]
-    fn find_references_protocol_extending_target() {
-        let file = Utf8PathBuf::from("protocols.bt");
-        let module = parse_source(
-            "Protocol define: Comparable\n\
-             Protocol define: Sortable\n  \
-             extending: Comparable\n  \
-             sortKey -> Object\n",
-        );
-
-        let refs = find_class_references("Comparable", [(&file, &module)]);
-        // Expect: Comparable definition name + extending target in Sortable.
-        assert_eq!(refs.len(), 2, "expected 2 refs, got {refs:?}");
-        let spans: Vec<_> = refs.iter().map(|r| r.span).collect();
-        assert!(spans.contains(&module.protocols[0].name.span));
-        assert!(
-            spans.contains(&module.protocols[1].extending.as_ref().unwrap().span),
-            "extending: target span missing"
-        );
     }
 
     #[test]

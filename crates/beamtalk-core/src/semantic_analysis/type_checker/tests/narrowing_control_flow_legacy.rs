@@ -1355,7 +1355,6 @@ fn test_responds_to_protocol_inference() {
     let printable_proto = ProtocolDefinition {
         name: ident("Printable"),
         type_params: vec![],
-        extending: None,
         method_signatures: vec![ProtocolMethodSignature {
             selector: MessageSelector::Unary("asString".into()),
             parameters: vec![],
@@ -1396,7 +1395,7 @@ fn test_responds_to_protocol_inference() {
     // (This verifies the protocol registry is usable for narrowing inference)
     let proto = registry.get("Printable").unwrap();
     let required: Vec<&str> = proto
-        .all_required_selectors(&registry)
+        .required_selectors()
         .iter()
         .map(|s| s.as_str())
         .collect();
@@ -1417,7 +1416,6 @@ fn make_protocol_module(
     let proto_def = ProtocolDefinition {
         name: ident(protocol_name),
         type_params: vec![],
-        extending: None,
         method_signatures: vec![ProtocolMethodSignature {
             selector: MessageSelector::Unary(required_selector.into()),
             parameters: vec![],
@@ -1590,7 +1588,6 @@ fn test_responds_to_ambiguous_protocols_falls_back_to_dynamic() {
     let proto1 = ProtocolDefinition {
         name: ident("Printable"),
         type_params: vec![],
-        extending: None,
         method_signatures: vec![ProtocolMethodSignature {
             selector: MessageSelector::Unary("asString".into()),
             parameters: vec![],
@@ -1609,7 +1606,6 @@ fn test_responds_to_ambiguous_protocols_falls_back_to_dynamic() {
     let proto2 = ProtocolDefinition {
         name: ident("Displayable"),
         type_params: vec![],
-        extending: None,
         method_signatures: vec![ProtocolMethodSignature {
             selector: MessageSelector::Unary("asString".into()),
             parameters: vec![],

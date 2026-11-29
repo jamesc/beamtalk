@@ -228,7 +228,7 @@ impl SimpleLanguageService {
             }
         }
 
-        // Check protocol definitions (name, extending, type-param bounds, method sigs)
+        // Check protocol definitions (name, type-param bounds, method sigs)
         for protocol in &file_data.module.protocols {
             if let Some(ident) = Self::find_identifier_in_protocol(protocol, offset_val) {
                 return Some(ident);
@@ -332,7 +332,7 @@ impl SimpleLanguageService {
 
     /// Walk a protocol definition looking for an identifier at the given offset.
     ///
-    /// Covers: protocol name, `extending:` target, type-parameter bounds, and
+    /// Covers: protocol name, type-parameter bounds, and
     /// method signature type annotations (both instance and class-side).
     fn find_identifier_in_protocol(
         protocol: &beamtalk_core::ast::ProtocolDefinition,
@@ -342,16 +342,6 @@ impl SimpleLanguageService {
             return Some((
                 protocol.name.clone(),
                 protocol.name.span,
-                IdentifierContext::TypeReference,
-            ));
-        }
-        if let Some(ref extending) = protocol.extending
-            && offset_val >= extending.span.start()
-            && offset_val < extending.span.end()
-        {
-            return Some((
-                extending.clone(),
-                extending.span,
                 IdentifierContext::TypeReference,
             ));
         }

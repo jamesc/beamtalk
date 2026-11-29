@@ -1288,7 +1288,6 @@ mod tests {
         let printable = crate::ast::ProtocolDefinition {
             name: ident("Printable"),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![],
             class_method_signatures: vec![],
             provided_methods: vec![],
@@ -2431,7 +2430,6 @@ mod tests {
         let printable = crate::ast::ProtocolDefinition {
             name: ident("Printable"),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![],
             class_method_signatures: vec![],
             provided_methods: vec![],
