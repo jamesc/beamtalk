@@ -1037,40 +1037,6 @@ Value subclass: Pair(A, B)
     );
 }
 
-// ── `extending:` a protocol with provisions (ADR 0127 §5, §8) ──────────
-
-#[test]
-fn extending_a_protocol_with_provisions_does_not_flatten_the_parents_provisions() {
-    // `uses: Q` only flattens Q's *own* provisions — a protocol using
-    // another protocol (Q composing P's bodies) is post-v1 (§Status 8).
-    // `extending:` only widens Q's *type* (checked in protocol_registry.rs),
-    // never brings P's bodies along.
-    let mut module = parse_source(
-        "Protocol define: Describable
-  printString -> String => \"described\"
-
-Protocol define: Labelled
-  extending: Describable
-  label -> String => \"labelled\"
-
-Value subclass: Report
-  uses: Labelled",
-    );
-
-    let (diagnostics, _origins) = expand_module(&mut module, &HashMap::new());
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-
-    let report = find_class(&module, "Report");
-    assert!(
-        find_method(report, "label").is_some(),
-        "Labelled's own provision flattens in"
-    );
-    assert!(
-        find_method(report, "printString").is_none(),
-        "Describable's provision must NOT flatten in just because Labelled extends it"
-    );
-}
-
 // ── deterministic output order ──────────────────────────────────────────
 
 #[test]

@@ -547,15 +547,6 @@ pub(crate) fn parse_protocol_info_from_meta_term(
     // suppressing false positives via name/selector recognition, not full
     // generic-bounds re-derivation) — unbounded for every type param.
     let type_param_bounds = vec![None; type_params.len()];
-    let extending = map_get(m, "extending")
-        .and_then(term_to_atom)
-        .and_then(|s| {
-            if s == "undefined" {
-                None
-            } else {
-                Some(ecow::EcoString::from(s.as_str()))
-            }
-        });
     let methods = parse_protocol_method_requirements(map_get(m, "required_methods"));
     let class_methods = parse_protocol_method_requirements(map_get(m, "required_class_methods"));
 
@@ -563,7 +554,6 @@ pub(crate) fn parse_protocol_info_from_meta_term(
         name: ecow::EcoString::from(protocol_name),
         type_params,
         type_param_bounds,
-        extending,
         methods,
         class_methods,
         // No wire representation for provided selectors on this channel yet

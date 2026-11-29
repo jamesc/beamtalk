@@ -918,7 +918,7 @@ fn collect_project_protocol_and_alias_infos(
         // Full ASTs of carried protocols only (ADR 0127 §10a;
         // BT-3591) — a protocol with no provisions has nothing for
         // `trait_expansion::expand_module` to flatten, and `ProtocolInfo`
-        // above already carries everything conformance/`extending:`
+        // above already carries everything conformance
         // resolution needs for it.
         for protocol in module
             .protocols

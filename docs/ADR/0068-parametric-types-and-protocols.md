@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-03-20)
 
+> **Amended (2026-11-28, BT-5354, decided in BT-5348): protocol `extending:` removed.** The `Protocol define: Sortable extending: Comparable` clause described under "Protocol Composition" below no longer exists. It had no use in the stdlib, the examples or any satellite repository, and its only executable use was a REPL protocol case. It also duplicated what intersection types already express: a value that must satisfy two protocols is typed `P & Q`, with no extra declaration form, and a protocol hierarchy was never needed for structural conformance. Writing `extending:` is now a targeted compile error that names the intersection-type replacement. The parser, AST, protocol registry, conformance checker, runtime registration metadata (the `extending` key) and LSP all dropped the clause. The rest of this ADR is unchanged.
+
 ## Context
 
 Phases 1 and 2 of ADR 0025 (Gradual Typing) are complete — the compiler infers types from known classes and supports optional `:: Type` annotations that generate Dialyzer `-spec` attributes. However, two critical features remain unimplemented: **parametric (generic) types** and **structural protocols**.
@@ -699,13 +701,9 @@ Runtime queries use the protocol registry compiled into module attributes. `conf
 ```beamtalk
 // Require multiple protocols
 sort: items :: Collection(Object) & Comparable => ...
-
-// Protocol extending another
-Protocol define: Sortable
-  extending: Comparable
-  /// The key used for sort ordering.
-  sortKey -> Object
 ```
+
+(An earlier draft also had `Protocol define: Sortable extending: Comparable`; it was removed — see the amendment note under Status.)
 
 #### Generic Protocol Bounds (Connecting Stages 1 and 2)
 

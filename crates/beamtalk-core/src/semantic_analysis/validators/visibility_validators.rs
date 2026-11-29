@@ -2145,7 +2145,6 @@ mod tests {
             m.protocols = vec![ProtocolDefinition {
                 name: bt1702_ident("Printable"),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],
@@ -2207,7 +2206,6 @@ mod tests {
             m.protocols = vec![ProtocolDefinition {
                 name: bt1702_ident("Printable"),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],

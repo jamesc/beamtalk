@@ -35,7 +35,6 @@ fn fixture_sourced_protocol_name_is_not_unresolved() {
         name: EcoString::from("Displayable"),
         type_params: vec![],
         type_param_bounds: vec![],
-        extending: None,
         methods: vec![],
         class_methods: vec![],
         package: None,

@@ -1249,7 +1249,6 @@ mod tests {
                 .map(|name| ProtocolDefinition {
                     name: ident(name),
                     type_params: vec![],
-                    extending: None,
                     method_signatures: vec![],
                     class_method_signatures: vec![],
                     provided_methods: vec![],

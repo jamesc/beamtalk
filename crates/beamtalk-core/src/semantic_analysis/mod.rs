@@ -392,7 +392,7 @@ pub struct AnalysisContext<'a> {
     /// Full ASTs of carried protocols from outside this module —
     /// another file in the same package, or a dependency package (ADR 0127
     /// §10a; BT-3591). Unlike `pre_loaded_protocols` (name/signature metadata
-    /// only, for conformance/`extending:` resolution), this carries the
+    /// only, for conformance resolution), this carries the
     /// protocol's actual provided-method bodies, which `trait_expansion`'s
     /// [`trait_expansion::expand_module`] needs to flatten a cross-file or
     /// cross-package `uses:` — see that function's own doc. Empty for a
@@ -1164,7 +1164,7 @@ fn register_protocols_and_check_traits(
     //
     // Seed the registry with pre-loaded protocols (e.g. BUnit fixture
     // protocols) *before* registering the current module's protocols so that
-    // fixture protocol names are visible to `extending:` resolution and the
+    // fixture protocol names are visible to conformance resolution and the
     // unresolved-class validator. Pre-loaded entries whose names also appear
     // in the current module are skipped — this mirrors `cross_file_class_infos`
     // and prevents spurious "Duplicate protocol definition" errors when a
@@ -1183,7 +1183,7 @@ fn register_protocols_and_check_traits(
     // pass Phase -1 started above. Needs both `class_hierarchy` (for
     // `resolves_selector`/`find_method` over the *flattened* hierarchy and
     // the `overriding:` superclass-chain walk) and `protocol_registry` (for
-    // the protocol-side self-send bound's `extending:` transitivity), so it
+    // the protocol-side self-send bound), so it
     // cannot run any earlier than this. See `trait_expansion`'s module doc.
     result
         .diagnostics

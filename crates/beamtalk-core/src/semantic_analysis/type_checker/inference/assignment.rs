@@ -488,8 +488,9 @@ impl TypeChecker {
                     // A protocol-typed value is *some* conformer of its own
                     // protocol: it fits a protocol that one subsumes.
                     return match (registry.get(value_class), registry.get(protocol)) {
-                        (Some(value_protocol), Some(declared_protocol)) => value_protocol
-                            .subsumes_conformance_to(declared_protocol, registry, hierarchy),
+                        (Some(value_protocol), Some(declared_protocol)) => {
+                            value_protocol.subsumes_conformance_to(declared_protocol, hierarchy)
+                        }
                         _ => false,
                     };
                 }

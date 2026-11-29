@@ -152,7 +152,6 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
         name,
         type_params,
         type_param_bounds,
-        extending,
         methods,
         class_methods,
         provided,
@@ -162,7 +161,6 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
     *name == b.name
         && *type_params == b.type_params
         && *type_param_bounds == b.type_param_bounds
-        && *extending == b.extending
         && *methods == b.methods
         && *class_methods == b.class_methods
         && *provided == b.provided
@@ -212,7 +210,7 @@ pub struct ProjectIndex {
     /// (`trait_expansion::is_carried_protocol`) declared in that
     /// file — the trait-flattening counterpart to `file_protocols` (ADR 0127
     /// §10a; BT-3591). `ProtocolInfo` above carries name/signature metadata
-    /// only, enough for `extending:`/conformance resolution; flattening a
+    /// only, enough for conformance resolution; flattening a
     /// cross-file `uses:` needs the provided methods' actual bodies, which
     /// only live here. Feeds [`Self::cross_file_protocol_defs_for`].
     file_protocol_defs: HashMap<Utf8PathBuf, Vec<beamtalk_core::ast::ProtocolDefinition>>,
@@ -370,8 +368,8 @@ impl ProjectIndex {
             }
 
             // Track stdlib `Protocol define: ...` declarations too,
-            // so a stdlib-defined protocol resolves cross-file (`extending:`/
-            // conformance checks) the same as any project-file protocol —
+            // so a stdlib-defined protocol resolves cross-file (conformance
+            // checks) the same as any project-file protocol —
             // mirrors the alias tracking immediately above.
             let protocol_infos = ProtocolRegistry::extract_protocol_infos(&module);
             if !protocol_infos.is_empty() {
@@ -1151,7 +1149,7 @@ impl ProjectIndex {
     /// `_build/deps/*/src/` dependency files), for seeding into
     /// `ProjectDiagnosticContext::pre_loaded_protocols` so a `Protocol
     /// define: Name ...` declared in a different project file or dependency
-    /// resolves during LSP diagnostics (`extending:`/conformance checks) the
+    /// resolves during LSP diagnostics (conformance checks) the
     /// same way `beamtalk build`/`beamtalk lint` already do. No
     /// package filtering — protocols have no `internal` modifier, so every
     /// declared protocol is exported project-wide (see [`Self::file_protocols`]'s

@@ -349,7 +349,7 @@ Value subclass: Client
 
 `?#k` marks an optional key; a trailing `...` (`#{#kind => Symbol, ...}`) makes
 the shape open. Bound a type parameter with a protocol so the body may use it,
-and use `extending:` to build one protocol on another:
+and compose protocols with an intersection type (`P & Q`):
 
 ```beamtalk
 Value subclass: Ranked(T :: Comparable)
@@ -360,10 +360,12 @@ Value subclass: Ranked(T :: Comparable)
 
 ```beamtalk
 Protocol define: Sortable
-  extending: Comparable
   /// The key used for ordering.
   sortKey -> Object
 ```
+
+To require several protocols at once, intersect them in a type annotation
+(`x :: Sortable & Comparable`). Protocols cannot extend one another.
 
 A slot that is assigned once, by an explicit lifecycle call, is `late state:`.
 Do not model it as `T | Nil = nil` and check it on every read. Leave a slot

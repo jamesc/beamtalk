@@ -100,11 +100,7 @@ impl TypeChecker {
             // from `P`'s matching `class` requirement.
             Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
                 .get(protocol_name)
-                .and_then(|info| {
-                    info.all_class_requirements(protocol_registry)
-                        .into_iter()
-                        .find(|req| req.selector == sel_name)
-                })
+                .and_then(|info| info.find_class_requirement(&sel_name))
                 .map(|req| {
                     req.param_types
                         .iter()
