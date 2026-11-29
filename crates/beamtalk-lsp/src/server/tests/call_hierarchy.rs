@@ -222,15 +222,14 @@ async fn prepare_call_hierarchy_unknown_file_returns_none() {
     assert!(result.is_none(), "got {result:?}");
 }
 
-/// Whitespace past the end of a line is not a selector, so there is
-/// nothing to prepare.
+/// A cursor on a class reference (not a selector) has nothing to prepare.
 #[tokio::test]
 async fn prepare_call_hierarchy_on_non_selector_returns_none() {
     let (service, _socket) = tower_lsp::LspService::new(Backend::new);
     let backend: &Backend = service.inner();
     let (_path, uri) = seed_handler_source(backend, "bt-5367-nonselector");
 
-    // Line 0 is `Object subclass: Foo`; column 0 is the `Object` class ref.
+    // Line 0 is `Object subclass: Foo`; column 1 is inside the `Object` class ref.
     let result = backend
         .prepare_call_hierarchy(prepare_params(&uri, 0, 1))
         .await
