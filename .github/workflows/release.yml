@@ -19,17 +19,18 @@
 #
 # Nothing above publishes. The publish halves (Marketplace, the ghcr
 # <version>/latest retag, the desktop and IDE-archive publish) and marking the
-# release latest belong to promote.yml, which runs only after uat passes
-# (BT-5315). Each channel workflow exposes its publish half as a `publish`
-# input for promote.yml to call (see the `interim-*` jobs below for the exact
-# calls); scripts/ci/publish-guard.sh refuses any other caller once the
+# release latest belong to promote.yml, which runs when uat's `uat-gate`
+# dispatch says the gate passed and it has verified that claim (BT-5315).
+# Each channel workflow exposes its publish half as a `publish` input;
+# scripts/ci/publish-guard.sh refuses any caller but promote.yml once the
 # repository variable RELEASE_PUBLISH_MODE is `promote`.
 #
-# Until promote.yml lands, RELEASE_PUBLISH_MODE is unset (= `legacy`) and the
-# `interim-*` jobs keep today's behaviour on a tag push: they publish every
-# channel and mark the release latest, as publishing the release by hand used
-# to. BT-5315 sets RELEASE_PUBLISH_MODE=promote, which skips them, and moves
-# those calls into promote.yml.
+# While RELEASE_PUBLISH_MODE is unset (= `legacy`), promote.yml does nothing
+# and the `interim-*` jobs keep the old behaviour on a tag push: they publish
+# every channel and mark the release latest, as publishing the release by hand
+# used to. The owner sets RELEASE_PUBLISH_MODE=promote once the
+# `release-promotion` Environment exists (docs/development/releasing.md §
+# Promotion), which skips them.
 #
 # workflow_dispatch is a DRY RUN of the tag flow for a TEST tag (one not
 # starting with `v`, so it never starts the real flow and never collides with a
@@ -584,14 +585,15 @@ jobs:
           event-type: beamtalk-artifact
           client-payload: ${{ steps.uat.outputs.payload }}
 
-  # ═══ Interim publish, until promote.yml (BT-5315) ═══════════════════════
-  # Today's behaviour, behind RELEASE_PUBLISH_MODE: on a tag push, while the
+  # ═══ Interim publish, until RELEASE_PUBLISH_MODE=promote ════════════════
+  # The old behaviour, behind RELEASE_PUBLISH_MODE: on a tag push, while the
   # variable is not `promote`, publish every channel and mark the release
   # latest, as publishing the release by hand used to. Never on a dry run, and
   # only once all four platform bundles are attached: no channel goes out for a
   # release users cannot install.
-  # These are exactly the calls promote.yml makes once uat passes; BT-5315
-  # moves them there and sets RELEASE_PUBLISH_MODE=promote.
+  # promote.yml (BT-5315) makes the same calls after verifying uat's verdict;
+  # it does nothing until the owner sets RELEASE_PUBLISH_MODE=promote, which
+  # skips these. Remove them once that has happened.
 
   interim-publish-vscode:
     needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension]
@@ -668,7 +670,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          echo "::notice::RELEASE_PUBLISH_MODE is not 'promote', so ${TAG} is promoted without the uat gate (interim, until BT-5315)."
+          echo "::notice::RELEASE_PUBLISH_MODE is not 'promote', so ${TAG} is promoted without the uat gate (interim: promote.yml takes over once it is 'promote')."
           gh release edit "${TAG}" --prerelease=false --latest
 
   # ═══ Dry-run cleanup ════════════════════════════════════════════════════

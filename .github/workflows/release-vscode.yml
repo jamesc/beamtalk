@@ -29,8 +29,9 @@
 #   3. LSP-only bugfixes can ship without a full compiler release
 #
 # Trigger modes:
-#   - workflow_call: release.yml (build-and-attach; interim publish) and, from
-#     BT-5315, promote.yml (publish)
+#   - workflow_call: release.yml (build-and-attach; interim publish) and
+#     promote.yml (publish, with `vsix_sha256` and `environment:
+#     release-promotion`, BT-5315)
 #   - workflow_dispatch: manual build, attach or publish (e.g. an LSP-only
 #     bugfix without a full compiler release)
 #
@@ -80,6 +81,16 @@ on:
         default: false
       tag:
         description: 'Release tag to attach the .vsix to, or to publish the attached .vsix from'
+        required: false
+        type: string
+        default: ''
+      vsix_sha256:
+        description: 'With publish + tag: the sha256 the attached .vsix must have (the bytes uat tested); refused if it differs'
+        required: false
+        type: string
+        default: ''
+      environment:
+        description: 'GitHub Environment for the publish job (promote.yml: release-promotion, which holds VSCE_PAT); empty for none'
         required: false
         type: string
         default: ''
@@ -179,6 +190,10 @@ jobs:
       ${{ !cancelled() && inputs.publish
       && contains(fromJSON('["success","skipped"]'), needs.package-vscode.result)
       && contains(fromJSON('["success","skipped"]'), needs.attach-vscode.result) }}
+    # promote.yml passes `release-promotion` (BT-5315): the job then needs that
+    # Environment's approval, runs only from main, and VSCE_PAT is the
+    # Environment's secret, not one passed by the caller. Empty means none.
+    environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -189,6 +204,7 @@ jobs:
     env:
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
       RELEASE_TAG: ${{ inputs.tag }}
+      VSIX_SHA256: ${{ inputs.vsix_sha256 }}
     steps:
       # setup-node reads the Node version from .tool-versions, and `vsce` is the
       # pinned devDependency of editors/vscode (BT-5137), so fetch just those
@@ -232,8 +248,15 @@ jobs:
             echo "::error::expected exactly one beamtalk-vscode-*.vsix on $RELEASE_TAG, found ${#files[@]}"
             exit 1
           fi
+          got="$(sha256sum "${files[0]}" | cut -d' ' -f1)"
+          # promote.yml passes the hash uat tested: the attached file may have
+          # been replaced (uploads use --clobber) since it was verified.
+          if [ -n "${VSIX_SHA256}" ] && [ "${got}" != "${VSIX_SHA256}" ]; then
+            echo "::error::${files[0]} on $RELEASE_TAG is sha256 ${got}, not the tested ${VSIX_SHA256}; not publishing"
+            exit 1
+          fi
           echo "vsix_name=${files[0]}" >> "$GITHUB_OUTPUT"
-          echo "Publishing ${files[0]} from $RELEASE_TAG, sha256 $(sha256sum "${files[0]}" | cut -d' ' -f1)"
+          echo "Publishing ${files[0]} from $RELEASE_TAG, sha256 ${got}"
 
       # Without a tag: the .vsix this run just packaged.
       - name: Download the packaged VSIX

@@ -1013,6 +1013,7 @@ lint-repo: \
     test-determine-version \
     test-install-script \
     test-lint-stamp \
+    test-promote-verify \
     test-publish-guard \
     test-publish-rolling-release \
     test-refresh-edge \
@@ -1119,6 +1120,12 @@ test-publish-guard:
 [windows]
 test-publish-guard:
     @echo "test-publish-guard: skipped on Windows (covered by Linux CI)"
+
+# Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
+# tag, rc image or uat run do not match what uat tested, or whose result is not
+# success, against a fake GitHub.
+test-promote-verify:
+    @cd scripts/ci && python3 -m unittest -q test_promote_verify
 
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
 [unix]

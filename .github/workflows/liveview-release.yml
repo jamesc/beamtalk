@@ -26,8 +26,8 @@
 #   3. It can ship fixes without a full compiler release.
 #
 # Trigger modes (mirrors release-vscode.yml):
-#   - workflow_call: release.yml (build-and-attach; interim publish) and, from
-#     BT-5315, promote.yml (publish).
+#   - workflow_call: release.yml (build-and-attach; interim publish) and
+#     promote.yml (publish, BT-5315).
 #   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
 #
 # Nightly (BT-5325): nightly.yml calls the build-and-attach half with
