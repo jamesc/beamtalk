@@ -81,8 +81,8 @@ The whole flow, once `RELEASE_PUBLISH_MODE` is `promote`:
      - `liveview-docker.yml` retags the tested image digest as `<version>` and `latest`.
      - `make-latest` re-checks every asset's digest against the payload, records the promotion in the release notes and marks the release latest (no longer a pre-release).
 
-     A Marketplace or ghcr failure does not hold back `make-latest`. Re-run the failed job.
-5. **Post-promotion smoke.** `notify-uat` sends `repository_dispatch: beamtalk-promoted` with `{tag, version, sha}` to beamtalk-uat, using `UAT_DISPATCH_TOKEN`. uat's `post-promotion.yml` runs unflagged J1 on every target.
+     A Marketplace or ghcr failure does not hold back `make-latest`. Recover with **Re-run failed jobs**: `verify` keeps its outputs and is not re-run. A full re-run, or a new dispatch, is refused, because the release is no longer a pre-release.
+5. **Post-promotion smoke.** Once the release is latest and the Marketplace and image publishes have succeeded (the image may be skipped), `notify-uat` sends `repository_dispatch: beamtalk-promoted` with `{tag, version, sha}` to beamtalk-uat, using `UAT_DISPATCH_TOKEN`. uat's `post-promotion.yml` runs unflagged J1 on every target.
 
 **A red pre-release is public.** The pre-release and its assets are visible to anyone, and `install.sh --version v<version>` (or a direct download) installs it. Only `latest` and the unflagged install skip it. A red candidate also uses up its version number: never move or re-push the tag (promotion refuses a moved tag), and fix forward with the next patch version. To withdraw a red candidate, delete its release by hand. Leave the tag, so the version stays used.
 

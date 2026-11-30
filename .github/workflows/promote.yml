@@ -33,8 +33,13 @@
 #      retag of the tested digest as <version> and latest (liveview-docker.yml),
 #      and `make-latest`, which re-checks the asset digests and marks the release
 #      latest. A rejected approval stops all three;
-#   3. dispatches `beamtalk-promoted` {tag, version, sha} to beamtalk-uat, whose
+#   3. once all three succeeded (the image may be skipped when there is none),
+#      dispatches `beamtalk-promoted` {tag, version, sha} to beamtalk-uat, whose
 #      post-promotion.yml runs the unflagged J1 smoke on every target.
+#
+# Recovery: if a publish job fails after `make-latest`, use "Re-run failed
+# jobs". verify keeps its outputs and is not re-run. A full re-run, or a new
+# dispatch, is refused, because the release is no longer a pre-release.
 #
 # Manual waiver (workflow_dispatch): promote a candidate uat did not pass, with
 # a recorded reason. It skips the result and run checks only. The tag must still
@@ -369,8 +374,16 @@ jobs:
           echo "Promoted \`${TAG}\`: it is now the latest release." >> "$GITHUB_STEP_SUMMARY"
 
   # ─── Post-promotion smoke in uat ─────────────────────────────────────────
+  # Only once every channel is out: uat's smoke means "promoted", and a
+  # Marketplace or ghcr failure is fixed by re-running the FAILED jobs (verify
+  # keeps its outputs; a full re-run would refuse, since the release is no
+  # longer a pre-release), which re-runs this too.
   notify-uat:
-    needs: [verify, make-latest]
+    needs: [verify, make-latest, publish-vscode, publish-ide-image]
+    if: >-
+      ${{ !cancelled() && needs.make-latest.result == 'success'
+      && needs.publish-vscode.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.publish-ide-image.result) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
