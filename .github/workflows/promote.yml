@@ -38,9 +38,11 @@
 #
 # Manual waiver (workflow_dispatch): promote a candidate uat did not pass, with
 # a recorded reason. It skips the result and run checks only. The tag must still
-# resolve to the given sha, every asset is still re-hashed against GitHub's
-# digests, and the rc image still has to resolve. It goes through the same
-# Environment approval, and the reason is appended to the release notes.
+# resolve to the given sha and every asset is still re-hashed against GitHub's
+# digests. The rc-<sha> image is published if it exists (and is checked to
+# still be that digest); without one there is no image to publish. It goes
+# through the same Environment approval, and the reason is appended to the
+# release notes.
 #
 # Nothing here runs until the repository variable RELEASE_PUBLISH_MODE is
 # `promote`. Until then release.yml's `interim-*` jobs publish on the tag push,
@@ -309,8 +311,9 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      # The approval may have taken hours: the assets must still be the ones
-      # verified (GitHub's digests; anything without one is re-downloaded).
+      # The approval may have taken hours: the tag, the pre-release and the
+      # assets must still be the ones verified (GitHub's digests; anything
+      # without one is re-downloaded).
       - name: Re-check the assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -336,6 +339,11 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "${TAG}" --json body --jq .body > notes.md
+          # A re-run of this job must not record the promotion twice.
+          if grep -qF "${RUN_URL}" notes.md; then
+            echo "The release notes already record this promotion."
+            exit 0
+          fi
           {
             echo ""
             echo "---"

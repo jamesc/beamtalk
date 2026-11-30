@@ -38,8 +38,8 @@ Subcommands:
                                   recording the refusal).
   waiver-payload --tag T --sha S  print the payload a waiver promotes.
   recheck --payload F             cheap re-check just before the release goes
-                                  latest: the asset set and GitHub's digests still
-                                  match the payload. Exit 1 if not.
+                                  latest: the tag, the pre-release state, the asset
+                                  set and GitHub's digests still match. Exit 1 if not.
   file-bug --tag T --run-url U --refusal-file F
                                   file (or add to) a Linear Bug for a refusal.
 
@@ -183,21 +183,15 @@ def verify(payload, src, image_repo, waiver=False):
     if not waiver and payload["result"] != "success":
         problems.append(f"uat's gate result is {payload['result']!r}; only success is promoted")
 
-    commit = src.tag_commit(tag)
-    if commit is None:
-        problems.append(f"tag {tag} no longer exists")
-    elif commit != sha:
-        problems.append(f"tag {tag} now resolves to {commit}, not the tested {sha}: it was moved")
-
-    release = src.release(tag)
+    tag_problems, release = check_tag_and_release(tag, sha, src)
+    problems += tag_problems
     if release is None:
-        return problems + [f"there is no release for {tag}"]
-    if release.get("draft") or not release.get("prerelease"):
-        problems.append(f"release {tag} is not a published pre-release (prerelease={release.get('prerelease')}, draft={release.get('draft')}); "
-                        "it has already been promoted or was edited by hand")
+        return problems
 
     if not waiver:
-        problems += check_gate_run(src.gate_run(payload["run_id"]), version, release.get("created_at"))
+        # `published_at`, not `created_at`: GitHub dates `created_at` by the commit.
+        problems += check_gate_run(src.gate_run(payload["run_id"]), version,
+                                   release.get("published_at") or release.get("created_at"))
 
     image = payload["ide_image"]
     if image is not None:
@@ -224,13 +218,32 @@ def verify(payload, src, image_repo, waiver=False):
     return problems
 
 
-def recheck(payload, src):
-    """The release still carries exactly the payload's bytes, by GitHub's own digests."""
-    release = src.release(payload["tag"])
+def check_tag_and_release(tag, sha, src):
+    """The tag still resolves to `sha` and its release is still a published pre-release."""
+    problems = []
+    commit = src.tag_commit(tag)
+    if commit is None:
+        problems.append(f"tag {tag} no longer exists")
+    elif commit != sha:
+        problems.append(f"tag {tag} now resolves to {commit}, not the tested {sha}: it was moved")
+    release = src.release(tag)
     if release is None:
-        return [f"there is no release for {payload['tag']}"]
+        problems.append(f"there is no release for {tag}")
+    elif release.get("draft") or not release.get("prerelease"):
+        problems.append(f"release {tag} is not a published pre-release (prerelease={release.get('prerelease')}, draft={release.get('draft')}); "
+                        "it has already been promoted or was edited by hand")
+    return problems, release
+
+
+def recheck(payload, src):
+    """Just before the release goes latest (after an approval that may take hours):
+    the tag, the release state and the assets, by GitHub's own digests, are still
+    what verify() accepted."""
+    problems, release = check_tag_and_release(payload["tag"], payload["sha"], src)
+    if release is None:
+        return problems
     assets = src.release_assets(release["id"])
-    problems = check_asset_names(assets, payload["assets"])
+    problems += check_asset_names(assets, payload["assets"])
     for asset in assets:
         name = asset["name"]
         if is_sidecar(name) or name not in payload["assets"]:
@@ -286,8 +299,14 @@ class GitHub:
         return out.stdout
 
     def tag_commit(self, tag):
-        out = self._api(f"repos/{self.repo}/commits/refs/tags/{tag}", "--jq", ".sha")
-        return out.strip() if out else None
+        # git/ref answers 404 for a missing tag (commits/<ref> answers 422).
+        out = self._api(f"repos/{self.repo}/git/ref/tags/{tag}")
+        if not out:
+            return None
+        obj = json.loads(out)["object"]
+        if obj["type"] == "tag":  # annotated: follow it to the commit
+            obj = json.loads(self._api(f"repos/{self.repo}/git/tags/{obj['sha']}") or "{}").get("object", {})
+        return obj.get("sha") if obj.get("type") == "commit" else None
 
     def release(self, tag):
         out = self._api(f"repos/{self.repo}/releases/tags/{tag}")
@@ -334,7 +353,8 @@ class GitHub:
 
 
 def bug_marker(tag):
-    return f"promote-refusal:{tag}"
+    """Visible, and terminated: `promote-refusal:v0.6.0;` is not inside `...:v0.6.0-rc.1;`."""
+    return f"promote-refusal:{tag};"
 
 
 def bug_report(tag, run_url, refusal):
@@ -354,7 +374,7 @@ def bug_report(tag, run_url, refusal):
         "candidate changed after uat tested it (assets replaced, tag moved, image retagged) or the dispatch "
         "does not match a real Gate run. Investigate before re-running uat or waiving (docs/development/releasing.md).",
         "",
-        f"<!-- {bug_marker(tag)} -->",
+        f"Dedup key: `{bug_marker(tag)}`",
     ]
     return title, "\n".join(lines)
 
@@ -371,7 +391,7 @@ def file_bug(tag, run_url, refusal, gql):
             {"i": found[0]["id"], "b": body})
         return found[0]["identifier"]
     team = gql("query($k:String!){teams(filter:{key:{eq:$k}}){nodes{id}}}", {"k": LINEAR_TEAM_KEY})["teams"]["nodes"][0]["id"]
-    labels = gql("query($t:String!){issueLabels(filter:{name:{eq:\"Bug\"},or:[{team:{id:{eq:$t}}},{team:{null:true}}]}){nodes{id}}}",
+    labels = gql("query($t:ID!){issueLabels(filter:{name:{eq:\"Bug\"},or:[{team:{id:{eq:$t}}},{team:{null:true}}]}){nodes{id}}}",
                  {"t": team})["issueLabels"]["nodes"]
     created = gql("mutation($i:IssueCreateInput!){issueCreate(input:$i){success issue{identifier}}}",
                   {"i": {"teamId": team, "title": title, "description": body, "priority": 2,

@@ -41,7 +41,8 @@ class FakeGitHub:
 
     def __init__(self):
         self.tags = {"v0.6.0": SHA}
-        self.releases = {"v0.6.0": {"id": 7, "prerelease": True, "draft": False, "created_at": "2026-11-30T10:00:00Z"}}
+        self.releases = {"v0.6.0": {"id": 7, "prerelease": True, "draft": False, "created_at": "2026-11-28T09:00:00Z",
+                                     "published_at": "2026-11-30T10:00:00Z"}}
         self.files = dict(BYTES)
         self.sidecars = True
         self.images = {SHA: DIGEST}
@@ -169,6 +170,7 @@ class VerifyTest(unittest.TestCase):
         self.assertRefused("concluded 'failure'")
 
     def test_run_older_than_the_prerelease_refuses(self):
+        # After the commit date (the release's created_at) but before it was published.
         self.gh.runs[RUN_ID]["created_at"] = "2026-11-29T00:00:00Z"
         self.assertRefused("before the pre-release was created")
 
@@ -292,6 +294,16 @@ class RecheckTest(unittest.TestCase):
         self.assertEqual(pv.recheck(good_payload(), gh), [])
         self.assertEqual(gh.downloads, ["beamtalk-vscode-0.6.0.vsix"])
 
+    def test_moved_tag_fails(self):
+        gh = FakeGitHub()
+        gh.tags["v0.6.0"] = OTHER_SHA
+        self.assertTrue(any("was moved" in p for p in pv.recheck(good_payload(), gh)))
+
+    def test_release_promoted_meanwhile_fails(self):
+        gh = FakeGitHub()
+        gh.releases["v0.6.0"]["prerelease"] = False
+        self.assertTrue(any("not a published pre-release" in p for p in pv.recheck(good_payload(), gh)))
+
     def test_added_asset_fails(self):
         gh = FakeGitHub()
         gh.files["late.zip"] = b"x"
@@ -328,6 +340,29 @@ class OutputsTest(unittest.TestCase):
         self.assertEqual(pv.accepted_outputs(payload)["ide_image"], "")
 
 
+class GitHubTagTest(unittest.TestCase):
+    """GitHub.tag_commit over canned `gh api` answers (git/ref answers 404 for a missing tag)."""
+
+    def gh(self, answers):
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        g._api = lambda path, *extra: answers.get(path)
+        return g
+
+    def test_lightweight_tag(self):
+        g = self.gh({f"repos/{REPO}/git/ref/tags/v0.6.0": json.dumps({"object": {"type": "commit", "sha": SHA}})})
+        self.assertEqual(g.tag_commit("v0.6.0"), SHA)
+
+    def test_annotated_tag_is_followed_to_its_commit(self):
+        g = self.gh({
+            f"repos/{REPO}/git/ref/tags/v0.6.0": json.dumps({"object": {"type": "tag", "sha": "t" * 40}}),
+            f"repos/{REPO}/git/tags/{'t' * 40}": json.dumps({"object": {"type": "commit", "sha": SHA}}),
+        })
+        self.assertEqual(g.tag_commit("v0.6.0"), SHA)
+
+    def test_missing_tag_is_none(self):
+        self.assertIsNone(self.gh({}).tag_commit("v0.6.0"))
+
+
 class FileBugTest(unittest.TestCase):
     def fake(self, existing):
         calls = []
@@ -352,7 +387,13 @@ class FileBugTest(unittest.TestCase):
         self.assertEqual(create["labelIds"], ["bug"])
         self.assertIn("tag moved", create["title"])
         self.assertIn("- hash differs", create["description"])
-        self.assertIn("promote-refusal:v0.6.0", create["description"])
+        self.assertIn("promote-refusal:v0.6.0;", create["description"])
+        self.assertNotIn("<!--", create["description"])
+        label_query = next(q for q, _ in calls if "issueLabels(" in q)
+        self.assertIn("$t:ID!", label_query)
+
+    def test_marker_of_a_tag_is_not_inside_a_longer_tag(self):
+        self.assertNotIn(pv.bug_marker("v0.6.0"), pv.bug_report("v0.6.0-rc.1", "u", ["x"])[1])
 
     def test_comments_on_the_open_bug_for_the_same_tag(self):
         gql, calls = self.fake([{"id": "i1", "identifier": "BT-9"}])
