@@ -1,0 +1,410 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Promote a release candidate (ADR 0154 § 10 step 4, BT-5315)
+# ===========================================================
+# A `v*` tag push (release.yml) builds every target, attaches it to a
+# PRE-RELEASE and dispatches `beamtalk-artifact` to beamtalk-uat. When uat's
+# Gate run on that candidate has completed, uat's handshake.yml sends
+# `repository_dispatch: uat-gate` back here with
+#
+#   {tag, sha, version, assets: {name: sha256}, ide_image (digest ref | null),
+#    result: success | failure | inconclusive, run_id (number)}
+#
+# This workflow promotes the candidate only after proving that the bytes it
+# promotes are the bytes uat tested. Commit statuses are ignored, and so is
+# GITHUB_SHA: the tag and sha come from the payload, and
+# scripts/ci/promote_verify.py checks every claim in it:
+#   * `result` is success (failure and inconclusive are refused);
+#   * the tag still resolves to `sha`, and its release is still a pre-release;
+#   * `run_id` is a completed, successful gate.yml run on uat's main, started
+#     by a repository_dispatch, for this exact version;
+#   * `rc-<sha>` resolves to `ide_image` (skipped when it is null);
+#   * every pre-release asset, re-downloaded and re-hashed, matches `assets`,
+#     and there are no others.
+# A refusal fails the run and files a Linear Bug (`file-bug`).
+#
+# Once verified, the promotion:
+#   1. runs the publish halves that only re-check bytes (liveview-release.yml,
+#      desktop-release.yml), with no secrets;
+#   2. waits for ONE approval of the protected `release-promotion` Environment,
+#      which then runs three jobs together: the Marketplace publish of the tested
+#      .vsix (release-vscode.yml, VSCE_PAT is that Environment's secret), the ghcr
+#      retag of the tested digest as <version> and latest (liveview-docker.yml),
+#      and `make-latest`, which re-checks the asset digests and marks the release
+#      latest. A rejected approval stops all three;
+#   3. once all three succeeded (the image may be skipped when there is none),
+#      dispatches `beamtalk-promoted` {tag, version, sha} to beamtalk-uat, whose
+#      post-promotion.yml runs the unflagged J1 smoke on every target.
+#
+# Recovery: if a publish job fails after `make-latest`, use "Re-run failed
+# jobs". verify keeps its outputs and is not re-run. A full re-run, or a new
+# dispatch, is refused, because the release is no longer a pre-release.
+#
+# Manual waiver (workflow_dispatch): promote a candidate uat did not pass, with
+# a recorded reason. It skips the result and run checks only. The tag must still
+# resolve to the given sha and every asset is still re-hashed against GitHub's
+# digests. The rc-<sha> image is published if it exists (and is checked to
+# still be that digest); without one there is no image to publish. It goes
+# through the same Environment approval, and the reason is appended to the
+# release notes.
+#
+# Nothing here runs until the repository variable RELEASE_PUBLISH_MODE is
+# `promote`. Until then release.yml's `interim-*` jobs publish on the tag push,
+# as before. The owner sets the variable once the Environment exists
+# (docs/development/releasing.md § Promotion).
+#
+# Related: release.yml, release-vscode.yml, liveview-docker.yml,
+#          liveview-release.yml, desktop-release.yml, scripts/ci/promote_verify.py
+# Issue: BT-5315 (epic BT-5302)
+
+name: Promote
+
+run-name: >-
+  ${{ format('Promote · {0} · {1}',
+  github.event.client_payload.tag || inputs.tag,
+  github.event_name == 'repository_dispatch' && format('uat {0}', github.event.client_payload.result) || 'waiver') }}
+
+on:
+  repository_dispatch:
+    types: [uat-gate]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'WAIVER: the pre-release tag to promote without a passing uat gate (e.g. v0.6.0)'
+        required: true
+        type: string
+      sha:
+        description: 'The full commit sha the tag must still resolve to'
+        required: true
+        type: string
+      reason:
+        description: 'Why uat is waived; appended to the release notes'
+        required: true
+        type: string
+
+# One promotion per tag at a time, never cancelled: a cancelled run could stop
+# between the Marketplace publish and marking the release latest.
+concurrency:
+  group: promote-${{ github.event.client_payload.tag || inputs.tag }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # Before the owner switches publishing over, release.yml still publishes on
+  # the tag push; promoting here as well would publish twice.
+  publish-mode:
+    if: ${{ vars.RELEASE_PUBLISH_MODE != 'promote' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Not promoting
+        env:
+          MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
+        run: |
+          echo "::notice::RELEASE_PUBLISH_MODE is '${MODE:-legacy}', not 'promote': release.yml's interim jobs publish this release, so promote.yml does nothing (docs/development/releasing.md)."
+
+  # ─── Verify every claim in the dispatch ─────────────────────────────────
+  verify:
+    if: ${{ vars.RELEASE_PUBLISH_MODE == 'promote' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read # read the release and download its assets
+      packages: read # resolve rc-<sha> on ghcr
+    outputs:
+      refused: ${{ steps.verify.outputs.refused }}
+      refusal: ${{ steps.verify.outputs.refusal }}
+      tag: ${{ steps.verify.outputs.tag }}
+      version: ${{ steps.verify.outputs.version }}
+      sha: ${{ steps.verify.outputs.sha }}
+      ide_image: ${{ steps.verify.outputs.ide_image }}
+      vsix_sha256: ${{ steps.verify.outputs.vsix_sha256 }}
+      payload: ${{ steps.verify.outputs.payload }}
+    steps:
+      # The Environment refuses other branches too; this says why early. A
+      # repository_dispatch always runs on the default branch.
+      - name: Promote only from main
+        if: github.ref != 'refs/heads/main'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          echo "::error::promote.yml runs only on main (this run is on ${REF}); dispatch the waiver from main."
+          exit 1
+
+      # main's copy of the verifier: never the candidate's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/promote_verify.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Image repository
+        id: image
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "repo=ghcr.io/$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')/beamtalk-ide" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR (read)
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${ACTOR}" --password-stdin
+
+      # The payload is data: it reaches the script through a file, never
+      # through an expression inside a script.
+      - name: The uat-gate payload
+        if: github.event_name == 'repository_dispatch'
+        env:
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+        run: printf '%s' "${PAYLOAD}" > payload.json
+
+      - name: The waiver payload (the release as it stands)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ inputs.sha }}
+          REASON: ${{ inputs.reason }}
+          IMAGE_REPO: ${{ steps.image.outputs.repo }}
+        run: |
+          set -euo pipefail
+          if [ "$(printf '%s' "${REASON}" | tr -d '[:space:]' | wc -c)" -lt 10 ]; then
+            echo "::error::a waiver needs a reason (at least a sentence); it goes into the release notes"
+            exit 1
+          fi
+          python3 scripts/ci/promote_verify.py waiver-payload --image-repo "${IMAGE_REPO}" --tag "${TAG}" --sha "${SHA}" > payload.json
+
+      - name: Verify
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_REPO: ${{ steps.image.outputs.repo }}
+          WAIVER: ${{ github.event_name == 'workflow_dispatch' && '--waiver' || '' }}
+        run: |
+          set -euo pipefail
+          jq . payload.json
+          # shellcheck disable=SC2086  # WAIVER is one flag or nothing
+          python3 scripts/ci/promote_verify.py verify --image-repo "${IMAGE_REPO}" --payload payload.json ${WAIVER}
+
+      - name: Refuse
+        if: steps.verify.outputs.refused != 'false'
+        env:
+          REFUSAL: ${{ steps.verify.outputs.refusal }}
+        run: |
+          {
+            echo "## Promotion refused"
+            echo ""
+            jq -r '.[] | "- \(.)"' <<<"${REFUSAL:-[\"the verifier recorded no result\"]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Summary
+        env:
+          TAG: ${{ steps.verify.outputs.tag }}
+          SHA: ${{ steps.verify.outputs.sha }}
+          IDE_IMAGE: ${{ steps.verify.outputs.ide_image }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.client_payload.run_id }}
+        run: |
+          {
+            echo "## Verified \`${TAG}\` at \`${SHA}\`"
+            echo ""
+            if [ "${EVENT_NAME}" = repository_dispatch ]; then
+              echo "uat Gate run: https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}"
+            else
+              echo "**Waiver**: uat's result and run were not checked."
+            fi
+            echo ""
+            echo "IDE image: \`${IDE_IMAGE:-none}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ─── A refusal is a Bug ──────────────────────────────────────────────────
+  # Only for a uat-gate dispatch: a refused waiver is a red run the person who
+  # started it is watching.
+  file-bug:
+    needs: verify
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'failure'
+      && github.event_name == 'repository_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/promote_verify.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: File a Linear Bug
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          TAG: ${{ github.event.client_payload.tag }}
+          REFUSAL: ${{ needs.verify.outputs.refusal }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The verifier died before recording a refusal: say so, not nothing.
+          printf '%s' "${REFUSAL:-[\"promote.yml failed before the verifier recorded its reasons; see the run\"]}" > refusal.json
+          python3 scripts/ci/promote_verify.py file-bug --tag "${TAG:-unknown tag}" --run-url "${RUN_URL}" --refusal-file refusal.json
+
+  # ─── Publish halves that only re-check bytes (no secrets) ───────────────
+  # write, not read: GitHub checks a called workflow's job permissions
+  # statically, including its (skipped here) attach job.
+  publish-liveview-ide:
+    needs: verify
+    permissions:
+      contents: write
+    uses: ./.github/workflows/liveview-release.yml
+    with:
+      publish: true
+      tag: ${{ needs.verify.outputs.tag }}
+
+  publish-desktop:
+    needs: verify
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      publish: true
+      tag: ${{ needs.verify.outputs.tag }}
+
+  # ═══ The release-promotion Environment ══════════════════════════════════
+  # The next three jobs reference the Environment and start together, so one
+  # approval covers them. Each one needs only verify and the two re-checks, so
+  # a Marketplace or ghcr failure never keeps the installers from users.
+
+  publish-vscode:
+    needs: [verify, publish-liveview-ide, publish-desktop]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-vscode.yml
+    with:
+      publish: true
+      tag: ${{ needs.verify.outputs.tag }}
+      vsix_sha256: ${{ needs.verify.outputs.vsix_sha256 }}
+      environment: release-promotion
+    # No secrets passed: the publish job reads VSCE_PAT from the Environment.
+
+  publish-ide-image:
+    needs: [verify, publish-liveview-ide, publish-desktop]
+    if: ${{ needs.verify.outputs.ide_image != '' }}
+    permissions:
+      contents: read
+      packages: write # retag <version> and latest
+    uses: ./.github/workflows/liveview-docker.yml
+    with:
+      publish: true
+      image: ${{ needs.verify.outputs.ide_image }}
+      version: ${{ needs.verify.outputs.version }}
+      environment: release-promotion
+
+  make-latest:
+    needs: [verify, publish-liveview-ide, publish-desktop]
+    environment: release-promotion
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # gh release edit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/promote_verify.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # The approval may have taken hours: the tag, the pre-release and the
+      # assets must still be the ones verified (GitHub's digests; anything
+      # without one is re-downloaded).
+      - name: Re-check the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAYLOAD: ${{ needs.verify.outputs.payload }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${PAYLOAD}" > payload.json
+          image_repo="ghcr.io/$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')/beamtalk-ide"
+          python3 scripts/ci/promote_verify.py recheck --image-repo "${image_repo}" --payload payload.json
+
+      - name: Record the promotion in the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          SHA: ${{ needs.verify.outputs.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.client_payload.run_id }}
+          REASON: ${{ inputs.reason }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh release view "${TAG}" --json body --jq .body > notes.md
+          # A re-run of this job must not record the promotion twice.
+          if grep -qF "${RUN_URL}" notes.md; then
+            echo "The release notes already record this promotion."
+            exit 0
+          fi
+          {
+            echo ""
+            echo "---"
+            if [ "${EVENT_NAME}" = repository_dispatch ]; then
+              echo "Promoted from \`${SHA}\` after the [beamtalk-uat gate](https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}) passed ([promotion](${RUN_URL}))."
+            else
+              echo "**uat waived.** Promoted from \`${SHA}\` by @${ACTOR} without a passing beamtalk-uat gate ([promotion](${RUN_URL}))."
+              echo ""
+              echo "Reason:"
+              echo ""
+              printf '%s\n' "${REASON}" | sed 's/^/> /'
+            fi
+          } >> notes.md
+          gh release edit "${TAG}" --notes-file notes.md
+
+      - name: Mark the release latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          gh release edit "${TAG}" --prerelease=false --latest
+          echo "Promoted \`${TAG}\`: it is now the latest release." >> "$GITHUB_STEP_SUMMARY"
+
+  # ─── Post-promotion smoke in uat ─────────────────────────────────────────
+  # Only once every channel is out: uat's smoke means "promoted", and a
+  # Marketplace or ghcr failure is fixed by re-running the FAILED jobs (verify
+  # keeps its outputs; a full re-run would refuse, since the release is no
+  # longer a pre-release), which re-runs this too.
+  notify-uat:
+    needs: [verify, make-latest, publish-vscode, publish-ide-image]
+    if: >-
+      ${{ !cancelled() && needs.make-latest.result == 'success'
+      && needs.publish-vscode.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.publish-ide-image.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Build the beamtalk-promoted payload
+        id: payload
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          SHA: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          payload="$(jq -n -c --arg tag "${TAG}" --arg version "${VERSION}" --arg sha "${SHA}" '{tag: $tag, version: $version, sha: $sha}')"
+          echo "payload=${payload}" >> "$GITHUB_OUTPUT"
+          echo "beamtalk-promoted: \`${payload}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dispatch beamtalk-promoted to uat
+        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
+        with:
+          # The same fine-grained token release.yml uses for beamtalk-artifact.
+          token: ${{ secrets.UAT_DISPATCH_TOKEN }}
+          repository: jamesc/beamtalk-uat
+          event-type: beamtalk-promoted
+          client-payload: ${{ steps.payload.outputs.payload }}

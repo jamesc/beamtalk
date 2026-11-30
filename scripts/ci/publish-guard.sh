@@ -7,13 +7,13 @@
 # (ADR 0154 § 10, BT-5313).
 #
 # Publishing moves behind promotion: a tag push only builds and attaches to a
-# pre-release, and the publish halves run from promote.yml once uat passes.
-# Until promote.yml exists (BT-5315), publishing keeps today's behaviour so
-# releases are not broken. The repository variable RELEASE_PUBLISH_MODE says
-# which rule holds:
+# pre-release, and the publish halves run from promote.yml once uat passes
+# (BT-5315). Until the owner switches over, publishing keeps the old behaviour.
+# The repository variable RELEASE_PUBLISH_MODE says which rule holds:
 #
 #   legacy (or unset)  any caller may publish, as before the split. release.yml's
-#                      interim-publish jobs run on a tag push.
+#                      interim-publish jobs run on a tag push; promote.yml
+#                      does nothing.
 #   promote            only .github/workflows/promote.yml on main may publish.
 #                      release.yml's interim-publish jobs are skipped.
 #
@@ -44,7 +44,7 @@ NIGHTLY="${REPO}/.github/workflows/nightly.yml@refs/heads/main"
 
 case "${MODE}" in
     legacy)
-        echo "::notice::${WHAT}: RELEASE_PUBLISH_MODE is legacy, so ${CALLER} may publish (set it to 'promote' once promote.yml lands, BT-5315)."
+        echo "::notice::${WHAT}: RELEASE_PUBLISH_MODE is legacy, so ${CALLER} may publish (the owner sets it to 'promote' to publish only through promote.yml, BT-5315)."
         ;;
     promote)
         if [ "${CALLER}" = "${PROMOTE}" ] || { [ "${KIND}" = rolling ] && [ "${CALLER}" = "${NIGHTLY}" ]; }; then

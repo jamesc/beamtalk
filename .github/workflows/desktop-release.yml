@@ -80,8 +80,8 @@
 #
 # Trigger modes (mirrors liveview-release.yml):
 #   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
-#   - workflow_call: release.yml (build-and-attach; interim publish) and, from
-#     BT-5315, promote.yml (publish).
+#   - workflow_call: release.yml (build-and-attach; interim publish) and
+#     promote.yml (publish, BT-5315).
 #
 # Related: liveview-release.yml (the bt_attach release this lane bundles),
 #          desktop/README.md, docs/ADR/0097-desktop-attach-client-node-per-workspace.md

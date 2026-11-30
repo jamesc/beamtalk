@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Verify a release candidate before promote.yml promotes it (ADR 0154 § 10 step 4, BT-5315).
+
+uat's handshake.yml sends `repository_dispatch: uat-gate` once a Gate run on a
+release candidate has COMPLETED, with exactly
+
+    {tag, sha, version, assets: {name: sha256}, ide_image (digest ref | null),
+     result: success | failure | inconclusive, run_id (number)}
+
+A dispatch is only a claim, and so is a commit status. Assets are uploaded with
+`--clobber`, so the bytes on the pre-release are not necessarily the ones uat
+tested. promote.yml therefore promotes only if every one of these holds:
+
+* `result` is `success`;
+* the tag still resolves to `sha`, and its release is still a published pre-release;
+* `run_id` is a completed, successful run of uat's gate.yml, on uat's main branch,
+  started by a repository_dispatch, for this exact version (the run title is
+  `Gate · release · <version>`), and started after the pre-release was created;
+* if `ide_image` is not null, the `rc-<sha>` image tag resolves to that digest;
+* the pre-release's assets (except `.sha256` sidecars) are exactly the payload's
+  names, and each one, downloaded again and hashed, matches the payload's sha256.
+
+Nothing is read from GITHUB_SHA or from commit statuses.
+
+A manual waiver (workflow_dispatch) has no uat run: `waiver-payload` builds the
+payload from the release as it stands (GitHub's asset digests, the `rc-<sha>`
+image), and `verify --waiver` skips the result and run checks but keeps the rest.
+
+Subcommands:
+
+  verify --payload F [--waiver]   all the checks above. Writes `refused`, `refusal`
+                                  and, when accepted, `tag`, `version`, `sha`,
+                                  `ide_image`, `vsix_sha256` and `payload` to
+                                  $GITHUB_OUTPUT. Exit 0 either way; `refused`
+                                  says which (the workflow fails the job after
+                                  recording the refusal).
+  waiver-payload --tag T --sha S  print the payload a waiver promotes.
+  recheck --payload F             cheap re-check just before the release goes
+                                  latest: the tag, the pre-release state, the asset
+                                  set and GitHub's digests still match. Exit 1 if not.
+  file-bug --tag T --run-url U --refusal-file F
+                                  file (or add to) a Linear Bug for a refusal.
+
+Needs: gh authenticated (GH_TOKEN), docker (buildx imagetools) for the image
+check, and LINEAR_API_KEY for file-bug. Tests: test_promote_verify.py.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from datetime import datetime
+
+UAT_REPO = "jamesc/beamtalk-uat"
+GATE_WORKFLOW = ".github/workflows/gate.yml"
+RESULTS = ("success", "failure", "inconclusive")
+TAG_RE = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+VSIX_RE = re.compile(r"^beamtalk-vscode-.*\.vsix$")
+LINEAR_TEAM_KEY = "BT"
+
+
+def gate_run_title(version):
+    """uat's gate.yml run-name for a release candidate (beamtalk-uat gate.yml)."""
+    return f"Gate · release · {version}"
+
+
+def is_sidecar(name):
+    return name.endswith(".sha256")
+
+
+def parse_time(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+# ─── Payload shape ──────────────────────────────────────────────────────────
+
+
+def check_shape(payload, image_repo, waiver=False):
+    """Problems with the payload's shape. Nothing else is checked if there are any."""
+    if not isinstance(payload, dict):
+        return ["the payload is not a JSON object"]
+    problems = []
+    tag = payload.get("tag")
+    m = TAG_RE.match(tag) if isinstance(tag, str) else None
+    if not m:
+        problems.append(f"tag must be a release tag such as v0.6.0, got {tag!r}")
+    version = payload.get("version")
+    if m and version != m.group(1):
+        problems.append(f"version must be the tag without its v ({m.group(1)!r}), got {version!r}")
+    sha = payload.get("sha")
+    if not (isinstance(sha, str) and SHA_RE.match(sha)):
+        problems.append(f"sha must be a full 40-character commit sha, got {sha!r}")
+    assets = payload.get("assets")
+    if not isinstance(assets, dict) or not assets:
+        problems.append("assets must be a non-empty {name: sha256} object")
+    else:
+        for name, digest in assets.items():
+            if not (isinstance(digest, str) and HEX64_RE.match(digest)):
+                problems.append(f"assets[{name!r}] must be a lowercase hex sha256, got {digest!r}")
+            if is_sidecar(name):
+                problems.append(f"assets[{name!r}] is a .sha256 sidecar, not an artifact")
+        vsix = [n for n in assets if VSIX_RE.match(n)]
+        if len(vsix) != 1:
+            problems.append(f"assets must name exactly one beamtalk-vscode-*.vsix (the one promote publishes), found {len(vsix)}")
+    if "ide_image" not in payload:
+        problems.append("ide_image is missing (it is a digest ref, or null when no rc image was pushed)")
+    else:
+        image = payload["ide_image"]
+        image_re = re.compile("^" + re.escape(image_repo) + r"@sha256:[0-9a-f]{64}$")
+        if image is not None and not (isinstance(image, str) and image_re.match(image)):
+            problems.append(f"ide_image must be null or {image_repo}@sha256:<digest>, got {image!r}")
+    if not waiver:
+        result = payload.get("result")
+        if result not in RESULTS:
+            problems.append(f"result must be one of {', '.join(RESULTS)}, got {result!r}")
+        run_id = payload.get("run_id")
+        if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+            problems.append(f"run_id must be a positive JSON number, got {run_id!r}")
+    return problems
+
+
+# ─── The checks ─────────────────────────────────────────────────────────────
+
+
+def check_gate_run(run, version, not_before):
+    """Problems with uat's Gate run as the GitHub API reports it (its latest attempt)."""
+    if run is None:
+        return [f"uat run not found in {UAT_REPO}"]
+    problems = []
+    run_id = run.get("id")
+    where = f"uat run {run_id}"
+    path = (run.get("path") or "").split("@", 1)[0]
+    if path != GATE_WORKFLOW:
+        problems.append(f"{where} is {path or 'an unknown workflow'}, not {GATE_WORKFLOW}")
+    repo = (run.get("repository") or {}).get("full_name")
+    head_repo = (run.get("head_repository") or {}).get("full_name")
+    if repo != UAT_REPO or head_repo != UAT_REPO:
+        problems.append(f"{where} belongs to {repo}/{head_repo}, not {UAT_REPO}")
+    if run.get("head_branch") != "main":
+        problems.append(f"{where} ran on {run.get('head_branch')!r}, not uat's main")
+    if run.get("event") != "repository_dispatch":
+        problems.append(f"{where} was started by {run.get('event')!r}, not a repository_dispatch from beamtalk")
+    if run.get("status") != "completed":
+        problems.append(f"{where} is {run.get('status')!r}, not completed (a re-run may be in progress)")
+    elif run.get("conclusion") != "success":
+        problems.append(f"{where} concluded {run.get('conclusion')!r}, not success")
+    title = gate_run_title(version)
+    if run.get("display_title") != title:
+        problems.append(f"{where} is titled {run.get('display_title')!r}, not {title!r}: it gated another version")
+    created = run.get("created_at")
+    if not created or (not_before and parse_time(created) < parse_time(not_before)):
+        problems.append(f"{where} started at {created}, before the pre-release was created ({not_before}): it cannot have tested these assets")
+    return problems
+
+
+def check_asset_names(release_assets, expected):
+    """Problems when the release's artifacts (not sidecars) differ from `expected`."""
+    names = {a["name"] for a in release_assets if not is_sidecar(a["name"])}
+    problems = []
+    for name in sorted(set(expected) - names):
+        problems.append(f"asset {name} is in the payload but not on the release")
+    for name in sorted(names - set(expected)):
+        problems.append(f"asset {name} is on the release but uat never tested it")
+    return problems
+
+
+def verify(payload, src, image_repo, waiver=False):
+    """Every problem that refuses promotion; empty means promote."""
+    problems = check_shape(payload, image_repo, waiver)
+    if problems:
+        return problems
+    tag, sha, version = payload["tag"], payload["sha"], payload["version"]
+
+    if not waiver and payload["result"] != "success":
+        problems.append(f"uat's gate result is {payload['result']!r}; only success is promoted")
+
+    tag_problems, release = check_tag_and_release(tag, sha, src)
+    problems += tag_problems
+    if release is None:
+        return problems
+
+    if not waiver:
+        # `published_at`, not `created_at`: GitHub dates `created_at` by the commit.
+        problems += check_gate_run(src.gate_run(payload["run_id"]), version,
+                                   release.get("published_at") or release.get("created_at"))
+
+    image = payload["ide_image"]
+    if image is not None:
+        digest = src.rc_image_digest(sha)
+        want = image.split("@", 1)[1]
+        if digest is None:
+            problems.append(f"rc-{sha} does not resolve to an image")
+        elif digest != want:
+            problems.append(f"rc-{sha} resolves to {digest}, not the tested {want}")
+
+    assets = src.release_assets(release["id"])
+    name_problems = check_asset_names(assets, payload["assets"])
+    problems += name_problems
+    # Re-hashing downloads every asset: only worth it when nothing else refused.
+    if problems:
+        return problems
+    for asset in assets:
+        name = asset["name"]
+        if is_sidecar(name):
+            continue
+        got = src.asset_sha256(asset)
+        if got != payload["assets"][name]:
+            problems.append(f"asset {name} hashes to {got}, not the tested {payload['assets'][name]}: it was replaced")
+    return problems
+
+
+def check_tag_and_release(tag, sha, src):
+    """The tag still resolves to `sha` and its release is still a published pre-release."""
+    problems = []
+    commit = src.tag_commit(tag)
+    if commit is None:
+        problems.append(f"tag {tag} no longer exists")
+    elif commit != sha:
+        problems.append(f"tag {tag} now resolves to {commit}, not the tested {sha}: it was moved")
+    release = src.release(tag)
+    if release is None:
+        problems.append(f"there is no release for {tag}")
+    elif release.get("draft") or not release.get("prerelease"):
+        problems.append(f"release {tag} is not a published pre-release (prerelease={release.get('prerelease')}, draft={release.get('draft')}); "
+                        "it has already been promoted or was edited by hand")
+    return problems, release
+
+
+def recheck(payload, src):
+    """Just before the release goes latest (after an approval that may take hours):
+    the tag, the release state and the assets, by GitHub's own digests, are still
+    what verify() accepted."""
+    problems, release = check_tag_and_release(payload["tag"], payload["sha"], src)
+    if release is None:
+        return problems
+    assets = src.release_assets(release["id"])
+    problems += check_asset_names(assets, payload["assets"])
+    for asset in assets:
+        name = asset["name"]
+        if is_sidecar(name) or name not in payload["assets"]:
+            continue
+        digest = (asset.get("digest") or "").removeprefix("sha256:")
+        if not HEX64_RE.match(digest):
+            digest = src.asset_sha256(asset)
+        if digest != payload["assets"][name]:
+            problems.append(f"asset {name} is now {digest}, not the verified {payload['assets'][name]}: it was replaced")
+    return problems
+
+
+def waiver_payload(tag, sha, src, image_repo):
+    """The payload a manual waiver promotes: the release's assets as they are now."""
+    m = TAG_RE.match(tag)
+    if not m:
+        raise SystemExit(f"error: tag must be a release tag such as v0.6.0, got {tag!r}")
+    release = src.release(tag)
+    if release is None:
+        raise SystemExit(f"error: there is no release for {tag}")
+    assets = {}
+    for asset in src.release_assets(release["id"]):
+        if is_sidecar(asset["name"]):
+            continue
+        digest = (asset.get("digest") or "").removeprefix("sha256:")
+        assets[asset["name"]] = digest if HEX64_RE.match(digest) else src.asset_sha256(asset)
+    digest = src.rc_image_digest(sha) if SHA_RE.match(sha) else None
+    return {
+        "tag": tag,
+        "sha": sha,
+        "version": m.group(1),
+        "assets": assets,
+        "ide_image": f"{image_repo}@{digest}" if digest else None,
+    }
+
+
+# ─── GitHub, for real ───────────────────────────────────────────────────────
+
+
+class GitHub:
+    """The live sources: `gh api` for GitHub, `docker buildx imagetools` for ghcr."""
+
+    def __init__(self, repo, image_repo):
+        self.repo = repo
+        self.image_repo = image_repo
+
+    def _api(self, path, *extra):
+        out = subprocess.run(["gh", "api", path, *extra], capture_output=True, text=True)
+        if out.returncode != 0:
+            if "HTTP 404" in out.stderr:
+                return None
+            raise SystemExit(f"error: gh api {path} failed: {out.stderr.strip()}")
+        return out.stdout
+
+    def tag_commit(self, tag):
+        # git/ref answers 404 for a missing tag (commits/<ref> answers 422).
+        out = self._api(f"repos/{self.repo}/git/ref/tags/{tag}")
+        if not out:
+            return None
+        obj = json.loads(out)["object"]
+        if obj["type"] == "tag":  # annotated: follow it to the commit
+            obj = json.loads(self._api(f"repos/{self.repo}/git/tags/{obj['sha']}") or "{}").get("object", {})
+        return obj.get("sha") if obj.get("type") == "commit" else None
+
+    def release(self, tag):
+        out = self._api(f"repos/{self.repo}/releases/tags/{tag}")
+        return json.loads(out) if out else None
+
+    def release_assets(self, release_id):
+        assets, page = [], 1
+        while True:
+            out = self._api(f"repos/{self.repo}/releases/{release_id}/assets?per_page=100&page={page}")
+            batch = json.loads(out or "[]")
+            assets += batch
+            if len(batch) < 100:
+                return assets
+            page += 1
+
+    def asset_sha256(self, asset):
+        with tempfile.TemporaryFile() as f:
+            proc = subprocess.run(
+                ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{self.repo}/releases/assets/{asset['id']}"],
+                stdout=f, stderr=subprocess.PIPE)
+            if proc.returncode != 0:
+                raise SystemExit(f"error: downloading {asset['name']} failed: {proc.stderr.decode().strip()}")
+            f.seek(0)
+            h = hashlib.sha256()
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+    def rc_image_digest(self, sha):
+        ref = f"{self.image_repo}:rc-{sha}"
+        out = subprocess.run(["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{.Manifest.Digest}}"],
+                             capture_output=True, text=True)
+        if out.returncode != 0:
+            print(f"::warning::{ref} did not resolve: {out.stderr.strip()}", file=sys.stderr)
+            return None
+        return out.stdout.strip() or None
+
+    def gate_run(self, run_id):
+        out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}")
+        return json.loads(out) if out else None
+
+
+# ─── Linear ─────────────────────────────────────────────────────────────────
+
+
+def bug_marker(tag):
+    """Visible, and terminated: `promote-refusal:v0.6.0;` is not inside `...:v0.6.0-rc.1;`."""
+    return f"promote-refusal:{tag};"
+
+
+def bug_report(tag, run_url, refusal):
+    """Title and description of the Bug a refusal files."""
+    first = refusal[0] if refusal else "no reason recorded"
+    title = f"promote.yml refused {tag}: {first}"
+    if len(title) > 200:
+        title = title[:197] + "..."
+    lines = [
+        f"promote.yml refused to promote **{tag}** ([run]({run_url})).",
+        "",
+        "Every reason it gave:",
+        "",
+        *[f"- {r}" for r in refusal],
+        "",
+        "A non-`success` uat result is uat's verdict and is triaged there. Any other reason means the "
+        "candidate changed after uat tested it (assets replaced, tag moved, image retagged) or the dispatch "
+        "does not match a real Gate run. Investigate before re-running uat or waiving (docs/development/releasing.md).",
+        "",
+        f"Dedup key: `{bug_marker(tag)}`",
+    ]
+    return title, "\n".join(lines)
+
+
+def file_bug(tag, run_url, refusal, gql):
+    """Add a comment to the open Bug for this tag, or file one. Returns its identifier."""
+    title, body = bug_report(tag, run_url, refusal)
+    found = gql(
+        "query($k:String!,$m:String!){issues(first:1,filter:{team:{key:{eq:$k}},description:{contains:$m},"
+        "state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{id identifier}}}",
+        {"k": LINEAR_TEAM_KEY, "m": bug_marker(tag)})["issues"]["nodes"]
+    if found:
+        gql("mutation($i:String!,$b:String!){commentCreate(input:{issueId:$i,body:$b}){success}}",
+            {"i": found[0]["id"], "b": body})
+        return found[0]["identifier"]
+    team = gql("query($k:String!){teams(filter:{key:{eq:$k}}){nodes{id}}}", {"k": LINEAR_TEAM_KEY})["teams"]["nodes"][0]["id"]
+    labels = gql("query($t:ID!){issueLabels(filter:{name:{eq:\"Bug\"},or:[{team:{id:{eq:$t}}},{team:{null:true}}]}){nodes{id}}}",
+                 {"t": team})["issueLabels"]["nodes"]
+    created = gql("mutation($i:IssueCreateInput!){issueCreate(input:$i){success issue{identifier}}}",
+                  {"i": {"teamId": team, "title": title, "description": body, "priority": 2,
+                         "labelIds": [labels[0]["id"]] if labels else []}})
+    return created["issueCreate"]["issue"]["identifier"]
+
+
+def linear_gql(api_key):
+    def gql(query, variables):
+        req = urllib.request.Request(
+            "https://api.linear.app/graphql",
+            data=json.dumps({"query": query, "variables": variables}).encode(),
+            headers={"Content-Type": "application/json", "Authorization": api_key})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.load(resp)
+        if body.get("errors"):
+            raise SystemExit(f"error: Linear: {body['errors']}")
+        return body["data"]
+    return gql
+
+
+# ─── CLI ────────────────────────────────────────────────────────────────────
+
+
+def write_outputs(path, outputs):
+    """Append to $GITHUB_OUTPUT, each value under its own heredoc delimiter."""
+    with open(path, "a", encoding="utf-8") as f:
+        for key, value in outputs.items():
+            delim = f"EOF_{hashlib.sha256(os.urandom(16)).hexdigest()[:16]}"
+            f.write(f"{key}<<{delim}\n{value}\n{delim}\n")
+
+
+def accepted_outputs(payload):
+    vsix = next(n for n in payload["assets"] if VSIX_RE.match(n))
+    return {
+        "tag": payload["tag"],
+        "version": payload["version"],
+        "sha": payload["sha"],
+        "ide_image": payload["ide_image"] or "",
+        "vsix_sha256": payload["assets"][vsix],
+        "payload": json.dumps(payload, separators=(",", ":"), sort_keys=True),
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("verify", "waiver-payload", "recheck"):
+        p = sub.add_parser(name)
+        p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+        p.add_argument("--image-repo", required=True, help="ghcr.io/<owner>/beamtalk-ide")
+    sub.choices["verify"].add_argument("--payload", required=True)
+    sub.choices["verify"].add_argument("--waiver", action="store_true")
+    sub.choices["verify"].add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
+    sub.choices["recheck"].add_argument("--payload", required=True)
+    sub.choices["waiver-payload"].add_argument("--tag", required=True)
+    sub.choices["waiver-payload"].add_argument("--sha", required=True)
+    bug = sub.add_parser("file-bug")
+    bug.add_argument("--tag", required=True)
+    bug.add_argument("--run-url", required=True)
+    bug.add_argument("--refusal-file", required=True)
+    args = ap.parse_args(argv)
+
+    if args.cmd == "file-bug":
+        key = os.environ.get("LINEAR_API_KEY")
+        if not key:
+            print("::error::LINEAR_API_KEY is not set: the refusal was not filed as a Linear Bug")
+            return 1
+        with open(args.refusal_file, encoding="utf-8") as f:
+            refusal = json.load(f)
+        ident = file_bug(args.tag, args.run_url, refusal, linear_gql(key))
+        print(f"Filed the refusal as {ident}.")
+        return 0
+
+    if not args.repo:
+        ap.error("--repo or GITHUB_REPOSITORY is required")
+    src = GitHub(args.repo, args.image_repo)
+
+    if args.cmd == "waiver-payload":
+        print(json.dumps(waiver_payload(args.tag, args.sha, src, args.image_repo), separators=(",", ":"), sort_keys=True))
+        return 0
+
+    with open(args.payload, encoding="utf-8") as f:
+        payload = json.load(f)
+
+    if args.cmd == "recheck":
+        problems = recheck(payload, src)
+        for p in problems:
+            print(f"::error::{p}")
+        if not problems:
+            print(f"{payload['tag']}: every asset still matches the verified payload.")
+        return 1 if problems else 0
+
+    problems = verify(payload, src, args.image_repo, waiver=args.waiver)
+    outputs = {"refused": "true" if problems else "false", "refusal": json.dumps(problems)}
+    if problems:
+        for p in problems:
+            print(f"::error::{p}")
+    else:
+        outputs.update(accepted_outputs(payload))
+        print(f"{payload['tag']} ({payload['sha']}): every check passed.")
+    if args.github_output:
+        write_outputs(args.github_output, outputs)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
