@@ -1591,3 +1591,53 @@ impl TypeAnnotation {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Expression;
+
+    fn parse_expr(src: &str) -> Expression {
+        let tokens = crate::source_analysis::lex_with_eof(src);
+        let (module, diagnostics) = crate::source_analysis::parse(tokens);
+        assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
+        module
+            .expressions
+            .into_iter()
+            .next()
+            .expect("one expression")
+            .expression
+    }
+
+    #[test]
+    fn class_builder_construction_recognises_builder_shapes() {
+        for src in [
+            "ClassBuilder new",
+            "(ClassBuilder new)",
+            "((ClassBuilder new))",
+            "Object classBuilder",
+            "(Object classBuilder)",
+        ] {
+            assert!(parse_expr(src).is_class_builder_construction(), "{src}");
+        }
+    }
+
+    #[test]
+    fn class_builder_construction_rejects_other_sends() {
+        for src in [
+            "ClassBuilder new: 3",
+            "Foo new",
+            "ClassBuilder",
+            "ClassBuilder foo",
+            "x new",
+        ] {
+            assert!(!parse_expr(src).is_class_builder_construction(), "{src}");
+        }
+    }
+
+    #[test]
+    fn class_builder_name_matches_only_class_builder() {
+        assert!(parse_expr("ClassBuilder").is_class_builder_name());
+        assert!(!parse_expr("Foo").is_class_builder_name());
+        assert!(!parse_expr("ClassBuilder new").is_class_builder_name());
+    }
+}
