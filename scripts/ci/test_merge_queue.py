@@ -223,5 +223,22 @@ class Inventory(unittest.TestCase):
             self.assertIn("pull_request", triggers(load(path)), name)
 
 
+class UatPrWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.gate = load(WORKFLOWS / "uat-pr.yml")["jobs"]["gate"]
+
+    def test_uses_sha_and_uat_ref_agree(self):
+        sha = self.gate["uses"].rsplit("@", 1)[1]
+        self.assertRegex(sha, r"^[0-9a-f]{40}$")
+        self.assertEqual(sha, self.gate["with"]["uat_ref"])
+
+    def test_gate_is_read_only_with_no_secrets(self):
+        self.assertEqual(self.gate["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets", self.gate)
+
+    def test_never_uses_pull_request_target(self):
+        self.assertNotIn("pull_request_target", triggers(load(WORKFLOWS / "uat-pr.yml")))
+
+
 if __name__ == "__main__":
     unittest.main()
