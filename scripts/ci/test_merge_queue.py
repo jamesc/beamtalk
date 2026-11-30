@@ -46,6 +46,7 @@ NOT_REQUIRED = {
     "ci-platforms.yml": "label-gated (`ci:all-platforms`) and path-filtered; stays PR-only",
     "core-diff.yml": "label-gated (`ci:core-diff`); compares against the PR base",
     "corpus.yml": "label-gated (`ci:corpus`) on PRs; runs on every push to main",
+    "uat-pr.yml": "label-gated (`ci:uat`); informational beamtalk-uat edge-fast run, PR-only",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
     "liveview.yml": "path-filtered to editors/liveview",
