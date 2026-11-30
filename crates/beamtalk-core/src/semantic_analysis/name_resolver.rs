@@ -637,7 +637,7 @@ impl NameResolver {
                 } => (inner.as_ref(), Some((selector, arguments.as_slice()))),
                 other => (other, None),
             };
-        if !Self::is_class_builder_construction(underlying) {
+        if !underlying.is_class_builder_construction() {
             return false;
         }
         if messages
@@ -661,38 +661,6 @@ impl NameResolver {
             }
         }
         last_name_is_literal
-    }
-
-    /// Returns `true` if `expr` constructs a `ClassBuilder`: `<receiver>
-    /// classBuilder` or `ClassBuilder new`.
-    fn is_class_builder_construction(expr: &Expression) -> bool {
-        match expr {
-            Expression::Parenthesized { expression, .. } => {
-                Self::is_class_builder_construction(expression)
-            }
-            Expression::MessageSend {
-                receiver,
-                selector,
-                arguments,
-                ..
-            } => match selector {
-                MessageSelector::Unary(name) if name == "classBuilder" => true,
-                MessageSelector::Unary(name) if name == "new" => {
-                    arguments.is_empty() && Self::is_class_builder_name(receiver)
-                }
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// Returns `true` if `expr` names the `ClassBuilder` class.
-    fn is_class_builder_name(expr: &Expression) -> bool {
-        match expr {
-            Expression::ClassReference { name, .. } => name.name == "ClassBuilder",
-            Expression::Identifier(id) => id.name == "ClassBuilder",
-            _ => false,
-        }
     }
 
     /// Resolves a match arm, entering arm scope and defining pattern variables.

@@ -575,6 +575,48 @@ impl Expression {
         matches!(self.unwrap_parens(), Self::Identifier(id) if id.name == "self")
     }
 
+    /// Whether this expression names the `ClassBuilder` class — either as a
+    /// `ClassReference` (the usual parse for a capitalised name) or a bare
+    /// identifier.
+    ///
+    /// Single authority for "is this `ClassBuilder`": the name resolver and
+    /// codegen's builder-source pass must call this rather than re-matching
+    /// the name themselves.
+    #[must_use]
+    pub fn is_class_builder_name(&self) -> bool {
+        match self {
+            Self::ClassReference { name, .. } => name.name == "ClassBuilder",
+            Self::Identifier(id) => id.name == "ClassBuilder",
+            _ => false,
+        }
+    }
+
+    /// Whether this expression constructs a fresh `ClassBuilder`:
+    /// `ClassBuilder new` or `<receiver> classBuilder`, looking through
+    /// `Parenthesized` wrappers.
+    ///
+    /// Single authority, shared by the name resolver and codegen (see
+    /// [`Self::is_class_builder_name`]).
+    #[must_use]
+    pub fn is_class_builder_construction(&self) -> bool {
+        match self {
+            Self::Parenthesized { expression, .. } => expression.is_class_builder_construction(),
+            Self::MessageSend {
+                receiver,
+                selector,
+                arguments,
+                ..
+            } => match selector {
+                MessageSelector::Unary(name) if name == "classBuilder" => true,
+                MessageSelector::Unary(name) if name == "new" => {
+                    arguments.is_empty() && receiver.is_class_builder_name()
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Whether this expression is `super`. Deliberately *not*
     /// paren-transparent: `(super) foo` is not a super send (`ast::normalize`
     /// keeps `(super)` whole).
@@ -1547,5 +1589,55 @@ impl TypeAnnotation {
             self,
             Self::Union { .. } | Self::Difference { .. } | Self::Intersection { .. }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Expression;
+
+    fn parse_expr(src: &str) -> Expression {
+        let tokens = crate::source_analysis::lex_with_eof(src);
+        let (module, diagnostics) = crate::source_analysis::parse(tokens);
+        assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
+        module
+            .expressions
+            .into_iter()
+            .next()
+            .expect("one expression")
+            .expression
+    }
+
+    #[test]
+    fn class_builder_construction_recognises_builder_shapes() {
+        for src in [
+            "ClassBuilder new",
+            "(ClassBuilder new)",
+            "((ClassBuilder new))",
+            "Object classBuilder",
+            "(Object classBuilder)",
+        ] {
+            assert!(parse_expr(src).is_class_builder_construction(), "{src}");
+        }
+    }
+
+    #[test]
+    fn class_builder_construction_rejects_other_sends() {
+        for src in [
+            "ClassBuilder new: 3",
+            "Foo new",
+            "ClassBuilder",
+            "ClassBuilder foo",
+            "x new",
+        ] {
+            assert!(!parse_expr(src).is_class_builder_construction(), "{src}");
+        }
+    }
+
+    #[test]
+    fn class_builder_name_matches_only_class_builder() {
+        assert!(parse_expr("ClassBuilder").is_class_builder_name());
+        assert!(!parse_expr("Foo").is_class_builder_name());
+        assert!(!parse_expr("ClassBuilder new").is_class_builder_name());
     }
 }
