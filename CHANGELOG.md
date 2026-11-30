@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix: `\` / `&` members inside unions and protocol aliases inside `&` are enforced (BT-5363, BT-5364).** A parameter, annotated local or state slot typed `(Symbol \ #north) | Nil` or `(Integer & Comparable) | Nil` (also through a `type` alias) now warns when a value does not fit; a union value fits as a whole or not at all. An intersection with a union operand, such as `(A | B) & P`, is checked too, and a protocol alias inside `&` (`type Noisy = Barker`, then `Animal & Noisy`) is expanded and checked. `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.
+
 - **Fix: `\` and `&` parameter types are enforced at call sites (BT-5360).** A parameter typed `Symbol \ #north` or `Integer & Comparable` (or an alias to one) used to accept anything. `self notNorth: #north` and `self both: "seven"` now warn, a guard-narrowed `Symbol \ #north` is accepted, and a send to an intersection-typed receiver dispatches to the member that answers the selector (or is a does-not-understand if none does). `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.
 
 - **Removed: protocol `extending:` (BT-5354, ADR 0068).** `Protocol define: Sortable extending: Comparable` is now a compile error that points to intersection types; write `Sortable & Comparable` where a value must satisfy both protocols.
