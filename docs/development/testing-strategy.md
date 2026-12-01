@@ -1029,7 +1029,12 @@ agent must add each one.
 | `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | The PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
+| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
 | `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+
+`uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
+PR's own code, so it gets a read-only token and no secrets, and the uat gate is
+pinned by full SHA (the same SHA in `uses:` and `uat_ref`).
 
 Because `main` runs the corpus tier on every merge, and `ci-triage.yml` files
 an issue for a red `main` run, a PR that should have carried `ci:corpus` but
