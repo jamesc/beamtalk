@@ -433,16 +433,30 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../docs/beamtalk-installation.md"
         ));
+        let w = beamtalk_cli::otp_support::window();
+        // Every asdf command line the hint prints (comment stripped) must be
+        // in both docs, as must the keg-only brew PATH line.
+        let mut expected: Vec<String> = asdf_steps(w.max_major)
+            .iter()
+            .map(|l| {
+                l.split("   #")
+                    .next()
+                    .unwrap()
+                    .split("  #")
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .to_string()
+            })
+            .collect();
+        expected.push(format!("$(brew --prefix erlang@{})/bin", w.min_major));
         for (name, doc) in [("README.md", README), ("beamtalk-installation.md", GUIDE)] {
-            assert!(doc.contains("asdf set -u erlang"), "{name}: no `asdf set`");
+            for want in &expected {
+                assert!(doc.contains(want.as_str()), "{name} is missing `{want}`");
+            }
             assert!(
-                !doc.contains("asdf global erlang"),
-                "{name}: use `asdf set`"
-            );
-            assert!(doc.contains("/shims:$PATH"), "{name}: shims not on PATH");
-            assert!(
-                doc.contains("$(brew --prefix erlang@28)/bin"),
-                "{name}: keg-only erlang@N not covered"
+                doc.contains("asdf global erlang"),
+                "{name}: no fallback for asdf < 0.16"
             );
         }
     }

@@ -157,7 +157,7 @@ The versioned formulas (`erlang@28`) are keg-only and do not link `erl` onto PAT
 ```bash
 asdf plugin add erlang
 asdf install erlang 29.0
-asdf set -u erlang 29.0    # select it (asdf >= 0.16)
+asdf set -u erlang 29.0    # select it (asdf >= 0.16; older asdf: `asdf global erlang 29.0`)
 export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"   # add to your shell profile
 ```
 </details>

@@ -16,7 +16,7 @@ plus a VS Code extension for the integrated development experience.
     ```bash
     asdf plugin add erlang
     asdf install erlang 29.0
-    asdf set -u erlang 29.0    # user default; per-directory: `asdf set erlang 29.0`
+    asdf set -u erlang 29.0    # user default; per-directory: `asdf set erlang 29.0` (asdf < 0.16: `asdf global erlang 29.0`)
     export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
     erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
     ```
