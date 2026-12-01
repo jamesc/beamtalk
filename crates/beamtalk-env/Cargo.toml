@@ -3,7 +3,7 @@
 
 [package]
 name = "beamtalk-env"
-description = "Shared leaf: Beamtalk environment resolution (~/.beamtalk config dir and installation sysroot)"
+description = "Shared leaf: Beamtalk environment resolution (~/.beamtalk config dir, installation sysroot, sibling binaries)"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -18,6 +18,9 @@ categories = ["development-tools"]
 # why: the sole purpose of this crate is to resolve the home directory for
 # ~/.beamtalk; dirs is the cross-platform authority on home-dir location.
 dirs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
