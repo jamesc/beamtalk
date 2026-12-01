@@ -72,6 +72,14 @@ impl LogLevel {
     }
 }
 
+/// clap `value_parser` for `--level`: an unknown level is a usage error
+/// (exit 2), not a runtime failure (BT-5395).
+pub fn parse_level_arg(s: &str) -> std::result::Result<String, String> {
+    LogLevel::from_str_arg(s)
+        .map(|_| s.to_string())
+        .map_err(|e| e.to_string())
+}
+
 /// Run the `beamtalk workspace logs` command.
 pub fn run(
     workspace_id: Option<&str>,
@@ -164,7 +172,11 @@ fn show_last_lines(
 /// When `format` is `Json`, attempts to extract the `"level"` field from
 /// the JSON object for filtering. Falls back to text-based detection.
 fn matches_level(line: &str, min: LogLevel, format: Option<LogFormat>) -> bool {
-    if format == Some(LogFormat::Json)
+    // The workspace writes JSON lines, so detect them from the line itself
+    // rather than relying on `--log-format json` (BT-5392). `--log-format text`
+    // forces text-marker matching.
+    let looks_json = line.trim_start().starts_with('{');
+    if (format == Some(LogFormat::Json) || (format.is_none() && looks_json))
         && let Some(level) = extract_json_level(line)
     {
         return level >= min;
@@ -301,6 +313,22 @@ mod tests {
         // ever runs, so no BEAMTALK_HOME/workspace fixture is needed here.
         let err = run(None, false, Some("critical"), None, false).unwrap_err();
         assert!(err.to_string().contains("Unknown log level"), "{err}");
+    }
+
+    #[test]
+    fn matches_level_autodetects_json_lines_without_log_format() {
+        // BT-5392: the workspace writes JSON lines; `--log-format` is not needed.
+        let info = r#"{"time":"t","level":"info","msg":"hi"}"#;
+        let err = r#"{"time":"t","level":"error","msg":"boom"}"#;
+        assert!(!matches_level(info, LogLevel::Error, None));
+        assert!(matches_level(err, LogLevel::Error, None));
+        assert!(matches_level(info, LogLevel::Info, None));
+    }
+
+    #[test]
+    fn parse_level_arg_rejects_unknown_level() {
+        assert!(parse_level_arg("warn").is_ok());
+        assert!(parse_level_arg("critical").is_err());
     }
 
     // --- resolve_log_path: workspace does not exist ---
