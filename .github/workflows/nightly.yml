@@ -666,9 +666,12 @@ jobs:
           > curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh -s -- --nightly
           > \`\`\`
           NOTES
+          # install.sh + checksum from this commit, as edge does (BT-5375).
+          scripts/ci/stage-installer.sh dist-installer
           scripts/ci/publish-rolling-release.sh nightly "${GITHUB_SHA}" \
             "Nightly Build (${NIGHTLY_DATE}, ${NIGHTLY_SHA})" nightly-notes.md \
-            dist-artifacts/*
+            dist-artifacts/* \
+            dist-installer/install.sh dist-installer/install.sh.sha256
 
   # ─── LiveView IDE archives (ADR 0154 § 13, BT-5325) ─────────────────
   # Build-and-attach (liveview-release.yml) onto the rolling `nightly` release,
