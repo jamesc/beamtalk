@@ -34,6 +34,7 @@ use std::process::Command;
 ///
 /// On a release tag: `0.2.0`
 /// Off a tag:        `0.2.0-dev+abc1234`
+/// Edge / nightly:   `0.2.0-edge+abc1234` (from `BEAMTALK_BUILD_CHANNEL`)
 ///
 /// # Panics
 ///
@@ -74,36 +75,38 @@ pub fn emit_beamtalk_version(workspace_root: &Path) {
         version_file.display()
     );
 
-    let version = if git_on_tag() {
-        base.to_string()
-    } else if let Some(sha) = git_short_sha() {
-        format!("{base}-dev+{sha}")
-    } else {
-        base.to_string()
-    };
-
-    println!("cargo:rustc-env=BEAMTALK_VERSION={version}");
-
-    // Human-facing build identity (BT-4812). Kept separate from
-    // `BEAMTALK_VERSION`, which is the exact-match identity compared by the
-    // workspace handshake, the build stamp and the Erlang app `vsn`; this one
-    // adds the channel, a `dirty` marker and the commit date for `--version`.
     println!("cargo:rerun-if-env-changed={ENV_BUILD_CHANNEL}");
     println!("cargo:rerun-if-env-changed={ENV_BUILD_COMMIT}");
+    let channel = env_nonempty(ENV_BUILD_CHANNEL);
+    let on_tag = git_on_tag();
+
+    // The exact-match identity: the workspace handshake, the build stamp,
+    // release provenance and (via `scripts/version.escript`, which applies
+    // the same rule) the Erlang app `vsn`. An edge/nightly build names its
+    // channel here too (BT-5378), so a release it builds never says `-dev`.
+    let sha = build_commit();
+    let version = compose_version(&BuildInputs {
+        base,
+        on_tag,
+        sha: sha.as_deref(),
+        dirty: false,
+        channel: channel.as_deref(),
+        date: None,
+    });
+    println!("cargo:rustc-env=BEAMTALK_VERSION={version}");
+
+    // Human-facing build identity (BT-4812): `BEAMTALK_VERSION` plus a
+    // `dirty` marker and the commit date for `--version`.
     let index = git_path("index").filter(|path| Path::new(path).exists());
     if let Some(path) = index {
         // `git add`/`commit`/`status` rewrite the index, so a dirty marker is
         // refreshed on the next build after the tree is staged or committed.
         println!("cargo:rerun-if-changed={path}");
     }
-    let channel = env_nonempty(ENV_BUILD_CHANNEL);
-    let sha = env_nonempty(ENV_BUILD_COMMIT)
-        .map(|c| c.chars().take(SHORT_SHA_LEN).collect::<String>())
-        .or_else(git_short_sha);
     let date = sha.as_deref().and_then(git_commit_date);
     let id = compose_build_id(&BuildInputs {
         base,
-        on_tag: git_on_tag(),
+        on_tag,
         sha: sha.as_deref(),
         dirty: git_dirty(),
         channel: channel.as_deref(),
@@ -237,10 +240,50 @@ pub fn compose_build_id(inputs: &BuildInputs<'_>) -> String {
     let BuildInputs {
         base,
         on_tag,
-        sha,
         dirty,
-        channel,
         date,
+        ..
+    } = *inputs;
+    // A dirty tagged checkout is not a release.
+    let version = compose_version(&BuildInputs {
+        on_tag: on_tag && !dirty,
+        ..*inputs
+    });
+    if version == base {
+        // A release, or no git metadata: the plain `VERSION`.
+        return version;
+    }
+    let dirty = if dirty { ".dirty" } else { "" };
+    let date = date.map(|d| format!(" ({d})")).unwrap_or_default();
+    format!("{version}{dirty}{date}")
+}
+
+/// Compose the exact-match version identity (`BEAMTALK_VERSION`): the
+/// [`compose_build_id`] semver without its `dirty` marker or date
+/// (`dirty` and `date` are ignored).
+///
+/// | Build                    | Result               |
+/// |--------------------------|----------------------|
+/// | Tagged release           | `0.4.0`              |
+/// | Edge / nightly           | `0.4.0-edge+2ce49a8` |
+/// | Local checkout           | `0.4.0-dev+2ce49a8`  |
+/// | No git metadata          | `0.4.0`              |
+///
+/// `scripts/version.escript` applies the same rule to the Erlang app `vsn`;
+/// `tests::runtime_vsn_matches_cli_version_for_channel_builds` holds the two
+/// together.
+///
+/// # Panics
+///
+/// Panics if `channel` contains characters outside `[A-Za-z0-9-]`.
+#[must_use]
+pub fn compose_version(inputs: &BuildInputs<'_>) -> String {
+    let BuildInputs {
+        base,
+        on_tag,
+        sha,
+        channel,
+        ..
     } = *inputs;
     if let Some(c) = channel {
         assert!(
@@ -248,16 +291,12 @@ pub fn compose_build_id(inputs: &BuildInputs<'_>) -> String {
             "{ENV_BUILD_CHANNEL} must match [A-Za-z0-9-]+: {c:?}"
         );
     }
-    if on_tag && !dirty && channel.is_none() {
-        return base.to_string();
+    match sha {
+        Some(sha) if !on_tag || channel.is_some() => {
+            format!("{base}-{}+{sha}", channel.unwrap_or("dev"))
+        }
+        _ => base.to_string(),
     }
-    let Some(sha) = sha else {
-        return base.to_string();
-    };
-    let channel = channel.unwrap_or("dev");
-    let dirty = if dirty { ".dirty" } else { "" };
-    let date = date.map(|d| format!(" ({d})")).unwrap_or_default();
-    format!("{base}-{channel}+{sha}{dirty}{date}")
 }
 
 fn env_nonempty(name: &str) -> Option<String> {
@@ -265,6 +304,15 @@ fn env_nonempty(name: &str) -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
+}
+
+/// The commit both identities name: `BEAMTALK_BUILD_COMMIT` (cut to
+/// [`SHORT_SHA_LEN`]) when set, else `git rev-parse --short HEAD`.
+/// `scripts/version.escript` resolves it the same way.
+fn build_commit() -> Option<String> {
+    env_nonempty(ENV_BUILD_COMMIT)
+        .map(|c| c.chars().take(SHORT_SHA_LEN).collect::<String>())
+        .or_else(git_short_sha)
 }
 
 fn git_dirty() -> bool {
@@ -454,6 +502,93 @@ mod tests {
             ..inputs()
         });
         assert_eq!(id, "0.4.0-dev+2ce49a8");
+    }
+
+    #[test]
+    fn version_identity_names_the_channel_and_drops_dirty_and_date() {
+        let v = |on_tag, channel, dirty| {
+            compose_version(&BuildInputs {
+                on_tag,
+                dirty,
+                channel,
+                ..inputs()
+            })
+        };
+        assert_eq!(v(true, None, false), "0.4.0");
+        assert_eq!(v(false, None, true), "0.4.0-dev+2ce49a8");
+        assert_eq!(v(false, Some("edge"), false), "0.4.0-edge+2ce49a8");
+        // BT-5378: a channel build is never `-dev`, even on a tagged commit.
+        assert_eq!(v(true, Some("nightly"), false), "0.4.0-nightly+2ce49a8");
+        assert_eq!(
+            compose_version(&BuildInputs {
+                sha: None,
+                channel: Some("edge"),
+                ..inputs()
+            }),
+            "0.4.0"
+        );
+    }
+
+    /// BT-5378: the runtime apps' `vsn` (`scripts/version.escript`, which
+    /// rebar3 runs for every `.app.src`) must be the CLI's `BEAMTALK_VERSION`,
+    /// and for a channel build the same string as `beamtalk --version`.
+    /// `edge.yml` / `nightly.yml` set `BEAMTALK_BUILD_CHANNEL` for the whole
+    /// job, so this runs the escript with that variable, as CI does, and with
+    /// it unset (a local or tagged build), and with `BEAMTALK_BUILD_COMMIT`.
+    #[test]
+    fn runtime_vsn_matches_cli_version_for_channel_builds() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root");
+        let base = fs::read_to_string(root.join("VERSION")).expect("read VERSION");
+        let git_sha = git_short_sha().expect("the test runs in a git checkout");
+        let on_tag = git_on_tag();
+        let cases = [
+            (None, None, git_sha.as_str()),
+            (Some("edge"), None, git_sha.as_str()),
+            (Some("nightly"), None, git_sha.as_str()),
+            (Some("edge"), Some("abcdef0123456789"), "abcdef0"),
+        ];
+        for (channel, commit, sha) in cases {
+            let mut escript = Command::new("escript");
+            escript
+                .arg(root.join("scripts/version.escript"))
+                .current_dir(root)
+                .env_remove(ENV_BUILD_CHANNEL)
+                .env_remove(ENV_BUILD_COMMIT);
+            if let Some(c) = channel {
+                escript.env(ENV_BUILD_CHANNEL, c);
+            }
+            if let Some(c) = commit {
+                escript.env(ENV_BUILD_COMMIT, c);
+            }
+            let out = escript
+                .output()
+                .expect("run `escript scripts/version.escript` (Erlang/OTP must be on PATH)");
+            assert!(out.status.success(), "version.escript failed: {out:?}");
+            let runtime = String::from_utf8(out.stdout).expect("utf-8");
+            let inputs = BuildInputs {
+                base: base.trim(),
+                on_tag,
+                sha: Some(sha),
+                dirty: false,
+                channel,
+                date: None,
+            };
+            assert_eq!(
+                runtime,
+                compose_version(&inputs),
+                "runtime vsn and the CLI's BEAMTALK_VERSION disagree ({channel:?}, {commit:?})"
+            );
+            if let Some(c) = channel {
+                assert_eq!(
+                    runtime,
+                    compose_build_id(&inputs),
+                    "runtime vsn and `beamtalk --version` disagree for a {c} build"
+                );
+            }
+        }
     }
 
     #[test]

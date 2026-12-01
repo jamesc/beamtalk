@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fix: a release's `rpc` prints Beamtalk values as the REPL does (BT-5377).** `bin/<name> rpc "Beamtalk version"` prints `"0.6.0"`, not `{beamtalk_string,<<"0.6.0">>}`, and `rpc "Counter spawn"` prints the actor's label, not `{beamtalk_object,…}`. A plain Erlang term with no Beamtalk value inside, such as `Beamtalk releaseInfo`'s map, still prints in Erlang term format.
+
+- **Fix: an edge or nightly toolchain's release reports its real version (BT-5378).** A release built by `0.6.0-edge+<sha>` now says `0.6.0-edge+<sha>` in `beamtalk-provenance.json`, `Beamtalk releaseInfo`, `Beamtalk version`, `bin/<name> version` and its bundled app names, the same string as `beamtalk --version`, instead of `0.6.0-dev+<sha>`. Tagged releases are unchanged.
+
 - **Fix: MCP `test` returns structured results, and a test file with no loaded tests is an error (BT-5410, BT-5412).** `test` now returns its run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), the same document as its text, and declares an `outputSchema`. `test {file}` on a file that does not exist, or whose `TestCase` classes are not loaded yet, answers an error naming the file instead of a green run of 0 tests.
 
 - **Fix: `beamtalk-mcp --start` runs its own install's `beamtalk` (BT-5411).** It starts the workspace with the `beamtalk` beside it, not one earlier on `PATH`, so a second install no longer gives a version-mismatched workspace.

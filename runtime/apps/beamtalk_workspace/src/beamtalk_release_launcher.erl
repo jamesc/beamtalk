@@ -81,6 +81,7 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 -export([
     eval_main/0,
     rpc_entry/3,
+    render_result/1,
     boot_complete/0,
     rpc_client_main/0,
     ping_client_main/0,
@@ -239,11 +240,20 @@ Runs **on the foreground node**, invoked via `rpc:call/5` from
 the same `beamtalk_repl_eval:dispatch_sync/4` `eval_main/0` uses. Never
 halts and never lets `Program exit:` propagate out of the `rpc:call` worker
 (`dispatch_sync/4` already catches it) — the result is always plain data the
-client can print.
+client can print. A success answers the rendered text (`render_result/1`),
+rendered here because printing an actor or class needs this node's classes.
 """.
 -spec rpc_entry(binary(), binary(), [binary()]) ->
-    {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
+    {ok, binary()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
 rpc_entry(ClassBin, SelectorBin, Argv) ->
+    case dispatch_rpc_entry(ClassBin, SelectorBin, Argv) of
+        {ok, Value} -> {ok, render_result(Value)};
+        Other -> Other
+    end.
+
+-spec dispatch_rpc_entry(binary(), binary(), [binary()]) ->
+    {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
+dispatch_rpc_entry(ClassBin, SelectorBin, Argv) ->
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
             %% BT-5406/BT-5408: a node still booting has not yet activated its
@@ -263,6 +273,84 @@ rpc_entry(ClassBin, SelectorBin, Argv) ->
         {error, Err} ->
             {error, Err}
     end.
+
+-doc """
+The text `rpc` prints for a result (BT-5377). A Beamtalk value prints the way
+the REPL shows it, its print string (`"hello"`, `#active`, `#(1, 2)`,
+`Actor(Counter, 0.123.0)`, `Counter`), so the output never exposes the
+runtime's internal tuples (`{beamtalk_string,…}`, `{beamtalk_object,…}`). A
+plain Erlang map or tuple with no Beamtalk value inside, such as
+`Beamtalk releaseInfo`'s map, keeps the Erlang term format (`~tp`). Rendering
+never fails the call: the entry has already run, so a raising `printString`
+falls back to `~tp`.
+""".
+-spec render_result(term()) -> binary().
+render_result(Value) ->
+    try
+        render_result_unsafe(Value)
+    catch
+        _:_ -> term_text(Value)
+    end.
+
+-spec render_result_unsafe(term()) -> binary().
+render_result_unsafe(Value) ->
+    case is_plain_erlang_term(Value) of
+        true ->
+            term_text(Value);
+        false when is_atom(Value); is_list(Value) ->
+            %% `#foo` / `true` / `nil`, and `#(…)` for a List (the REPL renders a
+            %% List as a JSON array and a printable one as bare text).
+            beamtalk_runtime_api:print_string(Value);
+        false ->
+            %% The REPL's own rendering: honours a value object's `printString`,
+            %% with the REPL's timeout fallback for an actor.
+            case beamtalk_repl_json:term_to_json(Value) of
+                Text when is_binary(Text) -> Text;
+                _ -> beamtalk_runtime_api:print_string(Value)
+            end
+    end.
+
+-spec term_text(term()) -> binary().
+term_text(Value) ->
+    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value])).
+
+%% An untagged map or a tuple holding no Beamtalk value: Erlang data an
+%% operator reads in Erlang term format.
+-spec is_plain_erlang_term(term()) -> boolean().
+is_plain_erlang_term(Value) when is_map(Value); is_tuple(Value) ->
+    not contains_beamtalk_value(Value);
+is_plain_erlang_term(_) ->
+    false.
+
+%% True when `Term` is, or contains, a value whose runtime representation is
+%% not what an operator reads as that value: a String, an actor, class or
+%% supervisor, a future, an error, a Block, or a tagged value object.
+-spec contains_beamtalk_value(term()) -> boolean().
+contains_beamtalk_value({beamtalk_string, Bin}) when is_binary(Bin) ->
+    true;
+contains_beamtalk_value(#beamtalk_object{}) ->
+    true;
+contains_beamtalk_value(#beamtalk_error{}) ->
+    true;
+contains_beamtalk_value({beamtalk_supervisor, _, _, _}) ->
+    true;
+contains_beamtalk_value({beamtalk_future, _}) ->
+    true;
+contains_beamtalk_value(Fun) when is_function(Fun) ->
+    true;
+contains_beamtalk_value(Map) when is_map(Map) ->
+    beamtalk_runtime_api:tagged_map_class_of(Map) =/= undefined orelse
+        lists:any(
+            fun({K, V}) -> contains_beamtalk_value(K) orelse contains_beamtalk_value(V) end,
+            maps:to_list(Map)
+        );
+contains_beamtalk_value(Tuple) when is_tuple(Tuple) ->
+    lists:any(fun contains_beamtalk_value/1, tuple_to_list(Tuple));
+contains_beamtalk_value([H | T]) ->
+    %% Not lists:any/2: an improper list's tail is a term too.
+    contains_beamtalk_value(H) orelse contains_beamtalk_value(T);
+contains_beamtalk_value(_) ->
+    false.
 
 -doc """
 True once the release boot script has finished (and the node is not shutting down): every application is started,
@@ -318,7 +406,13 @@ rpc_client_main() ->
                     Node, ?MODULE, rpc_entry, [ClassBin, SelectorBin, Argv], ?RPC_CALL_TIMEOUT_MS
                 )
             of
+                {ok, Text} when is_binary(Text) ->
+                    %% Rendered on the target node by `rpc_entry/3` (BT-5377).
+                    io:put_chars([Text, $\n]),
+                    erlang:halt(0);
                 {ok, Value} ->
+                    %% A node still running launcher code from before BT-5377
+                    %% answers the raw value.
                     io:format("~tp~n", [Value]),
                     erlang:halt(0);
                 {script_exit, Code} ->
