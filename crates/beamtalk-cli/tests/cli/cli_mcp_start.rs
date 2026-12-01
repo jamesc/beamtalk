@@ -283,3 +283,147 @@ fn mcp_start_runs_its_own_installs_beamtalk_not_paths_bt_5411() {
         "the decoy beamtalk earlier on PATH ran; --start must run its own install's"
     );
 }
+
+/// uat's `Big`: one method in a file the flush rewrites (adversarial
+/// `signals`, BT-5319).
+const BIG: &str = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n/// Flushed to by MCP (BT-5319).\nObject subclass: Big\n\n  /// The base value.\n  base => 0\n";
+
+/// Methods saved before each flush, as in uat.
+const SAVED: usize = 120;
+
+/// The files under `dir` (recursively) that are not `.bt` sources: what a
+/// flush must never leave in `src/`.
+fn non_source_files(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().and_then(|x| x.to_str()) != Some("bt") {
+                out.push(p.strip_prefix(dir).unwrap_or(&p).display().to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// BT-5648: an MCP client that dies during `flush` must not find the flush's
+/// staging files in `src/`. uat's adversarial `signals` "SIGTERM during an MCP
+/// flush" trial 4 sends SIGTERM to `beamtalk-mcp` a few ms into a `flush` of
+/// 120 saved methods, then, as soon as the call is cut off, requires that the
+/// file is the old one or the whole new one and that `src/` holds no
+/// temporary file. The workspace node is not signalled, so the BT-5409
+/// SIGTERM cleanup never runs there: the flush goes on without its client.
+///
+/// Each trial saves its own methods and flushes them; the server is killed
+/// after a different delay each time, to land in different moments of the
+/// flush. `src/` is checked the moment the server's output closes, as uat
+/// does.
+#[cfg(unix)]
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "requires beamtalk binaries and erlang runtime (boots a live workspace, slow)"
+)]
+fn mcp_client_killed_during_flush_leaves_no_staging_file_in_src_bt_5648() {
+    let project = cli_common::fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+    };
+    let src = project.path().join("src");
+    let file = src.join("big.bt");
+    std::fs::write(&file, BIG).expect("write big.bt");
+
+    let mut report = Vec::new();
+    for (trial, delay_ms) in [2u64, 5, 10].into_iter().enumerate() {
+        let before = std::fs::read_to_string(&file).expect("read big.bt");
+        let mut mcp = McpClient::start(project.path());
+        mcp.send(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bt-5648","version":"0"}}}"#,
+        );
+        let init = mcp.reply(1, Duration::from_secs(150));
+        assert!(init.get("error").is_none(), "initialize failed: {init}");
+        mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+
+        for i in 0..SAVED {
+            let id = 10 + i as u64;
+            let call = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "save_method", "arguments": {
+                    "class": "Big", "selector": format!("t{trial}m{i}"), "body": format!("{i} + 1")
+                }}
+            });
+            mcp.send(&call.to_string());
+            let r = mcp.reply(id, Duration::from_mins(1));
+            assert_eq!(
+                r["result"]["isError"],
+                serde_json::Value::Bool(false),
+                "save_method {i}: {r}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read big.bt"),
+            before,
+            "save_method wrote the file before flush"
+        );
+
+        mcp.send(
+            r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"flush","arguments":{}}}"#,
+        );
+        if delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms)); // sleep: land the kill inside the flush
+        }
+        let pid = libc::pid_t::try_from(mcp.child.id()).expect("pid fits");
+        // SAFETY: kill(2) takes plain integers and touches no memory; `pid`
+        // is our own child, which has not been waited on yet.
+        let sent = unsafe { libc::kill(pid, libc::SIGTERM) };
+        assert_eq!(sent, 0, "SIGTERM the server");
+        // The call is cut off when the server's output closes. uat checks
+        // `src/` then; the node may still be flushing, so keep watching `src/`
+        // until the flush has landed (or plainly never ran).
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while let Ok(Some(_)) = mcp
+            .lines
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {}
+        let cutoff = Instant::now();
+        let at_cutoff = non_source_files(&src);
+        let mut seen: Vec<String> = at_cutoff.clone();
+        let mut text = std::fs::read_to_string(&file).expect("read big.bt");
+        let landed = |t: &str| t.contains(&format!("t{trial}m{}", SAVED - 1));
+        while !landed(&text) && cutoff.elapsed() < Duration::from_secs(5) {
+            for f in non_source_files(&src) {
+                if !seen.contains(&f) {
+                    seen.push(f);
+                }
+            }
+            text = std::fs::read_to_string(&file).expect("read big.bt");
+        }
+        let _ = mcp.child.wait();
+
+        let present = text
+            .lines()
+            .filter(|l| l.trim_start().starts_with(&format!("t{trial}m")))
+            .count();
+        assert!(
+            present == 0 && text == before || present == SAVED && text.contains("base => 0"),
+            "trial {trial} ({delay_ms} ms): a partial flush, {present} of {SAVED} methods:\n{text}"
+        );
+        report.push(format!(
+            "trial {trial} ({delay_ms} ms): flushed {present}/{SAVED} ({:?} after the cutoff); \
+             in src/ at the cutoff {at_cutoff:?}; seen in src/ during the flush {seen:?}",
+            cutoff.elapsed()
+        ));
+    }
+    assert!(
+        report.iter().all(|r| r.ends_with("during the flush []")),
+        "temporary files of the flush in src/ after its client was gone:\n{}",
+        report.join("\n")
+    );
+}
