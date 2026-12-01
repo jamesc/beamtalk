@@ -10,6 +10,7 @@
 -include_lib("eunit/include/eunit.hrl").
 
 no_server_runs_the_fun_test() ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     ?assertEqual(undefined, whereis(beamtalk_workspace_class_lock)),
     ?assertEqual(42, beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> 42 end)).
 
@@ -24,6 +25,7 @@ lock_test_() ->
     ]}.
 
 start() ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     {ok, Pid} = beamtalk_workspace_class_lock:start_link(),
     unlink(Pid),
     Pid.

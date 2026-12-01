@@ -817,6 +817,7 @@ loader_teardown(Proj) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_changelog),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_signature_store),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     %% Stop the compiler app so later test modules in the shared EUnit node see
     %% the baseline "compiler not running" state (noproc error-path tests in
     %% beamtalk_repl_eval_tests depend on it).
