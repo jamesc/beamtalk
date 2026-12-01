@@ -167,9 +167,9 @@ get acceptable performance, on every release target and supported OTP major.**
   - Windows: the erlang.org installer;
   - Linux: asdf (`asdf install erlang <version>`).
 
-  The documented `sudo apt install erlang` gives an OTP older than 28 on
-  `ubuntu-24.04`, so J1 uses asdf there and files the apt instruction as a
-  `docs` Bug. J1 performs the documented OTP install. Other tests may use a
+  `sudo apt install erlang` gives an OTP older than 28 on `ubuntu-24.04`, so
+  J1 uses asdf there. The apt instruction was filed as a `docs` Bug (BT-5374)
+  and has since been removed (see the Amendment at the end of this ADR). J1 performs the documented OTP install. Other tests may use a
   cached OTP of the same major installed by `erlef/setup-beam`, because the OTP
   install itself is not under test in them. This exception is stated, not
   implied.
@@ -424,9 +424,9 @@ journey('J3 registry package serves HTTP', {
     bt.in(app).run(['build', '--warnings-as-errors']));
 
   const port = env.ports.allocate();
-  const svc = await step('beamtalk run . (service mode)', () =>
-    bt.in(app).spawn(['run', '.'], { env: { PORT: `${port}` },
-      readyOn: 'stderr:/^Started hello_web v/m' }));   // the documented service-mode banner
+  await step('beamtalk run . (service mode)', () =>
+    bt.in(app).run(['run', '.'], { env: { PORT: `${port}` },
+      expectStderr: /^Started hello_web v/m }));   // `run .` daemonizes and returns 0; the documented service-mode banner is on stderr
 
   await step('serve a request', async () => {
     const res = await env.http.getUntilReady(`http://127.0.0.1:${port}/`, { within: '20s' });
@@ -434,7 +434,7 @@ journey('J3 registry package serves HTTP', {
     expect(await res.text()).toBe('hello from beamtalk');
   });
 
-  await step('stop cleanly, leave nothing behind', () => svc.interrupt({ expectExit: 0 }));
+  await step('stop cleanly, leave nothing behind', () => bt.in(app).run(['workspace', 'stop']));
 });
 ```
 
@@ -486,7 +486,7 @@ on fixture logging alone.
 | # | Journey | Steps (abridged) | Catches |
 |---|---------|------------------|---------|
 | **J1** | Install | Documented OTP install (§ 1). Then `install.sh` with the documented channel flag (`--version vX.Y.Z`, `--nightly`, `--edge`) or the zip plus `PATH` into a clean `HOME`; the archive fetched has the payload's sha256; `--version` matches; `doctor` is healthy. Then: install twice; `--prefix` with a space in it; `--prefix` without write permission gives a clear error; two OTPs on `PATH` (asdf and a system `erl`), where `doctor` names the one in use; OTP 27 on `PATH` gives a structured error. Finally `--uninstall`. | Packaging, checksums, archive layout, OTP selection. |
-| **J2** | Project lifecycle | `new` → fmt-check clean → `build` → `test` → edit → `lint` finds it → `fmt` fixes it → `run` → `build --escript` → run the escript with no `beamtalk` on `PATH` → `new --app` → `run .` → Ctrl+C exits cleanly. | Scaffold drift (BT-2476), the build cache, output routing, escript packaging (ADR 0099). |
+| **J2** | Project lifecycle | `new` → fmt-check clean → `build` → `test` → edit → `lint` finds it → `fmt` fixes it → `run` → `build --escript` → run the escript with no `beamtalk` on `PATH` → `new --app` → `run .` returns 0 (it daemonizes a workspace and returns the shell), the workspace appears in `workspace list`, and `workspace stop` leaves no BEAM process and no epmd entry → a REPL in a pty exits 0 on Ctrl+D (Ctrl+C only clears the line). | Scaffold drift (BT-2476), the build cache, output routing, escript packaging (ADR 0099). |
 | **J3** | Registry packages | `deps add` from the real registry → lockfile pins the closure → `build --warnings-as-errors` → buccaneer serves HTTP → `deps update` → warm rebuild. **Offline:** with the network blocked (`HTTPS_PROXY` set to a dead port), a locked project still builds from cache, and an unlocked `deps add` fails with a clear message. | Index resolution, git checkout, the type checker against real packages, degraded-network behaviour. |
 | **J4** | Releases | `release` → `start` → `ping` → `rpc "Beamtalk releaseInfo"` → `stop` → leak check. TLS variant (`RELEASE_DISTRIBUTION=tls`, generated CA) plus a loopback client on the same host. `--upgrade-from` flags an unmigrated shape bump. Restart-based upgrade (ADR 0125 §2.1): stop 1.0, start 1.1 in place, and the node answers. Hot relup is not a v1 capability and is not tested. | Launcher verbs, BT-5264-class epmd, TLS preflight, `.cmd` launchers. |
 | **J5** | Two-node cluster | Two `farm_cluster` releases → connect → named send → a class reference crosses the wire → hot reload on one node → skew is announced → kill a node → `NodeDown` is seen. | ADR 0126 behaviour from installed artifacts. |
@@ -494,7 +494,7 @@ on fixture logging alone.
 | **J7** | LiveView IDE | Install the IDE archive → `bin/server <workspace-id>` → Playwright: page loads → eval round-trips → System Browser shows the class → edit a method → the workspace sees it. Linux variant: the candidate image (§ 10). | Bundle/IDE skew, packaging, the Attach topology. |
 | **J8** | Upgrade path | `install.sh --version <previous>`, verified against that release's published `.sha256` (so it works even when the previous release predates the § 3 payload) → project and release → install the candidate over it → the same project builds, tests and releases → `--upgrade-from` is clean → the old `~/.beamtalk` cache is harmless. | Cache and lockfile compatibility, stale install state. |
 | **J9** | Downstream canaries | For each registry package: its default branch and its latest tag. First, `beamtalk build` and `beamtalk test`, built as a consumer would build a dependency; errors and test failures are **blocking-class**. Then `beamtalk build --warnings-as-errors` and `beamtalk test --warnings-as-errors`, the satellites' own CI commands; a red that appears **only** here is a **new-warning** finding, filed and never blocking. A tag whose index entry declares a `min-beamtalk` newer than the candidate is skipped, with a note. Each tag's resolved commit is recorded in the run. Runs isolated (§ 7). | BT-5283 / BT-5290. |
-| **J10** | Workspaces | `workspace create` → `repl` attaches → a second shell `workspace attach`es and sees the same bindings → `transcript` streams → `stop` → `status` shows stopped → `kill -9` a workspace node → `list` and `status` report it stale, not running → `prune` removes it → no epmd registration is left. | Workspace lifecycle across CLI invocations, stale-state recovery. |
+| **J10** | Workspaces | `workspace create` → `repl` attaches → a second shell `workspace attach`es and sees the same workspace bindings (`Workspace bind:as:`; REPL `:=` bindings are session-local per ADR 0081) → `transcript` streams → `stop` → `status` shows stopped → `kill -9` a workspace node → `list` and `status` report it stale, not running → `prune` removes it → no epmd registration is left. | Workspace lifecycle across CLI invocations, stale-state recovery. |
 
 **What J1 tests, and when the plain path runs.** J1 tests the installer, pinned
 with its documented flags, so it reaches the exact candidate. The unpinned
@@ -1191,3 +1191,11 @@ dispatch benchmarks and coverage in beamtalk are also owner decisions.
   - [Zod](https://zod.dev);
   - [`@vscode/test-electron`](https://github.com/microsoft/vscode-test);
   - Rust's crater.
+
+## Amendment (2026-12-01, BT-5372, BT-5397, BT-5374): factual corrections to § 6
+
+These correct statements that did not match the product. The decisions are unchanged.
+
+- **J2 (BT-5372).** The last step said `run .` → Ctrl+C exits cleanly. `beamtalk run .` starts a persistent workspace and returns the shell (see `run --help`). The row now says what J2 asserts: `run .` returns 0, the workspace appears in `workspace list`, and `workspace stop` leaves no BEAM process and no epmd entry. A REPL in a pty exits 0 on Ctrl+D; Ctrl+C only clears the line. The J3 sketch (§ 5) had the same problem. It now runs `run .` to completion and stops with `workspace stop`, not `svc.interrupt`.
+- **J10 (BT-5397).** The row said a second shell sees "the same bindings". REPL `:=` bindings are session-local (ADR 0081). Only workspace bindings made with `Workspace bind:as:` are shared across shells.
+- **J1 (BT-5374).** The `sudo apt install erlang` instruction that J1 filed as a `docs` Bug is removed from the installation docs and `beamtalk doctor`. Linux users are pointed at asdf or the Erlang Solutions / RabbitMQ packages, and the minimum OTP is stated. J1 still uses asdf.
