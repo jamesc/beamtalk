@@ -350,6 +350,11 @@ impl TypeChecker {
                 }
             }
             Pattern::Map { pairs, .. } => {
+                // ADR 0147 / BT-5361: warn on a key no closed shape at this
+                // position names, top-level or nested alike.
+                if let Some(p) = position {
+                    self.warn_map_pattern_keys(pattern, p);
+                }
                 for pair in pairs {
                     let pos = match (&pair.key, position) {
                         (crate::ast::MapPatternKey::Symbol(key), Some(p)) => {
@@ -906,10 +911,9 @@ impl TypeChecker {
             .map(|arm| {
                 let mut arm_env = env.child();
                 Self::bind_pattern_vars(&arm.pattern, &mut arm_env);
-                // ADR 0147: warn on a map-pattern key no closed shape of the
-                // scrutinee names; the variables are typed by the position
-                // walk in `type_nested_pattern_positions` (BT-5351).
-                self.warn_map_pattern_keys(&arm.pattern, &residual_scrutinee_ty);
+                // ADR 0147: map-pattern keys no closed shape names are warned,
+                // and the variables typed, by the position walk in
+                // `type_nested_pattern_positions` (BT-5351, BT-5361).
 
                 // ADR 0107 Phase A: a `binding :: ClassName`
                 // arm narrows `binding` to `ClassName`, computed the
