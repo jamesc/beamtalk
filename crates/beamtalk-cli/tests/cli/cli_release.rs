@@ -1061,7 +1061,28 @@ fn spawn_foreground_and_wait_for_ping_with_env(
     cookie: &str,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> ForegroundGuard {
-    let child = launcher_command(output_dir, name)
+    spawn_foreground_and_wait_for_ping_in(output_dir, name, node, cookie, env, None)
+}
+
+/// [`spawn_foreground_and_wait_for_ping_with_env`] with the `foreground` and
+/// every `ping` run from `cwd` when given (BT-5381: an operator, and uat,
+/// run the launcher from inside the release directory).
+fn spawn_foreground_and_wait_for_ping_in(
+    output_dir: &std::path::Path,
+    name: &str,
+    node: &str,
+    cookie: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    cwd: Option<&std::path::Path>,
+) -> ForegroundGuard {
+    let launcher = || {
+        let mut cmd = launcher_command(output_dir, name);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        }
+        cmd
+    };
+    let child = launcher()
         .arg("foreground")
         .envs(env.iter().copied())
         .env("RELEASE_NODE", node)
@@ -1098,7 +1119,7 @@ fn spawn_foreground_and_wait_for_ping_with_env(
                 "bin/<name> foreground exited early: {status:?}\nstdout={stdout}\nstderr={stderr}"
             );
         }
-        let ping = launcher_command(output_dir, name)
+        let ping = launcher()
             .arg("ping")
             .envs(env.iter().copied())
             .env("RELEASE_NODE", node)
@@ -1203,7 +1224,24 @@ fn stop_and_wait_for_exit_with_env(
     cookie: &str,
     env: &[(&str, &std::ffi::OsStr)],
 ) {
-    let stop = launcher_command(output_dir, name)
+    stop_and_wait_for_exit_in(foreground, output_dir, name, node, cookie, env, None);
+}
+
+/// [`stop_and_wait_for_exit_with_env`] with `stop` run from `cwd` when given.
+fn stop_and_wait_for_exit_in(
+    foreground: &mut ForegroundGuard,
+    output_dir: &std::path::Path,
+    name: &str,
+    node: &str,
+    cookie: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    cwd: Option<&std::path::Path>,
+) {
+    let mut stop = launcher_command(output_dir, name);
+    if let Some(cwd) = cwd {
+        stop.current_dir(cwd);
+    }
+    let stop = stop
         .arg("stop")
         .envs(env.iter().copied())
         .env("RELEASE_NODE", node)
@@ -1512,15 +1550,16 @@ fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
 /// (`ERL_EPMD_PORT`), as in the uat test, so that no epmd already running on
 /// the host can serve the node, and the test stops it at the end. On Windows
 /// the launcher runs with no `epmd.exe` on PATH, as on a host with no Erlang
-/// installed: it must then start a per-user copy of the bundled one. The
-/// bundled `erl.ini` is pointed at the release's own ERTS there first
-/// ([`point_bundled_erl_ini_at_release`]), as in uat.
+/// installed: it must then start a per-user copy of the bundled one. Every
+/// launcher verb runs from inside the release directory, as in uat: epmd
+/// inherits erl's working directory, and on Windows a process's working
+/// directory keeps that directory from being moved, just as its executable
+/// does.
 #[test]
 fn release_output_in_place_after_stop_test() {
     let project = cli_common::fixture_project();
     let output_dir = project.path().join("deploy");
     build_release_fixture(project.path(), &output_dir);
-    point_bundled_erl_ini_at_release(&output_dir);
 
     let name = "cli_subprocess_fixture";
     let cookie = format!("bt5381_test_cookie_{}", std::process::id());
@@ -1533,9 +1572,23 @@ fn release_output_in_place_after_stop_test() {
         env.push(("PATH", path.as_os_str()));
     }
 
-    let mut foreground =
-        spawn_foreground_and_wait_for_ping_with_env(&output_dir, name, &node, &cookie, &env);
-    stop_and_wait_for_exit_with_env(&mut foreground, &output_dir, name, &node, &cookie, &env);
+    let mut foreground = spawn_foreground_and_wait_for_ping_in(
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+    stop_and_wait_for_exit_in(
+        &mut foreground,
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
 
     // The same output again, with epmd still running.
     cli_common::beamtalk()
@@ -1546,52 +1599,25 @@ fn release_output_in_place_after_stop_test() {
         .timeout(std::time::Duration::from_mins(3))
         .assert()
         .success();
-    point_bundled_erl_ini_at_release(&output_dir);
 
     // The new release boots in place and answers.
-    let mut foreground =
-        spawn_foreground_and_wait_for_ping_with_env(&output_dir, name, &node, &cookie, &env);
-    stop_and_wait_for_exit_with_env(&mut foreground, &output_dir, name, &node, &cookie, &env);
-}
-
-/// Windows only: point the bundled ERTS's `erl.ini` (`Bindir`, `Rootdir`) at
-/// the release itself (BT-5381). The file is copied from the build host's
-/// OTP install, so on an OTP 28 host the bundled `erl.exe` runs the *host's*
-/// ERTS binaries, and erl starts the host's epmd. An ERTS that resolves its
-/// own directory, as uat's OTP 29 does, starts `<dir>\erts-*\bin\epmd.exe`
-/// instead, which is what locks the directory. This makes CI do the same.
-fn point_bundled_erl_ini_at_release(release_dir: &std::path::Path) {
-    if !cfg!(windows) {
-        return;
-    }
-    let erts = std::fs::read_dir(release_dir)
-        .expect("read the release dir")
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("erts-"))
-        })
-        .expect("the release bundles an ERTS");
-    let root = std::fs::canonicalize(release_dir).expect("canonical release dir");
-    // `canonicalize` gives a `\\?\` path, which erl.ini does not take.
-    let root = root
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .to_string();
-    let erts_name = erts.file_name().unwrap().to_string_lossy().into_owned();
-    let bindir = format!("{root}\\{erts_name}\\bin");
-    let esc = |p: &str| p.replace('\\', "\\\\");
-    std::fs::write(
-        erts.join("bin").join("erl.ini"),
-        format!(
-            "[erlang]\r\nBindir={}\r\nProgname=erl\r\nRootdir={}\r\n",
-            esc(&bindir),
-            esc(&root)
-        ),
-    )
-    .expect("write erl.ini");
+    let mut foreground = spawn_foreground_and_wait_for_ping_in(
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+    stop_and_wait_for_exit_in(
+        &mut foreground,
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
 }
 
 /// `PATH` without the directories that hold an `epmd.exe` (BT-5381).
