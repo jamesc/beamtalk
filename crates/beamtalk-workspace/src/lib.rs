@@ -321,8 +321,16 @@ pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
     }
 }
 
+/// The environment variables `erlexec` expands into the emulator's argv
+/// (`ERL_FLAGS`, `ERL_AFLAGS`, `ERL_ZFLAGS`): read for `-proto_dist` by
+/// [`loopback_dist_args`], and kept from a `beamtalk run .` service node,
+/// whose cookie and name the CLI sets (BT-5389).
+pub const ERL_ARGV_ENV_VARS: [&str; 3] = ["ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS"];
+
 /// `erl` flags that bind this node's Erlang distribution listener to
 /// loopback (BT-5067; ADR 0125 / ADR 0126 state loopback as the posture).
+///
+/// See also [`ERL_ARGV_ENV_VARS`].
 ///
 /// [`pin_epmd_loopback`] only governs epmd; without this the node's own
 /// distribution port listens on every interface, protected by the cookie
@@ -338,7 +346,7 @@ pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
 #[must_use]
 pub fn loopback_dist_args() -> Vec<&'static str> {
     if loopback_dist_for(std::env::var(EPMD_ADDRESS_VAR).ok().as_deref()) {
-        let flags: Vec<String> = ["ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS"]
+        let flags: Vec<String> = ERL_ARGV_ENV_VARS
             .iter()
             .filter_map(|var| std::env::var(var).ok())
             .collect();

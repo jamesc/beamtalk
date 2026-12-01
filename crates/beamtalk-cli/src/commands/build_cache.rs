@@ -197,9 +197,10 @@ fn stored_key(build_dir: &Utf8Path, key: &str) -> String {
     let common = base.iter().zip(&parts).take_while(|(a, b)| a == b).count();
     let ups = &base[common..];
     let rest = &parts[common..];
-    // Only plain directory names can be climbed back out of; `rest` must name
-    // something below the common prefix.
-    if rest.is_empty() || !ups.iter().all(|c| matches!(c, Utf8Component::Normal(_))) {
+    // Only plain names on both sides: a `..` in `ups` cannot be climbed back
+    // out of, and one in `rest` would read as another climb on load.
+    let plain = |c: &Utf8Component<'_>| matches!(c, Utf8Component::Normal(_));
+    if rest.is_empty() || !ups.iter().all(plain) || !rest.iter().all(plain) {
         return key.to_string();
     }
     let mut relative = String::new();
@@ -792,6 +793,11 @@ mod tests {
         // Keys with no shared prefix, and keys from before BT-5391, load as
         // they are.
         assert_eq!(stored_key(abs_dir, "src/a.bt"), "src/a.bt");
+        let outside = stored_key(Utf8Path::new("./_build/dev/ebin"), "./../lib/a.bt");
+        assert_eq!(
+            outside, "./../lib/a.bt",
+            "a `..` below the prefix is kept as is"
+        );
         assert_eq!(loaded_key(abs_dir, "./src/a.bt").unwrap(), "./src/a.bt");
         // A key that climbs above the directory is a miss, not a wrong path.
         assert_eq!(loaded_key(Utf8Path::new("ebin"), "\u{0}../../a.bt"), None);

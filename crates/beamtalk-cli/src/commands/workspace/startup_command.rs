@@ -96,7 +96,10 @@ pub(super) fn build_detached_node_command(
 
     // BT-5389: a `run .` service is configured through its environment
     // (`PORT=8080 beamtalk run .`), as a script run is. The allowlisted
-    // variables below are set again on top, to the same values.
+    // variables below are set again on top, to the same values. The node is
+    // the project's persistent workspace, so whoever attaches to it later
+    // (only the same user, with its cookie) can read these through
+    // `System getEnv:`, as the service itself can.
     if caller_env {
         for (name, value) in std::env::vars_os() {
             if !is_node_boot_var(&name) {
@@ -217,16 +220,20 @@ pub(super) fn build_detached_node_command(
 /// Variables a node started with `caller_env` still does not inherit: they
 /// decide how the node boots, which the CLI sets itself (BT-5389).
 ///
-/// - `ERL_AFLAGS` / `ERL_FLAGS` / `ERL_ZFLAGS` expand into the emulator's
+/// - [`beamtalk_workspace::ERL_ARGV_ENV_VARS`] expand into the emulator's
 ///   argv, where a `-setcookie` or `-sname` would replace the workspace's
 ///   private cookie or name (BT-5126; `cookie_env`);
+/// - `ERL_LIBS` and `ERL_COMPILER_OPTIONS` would put other code on the
+///   node's path and change how it compiles REPL and hot-reloaded code, which
+///   no other workspace sees;
 /// - `BEAMTALK_COOKIE_HOME` and `BEAMTALK_ORIG_*` belong to the private
 ///   cookie home; [`cookie_env::CookieHome::apply_cleared`] sets them.
 pub(super) fn is_node_boot_var(name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
     };
-    matches!(name, "ERL_AFLAGS" | "ERL_FLAGS" | "ERL_ZFLAGS")
+    beamtalk_workspace::ERL_ARGV_ENV_VARS.contains(&name)
+        || matches!(name, "ERL_LIBS" | "ERL_COMPILER_OPTIONS")
         || name == cookie_env::COOKIE_HOME_ENV
         || name.starts_with(cookie_env::ORIG_PREFIX)
 }

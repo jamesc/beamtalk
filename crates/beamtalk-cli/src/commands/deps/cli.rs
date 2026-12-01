@@ -230,18 +230,50 @@ fn run_add(
         (fragment, display, Some(entry))
     };
 
+    edit_manifest_and_lock(
+        project_root,
+        &manifest_path,
+        name,
+        &toml_fragment,
+        lock_entry,
+    )?;
+
+    println!("Added dependency '{name}' ({source_display})");
+    Ok(())
+}
+
+/// Append `toml_fragment` to `beamtalk.toml`, then lock the new dependency
+/// and its closure ([`lock_added_dependency`]); on a failure, put both files
+/// back as they were.
+fn edit_manifest_and_lock(
+    project_root: &Utf8Path,
+    manifest_path: &Utf8Path,
+    name: &str,
+    toml_fragment: &str,
+    lock_entry: Option<LockEntry>,
+) -> Result<()> {
     // Edit the manifest first, then record the lock. The other order left an
     // orphan lock entry (and a checkout) whenever the manifest edit failed; if
     // the lock cannot be written now, both files are put back.
-    let original_manifest = std::fs::read_to_string(&manifest_path)
+    let original_manifest = std::fs::read_to_string(manifest_path)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to read '{manifest_path}'"))?;
     let lock_path = project_root.join(super::lockfile::LOCKFILE_NAME);
-    let original_lock = std::fs::read_to_string(&lock_path).ok();
-    append_dependency_to_manifest(&manifest_path, &toml_fragment)?;
+    // `None` only when there is no lockfile: a lock that cannot be read must
+    // never be "restored" by deleting it.
+    let original_lock = match std::fs::read_to_string(&lock_path) {
+        Ok(content) => Some(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to read '{lock_path}'"));
+        }
+    };
+    append_dependency_to_manifest(manifest_path, toml_fragment)?;
     if let Err(err) = lock_added_dependency(project_root, lock_entry) {
         let restored = restore_after_failed_add(
-            &manifest_path,
+            manifest_path,
             &original_manifest,
             &lock_path,
             original_lock.as_deref(),
@@ -250,17 +282,14 @@ fn run_add(
         return Err(match restored {
             Ok(()) => err.wrap_err(format!(
                 "Failed to lock '{name}' and its dependencies; \
-                 beamtalk.toml and beamtalk.lock were left unchanged"
+             beamtalk.toml and beamtalk.lock were left unchanged"
             )),
-            Err(restore_err) => err.wrap_err(format!(
-                "Failed to lock '{name}' and its dependencies, and restoring \
-                 beamtalk.toml/beamtalk.lock failed ({restore_err}); beamtalk.toml \
-                 still contains the new dependency"
+            Err((file, restore_err)) => err.wrap_err(format!(
+                "Failed to lock '{name}' and its dependencies, and restoring {file} \
+             failed ({restore_err}); {file} still holds this `deps add`'s change"
             )),
         });
     }
-
-    println!("Added dependency '{name}' ({source_display})");
     Ok(())
 }
 
@@ -286,21 +315,24 @@ fn lock_added_dependency(project_root: &Utf8Path, entry: Option<LockEntry>) -> R
 }
 
 /// Put `beamtalk.toml` and `beamtalk.lock` back as they were before a failed
-/// `deps add`: `original_lock` is `None` when there was no lockfile.
+/// `deps add`: `original_lock` is `None` when there was no lockfile. On
+/// failure, names the file that could not be restored.
 fn restore_after_failed_add(
     manifest_path: &Utf8Path,
     original_manifest: &str,
     lock_path: &Utf8Path,
     original_lock: Option<&str>,
-) -> std::io::Result<()> {
-    crate::commands::util::write_atomic(manifest_path, original_manifest, ".beamtalk-manifest.")?;
-    match original_lock {
+) -> Result<(), (&'static str, std::io::Error)> {
+    crate::commands::util::write_atomic(manifest_path, original_manifest, ".beamtalk-manifest.")
+        .map_err(|e| ("beamtalk.toml", e))?;
+    let restored = match original_lock {
         Some(content) => crate::commands::util::write_atomic(lock_path, content, ".beamtalk-lock."),
         None => match std::fs::remove_file(lock_path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         },
-    }
+    };
+    restored.map_err(|e| ("beamtalk.lock", e))
 }
 
 /// Resolve `name` (optionally pinned to `version`, else the latest published
