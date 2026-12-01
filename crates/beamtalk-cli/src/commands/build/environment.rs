@@ -5,7 +5,7 @@
 //! directory) and dependency resolution/validation.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use miette::{Context, IntoDiagnostic, Result};
+use miette::{Context, Result};
 use tracing::{debug, error, info};
 
 use beamtalk_core::build_layout::BuildLayout;
@@ -142,9 +142,13 @@ pub(crate) fn setup_build_environment(path: &str) -> Result<BuildEnvironment> {
     };
 
     debug!("Creating build directory: {}", build_dir);
-    std::fs::create_dir_all(&build_dir)
-        .into_diagnostic()
-        .wrap_err("Failed to create build directory")?;
+    std::fs::create_dir_all(&build_dir).map_err(|e| {
+        crate::diagnostic::write_error(
+            e,
+            build_dir.as_std_path(),
+            format!("Failed to create build directory '{build_dir}'"),
+        )
+    })?;
 
     // Determine the source root for computing relative module paths
     let src_dir = project_root.join("src");

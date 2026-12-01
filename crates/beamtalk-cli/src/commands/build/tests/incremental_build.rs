@@ -183,6 +183,70 @@ fn test_detect_changes_up_to_date() {
     assert_eq!(result.unchanged_files.len(), 1);
 }
 
+/// BT-5417: a `.beam` overwritten after the build that wrote it (a disk
+/// error, a killed copy) must be rebuilt, though its source is unchanged.
+/// Before the fix change detection looked only at sources, and kept it.
+#[test]
+fn test_detect_changes_rebuilds_a_corrupted_beam() {
+    let temp = TempDir::new().unwrap();
+    let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let src_dir = project.join("src");
+    let build_dir = project.join("build");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&build_dir).unwrap();
+
+    let source_file = src_dir.join("counter.bt");
+    write_test_file(&source_file, "counter := [0].");
+    let beam = build_dir.join("bt@counter.beam");
+    write_test_file(&beam, "FOR1 the real beam");
+    let source_files = vec![source_file.clone()];
+    let pairs = make_pairs(&source_files, &build_dir);
+
+    // A successful build: the source hashes plus each output's hash, saved
+    // the way `finish_pass2` saves them.
+    let first = detect_changes(
+        &source_files,
+        &build_dir,
+        &pairs,
+        false,
+        &HashMap::new(),
+        &BuildGraphEdges::default(),
+    );
+    let mut hashes = first.source_hashes;
+    super::super::changes::record_beam_output_hashes(&build_dir, &pairs, &mut hashes);
+    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &hashes);
+
+    let again = detect_changes(
+        &source_files,
+        &build_dir,
+        &pairs,
+        false,
+        &HashMap::new(),
+        &BuildGraphEdges::default(),
+    );
+    assert!(
+        again.changed_files.is_empty(),
+        "an intact build is unchanged"
+    );
+
+    // The same garbage the uat test writes.
+    fs::write(&beam, [0xab_u8; 512]).unwrap();
+    let after = detect_changes(
+        &source_files,
+        &build_dir,
+        &pairs,
+        false,
+        &HashMap::new(),
+        &BuildGraphEdges::default(),
+    );
+    assert_eq!(
+        after.changed_files,
+        vec![source_file],
+        "a corrupted .beam must be rebuilt"
+    );
+    assert!(after.unchanged_files.is_empty());
+}
+
 /// ADR 0127 §10a / BT-3591: a class's `uses:` line makes its file's cache
 /// key depend on the protocol's content too — editing a protocol (its
 /// content hash changing) must rebuild its users even when their own source
