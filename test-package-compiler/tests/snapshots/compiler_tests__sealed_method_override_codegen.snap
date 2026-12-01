@@ -64,10 +64,6 @@ module 'sealed_method_override' ['new'/0, 'new'/1, 'frozen'/1, 'dispatch'/3, 'di
             call 'sealed_method_override':'frozen'(Self)
         <_Other> when 'true' ->
             case Selector of
-                <'class'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'clearField:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'delegate'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'displayString'> when 'true' ->
@@ -75,14 +71,6 @@ module 'sealed_method_override' ['new'/0, 'new'/1, 'frozen'/1, 'dispatch'/3, 'di
                 <'equals:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'error:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:put:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldNames'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'hasField:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'hash'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -104,13 +92,7 @@ module 'sealed_method_override' ['new'/0, 'new'/1, 'frozen'/1, 'dispatch'/3, 'di
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'notNil'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:withArguments:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'printString'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'respondsTo:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'show:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)

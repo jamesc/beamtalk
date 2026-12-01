@@ -692,11 +692,14 @@ stdlib_src_dir() ->
     Here = filename:dirname(code:which(?MODULE)),
     find_up(Here, filename:join("stdlib", "src")).
 
-find_up("/", _) ->
-    error(stdlib_src_not_found);
 find_up(Dir, Rel) ->
     Candidate = filename:join(Dir, Rel),
     case filelib:is_dir(Candidate) of
-        true -> Candidate;
-        false -> find_up(filename:dirname(Dir), Rel)
+        true ->
+            Candidate;
+        false ->
+            case filename:dirname(Dir) of
+                Dir -> error(stdlib_src_not_found);
+                Parent -> find_up(Parent, Rel)
+            end
     end.

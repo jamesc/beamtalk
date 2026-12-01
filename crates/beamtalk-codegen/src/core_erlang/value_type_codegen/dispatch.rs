@@ -298,9 +298,11 @@ impl CoreErlangGenerator {
         info.methods
             .iter()
             .filter(|m| m.defined_in == superclass)
-            // BT-5590: the reflection arms `dispatch/3` emits before the
-            // default arm answer these first, so a one-hop clause for them
-            // is shadowed (and `beam_core_to_ssa` warns about it).
+            // BT-5590: the full `dispatch/3` emits the reflection arms before
+            // the default arm, so a one-hop clause for them is shadowed (and
+            // `beam_core_to_ssa` warns about it). The minimal dispatch emits
+            // fewer of them; the rest merely take the equivalent
+            // `inherited_target` route.
             .filter(|m| !DISPATCH_PREFIX_SELECTORS.contains(&m.selector.as_str()))
             .filter(|m| {
                 !class
