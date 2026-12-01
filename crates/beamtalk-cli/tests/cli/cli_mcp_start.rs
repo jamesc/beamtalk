@@ -421,6 +421,14 @@ fn mcp_client_killed_during_flush_leaves_no_staging_file_in_src_bt_5648() {
             cutoff.elapsed()
         ));
     }
+    // Not vacuous: at least one kill must have landed after the flush began.
+    assert!(
+        report
+            .iter()
+            .any(|r| r.contains(&format!("flushed {SAVED}/"))),
+        "no trial's flush ran, so nothing was checked:\n{}",
+        report.join("\n")
+    );
     assert!(
         report.iter().all(|r| r.ends_with("during the flush []")),
         "temporary files of the flush in src/ after its client was gone:\n{}",

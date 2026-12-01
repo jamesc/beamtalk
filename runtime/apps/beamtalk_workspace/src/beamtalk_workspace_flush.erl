@@ -65,8 +65,10 @@ never partial. The ChangeEntries for that file are marked flushed only *after*
 the rename returns ok.
 
 `<file>.tmp` throughout this doc is shorthand: the real staging name is
-unique per write, `<file>.bt-staging.<unique>.tmp` (`beamtalk_workspace_file:write_temp/2`,
-BT-4683). Flush runs in its caller's process, so two flushes (an autoflush and
+unique per write, `<file>.bt-staging.<unique>.tmp` (`beamtalk_workspace_file:temp_path/1`,
+BT-4683), and for a file of the workspace's project it lives in the project's
+`_build/flush-staging/`, not next to the file, so the source tree never holds
+one (BT-5648, `beamtalk_workspace_staging`). Flush runs in its caller's process, so two flushes (an autoflush and
 a manual `Workspace flush`, say) can stage the same file at once; a shared
 fixed name would let one rename the other's half-written body into place. A
 crash between Phase A and Phase B can therefore leave a stray

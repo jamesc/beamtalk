@@ -15,6 +15,15 @@ between the staging write and the rename used to leave the staging file in
 `src/`, where `git add -A` picks it up, and the hour-old sweep
 (`beamtalk_workspace_file:sweep_stale_temps/1`) never runs again for it.
 
+A flush also outlives a client that dies mid-call: the node runs the op to
+the end, so an MCP server killed during `flush` hands its caller a cut-off
+call while the node is still between the staging write and the rename
+(BT-5648). So a target inside the workspace's project is staged in the
+project's `_build/flush-staging/`, not next to it: same filesystem, so the
+commit is still one atomic rename, but never in `src/`. A target outside the
+project, or a workspace with no project, stages next to the target as before;
+a commit that meets `exdev` stages again next to the target and renames that.
+
 This server records every staging file from the moment it is named until it
 is renamed into place or deleted, and deletes whatever is still recorded when
 the workspace stops:
@@ -49,17 +58,46 @@ With no server running (a unit test calling the flush modules directly),
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, stage/2, begin_commit/1, commit/2, discard/1, abort_all/0, staged/0]).
+-export([
+    start_link/0, start_link/1, stage/2, begin_commit/1, commit/2, discard/1, abort_all/0, staged/0
+]).
 -export([init/1, handle_call/3, handle_cast/2, terminate/2]).
+
+-ifdef(TEST).
+-export([commit_via_sibling/2]).
+-endif.
 
 -define(TABLE, beamtalk_workspace_staging).
 -define(CLOSED_KEY, '$closed').
+%% `{?ROOT_KEY, ProjectRoot, StagingDir}`: where files of the project are
+%% staged. A 3-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
+-define(ROOT_KEY, '$staging_root').
 
 %%% Public API
 
+-doc "Start with no project: every file is staged next to its target.".
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
-    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+    start_link(#{}).
+
+-doc """
+Start for the workspace's project. With a `project_path`, a target inside the
+project is staged in `staging_dir/1` of it, outside the source tree (BT-5648).
+""".
+-spec start_link(#{project_path => binary() | string() | undefined}) ->
+    {ok, pid()} | {error, term()}.
+start_link(Config) ->
+    gen_server:start_link({local, ?MODULE}, ?MODULE, Config, []).
+
+-doc """
+Where files of the project at `ProjectRoot` are staged: `_build/flush-staging`.
+It sits beside `src/` on the same filesystem, so the commit is still one
+`rename/2`, and outside every directory the build or the user's `git add -A`
+reads sources from.
+""".
+-spec staging_dir(string()) -> string().
+staging_dir(ProjectRoot) ->
+    filename:join([ProjectRoot, "_build", "flush-staging"]).
 
 -doc """
 Write `Data` to a fresh staging file next to `Path` and record it. Returns the
@@ -68,7 +106,7 @@ staging path for `commit/2` or `discard/1`. Refused with
 """.
 -spec stage(string(), iodata()) -> {ok, string()} | {error, {write, term()}}.
 stage(Path, Data) ->
-    Tmp = beamtalk_workspace_file:temp_path(Path),
+    Tmp = beamtalk_workspace_file:temp_path(staging_name(Path)),
     case record(Tmp) of
         closed ->
             {error, {write, workspace_stopping}};
@@ -109,10 +147,20 @@ begin_commit(Tmps) ->
         error:badarg -> ok
     end.
 
--doc "Rename a `stage/2` file into place and stop tracking it.".
+-doc """
+Rename a `stage/2` file into place and stop tracking it. When the staging
+directory turns out to be on another filesystem than `Path` (`_build` a
+symlink to another volume, say), the body is staged again next to `Path` and
+renamed from there, so the commit is still atomic.
+""".
 -spec commit(string(), string()) -> ok | {error, term()}.
 commit(Tmp, Path) ->
-    Result = file:rename(Tmp, Path),
+    Result =
+        case file:rename(Tmp, Path) of
+            {error, exdev} -> commit_via_sibling(Tmp, Path);
+            Other -> Other
+        end,
+    _ = file:delete(Tmp),
     forget(recorded, Tmp),
     Result.
 
@@ -167,11 +215,18 @@ staged() ->
 
 %%% gen_server callbacks
 
--spec init([]) -> {ok, #{}}.
-init([]) ->
+-spec init(map()) -> {ok, #{}}.
+init(Config) ->
     process_flag(trap_exit, true),
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
     _ = ets:new(?TABLE, [named_table, public, set, {write_concurrency, true}]),
+    case maps:get(project_path, Config, undefined) of
+        Root when is_binary(Root), Root =/= <<>>; is_list(Root), Root =/= [] ->
+            RootStr = unicode:characters_to_list(Root),
+            true = ets:insert(?TABLE, {?ROOT_KEY, RootStr, staging_dir(RootStr)});
+        _ ->
+            ok
+    end,
     ok = beamtalk_workspace_sigterm:install(),
     {ok, #{}}.
 
@@ -196,6 +251,63 @@ terminate(_Reason, _State) ->
 
 %%% Internal
 
+%% The name `temp_path/1` is built from: `<staging dir>/<basename>` for a
+%% target inside the project, so the staging file is never in the source tree
+%% (BT-5648: a flush outlives a client that dies mid-call, and that client, or
+%% a `git add -A`, must not find `src/<file>.bt-staging.*.tmp`); else `Path`
+%% itself, staging next to the target as before. The directory is created
+%% here; if it cannot be, the file is staged next to the target.
+-spec staging_name(string()) -> string().
+staging_name(Path) ->
+    case staging_root() of
+        {ok, Root, Dir} ->
+            case
+                beamtalk_workspace_file:path_inside(Root, Path) andalso
+                    filelib:ensure_path(Dir) =:= ok
+            of
+                true -> filename:join(Dir, filename:basename(Path));
+                false -> Path
+            end;
+        none ->
+            Path
+    end.
+
+-spec staging_root() -> {ok, string(), string()} | none.
+staging_root() ->
+    try ets:lookup(?TABLE, ?ROOT_KEY) of
+        [{?ROOT_KEY, Root, Dir}] -> {ok, Root, Dir};
+        [] -> none
+    catch
+        error:badarg -> none
+    end.
+
+%% `commit/2` across filesystems: stage the body again next to `Path` (claimed
+%% for the commit pass, like the file it replaces) and rename that.
+-spec commit_via_sibling(string(), string()) -> ok | {error, term()}.
+commit_via_sibling(Tmp, Path) ->
+    case file:read_file(Tmp) of
+        {ok, Data} ->
+            Sibling = beamtalk_workspace_file:temp_path(Path),
+            Recorded = record_as(Sibling, committing),
+            Result =
+                case beamtalk_workspace_file:write_temp_to(Sibling, Path, Data, #{}) of
+                    {ok, Sibling} ->
+                        case file:rename(Sibling, Path) of
+                            ok ->
+                                ok;
+                            {error, _} = RenameErr ->
+                                _ = file:delete(Sibling),
+                                RenameErr
+                        end;
+                    {error, {write, Reason}} ->
+                        {error, Reason}
+                end,
+            forget(Recorded, Sibling),
+            Result;
+        {error, _} = ReadErr ->
+            ReadErr
+    end.
+
 %% Record `Tmp` before it exists. `closed` once the workspace is stopping,
 %% `untracked` when no server runs (nothing to record into).
 -spec record(string()) -> recorded | untracked | closed.
@@ -208,6 +320,17 @@ record(Tmp) ->
                 true = ets:insert(?TABLE, {Tmp, staged}),
                 recorded
         end
+    catch
+        error:badarg -> untracked
+    end.
+
+%% Record a file a commit pass creates itself: claimed from the start, and
+%% recorded even once the workspace is stopping, since the pass finishes.
+-spec record_as(string(), committing) -> recorded | untracked.
+record_as(Tmp, Tag) ->
+    try
+        true = ets:insert(?TABLE, {Tmp, Tag}),
+        recorded
     catch
         error:badarg -> untracked
     end.
