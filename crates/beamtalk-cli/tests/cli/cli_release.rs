@@ -1510,7 +1510,9 @@ fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
 /// node. On Windows it used to run from `<dir>\erts-*\bin`, so the directory
 /// could not be moved aside ("os error 32"). epmd runs on a private port
 /// (`ERL_EPMD_PORT`), as in the uat test, so that no epmd already running on
-/// the host can serve the node, and the test stops it at the end.
+/// the host can serve the node, and the test stops it at the end. On Windows
+/// the launcher runs with no `epmd.exe` on PATH, as on a host with no Erlang
+/// installed: it must then start a per-user copy of the bundled one.
 #[test]
 fn release_output_in_place_after_stop_test() {
     let project = cli_common::fixture_project();
@@ -1522,7 +1524,11 @@ fn release_output_in_place_after_stop_test() {
     let node = format!("bt5381_node_{}", std::process::id());
     let epmd = PrivateEpmd::new();
     let epmd_port = epmd.0.to_string();
-    let env: [(&str, &std::ffi::OsStr); 1] = [("ERL_EPMD_PORT", epmd_port.as_ref())];
+    let path = path_without_epmd();
+    let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ERL_EPMD_PORT", epmd_port.as_ref())];
+    if cfg!(windows) {
+        env.push(("PATH", path.as_os_str()));
+    }
 
     let mut foreground =
         spawn_foreground_and_wait_for_ping_with_env(&output_dir, name, &node, &cookie, &env);
@@ -1542,6 +1548,15 @@ fn release_output_in_place_after_stop_test() {
     let mut foreground =
         spawn_foreground_and_wait_for_ping_with_env(&output_dir, name, &node, &cookie, &env);
     stop_and_wait_for_exit_with_env(&mut foreground, &output_dir, name, &node, &cookie, &env);
+}
+
+/// `PATH` without the directories that hold an `epmd.exe` (BT-5381).
+fn path_without_epmd() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let kept: Vec<_> = std::env::split_paths(&path)
+        .filter(|dir| !dir.join("epmd.exe").is_file())
+        .collect();
+    std::env::join_paths(kept).expect("PATH entries rejoin")
 }
 
 /// Write TLS distribution option files for the BT-5233 tests into `dir`, with
