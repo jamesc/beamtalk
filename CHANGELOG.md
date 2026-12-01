@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fix: MCP `test` returns structured results, and a test file with no loaded tests is an error (BT-5410, BT-5412).** `test` now returns its run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), the same document as its text, and declares an `outputSchema`. `test {file}` on a file that does not exist, or whose `TestCase` classes are not loaded yet, answers an error naming the file instead of a green run of 0 tests.
+
+- **Fix: `beamtalk-mcp --start` runs its own install's `beamtalk` (BT-5411).** It starts the workspace with the `beamtalk` beside it, not one earlier on `PATH`, so a second install no longer gives a version-mismatched workspace.
+
+- **Fix: `beamtalk-lsp` exits on the `exit` notification (BT-5413).** After `shutdown` and `exit` the server exits with code 0 (1 without a `shutdown`), even while the client keeps its stdin open.
+
 - **Fix: `\` / `&` members inside unions and protocol aliases inside `&` are enforced (BT-5363, BT-5364).** A parameter, annotated local or state slot typed `(Symbol \ #north) | Nil` or `(Integer & Comparable) | Nil` (also through a `type` alias) now warns when a value does not fit; a union value fits as a whole or not at all. An intersection with a union operand, such as `(A | B) & P`, is checked too, and a protocol alias inside `&` (`type Noisy = Barker`, then `Animal & Noisy`) is expanded and checked. `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.
 
 - **Fix: `\` and `&` parameter types are enforced at call sites (BT-5360).** A parameter typed `Symbol \ #north` or `Integer & Comparable` (or an alias to one) used to accept anything. `self notNorth: #north` and `self both: "seven"` now warn, a guard-narrowed `Symbol \ #north` is accepted, and a send to an intersection-typed receiver dispatches to the member that answers the selector (or is a does-not-understand if none does). `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.

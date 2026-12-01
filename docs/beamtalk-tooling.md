@@ -116,6 +116,8 @@ Diagnostic summary (42 files):
 
 The summary is suppressed when `--no-warnings` is passed.
 
+`beamtalk test`, `build` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
+
 `beamtalk lint` prints the same summary at end of run. In `--format json` mode, a `summary` JSON object is emitted as the last line with `totals_by_severity`, `totals_by_category`, `files_checked`, and `total` fields for CI diffing.
 
 When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips paths ignored by `.gitignore` (BT-4135): the `.gitignore` files in and below the walked directory, plus, inside a git repository, those between the repository root and the walked directory. A gitignored `.worktrees/` directory holding nested checkouts is therefore not linted twice. As in git, a nested repository (a subdirectory containing `.git`, such as a submodule) is governed only by its own `.gitignore` files: the outer repository's rules decide whether it is walked, but not which files inside it are skipped. Neither the per-clone `.git/info/exclude` nor the global `core.excludesFile` is consulted, so every clone sees the same files, and a directory passed explicitly is always walked even if an ancestor rule ignores it. `build`, `test`, `doc` and the LSP workspace preload do **not** consult `.gitignore`: what gets compiled never depends on it, so a generated, uncommitted `.bt` source under `src/` still builds, and the LSP indexes exactly what builds.
@@ -991,7 +993,7 @@ ok
 
 Beamtalk includes an MCP (Model Context Protocol) server that gives AI coding agents structured access to the live workspace. The MCP tools connect via the same WebSocket protocol as the REPL and VS Code extension — the agent interacts with the same running system.
 
-The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
+The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running, with the `beamtalk` beside `beamtalk-mcp` in the same install, falling back to the one on `PATH` only when there is none). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
 
@@ -1012,7 +1014,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_packages` | List loaded packages with versions, class counts and dependencies |
 | `package_classes` | List the classes belonging to a named package |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
-| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive) |
+| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
 | `search_examples` | Search the bundled example corpus (offline) |
 | `search_classes` | Search class names and documentation (offline) |

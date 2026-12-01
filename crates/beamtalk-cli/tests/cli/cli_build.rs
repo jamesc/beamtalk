@@ -140,7 +140,10 @@ fn build_clean_project_produces_beam_artefacts() {
     assert!(
         beam.is_some(),
         "expected a .beam under _build/; tree:\n{:#?}",
-        list_tree(&build_dir, 4)
+        cli_common::tree_snapshot(&build_dir, &[])
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -722,27 +725,6 @@ fn find_first_beam(root: &std::path::Path) -> Option<std::path::PathBuf> {
         }
     }
     None
-}
-
-fn list_tree(root: &std::path::Path, depth: usize) -> Vec<std::path::PathBuf> {
-    fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
-        if depth == 0 {
-            return;
-        }
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            out.push(path.clone());
-            if path.is_dir() {
-                walk(&path, depth - 1, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(root, depth, &mut out);
-    out
 }
 
 // ---------------------------------------------------------------------------

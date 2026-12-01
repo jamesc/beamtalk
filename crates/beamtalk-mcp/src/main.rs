@@ -224,6 +224,12 @@ async fn resolve_port_and_cookie(
         .into())
 }
 
+/// The `beamtalk` that `--start` runs: the one beside this executable (the
+/// same install) when there is one, else `beamtalk` from PATH (BT-5411).
+fn beamtalk_launcher() -> std::path::PathBuf {
+    beamtalk_env::sibling_binary("beamtalk").unwrap_or_else(|| "beamtalk".into())
+}
+
 /// Start a beamtalk workspace for the current directory by running `beamtalk repl`.
 ///
 /// Shells out to `beamtalk repl --port 0 --idle-timeout N` with stdin closed so the
@@ -256,7 +262,11 @@ async fn start_workspace(
     // server's own stderr log) rather than piped: a piped stderr would face the
     // same Windows grandchild-handle-inheritance leak as stdout, and draining it
     // would be one more thing that can block boot.
-    let mut child = tokio::process::Command::new("beamtalk")
+    // The `beamtalk` of this install, beside this binary, not whichever comes
+    // first on PATH: another install there would start a workspace of another
+    // version (BT-5411). PATH is only the fallback for a lone `beamtalk-mcp`.
+    let beamtalk = beamtalk_launcher();
+    let mut child = tokio::process::Command::new(&beamtalk)
         .args([
             "repl",
             "--port",
@@ -270,11 +280,11 @@ async fn start_workspace(
         .spawn()
         .map_err(|e| -> Box<dyn std::error::Error> {
             if e.kind() == std::io::ErrorKind::NotFound {
-                "beamtalk not found on PATH — install beamtalk or start the workspace manually \
-                 with 'beamtalk repl'"
+                "beamtalk not found next to beamtalk-mcp or on PATH — install beamtalk or start \
+                 the workspace manually with 'beamtalk repl'"
                     .into()
             } else {
-                format!("Failed to run beamtalk: {e}").into()
+                format!("Failed to run {}: {e}", beamtalk.display()).into()
             }
         })?;
 

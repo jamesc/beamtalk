@@ -68,6 +68,11 @@ enum Command {
         #[arg(long, value_name = "ClassName selector")]
         entry: Option<String>,
 
+        /// Output format: `json` prints one JSON document (diagnostics and a
+        /// summary) on stdout; human output stays on stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
+
         /// Output filename for `--escript` (defaults to the package name)
         #[arg(short = 'o', long)]
         output: Option<String>,
@@ -370,6 +375,11 @@ enum Command {
         /// the raw `module:function/arity` beside each display name
         #[arg(long)]
         raw_mfa: bool,
+
+        /// Output format: `json` prints one JSON document (per-test results
+        /// and a summary) on stdout; the human report moves to stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
     },
 
     /// Check environment setup (Erlang, runtime, stdlib)
@@ -520,6 +530,22 @@ const VERBOSE_TRACING_TARGETS: &[&str] = &[
     "beamtalk_workspace",
 ];
 
+/// Options for the top-level error report handler.
+///
+/// `wrap_lines` is whether stderr is a terminal. When it is not (a pipe, a
+/// log file, CI, a test harness), messages are not wrapped: miette's default
+/// 80-column wrap splits long paths mid-word and breaks phrases across `│`
+/// gutters, so a caller matching the message (`Invalid package name '<name>'`,
+/// `refusing to use it`, the full `--output <path>`) could not
+/// (BT-5472, BT-5493, BT-5494). On a terminal the output is unchanged.
+fn error_handler_opts(wrap_lines: bool) -> miette::MietteHandlerOpts {
+    miette::MietteHandlerOpts::new()
+        .terminal_links(true)
+        .unicode(true)
+        .context_lines(3)
+        .wrap_lines(wrap_lines)
+}
+
 /// The `EnvFilter` directive for `-v` (`debug`) and `-vv` (`trace`).
 fn verbose_filter_directive(verbose: u8) -> String {
     let level = if verbose == 1 { "debug" } else { "trace" };
@@ -584,6 +610,13 @@ fn sysroot_from_exe_path_or_fallback(exe: &std::path::Path) -> PathBuf {
 
 /// CLI entry point: parse arguments and dispatch to the appropriate subcommand.
 fn run() -> Result<()> {
+    let stderr_is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    // Install miette's fancy error handler before the first fallible return,
+    // so every error this function reports is rendered by it.
+    miette::set_hook(Box::new(move |_| {
+        Box::new(error_handler_opts(stderr_is_tty).build())
+    }))?;
+
     let cli = Cli::parse();
 
     if cli.print_sysroot {
@@ -612,20 +645,9 @@ fn run() -> Result<()> {
             // Diagnostics go to stderr; stdout is program output and machine
             // formats only (ADR 0154 § 5, BT-5371).
             .with_writer(std::io::stderr)
-            .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+            .with_ansi(stderr_is_tty)
             .try_init();
     }
-
-    // Install miette's fancy error handler
-    miette::set_hook(Box::new(|_| {
-        Box::new(
-            miette::MietteHandlerOpts::new()
-                .terminal_links(true)
-                .unicode(true)
-                .context_lines(3)
-                .build(),
-        )
-    }))?;
 
     dispatch_command(command)
 }
@@ -650,6 +672,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             force,
             escript,
             entry,
+            format,
             output,
         } => {
             let options = beamtalk_core::CompilerOptions {
@@ -657,6 +680,9 @@ fn dispatch_command(command: Command) -> Result<()> {
                 allow_primitives,
                 ..warnings.compiler_options()
             };
+            if escript && format == commands::OutputFormat::Json {
+                miette::bail!("`--format json` is not supported with `--escript`");
+            }
             if escript {
                 let project_root = camino::Utf8PathBuf::from(&path);
                 commands::escript::build_escript(
@@ -673,7 +699,12 @@ fn dispatch_command(command: Command) -> Result<()> {
                          Did you mean: beamtalk build --escript --entry \"ClassName selector\" -o <name>?"
                     );
                 }
-                commands::build::build(&path, &options, force)
+                match format {
+                    commands::OutputFormat::Text => commands::build::build(&path, &options, force),
+                    commands::OutputFormat::Json => {
+                        commands::build::build_json(&path, &options, force)
+                    }
+                }
             }
         }
         Command::Release {
@@ -767,7 +798,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             jobs,
             quiet,
             raw_mfa,
-        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa),
+            format,
+        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, format),
         Command::Generate { action } => commands::generate::cli::run(action),
         Command::Deps { action } => commands::deps::cli::run(action),
         Command::Version { args } => commands::version::run(&args),
@@ -882,6 +914,7 @@ mod tests {
             warnings: commands::WarningFlags::default(),
             force: false,
             escript: false,
+            format: commands::OutputFormat::Text,
             entry: Some("Greeter main:".to_string()),
             output: None,
         })
@@ -901,6 +934,7 @@ mod tests {
             warnings: commands::WarningFlags::default(),
             force: false,
             escript: false,
+            format: commands::OutputFormat::Text,
             entry: None,
             output: Some("out".to_string()),
         })

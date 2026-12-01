@@ -282,7 +282,7 @@ pub fn start_detached_node(
     // `beamtalk doctor`'s message instead of a detached-node boot crash.
     crate::commands::build_stamp::require_supported_otp()?;
 
-    let node_name = format!("beamtalk_workspace_{workspace_id}@localhost");
+    let node_name = beamtalk_workspace::workspace_node_name(workspace_id);
     let cookie = read_workspace_cookie(workspace_id)?;
 
     // Keep Erlang distribution off untrusted networks (ADR 0091 Decision 5):
