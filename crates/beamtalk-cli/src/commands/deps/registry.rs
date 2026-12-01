@@ -538,13 +538,15 @@ fn reclone_git_index(url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> 
 /// that cannot be read or parsed is re-cloned once and read again. Returns
 /// the index root the entry was read from. An entry that is still corrupt,
 /// or one in a local registry directory (the user's own files), is an error
-/// with a hint saying what to do.
+/// with a hint saying what to do. An invalid package name is not corruption
+/// and is reported as it is.
 fn read_entry_recovering(
     location: &RegistryLocation,
     project_root: &Utf8Path,
     index_root: Utf8PathBuf,
     name: &str,
 ) -> Result<(Utf8PathBuf, Option<RegistryEntry>)> {
+    entry_path(&index_root, name)?;
     let err = match read_entry(&index_root, name) {
         Ok(entry) => return Ok((index_root, entry)),
         Err(err) => err,
@@ -562,7 +564,17 @@ fn read_entry_recovering(
     eprintln!("The cached registry index at '{index_root}' is corrupt; cloning it again");
     let index_root =
         reclone_git_index(url, project_root).map_err(|e| with_help(e, cache_help()))?;
-    let entry = read_entry(&index_root, name).map_err(|e| with_help(e, cache_help()))?;
+    // A fresh clone that still cannot be read means the registry itself
+    // publishes the bad entry: deleting the cache would not help.
+    let entry = read_entry(&index_root, name).map_err(|e| {
+        with_help(
+            e,
+            format!(
+                "the registry's own entry for '{name}' cannot be read: report it to the \
+                 registry, or declare '{name}' as a git dependency meanwhile"
+            ),
+        )
+    })?;
     Ok((index_root, entry))
 }
 
@@ -724,13 +736,7 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
 ///
 /// Returns an error if the entry file exists but cannot be read or parsed.
 pub fn read_entry(index_root: &Utf8Path, name: &str) -> Result<Option<RegistryEntry>> {
-    // Package names are validated at manifest-parse time, but the name reaches
-    // the filesystem here — refuse anything that could escape `packages/`.
-    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
-        miette::bail!("Invalid registry package name '{name}'");
-    }
-
-    let entry_path = index_root.join("packages").join(format!("{name}.toml"));
+    let entry_path = entry_path(index_root, name)?;
     if !entry_path.is_file() {
         return Ok(None);
     }
@@ -742,6 +748,17 @@ pub fn read_entry(index_root: &Utf8Path, name: &str) -> Result<Option<RegistryEn
     parse_index_entry(name, &content)
         .wrap_err_with(|| format!("Failed to parse registry index entry '{entry_path}'"))
         .map(Some)
+}
+
+/// Where `name`'s entry lives in the index at `index_root`.
+///
+/// Package names are validated at manifest-parse time, but the name reaches
+/// the filesystem here, so anything that could escape `packages/` is refused.
+fn entry_path(index_root: &Utf8Path, name: &str) -> Result<Utf8PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
+        miette::bail!("Invalid registry package name '{name}'");
+    }
+    Ok(index_root.join("packages").join(format!("{name}.toml")))
 }
 
 /// Resolve a `(package, exact version)` pair to a `(git url, tag)` release.
@@ -1613,6 +1630,27 @@ git = "g"
                 .unwrap()
                 .contains("name = \"yaml\""),
             "the cache holds the real entry again"
+        );
+    }
+
+    /// BT-5416: an entry the registry itself publishes broken is still broken
+    /// after a fresh clone; the hint says so, rather than "delete the cache".
+    #[test]
+    fn test_resolve_release_bad_upstream_entry_says_the_registry_is_at_fault() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", "garbage =")]);
+        let project = TempDir::new().unwrap();
+        let err = resolve_release(
+            &utf8(&project),
+            &RegistryLocation::Git(url),
+            "yaml",
+            "0.2.1",
+        )
+        .unwrap_err();
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(
+            help.starts_with("the registry's own entry for 'yaml'"),
+            "{help}"
         );
     }
 

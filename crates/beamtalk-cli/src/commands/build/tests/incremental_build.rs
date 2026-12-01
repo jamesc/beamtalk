@@ -73,6 +73,9 @@ fn seed_beam_hash(build_dir: &Utf8Path, file: &Utf8Path) {
     let hash = content_hash_of(file).expect("test file must be readable");
     let mut hashes = super::super::super::build_cache::load_beam_hash_cache(build_dir);
     hashes.insert(file.as_str().to_string(), hash);
+    // A real build also records the hash of the `.beam` it wrote (BT-5417).
+    let pairs = make_pairs(&[file.to_path_buf()], build_dir);
+    super::super::changes::record_beam_output_hashes(build_dir, &pairs, &mut hashes);
     super::super::super::build_cache::save_beam_hash_cache(build_dir, &hashes);
 }
 
@@ -247,6 +250,53 @@ fn test_detect_changes_rebuilds_a_corrupted_beam() {
     assert!(after.unchanged_files.is_empty());
 }
 
+/// BT-5417: a sidecar from before outputs were recorded has no hash for the
+/// `.beam`. A file that is not a BEAM at all is rebuilt then, not recorded as
+/// the good output; a real BEAM file is trusted and recorded.
+#[test]
+fn test_detect_changes_unrecorded_beam_is_trusted_only_if_it_is_a_beam() {
+    let temp = TempDir::new().unwrap();
+    let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let src_dir = project.join("src");
+    let build_dir = project.join("build");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&build_dir).unwrap();
+    let source_file = src_dir.join("counter.bt");
+    write_test_file(&source_file, "counter := [0].");
+    let beam = build_dir.join("bt@counter.beam");
+    let source_files = vec![source_file.clone()];
+    let pairs = make_pairs(&source_files, &build_dir);
+    // The old sidecar: the source hash only.
+    let mut hashes = super::super::super::build_cache::load_beam_hash_cache(&build_dir);
+    hashes.insert(
+        source_file.as_str().to_string(),
+        content_hash_of(&source_file).unwrap(),
+    );
+    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &hashes);
+    let detect = || {
+        detect_changes(
+            &source_files,
+            &build_dir,
+            &pairs,
+            false,
+            &HashMap::new(),
+            &BuildGraphEdges::default(),
+        )
+    };
+
+    fs::write(&beam, [0xab_u8; 512]).unwrap();
+    assert_eq!(
+        detect().changed_files,
+        vec![source_file.clone()],
+        "garbage is rebuilt"
+    );
+
+    let mut real = b"FOR1\0\0\0\x10BEAM".to_vec();
+    real.extend_from_slice(&[0; 16]);
+    fs::write(&beam, real).unwrap();
+    assert!(detect().changed_files.is_empty(), "a BEAM file is trusted");
+}
+
 /// ADR 0127 §10a / BT-3591: a class's `uses:` line makes its file's cache
 /// key depend on the protocol's content too — editing a protocol (its
 /// content hash changing) must rebuild its users even when their own source
@@ -296,7 +346,7 @@ fn test_detect_changes_protocol_hash_change_forces_rebuild_of_user() {
             ..BuildGraphEdges::default()
         },
     );
-    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &first.source_hashes);
+    save_as_build(&build_dir, &pairs, &first.source_hashes);
 
     // Second build: the user's source is byte-identical, but `Greetable`
     // now hashes differently (as if its file had just been edited) — the
@@ -328,7 +378,7 @@ fn test_detect_changes_protocol_hash_change_forces_rebuild_of_user() {
     // the last (v2) build. Guards against the combined-key mechanism
     // never converging (e.g. an unstable hash order) once a protocol's
     // hash stops changing.
-    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &second.source_hashes);
+    save_as_build(&build_dir, &pairs, &second.source_hashes);
     let third = detect_changes(
         &source_files,
         &build_dir,
@@ -379,7 +429,7 @@ fn test_detect_changes_rebuilds_when_stub_inputs_change() {
                 ..BuildGraphEdges::default()
             },
         );
-        super::super::super::build_cache::save_beam_hash_cache(&build_dir, &changes.source_hashes);
+        save_as_build(&build_dir, &pairs, &changes.source_hashes);
         changes
     };
 
@@ -552,7 +602,7 @@ fn test_detect_changes_qualified_uses_follows_the_named_packages_protocol() {
                 ..BuildGraphEdges::default()
             },
         );
-        super::super::super::build_cache::save_beam_hash_cache(&build_dir, &changes.source_hashes);
+        save_as_build(&build_dir, &pairs, &changes.source_hashes);
         changes
     };
 
@@ -941,7 +991,7 @@ fn detect_and_record(project: &Utf8Path) -> (Vec<String>, Vec<String>) {
     for (_, module, _) in &pairs {
         write_test_file(&env.build_dir.join(format!("{module}.beam")), "BEAM");
     }
-    super::super::super::build_cache::save_beam_hash_cache(&env.build_dir, &changes.source_hashes);
+    save_as_build(&env.build_dir, &pairs, &changes.source_hashes);
     let names = |files: &[Utf8PathBuf]| {
         let mut v: Vec<String> = files
             .iter()
