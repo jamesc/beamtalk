@@ -116,7 +116,7 @@ Diagnostic summary (42 files):
 
 The summary is suppressed when `--no-warnings` is passed.
 
-`beamtalk test`, `build` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
+`beamtalk test`, `build`, `check` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
 
 `beamtalk lint` prints the same summary at end of run. In `--format json` mode, a `summary` JSON object is emitted as the last line with `totals_by_severity`, `totals_by_category`, `files_checked`, and `total` fields for CI diffing.
 

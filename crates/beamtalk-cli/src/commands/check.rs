@@ -123,7 +123,6 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     let options = &pass2_options;
 
     let file_module_pairs = compute_file_module_pairs(&env)?;
-    crate::diagnostic::collect_fact("files_checked", file_module_pairs.len().into());
 
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
     let check_ctx = new_compile_context(&env, &index, native_type_registry);
@@ -141,6 +140,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // as `build` does.
     let mut all_check_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = stub_diagnostics;
     let mut failed_files = 0usize;
+    let mut files_checked = 0usize;
 
     // Unlike `build` (which stops at the first failing file), check analyses
     // every file so one run reports the whole error surface.
@@ -161,6 +161,8 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
                     continue;
                 }
             };
+        files_checked += 1;
+        crate::diagnostic::collect_fact("files_checked", files_checked.into());
         if diagnostics_are_errors(&file_diags, options, &check_ctx.diagnostics_overrides) {
             error!("Check failed for '{file}'");
             failed_files += 1;

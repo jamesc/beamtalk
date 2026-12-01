@@ -134,7 +134,7 @@ smaller `summary`. `diagnostics` has exactly the record shape documented for
 | `success` | bool | The check passed (exit `0`) |
 | `error` | string \| null | Why the check failed. `null` on success |
 | `diagnostics` | array | As for `build` |
-| `summary.files_checked` | int | Source files analysed; `0` when the check stopped before analysing any |
+| `summary.files_checked` | int | Source files analysed (a file that could not be read is not counted); `0` when the check stopped before analysing any |
 | `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity. Decide failure from `success` |
 
 ## `beamtalk deps list --format json`
