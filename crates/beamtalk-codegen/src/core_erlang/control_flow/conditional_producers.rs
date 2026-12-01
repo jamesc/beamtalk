@@ -938,15 +938,14 @@ impl CoreErlangGenerator {
     /// dispatch clause (which `sys_core_fold` proves unreachable and warns
     /// about on every compile). The one predicate every inline boolean
     /// lowering reads: a Boolean-valued expression
-    /// ([`Self::expression_is_boolean_valued`]) or a recorded guard
-    /// condition, which [`Self::guard_condition_doc`] decides to `true` or
-    /// `false`. Anything else keeps its runtime check and the shared send
+    /// ([`Self::expression_is_boolean_valued`]; [`Self::guard_condition_doc`]
+    /// leaves such a condition unwrapped). Anything else keeps its runtime check and the shared send
     /// fallback ([`Self::boolean_fallback_send`]).
     pub(in crate::core_erlang) fn condition_is_provably_boolean(
         &self,
         condition: &Expression,
     ) -> bool {
-        self.expression_is_boolean_valued(condition) || self.is_guard_condition(condition)
+        self.expression_is_boolean_valued(condition)
     }
 
     /// BT-5590: the head of a boolean `case`'s second clause. A provably
