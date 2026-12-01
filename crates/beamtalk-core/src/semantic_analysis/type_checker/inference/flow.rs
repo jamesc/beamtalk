@@ -291,6 +291,11 @@ impl TypeChecker {
     /// `x :: T` binds `T` intersected with the position. A destructure passes
     /// `false`: its annotations are declarations, applied afterwards by
     /// `bind_annotated_destructure_vars`.
+    ///
+    /// The walk also emits the map-pattern key warning (BT-5361): each
+    /// `Pattern::Map` with a known `position` is checked by
+    /// `warn_map_pattern_keys`, so every caller must pass `Some(position)`.
+    /// Array elements have no position type and are not checked.
     fn narrow_in_position(
         &mut self,
         pattern: &Pattern,
