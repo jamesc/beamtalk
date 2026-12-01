@@ -56,20 +56,38 @@ pub fn beamtalk_binary() -> PathBuf {
 #[allow(dead_code)] // some test binaries don't call every helper
 pub fn beamtalk() -> Command {
     let mut cmd = Command::cargo_bin("beamtalk").expect("beamtalk binary built by cargo");
-    // Pin the compiler port binary so the runtime can find it (tests run against
-    // fixture projects in temp dirs that have no Cargo.toml or target/ directory).
-    // The runtime would normally search for it relative to the project root, but
-    // falls back to this explicit path if set.
-    cmd.env(
-        "BEAMTALK_COMPILER_PORT_BIN",
-        beamtalk_workspace::resolve_sibling_binary("beamtalk-compiler-port")
-            .expect("beamtalk-compiler-port binary not found; run `cargo build` first"),
-    );
-    // Pin the runtime/sysroot to this workspace so tests do not depend on a
-    // system-installed beamtalk. `repl_startup::find_runtime_dir_with_layout`
-    // honours `BEAMTALK_RUNTIME_DIR` first, which keeps `doctor`/`build`/`test`
-    // pointing at the in-repo `runtime/` directory.
-    cmd.env("BEAMTALK_RUNTIME_DIR", runtime_dir())
+    cmd.envs(test_env()).env_remove("RUST_LOG");
+    cmd
+}
+
+/// [`beamtalk`] as a plain `std::process::Command`, for a test that must own
+/// how the child's pipes are read (see [`output_within`]).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn beamtalk_std() -> std::process::Command {
+    let mut cmd = std::process::Command::new(beamtalk_binary());
+    cmd.envs(test_env()).env_remove("RUST_LOG");
+    cmd
+}
+
+/// The environment every `beamtalk` subprocess test runs with (`RUST_LOG`
+/// is removed as well: some tests assert on stderr content).
+fn test_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    vec![
+        // Pin the compiler port binary so the runtime can find it (tests run against
+        // fixture projects in temp dirs that have no Cargo.toml or target/ directory).
+        // The runtime would normally search for it relative to the project root, but
+        // falls back to this explicit path if set.
+        (
+            "BEAMTALK_COMPILER_PORT_BIN",
+            beamtalk_workspace::resolve_sibling_binary("beamtalk-compiler-port")
+                .expect("beamtalk-compiler-port binary not found; run `cargo build` first")
+                .into(),
+        ),
+        // Pin the runtime/sysroot to this workspace so tests do not depend on a
+        // system-installed beamtalk. `repl_startup::find_runtime_dir_with_layout`
+        // honours `BEAMTALK_RUNTIME_DIR` first, which keeps `doctor`/`build`/`test`
+        // pointing at the in-repo `runtime/` directory.
+        ("BEAMTALK_RUNTIME_DIR", runtime_dir().into()),
         // Pin the shared, OTP-version-keyed FFI type-spec cache
         // (`beamtalk_core::ffi_type_specs::shared_otp_cache_dir`) to a
         // fresh directory per invocation instead of letting it default to
@@ -102,21 +120,19 @@ pub fn beamtalk() -> Command {
         // binary exits), and a startup sweep mops up any directory a prior
         // *process* left behind (e.g. Ctrl-C/timeout kill skipped the
         // thread-local `Drop`).
-        .env("BEAMTALK_CACHE_DIR", thread_cache_dir())
+        ("BEAMTALK_CACHE_DIR", thread_cache_dir().into()),
         // Keep any git-backed registry clone in the same per-thread
         // directory rather than the real `~/.beamtalk/registry/`, where each
         // throwaway `file://` test registry would leave a directory behind
         // (BT-3900). The unit-test counterpart is
         // `registry::test_support::IsolatedRegistryCache`.
-        .env(
+        (
             "BEAMTALK_REGISTRY_CACHE_DIR",
-            thread_cache_dir().join("registry"),
-        )
+            thread_cache_dir().join("registry").into(),
+        ),
         // Disable colored output so assertions on text content are stable.
-        .env("NO_COLOR", "1")
-        // Quiet tracing — some tests assert on stderr content.
-        .env_remove("RUST_LOG");
-    cmd
+        ("NO_COLOR", "1".into()),
+    ]
 }
 
 /// Prefix shared by every `BEAMTALK_CACHE_DIR` this helper ever creates, so
@@ -251,6 +267,19 @@ pub fn beamtalk_run() -> Command {
     cmd
 }
 
+/// [`beamtalk_run`] as a plain `std::process::Command` (see [`beamtalk_std`]).
+///
+/// # Panics
+///
+/// Panics if `just build` has not produced the stdlib beams.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn beamtalk_run_std() -> std::process::Command {
+    require_built_stdlib();
+    let mut cmd = beamtalk_std();
+    cmd.arg("run");
+    cmd
+}
+
 /// Create a fresh temp directory holding a minimal Beamtalk library project.
 ///
 /// The project has:
@@ -336,4 +365,118 @@ pub fn write_cross_file_trait_sources(src_dir: &Path) {
          \x20\x20name -> String => \"w\"\n",
     )
     .expect("write Widget.bt");
+}
+
+/// Run `cmd` the way CI, scripts and editor integrations do — stdin closed,
+/// stdout and stderr piped and read to end of output — but give up after
+/// `limit` instead of hanging (BT-5376).
+///
+/// Returns the output once the child has exited *and* both pipes have
+/// reached end of output. `Err` (with whatever was read so far) if that has
+/// not happened within `limit`, saying whether the child itself was still
+/// running or had exited with a descendant still holding its pipes. Either
+/// way the child is killed; a descendant is the caller's to clean up (e.g. a
+/// `workspace stop` guard), which also releases the reader threads.
+///
+/// `assert_cmd`'s own `.timeout()` cannot stand in for this: it bounds the
+/// wait for the child to exit, then joins its pipe readers unbounded, so a
+/// descendant holding a pipe hangs the test anyway.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn output_within(
+    mut cmd: std::process::Command,
+    limit: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::{Arc, Mutex, mpsc};
+
+    let started = std::time::Instant::now();
+    let deadline = started + limit;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn failed: {e}"))?;
+
+    let (eof_tx, eof_rx) = mpsc::channel::<()>();
+    let pipes: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take().expect("piped stdout")),
+        Box::new(child.stderr.take().expect("piped stderr")),
+    ];
+    let buffers: Vec<Arc<Mutex<Vec<u8>>>> = pipes
+        .into_iter()
+        .map(|mut pipe| {
+            let buf = Arc::new(Mutex::new(Vec::new()));
+            let (sink, eof_tx) = (Arc::clone(&buf), eof_tx.clone());
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while let Ok(n @ 1..) = pipe.read(&mut chunk) {
+                    sink.lock().unwrap().extend_from_slice(&chunk[..n]);
+                }
+                let _ = eof_tx.send(());
+            });
+            buf
+        })
+        .collect();
+    drop(eof_tx);
+    let text = |i: usize| String::from_utf8_lossy(&buffers[i].lock().unwrap()).into_owned();
+
+    let mut open_pipes = 2;
+    while open_pipes > 0 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if eof_rx.recv_timeout(left).is_err() {
+            let state = match child.try_wait() {
+                Ok(Some(status)) => format!(
+                    "the child exited ({status}) but its stdout/stderr never reached end of \
+                     output: a process it started still holds the caller's pipes"
+                ),
+                _ => "the child was still running".to_string(),
+            };
+            let _ = child.kill();
+            return Err(format!(
+                "no end of output within {limit:?}; {state}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                text(0),
+                text(1)
+            ));
+        }
+        open_pipes -= 1;
+    }
+    // Both pipes are closed, so the child has exited or is about to.
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| format!("wait failed: {e}"))? {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            return Err(format!(
+                "pipes closed but the child did not exit within {limit:?}\n--- stderr ---\n{}",
+                text(1)
+            ));
+        }
+        // sleep: polling a child that has already closed its pipes for its exit.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: buffers[0].lock().unwrap().clone(),
+        stderr: buffers[1].lock().unwrap().clone(),
+    })
+}
+
+/// Stops the fixture project's workspace on drop, so a failed assertion in
+/// the test body doesn't leak a detached BEAM node between test runs.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub struct WorkspaceStopGuard {
+    pub project_dir: PathBuf,
+}
+
+impl Drop for WorkspaceStopGuard {
+    fn drop(&mut self) {
+        let _ = beamtalk()
+            .current_dir(&self.project_dir)
+            .args(["workspace", "stop"])
+            .timeout(std::time::Duration::from_mins(1))
+            .output();
+    }
 }
