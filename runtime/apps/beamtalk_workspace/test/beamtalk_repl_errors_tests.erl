@@ -381,6 +381,15 @@ ensure_structured_error_class_not_found_test() ->
     ),
     ?assertEqual(#{class => <<"Foo">>}, Result#beamtalk_error.details).
 
+%% BT-5408: a release has no REPL, workspace or `--connect` to point at.
+class_not_found_release_hint_names_no_repl_test() ->
+    E = beamtalk_repl_errors:class_not_found(<<"Bar">>, release),
+    {beamtalk_string, Hint} = E#beamtalk_error.hint,
+    lists:foreach(
+        fun(Banned) -> ?assertEqual(nomatch, binary:match(Hint, Banned)) end,
+        [<<"repl">>, <<"REPL">>, <<"--connect">>, <<"beamtalk run">>, <<"Workspace">>]
+    ).
+
 class_not_found_contexts_test() ->
     [
         begin
@@ -389,7 +398,7 @@ class_not_found_contexts_test() ->
             ?assertEqual({beamtalk_string, <<"Unknown class: Bar">>}, E#beamtalk_error.message),
             ?assertMatch({beamtalk_string, _}, E#beamtalk_error.hint)
         end
-     || Ctx <- [repl, tracing, connect]
+     || Ctx <- [repl, tracing, connect, release]
     ],
     ?assertEqual(<<"Unknown class: Baz">>, beamtalk_repl_errors:class_not_found_message('Baz')).
 
