@@ -310,8 +310,7 @@ fn print_install_instructions() {
         println!("  asdf install erlang {recommended}.0   # asdf version manager");
     } else if cfg!(target_os = "linux") {
         println!(
-            "  sudo apt install erlang           # Debian/Ubuntu (check version is {})",
-            window.display_range()
+            "  # Debian/Ubuntu: the distro `erlang` package is too old; use asdf or the Erlang Solutions / RabbitMQ repos"
         );
         println!("  asdf install erlang {recommended}.0   # asdf version manager");
     } else if cfg!(target_os = "windows") {
