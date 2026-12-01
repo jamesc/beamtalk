@@ -192,6 +192,33 @@ a_child_writing_past_the_limit_is_not_hurt_test_() ->
         ?assert(byte_size(Output) =< Limit + byte_size(Note) + 2, byte_size(Output))
     end).
 
+%% A streaming client (the REPL) prints chunks as they come and never sees the
+%% final buffer, so it is sent the truncation note as a chunk too, once.
+a_streaming_client_is_sent_the_truncation_note_test_() ->
+    with_limits(512, 1, fun() ->
+        Client = self(),
+        {returned, ok} = run_worker(fun() ->
+            Capture = beamtalk_io_capture:start(Client),
+            Me = self(),
+            _Child = spawn(fun() -> Me ! {child, attempt(fun() -> flood_stdout(2000) end)} end),
+            receive
+                {child, done} -> ok
+            after ?WAIT_MS -> error(child_timeout)
+            end,
+            _ = beamtalk_io_capture:stop(Capture),
+            ok
+        end),
+        Chunks = drain_chunks([]),
+        Notes = [C || C <- Chunks, binary:match(C, <<"[output truncated">>) =/= nomatch],
+        ?assertEqual(1, length(Notes))
+    end).
+
+drain_chunks(Acc) ->
+    receive
+        {eval_out, Chunk} -> drain_chunks([Chunk | Acc])
+    after 0 -> lists:reverse(Acc)
+    end.
+
 %% Once the evaluation's own write is refused, so is every later one, however
 %% small: the kept output is whole writes up to the limit, with no gap.
 an_evaluation_refused_once_stays_refused_test_() ->

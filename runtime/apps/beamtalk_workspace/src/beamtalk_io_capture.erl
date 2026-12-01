@@ -152,6 +152,7 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
                             io_capture_loop(NewBuffer, Subscriber, Limit1);
                         {drop, Limit1} ->
                             From ! {io_reply, ReplyAs, Reply},
+                            stream_note_once(Subscriber, Limit, Limit1),
                             io_capture_loop(Buffer, Subscriber, Limit1);
                         over ->
                             From ! {io_reply, ReplyAs, {error, eval_output_limit}},
@@ -182,7 +183,8 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
 %% kept so far. At most the limit is ever kept, whoever wrote it. Only the
 %% evaluation's own writes (the owner's) count towards its limit: the owner's
 %% write past it is refused (`over`), and so is every owner write after that,
-%% so the kept output never has a gap. A write that is accepted but does not
+%% so none of the evaluation's own later writes are kept after a refused one
+%% (a child's may still fit). A write that is accepted but does not
 %% fit in what is kept (a child's, or the owner's once children filled the
 %% buffer) is dropped, and the output is marked truncated.
 -spec charge(pid(), non_neg_integer(), non_neg_integer(), output_limit()) ->
@@ -211,14 +213,27 @@ keep_if_room(_Added, _Held, Limit) ->
 %% evaluation was not failed for were dropped (an over-limit evaluation's
 %% error already says its output was truncated).
 -spec kept_output(binary(), output_limit()) -> binary().
-kept_output(Buffer, #{dropped := true, over := false, bytes := Bytes}) ->
-    Mb = Bytes div beamtalk_eval_limits:mb_to_bytes(1),
-    Note = io_lib:format(
-        "~n[output truncated: the evaluation output limit (~B MB) was reached]~n", [Mb]
-    ),
-    <<Buffer/binary, (iolist_to_binary(Note))/binary>>;
+kept_output(Buffer, #{dropped := true, over := false} = Limit) ->
+    <<Buffer/binary, (truncation_note(Limit))/binary>>;
 kept_output(Buffer, _Limit) ->
     Buffer.
+
+-spec truncation_note(output_limit()) -> binary().
+truncation_note(#{bytes := Bytes}) ->
+    Mb = Bytes div beamtalk_eval_limits:mb_to_bytes(1),
+    iolist_to_binary(
+        io_lib:format("~n[output truncated: the evaluation output limit (~B MB) was reached]~n", [
+            Mb
+        ])
+    ).
+
+%% Stream the truncation note the first time output is dropped: a streaming
+%% client (the REPL) prints chunks and never sees the final buffer.
+-spec stream_note_once(pid() | undefined, output_limit(), output_limit()) -> ok.
+stream_note_once(Subscriber, #{dropped := false}, #{dropped := true} = Limit1) ->
+    forward_chunk(Subscriber, <<>>, truncation_note(Limit1));
+stream_note_once(_Subscriber, _Limit, _Limit1) ->
+    ok.
 
 -spec demonitor_owner(output_limit()) -> ok.
 demonitor_owner(#{ref := Ref}) ->
