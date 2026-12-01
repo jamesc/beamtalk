@@ -160,26 +160,9 @@ fn run_add(
     // escaped: a Windows path (`..\lib\foo`) or a ref with a quote must not
     // produce invalid TOML or inject keys.
     let (toml_fragment, source_display, lock_entry) = if let Some(path_str) = path {
-        let fragment = format!("{name} = {{ path = \"{}\" }}", escape_toml_string(path_str));
-
-        // Validate the path exists
-        let resolved = project_root.join(path_str);
-        if !resolved.exists() {
-            miette::bail!(
-                "Path dependency '{name}' directory does not exist: {resolved}\n  \
-                 (resolved from '{path_str}' relative to '{project_root}')"
-            );
-        }
-
-        // Validate it contains a beamtalk.toml
-        let dep_manifest = resolved.join("beamtalk.toml");
-        if !dep_manifest.exists() {
-            miette::bail!(
-                "Path dependency '{name}' directory does not contain a beamtalk.toml: {resolved}"
-            );
-        }
-
-        (fragment, format!("path: {path_str}"), None)
+        let (fragment, display) =
+            add_path_dependency(project_root, name, &manifest.package.name, path_str)?;
+        (fragment, display, None)
     } else if let Some(url) = git_url {
         let (ref_key, ref_value, ref_display) = if let Some(t) = &tag {
             ("tag", t.as_str(), format!("tag: {t}"))
@@ -202,6 +185,11 @@ fn run_add(
         // Resolve the git dep to validate URL and ref, and get the SHA
         let reference = build_git_reference(tag, branch, rev)?;
         let resolved = git::resolve_git_dep(name, url, &reference, project_root, None)?;
+        // The fetched package must be the one `name` says, or every later
+        // command refuses the manifest this would write (BT-5399).
+        discard_checkout_on_error(&resolved.checkout_path, || {
+            check_added_package_name(name, &manifest.package.name, &resolved.checkout_path)
+        })?;
         info!(
             name,
             sha = %resolved.resolved_sha,
@@ -225,8 +213,13 @@ fn run_add(
         // No --path or --git — resolve the dependency through the package
         // registry: pin to --version if given, else the latest published
         // release.
-        let (fragment, display, entry) =
-            add_registry_dependency(project_root, name, version, manifest.registry.as_ref())?;
+        let (fragment, display, entry) = add_registry_dependency(
+            project_root,
+            name,
+            &manifest.package.name,
+            version,
+            manifest.registry.as_ref(),
+        )?;
         (fragment, display, Some(entry))
     };
 
@@ -266,6 +259,40 @@ fn run_add(
     Ok(())
 }
 
+/// Validate a `deps add --path` directory and build its manifest fragment.
+///
+/// Returns the `beamtalk.toml` fragment and the "Added dependency" display.
+fn add_path_dependency(
+    project_root: &Utf8Path,
+    name: &str,
+    root_name: &str,
+    path_str: &str,
+) -> Result<(String, String)> {
+    let fragment = format!("{name} = {{ path = \"{}\" }}", escape_toml_string(path_str));
+
+    // Validate the path exists
+    let resolved = project_root.join(path_str);
+    if !resolved.exists() {
+        miette::bail!(
+            "Path dependency '{name}' directory does not exist: {resolved}\n  \
+             (resolved from '{path_str}' relative to '{project_root}')"
+        );
+    }
+
+    // Validate it contains a beamtalk.toml
+    let dep_manifest = resolved.join("beamtalk.toml");
+    if !dep_manifest.exists() {
+        miette::bail!(
+            "Path dependency '{name}' directory does not contain a beamtalk.toml: {resolved}"
+        );
+    }
+    // ...naming the package it is added as, or the next build refuses
+    // the manifest this would write (BT-5403).
+    check_added_package_name(name, root_name, &resolved)?;
+
+    Ok((fragment, format!("path: {path_str}")))
+}
+
 /// Resolve `name` (optionally pinned to `version`, else the latest published
 /// release) through the package registry, fetch it via the ordinary git
 /// machinery, and record it in the lockfile.
@@ -275,6 +302,7 @@ fn run_add(
 fn add_registry_dependency(
     project_root: &Utf8Path,
     name: &str,
+    root_name: &str,
     version: Option<&str>,
     registry_config: Option<&manifest::RegistryConfig>,
 ) -> Result<(String, String, LockEntry)> {
@@ -312,13 +340,16 @@ fn add_registry_dependency(
     // package whose tag and beamtalk.toml have drifted apart) right now,
     // rather than leaving it to surface on the next `beamtalk build` — the
     // same check `graph.rs` runs on every resolve.
-    super::graph::validate_checkout_version(
-        name,
-        &release.version,
-        &resolved.checkout_path,
-        &release.git,
-        &reference,
-    )?;
+    discard_checkout_on_error(&resolved.checkout_path, || {
+        super::graph::validate_checkout_version(
+            name,
+            &release.version,
+            &resolved.checkout_path,
+            &release.git,
+            &reference,
+        )?;
+        check_added_package_name(name, root_name, &resolved.checkout_path)
+    })?;
 
     info!(
         name,
@@ -345,6 +376,36 @@ fn add_registry_dependency(
         &resolved.resolved_sha[..7.min(resolved.resolved_sha.len())]
     );
     Ok((fragment, display, lock_entry))
+}
+
+/// Refuse a package in `dep_root` whose own name is not `name`, with the
+/// message `build` gives for the same manifest (BT-5399, BT-5403).
+fn check_added_package_name(name: &str, root_name: &str, dep_root: &Utf8Path) -> Result<()> {
+    let dep_manifest_path = dep_root.join("beamtalk.toml");
+    let dep_manifest = manifest::parse_dependency_manifest_full(&dep_manifest_path)
+        .wrap_err_with(|| format!("Failed to parse manifest for dependency '{name}'"))?;
+    super::graph::check_package_name(
+        name,
+        root_name,
+        &dep_manifest.package.name,
+        &dep_manifest_path,
+    )
+}
+
+/// Run `check` on a checkout `deps add` has just fetched, removing the
+/// checkout if it fails: nothing refers to it, so a refused add leaves no
+/// `_build/deps/<name>` behind.
+fn discard_checkout_on_error(
+    checkout: &Utf8Path,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let result = check();
+    if result.is_err()
+        && let Err(err) = std::fs::remove_dir_all(checkout)
+    {
+        tracing::debug!(%checkout, error = %err, "Could not remove refused checkout");
+    }
+    result
 }
 
 /// Build a `GitReference` from optional tag/branch/rev flags.
@@ -976,7 +1037,13 @@ supervisor = \"AppSup\"
     #[test]
     fn test_add_path_dep_with_backslash_is_escaped() {
         let (_dir, root) = create_project("my_app");
-        create_path_dep(&root, "lib\\foo");
+        let dep_dir = root.join("lib\\foo");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        std::fs::write(
+            dep_dir.join("beamtalk.toml"),
+            "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
 
         run_add(&root, "foo", Some("lib\\foo"), None, None, None, None, None).unwrap();
 
@@ -1160,6 +1227,61 @@ utils = { path = \"utils\" }
         let lock_content = std::fs::read_to_string(root.join(LOCKFILE_NAME)).unwrap();
         assert!(lock_content.contains("json_lib"));
         assert!(lock_content.contains("tag:v1.0.0"));
+    }
+
+    /// BT-5399: `deps add NAME --git` refuses a package whose own name is not
+    /// NAME, before writing anything, and leaves no checkout behind.
+    #[test]
+    fn test_add_git_dep_rejects_mismatched_package_name() {
+        let (_dir, root) = create_project("consumer");
+        let before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
+        let (_git_dir, url, _sha) = create_git_dep("libdep", "1.0.0");
+
+        let err = run_add(
+            &root,
+            "wrongname",
+            None,
+            Some(&url),
+            None,
+            Some("v1.0.0".to_string()),
+            None,
+            None,
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("mismatched package name"), "{msg}");
+        assert!(msg.contains("libdep"), "{msg}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("beamtalk.toml")).unwrap(),
+            before
+        );
+        assert!(!root.join(LOCKFILE_NAME).exists());
+        assert!(
+            !beamtalk_core::build_layout::BuildLayout::new(&root)
+                .dep_checkout_dir("wrongname")
+                .exists(),
+            "a refused add left its checkout behind"
+        );
+    }
+
+    /// BT-5403: `deps add NAME --path DIR` refuses a directory whose package
+    /// is not NAME (including the project itself under another name).
+    #[test]
+    fn test_add_path_dep_rejects_mismatched_package_name() {
+        let (_dir, root) = create_project("selfdep");
+        create_path_dep(&root, "utils");
+        let before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
+
+        for (name, path, found) in [("other", ".", "selfdep"), ("helpers", "utils", "utils")] {
+            let err = run_add(&root, name, Some(path), None, None, None, None, None).unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("mismatched package name"), "{name}: {msg}");
+            assert!(msg.contains(name) && msg.contains(found), "{name}: {msg}");
+            assert_eq!(
+                std::fs::read_to_string(root.join("beamtalk.toml")).unwrap(),
+                before
+            );
+        }
     }
 
     // -----------------------------------------------------------------------
