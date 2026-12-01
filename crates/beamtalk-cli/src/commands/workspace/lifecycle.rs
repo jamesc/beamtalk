@@ -430,22 +430,22 @@ impl std::fmt::Display for WorkspaceKind {
 }
 
 /// Running status of a workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceStatus {
     /// The workspace BEAM node is alive and reachable.
     Running,
     /// The workspace has no running BEAM node.
     Stopped,
-    /// The workspace's node went away without a clean stop (killed, crashed,
-    /// host reboot): its `node.info` is still on disk but nothing answers on
-    /// the recorded port (BT-5401). `workspace stop` removes `node.info`, so a
-    /// cleanly stopped workspace is never stale. `prune` removes stale
-    /// workspaces; starting the workspace again also clears it.
+    // BT-5401: a stale workspace still has its `node.info` but nothing
+    // answers on the recorded port and its process is gone. `workspace stop`
+    // removes `node.info`, so a cleanly stopped workspace is never stale.
+    /// The node exited without `workspace stop` (killed or crashed); `prune` removes it
     Stale,
-    /// The node's process is alive (same PID, same start time) but it does
-    /// not answer on its recorded port: hung, or wedged mid-shutdown. Not
-    /// pruned (its directory is in use) and not restartable until it exits.
+    // The recorded process is alive (same PID and start time) but its port
+    // is silent: hung, or wedged mid-shutdown. Not pruned (its directory is
+    // in use) and not restartable until it exits.
+    /// The node's process is alive but not answering; `stop --force` kills it
     Unresponsive,
 }
 

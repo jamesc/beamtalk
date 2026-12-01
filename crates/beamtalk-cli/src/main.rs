@@ -604,6 +604,10 @@ fn run() -> Result<()> {
 
         let _ = tracing_subscriber::fmt()
             .with_env_filter(env_filter)
+            // Diagnostics go to stderr; stdout is program output and machine
+            // formats only (ADR 0154 § 5, BT-5371).
+            .with_writer(std::io::stderr)
+            .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
             .try_init();
     }
 

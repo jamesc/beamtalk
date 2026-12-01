@@ -36,11 +36,28 @@ List all workspaces
 Usage: beamtalk workspace list [OPTIONS]
 
 Options:
-      --format <FORMAT>    Output format (`text` or `json` for machine-readable consumption) [default: text]
-  -v, --verbose...         Increase logging verbosity (-v: debug, -vv+: trace)
-      --status <STATUS>    Only show workspaces with this status (`running`, `stopped`, `stale` or `unresponsive`)
-      --project <PROJECT>  Only show workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
-  -h, --help               Print help
+      --format <FORMAT>
+          Output format (`text` or `json` for machine-readable consumption)
+          
+          [default: text]
+
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+
+      --status <STATUS>
+          Only show workspaces with this status (`running`, `stopped`, `stale` or `unresponsive`)
+
+          Possible values:
+          - running:      The workspace BEAM node is alive and reachable
+          - stopped:      The workspace has no running BEAM node
+          - stale:        The node exited without `workspace stop` (killed or crashed); `prune` removes it
+          - unresponsive: The node's process is alive but not answering; `stop --force` kills it
+
+      --project <PROJECT>
+          Only show workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `beamtalk workspace stop`
