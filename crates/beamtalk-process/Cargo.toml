@@ -18,5 +18,9 @@ categories = ["development-tools"]
 # why: Win32 Job Object, thread-snapshot and process APIs behind `winjob`
 windows-sys.workspace = true
 
+[dev-dependencies]
+# why: a real file handle for `std_handles`'s Windows test
+tempfile.workspace = true
+
 [lints]
 workspace = true

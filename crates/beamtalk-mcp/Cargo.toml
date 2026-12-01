@@ -62,6 +62,9 @@ camino.workspace = true
 
 # Shared workspace utilities (ID generation, port/cookie file I/O)
 beamtalk-workspace.workspace = true
+# why: BT-5376 -- keep our stdio out of the `beamtalk repl` / workspace node
+# that `--start` launches, so a caller's pipe never stays open after us (Windows)
+beamtalk-process.workspace = true
 
 # why: the platform home directory (`USERPROFILE` on Windows, not only `HOME`)
 # for the path policy's refuse-home guard (BT-5185)
