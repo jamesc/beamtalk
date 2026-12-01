@@ -182,7 +182,7 @@ limit_error(Message, Key) ->
             Key,
             <<
                 " under [workspace] in beamtalk.toml (0 means unlimited) "
-                "and restart the workspace."
+                "and restart the workspace (or the REPL)."
             >>
         ])
     ).

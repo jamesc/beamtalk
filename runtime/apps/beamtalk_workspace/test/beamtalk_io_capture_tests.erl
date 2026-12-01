@@ -212,7 +212,7 @@ io_capture_loop_forwards_chunk_to_subscriber_test() ->
             owner => undefined,
             bytes => unlimited,
             owner_bytes => 0,
-            other_bytes => 0,
+            dropped => false,
             over => false,
             ref => make_ref(),
             old_gl => group_leader()

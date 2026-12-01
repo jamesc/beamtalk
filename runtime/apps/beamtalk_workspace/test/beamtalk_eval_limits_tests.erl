@@ -165,7 +165,7 @@ stdout_flood_stops_at_the_output_limit_test_() ->
 %% past the limit are dropped, not refused: it is not the evaluation.
 a_child_writing_past_the_limit_is_not_hurt_test_() ->
     with_limits(512, 1, fun() ->
-        {returned, {ChildResult, OwnWrite, Exceeded}} = run_worker(fun() ->
+        {returned, {ChildResult, OwnWrite, Exceeded, Output}} = run_worker(fun() ->
             Capture = beamtalk_io_capture:start(undefined),
             Self = self(),
             _Child = spawn(fun() -> Self ! {child, attempt(fun() -> flood_stdout(2000) end)} end),
@@ -178,12 +178,33 @@ a_child_writing_past_the_limit_is_not_hurt_test_() ->
             %% still goes through, and the evaluation is not over its limit.
             %% (1000 bytes: more than the room the child's writes leave.)
             Own = attempt(fun() -> io:put_chars(binary:copy(<<"m">>, 1000)) end),
-            _ = beamtalk_io_capture:stop(Capture),
-            {ChildR, Own, beamtalk_eval_limits:output_exceeded()}
+            Output = beamtalk_io_capture:stop(Capture),
+            {ChildR, Own, beamtalk_eval_limits:output_exceeded(), Output}
         end),
         ?assertEqual(done, ChildResult),
         ?assertEqual(ok, OwnWrite),
-        ?assertEqual(false, Exceeded)
+        ?assertEqual(false, Exceeded),
+        %% At most the limit is kept, whoever wrote it, and the output says
+        %% it was cut short.
+        Limit = beamtalk_eval_limits:mb_to_bytes(1),
+        Note = <<"[output truncated: the evaluation output limit (1 MB) was reached]">>,
+        ?assertNotEqual(nomatch, binary:match(Output, Note)),
+        ?assert(byte_size(Output) =< Limit + byte_size(Note) + 2, byte_size(Output))
+    end).
+
+%% Once the evaluation's own write is refused, so is every later one, however
+%% small: the kept output is whole writes up to the limit, with no gap.
+an_evaluation_refused_once_stays_refused_test_() ->
+    with_limits(512, 1, fun() ->
+        {returned, {After, Output}} = run_worker(fun() ->
+            Capture = beamtalk_io_capture:start(undefined),
+            {raised, _, _} = attempt(fun() -> flood_stdout(100000) end),
+            Small = attempt(fun() -> io:put_chars(<<"done">>) end),
+            {Small, beamtalk_io_capture:stop(Capture)}
+        end),
+        ?assertMatch({raised, _, _}, After),
+        ?assertEqual(nomatch, binary:match(Output, <<"done">>)),
+        ?assertEqual(0, byte_size(Output) rem 1000)
     end).
 
 %% A worker with no heap limit (a connected `run`) that is killed gets the

@@ -68,7 +68,7 @@ start(Subscriber) ->
             old_gl => OldGL,
             bytes => Bytes,
             owner_bytes => 0,
-            other_bytes => 0,
+            dropped => false,
             over => false
         },
         io_capture_loop(<<>>, Subscriber, Limit)
@@ -145,20 +145,22 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
                 false ->
                     {Reply, NewBuffer} = handle_io_request(Request, Buffer),
                     Added = byte_size(NewBuffer) - byte_size(Buffer),
-                    case charge(From, Added, Limit) of
-                        {ok, Limit1} ->
+                    case charge(From, Added, byte_size(Buffer), Limit) of
+                        {keep, Limit1} ->
                             From ! {io_reply, ReplyAs, Reply},
                             forward_chunk(Subscriber, Buffer, NewBuffer),
                             io_capture_loop(NewBuffer, Subscriber, Limit1);
+                        {drop, Limit1} ->
+                            From ! {io_reply, ReplyAs, Reply},
+                            io_capture_loop(Buffer, Subscriber, Limit1);
                         over ->
-                            {Reply1, Limit1} = over_limit(From, Limit),
-                            From ! {io_reply, ReplyAs, Reply1},
-                            io_capture_loop(Buffer, Subscriber, Limit1)
+                            From ! {io_reply, ReplyAs, {error, eval_output_limit}},
+                            io_capture_loop(Buffer, Subscriber, Limit#{over => true})
                     end
             end;
         {get_captured, Pid, OldGL} ->
             demonitor_owner(Limit),
-            Pid ! {captured_output, Buffer, maps:get(over, Limit)},
+            Pid ! {captured_output, kept_output(Buffer, Limit), maps:get(over, Limit)},
             io_passthrough_loop(OldGL);
         {'DOWN', Ref, process, _Owner, _Reason} when Ref =:= map_get(ref, Limit) ->
             OldGL = map_get(old_gl, Limit),
@@ -170,36 +172,53 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
     owner := pid() | undefined,
     bytes := pos_integer() | unlimited,
     owner_bytes := non_neg_integer(),
-    other_bytes := non_neg_integer(),
+    dropped := boolean(),
     over := boolean(),
     ref := reference(),
     old_gl := pid()
 }.
 
-%% Count `Added` bytes from `From` towards the limit. The evaluation's own
-%% writes (the owner's) and those of the processes it started are counted
-%% apart, each up to the limit: only the evaluation's own output can put it
-%% over its limit, and the buffer stays at most twice the limit.
--spec charge(pid(), non_neg_integer(), output_limit()) -> {ok, output_limit()} | over.
-charge(_From, _Added, #{bytes := unlimited} = Limit) ->
-    {ok, Limit};
-charge(From, Added, #{owner := Owner, bytes := Bytes} = Limit) ->
-    Key =
-        case From of
-            Owner -> owner_bytes;
-            _ -> other_bytes
-        end,
-    Total = maps:get(Key, Limit) + Added,
-    case Total =< Bytes of
-        true -> {ok, Limit#{Key => Total}};
-        false -> over
-    end.
+%% What to do with a write of `Added` bytes from `From`, with `Held` bytes
+%% kept so far. At most the limit is ever kept, whoever wrote it. Only the
+%% evaluation's own writes (the owner's) count towards its limit: the owner's
+%% write past it is refused (`over`), and so is every owner write after that,
+%% so the kept output never has a gap. A write that is accepted but does not
+%% fit in what is kept (a child's, or the owner's once children filled the
+%% buffer) is dropped, and the output is marked truncated.
+-spec charge(pid(), non_neg_integer(), non_neg_integer(), output_limit()) ->
+    {keep | drop, output_limit()} | over.
+charge(_From, _Added, _Held, #{bytes := unlimited} = Limit) ->
+    {keep, Limit};
+charge(Owner, _Added, _Held, #{owner := Owner, over := true}) ->
+    over;
+charge(Owner, Added, Held, #{owner := Owner, bytes := Bytes, owner_bytes := Own} = Limit) when
+    Own + Added =< Bytes
+->
+    keep_if_room(Added, Held, Limit#{owner_bytes => Own + Added});
+charge(Owner, _Added, _Held, #{owner := Owner}) ->
+    over;
+charge(_Child, Added, Held, Limit) ->
+    keep_if_room(Added, Held, Limit).
 
-%% A write past the limit: the owner's fails, and marks the evaluation over
-%% its limit; any other writer's is dropped.
--spec over_limit(pid(), output_limit()) -> {ok | {error, eval_output_limit}, output_limit()}.
-over_limit(Owner, #{owner := Owner} = Limit) -> {{error, eval_output_limit}, Limit#{over => true}};
-over_limit(_From, Limit) -> {ok, Limit}.
+-spec keep_if_room(non_neg_integer(), non_neg_integer(), output_limit()) ->
+    {keep | drop, output_limit()}.
+keep_if_room(Added, Held, #{bytes := Bytes} = Limit) when Held + Added =< Bytes ->
+    {keep, Limit};
+keep_if_room(_Added, _Held, Limit) ->
+    {drop, Limit#{dropped => true}}.
+
+%% The output to hand back: what was kept, with a note when writes the
+%% evaluation was not failed for were dropped (an over-limit evaluation's
+%% error already says its output was truncated).
+-spec kept_output(binary(), output_limit()) -> binary().
+kept_output(Buffer, #{dropped := true, over := false, bytes := Bytes}) ->
+    Mb = Bytes div beamtalk_eval_limits:mb_to_bytes(1),
+    Note = io_lib:format(
+        "~n[output truncated: the evaluation output limit (~B MB) was reached]~n", [Mb]
+    ),
+    <<Buffer/binary, (iolist_to_binary(Note))/binary>>;
+kept_output(Buffer, _Limit) ->
+    Buffer.
 
 -spec demonitor_owner(output_limit()) -> ok.
 demonitor_owner(#{ref := Ref}) ->
