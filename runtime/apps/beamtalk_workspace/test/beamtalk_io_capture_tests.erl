@@ -209,7 +209,11 @@ io_capture_loop_forwards_chunk_to_subscriber_test() ->
     ReplyAs = make_ref(),
     LoopPid = spawn(fun() ->
         beamtalk_io_capture:io_capture_loop(<<>>, Self, #{
-            owner => undefined, bytes => unlimited, over => false
+            owner => undefined,
+            bytes => unlimited,
+            over => false,
+            ref => make_ref(),
+            old_gl => group_leader()
         })
     end),
     try

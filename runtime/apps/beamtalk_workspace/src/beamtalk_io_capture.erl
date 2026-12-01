@@ -149,7 +149,7 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
             end;
         {get_captured, Pid, OldGL} ->
             demonitor_owner(Limit),
-            Pid ! {captured_output, Buffer, maps:get(over, Limit, false)},
+            Pid ! {captured_output, Buffer, maps:get(over, Limit)},
             io_passthrough_loop(OldGL);
         {'DOWN', Ref, process, _Owner, _Reason} when Ref =:= map_get(ref, Limit) ->
             OldGL = map_get(old_gl, Limit),
@@ -161,8 +161,8 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
     owner := pid() | undefined,
     bytes := pos_integer() | unlimited,
     over := boolean(),
-    ref => reference(),
-    old_gl => pid()
+    ref := reference(),
+    old_gl := pid()
 }.
 
 -spec within_limit(binary(), output_limit()) -> boolean().
@@ -178,8 +178,6 @@ over_limit(_From, Limit) -> {ok, Limit}.
 -spec demonitor_owner(output_limit()) -> ok.
 demonitor_owner(#{ref := Ref}) ->
     erlang:demonitor(Ref, [flush]),
-    ok;
-demonitor_owner(_Limit) ->
     ok.
 
 %% Forward the chunk `NewBuffer` added to `Buffer` to a streaming subscriber.
