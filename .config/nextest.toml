@@ -5,3 +5,8 @@
 
 [profile.coverage.junit]
 path = "junit.xml"
+
+# TEMPORARY (BT-5648 diagnosis, to be reverted before merge): name the test
+# that hangs on the macOS platform-check leg.
+[profile.default]
+slow-timeout = { period = "120s", terminate-after = 5 }
