@@ -381,6 +381,28 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
       assert tab.base == "foo => 42"
     end
 
+    test "BT-5421: a class-side tab saves on the class side" do
+      id = "method:Greeter:class:motto"
+      tabs = [method_tab(id, "Greeter", "motto", side: "class")]
+      socket = base_socket(%{tabs: tabs, active_tab: id})
+
+      {:noreply, socket} =
+        MethodEditor.handle_event(
+          "save_method",
+          %{
+            "class" => "Greeter",
+            "selector" => "motto",
+            "source" => "class motto => \"after\"",
+            "tab" => id
+          },
+          socket
+        )
+
+      assert socket.assigns.save_error == nil
+      assert {:save, "Greeter", "motto", "class"} in StubWorkspaceClient.calls()
+      refute {:save, "Greeter", "motto", "instance"} in StubWorkspaceClient.calls()
+    end
+
     test "BT-5206: a save whose ChangeLog entry was not recorded shows the warnings" do
       StubWorkspaceClient.put_save_warnings([
         "The change is live, but ChangeLog append failed: disk full"

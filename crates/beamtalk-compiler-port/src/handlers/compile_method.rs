@@ -205,6 +205,16 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         Ok(method) => method,
         Err(resp) => return resp,
     };
+    // A header that says `class` is a class-side method. Compiling it onto the
+    // instance side would install it on the wrong side and leave the
+    // class-side method untouched (BT-5421), so refuse it loudly; the caller
+    // passes the side (`is_class_method`) it means.
+    if method.is_class_method && !is_class_method {
+        return error_response(&[format!(
+            "`class {}` is a class-side method; save it on the class side",
+            method.selector.name()
+        )]);
+    }
 
     // The recorded form + selector come straight from the parsed AST, so the
     // source the workspace records is exactly what `unparse_method` re-emits.

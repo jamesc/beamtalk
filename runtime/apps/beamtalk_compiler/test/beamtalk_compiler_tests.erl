@@ -29,6 +29,8 @@ compiler_test_() ->
         {"compile_expression with invalid source returns error", fun compile_expression_error/0},
         {"compile_expression with empty source returns error", fun compile_expression_empty/0},
         {"compile file succeeds", fun compile_file_succeeds/0},
+        {"a tagged-receiver send compiles with no BEAM warnings (BT-5420)",
+            fun compile_file_tagged_send_has_no_beam_warnings/0},
         {"compile file with stdlib mode", fun compile_file_stdlib_mode/0},
         {"compile file with invalid source returns error", fun compile_file_error/0},
         {"compile file with no class returns error", fun compile_file_no_class/0},
@@ -604,3 +606,28 @@ load_command_vocabulary_corpus() ->
         "fixtures",
         "compiler_port_command_vocabulary_corpus.json"
     ]).
+
+%% BT-5420: a send to a receiver typed as a tagged-map class (`Node current
+%% name`), and the operator guards, lowered to `case is_map(R) of true -> ...; false -> ...; Other ->
+%% error(case_clause)`. `is_map/1` answers a boolean, so the last clause can
+%% never match and `sys_core_fold` warned on every live compile of such a
+%% class ("no_file: Warning: this clause cannot match ...").
+compile_file_tagged_send_has_no_beam_warnings() ->
+    %% Also the operator guards built on the same boolean type-test `case`:
+    %% a comparison on an untyped receiver, a number receiver against an
+    %% untyped right operand, arithmetic coercion and a `String` comparison.
+    Source = <<
+        "Object subclass: Bt5420Crop\n"
+        "  class grownOn => Node current name\n"
+        "  class gt: x => x > 0\n"
+        "  class lt: x => 3 < x\n"
+        "  class plus: x => 1 + x\n"
+        "  class before: x :: String => x < \"b\"\n"
+    >>,
+    {ok, #{core_erlang := Core}} = beamtalk_compiler:compile(Source, #{}),
+    {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
+    {ok, Forms} = core_parse:parse(Tokens),
+    ?assertMatch(
+        {ok, _, _, []},
+        compile:forms(Forms, [from_core, binary, return_errors, return_warnings])
+    ).

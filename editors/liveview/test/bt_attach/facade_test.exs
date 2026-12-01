@@ -23,7 +23,7 @@ defmodule BtAttach.FacadeTest do
     def actors, do: record({:actors}) && {:ok, []}
     def sessions, do: record({:sessions}) && {:ok, [%{id: "s1"}]}
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
-    def save_method(c, s, src), do: record({:save, c, s, src}) && {:ok, c}
+    def save_method(c, s, src, side), do: record({:save, c, s, src, side}) && {:ok, c}
     def load_source(pid, src), do: record({:load_source, pid, src}) && {:ok, [], []}
 
     # ADR 0082 Phase 5 (BT-2293): the New File + ChangeLog revert affordances.

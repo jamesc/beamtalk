@@ -137,12 +137,10 @@ Print a `compile:forms/2' `Warnings' list (from `return_warnings') to
 `standard_error' via [`format_warnings/1`](`format_warnings/1`), or do
 nothing for an empty list.
 
-Shared sink-selection wrapper for `beamtalk_build_worker' and
-`beamtalk_compiler_server' — both call this directly after `compile:forms'
-returns the `{ok, ModuleName, Binary, Warnings}' or `{error, Errors,
-Warnings}' shape, so the two never drift on *where* warnings get printed,
-matching `format_warnings/1' already doing so for *how* they get
-formatted.
+The sink for `beamtalk_build_worker' (the batch `beamtalk build' worker),
+called directly after `compile:forms' returns. `beamtalk_compiler_server'
+runs inside a live node and logs its warnings instead (BT-5420); both share
+`format_warnings/1' for *how* they are formatted.
 """.
 -spec print_warnings([{file:filename() | string() | binary(), [tuple()]}]) -> ok.
 print_warnings([]) ->
