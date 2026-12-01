@@ -125,7 +125,7 @@ fn if_true_if_false_pure_inlines_both_branches() {
     let scope = case_scope(&code);
 
     assert_eq!(
-        arm_between(scope, "<'true'> when 'true' ->", "<'false'>"),
+        arm_between(scope, "<'true'> when 'true' ->", "<_> when"),
         "1",
         "true arm must inline the block body. Got:\n{code}"
     );
@@ -133,10 +133,6 @@ fn if_true_if_false_pure_inlines_both_branches() {
         arm_between(scope, "<_> when 'true' ->", "end"),
         "2",
         "false arm must inline the block body. Got:\n{code}"
-    );
-    assert!(
-        !boolean_arms(scope).contains("beamtalk_message_dispatch':'send'"),
-        "Boolean arms must hold no dynamic send. Got:\n{code}"
     );
     assert!(
         !code.contains("CondNoMatch") && !code.contains("beamtalk_message_dispatch':'send'"),
