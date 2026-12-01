@@ -98,6 +98,61 @@ pub fn root_package_fragment(root_package: Option<&str>) -> String {
     }
 }
 
+/// Build the Erlang fragment that sets a workspace's per-evaluation limits
+/// (BT-5418) from the project's `[eval]` section: the
+/// `eval_max_heap_mb` and `eval_max_output_mb` application env of
+/// `beamtalk_workspace`, in MB, `0` meaning unlimited. A limit the project
+/// leaves unset is not written, so the workspace's default applies.
+/// `persistent` keeps the values when the application is loaded afterwards.
+pub fn eval_limits_fragment(heap_mb: Option<u32>, output_mb: Option<u32>) -> String {
+    [
+        ("eval_max_heap_mb", heap_mb),
+        ("eval_max_output_mb", output_mb),
+    ]
+    .into_iter()
+    .filter_map(|(key, mb)| {
+        mb.map(|mb| {
+            format!(
+                "application:set_env(beamtalk_workspace, {key}, {mb}, [{{persistent, true}}]), "
+            )
+        })
+    })
+    .collect()
+}
+
+/// The `[eval]` settings of the project at `project_path` (BT-5418): the
+/// defaults when it has no `beamtalk.toml` (a REPL started outside a
+/// project). A manifest that cannot be read is warned about and the defaults
+/// used: a broken manifest must not keep the REPL, where it gets fixed, from
+/// starting.
+pub fn project_eval_settings(
+    project_path: &std::path::Path,
+) -> beamtalk_package::manifest::EvalSettings {
+    let defaults = beamtalk_package::manifest::EvalSettings::default();
+    let Ok(manifest) = camino::Utf8PathBuf::from_path_buf(project_path.join("beamtalk.toml"))
+    else {
+        return defaults;
+    };
+    if !manifest.is_file() {
+        return defaults;
+    }
+    beamtalk_package::manifest::read_eval_settings(&manifest).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: using the default evaluation limits; could not read [eval] from \
+             '{manifest}': {e}"
+        );
+        defaults
+    })
+}
+
+/// [`eval_limits_fragment`] for the project at `project_path`: every launcher
+/// that starts a workspace node (detached or foreground) sets the limits
+/// through this one function (BT-5418).
+pub fn project_eval_limits_fragment(project_path: &std::path::Path) -> String {
+    let settings = project_eval_settings(project_path);
+    eval_limits_fragment(settings.max_heap_mb, settings.max_output_mb)
+}
+
 /// Build the Erlang fragment that marks the root package ambiguous
 /// (`beamtalk test` over several packages, BT-3651).
 pub const AMBIGUOUS_ROOT_PACKAGE_FRAGMENT: &str = "beamtalk_package:set_ambiguous_root_package(), ";
@@ -289,6 +344,48 @@ pub fn discover_beam_paths() -> miette::Result<DiscoveredRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5418: the project's `[eval]` section is read; no manifest, or
+    /// one that cannot be read, gives the defaults.
+    #[test]
+    fn project_eval_settings_reads_the_section_and_defaults_otherwise() {
+        use beamtalk_package::manifest::EvalSettings;
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(project_eval_settings(dir.path()), EvalSettings::default());
+
+        let manifest = dir.path().join("beamtalk.toml");
+        let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n";
+        std::fs::write(
+            &manifest,
+            format!("{package}[eval]\nmax-heap-mb = 64\nmax-output-mb = 0\n"),
+        )
+        .unwrap();
+        let settings = project_eval_settings(dir.path());
+        assert_eq!(settings.max_heap_mb, Some(64));
+        assert_eq!(settings.max_output_mb, Some(0));
+        assert!(project_eval_limits_fragment(dir.path()).contains("eval_max_heap_mb, 64"));
+
+        // A bad value must not keep the workspace from starting.
+        std::fs::write(
+            &manifest,
+            format!("{package}[eval]\nmax-heap-mb = \"lots\"\n"),
+        )
+        .unwrap();
+        assert_eq!(project_eval_settings(dir.path()), EvalSettings::default());
+    }
+
+    /// BT-5418: a configured limit is set (persistently) before the workspace
+    /// starts; an unset one is left to the workspace default.
+    #[test]
+    fn eval_limits_fragment_sets_only_the_configured_limits() {
+        assert_eq!(eval_limits_fragment(None, None), "");
+        assert_eq!(
+            eval_limits_fragment(Some(0), Some(4)),
+            "application:set_env(beamtalk_workspace, eval_max_heap_mb, 0, [{persistent, true}]), \
+             application:set_env(beamtalk_workspace, eval_max_output_mb, 4, [{persistent, true}]), "
+        );
+        assert!(!eval_limits_fragment(None, Some(1)).contains("eval_max_heap_mb"));
+    }
     use std::path::PathBuf;
 
     #[test]
