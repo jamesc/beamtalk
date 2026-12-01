@@ -148,7 +148,7 @@ curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh -s -- --prefix /usr
 brew install erlang
 ```
 
-**Ubuntu/Debian:** do not use `sudo apt install erlang` — the distro package is too old (Ubuntu 24.04 ships OTP 25, below the OTP 28 minimum). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports OTP 28 or newer.
+**Ubuntu/Debian:** do not use `sudo apt install erlang` — the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
 
 **Windows:** Download the installer from [erlang.org](https://www.erlang.org/downloads).
 

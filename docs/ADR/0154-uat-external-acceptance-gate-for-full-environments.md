@@ -167,9 +167,9 @@ get acceptable performance, on every release target and supported OTP major.**
   - Windows: the erlang.org installer;
   - Linux: asdf (`asdf install erlang <version>`).
 
-  The documented `sudo apt install erlang` gives an OTP older than 28 on
-  `ubuntu-24.04`, so J1 uses asdf there and files the apt instruction as a
-  `docs` Bug. J1 performs the documented OTP install. Other tests may use a
+  `sudo apt install erlang` gives an OTP older than 28 on `ubuntu-24.04`, so
+  J1 uses asdf there. The apt instruction was filed as a `docs` Bug (BT-5374)
+  and has since been removed (see the Amendment at the end of this ADR). J1 performs the documented OTP install. Other tests may use a
   cached OTP of the same major installed by `erlef/setup-beam`, because the OTP
   install itself is not under test in them. This exception is stated, not
   implied.
@@ -426,7 +426,7 @@ journey('J3 registry package serves HTTP', {
   const port = env.ports.allocate();
   await step('beamtalk run . (service mode)', () =>
     bt.in(app).run(['run', '.'], { env: { PORT: `${port}` },
-      expectStderr: /^Started hello_web v/m }));   // `run .` daemonizes and returns 0   // the documented service-mode banner
+      expectStderr: /^Started hello_web v/m }));   // `run .` daemonizes and returns 0; the documented service-mode banner is on stderr
 
   await step('serve a request', async () => {
     const res = await env.http.getUntilReady(`http://127.0.0.1:${port}/`, { within: '20s' });
