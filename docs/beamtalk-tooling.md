@@ -350,7 +350,7 @@ The generated `bin/<name>` script (and `bin/<name>.cmd` on Windows) supports the
 |---------|-------------|
 | `foreground` (default) | Start the release in the foreground |
 | `stop` | Stop a running release |
-| `ping` | Check if the release is running |
+| `ping` | Check if the release is running. Answers `pong` (exit 0) only once the release has finished booting, so its own classes are registered and an `rpc` straight after is safe; while it is still starting it exits 1 with "is starting" |
 | `remote_console` | Attach a remote Erlang shell |
 | `eval "Class selector [args]"` | Dispatch one entry in a throwaway VM (no distribution) |
 | `rpc "Class selector [args]"` | Dispatch one entry into the running node over Erlang distribution |

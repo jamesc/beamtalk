@@ -71,7 +71,7 @@ Used by protocol handlers and op modules.
     resolve_qualified_class_name/1
 ]).
 
--type class_not_found_context() :: repl | tracing | connect.
+-type class_not_found_context() :: repl | tracing | connect | release.
 -export_type([class_not_found_context/0]).
 
 %%% Public API
@@ -122,6 +122,8 @@ name. The hint depends on where the lookup failed (`Context`):
 - `repl`: point at `Workspace classes`
 - `tracing`: the filter must name an existing actor class
 - `connect`: the class must be loaded into the running workspace first
+- `release`: a release launcher (`bin/<name> rpc|eval`) — name a class compiled
+  into the release; no REPL, workspace or `--connect` advice applies
 """.
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
@@ -136,6 +138,7 @@ class_not_found(Name, Context) ->
 -spec class_not_found_source(class_not_found_context()) -> atom().
 class_not_found_source(tracing) -> 'Tracing';
 class_not_found_source(connect) -> 'Program';
+class_not_found_source(release) -> 'Program';
 class_not_found_source(_) -> 'REPL'.
 
 -spec class_not_found_hint(class_not_found_context()) -> binary().
@@ -145,6 +148,11 @@ class_not_found_hint(connect) ->
     <<
         "Load the project into the running workspace first (open it with `beamtalk repl` "
         "or start it with `beamtalk run .`), or omit `--connect` to run it in a fresh node."
+    >>;
+class_not_found_hint(release) ->
+    <<
+        "Name a class compiled into this release (its own application's classes or "
+        "the standard library)."
     >>;
 class_not_found_hint(_) ->
     <<"Use Workspace classes to see loaded classes.">>.

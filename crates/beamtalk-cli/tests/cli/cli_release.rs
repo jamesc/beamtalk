@@ -827,26 +827,6 @@ fn release_foreground_actor_program_exit_and_system_halt_test() {
     ] {
         let node = format!("bt3634_{tag}_{}", std::process::id());
         let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
-        // `ping` answers before the project's classes are activated, so wait
-        // until an rpc can resolve them (spawning an idle actor is harmless).
-        let ready_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let probe = launcher_command(&output_dir, name)
-                .args(["rpc", "Quitter spawn"])
-                .env("RELEASE_NODE", &node)
-                .env("RELEASE_COOKIE", &cookie)
-                .output()
-                .expect("spawn bin/<name> rpc");
-            if probe.status.success() {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < ready_deadline,
-                "project classes never became available: stderr={}",
-                String::from_utf8_lossy(&probe.stderr)
-            );
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
         // The rpc client sees the node go away mid-call; only the foreground
         // node's own exit status is the contract here.
         let rpc = launcher_command(&output_dir, name)
@@ -1333,6 +1313,66 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
 
     // `stop` — graceful `init:stop()` over distribution; the foreground
     // process must exit on its own shortly after.
+    stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
+}
+
+/// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an
+/// `rpc` straight after the first `pong` resolves the release's *own* classes
+/// (it used to say `Unknown class` for ~0.7 s), and a genuinely unknown class
+/// gets a hint that does not send the operator to a REPL.
+#[test]
+fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt5406_test_cookie_{}", std::process::id());
+    let node = format!("bt5406_node_{}", std::process::id());
+    let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
+
+    // Straight after the first `pong`, no readiness probing: every rpc to the
+    // release's own class must succeed, first time.
+    for attempt in 0..3 {
+        let rpc = launcher_command(&output_dir, name)
+            .args(["rpc", "Smoke run"])
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie)
+            .output()
+            .expect("spawn bin/<name> rpc");
+        assert!(
+            rpc.status.success(),
+            "attempt {attempt}: `rpc \"Smoke run\"` straight after ping failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&rpc.stdout),
+            String::from_utf8_lossy(&rpc.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&rpc.stdout).contains("42"),
+            "attempt {attempt}: expected 42, got {}",
+            String::from_utf8_lossy(&rpc.stdout)
+        );
+    }
+
+    // A class that does not exist: still an error, but a release-appropriate one.
+    let missing = launcher_command(&output_dir, name)
+        .args(["rpc", "NoSuchReleaseClass run"])
+        .env("RELEASE_NODE", &node)
+        .env("RELEASE_COOKIE", &cookie)
+        .output()
+        .expect("spawn bin/<name> rpc");
+    assert_eq!(missing.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        stderr.contains("Unknown class: NoSuchReleaseClass"),
+        "stderr: {stderr}"
+    );
+    for banned in ["repl", "--connect", "beamtalk run", "workspace"] {
+        assert!(
+            !stderr.to_lowercase().contains(banned),
+            "a release's unknown-class hint must not mention `{banned}`: {stderr}"
+        );
+    }
+
     stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
 }
 

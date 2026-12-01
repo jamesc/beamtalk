@@ -21,6 +21,7 @@ module loading to beamtalk_repl_loader.
     do_eval_trace/2,
     do_dispatch/5,
     dispatch_sync/3,
+    dispatch_sync/4,
     validate_run_entry/3,
     do_show_codegen/2
 ]).
@@ -75,7 +76,7 @@ module loading to beamtalk_repl_loader.
     maybe_help_for_alias/2,
     format_alias_help/2,
     wrap_load_err/3,
-    resolve_entry/2,
+    resolve_entry/3,
     is_keyword_selector/1,
     class_name_binary/1,
     class_name_binaries/1,
@@ -356,9 +357,9 @@ do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
 %% includes the class-side facades `Beamtalk`, `Workspace` and `Transcript`
 %% (ADR 0129): there are no singleton instances to resolve.
 -type entry_receiver() :: {class, pid()}.
--spec resolve_entry(binary(), binary()) ->
+-spec resolve_entry(binary(), binary(), beamtalk_repl_errors:class_not_found_context()) ->
     {ok, entry_receiver(), atom()} | {error, #beamtalk_error{}}.
-resolve_entry(ClassNameBin, SelectorBin) ->
+resolve_entry(ClassNameBin, SelectorBin, Context) ->
     case resolve_entry_receiver(ClassNameBin) of
         {ok, Receiver} ->
             case beamtalk_repl_errors:safe_to_existing_atom(SelectorBin) of
@@ -368,7 +369,7 @@ resolve_entry(ClassNameBin, SelectorBin) ->
                     {error, dispatch_dnu_error(ClassNameBin, SelectorBin)}
             end;
         error ->
-            {error, beamtalk_repl_errors:class_not_found(ClassNameBin, connect)}
+            {error, beamtalk_repl_errors:class_not_found(ClassNameBin, Context)}
     end.
 
 -spec resolve_entry_receiver(binary()) -> {ok, entry_receiver()} | error.
@@ -404,7 +405,7 @@ directly by `beamtalk_release_launcher`'s `eval`/`rpc` launcher verbs
 (BT-3573), which have no subscriber to stream to: `eval` runs in a throwaway
 VM and inherits the VM's own stdout, and `rpc`'s caller only wants the final
 result. One function, two callers — never a parallel dispatcher. Resolves
-`ClassNameBin`/`SelectorBin` via the same `resolve_entry/2` +
+`ClassNameBin`/`SelectorBin` via the same `resolve_entry/3` +
 `is_keyword_selector/1` this module already uses, and maps `Program exit: N`
 (`throw({beamtalk_script_exit, N})`) to `{script_exit, N}` rather than letting
 it propagate — so a caller on the *dispatching* side (the `eval` VM, the
@@ -414,7 +415,20 @@ caller) always gets back data, never an exception.
 -spec dispatch_sync(binary(), binary(), [binary()]) ->
     {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
 dispatch_sync(ClassNameBin, SelectorBin, Argv) ->
-    case resolve_entry(ClassNameBin, SelectorBin) of
+    dispatch_sync(ClassNameBin, SelectorBin, Argv, connect).
+
+-doc """
+`dispatch_sync/3` with the `class_not_found` hint context named by the caller:
+`connect` for the WebSocket `run-entry` op, `release` for the release
+launcher's `eval`/`rpc` verbs (BT-5408), whose hint must not point at a REPL
+or `--connect` that do not exist for a release.
+""".
+-spec dispatch_sync(
+    binary(), binary(), [binary()], beamtalk_repl_errors:class_not_found_context()
+) ->
+    {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
+dispatch_sync(ClassNameBin, SelectorBin, Argv, Context) ->
+    case resolve_entry(ClassNameBin, SelectorBin, Context) of
         {ok, Receiver, Selector} ->
             DispatchArgs =
                 case is_keyword_selector(SelectorBin) of

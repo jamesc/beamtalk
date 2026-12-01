@@ -22,6 +22,24 @@ rpc_entry_unknown_class_returns_class_not_found_error_test() ->
     ),
     ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result).
 
+%% BT-5408: the hint for a genuinely unknown class in a release must not
+%% send the operator to a REPL / `beamtalk run .` / `--connect`.
+rpc_entry_unknown_class_hint_is_release_specific_test() ->
+    {error, Err} = beamtalk_release_launcher:rpc_entry(
+        <<"ThisClassDoesNotExist">>, <<"run">>, []
+    ),
+    {beamtalk_string, Hint} = Err#beamtalk_error.hint,
+    lists:foreach(
+        fun(Banned) -> ?assertEqual(nomatch, binary:match(Hint, Banned)) end,
+        [<<"repl">>, <<"--connect">>, <<"beamtalk run">>, <<"workspace">>]
+    ).
+
+%% BT-5406: `ping` gates on this; a fully-booted node (the eunit VM is one)
+%% reports ready.
+boot_complete_true_on_a_started_node_test() ->
+    ?assertMatch({_, started}, init:get_status()),
+    ?assert(beamtalk_release_launcher:boot_complete()).
+
 rpc_entry_invalid_selector_returns_invalid_argument_error_test() ->
     Result = beamtalk_release_launcher:rpc_entry(
         <<"Counter">>, <<"move:to:">>, []

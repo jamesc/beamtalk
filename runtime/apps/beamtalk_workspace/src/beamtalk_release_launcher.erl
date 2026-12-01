@@ -43,6 +43,13 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 %% is reported before the outer limit kills the client.
 -define(RPC_CALL_TIMEOUT_MS, 120000).
 
+%% How long `rpc_entry/3` waits for a booting node to finish starting its
+%% applications before dispatching anyway, and how often it re-checks.
+-define(BOOT_WAIT_MS, 60000).
+-define(BOOT_POLL_MS, 50).
+%% How long `ping` waits for the target's boot-complete answer.
+-define(PING_READY_TIMEOUT_MS, 5000).
+
 %% The flags erlexec handles itself, and so never hands to `init` (the `+`
 %% emulator flags are matched by their lead character). Words after one join
 %% the flag before it in `init:get_argument/1`, a rule the vm.args reader
@@ -74,6 +81,7 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 -export([
     eval_main/0,
     rpc_entry/3,
+    boot_complete/0,
     rpc_client_main/0,
     ping_client_main/0,
     stop_client_main/0,
@@ -195,7 +203,7 @@ do_eval_main(ClassStr, SelectorStr, RestArgs) ->
     Argv = [unicode:characters_to_binary(A) || A <- RestArgs],
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
-            case beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv) of
+            case beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release) of
                 {ok, _Value} ->
                     beamtalk_script_harness:halt_unless_stopping(0);
                 {script_exit, Code} ->
@@ -238,9 +246,44 @@ client can print.
 rpc_entry(ClassBin, SelectorBin, Argv) ->
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
-            beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv);
+            %% BT-5406/BT-5408: a node still booting has not yet activated its
+            %% classes, so wait it out rather than answering "Unknown class".
+            _ = await_boot_complete(?BOOT_WAIT_MS),
+            beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release);
         {error, Err} ->
             {error, Err}
+    end.
+
+-doc """
+True once the release boot script has finished: every application is started,
+so the workspace's `activate_release_modules/0` (which runs inside
+`beamtalk_workspace`'s own `start/2`) has registered every shipped class,
+the project's own among them (BT-5406). `bin/<name> ping` reports the node
+running only when this holds. `net_adm:ping/1` alone answers as soon as
+distribution is up, which is before any application has started.
+""".
+-spec boot_complete() -> boolean().
+boot_complete() ->
+    %% The second element is the status `init` *provides* (set when the boot
+    %% script's last instruction has run, i.e. every application is started);
+    %% the first is its internal status, which stays `starting` while a `-s`/
+    %% `-eval` start function is still running, as under `rebar3 eunit`.
+    case init:get_status() of
+        {_Internal, started} -> true;
+        _ -> false
+    end.
+
+%% Poll `boot_complete/0` until it holds or `WaitMs` elapses.
+-spec await_boot_complete(non_neg_integer()) -> boolean().
+await_boot_complete(WaitMs) when WaitMs =< 0 ->
+    boot_complete();
+await_boot_complete(WaitMs) ->
+    case boot_complete() of
+        true ->
+            true;
+        false ->
+            timer:sleep(?BOOT_POLL_MS),
+            await_boot_complete(WaitMs - ?BOOT_POLL_MS)
     end.
 
 -doc """
@@ -305,7 +348,8 @@ rpc_client_main() ->
 -doc """
 `bin/<name> ping`'s Erlang-side entry point. Expects
 `init:get_plain_arguments/0` to be `[NodeStr]`. Exit code reflects the
-result — `0` for `pong`, `1` for `pang` (ADR 0125 §1.7).
+result — `0` for `pong`, `1` for `pang` (ADR 0125 §1.7), and also `1` while the
+node answers distribution but has not finished booting (`boot_complete/0`).
 """.
 -spec ping_client_main() -> no_return().
 ping_client_main() ->
@@ -314,8 +358,21 @@ ping_client_main() ->
             Node = list_to_atom(NodeStr),
             case net_adm:ping(Node) of
                 pong ->
-                    io:format("~s is running (pong)~n", [NodeStr]),
-                    erlang:halt(0);
+                    %% Distribution answers well before the release has
+                    %% booted; only report `pong` once its classes are
+                    %% registered (BT-5406).
+                    case rpc:call(Node, ?MODULE, boot_complete, [], ?PING_READY_TIMEOUT_MS) of
+                        true ->
+                            io:format("~s is running (pong)~n", [NodeStr]),
+                            erlang:halt(0);
+                        _ ->
+                            io:format(
+                                standard_error,
+                                "~s is starting (not ready yet; its applications are still booting)~n",
+                                [NodeStr]
+                            ),
+                            erlang:halt(1)
+                    end;
                 pang ->
                     io:format(standard_error, "~s is not running (pang)~n", [NodeStr]),
                     erlang:halt(1)
