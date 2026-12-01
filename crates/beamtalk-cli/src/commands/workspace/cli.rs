@@ -24,12 +24,13 @@ pub enum WorkspaceCommand {
         #[arg(long, default_value = "text")]
         format: crate::commands::OutputFormat,
 
-        /// Only show workspaces with this status (`running` or `stopped`)
+        /// Only show workspaces with this status (`running`, `stopped` or `stale`)
         #[arg(long)]
         status: Option<String>,
 
         /// Only show workspaces whose project path or ID contains this substring
-        /// (case-insensitive)
+        /// (case-insensitive). A relative path such as `.` is resolved to the
+        /// directory it names
         #[arg(long)]
         project: Option<String>,
     },
@@ -134,18 +135,20 @@ pub enum WorkspaceCommand {
         confirm_network: bool,
     },
 
-    /// Delete on-disk state for stopped workspaces
+    /// Delete on-disk state for stopped and stale workspaces
     ///
     /// `stop` leaves the workspace directory behind, so stopped entries
-    /// accumulate in `workspace list`. Prune removes them. Running
-    /// workspaces and releases are never touched.
+    /// accumulate in `workspace list`, as do stale ones (their node exited
+    /// without `stop`). Prune removes them. Running workspaces and releases
+    /// are never touched.
     Prune {
         /// Show what would be removed without deleting anything
         #[arg(long)]
         dry_run: bool,
 
         /// Only prune workspaces whose project path or ID contains this
-        /// substring (case-insensitive)
+        /// substring (case-insensitive). A relative path such as `.` is
+        /// resolved to the directory it names
         #[arg(long)]
         project: Option<String>,
     },
@@ -249,8 +252,9 @@ fn parse_list_status_filter(
         None => Ok(None),
         Some(s) if s.eq_ignore_ascii_case("running") => Ok(Some(WorkspaceStatus::Running)),
         Some(s) if s.eq_ignore_ascii_case("stopped") => Ok(Some(WorkspaceStatus::Stopped)),
+        Some(s) if s.eq_ignore_ascii_case("stale") => Ok(Some(WorkspaceStatus::Stale)),
         Some(s) => Err(miette::miette!(
-            "Invalid --status '{s}': expected 'running' or 'stopped'"
+            "Invalid --status '{s}': expected 'running', 'stopped' or 'stale'"
         )),
     }
 }
@@ -264,7 +268,7 @@ fn apply_list_filters(
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
     project_filter: Option<&str>,
 ) -> Vec<super::lifecycle::WorkspaceSummary> {
-    let project_needle = project_filter.map(str::to_lowercase);
+    let project_needle = project_filter.map(super::lifecycle::project_filter_needle);
     workspaces
         .into_iter()
         .filter(|ws| status_filter.is_none_or(|wanted| ws.status == wanted))
@@ -413,20 +417,36 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
         .iter()
         .filter(|r| r.status == WorkspaceStatus::Running)
         .count();
-    let stopped = rows.len() - running;
+    let stale = rows
+        .iter()
+        .filter(|r| r.status == WorkspaceStatus::Stale)
+        .count();
+    let stopped = rows.len() - running - stale;
+    // Mention stale workspaces only when there are some, so the common line
+    // is unchanged.
+    let counts = if stale == 0 {
+        format!("{running} running, {stopped} stopped")
+    } else {
+        format!("{running} running, {stopped} stopped, {stale} stale")
+    };
     if rows.len() == total {
-        println!("\n{total} workspace(s) total ({running} running, {stopped} stopped)");
+        println!("\n{total} workspace(s) total ({counts})");
     } else {
         println!(
-            "\n{} workspace(s) shown ({running} running, {stopped} stopped) — filtered from {total} total",
+            "\n{} workspace(s) shown ({counts}) — filtered from {total} total",
             rows.len(),
+        );
+    }
+    if stale > 0 {
+        println!(
+            "Stale workspaces' nodes exited without `workspace stop`; `beamtalk workspace prune` removes them."
         );
     }
 }
 
 /// List all workspaces with formatted output.
 ///
-/// `status_filter` accepts `"running"`/`"stopped"` (case-insensitive);
+/// `status_filter` accepts `"running"`/`"stopped"`/`"stale"` (case-insensitive);
 /// `project_filter` is a case-insensitive substring matched against the
 /// project path or workspace ID. Both filters also apply to `--format json` output
 /// so scripts can use them too.
@@ -520,6 +540,12 @@ fn run_status(name: Option<&str>) -> Result<()> {
     println!("Workspace: {}", detail.workspace_id);
     println!("Project:   {}", detail.project_path.display());
     println!("Status:    {}", detail.status);
+    if detail.status == super::lifecycle::WorkspaceStatus::Stale {
+        println!(
+            "           (its node exited without `workspace stop`; \
+             `beamtalk workspace prune` removes it)"
+        );
+    }
 
     if let Some(ref node_name) = detail.node_name {
         println!("Node:      {node_name}");
@@ -809,6 +835,134 @@ mod tests {
         assert!(
             workspace_exists(&running).unwrap(),
             "running workspace must survive an unscoped prune too"
+        );
+    }
+
+    /// BT-5401: a workspace whose node died without `workspace stop` (its
+    /// `node.info` is left, nothing listens, the PID is gone) is `stale` in
+    /// `list` and `status`, every time it is asked (the first probe used to
+    /// delete `node.info` and report `stopped`), and `prune` removes it.
+    #[test]
+    fn killed_workspace_is_stale_until_pruned() {
+        use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};
+        use super::super::storage::{NodeInfo, save_node_info};
+
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let _home = BeamtalkHomeOverride::new(tmp.path());
+
+        let stopped = format!("stale-stopped-{}", std::process::id());
+        run_create(&stopped).expect("seed stopped workspace");
+        let stale = format!("stale-killed-{}", std::process::id());
+        run_create(&stale).expect("seed stale workspace");
+
+        // A PID that has exited: spawn a child and reap it.
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
+            .args(if cfg!(windows) {
+                &["/C", "exit"][..]
+            } else {
+                &[][..]
+            })
+            .spawn()
+            .expect("spawn short-lived child");
+        let dead_pid = child.id();
+        child.wait().expect("reap child");
+        // A port nothing listens on.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("pick a port")
+            .port();
+        save_node_info(
+            &stale,
+            &NodeInfo {
+                node_name: format!("{stale}@localhost"),
+                port,
+                pid: dead_pid,
+                start_time: None,
+                nonce: None,
+                bind_addr: None,
+            },
+        )
+        .expect("seed node.info of the killed node");
+
+        let status_of = |id: &str| {
+            list_workspaces()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.workspace_id == id)
+                .map(|w| w.status)
+        };
+        assert_eq!(status_of(&stopped), Some(WorkspaceStatus::Stopped));
+        assert_eq!(status_of(&stale), Some(WorkspaceStatus::Stale));
+        assert_eq!(
+            status_of(&stale),
+            Some(WorkspaceStatus::Stale),
+            "listing must not turn a crash into `stopped`"
+        );
+        assert_eq!(
+            workspace_status(Some(&stale)).unwrap().status,
+            WorkspaceStatus::Stale
+        );
+        assert_eq!(WorkspaceStatus::Stale.to_string(), "stale");
+        run_list(false, Some("stale"), None).expect("--status stale is accepted");
+        run_list(false, None, None).expect("table with a stale row prints");
+
+        run_prune(false, Some("stale-killed")).expect("prune");
+        assert!(
+            !workspace_exists(&stale).unwrap(),
+            "prune removes a stale workspace"
+        );
+        assert!(
+            workspace_exists(&stopped).unwrap(),
+            "scoped prune leaves the other"
+        );
+    }
+
+    /// BT-5423: `--project .` names the current directory's project, like
+    /// `--project "$PWD"`; stored project paths are canonical and absolute,
+    /// so the relative `.` never matched as a substring.
+    #[test]
+    fn project_filter_dot_matches_the_current_directory_project() {
+        use super::super::lifecycle::{
+            WorkspaceKind, WorkspaceStatus, WorkspaceSummary, project_filter_needle,
+        };
+
+        let cwd = beamtalk_core::paths::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let here = WorkspaceSummary {
+            workspace_id: "here".to_string(),
+            project_path: Some(cwd.clone()),
+            kind: WorkspaceKind::Workspace,
+            status: WorkspaceStatus::Running,
+            port: Some(1),
+            pid: Some(1),
+            created_at: Some(0),
+        };
+        let elsewhere = WorkspaceSummary {
+            workspace_id: "elsewhere".to_string(),
+            project_path: Some(std::path::PathBuf::from("/no/such/beamtalk/project")),
+            ..here.clone()
+        };
+
+        let shown = apply_list_filters(vec![here.clone(), elsewhere.clone()], None, Some("."));
+        let ids: Vec<_> = shown.iter().map(|w| w.workspace_id.as_str()).collect();
+        assert_eq!(ids, ["here"], "--project . selects the cwd's project");
+
+        let by_pwd = apply_list_filters(vec![here, elsewhere], None, Some(cwd.to_str().unwrap()));
+        assert_eq!(
+            by_pwd.len(),
+            1,
+            "--project \"$PWD\" agrees with --project ."
+        );
+
+        assert_eq!(
+            project_filter_needle("."),
+            cwd.to_string_lossy().to_lowercase()
+        );
+        // A bare word stays a plain case-insensitive substring.
+        assert_eq!(project_filter_needle("MyApp"), "myapp");
+        // A path that does not exist stays as typed.
+        assert_eq!(
+            project_filter_needle("./no-such-dir-xyz"),
+            "./no-such-dir-xyz"
         );
     }
 

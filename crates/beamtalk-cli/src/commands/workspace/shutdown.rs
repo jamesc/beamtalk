@@ -15,10 +15,12 @@ use std::time::Duration;
 
 use miette::{Result, miette};
 
+use super::epmd::wait_for_epmd_deregistration;
+use super::node_state::is_process_alive;
 use super::node_state::{TCP_READ_TIMEOUT_MS, is_node_running};
 use super::storage::{
-    acquire_workspace_lock, cleanup_stale_node_info, get_node_info, read_workspace_cookie,
-    workspace_exists,
+    NodeInfo, acquire_workspace_lock, cleanup_stale_node_info, get_node_info,
+    read_workspace_cookie, workspace_exists,
 };
 use beamtalk_repl_protocol::RequestBuilder;
 use beamtalk_workspace::pid_liveness::still_same_process;
@@ -139,6 +141,54 @@ fn force_kill_and_wait(
     })
 }
 
+/// How long `stop` waits, once the port is released, for the node's OS
+/// process to exit and its epmd registration to go (BT-5398).
+const NODE_EXIT_WAIT_TIMEOUT_SECS: u64 = 10;
+
+/// Wait until the node `info` describes has really gone: its OS process has
+/// exited (PID-reuse safe via `start_time`) and epmd no longer holds its
+/// name (BT-5398). Errs only if a force-kill of a hung node fails.
+///
+/// A node that releases its REPL port is still tearing down OTP and still
+/// registered with epmd, so a same-named node started in that window is
+/// rejected. If the process outlives `timeout_secs` it is force-killed; a
+/// PID of 0 (unknown) skips the process wait and relies on epmd alone.
+pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) -> Result<()> {
+    let interval = Duration::from_millis(50);
+    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+    if info.pid != 0 {
+        while is_process_alive(info.pid) && still_same_process(info.pid, info.start_time) {
+            if std::time::Instant::now() >= deadline {
+                eprintln!(
+                    "Workspace node (PID {}) did not exit after shutdown, force-killing...",
+                    info.pid
+                );
+                force_kill_process(info.pid, info.start_time)?;
+                break;
+            }
+            std::thread::sleep(interval);
+        }
+    }
+    // epmd drops a name when its node's connection closes, so once the
+    // process is gone this is a short wait. Best-effort: the same short name
+    // can belong to another node on a shared epmd (another HOME), which is
+    // not this stop's to wait out; `workspace create` reports that case.
+    let budget = if info.pid == 0 {
+        deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_secs()
+            .max(1)
+    } else {
+        EPMD_DEREGISTER_AFTER_EXIT_SECS
+    };
+    let _ = wait_for_epmd_deregistration(&info.node_name, budget);
+    Ok(())
+}
+
+/// How long to wait for epmd to drop the name once the node's process has
+/// exited (BT-5398).
+const EPMD_DEREGISTER_AFTER_EXIT_SECS: u64 = 2;
+
 /// Stop a workspace by name or ID.
 ///
 /// If `name_or_id` is `None`, attempts to find the workspace for the current directory.
@@ -240,6 +290,12 @@ pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
                     }
                 }
             }
+
+            // BT-5398: the port closing is not the node exiting. Wait until
+            // the OS process is gone and epmd has dropped its name, so a
+            // `workspace create` of the same name straight after this
+            // returns does not collide with the old registration.
+            wait_for_node_gone(&info, NODE_EXIT_WAIT_TIMEOUT_SECS)?;
 
             // Clean up node.info after process has exited
             cleanup_stale_node_info(&workspace_id)?;

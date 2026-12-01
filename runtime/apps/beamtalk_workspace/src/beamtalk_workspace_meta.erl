@@ -849,6 +849,14 @@ init(InitialMetadata) ->
     %% Load persisted metadata if exists
     State2 = load_metadata_from_disk(State),
 
+    %% BT-5422: write the file once now, not only on the first debounced
+    %% change. This server starts before the REPL listener, so a CLI that
+    %% returns after the listener's health check (`workspace create
+    %% --background`, `run .`) leaves a metadata.json that already names the
+    %% node; `bin/server <id>` reads `node_name` from it straight away.
+    %% A no-op in run/release mode (metadata_path = undefined).
+    persist_metadata_to_disk(State2),
+
     %% ADR 0150: workspace_meta learns about spawned actors from the
     %% `ActorSpawned` announcement (the former `actor_spawned_hook` is gone).
     %% Tolerant of an absent bus: the facade skips it.

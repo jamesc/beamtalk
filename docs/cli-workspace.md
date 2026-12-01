@@ -20,7 +20,7 @@ Commands:
   transcript  Stream Transcript output from a running workspace
   logs        View workspace log files
   create      Create a new named workspace
-  prune       Delete on-disk state for stopped workspaces
+  prune       Delete on-disk state for stopped and stale workspaces
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -38,8 +38,8 @@ Usage: beamtalk workspace list [OPTIONS]
 Options:
       --format <FORMAT>    Output format (`text` or `json` for machine-readable consumption) [default: text]
   -v, --verbose...         Increase logging verbosity (-v: debug, -vv+: trace)
-      --status <STATUS>    Only show workspaces with this status (`running` or `stopped`)
-      --project <PROJECT>  Only show workspaces whose project path or ID contains this substring (case-insensitive)
+      --status <STATUS>    Only show workspaces with this status (`running`, `stopped` or `stale`)
+      --project <PROJECT>  Only show workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
   -h, --help               Print help
 ```
 
@@ -167,9 +167,9 @@ Options:
 ## `beamtalk workspace prune`
 
 ```text
-Delete on-disk state for stopped workspaces
+Delete on-disk state for stopped and stale workspaces
 
-`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`. Prune removes them. Running workspaces and releases are never touched.
+`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`, as do stale ones (their node exited without `stop`). Prune removes them. Running workspaces and releases are never touched.
 
 Usage: beamtalk workspace prune [OPTIONS]
 
@@ -181,7 +181,7 @@ Options:
           Increase logging verbosity (-v: debug, -vv+: trace)
 
       --project <PROJECT>
-          Only prune workspaces whose project path or ID contains this substring (case-insensitive)
+          Only prune workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
 
   -h, --help
           Print help (see a summary with '-h')
