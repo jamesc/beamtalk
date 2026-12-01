@@ -56,14 +56,15 @@ but an evaluation worker) is never charged.
 
 -doc """
 Cap the calling process's heap (and stack) at `LimitMb` MB more than it holds
-now: the VM kills it, quietly, past that. `0` means unlimited.
+now: the VM kills it, quietly, past that. `0` means unlimited. What it holds
+is counted twice, since a garbage collection briefly holds a copy of it.
 """.
 -spec limit_heap(mb()) -> ok.
 limit_heap(0) ->
     ok;
 limit_heap(LimitMb) when is_integer(LimitMb), LimitMb > 0 ->
     {total_heap_size, HeldWords} = erlang:process_info(self(), total_heap_size),
-    Words = HeldWords + mb_to_bytes(LimitMb) div erlang:system_info(wordsize),
+    Words = 2 * HeldWords + mb_to_bytes(LimitMb) div erlang:system_info(wordsize),
     _ = erlang:process_flag(
         max_heap_size, #{size => Words, kill => true, error_logger => false}
     ),

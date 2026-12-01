@@ -329,13 +329,12 @@ spawn_eval_worker(Fun) ->
 
 -doc """
 The error an evaluation worker's exit `Reason` is reported as. An interrupt
-demonitors the worker before killing it, so a `killed` worker was stopped by
-its heap limit (BT-5418); the output limit stops it with
-`{beamtalk_resource_limit, Error}`.
+demonitors the worker before killing it, so a `killed` worker was most likely
+stopped by its heap limit (BT-5418), and the error says so as a likelihood:
+a kill arriving through a link exits the same way. (The output limit does
+not end the worker; its result carries that error.)
 """.
 -spec worker_down_error(term()) -> #beamtalk_error{}.
-worker_down_error({beamtalk_resource_limit, #beamtalk_error{} = Err}) ->
-    Err;
 worker_down_error(killed) ->
     case eval_max_heap_mb() of
         0 -> eval_crashed_error(killed);

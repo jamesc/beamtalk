@@ -173,6 +173,79 @@ a_child_writing_past_the_limit_is_not_hurt_test_() ->
         ?assertEqual(done, ChildResult)
     end).
 
+%% A garbage collection briefly holds a second copy of the session state; that
+%% must not count as the evaluation's allocation.
+a_collection_over_a_large_session_state_is_not_a_heap_kill_test_() ->
+    with_limits(8, 16, fun() ->
+        Bindings = lists:seq(1, 3000000),
+        ?assertMatch(
+            {returned, 3000000},
+            run_worker(fun() ->
+                true = erlang:garbage_collect(),
+                length(Bindings)
+            end)
+        )
+    end).
+
+%% Over the limit, the result is the limit error, on the state of a failed
+%% evaluation: its input bindings, with the error in `_error`. What it
+%% assigned (here `x`) is dropped.
+an_evaluation_over_its_output_limit_answers_the_error_on_its_input_state_test() ->
+    Self = self(),
+    spawn(fun() ->
+        ok = beamtalk_eval_limits:start_output_budget(1),
+        ok = beamtalk_eval_limits:mark_output_exceeded(),
+        State0 = beamtalk_repl_state:new(undefined, 0),
+        Done = beamtalk_repl_state:set_bindings(#{x => 42}, State0),
+        Self !
+            {result,
+                beamtalk_repl_eval:apply_output_limit(
+                    {ok, 42, <<"kept">>, [], Done}, #{y => 1}, State0
+                )}
+    end),
+    receive
+        {result, {error, Err, Output, [], State}} ->
+            assert_limit_error(Err, [<<"output limit (1 MB)">>]),
+            ?assertEqual(<<"kept">>, Output),
+            Bindings = beamtalk_repl_state:get_bindings(State),
+            ?assertEqual(1, maps:get(y, Bindings)),
+            ?assertNot(maps:is_key(x, Bindings)),
+            ?assertMatch(
+                #{error := #beamtalk_error{kind = resource_limit}}, maps:get('_error', Bindings)
+            )
+    after ?WAIT_MS -> error(timeout)
+    end.
+
+%% An owner killed mid-eval (its heap limit) never collects its output: the
+%% capture hands the processes still writing to it back to the original
+%% group leader, rather than keeping them, and itself, forever.
+a_capture_whose_owner_dies_hands_its_writers_back_test() ->
+    Self = self(),
+    OldGL = group_leader(),
+    Owner = spawn(fun() ->
+        {CapturePid, _} = beamtalk_io_capture:start(undefined),
+        Child = spawn(fun() ->
+            receive
+                stop -> ok
+            end
+        end),
+        Self ! {started, CapturePid, Child},
+        receive
+            never -> ok
+        end
+    end),
+    {CapturePid, Child} =
+        receive
+            {started, C, Ch} -> {C, Ch}
+        after ?WAIT_MS -> error(timeout)
+        end,
+    ?assertEqual({group_leader, CapturePid}, erlang:process_info(Child, group_leader)),
+    exit(Owner, kill),
+    beamtalk_test_wait:until(fun() ->
+        erlang:process_info(Child, group_leader) =:= {group_leader, OldGL}
+    end),
+    Child ! stop.
+
 a_process_with_no_budget_is_not_charged_test() ->
     ?assertEqual(unlimited, beamtalk_eval_limits:output_limit_bytes()),
     ?assertEqual(ok, beamtalk_eval_limits:charge_output(1 bsl 40)).

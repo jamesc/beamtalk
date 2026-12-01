@@ -55,8 +55,16 @@ When Subscriber is a pid, each IO chunk is forwarded as {eval_out, Chunk}.
 start(Subscriber) ->
     OldGL = group_leader(),
     %% BT-5418: the caller's evaluation output limit, if it has one.
-    Limit = #{owner => self(), bytes => beamtalk_eval_limits:output_limit_bytes(), over => false},
-    CapturePid = spawn(fun() -> io_capture_loop(<<>>, Subscriber, Limit) end),
+    Owner = self(),
+    Bytes = beamtalk_eval_limits:output_limit_bytes(),
+    CapturePid = spawn(fun() ->
+        %% An owner killed mid-eval (its heap limit, an interrupt) never calls
+        %% stop/1: the monitor lets the capture hand its children back to the
+        %% original group leader and not wait forever.
+        Ref = erlang:monitor(process, Owner),
+        Limit = #{owner => Owner, ref => Ref, old_gl => OldGL, bytes => Bytes, over => false},
+        io_capture_loop(<<>>, Subscriber, Limit)
+    end),
     group_leader(CapturePid, self()),
     {CapturePid, OldGL}.
 
@@ -110,9 +118,11 @@ processes spawned during eval still have a working IO path.
 
 `Limit` holds the captured output to a size (BT-5418). Output past it is not
 kept. A write past it from the evaluation worker (the owner) is refused with an
-I/O error, so a loop that floods stdout stops; one from a process the
-evaluation started is dropped, so that process is not hurt. The overflow is
-reported to the worker when it collects the output (`stop/1`).
+I/O error, so a loop that floods stdout stops, and the overflow is reported to
+the worker when it collects the output (`stop/1`). A write past it from a
+process the evaluation started is dropped, and neither that process nor the
+evaluation fails for it. If the owner dies without collecting the output, the
+processes still writing here are handed back to the original group leader.
 """.
 -spec io_capture_loop(binary(), pid() | undefined, output_limit()) -> ok.
 io_capture_loop(Buffer, Subscriber, Limit) ->
@@ -132,27 +142,45 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
                             forward_chunk(Subscriber, Buffer, NewBuffer),
                             io_capture_loop(NewBuffer, Subscriber, Limit);
                         false ->
-                            From ! {io_reply, ReplyAs, over_limit_reply(From, Limit)},
-                            io_capture_loop(Buffer, Subscriber, Limit#{over => true})
+                            {Reply1, Limit1} = over_limit(From, Limit),
+                            From ! {io_reply, ReplyAs, Reply1},
+                            io_capture_loop(Buffer, Subscriber, Limit1)
                     end
             end;
         {get_captured, Pid, OldGL} ->
-            Pid ! {captured_output, Buffer, maps:get(over, Limit)},
+            demonitor_owner(Limit),
+            Pid ! {captured_output, Buffer, maps:get(over, Limit, false)},
+            io_passthrough_loop(OldGL);
+        {'DOWN', Ref, process, _Owner, _Reason} when Ref =:= map_get(ref, Limit) ->
+            OldGL = map_get(old_gl, Limit),
+            reset_captured_group_leaders(self(), OldGL),
             io_passthrough_loop(OldGL)
     end.
 
 -type output_limit() :: #{
-    owner := pid() | undefined, bytes := pos_integer() | unlimited, over := boolean()
+    owner := pid() | undefined,
+    bytes := pos_integer() | unlimited,
+    over := boolean(),
+    ref => reference(),
+    old_gl => pid()
 }.
 
 -spec within_limit(binary(), output_limit()) -> boolean().
 within_limit(_Buffer, #{bytes := unlimited}) -> true;
 within_limit(Buffer, #{bytes := Bytes}) -> byte_size(Buffer) =< Bytes.
 
-%% The owner's write past the limit fails; any other writer's is dropped.
--spec over_limit_reply(pid(), output_limit()) -> ok | {error, eval_output_limit}.
-over_limit_reply(Owner, #{owner := Owner}) -> {error, eval_output_limit};
-over_limit_reply(_From, _Limit) -> ok.
+%% A write past the limit: the owner's fails, and marks the evaluation over
+%% its limit; any other writer's is dropped.
+-spec over_limit(pid(), output_limit()) -> {ok | {error, eval_output_limit}, output_limit()}.
+over_limit(Owner, #{owner := Owner} = Limit) -> {{error, eval_output_limit}, Limit#{over => true}};
+over_limit(_From, Limit) -> {ok, Limit}.
+
+-spec demonitor_owner(output_limit()) -> ok.
+demonitor_owner(#{ref := Ref}) ->
+    erlang:demonitor(Ref, [flush]),
+    ok;
+demonitor_owner(_Limit) ->
+    ok.
 
 %% Forward the chunk `NewBuffer` added to `Buffer` to a streaming subscriber.
 -spec forward_chunk(pid() | undefined, binary(), binary()) -> ok.

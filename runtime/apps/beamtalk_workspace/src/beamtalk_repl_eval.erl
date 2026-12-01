@@ -62,6 +62,7 @@ module loading to beamtalk_repl_loader.
 %% Exported for testing (only in test builds)
 -ifdef(TEST).
 -export([
+    apply_output_limit/3,
     with_changelog_warnings/1,
     announce_binding_changed/2,
     maybe_await_future/1,
@@ -645,7 +646,9 @@ do_eval_trace_expression(Expression, State) ->
                                     ErrorReason
                                 ),
                                 {error, WrappedReason, Output, Warnings, ErrorState}
-                        end
+                        end,
+                        Bindings,
+                        NewState
                     );
                 {error, Reason} ->
                     wrap_load_err(Reason, Warnings, NewState)
@@ -1379,7 +1382,7 @@ eval_loaded_module(
             cleanup_module(ModuleName)
         end,
     Output = beamtalk_io_capture:stop(CaptureRef),
-    apply_output_limit(inject_output(EvalResult, Output, Warnings)).
+    apply_output_limit(inject_output(EvalResult, Output, Warnings), Bindings, State).
 
 -doc "Execute module and process the result (assignment/future handling).".
 -spec execute_and_process(
@@ -1616,20 +1619,26 @@ inject_output({script_exit, Code, State}, Output, Warnings) ->
 BT-5418: an evaluation whose output went past the workspace limit answers the
 output-limit error, with the output kept up to the limit, whatever it would
 have answered: user code may have caught the error the limit raised and
-carried on. Anything else is returned as it is. Runs in the evaluation worker,
+carried on. Its state is that of any failed evaluation: the evaluation's input
+`Bindings` with the error in `_error`, on `State`; whatever it assigned is
+dropped. Anything else is returned as it is. Runs in the evaluation worker,
 which holds the budget.
 """.
--spec apply_output_limit(Result) -> Result when Result :: tuple().
-apply_output_limit({Kind, _Value, Output, Warnings, State} = Result) when
+-spec apply_output_limit(Result, map(), beamtalk_repl_state:state()) -> Result when
+    Result :: tuple().
+apply_output_limit({Kind, _Value, Output, Warnings, _State} = Result, Bindings, State) when
     Kind =:= ok; Kind =:= error
 ->
     case beamtalk_eval_limits:output_exceeded() of
         {true, LimitMb} ->
-            {error, beamtalk_eval_limits:output_limit_error(LimitMb), Output, Warnings, State};
+            Err = beamtalk_eval_limits:output_limit_error(LimitMb),
+            ExObj = beamtalk_exception_handler:wrap(Err),
+            ErrState = beamtalk_repl_state:set_bindings(Bindings#{'_error' => ExObj}, State),
+            {error, Err, Output, Warnings, ErrState};
         false ->
             Result
     end;
-apply_output_limit(Result) ->
+apply_output_limit(Result, _Bindings, _State) ->
     Result.
 
 -doc "Wrap a compile error as a structured #beamtalk_error{} result tuple.".
