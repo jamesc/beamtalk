@@ -76,7 +76,7 @@ struct RawMetadata {
 /// a `node_name` (workspace created but never started).
 #[must_use]
 pub fn default_node_name(workspace_id: &str) -> String {
-    format!("beamtalk_workspace_{workspace_id}@localhost")
+    beamtalk_workspace::workspace_node_name(workspace_id)
 }
 
 /// Parse one workspace directory's `metadata.json` into a [`WorkspaceSummary`],

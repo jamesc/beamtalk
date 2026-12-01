@@ -45,7 +45,8 @@ beamtalk-repl-protocol.workspace = true
 # used by `--print-sysroot` and distribution FFI stub discovery (ADR 0075).
 beamtalk-env.workspace = true
 beamtalk-workspace.workspace = true
-# why: BT-5195 — shared shell exit-code convention (128 + signal), also used by beamtalk-exec
+# why: BT-5195 — shared shell exit-code convention (128 + signal), also used by beamtalk-exec;
+# BT-5376 — `std_handles`, so a detached workspace node never holds a caller's pipe
 beamtalk-process.workspace = true
 # why: BT-3117 -- test_metamorphic's AST name-renaming transform keys its
 # rename map by beamtalk-core's identifier name type (EcoString) directly,

@@ -305,6 +305,14 @@ pub const DEFAULT_EPMD_ADDRESS: &str = "127.0.0.1";
 ///    from this process's environment, else loopback. This also holds after
 ///    `cmd.env_clear()`, so an env-allowlisted spawn still passes an
 ///    operator-set value through.
+///
+/// It also carries the operator's `ERL_EPMD_PORT` (BT-5396): the epmd a
+/// node registers with is chosen by that port, and every client in this
+/// process (`epmd::epmd_port`, the deregistration wait, `epmd -names`)
+/// already reads it. An env-allowlisted spawn that dropped it registered
+/// the node with the default epmd on 4369, so two users or CI jobs that
+/// isolate themselves with `ERL_EPMD_PORT` still collided on the node
+/// name. A value the command already sets (or removes) wins.
 pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
     let explicit = cmd
         .get_envs()
@@ -318,6 +326,28 @@ pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
         None => {
             cmd.env(EPMD_ADDRESS_VAR, resolve_epmd_address());
         }
+    }
+    forward_epmd_port(cmd);
+}
+
+/// Pass this process's `ERL_EPMD_PORT` to `cmd` unless `cmd` already sets
+/// or removes it.
+///
+/// Only a value [`epmd::epmd_port`] accepts is forwarded, normalised (so
+/// `" 4370"` becomes `4370`); an empty or invalid one is dropped. Either
+/// way the node then talks to the same epmd as this process's own queries,
+/// which fall back to the default port for a value they cannot parse.
+fn forward_epmd_port(cmd: &mut std::process::Command) {
+    let port_var = std::ffi::OsStr::new(epmd::EPMD_PORT_ENV_VAR);
+    if cmd.get_envs().any(|(k, _)| k == port_var) {
+        return;
+    }
+    let Ok(raw) = std::env::var(port_var) else {
+        return;
+    };
+    let port = epmd::parse_epmd_port(Some(&raw));
+    if raw.trim().parse::<u16>().is_ok_and(|p| p == port) {
+        cmd.env(port_var, port.to_string());
     }
 }
 
@@ -409,6 +439,15 @@ pub fn loopback_dist_for(epmd_address: Option<&str>) -> bool {
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| !ip.to_canonical().is_loopback())
     })
+}
+
+/// The Erlang node name of the detached BEAM node for `workspace_id`:
+/// `beamtalk_workspace_<id>@localhost`. The one rule shared by the CLI that
+/// starts, stops and waits on the node and the desktop broker that
+/// discovers it.
+#[must_use]
+pub fn workspace_node_name(workspace_id: &str) -> String {
+    format!("beamtalk_workspace_{workspace_id}@localhost")
 }
 
 /// `Command::new("erl")` with [`pin_epmd_loopback`] already applied: the
@@ -856,6 +895,52 @@ mod tests {
         pin_epmd_loopback(&mut unset);
         assert_eq!(epmd_env(&operator_set).as_deref(), Some("10.0.0.5"));
         assert_eq!(epmd_env(&unset).as_deref(), Some("127.0.0.1"));
+    }
+
+    /// The `ERL_EPMD_PORT` value `cmd` will hand its child, if it sets one.
+    fn epmd_port_env(cmd: &std::process::Command) -> Option<String> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new(epmd::EPMD_PORT_ENV_VAR))
+            .and_then(|(_, v)| v)
+            .map(|v| v.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn bt5396_pin_epmd_loopback_forwards_erl_epmd_port_through_env_clear() {
+        // BT-5396: a detached workspace node is spawned with `env_clear()`
+        // and an allowlist; without this it registered with the default
+        // epmd even when the operator pointed everything at another port.
+        let _guard = EPMD_ENV_LOCK.lock().unwrap();
+        // SAFETY: guarded by EPMD_ENV_LOCK above.
+        unsafe { std::env::set_var(epmd::EPMD_PORT_ENV_VAR, "24455") };
+        let mut forwarded = std::process::Command::new("erl");
+        forwarded.env_clear();
+        pin_epmd_loopback(&mut forwarded);
+        let mut caller_wins = std::process::Command::new("erl");
+        caller_wins.env_clear().env(epmd::EPMD_PORT_ENV_VAR, "5555");
+        pin_epmd_loopback(&mut caller_wins);
+        // Normalised the way the CLI's own epmd queries read it; a value
+        // they reject (and so fall back to 4369 for) is not forwarded.
+        // SAFETY: guarded by EPMD_ENV_LOCK above.
+        unsafe { std::env::set_var(epmd::EPMD_PORT_ENV_VAR, " 4370 ") };
+        let mut trimmed = std::process::Command::new("erl");
+        trimmed.env_clear();
+        pin_epmd_loopback(&mut trimmed);
+        // SAFETY: guarded by EPMD_ENV_LOCK above.
+        unsafe { std::env::set_var(epmd::EPMD_PORT_ENV_VAR, "abc") };
+        let mut invalid = std::process::Command::new("erl");
+        invalid.env_clear();
+        pin_epmd_loopback(&mut invalid);
+        // SAFETY: guarded by EPMD_ENV_LOCK above.
+        unsafe { std::env::remove_var(epmd::EPMD_PORT_ENV_VAR) };
+        let mut unset = std::process::Command::new("erl");
+        unset.env_clear();
+        pin_epmd_loopback(&mut unset);
+        assert_eq!(epmd_port_env(&forwarded).as_deref(), Some("24455"));
+        assert_eq!(epmd_port_env(&caller_wins).as_deref(), Some("5555"));
+        assert_eq!(epmd_port_env(&trimmed).as_deref(), Some("4370"));
+        assert_eq!(epmd_port_env(&invalid), None);
+        assert_eq!(epmd_port_env(&unset), None);
     }
 
     #[test]

@@ -778,13 +778,16 @@ persist_metadata_replaces_file_by_rename_test() ->
     MetaDir = filename:dirname(MetaFile),
     filelib:ensure_dir(MetaFile),
     ok = file:write_file(MetaFile, <<"{}">>),
-    {ok, #file_info{inode = Before}} = file:read_file_info(MetaFile),
     stop_if_running(),
     {ok, Pid} = beamtalk_workspace_meta:start_link(#{
         workspace_id => WsId,
         project_path => <<"/bt_test/atomic">>,
         created_at => 2000000
     }),
+    %% init/1 also persists by rename (BT-5422), so take the inode the
+    %% terminate/2 persist must replace only now: comparing with the seed
+    %% file's would let the filesystem hand that freed inode back.
+    {ok, #file_info{inode = Before}} = file:read_file_info(MetaFile),
     try
         %% terminate/2 persists.
         gen_server:stop(Pid),
@@ -1105,6 +1108,39 @@ persist_over(WsId, Seed) ->
         gen_server:stop(Pid),
         beamtalk_test_wait:dead(Pid),
         json:decode(Bin)
+    after
+        _ = file:delete(MetaFile)
+    end.
+
+%% BT-5422: the file names the node as soon as the server is up, before any
+%% debounced persist, so a client that reads it right after the CLI returns
+%% (`bin/server <id>`) finds `node_name`.
+init_persists_node_name_immediately_test() ->
+    stop_if_running(),
+    WsId = <<"init_persist_", (list_to_binary(beamtalk_test_unique:id()))/binary>>,
+    MetaFile = metadata_path_for(WsId),
+    ok = filelib:ensure_dir(MetaFile),
+    %% What the CLI writes before it starts the node: no node_name.
+    Seed = #{
+        <<"workspace_id">> => WsId,
+        <<"created_at">> => 1700000000,
+        <<"project_path">> => <<"/bt_test/fixture_project">>,
+        <<"project_fingerprint">> => <<"fixture_pkg">>
+    },
+    ok = file:write_file(MetaFile, iolist_to_binary(json:encode(Seed))),
+    try
+        {ok, Pid} = beamtalk_workspace_meta:start_link(#{
+            workspace_id => WsId,
+            project_path => <<"/bt_test/fixture_project">>,
+            created_at => 1700000000
+        }),
+        %% No persist_to_disk message and no wait: start_link/1 has returned.
+        {ok, Bin} = file:read_file(MetaFile),
+        gen_server:stop(Pid),
+        beamtalk_test_wait:dead(Pid),
+        Persisted = json:decode(Bin),
+        ?assertEqual(atom_to_binary(node(), utf8), maps:get(<<"node_name">>, Persisted, missing)),
+        ?assertEqual(<<"fixture_pkg">>, maps:get(<<"project_fingerprint">>, Persisted))
     after
         _ = file:delete(MetaFile)
     end.

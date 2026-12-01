@@ -15,8 +15,15 @@
 //! - [`exit_code`]: the shell convention for a child's exit status.
 //! - `winjob` (Windows only): a kill-on-close Job Object and a suspended
 //!   start that assigns the child before it runs.
+//! - [`std_handles`]: keep the handles a binary was started with (its
+//!   caller's pipes) out of the children it spawns (Windows), so a detached
+//!   node never holds a caller's pipe.
+//! - [`bounded_output`]: a child's output with one deadline covering the
+//!   child *and* its pipes, which a descendant may hold open.
 
+pub mod bounded_output;
 pub mod escalate;
 pub mod exit_code;
+pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;

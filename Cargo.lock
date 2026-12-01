@@ -420,6 +420,7 @@ dependencies = [
  "beamtalk-examples",
  "beamtalk-language-service",
  "beamtalk-package",
+ "beamtalk-process",
  "beamtalk-project",
  "beamtalk-repl-protocol",
  "beamtalk-workspace",
@@ -477,6 +478,7 @@ dependencies = [
 name = "beamtalk-process"
 version = "0.6.0"
 dependencies = [
+ "tempfile",
  "windows-sys",
 ]
 

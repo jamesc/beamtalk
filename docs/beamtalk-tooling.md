@@ -118,6 +118,8 @@ Diagnostic summary (42 files):
 
 The summary is suppressed when `--no-warnings` is passed.
 
+`beamtalk test`, `build` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
+
 `beamtalk lint` prints the same summary at end of run. In `--format json` mode, a `summary` JSON object is emitted as the last line with `totals_by_severity`, `totals_by_category`, `files_checked`, and `total` fields for CI diffing.
 
 When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips paths ignored by `.gitignore` (BT-4135): the `.gitignore` files in and below the walked directory, plus, inside a git repository, those between the repository root and the walked directory. A gitignored `.worktrees/` directory holding nested checkouts is therefore not linted twice. As in git, a nested repository (a subdirectory containing `.git`, such as a submodule) is governed only by its own `.gitignore` files: the outer repository's rules decide whether it is walked, but not which files inside it are skipped. Neither the per-clone `.git/info/exclude` nor the global `core.excludesFile` is consulted, so every clone sees the same files, and a directory passed explicitly is always walked even if an ancestor rule ignores it. `build`, `test`, `doc` and the LSP workspace preload do **not** consult `.gitignore`: what gets compiled never depends on it, so a generated, uncommitted `.bt` source under `src/` still builds, and the LSP indexes exactly what builds.
