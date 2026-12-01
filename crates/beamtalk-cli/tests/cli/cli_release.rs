@@ -1388,7 +1388,7 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
     );
     let ticker = rpc_out("Ticker spawn");
     assert!(
-        ticker.contains("Ticker") && !ticker.contains("beamtalk_object") && !ticker.contains('{'),
+        ticker.starts_with("Actor(Ticker, ") && ticker.ends_with(')'),
         "an actor prints as its print string, not {{beamtalk_object,…}}: {ticker}"
     );
 

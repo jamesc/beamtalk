@@ -503,8 +503,8 @@ mod tests {
         let v = |on_tag, channel, dirty| {
             compose_version(&BuildInputs {
                 on_tag,
-                channel,
                 dirty,
+                channel,
                 ..inputs()
             })
         };
