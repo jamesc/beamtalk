@@ -3,10 +3,12 @@
 
 //! Subprocess tests for `beamtalk workspace logs`.
 //!
-//! `logs` is a pure file-reading command, but reading the actual log file
-//! of a running workspace needs a live node. These tests cover the
-//! resolution/validation surface reachable without one: missing workspace,
-//! unknown workspace name, and invalid `--level`/`--format` argument values.
+//! `logs` is a pure file-reading command. Most tests here cover the
+//! resolution/validation surface reachable without a live node: missing
+//! workspace, unknown workspace name, and invalid `--level`/`--format`
+//! argument values. Two go further: a closed-stdout test that writes a log
+//! file by hand, and `logs_of_a_freshly_started_workspace_are_not_empty`
+//! (BT-5507), which starts a real BEAM node and stops it on drop.
 
 use crate::cli_common;
 

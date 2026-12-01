@@ -89,8 +89,10 @@ pub fn run(
     let log_path = resolve_log_path(workspace_id)?;
 
     if path_only {
-        println!("{}", log_path.display());
-        return Ok(());
+        return match emit_line(&log_path.display().to_string()) {
+            Err(LogsError::Other(e)) => Err(e),
+            Err(LogsError::BrokenPipe) | Ok(()) => Ok(()),
+        };
     }
 
     if !log_path.exists() {
