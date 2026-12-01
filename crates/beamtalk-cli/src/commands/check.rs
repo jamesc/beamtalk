@@ -32,6 +32,48 @@ use crate::commands::build::{
     setup_build_environment, warn_if_otp_out_of_window,
 };
 
+/// [`run_check`] with `--format json`: the human rendering still goes to
+/// stderr and the exit code is unchanged, and stdout gets exactly one JSON
+/// document (see `docs/cli-json-output.md`), also when the check fails.
+pub fn run_check_json(path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
+    crate::diagnostic::collect_begin();
+    let result = run_check(path, options);
+    let (diagnostics, facts) = crate::diagnostic::collect_finish();
+    let report = check_report_json(
+        &diagnostics,
+        &facts,
+        result.as_ref().err().map(ToString::to_string).as_deref(),
+    );
+    println!("{report}");
+    result
+}
+
+/// The `beamtalk check --format json` document: `success`, an `error` string
+/// (`null` unless the check failed), the `diagnostics` array (the record
+/// shape `build --format json` uses) and a `summary` of counts.
+/// `files_checked` is `0` when the check stopped before analysing any file.
+pub(crate) fn check_report_json(
+    diagnostics: &[serde_json::Value],
+    facts: &serde_json::Map<String, serde_json::Value>,
+    error: Option<&str>,
+) -> serde_json::Value {
+    let count = |severity: &str| crate::commands::build::count_severity(diagnostics, severity);
+    serde_json::json!({
+        "success": error.is_none(),
+        "error": error,
+        "diagnostics": diagnostics,
+        "summary": {
+            "files_checked": facts
+                .get("files_checked")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            "errors": count("error"),
+            "warnings": count("warning"),
+            "hints": count("hint"),
+        },
+    })
+}
+
 /// Check Beamtalk source files for errors without emitting bytecode.
 ///
 /// Runs Pass 1 indexing plus the full semantic-analysis diagnostic pipeline
@@ -98,6 +140,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // as `build` does.
     let mut all_check_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = stub_diagnostics;
     let mut failed_files = 0usize;
+    let mut files_checked = 0usize;
 
     // Unlike `build` (which stops at the first failing file), check analyses
     // every file so one run reports the whole error surface.
@@ -118,6 +161,8 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
                     continue;
                 }
             };
+        files_checked += 1;
+        crate::diagnostic::collect_fact("files_checked", files_checked.into());
         if diagnostics_are_errors(&file_diags, options, &check_ctx.diagnostics_overrides) {
             error!("Check failed for '{file}'");
             failed_files += 1;

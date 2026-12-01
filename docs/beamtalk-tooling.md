@@ -75,6 +75,8 @@ Every generated project includes a `Justfile` with these targets:
 
 **`beamtalk run --raw-mfa`** (script and `--connect` modes) follows an uncaught error's message with the complete stack, one `  at Class>>selector (file:line)  [module:function/arity]` line per frame, hidden frames included. Without it the message is followed by the visible frames, `  at Class>>selector (file:line)`, and `(N frames hidden; --raw-mfa shows all)` when some were left out, as `beamtalk test` prints. Put the flag before the program arguments (`beamtalk run Greeter main: --raw-mfa Alice`); after the first argument it is passed to the program. It is rejected for service mode (`beamtalk run .`).
 
+**`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces (`beamtalk repl`, `beamtalk workspace start`) still get only a short allowlist (`PATH`, `HOME`, locale, temp directories, …). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
+
 **`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit or SIGINT (Ctrl+C). `128 + signal` when the BEAM process is killed by a signal (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
@@ -116,7 +118,7 @@ Diagnostic summary (42 files):
 
 The summary is suppressed when `--no-warnings` is passed.
 
-`beamtalk test`, `build` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
+`beamtalk test`, `build`, `check` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
 
 `beamtalk lint` prints the same summary at end of run. In `--format json` mode, a `summary` JSON object is emitted as the last line with `totals_by_severity`, `totals_by_category`, `files_checked`, and `total` fields for CI diffing.
 
@@ -993,7 +995,7 @@ ok
 
 Beamtalk includes an MCP (Model Context Protocol) server that gives AI coding agents structured access to the live workspace. The MCP tools connect via the same WebSocket protocol as the REPL and VS Code extension — the agent interacts with the same running system.
 
-The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
+The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running, with the `beamtalk` beside `beamtalk-mcp` in the same install, falling back to the one on `PATH` only when there is none). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
 
@@ -1014,7 +1016,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_packages` | List loaded packages with versions, class counts and dependencies |
 | `package_classes` | List the classes belonging to a named package |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
-| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive) |
+| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
 | `search_examples` | Search the bundled example corpus (offline) |
 | `search_classes` | Search class names and documentation (offline) |

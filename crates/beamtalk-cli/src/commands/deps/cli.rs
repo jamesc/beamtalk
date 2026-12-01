@@ -230,40 +230,109 @@ fn run_add(
         (fragment, display, Some(entry))
     };
 
-    // Edit the manifest first, then record the lock entry. The other order
-    // left an orphan lock entry (and a checkout) whenever the manifest edit
-    // failed; if the lock write fails now, the manifest edit is undone.
-    let original_manifest = std::fs::read_to_string(&manifest_path)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read '{manifest_path}'"))?;
-    append_dependency_to_manifest(&manifest_path, &toml_fragment)?;
-    if let Some(entry) = lock_entry {
-        let write_lock = || -> Result<()> {
-            let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
-            lockfile.insert(entry);
-            lockfile.write(project_root)
-        };
-        if let Err(err) = write_lock() {
-            let restored = crate::commands::util::write_atomic(
-                &manifest_path,
-                &original_manifest,
-                ".beamtalk-manifest.",
-            );
-            // Only claim the manifest is unchanged when the restore worked.
-            return Err(match restored {
-                Ok(()) => {
-                    err.wrap_err("Failed to update beamtalk.lock; beamtalk.toml was left unchanged")
-                }
-                Err(restore_err) => err.wrap_err(format!(
-                    "Failed to update beamtalk.lock, and restoring beamtalk.toml failed \
-                     ({restore_err}); beamtalk.toml still contains the new dependency"
-                )),
-            });
-        }
-    }
+    edit_manifest_and_lock(
+        project_root,
+        &manifest_path,
+        name,
+        &toml_fragment,
+        lock_entry,
+    )?;
 
     println!("Added dependency '{name}' ({source_display})");
     Ok(())
+}
+
+/// Append `toml_fragment` to `beamtalk.toml`, then lock the new dependency
+/// and its closure ([`lock_added_dependency`]); on a failure, put both files
+/// back as they were.
+fn edit_manifest_and_lock(
+    project_root: &Utf8Path,
+    manifest_path: &Utf8Path,
+    name: &str,
+    toml_fragment: &str,
+    lock_entry: Option<LockEntry>,
+) -> Result<()> {
+    // Edit the manifest first, then record the lock. The other order left an
+    // orphan lock entry (and a checkout) whenever the manifest edit failed; if
+    // the lock cannot be written now, both files are put back.
+    let original_manifest = std::fs::read_to_string(manifest_path)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to read '{manifest_path}'"))?;
+    let lock_path = project_root.join(super::lockfile::LOCKFILE_NAME);
+    // `None` only when there is no lockfile: a lock that cannot be read must
+    // never be "restored" by deleting it.
+    let original_lock = match std::fs::read_to_string(&lock_path) {
+        Ok(content) => Some(content),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e)
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to read '{lock_path}'"));
+        }
+    };
+    append_dependency_to_manifest(manifest_path, toml_fragment)?;
+    if let Err(err) = lock_added_dependency(project_root, lock_entry) {
+        let restored = restore_after_failed_add(
+            manifest_path,
+            &original_manifest,
+            &lock_path,
+            original_lock.as_deref(),
+        );
+        // Only claim the files are unchanged when the restore worked.
+        return Err(match restored {
+            Ok(()) => err.wrap_err(format!(
+                "Failed to lock '{name}' and its dependencies; \
+             beamtalk.toml and beamtalk.lock were left unchanged"
+            )),
+            Err((file, restore_err)) => err.wrap_err(format!(
+                "Failed to lock '{name}' and its dependencies, and restoring {file} \
+             failed ({restore_err}); {file} still holds this `deps add`'s change"
+            )),
+        });
+    }
+    Ok(())
+}
+
+/// Record `entry` (the dependency just added, if it is pinned at all) in
+/// `beamtalk.lock`, then pin the rest of its closure: every git or registry
+/// package it pulls in that the lock does not pin yet (BT-5390). Resolution is
+/// the one `beamtalk build` and `deps update` run, with nothing unlocked, so
+/// existing pins stay put and a project committed straight after `deps add` is
+/// reproducible.
+fn lock_added_dependency(project_root: &Utf8Path, entry: Option<LockEntry>) -> Result<()> {
+    if let Some(entry) = entry {
+        let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+        lockfile.insert(entry);
+        lockfile.write(project_root)?;
+    }
+    let relocked = graph::relock_dependency_graph(project_root, &graph::Unlock::Nothing)?;
+    // A path dependency with no git or registry packages below it needs no
+    // lockfile; don't create an empty one.
+    if relocked.lockfile.is_empty() && Lockfile::read(project_root)?.is_none() {
+        return Ok(());
+    }
+    relocked.lockfile.write(project_root)
+}
+
+/// Put `beamtalk.toml` and `beamtalk.lock` back as they were before a failed
+/// `deps add`: `original_lock` is `None` when there was no lockfile. On
+/// failure, names the file that could not be restored.
+fn restore_after_failed_add(
+    manifest_path: &Utf8Path,
+    original_manifest: &str,
+    lock_path: &Utf8Path,
+    original_lock: Option<&str>,
+) -> Result<(), (&'static str, std::io::Error)> {
+    crate::commands::util::write_atomic(manifest_path, original_manifest, ".beamtalk-manifest.")
+        .map_err(|e| ("beamtalk.toml", e))?;
+    let restored = match original_lock {
+        Some(content) => crate::commands::util::write_atomic(lock_path, content, ".beamtalk-lock."),
+        None => match std::fs::remove_file(lock_path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    };
+    restored.map_err(|e| ("beamtalk.lock", e))
 }
 
 /// Validate a `deps add --path` directory and build its manifest fragment.
@@ -936,6 +1005,16 @@ mod tests {
     /// Create a local git repo with beamtalk.toml, a tag, and a branch.
     /// Returns (`TempDir`, url, `commit_sha`).
     fn create_git_dep(pkg_name: &str, version: &str) -> (TempDir, String, String) {
+        create_git_dep_with_manifest_tail(pkg_name, version, "")
+    }
+
+    /// [`create_git_dep`] with `tail` (e.g. a `[dependencies]` table)
+    /// appended to the package's `beamtalk.toml`.
+    fn create_git_dep_with_manifest_tail(
+        pkg_name: &str,
+        version: &str,
+        tail: &str,
+    ) -> (TempDir, String, String) {
         let dir = TempDir::new().unwrap();
         let path = dir.path();
 
@@ -944,7 +1023,7 @@ mod tests {
         run_git_cmd(path, &["config", "user.name", "Test"]);
         run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
 
-        let content = format!("[package]\nname = \"{pkg_name}\"\nversion = \"{version}\"\n");
+        let content = format!("[package]\nname = \"{pkg_name}\"\nversion = \"{version}\"\n{tail}");
         std::fs::write(path.join("beamtalk.toml"), content).unwrap();
 
         run_git_cmd(path, &["add", "."]);
@@ -1167,6 +1246,8 @@ supervisor = \"AppSup\"
     #[test]
     fn test_add_path_dep_with_backslash_is_escaped() {
         let (_dir, root) = create_project("my_app");
+        // The directory is `lib\foo`; the package in it is `foo`, as the
+        // dependency key says (`deps add` reads its manifest, BT-5390).
         let dep_dir = root.join("lib\\foo");
         std::fs::create_dir_all(&dep_dir).unwrap();
         std::fs::write(
@@ -1493,6 +1574,86 @@ utils = { path = \"utils\" }
         assert!(
             content.contains("yaml = \"1.0.0\""),
             "should pin the latest (only) published version: {content}"
+        );
+    }
+
+    /// BT-5390 (uat J3): `deps add` pins the dependency's whole closure, not
+    /// only the dependency itself. `web` (like buccaneer) declares a registry
+    /// dependency of its own, `http` (like catalina); both must be locked
+    /// straight after `deps add`, before any build.
+    #[test]
+    fn test_add_registry_dep_locks_its_transitive_closure() {
+        let (_dir, root) = create_project("my_app");
+        let (_http_git, http_url, http_sha) = create_git_dep("http", "1.0.0");
+        let (_web_git, web_url, _web_sha) = create_git_dep_with_manifest_tail(
+            "web",
+            "1.0.0",
+            "\n[dependencies]\nhttp = \"1.0.0\"\n",
+        );
+        let index = TempDir::new().unwrap();
+        let index_root = Utf8PathBuf::from_path_buf(index.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(index_root.join("packages")).unwrap();
+        for (pkg, url) in [("web", &web_url), ("http", &http_url)] {
+            std::fs::write(
+                index_root.join("packages").join(format!("{pkg}.toml")),
+                format!("name = \"{pkg}\"\n\n[[versions]]\nversion = \"1.0.0\"\ngit = \"{url}\"\n"),
+            )
+            .unwrap();
+        }
+        set_registry_url(&root, &index_root);
+
+        let result = run_add(&root, "web", None, None, None, None, None, None);
+        assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
+
+        let lock = Lockfile::read(&root)
+            .unwrap()
+            .expect("beamtalk.lock written");
+        let locked: Vec<&str> = lock.packages.keys().map(String::as_str).collect();
+        assert_eq!(locked, ["http", "web"], "the closure is pinned");
+        let http = lock.get("http").unwrap();
+        assert_eq!(http.resolved_sha, http_sha);
+        assert_eq!(
+            http.registry_version.as_ref().map(|v| v.version.as_str()),
+            Some("1.0.0")
+        );
+    }
+
+    /// BT-5390: when the closure cannot be resolved, `deps add` changes
+    /// neither `beamtalk.toml` nor `beamtalk.lock`.
+    #[test]
+    fn test_add_dep_with_unresolvable_transitive_changes_nothing() {
+        let (_dir, root) = create_project("my_app");
+        let (_web_git, web_url, _web_sha) = create_git_dep_with_manifest_tail(
+            "web",
+            "1.0.0",
+            "\n[dependencies]\nmissing = { git = \"file:///nonexistent/missing\", tag = \"v1\" }\n",
+        );
+        let manifest_before = std::fs::read_to_string(root.join("beamtalk.toml")).unwrap();
+
+        let result = run_add(
+            &root,
+            "web",
+            None,
+            Some(&web_url),
+            None,
+            Some("v1.0.0".into()),
+            None,
+            None,
+        );
+
+        assert!(
+            result.is_err(),
+            "an unresolvable transitive must fail the add"
+        );
+        let err = format!("{:?}", result.unwrap_err());
+        assert!(err.contains("left unchanged"), "Error: {err}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("beamtalk.toml")).unwrap(),
+            manifest_before
+        );
+        assert!(
+            !root.join(LOCKFILE_NAME).exists(),
+            "no lockfile left behind"
         );
     }
 

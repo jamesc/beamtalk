@@ -653,6 +653,7 @@ fn run_create_background(
         otp_app_name: None,
         root_package: root_package.as_deref(),
         hex_dep_names: &[], // No hex deps for standalone workspace CLI
+        caller_env: false,
     };
 
     let (node_info, _is_new, workspace_id) =

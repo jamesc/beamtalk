@@ -173,6 +173,15 @@ pub fn build_json(path: &str, options: &beamtalk_core::CompilerOptions, force: b
     result
 }
 
+/// How many of the JSON `diagnostics` have `severity` (shared by the `build`
+/// and `check` reports).
+pub(crate) fn count_severity(diagnostics: &[serde_json::Value], severity: &str) -> usize {
+    diagnostics
+        .iter()
+        .filter(|d| d["severity"] == severity)
+        .count()
+}
+
 /// The `beamtalk build --format json` document: `success`, the `diagnostics`
 /// array, an `error` string (`null` unless the build failed) and a `summary`
 /// of counts. Counts a build never reached are `0`; `output_dir` is `null`
@@ -182,12 +191,7 @@ pub(crate) fn build_report_json(
     facts: &serde_json::Map<String, serde_json::Value>,
     error: Option<&str>,
 ) -> serde_json::Value {
-    let count = |severity: &str| {
-        diagnostics
-            .iter()
-            .filter(|d| d["severity"] == severity)
-            .count()
-    };
+    let count = |severity: &str| count_severity(diagnostics, severity);
     let fact_count = |key: &str| {
         facts
             .get(key)
@@ -457,7 +461,7 @@ fn execute_build_passes(
         .provision_sink
         .flush(&compile_ctx.hierarchy.pre_loaded_protocol_sources, options);
 
-    let diagnostic_summary = finish_pass2(env, &mut compiled, &changes, file_module_pairs.len())?;
+    let diagnostic_summary = finish_pass2(env, &mut compiled, &changes, &file_module_pairs)?;
 
     Ok(BuildPassesResult {
         module_names: compiled.module_names,
@@ -709,8 +713,9 @@ fn finish_pass2(
     env: &BuildEnvironment,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
-    total_files: usize,
+    file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
 ) -> Result<beamtalk_core::source_analysis::DiagnosticSummary> {
+    let total_files = file_module_pairs.len();
     // BT-5074: the erlc worker writes beams one module at a time, so a batch
     // that fails - or a build killed mid-batch - can leave a new beam beside a
     // stored hash that still describes the previous content. Forget the batch's
@@ -753,7 +758,11 @@ fn finish_pass2(
     // Only persist the beam-hash sidecar once compilation has
     // actually succeeded (the `?` above already returned on failure) — the
     // saved hashes assert "this content produced the `.beam` now on disk".
-    crate::commands::build_cache::save_beam_hash_cache(&env.build_dir, &changes.source_hashes);
+    // BT-5417: record each output's hash too, so the next build notices a
+    // `.beam` that was overwritten or corrupted after this one wrote it.
+    let mut hashes = changes.source_hashes.clone();
+    changes::record_beam_output_hashes(&env.build_dir, file_module_pairs, &mut hashes);
+    crate::commands::build_cache::save_beam_hash_cache(&env.build_dir, &hashes);
 
     let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(std::mem::take(
         &mut compiled.all_build_diags,

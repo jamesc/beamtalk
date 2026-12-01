@@ -185,25 +185,6 @@ pub(crate) fn record_diagnostic(diagnostic: &CoreDiagnostic, file: &str, source:
     });
 }
 
-/// Record an already-rendered diagnostic (provision reports, which are
-/// attributed to the protocol's file) for the JSON report.
-fn record_compiled(d: &CompileDiagnostic) {
-    with_collector(|c| {
-        let source = d.src.inner();
-        let (line, column) =
-            line_column(source, u32::try_from(d.span.offset()).unwrap_or(u32::MAX));
-        c.diagnostics.push(serde_json::json!({
-            "file": d.src.name(),
-            "line": line,
-            "column": column,
-            "severity": format!("{:?}", d.severity).to_lowercase(),
-            "code": serde_json::Value::Null,
-            "message": d.message,
-            "hint": d.help,
-        }));
-    });
-}
-
 /// 1-based `(line, column)` of byte `offset` in `source` (column counts
 /// characters). An offset past the end clamps to the end.
 fn line_column(source: &str, offset: u32) -> (usize, usize) {
@@ -219,7 +200,9 @@ fn line_column(source: &str, offset: u32) -> (usize, usize) {
 
 /// The `beamtalk build --format json` diagnostic object: where it is
 /// (`file`, `line`, `column`, 1-based), what it is (`severity`, `code`, the
-/// diagnostic's category name or `null`, `message`) and the optional `hint`.
+/// diagnostic's category name or `null`, `message`), the optional `hint` and
+/// `notes` (`message` plus the 1-based `line`/`column` of the note's span, both
+/// `null` for a note with none; `[]` when there are no notes).
 #[must_use]
 pub fn located_diagnostic_to_json(
     file: &str,
@@ -227,6 +210,18 @@ pub fn located_diagnostic_to_json(
     diagnostic: &CoreDiagnostic,
 ) -> serde_json::Value {
     let (line, column) = line_column(source, diagnostic.span.start());
+    let notes: Vec<serde_json::Value> = diagnostic
+        .notes
+        .iter()
+        .map(|n| {
+            let at = n.span.map(|s| line_column(source, s.start()));
+            serde_json::json!({
+                "message": n.message.as_str(),
+                "line": at.map(|(l, _)| l),
+                "column": at.map(|(_, c)| c),
+            })
+        })
+        .collect();
     serde_json::json!({
         "file": file,
         "line": line,
@@ -235,6 +230,7 @@ pub fn located_diagnostic_to_json(
         "code": diagnostic.category.map(beamtalk_core::source_analysis::category_name),
         "message": diagnostic.message.as_str(),
         "hint": diagnostic.hint.as_deref(),
+        "notes": notes,
     })
 }
 
@@ -265,8 +261,12 @@ pub fn print_provision_diagnostics(
     protocol_sources: &beamtalk_core::semantic_analysis::ProtocolSourceMap,
     options: &beamtalk_core::CompilerOptions,
 ) {
-    for compile_diag in render_provision_diagnostics(diagnostics, protocol_sources, options) {
-        record_compiled(&compile_diag);
+    for (merged, compile_diag) in
+        render_provision_diagnostics(diagnostics, protocol_sources, options)
+    {
+        // Record the merged diagnostic itself (real `code`, notes kept
+        // separate), attributed to the protocol's file.
+        record_diagnostic(&merged, compile_diag.src.name(), compile_diag.src.inner());
         eprintln!("{:?}", miette::Report::new(compile_diag));
     }
 }
@@ -277,24 +277,22 @@ pub(crate) use beamtalk_core::semantic_analysis::protocol_source::{
     dedupe_provision_diagnostics, provision_report_target,
 };
 
-/// The reports [`print_provision_diagnostics`] prints, separated out so the
-/// merge-and-attribute step is testable.
+/// The reports [`print_provision_diagnostics`] prints, each paired with the
+/// merged core diagnostic it renders (for the JSON report), separated out so
+/// the merge-and-attribute step is testable.
 fn render_provision_diagnostics(
     diagnostics: impl IntoIterator<Item = CoreDiagnostic>,
     protocol_sources: &beamtalk_core::semantic_analysis::ProtocolSourceMap,
     options: &beamtalk_core::CompilerOptions,
-) -> Vec<CompileDiagnostic> {
+) -> Vec<(CoreDiagnostic, CompileDiagnostic)> {
     let tagged = diagnostics.into_iter().filter(|d| d.provision.is_some());
     beamtalk_core::source_analysis::merge_provision_diagnostics(tagged)
         .into_iter()
         .filter(|d| !is_suppressed(d, options))
         .filter_map(|diagnostic| {
             let (path, text) = provision_report_target(&diagnostic, protocol_sources)?;
-            Some(CompileDiagnostic::from_core_diagnostic(
-                &diagnostic,
-                &path,
-                text,
-            ))
+            let rendered = CompileDiagnostic::from_core_diagnostic(&diagnostic, &path, text);
+            Some((diagnostic, rendered))
         })
         .collect()
 }
@@ -356,6 +354,20 @@ mod tests {
         assert!(j["code"].is_null());
         assert_eq!(j["message"], "boom");
         assert!(j["hint"].is_null());
+        assert_eq!(j["notes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn located_diagnostic_json_keeps_notes_separate() {
+        let d = CoreDiagnostic::error("boom", Span::new(0, 1))
+            .with_note("located", Some(Span::new(3, 4)))
+            .with_note("floating", None);
+        let j = located_diagnostic_to_json("a.bt", "ab\ncd", &d);
+        assert_eq!(j["message"], "boom");
+        assert_eq!(j["notes"][0]["message"], "located");
+        assert_eq!(j["notes"][0]["line"], 2);
+        assert_eq!(j["notes"][0]["column"], 1);
+        assert!(j["notes"][1]["line"].is_null());
     }
 
     use super::*;
@@ -515,14 +527,15 @@ mod tests {
         );
 
         assert_eq!(rendered.len(), 1, "{rendered:?}");
-        assert_eq!(rendered[0].src.name(), "src/broken.bt");
-        assert_eq!(rendered[0].span.offset(), span_start as usize);
+        assert_eq!(rendered[0].1.src.name(), "src/broken.bt");
+        assert_eq!(rendered[0].1.span.offset(), span_start as usize);
         assert!(
             rendered[0]
+                .1
                 .message
                 .contains("while flattening into Alpha, Beta"),
             "{}",
-            rendered[0].message
+            rendered[0].1.message
         );
     }
 
@@ -538,5 +551,168 @@ mod tests {
             .with_category(DiagnosticCategory::InternalVerifier);
         assert!(is_suppressed(&ordinary, &options));
         assert!(!is_suppressed(&internal, &options));
+    }
+}
+
+/// A [`miette::Report`] with a `help:` line saying what to do about it.
+///
+/// miette takes a report's help from the innermost error of a `wrap_err`
+/// chain, so a hint cannot be added to an existing report by wrapping it.
+/// This keeps the report's message and cause chain as they are and supplies
+/// the help itself (BT-5416, BT-5447).
+#[derive(Debug)]
+struct WithHelp {
+    report: miette::Report,
+    help: String,
+}
+
+impl std::fmt::Display for WithHelp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&*self.report, f)
+    }
+}
+
+impl std::error::Error for WithHelp {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.report.source()
+    }
+}
+
+impl Diagnostic for WithHelp {
+    fn code<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        self.report.code()
+    }
+
+    fn severity(&self) -> Option<miette::Severity> {
+        self.report.severity()
+    }
+
+    fn help<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        Some(Box::new(&self.help))
+    }
+
+    fn url<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        self.report.url()
+    }
+
+    fn source_code(&self) -> Option<&dyn miette::SourceCode> {
+        self.report.source_code()
+    }
+
+    fn labels(&self) -> Option<Box<dyn Iterator<Item = miette::LabeledSpan> + '_>> {
+        self.report.labels()
+    }
+
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
+        self.report.related()
+    }
+
+    fn diagnostic_source(&self) -> Option<&dyn Diagnostic> {
+        self.report.diagnostic_source()
+    }
+}
+
+/// `report` with `help` as its `help:` line, replacing any it had.
+pub(crate) fn with_help(report: miette::Report, help: impl Into<String>) -> miette::Report {
+    miette::Report::new(WithHelp {
+        report,
+        help: help.into(),
+    })
+}
+
+#[cfg(test)]
+mod with_help_tests {
+    use super::*;
+    use miette::WrapErr;
+
+    fn render(report: &miette::Report) -> String {
+        let mut out = String::new();
+        miette::GraphicalReportHandler::new_themed(miette::GraphicalTheme::unicode_nocolor())
+            .render_report(&mut out, report.as_ref())
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn keeps_the_message_and_causes_and_adds_the_help_line() {
+        let report = with_help(
+            Err::<(), _>(miette::miette!("inner cause"))
+                .wrap_err("outer message")
+                .unwrap_err(),
+            "delete it and try again",
+        );
+        let text = render(&report);
+        assert!(text.contains("outer message"), "{text}");
+        assert!(text.contains("inner cause"), "{text}");
+        assert!(text.contains("help: delete it and try again"), "{text}");
+    }
+}
+
+/// A report for `err`, an I/O error writing `path`, under `context`.
+///
+/// A permission or read-only-filesystem error gets a hint naming the nearest
+/// existing directory at or above `path`: the one that must be made writable
+/// (a project on a read-only mount, a permissions slip; BT-5447). Any other
+/// error is reported as it is.
+pub(crate) fn write_error(
+    err: std::io::Error,
+    path: &std::path::Path,
+    context: impl std::fmt::Display + Send + Sync + 'static,
+) -> miette::Report {
+    let unwritable = matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+    );
+    let report = miette::Report::from_err(err).wrap_err(context);
+    if !unwritable {
+        return report;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = absolute
+        .ancestors()
+        .find(|p| p.exists())
+        .unwrap_or(&absolute);
+    with_help(
+        report,
+        format!(
+            "make sure you can write to '{}' (it is read-only, or you lack permission), \
+             then run the command again",
+            dir.display()
+        ),
+    )
+}
+
+#[cfg(test)]
+mod write_error_tests {
+    use super::*;
+
+    /// BT-5447: a build in a read-only project says what to do, naming the
+    /// nearest existing directory (the project, when `_build/` is not there).
+    #[test]
+    fn an_unwritable_path_gets_a_hint_naming_the_existing_directory() {
+        let project = tempfile::TempDir::new().unwrap();
+        let build_dir = project.path().join("_build").join("dev");
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::ReadOnlyFilesystem,
+        ] {
+            let report = write_error(std::io::Error::from(kind), &build_dir, "Failed to create");
+            let help = report.help().map(|h| h.to_string()).unwrap_or_default();
+            assert!(help.starts_with("make sure you can write to"), "{help}");
+            assert!(
+                help.contains(&format!("'{}'", project.path().display())),
+                "{help}"
+            );
+        }
+    }
+
+    #[test]
+    fn any_other_io_error_gets_no_hint() {
+        let report = write_error(
+            std::io::Error::from(std::io::ErrorKind::StorageFull),
+            std::path::Path::new("x"),
+            "Failed to create",
+        );
+        assert!(report.help().is_none());
     }
 }

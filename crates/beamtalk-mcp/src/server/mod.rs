@@ -30,6 +30,7 @@ use beamtalk_repl_protocol::format::{self as fmt, Diagnostic as FmtDiagnostic, O
 use crate::client::ReplClient;
 
 mod lint;
+mod outputs;
 mod params;
 mod tools;
 
