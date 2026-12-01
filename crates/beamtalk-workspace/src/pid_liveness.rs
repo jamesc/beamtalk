@@ -247,8 +247,9 @@ pub fn still_same_process(pid: u32, expected_start_time: Option<u64>) -> bool {
 /// Terminate a process by PID. The one implementation behind
 /// `beamtalk workspace stop --force` and the desktop broker's orphan reaper.
 ///
-/// - **Unix:** with `grace = None`, `SIGKILL` at once (if `is_target()` holds).
-///   With `Some(grace)`, `SIGTERM`, wait up to `grace` for it to exit (the
+/// - **Unix:** nothing is signalled unless `is_target()` holds. With
+///   `grace = None`, `SIGKILL` at once. With `Some(grace)`, `SIGTERM`, wait
+///   up to `grace` for it to exit (the
 ///   shared `beamtalk_process::escalate` policy, BT-5195), then `SIGKILL` if
 ///   the process is still alive and `is_target()` still holds (the `SIGTERM`
 ///   result is ignored; a failure of the final kill is what is reported).
@@ -289,6 +290,14 @@ pub fn kill_process(
                 format!("PID {pid} too large for platform"),
             )
         })?;
+        // Identity check before any signal: a recycled PID must receive
+        // neither the SIGTERM nor the SIGKILL. (Checking only before the
+        // SIGKILL let the grace path SIGTERM an unrelated process; a test
+        // hid it because the signalled child, left unreaped, still looked
+        // alive until zombies counted as dead.)
+        if !is_target() {
+            return Ok(());
+        }
         if let Some(grace) = grace {
             let outcome = beamtalk_process::escalate::terminate_and_wait(
                 grace,
