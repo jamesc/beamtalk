@@ -45,10 +45,12 @@ struct Cli {
 /// Initialises tracing, creates the LSP service, and serves over stdin/stdout.
 ///
 /// The process ends on the `exit` notification, with code 0 after a
-/// `shutdown` request and 1 without one (LSP 3.17), even while the client
-/// keeps stdin open (BT-5413); or when stdin closes. It calls
-/// [`std::process::exit`] rather than returning: the runtime's shutdown would
-/// otherwise wait on `tokio::io::stdin`'s blocking read, which never returns
+/// successful `shutdown` and 1 without one (LSP 3.17), even while the client
+/// keeps stdin open (BT-5413); or when stdin closes. On `exit` it keeps
+/// serving for [`EXIT_GRACE`] so replies already in flight (a `shutdown`
+/// reply the client did not wait for) reach stdout, then calls
+/// [`std::process::exit`] rather than returning: the runtime's shutdown
+/// would wait on `tokio::io::stdin`'s blocking read, which never returns
 /// while the client holds the pipe open.
 #[tokio::main]
 async fn main() {
@@ -59,12 +61,26 @@ async fn main() {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = build_service();
-    let (service, exit_rx) = exit_watch::ExitWatch::new(service);
+    let (service, mut exit_rx, status) = exit_watch::ExitWatch::new(service);
+    let serve = Server::new(stdin, stdout, socket).serve(service);
+    tokio::pin!(serve);
     tokio::select! {
-        () = Server::new(stdin, stdout, socket).serve(service) => {}
-        Ok(code) = exit_rx => std::process::exit(code),
+        () = &mut serve => {
+            // stdin closed. If `exit` came in on the same read, honour its code.
+            if exit_rx.try_recv().is_err() {
+                return;
+            }
+        }
+        Ok(()) = &mut exit_rx => {
+            let _ = tokio::time::timeout(EXIT_GRACE, &mut serve).await;
+        }
     }
+    std::process::exit(status.code());
 }
+
+/// How long the server keeps serving after `exit` before the process ends,
+/// so replies already in flight are written.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Build the LSP service plus its client socket, registering every custom
 /// (non-standard-LSP) method the Beamtalk server answers.

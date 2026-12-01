@@ -839,8 +839,8 @@ run_test_op_file(FilePath) ->
         case beamtalk_test_runner:file_test_classes(FilePath) of
             [] ->
                 {error, no_test_classes_error(FilePath)};
-            _ ->
-                {test_results, beamtalk_test_runner:run_file(FilePath)}
+            Classes ->
+                {test_results, beamtalk_test_runner:run_classes(Classes)}
         end
     catch
         error:#{error := #beamtalk_error{} = Err} ->
@@ -881,7 +881,8 @@ no_test_classes_error(FilePath) ->
                 iolist_to_binary([
                     <<"No loaded TestCase class comes from ">>,
                     FilePath,
-                    <<": load the file into the workspace first, then run its tests">>
+                    <<": load the file into the workspace first, then run its tests ",
+                        "(or the file defines no TestCase subclass)">>
                 ])
             )
     end.

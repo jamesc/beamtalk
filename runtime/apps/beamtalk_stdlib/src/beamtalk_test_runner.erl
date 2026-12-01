@@ -33,6 +33,7 @@ TestResult is a tagged map:
     run_classes/2,
     run_file/1,
     file_test_classes/1,
+    run_classes/1,
     run_class/1,
     run_class_by_name/1,
     run_class_for_eunit/2,
@@ -218,13 +219,17 @@ returns an empty TestResult.
 """.
 -spec run_file(binary()) -> test_result().
 run_file(FilePath) when is_binary(FilePath) ->
-    case file_test_classes(FilePath) of
-        [] ->
-            make_test_result(0, 0, 0, 0, 0.0, []);
-        MatchingClasses ->
-            ClassResults = [run_class_by_name(C) || C <- MatchingClasses],
-            aggregate_results(ClassResults)
-    end.
+    run_classes(file_test_classes(FilePath)).
+
+-doc """
+Run every test of the named TestCase classes and return one aggregated
+TestResult (an empty one for no classes).
+""".
+-spec run_classes([atom()]) -> test_result().
+run_classes([]) ->
+    make_test_result(0, 0, 0, 0, 0.0, []);
+run_classes(ClassNames) when is_list(ClassNames) ->
+    aggregate_results([run_class_by_name(C) || C <- ClassNames]).
 
 -doc """
 The loaded TestCase subclasses whose source file is FilePath (matched by
