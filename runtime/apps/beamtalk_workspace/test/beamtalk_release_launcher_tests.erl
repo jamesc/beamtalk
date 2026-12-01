@@ -34,6 +34,28 @@ rpc_entry_unknown_class_hint_is_release_specific_test() ->
         [<<"repl">>, <<"--connect">>, <<"beamtalk run">>, <<"workspace">>]
     ).
 
+%% BT-5377: `rpc` prints a Beamtalk value as its print string, a plain Erlang
+%% term (`releaseInfo`'s map) in Erlang term format.
+render_result_string_is_its_print_string_test() ->
+    ?assertEqual(
+        <<"\"0.6.0-edge+abc1234\"">>,
+        beamtalk_release_launcher:render_result({beamtalk_string, <<"0.6.0-edge+abc1234">>})
+    ).
+
+render_result_plain_erlang_term_keeps_term_format_test() ->
+    Info = #{release => <<"orders">>, release_version => <<"1.4.0">>},
+    ?assertEqual(
+        unicode:characters_to_binary(io_lib:format("~tp", [Info])),
+        beamtalk_release_launcher:render_result(Info)
+    ),
+    ?assertEqual(<<"42">>, beamtalk_release_launcher:render_result(42)).
+
+render_result_never_shows_internal_tuples_test() ->
+    Nested = [{beamtalk_string, <<"a">>}, #{k => {beamtalk_string, <<"b">>}}],
+    Text = beamtalk_release_launcher:render_result(Nested),
+    ?assertEqual(nomatch, binary:match(Text, <<"beamtalk_string">>)),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"\"a\"">>)).
+
 %% BT-5406: `ping` gates on this; a fully-booted node (the eunit VM is one)
 %% reports ready.
 boot_complete_true_on_a_started_node_test() ->
