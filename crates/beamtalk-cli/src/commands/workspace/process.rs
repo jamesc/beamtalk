@@ -304,6 +304,7 @@ pub fn start_detached_node(
         extra_code_paths,
         &eval_cmd,
         &project_path,
+        config.caller_env,
     );
 
     let (startup_log_path, startup_log_enabled) =
@@ -883,6 +884,7 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            caller_env: false,
         }
     }
 
