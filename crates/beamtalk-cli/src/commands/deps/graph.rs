@@ -478,11 +478,6 @@ fn check_not_circular(ctx: &DiscoveryContext<'_>, dep_name: &str) -> Result<()> 
     );
 }
 
-/// Recursively discover dependencies by walking manifests.
-///
-/// Builds the `graph` map of all packages found in the transitive closure.
-/// Detects cycles via `discovery_stack` and version conflicts via stored versions.
-/// Git dependencies that haven't been cloned yet are automatically fetched.
 /// The checkout of a package fetched from git or a registry, which bounds the
 /// path dependencies it (and any path dependency inside it) may declare.
 #[derive(Clone, Copy)]
@@ -527,6 +522,11 @@ fn check_path_dep_in_scope(
     );
 }
 
+/// Recursively discover dependencies by walking manifests.
+///
+/// Builds the `graph` map of all packages found in the transitive closure.
+/// Detects cycles via `discovery_stack` and version conflicts via stored versions.
+/// Git dependencies that haven't been cloned yet are automatically fetched.
 fn discover_deps(
     ctx: &mut DiscoveryContext<'_>,
     parent_root: &Utf8Path,
