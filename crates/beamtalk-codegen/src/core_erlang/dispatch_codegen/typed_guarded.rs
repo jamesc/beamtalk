@@ -1236,7 +1236,6 @@ impl CoreErlangGenerator {
         fallback_doc: Document<'static>,
     ) -> Document<'static> {
         let no_match_inner = self.fresh_temp_var("TTaggedNoMatch");
-        let no_match_outer = self.case_clause_fallback("TTaggedOuterNoMatch");
         let arm_docs: Vec<Document<'static>> = arms
             .into_iter()
             .map(|(class_name, direct_doc)| {
@@ -1265,9 +1264,12 @@ impl CoreErlangGenerator {
             "> when 'true' -> ",
             fallback_doc.clone(),
             " end ",
-            "<'false'> when 'true' -> ",
+            // `is_map/1` answers a boolean, so the non-map arm is the catch-all:
+            // a `<'false'>` arm plus a `case_clause` fallback left a clause that
+            // can never match, which `sys_core_fold` warns about on every
+            // compile of such a send (BT-5420).
+            "<_> when 'true' -> ",
             fallback_doc,
-            no_match_outer,
             " end",
         ]
     }

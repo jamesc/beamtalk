@@ -338,10 +338,22 @@ defmodule BtAttachWeb.Live.MethodEditor do
   defp save_method_body(socket, class, selector, source, tab_id) do
     class = String.trim(class)
 
+    tab = tab_id && find_tab(socket, tab_id)
+
     selector =
-      case tab_id && find_tab(socket, tab_id) do
+      case tab do
         %{new: true} -> Signature.selector(source)
         _ -> String.trim(selector)
+      end
+
+    # The tab's side decides where the method compiles (BT-5421): a class-side
+    # tab saved without it installed an instance method and left the
+    # class-side one unchanged. No tab (the historical payload) is the
+    # instance side.
+    side =
+      case tab do
+        %{side: "class"} -> "class"
+        _ -> "instance"
       end
 
     socket =
@@ -364,7 +376,7 @@ defmodule BtAttachWeb.Live.MethodEditor do
       true ->
         case Facade.dispatch(
                :save,
-               %{class: class, selector: selector, source: source},
+               %{class: class, selector: selector, source: source, side: side},
                RequestContext.build(socket)
              ) do
           {:ok, saved_class} ->

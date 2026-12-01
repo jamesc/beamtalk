@@ -43,8 +43,9 @@ handle(Op, Params, Msg, SessionPid) ->
 -doc """
 Term-returning handler for the editing ops.
 
-* `save-method` (`class`, `selector`, `source`; optional `author`,
-  `author_kind` = `human` | `agent`) → `{value, #{<<"class">> => _,
+* `save-method` (`class`, `selector`, `source`; optional `side` =
+  `instance` (the default) | `class`, `author`, `author_kind` = `human` |
+  `agent`) → `{value, #{<<"class">> => _,
   <<"selector">> => _}}`, plus `<<"warnings">>` (a list of Strings) when the
   ChangeLog entry could not be recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
@@ -68,7 +69,12 @@ handle_term(<<"save-method">>, Params, _Msg, _SessionPid) ->
         ])
     of
         {ok, [Class, Selector, Source]} ->
-            save_method(Class, Selector, Source, Params);
+            case save_side(maps:get(<<"side">>, Params, undefined)) of
+                {ok, Side} ->
+                    save_method(Class, Selector, Source, Side, Params);
+                {error, _} = Err ->
+                    Err
+            end;
         {missing, Key} ->
             missing_param(<<"save-method">>, Key)
     end;
@@ -150,6 +156,25 @@ revert_side(_Other) ->
             <<"Omit side to revert the newest entry for the selector.">>
         )}.
 
+%% `save-method`'s side: absent is the instance side (the historical default);
+%% `class` installs a class-side method (BT-5421). Anything else is refused
+%% rather than guessed, which would install the method on the wrong side.
+-spec save_side(term()) -> {ok, instance | class} | {error, #beamtalk_error{}}.
+save_side(undefined) ->
+    {ok, instance};
+save_side(<<"instance">>) ->
+    {ok, instance};
+save_side(<<"class">>) ->
+    {ok, class};
+save_side(_Other) ->
+    {error,
+        beamtalk_repl_errors:make(
+            invalid_argument,
+            'Workspace',
+            <<"save-method: side must be \"instance\" or \"class\"">>,
+            <<"Omit side to save an instance-side method.">>
+        )}.
+
 %% `reload-file` takes the project-relative `.bt` path a git operation just
 %% restored: the shared path policy (`beamtalk_repl_paths`), `.bt` only.
 -spec project_relative_bt_path(binary()) -> ok | {error, #beamtalk_error{}}.
@@ -170,8 +195,9 @@ project_relative_bt_path(Path) ->
                 )}
     end.
 
--spec save_method(binary(), binary(), binary(), map()) -> beamtalk_repl_ops:op_result().
-save_method(Class, Selector, Source, Params) ->
+-spec save_method(binary(), binary(), binary(), instance | class, map()) ->
+    beamtalk_repl_ops:op_result().
+save_method(Class, Selector, Source, Side, Params) ->
     case author(<<"save-method">>, Params) of
         {ok, {Author, AuthorKind}} ->
             %% A failed ChangeLog append for a patch that is already live is queued
@@ -179,7 +205,7 @@ save_method(Class, Selector, Source, Params) ->
             %% `save-class` does, so the caller learns `flush` will not write it.
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
                 beamtalk_repl_eval:compile_method(
-                    Class, Selector, Source, durable, Author, AuthorKind
+                    Class, Selector, Source, durable, Author, AuthorKind, Side
                 )
             end),
             case Result of

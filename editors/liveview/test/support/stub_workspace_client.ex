@@ -382,8 +382,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source) do
-    record({:save, class, selector})
+  def save_method(class, selector, source, side \\ "instance") do
+    record({:save, class, selector, side})
 
     update(:changes, fn changes ->
       Map.put(changes, {class, selector}, "src/#{Macro.underscore(class)}.bt")

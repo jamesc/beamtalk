@@ -933,6 +933,7 @@ defmodule BtAttach.WorkspaceRpcTest do
                      "class" => "Counter",
                      "selector" => "at:put:",
                      "source" => "\"quoted\" {braces} \\ ^self",
+                     "side" => "instance",
                      "author" => "liveview",
                      "author_kind" => "human"
                    }
@@ -943,6 +944,22 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       assert Workspace.save_method("Counter", "at:put:", "\"quoted\" {braces} \\ ^self") ==
                {:ok, "Counter"}
+    end
+
+    test "save_method/4 sends a class-side save as side class (BT-5421)" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request["op"] == "save-method"
+            assert request["side"] == "class"
+            assert request["source"] == "class motto => 2"
+          end,
+          {:value, %{"class" => "Greeter", "selector" => "motto"}}
+        )
+      )
+
+      assert Workspace.save_method("Greeter", "motto", "class motto => 2", "class") ==
+               {:ok, "Greeter"}
     end
 
     test "save_method/3 returns the operation's structured error as is" do

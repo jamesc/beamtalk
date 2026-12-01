@@ -167,7 +167,7 @@ ops() ->
             <<"save-method">>,
             beamtalk_repl_ops_edit,
             [<<"class">>, <<"selector">>, <<"source">>],
-            [<<"author">>, <<"author_kind">>],
+            [<<"side">>, <<"author">>, <<"author_kind">>],
             compiler,
             execute,
             <<"Durably install a method; `source` is the body right of `=>`.">>

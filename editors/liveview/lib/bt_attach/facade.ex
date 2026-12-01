@@ -688,8 +688,10 @@ defmodule BtAttach.Facade do
   # caller can branch on it without unwrapping.
   defp invoke(:autoflush, _params, _ctx), do: client().autoflush()
 
-  defp invoke(:save, %{class: class, selector: selector, source: source}, _ctx),
-    do: client().save_method(class, selector, source)
+  # `side` is the editor tab's side (BT-5421); a payload without one is the
+  # instance side.
+  defp invoke(:save, %{class: class, selector: selector, source: source} = params, _ctx),
+    do: client().save_method(class, selector, source, Map.get(params, :side, "instance"))
 
   # ADR 0082 Phase 5 (BT-2293): create a new class from source at a path
   # (`Workspace newClass:at:`). Both args are required binaries; a bad shape is

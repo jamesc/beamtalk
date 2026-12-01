@@ -277,3 +277,25 @@ fn example_agent_guides_match_the_template() {
         "expected the example packages, found {checked}"
     );
 }
+
+/// BT-5370: a freshly scaffolded application passes its own `beamtalk test`.
+/// The template's `MainTest` once called `Main new` on an `Object subclass:`,
+/// which the compiler rejects, so the scaffold failed out of the box.
+#[test]
+fn new_app_passes_its_own_tests() {
+    let dir = tempfile::tempdir().unwrap();
+
+    cli_common::beamtalk()
+        .current_dir(dir.path())
+        .args(["new", "my_app", "--app"])
+        .assert()
+        .success();
+
+    cli_common::beamtalk()
+        .current_dir(dir.path().join("my_app"))
+        .args(["test"])
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success()
+        .stdout(contains("0 failed"));
+}
