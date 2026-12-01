@@ -153,7 +153,12 @@ sigterm_removes_staged_files() ->
         ?assertEqual([], leftovers(Dir))
     after
         erlang:demonitor(Mon, [flush]),
-        catch peer:stop(Peer),
+        %% The peer has normally exited already (the SIGTERM), so stop may fail.
+        try
+            peer:stop(Peer)
+        catch
+            _:_ -> ok
+        end,
         beamtalk_test_fs:rm_rf(Dir)
     end.
 
