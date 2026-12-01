@@ -55,7 +55,10 @@ class Channels(unittest.TestCase):
         installer_jobs = [j for j, job in doc["jobs"].items()
                           if any("stage-installer.sh" in s.get("run", "") for s in job.get("steps", []))]
         self.assertEqual(len(installer_jobs), 1, installer_jobs)
-        self.assertIn(installer_jobs[0], doc["jobs"]["notify-uat"]["needs"])
+        job = installer_jobs[0]
+        for gated in ("notify-uat", "interim-make-latest"):
+            self.assertIn(job, doc["jobs"][gated]["needs"], gated)
+            self.assertIn(f"needs.{job}.result == 'success'", doc["jobs"][gated]["if"], gated)
 
 
 if __name__ == "__main__":
