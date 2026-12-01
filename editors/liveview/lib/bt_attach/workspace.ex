@@ -1816,7 +1816,9 @@ defmodule BtAttach.Workspace do
   criterion) in one step.
 
   `selector` is the method selector (e.g. `"increment"` or `"at:put:"`), `source`
-  the method definition body. Author metadata is stamped as `liveview` / `human`
+  the method definition body, and `side` the side it belongs to: `"instance"`
+  (the default) or `"class"` (BT-5421 — a class-side tab must say so, or the
+  method compiles onto the instance side). Author metadata is stamped as `liveview` / `human`
   for the audit trail.
 
   Returns:
@@ -1831,12 +1833,14 @@ defmodule BtAttach.Workspace do
 
   The term contract is the only coupling: no JSON crosses the Attach path.
   """
-  def save_method(class, selector, source)
-      when is_binary(class) and is_binary(selector) and is_binary(source) do
+  def save_method(class, selector, source, side \\ "instance")
+      when is_binary(class) and is_binary(selector) and is_binary(source) and
+             side in ["instance", "class"] do
     params = %{
       "class" => class,
       "selector" => selector,
       "source" => source,
+      "side" => side,
       "author" => "liveview",
       "author_kind" => "human"
     }
@@ -1994,7 +1998,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Flush the workspace's pending durable changes to disk (ADR 0082 `Workspace
   flush`). This is the "Save All to Disk" action — it replays the ChangeLog
-  entries written by `save_method/3` into their `.bt` source files.
+  entries written by `save_method/4` into their `.bt` source files.
 
   Dispatches the `flush` operation, the one implementation of flush that the
   wire protocol and MCP's `flush` tool share, so the destructive-flush
@@ -2106,7 +2110,7 @@ defmodule BtAttach.Workspace do
   @doc """
   List the workspace's active change history (ADR 0082 `Workspace changes`) — the
   per-method ChangeLog entries that are dirty (installed in memory, not yet
-  flushed to disk). This is the ChangeLog-coherence view: after `save_method/3`,
+  flushed to disk). This is the ChangeLog-coherence view: after `save_method/4`,
   the saved `(class, selector)` should appear here.
 
   Dispatches the `changes` operation: every ChangeLog entry in a **single round

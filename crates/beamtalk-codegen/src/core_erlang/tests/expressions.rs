@@ -380,9 +380,13 @@ fn test_number_coercion_try_for_literal_left_unknown_right() {
         &["of <", "> -> "],
     );
     assert_has(
-        "catch must bind Type/Error/Stack and include the BT-3163 case_clause fallback",
+        "catch must bind Type/Error/Stack; the badarith `is_number` case ends in a \
+         `<_>` catch-all (BT-3163 explicit wildcard, BT-5420 no unreachable clause)",
         &output,
-        &["catch <", "case_clause"],
+        &[
+            "catch <",
+            "<_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(",
+        ],
     );
     assert_has(
         "badarith arm must re-check is_number on the right operand",
@@ -987,9 +991,9 @@ fn test_comparison_guard_for_unknown_receiver() {
             "case call 'erlang':'is_number'(_BinLeft@1) of <'true'> when 'true' -> \
              case call 'erlang':'is_number'(_BinRight@2) of \
              <'true'> when 'true' -> call 'erlang':'<'(_BinLeft@1, _BinRight@2) \
-             <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send_number_comparison'(\
+             <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_comparison'(\
              _BinRight@2, 'lessThanFromNumber:', [_BinLeft@1], '<')",
-            "<'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@1, '<', [_BinRight@2])",
+            "<_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@1, '<', [_BinRight@2])",
         ],
     );
     assert_lacks(

@@ -20,7 +20,7 @@ module 'sealed_class_violation' ['new'/0, 'new'/1, 'doubled'/1, '__is_slot'/1, '
 
 
 'doubled'/1 = fun (Self) ->
-let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_BinLeft@1) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@1, _BinRight@2) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@1, '*', [_BinRight@2]) <_BinOpNoMatch@3> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@3}) end
+let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_BinLeft@1) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@1, _BinRight@2) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@1, '*', [_BinRight@2]) end
 
 '__is_slot'/1 = fun (IsSlotSelector) ->
     case IsSlotSelector of <_> when 'true' -> 'false' end
