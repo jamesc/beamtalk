@@ -608,12 +608,22 @@ load_command_vocabulary_corpus() ->
     ]).
 
 %% BT-5420: a send to a receiver typed as a tagged-map class (`Node current
-%% name`) lowered to `case is_map(R) of true -> ...; false -> ...; Other ->
+%% name`), and the operator guards, lowered to `case is_map(R) of true -> ...; false -> ...; Other ->
 %% error(case_clause)`. `is_map/1` answers a boolean, so the last clause can
 %% never match and `sys_core_fold` warned on every live compile of such a
 %% class ("no_file: Warning: this clause cannot match ...").
 compile_file_tagged_send_has_no_beam_warnings() ->
-    Source = <<"Object subclass: Bt5420Crop\n  class grownOn => Node current name\n">>,
+    %% Also the operator guards built on the same boolean type-test `case`:
+    %% a comparison on an untyped receiver, a number receiver against an
+    %% untyped right operand, arithmetic coercion and a `String` comparison.
+    Source = <<
+        "Object subclass: Bt5420Crop\n"
+        "  class grownOn => Node current name\n"
+        "  class gt: x => x > 0\n"
+        "  class lt: x => 3 < x\n"
+        "  class plus: x => 1 + x\n"
+        "  class before: x :: String => x < \"b\"\n"
+    >>,
     {ok, #{core_erlang := Core}} = beamtalk_compiler:compile(Source, #{}),
     {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
     {ok, Forms} = core_parse:parse(Tokens),

@@ -18,7 +18,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     defstruct defined_classes: MapSet.new(),
               changes: %{},
               # BT-2566: the compiled body per `{class, selector}`, recorded on
-              # `save_method/3`. In production `browse_method_source` returns the
+              # `save_method/4`. In production `browse_method_source` returns the
               # current *image* body, which after a `>>` compile is the compiled
               # body — so the stub serves this over the hardcoded on-disk body.
               compiled_sources: %{},
@@ -35,7 +35,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
-              # BT-5206: warnings the next `save_method/3` replies with (nil = none).
+              # BT-5206: warnings the next `save_method/4` replies with (nil = none).
               save_warnings: nil,
               # BT-5206: the summary the next `flush/1` answers (nil = the canned
               # clean one), so a test can drive the conflicts path.
@@ -68,12 +68,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # structured diff render can be driven without a real workspace.
               change_diffs: %{},
               # BT-3195: fully custom ChangeLog rows appended to `change_history`'s
-              # derived-from-`changes` list, in insertion order. `save_method/3`'s
-              # 2-arity write path has no `side` concept (real saves don't need one
-              # here), so it can't express two rows sharing `{class, selector}` but
-              # differing by `kind`/`side` — the scenario `save_method/3`'s
-              # `{class, selector}`-keyed `changes` map structurally can't hold twice
-              # over. `seed_change_row/1` seeds one directly instead. `[]` = no extra
+              # derived-from-`changes` list, in insertion order. `save_method/4`
+              # keys its `changes` map by `{class, selector}`, so it can't express two
+              # rows sharing `{class, selector}` but differing by `kind`/`side`. `seed_change_row/1` seeds one directly instead. `[]` = no extra
               # rows (the default; every other stub test is unaffected).
               extra_changes: [],
               # BT-2619: a one-shot barrier for the async mount-load reads. When a
@@ -402,7 +399,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   end
 
   @doc """
-  Test helper (BT-5206): the next `save_method/3` replies `{:ok, class, warnings}`,
+  Test helper (BT-5206): the next `save_method/4` replies `{:ok, class, warnings}`,
   as the workspace does when the method is live but its ChangeLog entry could not
   be recorded.
   """

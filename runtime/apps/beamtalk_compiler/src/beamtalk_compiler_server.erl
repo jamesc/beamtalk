@@ -1014,9 +1014,11 @@ parse_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
 %% every warning instead of silently discarding it. This is the
 %% actual Port-owning gen_server (ADR 0022 Phase 1, see moduledoc) backing
 %% the REPL/LSP/in-memory compile path. It runs inside a live node, so its
-%% warnings go to that node's log (`?LOG_WARNING', formatted by
+%% warnings go to that node's logger (`?LOG_WARNING', formatted by
 %% `beamtalk_compile_diagnostics:format_warnings/1' and naming the module),
-%% not to the node's console (BT-5420). `beamtalk_build_worker' (the batch
+%% not as a bare write to the node's stderr (BT-5420); where the logger
+%% sends them (a workspace's log file, a release's console) is the node's
+%% logger configuration. `beamtalk_build_worker' (the batch
 %% CLI) still prints its warnings to `standard_error'.
 %% `compile_core_erlang/1''s `{ok, atom(), binary()} | {error, term()}'
 %% return contract is unchanged.
@@ -1028,11 +1030,15 @@ compile_core_forms(CoreModule, Options) ->
             {ok, ModuleName, Binary};
         {ok, ModuleName, Binary, Warnings} ->
             %% A live compile runs inside a node (a workspace, or a release
-            %% with the compiler bundled): its warnings belong in that node's
-            %% log, named by module, not on its console (BT-5420).
-            ?LOG_WARNING("Compiler warnings for ~p:~n~ts", [
-                ModuleName, beamtalk_compile_diagnostics:format_warnings(Warnings)
-            ]),
+            %% with the compiler bundled): its warnings go to that node's
+            %% logger, named by module, rather than a bare write to its
+            %% stderr (BT-5420). This runs in the caller's process, so the
+            %% domain is set here, not inherited from `init/1'.
+            ?LOG_WARNING(
+                "Compiler warnings for ~p:~n~ts",
+                [ModuleName, beamtalk_compile_diagnostics:format_warnings(Warnings)],
+                #{domain => [beamtalk, runtime]}
+            ),
             {ok, ModuleName, Binary};
         {error, Errors, _Warnings} ->
             %% Warnings deliberately NOT printed here (unlike the two `ok'

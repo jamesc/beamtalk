@@ -5,6 +5,7 @@
 
 use crate::cli_common;
 
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 #[test]
@@ -297,5 +298,5 @@ fn new_app_passes_its_own_tests() {
         .timeout(std::time::Duration::from_mins(3))
         .assert()
         .success()
-        .stdout(contains("0 failed"));
+        .stdout(contains("1 passed").and(contains("0 failed")));
 }

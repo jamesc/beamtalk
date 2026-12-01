@@ -88,9 +88,10 @@ warning_test(Compile, WarnMod, log) ->
             end),
             ?assertEqual(nomatch, binary:match(Captured, <<"Warning:">>)),
             IsWarning = fun
-                (#{level := Level, msg := {Format, Args}}) when is_list(Args) ->
+                (#{level := Level, msg := {Format, Args}, meta := Meta}) when is_list(Args) ->
                     Text = unicode:characters_to_binary(io_lib:format(Format, Args)),
                     Level =:= warning andalso
+                        maps:get(domain, Meta, undefined) =:= [beamtalk, runtime] andalso
                         binary:match(Text, <<"Warning:">>) =/= nomatch andalso
                         binary:match(Text, atom_to_binary(WarnMod)) =/= nomatch;
                 (_) ->

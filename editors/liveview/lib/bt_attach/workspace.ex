@@ -1998,7 +1998,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Flush the workspace's pending durable changes to disk (ADR 0082 `Workspace
   flush`). This is the "Save All to Disk" action — it replays the ChangeLog
-  entries written by `save_method/3` into their `.bt` source files.
+  entries written by `save_method/4` into their `.bt` source files.
 
   Dispatches the `flush` operation, the one implementation of flush that the
   wire protocol and MCP's `flush` tool share, so the destructive-flush
@@ -2110,7 +2110,7 @@ defmodule BtAttach.Workspace do
   @doc """
   List the workspace's active change history (ADR 0082 `Workspace changes`) — the
   per-method ChangeLog entries that are dirty (installed in memory, not yet
-  flushed to disk). This is the ChangeLog-coherence view: after `save_method/3`,
+  flushed to disk). This is the ChangeLog-coherence view: after `save_method/4`,
   the saved `(class, selector)` should appear here.
 
   Dispatches the `changes` operation: every ChangeLog entry in a **single round

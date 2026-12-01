@@ -114,7 +114,7 @@ defmodule BtAttach.WorkspaceRpcTest do
     }
   end
 
-  describe "save_method/3 ChangeLog warnings (BT-5206)" do
+  describe "save_method/4 ChangeLog warnings (BT-5206)" do
     test "a clean save is {:ok, class}" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"class" => "Counter"}}))
       assert Workspace.save_method("Counter", "inc", "1") == {:ok, "Counter"}
@@ -923,8 +923,8 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "write-surface: save_method/3, new_class/2, revert/3, reload_file/1, flush/0" do
-    test "save_method/3 dispatches save-method with structured params and returns the class" do
+  describe "write-surface: save_method/4, new_class/2, revert/3, reload_file/1, flush/0" do
+    test "save_method/4 dispatches save-method with structured params and returns the class" do
       mock_rpc(
         decode_asserting(
           fn request ->
@@ -962,20 +962,20 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "Greeter"}
     end
 
-    test "save_method/3 returns the operation's structured error as is" do
+    test "save_method/4 returns the operation's structured error as is" do
       err = {:beamtalk_error, :compile_failed}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
       assert Workspace.save_method("Counter", "increment", "bad(") == {:error, err}
     end
 
-    test "save_method/3 surfaces a badrpc as unreachable" do
+    test "save_method/4 surfaces a badrpc as unreachable" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
 
       assert Workspace.save_method("Counter", "increment", "^self") ==
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "save_method/3 degrades an unrecognised reply to unexpected_reply" do
+    test "save_method/4 degrades an unrecognised reply to unexpected_reply" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
 
       assert Workspace.save_method("Counter", "increment", "^self") ==

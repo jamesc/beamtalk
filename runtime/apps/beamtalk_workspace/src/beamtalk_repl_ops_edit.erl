@@ -69,7 +69,7 @@ handle_term(<<"save-method">>, Params, _Msg, _SessionPid) ->
         ])
     of
         {ok, [Class, Selector, Source]} ->
-            case save_side(maps:get(<<"side">>, Params, undefined)) of
+            case save_side(beamtalk_repl_params:side(Params)) of
                 {ok, Side} ->
                     save_method(Class, Selector, Source, Side, Params);
                 {error, _} = Err ->
@@ -103,7 +103,7 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
         ])
     of
         {ok, [Class, Selector]} ->
-            case revert_side(maps:get(<<"side">>, Params, undefined)) of
+            case revert_side(beamtalk_repl_params:side(Params)) of
                 {ok, Side} ->
                     case
                         beamtalk_workspace_interface_primitives:revert_method(Class, Selector, Side)
@@ -142,12 +142,13 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
 %% `side` is absent (side-agnostic: the highest-seq entry wins) or exactly
 %% `instance` / `class`. Anything else is refused rather than silently widened
 %% to side-agnostic, which could revert the other side's patch.
--spec revert_side(term()) -> {ok, binary() | undefined} | {error, #beamtalk_error{}}.
-revert_side(undefined) ->
+-spec revert_side({ok, instance | class | undefined} | {error, term()}) ->
+    {ok, binary() | undefined} | {error, #beamtalk_error{}}.
+revert_side({ok, undefined}) ->
     {ok, undefined};
-revert_side(Side) when Side =:= <<"instance">>; Side =:= <<"class">> ->
-    {ok, Side};
-revert_side(_Other) ->
+revert_side({ok, Side}) ->
+    {ok, atom_to_binary(Side)};
+revert_side({error, _Other}) ->
     {error,
         beamtalk_repl_errors:make(
             invalid_argument,
@@ -159,14 +160,13 @@ revert_side(_Other) ->
 %% `save-method`'s side: absent is the instance side (the historical default);
 %% `class` installs a class-side method (BT-5421). Anything else is refused
 %% rather than guessed, which would install the method on the wrong side.
--spec save_side(term()) -> {ok, instance | class} | {error, #beamtalk_error{}}.
-save_side(undefined) ->
+-spec save_side({ok, instance | class | undefined} | {error, term()}) ->
+    {ok, instance | class} | {error, #beamtalk_error{}}.
+save_side({ok, undefined}) ->
     {ok, instance};
-save_side(<<"instance">>) ->
-    {ok, instance};
-save_side(<<"class">>) ->
-    {ok, class};
-save_side(_Other) ->
+save_side({ok, Side}) ->
+    {ok, Side};
+save_side({error, _Other}) ->
     {error,
         beamtalk_repl_errors:make(
             invalid_argument,

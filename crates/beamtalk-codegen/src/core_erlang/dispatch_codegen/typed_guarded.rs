@@ -1248,11 +1248,7 @@ impl CoreErlangGenerator {
                 ]
             })
             .collect();
-        docvec![
-            "case call 'erlang':'is_map'(",
-            leaf::var(receiver_var.to_string()),
-            ") of ",
-            "<'true'> when 'true' -> ",
+        let tag_case = docvec![
             "case call 'maps':'get'(",
             leaf::atom(sentinel_tags::CLASS_TAG),
             ", ",
@@ -1263,15 +1259,17 @@ impl CoreErlangGenerator {
             leaf::var(no_match_inner),
             "> when 'true' -> ",
             fallback_doc.clone(),
-            " end ",
-            // `is_map/1` answers a boolean, so the non-map arm is the catch-all:
-            // a `<'false'>` arm plus a `case_clause` fallback left a clause that
-            // can never match, which `sys_core_fold` warns about on every
-            // compile of such a send (BT-5420).
-            "<_> when 'true' -> ",
-            fallback_doc,
             " end",
-        ]
+        ];
+        Self::type_test_case(
+            docvec![
+                "call 'erlang':'is_map'(",
+                leaf::var(receiver_var.to_string()),
+                ")",
+            ],
+            tag_case,
+            fallback_doc,
+        )
     }
 
     /// `call 'beamtalk_primitive':'class_of_object'(Receiver)`: the dynamic
