@@ -75,9 +75,7 @@ fn is_zombie(pid: u32) -> bool {
         std::fs::read_to_string(format!("/proc/{pid}/stat"))
             .ok()
             .and_then(|stat| {
-                // State is the first field after comm, which may contain
-                // spaces/parens, so split on the LAST ')'.
-                let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;
+                let state = beamtalk_process::proc_stat::field(&stat, 3)?;
                 Some(state == "Z" || state == "X")
             })
             .unwrap_or(false)
@@ -113,12 +111,8 @@ pub fn proc_start_time(pid: u32) -> Option<u64> {
     {
         let stat_path = format!("/proc/{pid}/stat");
         let content = std::fs::read_to_string(stat_path).ok()?;
-        // Fields are space-separated, but comm (field 2) may contain spaces/parens.
-        // Find the LAST ')' to handle pathological comm names.
-        let after_comm = content.rsplit_once(')')?.1;
-        // Fields after comm: state(3), ppid(4), ... starttime is field 22 (1-indexed),
-        // which is the 20th field after comm (fields 3..22 = 20 fields).
-        let starttime_str = after_comm.split_whitespace().nth(19)?;
+        // starttime is field 22 (1-indexed, per proc(5)).
+        let starttime_str = beamtalk_process::proc_stat::field(&content, 22)?;
         starttime_str.parse::<u64>().ok()
     }
 
