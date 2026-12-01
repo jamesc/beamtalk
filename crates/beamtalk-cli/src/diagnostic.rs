@@ -540,3 +540,166 @@ mod tests {
         assert!(!is_suppressed(&internal, &options));
     }
 }
+
+/// A [`miette::Report`] with a `help:` line saying what to do about it.
+///
+/// miette takes a report's help from the innermost error of a `wrap_err`
+/// chain, so a hint cannot be added to an existing report by wrapping it.
+/// This keeps the report's message and cause chain as they are and supplies
+/// the help itself (BT-5416, BT-5447).
+#[derive(Debug)]
+struct WithHelp {
+    report: miette::Report,
+    help: String,
+}
+
+impl std::fmt::Display for WithHelp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&*self.report, f)
+    }
+}
+
+impl std::error::Error for WithHelp {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.report.source()
+    }
+}
+
+impl Diagnostic for WithHelp {
+    fn code<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        self.report.code()
+    }
+
+    fn severity(&self) -> Option<miette::Severity> {
+        self.report.severity()
+    }
+
+    fn help<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        Some(Box::new(&self.help))
+    }
+
+    fn url<'a>(&'a self) -> Option<Box<dyn std::fmt::Display + 'a>> {
+        self.report.url()
+    }
+
+    fn source_code(&self) -> Option<&dyn miette::SourceCode> {
+        self.report.source_code()
+    }
+
+    fn labels(&self) -> Option<Box<dyn Iterator<Item = miette::LabeledSpan> + '_>> {
+        self.report.labels()
+    }
+
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
+        self.report.related()
+    }
+
+    fn diagnostic_source(&self) -> Option<&dyn Diagnostic> {
+        self.report.diagnostic_source()
+    }
+}
+
+/// `report` with `help` as its `help:` line, replacing any it had.
+pub(crate) fn with_help(report: miette::Report, help: impl Into<String>) -> miette::Report {
+    miette::Report::new(WithHelp {
+        report,
+        help: help.into(),
+    })
+}
+
+#[cfg(test)]
+mod with_help_tests {
+    use super::*;
+    use miette::WrapErr;
+
+    fn render(report: &miette::Report) -> String {
+        let mut out = String::new();
+        miette::GraphicalReportHandler::new_themed(miette::GraphicalTheme::unicode_nocolor())
+            .render_report(&mut out, report.as_ref())
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn keeps_the_message_and_causes_and_adds_the_help_line() {
+        let report = with_help(
+            Err::<(), _>(miette::miette!("inner cause"))
+                .wrap_err("outer message")
+                .unwrap_err(),
+            "delete it and try again",
+        );
+        let text = render(&report);
+        assert!(text.contains("outer message"), "{text}");
+        assert!(text.contains("inner cause"), "{text}");
+        assert!(text.contains("help: delete it and try again"), "{text}");
+    }
+}
+
+/// A report for `err`, an I/O error writing `path`, under `context`.
+///
+/// A permission or read-only-filesystem error gets a hint naming the nearest
+/// existing directory at or above `path`: the one that must be made writable
+/// (a project on a read-only mount, a permissions slip; BT-5447). Any other
+/// error is reported as it is.
+pub(crate) fn write_error(
+    err: std::io::Error,
+    path: &std::path::Path,
+    context: impl std::fmt::Display + Send + Sync + 'static,
+) -> miette::Report {
+    let unwritable = matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+    );
+    let report = miette::Report::from_err(err).wrap_err(context);
+    if !unwritable {
+        return report;
+    }
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let dir = absolute
+        .ancestors()
+        .find(|p| p.exists())
+        .unwrap_or(&absolute);
+    with_help(
+        report,
+        format!(
+            "make sure you can write to '{}' (it is read-only, or you lack permission), \
+             then run the command again",
+            dir.display()
+        ),
+    )
+}
+
+#[cfg(test)]
+mod write_error_tests {
+    use super::*;
+
+    /// BT-5447: a build in a read-only project says what to do, naming the
+    /// nearest existing directory (the project, when `_build/` is not there).
+    #[test]
+    fn an_unwritable_path_gets_a_hint_naming_the_existing_directory() {
+        let project = tempfile::TempDir::new().unwrap();
+        let build_dir = project.path().join("_build").join("dev");
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::ReadOnlyFilesystem,
+        ] {
+            let report = write_error(std::io::Error::from(kind), &build_dir, "Failed to create");
+            let help = report.help().map(|h| h.to_string()).unwrap_or_default();
+            assert!(help.starts_with("make sure you can write to"), "{help}");
+            assert!(
+                help.contains(&format!("'{}'", project.path().display())),
+                "{help}"
+            );
+        }
+    }
+
+    #[test]
+    fn any_other_io_error_gets_no_hint() {
+        let report = write_error(
+            std::io::Error::from(std::io::ErrorKind::StorageFull),
+            std::path::Path::new("x"),
+            "Failed to create",
+        );
+        assert!(report.help().is_none());
+    }
+}

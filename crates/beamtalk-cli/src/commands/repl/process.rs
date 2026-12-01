@@ -636,6 +636,7 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            caller_env: false,
         };
         let ForegroundNode {
             mut child,

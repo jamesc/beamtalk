@@ -199,9 +199,13 @@ pub(crate) fn lock_project_build(project_root: &Utf8Path) -> Result<ProjectBuild
     }
     let lock_path = project_build_lock_path(project_root);
     let dir = lock_path.parent().unwrap_or(project_root);
-    std::fs::create_dir_all(dir)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to create build directory '{dir}'"))?;
+    std::fs::create_dir_all(dir).map_err(|e| {
+        crate::diagnostic::write_error(
+            e,
+            dir.as_std_path(),
+            format!("Failed to create build directory '{dir}'"),
+        )
+    })?;
 
     // Canonical so `.`, `./proj` and `/abs/proj` name the same hold.
     let key = std::fs::canonicalize(lock_path.as_std_path())
@@ -246,9 +250,16 @@ fn open_and_lock(
     loop {
         // `clean --all` may have removed `_build/` itself since the last pass.
         if let Some(parent) = lock_path.parent() {
-            std::fs::create_dir_all(parent)
-                .into_diagnostic()
-                .wrap_err_with(|| format!("Failed to create {what} lock directory"))?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                crate::diagnostic::write_error(
+                    e,
+                    parent,
+                    format!(
+                        "Failed to create {what} lock directory '{}'",
+                        parent.display()
+                    ),
+                )
+            })?;
         }
         let file = match std::fs::OpenOptions::new()
             .create(true)
@@ -264,9 +275,11 @@ fn open_and_lock(
                 continue;
             }
             Err(e) => {
-                return Err(e).into_diagnostic().wrap_err_with(|| {
-                    format!("Failed to open {what} lock file '{}'", lock_path.display())
-                });
+                return Err(crate::diagnostic::write_error(
+                    e,
+                    lock_path,
+                    format!("Failed to open {what} lock file '{}'", lock_path.display()),
+                ));
             }
         };
         if let Err(e) = file.try_lock_exclusive() {
