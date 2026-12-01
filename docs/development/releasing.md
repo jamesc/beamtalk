@@ -28,9 +28,9 @@ The **Rust toolchain** is pinned in `rust-toolchain.toml`; update it there when 
 A `v*` tag push runs `release.yml`, which **builds and attaches** but does not publish:
 
 1. `prepare` creates the GitHub release for the tag as a **pre-release** (never `latest`). An existing pre-release is reused.
-2. Every target is built from the tagged commit and attached to it: the four platform bundles and their `.sha256` files, the `.vsix` (`release-vscode.yml`), the LiveView IDE archives (`liveview-release.yml`) and the desktop installers (`desktop-release.yml`).
+2. Every target is built from the tagged commit and attached to it: the four platform bundles and their `.sha256` files, `install.sh` and `install.sh.sha256` (the tagged commit's installer, staged by `scripts/ci/stage-installer.sh`, the same step `edge.yml` and `nightly.yml` use; beamtalk-uat J1 fetches it from the release under test), the `.vsix` (`release-vscode.yml`), the LiveView IDE archives (`liveview-release.yml`) and the desktop installers (`desktop-release.yml`).
 3. The IDE image is pushed as `ghcr.io/jamesc/beamtalk-ide:rc-<full sha>` (`liveview-docker.yml`). Its digest is recorded in the job summary and sent as `ide_image`.
-4. `notify-uat` dispatches the payload below to beamtalk-uat.
+4. `notify-uat` (which waits for the `installer` job) dispatches the payload below to beamtalk-uat.
 
 Each channel workflow has two entry points, as inputs:
 
@@ -140,7 +140,7 @@ To check before a real release: push a tag and watch for the `uat-gate` dispatch
 | `tag` | `edge`, `nightly`, or the release tag |
 | `sha` | the commit the artifacts were built from (`GITHUB_SHA`; for a release, the tagged commit `prepare` resolves) |
 | `otp` | `min-major` / `max-major` read from `otp-support.toml` |
-| `assets` | asset name → sha256 for every asset on the release except `.sha256` sidecars; for a tag this includes the LiveView IDE archives, the desktop installers and the `.vsix` |
+| `assets` | asset name → sha256 for every asset on the release except `.sha256` sidecars; `install.sh` is in the map on every channel; for a tag this includes the LiveView IDE archives, the desktop installers and the `.vsix` |
 | `ide_image` | tags only: the `rc-<sha>` IDE image pinned by digest (`IDE_IMAGE`); absent if that image was not pushed |
 
 - **Timing.** `edge` and `nightly` dispatch after the rolling release is updated, and only from `main`. `release` dispatches from `notify-uat` on the tag push (not on `release: published`), after the VS Code, LiveView IDE, IDE image and desktop lanes, so the asset map is complete. It is gated on the four platform builds only: a failed lane contributes no assets but does not stop the dispatch. Each dispatch is its own job (`notify-uat`) so it can be re-run without rebuilding.
