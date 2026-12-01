@@ -89,8 +89,10 @@ pub fn run(
     let log_path = resolve_log_path(workspace_id)?;
 
     if path_only {
-        println!("{}", log_path.display());
-        return Ok(());
+        return match emit_line(&log_path.display().to_string()) {
+            Err(LogsError::Other(e)) => Err(e),
+            Err(LogsError::BrokenPipe) | Ok(()) => Ok(()),
+        };
     }
 
     if !log_path.exists() {
@@ -101,10 +103,40 @@ pub fn run(
         ));
     }
 
-    if follow {
+    let result = if follow {
         tail_follow(&log_path, level, log_format)
     } else {
         show_last_lines(&log_path, 50, level, log_format)
+    };
+    // A closed stdout (`workspace logs | head`) is the reader saying "enough",
+    // not a failure: exit quietly instead of panicking in `println!`.
+    match result {
+        Err(LogsError::Other(e)) => Err(e),
+        Err(LogsError::BrokenPipe) | Ok(()) => Ok(()),
+    }
+}
+
+/// Failure while streaming log lines to stdout.
+#[derive(Debug)]
+enum LogsError {
+    /// Stdout was closed by the reader (`EPIPE`); not an error to report.
+    BrokenPipe,
+    Other(miette::Report),
+}
+
+impl From<miette::Report> for LogsError {
+    fn from(e: miette::Report) -> Self {
+        Self::Other(e)
+    }
+}
+
+/// Write one line to stdout, reporting a closed pipe as [`LogsError::BrokenPipe`].
+fn emit_line(line: &str) -> std::result::Result<(), LogsError> {
+    use std::io::Write;
+    match writeln!(std::io::stdout().lock(), "{line}") {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(LogsError::BrokenPipe),
+        Err(e) => Err(LogsError::Other(miette!("Error writing to stdout: {e}"))),
     }
 }
 
@@ -139,7 +171,7 @@ fn show_last_lines(
     n: usize,
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
-) -> Result<()> {
+) -> std::result::Result<(), LogsError> {
     let content = fs::read_to_string(path).into_diagnostic()?;
     let lines: Vec<&str> = content.lines().collect();
 
@@ -154,7 +186,7 @@ fn show_last_lines(
 
     let start = filtered.len().saturating_sub(n);
     for line in &filtered[start..] {
-        println!("{line}");
+        emit_line(line)?;
     }
 
     Ok(())
@@ -253,7 +285,7 @@ fn tail_follow(
     path: &PathBuf,
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
-) -> Result<()> {
+) -> std::result::Result<(), LogsError> {
     let file = File::open(path).into_diagnostic()?;
     let mut reader = BufReader::new(file);
     let mut current_inode = file_inode(reader.get_ref());
@@ -279,7 +311,7 @@ fn tail_follow(
                             line.clear();
                             match reader.read_line(&mut line) {
                                 Ok(0) | Err(_) => break,
-                                Ok(_) => print_if_matches(&line, min_level, format),
+                                Ok(_) => print_if_matches(&line, min_level, format)?,
                             }
                         }
                         let new_file = File::open(path).into_diagnostic()?;
@@ -292,24 +324,25 @@ fn tail_follow(
             }
             Ok(_) => {
                 stale_polls = 0;
-                print_if_matches(&line, min_level, format);
+                print_if_matches(&line, min_level, format)?;
             }
             Err(e) => {
-                return Err(miette!("Error reading log file: {e}"));
+                return Err(miette!("Error reading log file: {e}").into());
             }
         }
     }
 }
 
 /// Print a log line if it passes the level filter.
-fn print_if_matches(line: &str, min_level: Option<LogLevel>, format: Option<LogFormat>) {
+fn print_if_matches(
+    line: &str,
+    min_level: Option<LogLevel>,
+    format: Option<LogFormat>,
+) -> std::result::Result<(), LogsError> {
     let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
-    if let Some(min) = min_level {
-        if matches_level(trimmed, min, format) {
-            println!("{trimmed}");
-        }
-    } else {
-        println!("{trimmed}");
+    match min_level {
+        Some(min) if !matches_level(trimmed, min, format) => Ok(()),
+        _ => emit_line(trimmed),
     }
 }
 
@@ -389,7 +422,7 @@ mod tests {
             std::process::id()
         ));
         let err = show_last_lines(&missing, 50, None, None).unwrap_err();
-        assert!(!err.to_string().is_empty());
+        assert!(matches!(err, LogsError::Other(_)), "got: {err:?}");
     }
 
     #[test]

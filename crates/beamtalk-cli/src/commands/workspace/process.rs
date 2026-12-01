@@ -171,7 +171,13 @@ fn prepare_workspace_paths(
         None => String::new(),
     };
 
-    let root_package_start = beamtalk_cli::repl_startup::root_package_fragment(config.root_package);
+    // BT-5418: the project's per-evaluation limits, set before the workspace
+    // starts (with the root package; both are pre-start fragments).
+    let root_package_start = format!(
+        "{}{}",
+        beamtalk_cli::repl_startup::project_eval_limits_fragment(&project_path),
+        beamtalk_cli::repl_startup::root_package_fragment(config.root_package)
+    );
 
     let eval_cmd = build_workspace_eval_cmd(
         &pid_file_path_str,
