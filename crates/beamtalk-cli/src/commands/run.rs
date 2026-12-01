@@ -671,6 +671,8 @@ fn run_package_as_otp_application(
         otp_app_name: Some(&pkg.name),
         root_package: Some(&pkg.name),
         hex_dep_names: &beam_env.otp_apps,
+        // BT-5389: the service sees the caller's environment (`$PORT`, …).
+        caller_env: true,
     };
 
     let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
@@ -697,8 +699,10 @@ fn run_package_as_otp_application(
                 pkg.name, pkg.version, node_info.port
             );
         } else {
+            // BT-5389: the environment is the running node's, fixed when it
+            // started; say so, since a fresh `run .` passes the caller's.
             eprintln!(
-                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)",
+                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
                 pkg.name, pkg.version, app_config.supervisor, node_info.port
             );
         }

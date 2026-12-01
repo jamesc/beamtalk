@@ -99,6 +99,14 @@ pub struct WorkspaceConfig<'a> {
     pub root_package: Option<&'a str>,
     /// Hex dependency names whose OTP apps should be started before the project app.
     pub hex_dep_names: &'a [String],
+    /// Give a newly started node this process's whole environment, less the
+    /// variables that would change how it boots
+    /// ([`startup_command::is_node_boot_var`]), instead of the usual
+    /// allowlist. `beamtalk run .` sets it: the service is the user's own
+    /// program, configured the usual way (`PORT=8080 beamtalk run .`), as a
+    /// script run already is (BT-5389). Has no effect on a workspace that is
+    /// already running.
+    pub caller_env: bool,
 }
 
 /// Resolve a workspace ID from a project path and optional name.
@@ -1097,6 +1105,7 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            caller_env: false,
         }
     }
 
@@ -1537,6 +1546,7 @@ mod tests {
                         otp_app_name: None,
                         root_package: None,
                         hex_dep_names: &[],
+                        caller_env: false,
                     };
                     barrier.wait();
                     get_or_start_workspace(&project_path, Some(&tw_id), &paths, &[], &config)
