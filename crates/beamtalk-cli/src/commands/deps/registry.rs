@@ -72,8 +72,9 @@ use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::process::Command;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
+use crate::diagnostic::with_help;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest::RegistryConfig;
 
@@ -491,19 +492,9 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
         debug!(%index_dir, "Fast-forward failed, re-cloning registry index");
     }
 
-    // Clone into a scratch directory and swap it in only once it is complete.
-    // A refresh that fails (offline, VPN down, transient DNS) must leave the
-    // usable index that is already on disk exactly where it was, rather than
-    // deleting it up front and then failing to replace it.
-    let staging_dir = cache_root.join("index.staging");
-
-    match clone_index(url, &staging_dir) {
-        Ok(()) => {
-            swap_in_index(&staging_dir, &index_dir)?;
-            Ok(index_dir)
-        }
+    match clone_and_swap_index(url, &cache_root, &index_dir) {
+        Ok(()) => Ok(index_dir),
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging_dir);
             if has_index {
                 // Keep serving the stale index — a refresh is best-effort, and
                 // the lookup that triggered it reports its own error if the
@@ -515,6 +506,76 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
             }
         }
     }
+}
+
+/// Clone the index into a scratch directory and swap it in only once it is
+/// complete. A clone that fails (offline, VPN down, transient DNS) leaves the
+/// index already on disk exactly where it was, rather than deleting it up
+/// front and then failing to replace it. The caller holds the cache lock.
+fn clone_and_swap_index(url: &str, cache_root: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+    let staging_dir = cache_root.join("index.staging");
+    if let Err(e) = clone_index(url, &staging_dir) {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(e);
+    }
+    swap_in_index(&staging_dir, index_dir)
+}
+
+/// Replace the cached clone of `url` with a fresh one (BT-5416). For a cache
+/// whose working tree is corrupt: a fast-forward would keep the corrupt files,
+/// since git sees nothing to pull.
+fn reclone_git_index(url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> {
+    let cache_root = registry_cache_root(url, project_root);
+    let index_dir = cache_root.join("index");
+    let _lock = lock_registry_cache(&cache_root)?;
+    clone_and_swap_index(url, &cache_root, &index_dir)?;
+    Ok(index_dir)
+}
+
+/// [`read_entry`], recovering a corrupt cache (BT-5416).
+///
+/// A git-backed registry's cache is a clone the toolchain owns, so an entry
+/// that cannot be read or parsed is re-cloned once and read again. Returns
+/// the index root the entry was read from. An entry that is still corrupt,
+/// or one in a local registry directory (the user's own files), is an error
+/// with a hint saying what to do. An invalid package name is not corruption
+/// and is reported as it is.
+fn read_entry_recovering(
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+    index_root: Utf8PathBuf,
+    name: &str,
+) -> Result<(Utf8PathBuf, Option<RegistryEntry>)> {
+    entry_path(&index_root, name)?;
+    let err = match read_entry(&index_root, name) {
+        Ok(entry) => return Ok((index_root, entry)),
+        Err(err) => err,
+    };
+    let RegistryLocation::Git(url) = location else {
+        return Err(with_help(
+            err,
+            format!("fix or remove the entry for '{name}' in the registry index '{index_root}'"),
+        ));
+    };
+    let cache_root = registry_cache_root(url, project_root);
+    let cache_help =
+        || format!("delete the registry cache '{cache_root}' and run `beamtalk deps update` again");
+    warn!(%index_root, error = %err, "Corrupt registry cache entry; re-cloning the index");
+    eprintln!("The cached registry index at '{index_root}' is corrupt; cloning it again");
+    let index_root =
+        reclone_git_index(url, project_root).map_err(|e| with_help(e, cache_help()))?;
+    // A fresh clone that still cannot be read means the registry itself
+    // publishes the bad entry: deleting the cache would not help.
+    let entry = read_entry(&index_root, name).map_err(|e| {
+        with_help(
+            e,
+            format!(
+                "the registry's own entry for '{name}' cannot be read: report it to the \
+                 registry, or declare '{name}' as a git dependency meanwhile"
+            ),
+        )
+    })?;
+    Ok((index_root, entry))
 }
 
 /// Restore an index stranded at `<index_dir>.previous` by an interrupted swap.
@@ -675,13 +736,7 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
 ///
 /// Returns an error if the entry file exists but cannot be read or parsed.
 pub fn read_entry(index_root: &Utf8Path, name: &str) -> Result<Option<RegistryEntry>> {
-    // Package names are validated at manifest-parse time, but the name reaches
-    // the filesystem here — refuse anything that could escape `packages/`.
-    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
-        miette::bail!("Invalid registry package name '{name}'");
-    }
-
-    let entry_path = index_root.join("packages").join(format!("{name}.toml"));
+    let entry_path = entry_path(index_root, name)?;
     if !entry_path.is_file() {
         return Ok(None);
     }
@@ -693,6 +748,17 @@ pub fn read_entry(index_root: &Utf8Path, name: &str) -> Result<Option<RegistryEn
     parse_index_entry(name, &content)
         .wrap_err_with(|| format!("Failed to parse registry index entry '{entry_path}'"))
         .map(Some)
+}
+
+/// Where `name`'s entry lives in the index at `index_root`.
+///
+/// Package names are validated at manifest-parse time, but the name reaches
+/// the filesystem here, so anything that could escape `packages/` is refused.
+fn entry_path(index_root: &Utf8Path, name: &str) -> Result<Utf8PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
+        miette::bail!("Invalid registry package name '{name}'");
+    }
+    Ok(index_root.join("packages").join(format!("{name}.toml")))
 }
 
 /// Resolve a `(package, exact version)` pair to a `(git url, tag)` release.
@@ -726,7 +792,7 @@ fn lookup_release(
 ) -> Result<RegistryRelease> {
     // First attempt: whatever index is already on disk.
     let index_root = ensure_index(location, project_root, false)?;
-    if let Some(entry) = read_entry(&index_root, name)?
+    if let (_, Some(entry)) = read_entry_recovering(location, project_root, index_root, name)?
         && let Some(release) = entry.find_version(version)
     {
         return Ok(release.clone());
@@ -738,7 +804,7 @@ fn lookup_release(
         version, "Registry lookup miss, refreshing index and retrying"
     );
     let index_root = ensure_index(location, project_root, true)?;
-    let entry = read_entry(&index_root, name)?;
+    let (index_root, entry) = read_entry_recovering(location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -825,7 +891,7 @@ fn lookup_latest_release(
     name: &str,
 ) -> Result<RegistryRelease> {
     let index_root = ensure_index(location, project_root, false)?;
-    if let Some(entry) = read_entry(&index_root, name)?
+    if let (_, Some(entry)) = read_entry_recovering(location, project_root, index_root, name)?
         && let Some(release) = entry.latest_version()
     {
         return Ok(release.clone());
@@ -834,7 +900,7 @@ fn lookup_latest_release(
     // Miss — refresh the index once and retry before failing.
     debug!(name, "Registry lookup miss, refreshing index and retrying");
     let index_root = ensure_index(location, project_root, true)?;
-    let entry = read_entry(&index_root, name)?;
+    let (index_root, entry) = read_entry_recovering(location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -1538,6 +1604,75 @@ git = "g"
 
         let release = resolve_release(&utf8(&project), &location, "yaml", "0.2.1").unwrap();
         assert_eq!(release.tag, "release-0.2.1");
+    }
+
+    /// BT-5416: a garbage entry in the cached clone of a git registry (the
+    /// uat case) is re-cloned and read again, not trusted every time. A
+    /// fast-forward would not do: git sees nothing to pull.
+    #[test]
+    fn test_resolve_release_recovers_a_corrupt_cached_entry() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let project_root = utf8(&project);
+        let location = RegistryLocation::Git(url);
+
+        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let entry = index_root.join("packages/yaml.toml");
+        std::fs::write(&entry, "garbage\n\u{0}\u{ff}").unwrap();
+
+        let release = resolve_release(&project_root, &location, "yaml", "0.2.1").unwrap();
+        assert_eq!(release.tag, "release-0.2.1");
+        let latest = resolve_latest_release(&project_root, &location, "yaml").unwrap();
+        assert_eq!(latest.version, "0.2.1");
+        assert!(
+            std::fs::read_to_string(&entry)
+                .unwrap()
+                .contains("name = \"yaml\""),
+            "the cache holds the real entry again"
+        );
+    }
+
+    /// BT-5416: an entry the registry itself publishes broken is still broken
+    /// after a fresh clone; the hint says so, rather than "delete the cache".
+    #[test]
+    fn test_resolve_release_bad_upstream_entry_says_the_registry_is_at_fault() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", "garbage =")]);
+        let project = TempDir::new().unwrap();
+        let err = resolve_release(
+            &utf8(&project),
+            &RegistryLocation::Git(url),
+            "yaml",
+            "0.2.1",
+        )
+        .unwrap_err();
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(
+            help.starts_with("the registry's own entry for 'yaml'"),
+            "{help}"
+        );
+    }
+
+    /// BT-5416: a corrupt entry in a local registry directory (the user's own
+    /// files, not a cache) is an error naming it, with a hint.
+    #[test]
+    fn test_resolve_release_corrupt_local_entry_has_a_hint() {
+        let (_dir, root) = make_index(&[("yaml", "garbage =")]);
+        let project = TempDir::new().unwrap();
+        let err = resolve_release(
+            &utf8(&project),
+            &RegistryLocation::LocalDir(root),
+            "yaml",
+            "0.2.1",
+        )
+        .unwrap_err();
+        assert!(format!("{err:?}").contains("yaml.toml"), "{err:?}");
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(
+            help.starts_with("fix or remove the entry for 'yaml'"),
+            "{help}"
+        );
     }
 
     /// A newly published version is picked up by the miss-then-refresh retry.
