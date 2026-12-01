@@ -17,6 +17,7 @@ use rmcp::{
     tool, tool_router,
 };
 
+use crate::server::outputs::TestRun;
 use crate::server::params::{
     CompleteParams, EvaluateParams, InspectParams, LoadFileParams, LoadProjectParams,
     ShowCodegenParams, TestParams, UnloadParams,
@@ -435,7 +436,8 @@ impl BeamtalkMcp {
     /// Run `BUnit` tests.
     #[tool(
         description = "Run BUnit tests. Provide a class name or a file path to scope the run, or omit both to run all tests. 'class' and 'file' are mutually exclusive. Returns structured results with pass/fail counts.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        annotations(read_only_hint = false, destructive_hint = false),
+        output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
     )]
     pub(crate) async fn test(
         &self,
@@ -464,16 +466,31 @@ impl BeamtalkMcp {
 
         let has_failures = response.has_test_error();
 
-        let text = match response.results {
-            Some(results) => fmt::format_test_result(&results, MCP_OUTPUT_MODE),
-            None => "Tests completed (no structured results)".to_string(),
+        // The run is the tool's `structuredContent` (its declared output
+        // schema) and, as the same JSON document, its text (BT-5410).
+        let Some(results) = response.results else {
+            return Ok(error_result(
+                "ERROR: the workspace returned no test results".to_string(),
+            ));
         };
+        let run: TestRun = match serde_json::from_value(results.clone()) {
+            Ok(run) => run,
+            Err(e) => {
+                return Ok(error_result(format!(
+                    "ERROR: unexpected test results from the workspace ({e}): {results}"
+                )));
+            }
+        };
+        let structured = serde_json::to_value(&run).internal_err()?;
+        let text = fmt::format_test_result(&structured, MCP_OUTPUT_MODE);
 
-        if has_failures {
-            return Ok(error_result(format!("TEST FAILURES:\n{text}")));
-        }
-
-        timer.ok_text(text)
+        let mut result = if has_failures {
+            error_result(format!("TEST FAILURES:\n{text}"))
+        } else {
+            timer.ok_text(text)?
+        };
+        result.structured_content = Some(structured);
+        Ok(result)
     }
 }
 

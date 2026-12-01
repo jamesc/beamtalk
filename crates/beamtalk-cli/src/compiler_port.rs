@@ -22,8 +22,7 @@ pub fn compiler_port_file_name() -> String {
 /// The compiler port binary sitting in `bin_dir`, if it is a file.
 #[must_use]
 pub fn compiler_port_in(bin_dir: &Path) -> Option<PathBuf> {
-    let candidate = bin_dir.join(compiler_port_file_name());
-    candidate.is_file().then_some(candidate)
+    beamtalk_env::binary_in(bin_dir, "beamtalk-compiler-port")
 }
 
 /// Resolve the compiler port binary: the `BEAMTALK_COMPILER_PORT_BIN`

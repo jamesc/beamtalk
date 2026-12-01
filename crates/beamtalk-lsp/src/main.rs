@@ -14,6 +14,9 @@ mod server;
 /// WebSocket client to a running workspace (ADR 0082 Phase 3).
 mod runtime;
 
+/// Exit the process on the LSP `exit` notification (BT-5413).
+mod exit_watch;
+
 use clap::{ArgAction, Parser};
 use tower_lsp::{ClientSocket, LspService, Server};
 use tracing_subscriber::{self, EnvFilter};
@@ -40,6 +43,13 @@ struct Cli {
 /// Entry point for the beamtalk language server.
 ///
 /// Initialises tracing, creates the LSP service, and serves over stdin/stdout.
+///
+/// The process ends on the `exit` notification, with code 0 after a
+/// `shutdown` request and 1 without one (LSP 3.17), even while the client
+/// keeps stdin open (BT-5413); or when stdin closes. It calls
+/// [`std::process::exit`] rather than returning: the runtime's shutdown would
+/// otherwise wait on `tokio::io::stdin`'s blocking read, which never returns
+/// while the client holds the pipe open.
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -49,7 +59,11 @@ async fn main() {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = build_service();
-    Server::new(stdin, stdout, socket).serve(service).await;
+    let (service, exit_rx) = exit_watch::ExitWatch::new(service);
+    tokio::select! {
+        () = Server::new(stdin, stdout, socket).serve(service) => {}
+        Ok(code) = exit_rx => std::process::exit(code),
+    }
 }
 
 /// Build the LSP service plus its client socket, registering every custom

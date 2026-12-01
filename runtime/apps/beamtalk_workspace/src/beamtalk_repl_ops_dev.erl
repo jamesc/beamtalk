@@ -827,12 +827,21 @@ Execute a file-scoped test run and return the result term.
 
 Discovers all TestCase subclasses whose beamtalk_source attribute matches
 FilePath (by path suffix) and runs them. Returns an aggregated TestResult.
+
+A file with no loaded TestCase subclass is an error, never a green run of
+zero tests (BT-5412): `file_not_found` when FilePath is not a file, and
+`no_tests` when it is one but none of its TestCase classes is loaded (a
+test file not loaded yet, or one that defines no TestCase subclass).
 """.
 -spec run_test_op_file(binary()) -> beamtalk_repl_ops:op_result().
 run_test_op_file(FilePath) ->
     try
-        TestResult = beamtalk_test_runner:run_file(FilePath),
-        {test_results, TestResult}
+        case beamtalk_test_runner:file_test_classes(FilePath) of
+            [] ->
+                {error, no_test_classes_error(FilePath)};
+            _ ->
+                {test_results, beamtalk_test_runner:run_file(FilePath)}
+        end
     catch
         error:#{error := #beamtalk_error{} = Err} ->
             {error, Err};
@@ -851,6 +860,31 @@ run_test_op_file(FilePath) ->
     end.
 
 %%% Internal helpers
+
+-doc """
+The error for a `test` file with no loaded TestCase subclass: the file is
+missing, or it is there but none of its TestCase classes is loaded.
+""".
+-spec no_test_classes_error(binary()) -> #beamtalk_error{}.
+no_test_classes_error(FilePath) ->
+    case filelib:is_regular(FilePath) of
+        false ->
+            beamtalk_repl_errors:make(
+                file_not_found,
+                'TestRunner',
+                iolist_to_binary([<<"Test file not found: ">>, FilePath])
+            );
+        true ->
+            beamtalk_repl_errors:make(
+                no_tests,
+                'TestRunner',
+                iolist_to_binary([
+                    <<"No loaded TestCase class comes from ">>,
+                    FilePath,
+                    <<": load the file into the workspace first, then run its tests">>
+                ])
+            )
+    end.
 
 %% Only the tests call this (BT-5048).
 -ifdef(TEST).
