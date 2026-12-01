@@ -756,11 +756,7 @@ pub(crate) fn validate_checkout_version(
         .package;
 
     if manifest.version != requested {
-        let tag = match reference {
-            GitReference::Tag(tag) => tag.as_str(),
-            GitReference::Branch(branch) => branch.as_str(),
-            GitReference::Rev(rev) => rev.as_str(),
-        };
+        let (_, tag) = reference.kind_and_value();
         miette::bail!(
             "Registry dependency '{dep_name}' version mismatch.\n  \
              Requested: '{requested}' (from [dependencies] in beamtalk.toml)\n  \

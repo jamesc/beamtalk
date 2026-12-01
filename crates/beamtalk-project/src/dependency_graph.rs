@@ -131,6 +131,45 @@ pub fn path_dep_within_checkout(checkout_root: &Utf8Path, dep_root: &Utf8Path) -
     lexically_inside && really_inside
 }
 
+/// The first symbolic link under a fetched package's `checkout_root` (its
+/// `.git` directory aside) that resolves outside the checkout, or dangles.
+///
+/// The file-level half of [`path_dep_within_checkout`] (BT-5402): a committed
+/// `src -> /home/me/project/src` would otherwise compile an outside directory
+/// into the consumer with no path dependency at all. Returns the link's path
+/// relative to `checkout_root`.
+#[must_use]
+pub fn escaping_symlink_in_checkout(checkout_root: &Utf8Path) -> Option<Utf8PathBuf> {
+    let real_root = checkout_root.canonicalize().ok()?;
+    let mut pending = vec![checkout_root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = dir.read_dir_utf8() else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                let inside = path
+                    .canonicalize()
+                    .is_ok_and(|target| target.starts_with(&real_root));
+                if !inside {
+                    return Some(
+                        path.strip_prefix(checkout_root)
+                            .unwrap_or(path)
+                            .to_path_buf(),
+                    );
+                }
+            } else if file_type.is_dir() && !(dir == checkout_root && entry.file_name() == ".git") {
+                pending.push(path.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
 /// The directory holding a dependency's Beamtalk source: its `src/`, or the
 /// checkout root itself when it has no `src/`. A `stubs/` directory under the
 /// checkout root holds FFI stubs, not source, and is not part of it.
@@ -537,6 +576,26 @@ mod tests {
         let names: Vec<_> = graph.found.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["evil", "sub"]);
         assert!(!graph.all_found);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn escaping_symlinks_in_a_checkout_are_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = utf8(&temp);
+        let checkout = base.join("_build/deps/evil");
+        fs::create_dir_all(checkout.join("src/inner")).unwrap();
+        fs::create_dir_all(checkout.join(".git")).unwrap();
+        fs::create_dir_all(base.join("outside")).unwrap();
+        std::os::unix::fs::symlink(checkout.join("src"), checkout.join("alias")).unwrap();
+        // `.git` is git's own, never compiled.
+        std::os::unix::fs::symlink(&base, checkout.join(".git/x")).unwrap();
+        assert_eq!(escaping_symlink_in_checkout(&checkout), None);
+        std::os::unix::fs::symlink(base.join("outside"), checkout.join("src/inner/out")).unwrap();
+        assert_eq!(
+            escaping_symlink_in_checkout(&checkout),
+            Some(Utf8PathBuf::from("src/inner/out"))
+        );
     }
 
     #[test]

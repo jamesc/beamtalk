@@ -144,8 +144,13 @@ fn authority_of(rest: &str) -> &str {
 
 /// Whether the user or host of an authority (`[user@]host[:port]`, or a
 /// bracketed `[host]`) begins with '-', so that `ssh` would read it as an option.
+/// git percent-decodes a `scheme://` URL before taking its host, so an encoded
+/// `%2D` counts as a '-' too.
 fn authority_is_option_like(authority: &str) -> bool {
-    let option_like = |part: &str| part.trim_start_matches('[').starts_with('-');
+    let option_like = |part: &str| {
+        let part = part.trim_start_matches('[');
+        part.starts_with('-') || part.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("%2d"))
+    };
     match authority.rsplit_once('@') {
         Some((user, host)) => option_like(user) || option_like(host),
         None => option_like(authority),
@@ -166,11 +171,7 @@ fn authority_is_option_like(authority: &str) -> bool {
 ///
 /// Returns an error if the reference is empty or begins with '-'.
 pub fn validate_git_reference(name: &str, reference: &GitReference) -> Result<()> {
-    let (kind, value) = match reference {
-        GitReference::Tag(tag) => ("tag", tag.as_str()),
-        GitReference::Branch(branch) => ("branch", branch.as_str()),
-        GitReference::Rev(rev) => ("rev", rev.as_str()),
-    };
+    let (kind, value) = reference.kind_and_value();
     if value.trim().is_empty() {
         miette::bail!("Dependency '{name}' has an empty git {kind}");
     }
@@ -190,8 +191,7 @@ fn url_embeds_credentials(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once("://") else {
         return false;
     };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let Some(at) = rest[..authority_end].rfind('@') else {
+    let Some(at) = authority_of(rest).rfind('@') else {
         return false;
     };
     let userinfo = &rest[..at];
@@ -213,8 +213,7 @@ pub fn redact_url_credentials(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_string();
     };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    match rest[..authority_end].rfind('@') {
+    match authority_of(rest).rfind('@') {
         Some(at) => format!("{scheme}://***@{}", &rest[at + 1..]),
         None => url.to_string(),
     }
@@ -226,8 +225,7 @@ fn redact_rejected_url(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return "<url>".to_string();
     };
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = authority_of(rest).rsplit('@').next().unwrap_or("");
     format!("{scheme}://{host}/...")
 }
 
@@ -432,7 +430,9 @@ mod tests {
     #[test]
     fn rejects_option_like_ssh_host_or_user() {
         for url in [
-            "ssh://-oProxyCommand=touch${IFS}/tmp/pwned/x",
+            "ssh://-oProxyCommand=touch${IFS}owned/x",
+            "ssh://%2DoProxyCommand=touch%20owned/x",
+            "ssh://git@%2doProxyCommand=x/repo",
             "ssh://git@-oProxyCommand=x/repo",
             "ssh://-oProxyCommand=x@host/repo",
             "ssh://[-oProxyCommand=x]/repo",
@@ -459,8 +459,8 @@ mod tests {
     #[test]
     fn rejects_option_like_references() {
         for reference in [
-            GitReference::Tag("--upload-pack=touch /tmp/x".into()),
-            GitReference::Branch("--upload-pack=touch /tmp/x".into()),
+            GitReference::Tag("--upload-pack=touch owned".into()),
+            GitReference::Branch("--upload-pack=touch owned".into()),
             GitReference::Rev("-c".into()),
         ] {
             let msg = format!(
