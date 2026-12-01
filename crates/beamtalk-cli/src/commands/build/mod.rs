@@ -724,7 +724,10 @@ fn finish_pass2(
     }
     let miss_recompiles = compiled.diagnostics_cache_miss_recompiles;
     let compiled_count = changes.changed_files.len() + miss_recompiles;
-    let unchanged_count = changes.unchanged_files.len() - miss_recompiles;
+    let unchanged_count = changes
+        .unchanged_files
+        .len()
+        .saturating_sub(miss_recompiles);
     crate::diagnostic::collect_fact("files_compiled", compiled_count.into());
     crate::diagnostic::collect_fact("files_unchanged", unchanged_count.into());
     compile_to_beam(

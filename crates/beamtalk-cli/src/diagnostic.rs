@@ -178,10 +178,29 @@ pub fn collect_finish() -> (
     (collected.diagnostics, collected.facts)
 }
 
-fn record_diagnostic(diagnostic: &CoreDiagnostic, file: &str, source: &str) {
+pub(crate) fn record_diagnostic(diagnostic: &CoreDiagnostic, file: &str, source: &str) {
     with_collector(|c| {
         c.diagnostics
             .push(located_diagnostic_to_json(file, source, diagnostic));
+    });
+}
+
+/// Record an already-rendered diagnostic (provision reports, which are
+/// attributed to the protocol's file) for the JSON report.
+fn record_compiled(d: &CompileDiagnostic) {
+    with_collector(|c| {
+        let source = d.src.inner();
+        let (line, column) =
+            line_column(source, u32::try_from(d.span.offset()).unwrap_or(u32::MAX));
+        c.diagnostics.push(serde_json::json!({
+            "file": d.src.name(),
+            "line": line,
+            "column": column,
+            "severity": format!("{:?}", d.severity).to_lowercase(),
+            "code": serde_json::Value::Null,
+            "message": d.message,
+            "hint": d.help,
+        }));
     });
 }
 
@@ -247,6 +266,7 @@ pub fn print_provision_diagnostics(
     options: &beamtalk_core::CompilerOptions,
 ) {
     for compile_diag in render_provision_diagnostics(diagnostics, protocol_sources, options) {
+        record_compiled(&compile_diag);
         eprintln!("{:?}", miette::Report::new(compile_diag));
     }
 }
@@ -270,7 +290,6 @@ fn render_provision_diagnostics(
         .filter(|d| !is_suppressed(d, options))
         .filter_map(|diagnostic| {
             let (path, text) = provision_report_target(&diagnostic, protocol_sources)?;
-            record_diagnostic(&diagnostic, &path, text);
             Some(CompileDiagnostic::from_core_diagnostic(
                 &diagnostic,
                 &path,

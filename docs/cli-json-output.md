@@ -69,7 +69,7 @@ counts.
 ## `beamtalk build --format json`
 
 One object, printed also when the build fails (exit `1`). Not available with
-`--escript`.
+`--escript` (rejected with exit `1`, nothing on stdout).
 
 ```json
 {
@@ -99,7 +99,7 @@ One object, printed also when the build fails (exit `1`). Not available with
 | `diagnostics[].code` | string \| null | The diagnostic category (for example `Type`, `Dnu`, `Unused`), `null` for syntax errors |
 | `diagnostics[].hint` | string \| null | Suggested fix |
 | `summary.files_compiled`, `.files_unchanged` | int | `0` when the build stopped before compiling |
-| `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity |
+| `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity. Under `--warnings-as-errors` a warning that fails the build stays `warning` here: decide failure from `success` |
 | `summary.output_dir` | string \| null | `null` if the build stopped before locating it |
 
 Diagnostics for files that were unchanged since the last build are replayed

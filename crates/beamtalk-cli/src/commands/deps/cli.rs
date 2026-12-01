@@ -503,6 +503,11 @@ fn dep_to_json(
     source: &DependencySource,
     lock_entry: Option<&LockEntry>,
 ) -> serde_json::Value {
+    // A path dependency is never locked; ignore a stale entry for its name.
+    let lock_entry = match source {
+        DependencySource::Path { .. } => None,
+        _ => lock_entry,
+    };
     let (kind, path, url, reference, requested) = match source {
         DependencySource::Path { path } => (
             "path",
@@ -819,6 +824,24 @@ mod tests {
         assert_eq!(git["source"], "git");
         assert_eq!(git["branch"], "main");
         assert!(git["tag"].is_null() && git["version"].is_null());
+
+        // A stale lock entry never pins a path dependency.
+        let stale = LockEntry {
+            name: "p".into(),
+            url: "https://example.com/p.git".into(),
+            reference: GitReference::Tag("v1".into()),
+            resolved_sha: "abc".into(),
+            registry_version: None,
+        };
+        let pinned = dep_to_json(
+            "p",
+            "0.1.0",
+            &DependencySource::Path {
+                path: "../p".into(),
+            },
+            Some(&stale),
+        );
+        assert!(pinned["locked_sha"].is_null() && pinned["url"].is_null());
 
         let keys: Vec<_> = path.as_object().unwrap().keys().collect();
         assert_eq!(keys, git.as_object().unwrap().keys().collect::<Vec<_>>());

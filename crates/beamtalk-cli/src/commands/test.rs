@@ -902,10 +902,13 @@ pub fn run_tests(
     // now; the corpus `.core` diff harness's snapshot-only mode stops here
     // rather than building packages and running the suite.
     if pipeline.snapshot_only {
-        println!(
-            "Snapshotted {} test file(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
-             skipped package build and test execution",
-            pipeline.test_files.len()
+        super::human_line(
+            format,
+            &format!(
+                "Snapshotted {} test file(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
+                 skipped package build and test execution",
+                pipeline.test_files.len()
+            ),
         );
         return Ok(());
     }
