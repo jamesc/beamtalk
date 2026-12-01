@@ -98,6 +98,28 @@ pub fn root_package_fragment(root_package: Option<&str>) -> String {
     }
 }
 
+/// Build the Erlang fragment that sets a workspace's per-evaluation limits
+/// (BT-5418) from the project's `[workspace]` section: the
+/// `eval_max_heap_mb` and `eval_max_output_mb` application env of
+/// `beamtalk_workspace`, in MB, `0` meaning unlimited. A limit the project
+/// leaves unset is not written, so the workspace's default applies.
+/// `persistent` keeps the values when the application is loaded afterwards.
+pub fn eval_limits_fragment(heap_mb: Option<u32>, output_mb: Option<u32>) -> String {
+    [
+        ("eval_max_heap_mb", heap_mb),
+        ("eval_max_output_mb", output_mb),
+    ]
+    .into_iter()
+    .filter_map(|(key, mb)| {
+        mb.map(|mb| {
+            format!(
+                "application:set_env(beamtalk_workspace, {key}, {mb}, [{{persistent, true}}]), "
+            )
+        })
+    })
+    .collect()
+}
+
 /// Build the Erlang fragment that marks the root package ambiguous
 /// (`beamtalk test` over several packages, BT-3651).
 pub const AMBIGUOUS_ROOT_PACKAGE_FRAGMENT: &str = "beamtalk_package:set_ambiguous_root_package(), ";
@@ -289,6 +311,19 @@ pub fn discover_beam_paths() -> miette::Result<DiscoveredRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5418: a configured limit is set (persistently) before the workspace
+    /// starts; an unset one is left to the workspace default.
+    #[test]
+    fn eval_limits_fragment_sets_only_the_configured_limits() {
+        assert_eq!(eval_limits_fragment(None, None), "");
+        assert_eq!(
+            eval_limits_fragment(Some(0), Some(4)),
+            "application:set_env(beamtalk_workspace, eval_max_heap_mb, 0, [{persistent, true}]), \
+             application:set_env(beamtalk_workspace, eval_max_output_mb, 4, [{persistent, true}]), "
+        );
+        assert!(!eval_limits_fragment(None, Some(1)).contains("eval_max_heap_mb"));
+    }
     use std::path::PathBuf;
 
     #[test]

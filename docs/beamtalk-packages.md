@@ -150,6 +150,23 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 
 See [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) for the full policy rationale.
 
+### `[workspace]` Section
+
+Limits that a workspace started for this project applies to each evaluation, whether it comes from the REPL, MCP `evaluate` or `beamtalk run --connect`. When an evaluation reaches one, it stops with a `resource_limit` error that names the limit and how to raise it. The workspace keeps running and answers the next evaluation.
+
+```toml
+[workspace]
+eval-max-heap-mb = 512    # heap and stack of one evaluation's process
+eval-max-output-mb = 16   # Transcript and stdout one evaluation may write
+```
+
+| Key | Default | What it limits |
+|---|---|---|
+| `eval-max-heap-mb` | 512 | The memory of the process running one evaluation, stack included. Deep recursion that is not a tail call reaches it, as does building a very large value. |
+| `eval-max-output-mb` | 16 | What one evaluation writes to `Transcript` (`show:`, `showCr:`, `cr`) and to stdout. 16 MB is also the largest message MCP can return. Each of the two is held to the limit on its own. |
+
+Both are whole megabytes, and `0` means unlimited. The limits apply to the evaluation's own process. An actor it starts runs in its own process and is not limited. The workspace reads the section when it starts, so after changing it, restart the workspace with `beamtalk workspace stop`. If the manifest cannot be read, the workspace starts with the defaults and prints a warning.
+
 ## Dependency Management CLI
 
 The `beamtalk deps` subcommand manages dependencies declared in `beamtalk.toml`.

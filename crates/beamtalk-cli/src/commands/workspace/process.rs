@@ -171,7 +171,17 @@ fn prepare_workspace_paths(
         None => String::new(),
     };
 
-    let root_package_start = beamtalk_cli::repl_startup::root_package_fragment(config.root_package);
+    // BT-5418: the project's per-evaluation limits, set before the workspace
+    // starts (with the root package; both are pre-start fragments).
+    let limits = workspace_settings(&project_path);
+    let root_package_start = format!(
+        "{}{}",
+        beamtalk_cli::repl_startup::eval_limits_fragment(
+            limits.eval_max_heap_mb,
+            limits.eval_max_output_mb
+        ),
+        beamtalk_cli::repl_startup::root_package_fragment(config.root_package)
+    );
 
     let eval_cmd = build_workspace_eval_cmd(
         &pid_file_path_str,
@@ -189,6 +199,30 @@ fn prepare_workspace_paths(
     );
 
     Ok((eval_cmd, project_path))
+}
+
+/// The `[workspace]` settings of the project at `project_path` (BT-5418): the
+/// defaults when it has no `beamtalk.toml` (a REPL started outside a
+/// project). A manifest that cannot be read is warned about and the defaults
+/// used: a broken manifest must not keep the REPL, where it gets fixed, from
+/// starting.
+fn workspace_settings(
+    project_path: &std::path::Path,
+) -> beamtalk_package::manifest::WorkspaceSettings {
+    let manifest = project_path.join("beamtalk.toml");
+    let Ok(manifest) = camino::Utf8PathBuf::from_path_buf(manifest) else {
+        return beamtalk_package::manifest::WorkspaceSettings::default();
+    };
+    if !manifest.is_file() {
+        return beamtalk_package::manifest::WorkspaceSettings::default();
+    }
+    beamtalk_package::manifest::read_workspace_settings(&manifest).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: using the default evaluation limits; could not read [workspace] from \
+             '{manifest}': {e}"
+        );
+        beamtalk_package::manifest::WorkspaceSettings::default()
+    })
 }
 
 /// Configure startup logging for a detached BEAM node (best-effort fallback).
@@ -757,6 +791,30 @@ mod tests {
             ws_err_detail(Some("connection refused")),
             " Last WebSocket error: connection refused."
         );
+    }
+
+    // --- workspace_settings (BT-5418) ---
+
+    #[test]
+    fn workspace_settings_reads_the_project_section_and_defaults_otherwise() {
+        use beamtalk_package::manifest::WorkspaceSettings;
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(workspace_settings(dir.path()), WorkspaceSettings::default());
+
+        let manifest = dir.path().join("beamtalk.toml");
+        std::fs::write(
+            &manifest,
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+             [workspace]\neval-max-heap-mb = 64\neval-max-output-mb = 0\n",
+        )
+        .unwrap();
+        let settings = workspace_settings(dir.path());
+        assert_eq!(settings.eval_max_heap_mb, Some(64));
+        assert_eq!(settings.eval_max_output_mb, Some(0));
+
+        // A broken manifest must not keep the workspace from starting.
+        std::fs::write(&manifest, "[workspace]\neval-max-heap-mb = \"lots\"\n").unwrap();
+        assert_eq!(workspace_settings(dir.path()), WorkspaceSettings::default());
     }
 
     // --- build_workspace_eval_cmd ---

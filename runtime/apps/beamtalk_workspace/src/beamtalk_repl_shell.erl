@@ -42,6 +42,8 @@ bindings while sharing access to actors and loaded modules.
     lifecycle_state/1,
     lifecycle_state/2,
     session_idle_seconds/0,
+    eval_max_heap_mb/0,
+    eval_max_output_mb/0,
     enqueue_mutation/2,
     load_file/2,
     load_file/3,
@@ -63,12 +65,17 @@ bindings while sharing access to actors and loaded modules.
 -ifdef(TEST).
 -export([
     clear_bindings/1,
-    unload_module/2
+    unload_module/2,
+    spawn_eval_worker/1,
+    worker_down_error/1
 ]).
 -endif.
 
 %% Default time a detached session stays resumable (4 hours, the workspace idle timeout).
 -define(DEFAULT_SESSION_IDLE_SECONDS, 14400).
+%% BT-5418: per-evaluation limits, in MB (0 = unlimited).
+-define(DEFAULT_EVAL_MAX_HEAP_MB, 512).
+-define(DEFAULT_EVAL_MAX_OUTPUT_MB, 16).
 %% Process-dictionary key for client-attachment bookkeeping. Kept out of the gen_server
 %% state tuple (every clause matches `{SessionId, State, Worker}`) and out of
 %% `beamtalk_repl_state` (an eval worker's returned snapshot overwrites it).
@@ -304,6 +311,73 @@ session_idle_seconds() ->
             end
     end.
 
+-doc """
+Spawn a monitored evaluation worker running `Fun`, under the workspace's
+per-evaluation limits (BT-5418): a `max_heap_size` of `eval_max_heap_mb/0`, and
+an output budget of `eval_max_output_mb/0` (`beamtalk_eval_limits`).
+""".
+-spec spawn_eval_worker(fun(() -> term())) -> {pid(), reference()}.
+spawn_eval_worker(Fun) ->
+    OutputMb = eval_max_output_mb(),
+    erlang:spawn_opt(
+        fun() ->
+            ok = beamtalk_eval_limits:start_output_budget(OutputMb),
+            Fun()
+        end,
+        [monitor | beamtalk_eval_limits:heap_spawn_opts(eval_max_heap_mb())]
+    ).
+
+-doc """
+The error an evaluation worker's exit `Reason` is reported as. An interrupt
+demonitors the worker before killing it, so a `killed` worker was stopped by
+its heap limit (BT-5418); the output limit stops it with
+`{beamtalk_resource_limit, Error}`.
+""".
+-spec worker_down_error(term()) -> #beamtalk_error{}.
+worker_down_error({beamtalk_resource_limit, #beamtalk_error{} = Err}) ->
+    Err;
+worker_down_error(killed) ->
+    case eval_max_heap_mb() of
+        0 -> eval_crashed_error(killed);
+        HeapMb -> beamtalk_eval_limits:heap_limit_error(HeapMb)
+    end;
+worker_down_error(Reason) ->
+    eval_crashed_error(Reason).
+
+-spec eval_crashed_error(term()) -> #beamtalk_error{}.
+eval_crashed_error(Reason) ->
+    Err0 = beamtalk_error:new(eval_crashed, 'REPL'),
+    beamtalk_error:with_message(
+        Err0,
+        beamtalk_error:chars_to_binary(io_lib:format("Evaluation crashed: ~tp", [Reason]))
+    ).
+
+-doc """
+The heap one evaluation may use, in MB; `0` is unlimited (BT-5418). Application
+env `eval_max_heap_mb` of `beamtalk_workspace`, which the CLI sets from the
+project's `[workspace] eval-max-heap-mb`; 512 by default.
+""".
+-spec eval_max_heap_mb() -> non_neg_integer().
+eval_max_heap_mb() ->
+    limit_env(eval_max_heap_mb, ?DEFAULT_EVAL_MAX_HEAP_MB).
+
+-doc """
+The output one evaluation may write, in MB; `0` is unlimited (BT-5418).
+Application env `eval_max_output_mb` of `beamtalk_workspace`, from the
+project's `[workspace] eval-max-output-mb`; 16 by default (the MCP message
+limit).
+""".
+-spec eval_max_output_mb() -> non_neg_integer().
+eval_max_output_mb() ->
+    limit_env(eval_max_output_mb, ?DEFAULT_EVAL_MAX_OUTPUT_MB).
+
+-spec limit_env(atom(), non_neg_integer()) -> non_neg_integer().
+limit_env(Key, Default) ->
+    case application:get_env(beamtalk_workspace, Key) of
+        {ok, N} when is_integer(N), N >= 0 -> N;
+        _ -> Default
+    end.
+
 -ifdef(TEST).
 -doc "Clear all variable bindings for this session.".
 -spec clear_bindings(pid()) -> ok.
@@ -399,7 +473,7 @@ handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed the worker process context so primitives that
         %% read it (Session current / Workspace currentSession) see this session.
         seed_session_context(Self, SessionId, SessionMeta),
@@ -411,7 +485,7 @@ handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed worker process context (same as the eval path).
         seed_session_context(Self, SessionId, SessionMeta),
         Result = beamtalk_repl_eval:do_eval_trace(Expression, State),
@@ -589,7 +663,7 @@ handle_cast({eval_async, Expression, Subscriber}, {SessionId, State, undefined})
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed worker process context on the streaming path too
         %% so Session current behaves identically to the synchronous eval path.
         seed_session_context(Self, SessionId, SessionMeta),
@@ -620,7 +694,7 @@ handle_cast(
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         seed_session_context(Self, SessionId, SessionMeta),
         Result = beamtalk_repl_eval:do_dispatch(
             ClassNameBin, SelectorBin, Argv, Subscriber, State
@@ -692,12 +766,7 @@ handle_info(
     {'DOWN', MonRef, process, WorkerPid, Reason},
     {SessionId, State, {WorkerPid, MonRef, From}}
 ) ->
-    Err0 = beamtalk_error:new(eval_crashed, 'REPL'),
-    Err1 = beamtalk_error:with_message(
-        Err0,
-        beamtalk_error:chars_to_binary(io_lib:format("Evaluation crashed: ~tp", [Reason]))
-    ),
-    reply_eval(From, {eval_error, Err1, <<>>, []}),
+    reply_eval(From, {eval_error, worker_down_error(Reason), <<>>, []}),
     %% Apply any pending module removals that arrived while the
     %% worker was running.  No WorkerState is returned on crash.
     CleanState0 = drain_pending_removals(State),

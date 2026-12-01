@@ -23,7 +23,7 @@ Extracted from beamtalk_repl_eval.erl.
 %% Exported for testing
 -ifdef(TEST).
 -export([
-    io_capture_loop/2,
+    io_capture_loop/3,
     io_passthrough_loop/1,
     reset_captured_group_leaders/2,
     is_stdin_request/1,
@@ -54,7 +54,9 @@ When Subscriber is a pid, each IO chunk is forwarded as {eval_out, Chunk}.
 -spec start(pid() | undefined) -> {pid(), pid()}.
 start(Subscriber) ->
     OldGL = group_leader(),
-    CapturePid = spawn(fun() -> io_capture_loop(<<>>, Subscriber) end),
+    %% BT-5418: the caller's evaluation output limit, if it has one.
+    Limit = {self(), beamtalk_eval_limits:output_limit_bytes()},
+    CapturePid = spawn(fun() -> io_capture_loop(<<>>, Subscriber, Limit) end),
     group_leader(CapturePid, self()),
     {CapturePid, OldGL}.
 
@@ -98,9 +100,14 @@ sending {need_input, CapturePid, Prompt} to Subscriber and waiting for
 {stdin_input, Data} response.
 After capture stops, proxies IO to the original group_leader so that
 processes spawned during eval still have a working IO path.
+
+`Limit` holds the captured output to a size (BT-5418): `{Owner, Bytes}`, or
+`{_, unlimited}`. Output that would take the buffer past `Bytes` is dropped,
+and `Owner` (the evaluation worker) is stopped with the output-limit error,
+which the shell reports as the evaluation's result.
 """.
--spec io_capture_loop(binary(), pid() | undefined) -> ok.
-io_capture_loop(Buffer, Subscriber) ->
+-spec io_capture_loop(binary(), pid() | undefined, output_limit()) -> ok.
+io_capture_loop(Buffer, Subscriber, Limit) ->
     receive
         {io_request, From, ReplyAs, Request} ->
             case is_stdin_request(Request) of
@@ -108,27 +115,65 @@ io_capture_loop(Buffer, Subscriber) ->
                     %% Handle stdin request
                     Reply = handle_stdin_request(Subscriber, Prompt),
                     From ! {io_reply, ReplyAs, Reply},
-                    io_capture_loop(Buffer, Subscriber);
+                    io_capture_loop(Buffer, Subscriber, Limit);
                 false ->
                     {Reply, NewBuffer} = handle_io_request(Request, Buffer),
                     From ! {io_reply, ReplyAs, Reply},
-                    %% Forward new chunk to subscriber if present
-                    case is_pid(Subscriber) andalso byte_size(NewBuffer) > byte_size(Buffer) of
+                    case over_limit(NewBuffer, Limit) of
                         true ->
-                            Chunk = binary:part(
-                                NewBuffer,
-                                byte_size(Buffer),
-                                byte_size(NewBuffer) - byte_size(Buffer)
-                            ),
-                            Subscriber ! {eval_out, Chunk};
+                            stop_owner(Limit),
+                            io_drop_loop(Buffer);
                         false ->
-                            ok
-                    end,
-                    io_capture_loop(NewBuffer, Subscriber)
+                            forward_chunk(Subscriber, Buffer, NewBuffer),
+                            io_capture_loop(NewBuffer, Subscriber, Limit)
+                    end
             end;
         {get_captured, Pid, OldGL} ->
             Pid ! {captured_output, Buffer},
             io_passthrough_loop(OldGL)
+    end.
+
+-type output_limit() :: {pid() | undefined, pos_integer() | unlimited}.
+
+%% Forward the chunk `NewBuffer` added to `Buffer` to a streaming subscriber.
+-spec forward_chunk(pid() | undefined, binary(), binary()) -> ok.
+forward_chunk(Subscriber, Buffer, NewBuffer) when
+    is_pid(Subscriber), byte_size(NewBuffer) > byte_size(Buffer)
+->
+    Chunk = binary:part(NewBuffer, byte_size(Buffer), byte_size(NewBuffer) - byte_size(Buffer)),
+    Subscriber ! {eval_out, Chunk},
+    ok;
+forward_chunk(_Subscriber, _Buffer, _NewBuffer) ->
+    ok.
+
+-spec over_limit(binary(), output_limit()) -> boolean().
+over_limit(_Buffer, {_Owner, unlimited}) -> false;
+over_limit(Buffer, {_Owner, Bytes}) -> byte_size(Buffer) > Bytes.
+
+%% Stop the evaluation worker with the output-limit error (BT-5418).
+-spec stop_owner(output_limit()) -> true.
+stop_owner({undefined, _Bytes}) ->
+    true;
+stop_owner({Owner, Bytes}) ->
+    Err = beamtalk_eval_limits:output_limit_error(Bytes div beamtalk_eval_limits:mb_to_bytes(1)),
+    exit(Owner, {beamtalk_resource_limit, Err}).
+
+-doc """
+After the output limit is reached: answer every output request with `ok`,
+keeping nothing, so a process still writing never blocks; hand back the
+output kept up to the limit if asked. Exits after 60 seconds of inactivity.
+""".
+-spec io_drop_loop(binary()) -> ok.
+io_drop_loop(Kept) ->
+    receive
+        {io_request, From, ReplyAs, _Request} ->
+            From ! {io_reply, ReplyAs, ok},
+            io_drop_loop(Kept);
+        {get_captured, Pid, _OldGL} ->
+            Pid ! {captured_output, Kept},
+            io_drop_loop(Kept)
+    after 60000 ->
+        ok
     end.
 
 -doc """

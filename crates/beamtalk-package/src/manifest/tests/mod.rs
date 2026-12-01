@@ -20,3 +20,4 @@ mod native;
 mod package_name;
 mod parse;
 mod release;
+mod workspace;
