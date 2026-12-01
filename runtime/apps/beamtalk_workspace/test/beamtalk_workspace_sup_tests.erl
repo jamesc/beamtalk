@@ -66,7 +66,8 @@ children_count_test() ->
     %% ADR 0108 hot-reload re-check trigger: beamtalk_alias_xref added.
     %% ADR 0129: beamtalk_workspace_capability_guard added (first child).
     %% BT-3633: the actor registry is owned by beamtalk_runtime_sup.
-    ?assertEqual(14, length(ChildSpecs)).
+    %% BT-5409 / BT-5415: workspace_staging and workspace_class_lock added.
+    ?assertEqual(16, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -302,6 +303,10 @@ all_children_alive_test() ->
         ExpectedIds = [
             %% ADR 0129: clears node capabilities on shutdown.
             beamtalk_workspace_capability_guard,
+            %% BT-5409: deletes in-flight flush staging files on stop.
+            beamtalk_workspace_staging,
+            %% BT-5415: per-class edit lock.
+            beamtalk_workspace_class_lock,
             beamtalk_workspace_meta,
             beamtalk_workspace_changelog,
             %% ADR 0105 Phase 1.
@@ -508,10 +513,11 @@ workspace_meta_config_test() ->
 %%% exact child-id list is asserted below, so a child added to (or dropped
 %%% from) a mode shows up here.
 
-%% Ids common to every mode, in start order: meta, changelog, bootstrap,
-%% actor_sup.
+%% Ids common to every mode, in start order: capability guard, staging,
+%% class lock, meta, changelog, bootstrap, actor_sup.
 base_child_ids() ->
-    [beamtalk_workspace_capability_guard, beamtalk_workspace_meta, beamtalk_workspace_changelog] ++
+    [beamtalk_workspace_capability_guard, beamtalk_workspace_staging] ++
+        [beamtalk_workspace_class_lock, beamtalk_workspace_meta, beamtalk_workspace_changelog] ++
         [beamtalk_workspace_bootstrap, beamtalk_actor_sup].
 
 live_development_child_ids() ->

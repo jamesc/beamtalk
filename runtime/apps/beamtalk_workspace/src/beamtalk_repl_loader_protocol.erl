@@ -123,34 +123,56 @@ reload_protocol_fanout(
         false ->
             ProtocolAtoms = protocol_atoms_from_info(ProtocolInfo),
             {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
-            %% This reload's own protocol(s) map to their fresh (not-yet-
-            %% installed) `Source` — merged OVER the ambient, possibly-stale
-            %% `all_protocol_sources/0` snapshot (still tracking the OLD
-            %% source for this same name until stage 2 installs the new
-            %% one) so a fan-out user using more than one protocol still
-            %% resolves every OTHER one it needs, not just the one being
-            %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
-            ProtocolSources = maps:merge(
-                beamtalk_workspace_meta:all_protocol_sources(),
-                build_protocol_sources_map(ProtocolAtoms, Source)
-            ),
-            %% BT-4828: this reload's protocol(s) live at `Path`; every other
-            %% tracked protocol keeps the path it was loaded from.
-            ProtocolSourcePaths = maps:merge(
-                beamtalk_workspace_meta:all_protocol_source_paths(),
-                maps:from_list([
-                    {atom_to_binary(ProtocolAtom, utf8), Path}
-                 || ProtocolAtom <- ProtocolAtoms
-                ])
-            ),
-            FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
-            warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
-            case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of
-                {ok, CompiledUsers} ->
-                    install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers);
-                {error, Failures} ->
-                    {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
-            end
+            %% BT-5415: each user's stored source is read, recompiled and
+            %% reloaded here; hold every user's edit lock throughout, so a
+            %% concurrent method save of a user neither loses its method nor
+            %% races the reload.
+            beamtalk_workspace_class_lock:with_classes(TargetAtoms, fun() ->
+                fanout_users(
+                    ProtocolResult,
+                    Path,
+                    Source,
+                    BatchOpts,
+                    ProtocolAtoms,
+                    TargetAtoms,
+                    SkippedNameBins
+                )
+            end)
+    end.
+
+-spec fanout_users(
+    {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]
+) -> {ok, [map()]} | {error, #beamtalk_error{}}.
+fanout_users(
+    ProtocolResult, Path, Source, BatchOpts, ProtocolAtoms, TargetAtoms, SkippedNameBins
+) ->
+    %% This reload's own protocol(s) map to their fresh (not-yet-
+    %% installed) `Source` — merged OVER the ambient, possibly-stale
+    %% `all_protocol_sources/0` snapshot (still tracking the OLD
+    %% source for this same name until stage 2 installs the new
+    %% one) so a fan-out user using more than one protocol still
+    %% resolves every OTHER one it needs, not just the one being
+    %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
+    ProtocolSources = maps:merge(
+        beamtalk_workspace_meta:all_protocol_sources(),
+        build_protocol_sources_map(ProtocolAtoms, Source)
+    ),
+    %% BT-4828: this reload's protocol(s) live at `Path`; every other
+    %% tracked protocol keeps the path it was loaded from.
+    ProtocolSourcePaths = maps:merge(
+        beamtalk_workspace_meta:all_protocol_source_paths(),
+        maps:from_list([
+            {atom_to_binary(ProtocolAtom, utf8), Path}
+         || ProtocolAtom <- ProtocolAtoms
+        ])
+    ),
+    FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
+    warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
+    case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of
+        {ok, CompiledUsers} ->
+            install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers);
+        {error, Failures} ->
+            {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
     end.
 
 %% This file's own protocol names, as existing atoms — `compile_reload_source/4`
