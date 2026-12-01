@@ -123,9 +123,100 @@ pub fn print_diagnostics_text(
         if diagnostic.provision.is_some() || is_suppressed(diagnostic, options) {
             continue;
         }
+        record_diagnostic(diagnostic, source_path, source);
         let compile_diag = CompileDiagnostic::from_core_diagnostic(diagnostic, source_path, source);
         eprintln!("{:?}", miette::Report::new(compile_diag));
     }
+}
+
+/// What `beamtalk build --format json` has gathered so far: the diagnostics
+/// (already rendered as JSON objects) and any other facts the build reports
+/// (`files_compiled`, `output_dir`, ...). `None` outside a JSON build, so the
+/// text path pays one lock and a `None` check per diagnostic.
+#[derive(Default)]
+struct Collected {
+    diagnostics: Vec<serde_json::Value>,
+    facts: serde_json::Map<String, serde_json::Value>,
+}
+
+static COLLECTOR: std::sync::Mutex<Option<Collected>> = std::sync::Mutex::new(None);
+
+fn with_collector(f: impl FnOnce(&mut Collected)) {
+    if let Ok(mut guard) = COLLECTOR.lock()
+        && let Some(c) = guard.as_mut()
+    {
+        f(c);
+    }
+}
+
+/// Start collecting the diagnostics and facts a build reports, for
+/// `--format json`. Human rendering to stderr is unaffected.
+pub fn collect_begin() {
+    if let Ok(mut guard) = COLLECTOR.lock() {
+        *guard = Some(Collected::default());
+    }
+}
+
+/// Record one named fact (e.g. `files_compiled`) for the JSON report. A no-op
+/// unless [`collect_begin`] was called.
+pub fn collect_fact(key: &str, value: serde_json::Value) {
+    with_collector(|c| {
+        c.facts.insert(key.to_string(), value);
+    });
+}
+
+/// Stop collecting and return the diagnostics and facts gathered.
+pub fn collect_finish() -> (
+    Vec<serde_json::Value>,
+    serde_json::Map<String, serde_json::Value>,
+) {
+    let collected = COLLECTOR
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take())
+        .unwrap_or_default();
+    (collected.diagnostics, collected.facts)
+}
+
+fn record_diagnostic(diagnostic: &CoreDiagnostic, file: &str, source: &str) {
+    with_collector(|c| {
+        c.diagnostics
+            .push(located_diagnostic_to_json(file, source, diagnostic));
+    });
+}
+
+/// 1-based `(line, column)` of byte `offset` in `source` (column counts
+/// characters). An offset past the end clamps to the end.
+fn line_column(source: &str, offset: u32) -> (usize, usize) {
+    let mut end = (offset as usize).min(source.len());
+    while !source.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &source[..end];
+    let line = before.matches('\n').count() + 1;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    (line, before[line_start..].chars().count() + 1)
+}
+
+/// The `beamtalk build --format json` diagnostic object: where it is
+/// (`file`, `line`, `column`, 1-based), what it is (`severity`, `code`, the
+/// diagnostic's category name or `null`, `message`) and the optional `hint`.
+#[must_use]
+pub fn located_diagnostic_to_json(
+    file: &str,
+    source: &str,
+    diagnostic: &CoreDiagnostic,
+) -> serde_json::Value {
+    let (line, column) = line_column(source, diagnostic.span.start());
+    serde_json::json!({
+        "file": file,
+        "line": line,
+        "column": column,
+        "severity": format!("{:?}", diagnostic.severity).to_lowercase(),
+        "code": diagnostic.category.map(beamtalk_core::source_analysis::category_name),
+        "message": diagnostic.message.as_str(),
+        "hint": diagnostic.hint.as_deref(),
+    })
 }
 
 /// Whether `diagnostic` is hidden from text output: lints (shown only by
@@ -179,6 +270,7 @@ fn render_provision_diagnostics(
         .filter(|d| !is_suppressed(d, options))
         .filter_map(|diagnostic| {
             let (path, text) = provision_report_target(&diagnostic, protocol_sources)?;
+            record_diagnostic(&diagnostic, &path, text);
             Some(CompileDiagnostic::from_core_diagnostic(
                 &diagnostic,
                 &path,
@@ -223,6 +315,30 @@ pub fn diagnostic_to_json(file: &str, diagnostic: &CoreDiagnostic) -> serde_json
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn line_column_is_one_based_and_counts_chars() {
+        let src = "ab\n\u{e9}cd\n";
+        assert_eq!(line_column(src, 0), (1, 1));
+        assert_eq!(line_column(src, 3), (2, 1));
+        // `\u{e9}` is two bytes; the column after it is 2, not 3.
+        assert_eq!(line_column(src, 5), (2, 2));
+        assert_eq!(line_column(src, 4), (2, 1), "mid-char offset rounds down");
+        assert_eq!(line_column(src, 999), (3, 1), "past-end offset clamps");
+    }
+
+    #[test]
+    fn located_diagnostic_json_has_documented_fields() {
+        let d = CoreDiagnostic::error("boom", Span::new(3, 4));
+        let j = located_diagnostic_to_json("a.bt", "ab\ncd", &d);
+        assert_eq!(j["file"], "a.bt");
+        assert_eq!(j["line"], 2);
+        assert_eq!(j["column"], 1);
+        assert_eq!(j["severity"], "error");
+        assert!(j["code"].is_null());
+        assert_eq!(j["message"], "boom");
+        assert!(j["hint"].is_null());
+    }
+
     use super::*;
     use beamtalk_core::source_analysis::Span;
 

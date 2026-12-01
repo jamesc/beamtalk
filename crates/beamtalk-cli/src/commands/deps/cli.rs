@@ -67,7 +67,14 @@ pub enum DepsCommand {
     },
 
     /// List resolved dependencies with sources and pinned versions
-    List,
+    ///
+    /// `--format json` prints one JSON array on stdout (`[]` when there are no
+    /// dependencies); see docs/cli-json-output.md for the schema.
+    List {
+        /// Output format (text or json)
+        #[arg(long, default_value = "text")]
+        format: crate::commands::OutputFormat,
+    },
 
     /// Update lockfile — advance git deps to latest matching their spec, and
     /// re-resolve registry deps to a fresh SHA
@@ -90,7 +97,7 @@ pub fn run(command: DepsCommand) -> Result<()> {
     // `add` and `update` read-modify-write `beamtalk.toml`/`beamtalk.lock` and
     // clone into `_build/deps/` (BT-5075); `list` only reads, and every write
     // is an atomic rename, so it needs no lock.
-    let _project_lock = if matches!(command, DepsCommand::List) {
+    let _project_lock = if matches!(command, DepsCommand::List { .. }) {
         None
     } else {
         Some(crate::commands::dir_lock::lock_project_build(
@@ -116,7 +123,7 @@ pub fn run(command: DepsCommand) -> Result<()> {
             branch,
             rev,
         ),
-        DepsCommand::List => run_list(&project_root),
+        DepsCommand::List { format } => run_list(&project_root, format),
         DepsCommand::Update { name } => run_update(&project_root, name.as_deref()),
     }
 }
@@ -418,17 +425,30 @@ fn append_dependency_to_manifest(manifest_path: &Utf8Path, toml_fragment: &str) 
 // ---------------------------------------------------------------------------
 
 /// List all resolved dependencies with sources and pinned versions.
-fn run_list(project_root: &Utf8Path) -> Result<()> {
+fn run_list(project_root: &Utf8Path, format: crate::commands::OutputFormat) -> Result<()> {
     let manifest_path = project_root.join("beamtalk.toml");
     let manifest = manifest::parse_manifest_full(&manifest_path)?;
+
+    // Read the lockfile to get pinned SHAs for git deps
+    let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
+
+    if format == crate::commands::OutputFormat::Json {
+        let rows: Vec<serde_json::Value> = manifest
+            .dependencies
+            .iter()
+            .map(|(name, spec)| {
+                let version = dep_version(project_root, name, &spec.source);
+                dep_to_json(name, &version, &spec.source, lockfile.get(name))
+            })
+            .collect();
+        println!("{}", serde_json::Value::Array(rows));
+        return Ok(());
+    }
 
     if manifest.dependencies.is_empty() {
         println!("No dependencies declared in beamtalk.toml");
         return Ok(());
     }
-
-    // Read the lockfile to get pinned SHAs for git deps
-    let lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
     // Collect dep info for aligned output
     let mut entries: Vec<(String, String, String)> = Vec::new();
@@ -470,6 +490,62 @@ fn run_list(project_root: &Utf8Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// One dependency as the `deps list --format json` object.
+///
+/// Every key is always present (`null` when it does not apply to the source
+/// kind), so consumers can rely on a fixed shape. `version` is `null` when the
+/// dependency's own manifest cannot be read (not yet fetched).
+fn dep_to_json(
+    name: &str,
+    version: &str,
+    source: &DependencySource,
+    lock_entry: Option<&LockEntry>,
+) -> serde_json::Value {
+    let (kind, path, url, reference, requested) = match source {
+        DependencySource::Path { path } => (
+            "path",
+            Some(path.to_string_lossy().to_string()),
+            None,
+            None,
+            None,
+        ),
+        DependencySource::Git { url, reference } => (
+            "git",
+            None,
+            Some(url.clone()),
+            Some(reference.clone()),
+            None,
+        ),
+        DependencySource::Registry { version } => (
+            "registry",
+            None,
+            lock_entry.map(|e| e.url.clone()),
+            lock_entry.map(|e| e.reference.clone()),
+            Some(version.clone()),
+        ),
+    };
+    let ref_of = |want: &str| -> Option<String> {
+        match (&reference, want) {
+            (Some(GitReference::Tag(v)), "tag")
+            | (Some(GitReference::Branch(v)), "branch")
+            | (Some(GitReference::Rev(v)), "rev") => Some(v.clone()),
+            _ => None,
+        }
+    };
+    serde_json::json!({
+        "name": name,
+        "version": if version == "?" { None } else { Some(version) },
+        "source": kind,
+        "path": path,
+        "url": url,
+        "tag": ref_of("tag"),
+        "branch": ref_of("branch"),
+        "rev": ref_of("rev"),
+        "requested_version": requested,
+        "locked_sha": lock_entry.map(|e| e.resolved_sha.as_str()),
+    })
 }
 
 /// Try to read the version of a dependency from its `beamtalk.toml`.
@@ -717,6 +793,37 @@ fn unlock_native_package(project_root: &Utf8Path, name: &str) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dep_to_json_has_fixed_shape_for_every_source_kind() {
+        let path = dep_to_json(
+            "p",
+            "0.1.0",
+            &DependencySource::Path {
+                path: "../p".into(),
+            },
+            None,
+        );
+        assert_eq!(path["source"], "path");
+        assert_eq!(path["path"], "../p");
+        assert!(path["url"].is_null() && path["locked_sha"].is_null());
+
+        let git = dep_to_json(
+            "g",
+            "?",
+            &DependencySource::Git {
+                url: "https://example.com/g.git".into(),
+                reference: GitReference::Branch("main".into()),
+            },
+            None,
+        );
+        assert_eq!(git["source"], "git");
+        assert_eq!(git["branch"], "main");
+        assert!(git["tag"].is_null() && git["version"].is_null());
+
+        let keys: Vec<_> = path.as_object().unwrap().keys().collect();
+        assert_eq!(keys, git.as_object().unwrap().keys().collect::<Vec<_>>());
+    }
+
     use super::*;
     use crate::commands::deps::lockfile::LOCKFILE_NAME;
     use crate::commands::util::to_forward_slash;
@@ -1359,7 +1466,7 @@ utils = { path = \"utils\" }
     #[test]
     fn test_list_no_deps() {
         let (_dir, root) = create_project("my_app");
-        let result = run_list(&root);
+        let result = run_list(&root, crate::commands::OutputFormat::Text);
         assert!(result.is_ok());
     }
 
@@ -1378,7 +1485,7 @@ utils = { path = \"utils\" }
 ";
         std::fs::write(root.join("beamtalk.toml"), content).unwrap();
 
-        let result = run_list(&root);
+        let result = run_list(&root, crate::commands::OutputFormat::Text);
         assert!(result.is_ok());
     }
 
@@ -1389,7 +1496,7 @@ utils = { path = \"utils\" }
 
         run_add(&root, "yaml", None, None, Some("1.0.0"), None, None, None).unwrap();
 
-        let result = run_list(&root);
+        let result = run_list(&root, crate::commands::OutputFormat::Text);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
     }
 

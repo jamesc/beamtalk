@@ -68,6 +68,11 @@ enum Command {
         #[arg(long, value_name = "ClassName selector")]
         entry: Option<String>,
 
+        /// Output format: `json` prints one JSON document (diagnostics and a
+        /// summary) on stdout; human output stays on stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
+
         /// Output filename for `--escript` (defaults to the package name)
         #[arg(short = 'o', long)]
         output: Option<String>,
@@ -370,6 +375,11 @@ enum Command {
         /// the raw `module:function/arity` beside each display name
         #[arg(long)]
         raw_mfa: bool,
+
+        /// Output format: `json` prints one JSON document (per-test results
+        /// and a summary) on stdout; the human report moves to stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
     },
 
     /// Check environment setup (Erlang, runtime, stdlib)
@@ -645,6 +655,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             force,
             escript,
             entry,
+            format,
             output,
         } => {
             let options = beamtalk_core::CompilerOptions {
@@ -652,6 +663,9 @@ fn dispatch_command(command: Command) -> Result<()> {
                 allow_primitives,
                 ..warnings.compiler_options()
             };
+            if escript && format == commands::OutputFormat::Json {
+                miette::bail!("`--format json` is not supported with `--escript`");
+            }
             if escript {
                 let project_root = camino::Utf8PathBuf::from(&path);
                 commands::escript::build_escript(
@@ -668,7 +682,12 @@ fn dispatch_command(command: Command) -> Result<()> {
                          Did you mean: beamtalk build --escript --entry \"ClassName selector\" -o <name>?"
                     );
                 }
-                commands::build::build(&path, &options, force)
+                match format {
+                    commands::OutputFormat::Text => commands::build::build(&path, &options, force),
+                    commands::OutputFormat::Json => {
+                        commands::build::build_json(&path, &options, force)
+                    }
+                }
             }
         }
         Command::Release {
@@ -762,7 +781,8 @@ fn dispatch_command(command: Command) -> Result<()> {
             jobs,
             quiet,
             raw_mfa,
-        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa),
+            format,
+        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, format),
         Command::Generate { action } => commands::generate::cli::run(action),
         Command::Deps { action } => commands::deps::cli::run(action),
         Command::Version { args } => commands::version::run(&args),
@@ -877,6 +897,7 @@ mod tests {
             warnings: commands::WarningFlags::default(),
             force: false,
             escript: false,
+            format: commands::OutputFormat::Text,
             entry: Some("Greeter main:".to_string()),
             output: None,
         })
@@ -896,6 +917,7 @@ mod tests {
             warnings: commands::WarningFlags::default(),
             force: false,
             escript: false,
+            format: commands::OutputFormat::Text,
             entry: None,
             output: Some("out".to_string()),
         })
