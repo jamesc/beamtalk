@@ -1033,6 +1033,7 @@ fn provably_boolean_condition_has_no_dispatch_clause() {
         ("lit_lt", "1 < 2"),
         ("eq", "flag == 1"),
         ("lit_true", "true"),
+        ("is_nil", "flag isNil"),
     ] {
         let src = format!(
             "Value subclass: Probe\n  check: flag =>\n    {cond} ifTrue: [10] ifFalse: [20]\n"

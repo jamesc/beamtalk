@@ -659,23 +659,34 @@ stdlib_compiles_with_no_shadow_warnings() ->
         {filename:basename(F), W}
      || F <- Files,
         {ok, Source} <- [file:read_file(F)],
-        W <- [core_warnings(Source, #{stdlib_mode => true})],
+        W <- [shadow_warnings(core_warnings(Source, #{stdlib_mode => true}))],
         W =/= []
     ],
     ?assertEqual([], Warned).
 
+%% Only "this clause cannot match" warnings: other warnings (an ignored
+%% result, say) are not what this sweep guards.
+shadow_warnings(FileWarnings) ->
+    [W || {_File, Ws} <- FileWarnings, {_Loc, _Mod, {nomatch, _}} = W <- Ws].
+
 core_warnings(Source, Options) ->
     case beamtalk_compiler:compile(Source, Options) of
         {ok, #{core_erlang := Core}} ->
-            {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
-            {ok, Forms} = core_parse:parse(Tokens),
-            {ok, _, _, Warnings} =
-                compile:forms(Forms, [from_core, binary, return_errors, return_warnings]),
-            Warnings;
+            beam_warnings(Core);
+        {ok, _Kind, #{core_erlang := Core}} ->
+            %% e.g. a protocol definition
+            beam_warnings(Core);
         {error, _} ->
             %% Not a compilable standalone unit (e.g. needs its package context).
             []
     end.
+
+beam_warnings(Core) ->
+    {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
+    {ok, Forms} = core_parse:parse(Tokens),
+    {ok, _, _, Warnings} =
+        compile:forms(Forms, [from_core, binary, return_errors, return_warnings]),
+    Warnings.
 
 stdlib_src_dir() ->
     Here = filename:dirname(code:which(?MODULE)),

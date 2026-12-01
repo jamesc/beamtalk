@@ -539,7 +539,12 @@ impl CoreErlangGenerator {
                 let fallback_branch =
                     self.finish_vt_conditional_branch(pieces, &families, baseline);
                 let no_match_var = self.fresh_temp_var("CondNoMatch");
-                docvec![" <", leaf::var(no_match_var), "> when 'true' -> ", fallback_branch]
+                docvec![
+                    " <",
+                    leaf::var(no_match_var),
+                    "> when 'true' -> ",
+                    fallback_branch
+                ]
             }
             None => Document::Str(""),
         };

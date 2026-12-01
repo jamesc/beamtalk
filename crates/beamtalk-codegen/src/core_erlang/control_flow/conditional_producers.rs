@@ -884,39 +884,69 @@ impl CoreErlangGenerator {
         ])
     }
 
-    /// BT-5590: whether a conditional's condition is `true` or `false`
-    /// whatever it evaluates, so its inline `case` needs no non-Boolean
-    /// dispatch clause (which `sys_core_fold` proves unreachable and warns
-    /// about on every compile). The one predicate every inline boolean
-    /// lowering reads: a Boolean literal or a structural comparison
-    /// ([`is_boolean_by_construction`]) or an ordering comparison lowered to
-    /// a bare BIF ([`comparison_is_bare`]). Anything else keeps its runtime
-    /// check and the shared send fallback ([`Self::boolean_fallback_send`]).
-    pub(in crate::core_erlang) fn condition_is_provably_boolean(
+    /// BT-5590: whether `condition` evaluates to `true` or `false` whatever
+    /// it is bound to: a Boolean literal or structural comparison
+    /// ([`is_boolean_by_construction`]), an ordering comparison lowered to a
+    /// bare BIF ([`comparison_is_bare`]), or the inlined nil test
+    /// `isNil`/`notNil` (`try_generate_nil_protocol`).
+    pub(in crate::core_erlang) fn expression_is_boolean_valued(
         &self,
         condition: &Expression,
     ) -> bool {
         use super::super::guard_returns::is_boolean_by_construction;
         use super::super::operators::{comparison_is_bare, is_ordering_comparison};
-        use beamtalk_core::ast::MessageSelector;
+        use beamtalk_core::ast::{MessageSelector, WellKnownSelector};
         if is_boolean_by_construction(condition) {
             return true;
         }
-        let Expression::MessageSend {
-            receiver,
-            selector: MessageSelector::Binary(op),
-            arguments,
-            is_cast: false,
-            ..
-        } = condition
-        else {
-            return false;
-        };
-        let [right] = arguments.as_slice() else {
-            return false;
-        };
-        is_ordering_comparison(op)
-            && comparison_is_bare(receiver, right, self.self_instance_class().as_deref())
+        match condition {
+            Expression::MessageSend {
+                receiver,
+                selector: selector @ MessageSelector::Unary(_),
+                is_cast: false,
+                ..
+            } => {
+                !receiver.is_self()
+                    && matches!(
+                        selector.well_known(),
+                        Some(WellKnownSelector::IsNil | WellKnownSelector::NotNil)
+                    )
+            }
+            Expression::MessageSend {
+                receiver,
+                selector: MessageSelector::Binary(op),
+                arguments,
+                is_cast: false,
+                ..
+            } => match arguments.as_slice() {
+                [right] => {
+                    is_ordering_comparison(op)
+                        && comparison_is_bare(
+                            receiver,
+                            right,
+                            self.self_instance_class().as_deref(),
+                        )
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// BT-5590: whether a conditional's condition is `true` or `false`
+    /// whatever it evaluates, so its inline `case` needs no non-Boolean
+    /// dispatch clause (which `sys_core_fold` proves unreachable and warns
+    /// about on every compile). The one predicate every inline boolean
+    /// lowering reads: a Boolean-valued expression
+    /// ([`Self::expression_is_boolean_valued`]) or a recorded guard
+    /// condition, which [`Self::guard_condition_doc`] decides to `true` or
+    /// `false`. Anything else keeps its runtime check and the shared send
+    /// fallback ([`Self::boolean_fallback_send`]).
+    pub(in crate::core_erlang) fn condition_is_provably_boolean(
+        &self,
+        condition: &Expression,
+    ) -> bool {
+        self.expression_is_boolean_valued(condition) || self.is_guard_condition(condition)
     }
 
     /// BT-5590: the head of a boolean `case`'s second clause. A provably
