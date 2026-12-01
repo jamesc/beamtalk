@@ -18,7 +18,7 @@ use super::epmd::{
     EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, EPMD_CONFLICT_MAX_RETRIES,
     EPMD_CONFLICT_RETRY_INTERVAL_MS, is_epmd_name_conflict, wait_for_epmd_deregistration,
 };
-use super::node_state::{is_node_running, workspace_node_may_be_live};
+use super::node_state::{is_node_running, recorded_process_alive, workspace_node_may_be_live};
 use super::process::start_detached_node;
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
@@ -284,9 +284,37 @@ pub fn get_or_start_workspace(
         if is_node_running(&node_info, Some(&workspace_id)) {
             return Ok((node_info, false, workspace_id)); // Existing node
         }
+        // A node of this workspace whose process is still alive but does
+        // not answer: keep its node.info (prune relies on it to spare the
+        // directory) and say so, rather than starting a second node that
+        // epmd would reject.
+        if recorded_process_alive(&node_info) {
+            return Err(miette!(
+                "Workspace '{workspace_id}' has a node (PID {}) that is still running but \
+                 does not answer on port {}. Run `beamtalk workspace stop {workspace_id} \
+                 --force` or end that process, then try again.",
+                node_info.pid,
+                node_info.port
+            ));
+        }
         // Stale node.info file - orphaned workspace detected
         eprintln!("Cleaning up orphaned workspace: {workspace_id}");
         cleanup_stale_node_info(&workspace_id)?;
+    }
+
+    // BT-5396 / BT-5398: a node of this name may still hold its epmd
+    // registration — one still exiting (a `stop` that just returned, a node
+    // killed a moment ago), or a live node from another HOME/BEAMTALK_HOME
+    // sharing this epmd. Give a dying node time to go; if the name is still
+    // taken, say so instead of timing out waiting for a PID file.
+    let node_name = beamtalk_workspace::workspace_node_name(&workspace_id);
+    if beamtalk_workspace::epmd::is_registered(&node_name).unwrap_or(false)
+        && wait_for_epmd_deregistration(&node_name, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS).is_err()
+        // Only a positive answer blames another node: a wait that ended on
+        // epmd query errors proves nothing, so try the start instead.
+        && beamtalk_workspace::epmd::is_registered(&node_name).unwrap_or(false)
+    {
+        return Err(node_name_in_use_error(&workspace_id, &node_name));
     }
 
     // Start new detached node, retrying if epmd still holds a stale registration
@@ -302,7 +330,6 @@ pub fn get_or_start_workspace(
         if attempt > 0 {
             // Wait for epmd to release the old registration before retrying.
             // Best-effort: proceed even if the wait times out.
-            let node_name = format!("beamtalk_workspace_{workspace_id}@localhost");
             let _ = wait_for_epmd_deregistration(&node_name, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS);
             std::thread::sleep(Duration::from_millis(EPMD_CONFLICT_RETRY_INTERVAL_MS));
         }
@@ -327,6 +354,20 @@ pub fn get_or_start_workspace(
     Err(last_err.unwrap_or_else(|| {
         miette!("Failed to start workspace node after {EPMD_CONFLICT_MAX_RETRIES} attempts")
     }))
+}
+
+/// The error for a workspace whose node name another node already holds in
+/// epmd (BT-5396): typically a same-named workspace started under another
+/// `HOME`/`BEAMTALK_HOME` by another user or CI job on the same epmd.
+fn node_name_in_use_error(workspace_id: &str, node_name: &str) -> miette::Report {
+    let port = beamtalk_workspace::epmd::epmd_port();
+    miette!(
+        "Node name '{node_name}' is already in use: another node registered it with epmd \
+         (port {port}) and it did not go away within {EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS}s.\n\
+         A workspace named '{workspace_id}' is probably running under another HOME or \
+         BEAMTALK_HOME. Stop it, pick a different workspace name, or give each user or CI \
+         job its own epmd with ERL_EPMD_PORT."
+    )
 }
 
 /// Summary of a workspace for listing purposes.
@@ -396,6 +437,16 @@ pub enum WorkspaceStatus {
     Running,
     /// The workspace has no running BEAM node.
     Stopped,
+    // BT-5401: a stale workspace still has its `node.info` but nothing
+    // answers on the recorded port and its process is gone. `workspace stop`
+    // removes `node.info`, so a cleanly stopped workspace is never stale.
+    /// The node exited without `workspace stop` (killed or crashed); `prune` removes it
+    Stale,
+    // The recorded process is alive (same PID and start time) but its port
+    // is silent: hung, or wedged mid-shutdown. Not pruned (its directory is
+    // in use) and not restartable until it exits.
+    /// The node's process is alive but not answering; `stop --force` kills it
+    Unresponsive,
 }
 
 impl std::fmt::Display for WorkspaceStatus {
@@ -403,6 +454,8 @@ impl std::fmt::Display for WorkspaceStatus {
         match self {
             Self::Running => write!(f, "running"),
             Self::Stopped => write!(f, "stopped"),
+            Self::Stale => write!(f, "stale"),
+            Self::Unresponsive => write!(f, "unresponsive"),
         }
     }
 }
@@ -423,20 +476,28 @@ fn workspace_id_from_path(path: &Path) -> Option<String> {
     Some(id)
 }
 
-/// Probe a workspace node's liveness and opportunistically clean up stale files.
+/// Probe a workspace node's liveness.
 ///
-/// Returns `(Running, Some(NodeInfo))` if the node is alive,
-/// or `(Stopped, None)` if the node is not running or has no `node.info`.
-/// Stale `node.info` files are removed when the node is detected as stopped.
+/// Returns `(Running, Some(NodeInfo))` if the node answers on its port;
+/// `(Unresponsive, Some(NodeInfo))` if it does not but its recorded process
+/// is still alive ([`recorded_process_alive`]); `(Stale, None)` if a
+/// `node.info` is left and its process is gone (it died without
+/// `workspace stop`, which removes the file); or `(Stopped, None)` when there
+/// is no readable `node.info`.
+///
+/// The stale `node.info` is deliberately kept (BT-5401): it is the only
+/// record that the node died rather than being stopped, so deleting it here
+/// turned a crash into an ordinary `stopped` on the next listing. `prune`
+/// and the next start of the workspace remove it.
 fn probe_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<NodeInfo>) {
     match get_node_info(workspace_id) {
         Ok(Some(info)) if is_node_running(&info, Some(workspace_id)) => {
             (WorkspaceStatus::Running, Some(info))
         }
-        Ok(Some(_)) => {
-            let _ = cleanup_stale_node_info(workspace_id);
-            (WorkspaceStatus::Stopped, None)
+        Ok(Some(info)) if recorded_process_alive(&info) => {
+            (WorkspaceStatus::Unresponsive, Some(info))
         }
+        Ok(Some(_)) => (WorkspaceStatus::Stale, None),
         _ => (WorkspaceStatus::Stopped, None),
     }
 }
@@ -579,24 +640,67 @@ pub struct PruneFailure {
     pub error: String,
 }
 
-impl WorkspaceSummary {
-    /// Whether this row matches a `--project` filter: `needle` (already
-    /// lowercased) is a substring of the project path or the workspace ID.
-    pub(crate) fn matches_project_filter(&self, needle: &str) -> bool {
-        let path_hit = self
-            .project_path
-            .as_ref()
-            .is_some_and(|p| p.to_string_lossy().to_lowercase().contains(needle));
-        path_hit || self.workspace_id.to_lowercase().contains(needle)
+/// A parsed `--project` filter for `workspace list` and `prune`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectFilter {
+    /// Case-insensitive substring of the project path or workspace ID (the
+    /// lowercased needle).
+    Substring(String),
+    /// A directory: matches projects at that canonical path or below it,
+    /// compared by path components, so `/u/app` never matches `/u/app2`.
+    Dir(PathBuf),
+}
+
+impl ProjectFilter {
+    /// Parse a `--project` value (BT-5423).
+    ///
+    /// Stored project paths are canonical and absolute, so a relative path
+    /// (`.`, `..`, `./app`, `sub/dir`) never matched as a substring. A value
+    /// written as a path (`.`/`..`, absolute, or containing a separator)
+    /// that names an existing directory becomes [`ProjectFilter::Dir`], so
+    /// `--project .` means "this project", like `--project "$PWD"`. Anything
+    /// else (a bare word such as `myapp`, or a path that does not exist)
+    /// stays the plain substring it always was.
+    pub(crate) fn parse(raw: &str) -> Self {
+        let path = Path::new(raw);
+        let looks_like_path = raw == "."
+            || raw == ".."
+            || path.is_absolute()
+            || raw.contains('/')
+            || raw.contains(std::path::MAIN_SEPARATOR);
+        looks_like_path
+            .then(|| beamtalk_core::paths::canonicalize(path).ok())
+            .flatten()
+            .filter(|p| p.is_dir())
+            .map_or_else(|| Self::Substring(raw.to_lowercase()), Self::Dir)
     }
 }
 
-/// Delete on-disk state for stopped dev workspaces.
+impl WorkspaceSummary {
+    /// Whether this row matches a `--project` filter.
+    pub(crate) fn matches_project_filter(&self, filter: &ProjectFilter) -> bool {
+        match filter {
+            ProjectFilter::Dir(dir) => self
+                .project_path
+                .as_ref()
+                .is_some_and(|p| p.starts_with(dir)),
+            ProjectFilter::Substring(needle) => {
+                let path_hit = self
+                    .project_path
+                    .as_ref()
+                    .is_some_and(|p| p.to_string_lossy().to_lowercase().contains(needle));
+                path_hit || self.workspace_id.to_lowercase().contains(needle)
+            }
+        }
+    }
+}
+
+/// Delete on-disk state for stopped and stale dev workspaces.
 ///
 /// `stop` leaves the workspace directory behind, so stopped entries
-/// accumulate in `workspace list` forever. Prune removes the directory
-/// (metadata, cookie, logs, stale `node.info`) for every stopped
-/// [`WorkspaceKind::Workspace`].
+/// accumulate in `workspace list` forever, as do stale ones whose node died
+/// (BT-5401). Prune removes the directory (metadata, cookie, logs, stale
+/// `node.info`) for every such [`WorkspaceKind::Workspace`].
 ///
 /// The workspace's zero-byte `.lock` file is deliberately left in place.
 /// Prune holds that lock while deleting, and unlinking a held `flock` file
@@ -612,13 +716,13 @@ impl WorkspaceSummary {
 /// is deleted and `removed` names what would be. A per-workspace failure
 /// is recorded in [`PruneReport::failed`] and the loop carries on.
 pub fn prune_workspaces(dry_run: bool, project_filter: Option<&str>) -> Result<PruneReport> {
-    let needle = project_filter.map(str::to_lowercase);
+    let filter = project_filter.map(ProjectFilter::parse);
     let mut report = PruneReport::default();
 
     for ws in list_workspaces()? {
-        if needle
-            .as_deref()
-            .is_some_and(|needle| !ws.matches_project_filter(needle))
+        if filter
+            .as_ref()
+            .is_some_and(|filter| !ws.matches_project_filter(filter))
         {
             continue;
         }
@@ -648,7 +752,11 @@ fn prune_one(workspace_id: &str, dry_run: bool) -> Result<bool> {
     // listing and deletion re-probes as running here and is spared.
     let _lock = acquire_workspace_lock(workspace_id)?;
     let (status, _) = probe_node_status(workspace_id);
-    if status == WorkspaceStatus::Running {
+    // A hung node's directory is still in use: spared like a running one.
+    if matches!(
+        status,
+        WorkspaceStatus::Running | WorkspaceStatus::Unresponsive
+    ) {
         return Ok(false);
     }
     if !dry_run {

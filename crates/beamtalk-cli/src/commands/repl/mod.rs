@@ -337,6 +337,7 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            caller_env: false,
         };
 
         // `_cookie_home` holds the node's private cookie directory until this
@@ -409,6 +410,7 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            caller_env: false,
         };
 
         let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(

@@ -32,6 +32,8 @@ TestResult is a tagged map:
     run_all/1,
     run_classes/2,
     run_file/1,
+    file_test_classes/1,
+    run_classes/1,
     run_class/1,
     run_class_by_name/1,
     run_class_for_eunit/2,
@@ -217,20 +219,30 @@ returns an empty TestResult.
 """.
 -spec run_file(binary()) -> test_result().
 run_file(FilePath) when is_binary(FilePath) ->
-    AllTestClasses = beamtalk_test_case:find_test_classes(),
-    MatchingClasses = lists:filter(
-        fun(ClassName) ->
-            class_source_matches(ClassName, FilePath)
-        end,
-        AllTestClasses
-    ),
-    case MatchingClasses of
-        [] ->
-            make_test_result(0, 0, 0, 0, 0.0, []);
-        _ ->
-            ClassResults = [run_class_by_name(C) || C <- MatchingClasses],
-            aggregate_results(ClassResults)
-    end.
+    run_classes(file_test_classes(FilePath)).
+
+-doc """
+Run every test of the named TestCase classes and return one aggregated
+TestResult (an empty one for no classes).
+""".
+-spec run_classes([atom()]) -> test_result().
+run_classes([]) ->
+    make_test_result(0, 0, 0, 0, 0.0, []);
+run_classes(ClassNames) when is_list(ClassNames) ->
+    aggregate_results([run_class_by_name(C) || C <- ClassNames]).
+
+-doc """
+The loaded TestCase subclasses whose source file is FilePath (matched by
+path suffix): the classes `run_file/1` runs. Empty when the file defines
+none, or none of its classes is loaded.
+""".
+-spec file_test_classes(binary()) -> [atom()].
+file_test_classes(FilePath) when is_binary(FilePath) ->
+    [
+        ClassName
+     || ClassName <- beamtalk_test_case:find_test_classes(),
+        class_source_matches(ClassName, FilePath)
+    ].
 
 -doc """
 Run all tests in a single class.

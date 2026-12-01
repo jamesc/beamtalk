@@ -1,0 +1,166 @@
+# CLI machine-readable output (`--format json`)
+
+`lint`, `type-coverage`, `workspace list`, `test`, `build`, `check` and `deps list`
+take `--format text|json` (default `text`). The rules are the same for every
+command:
+
+- **stdout** carries only the JSON. Nothing else is written there, not even
+  with `-v`/`-vv` (tracing goes to stderr).
+- **stderr** carries all human text: progress, rendered diagnostics, the test
+  report. It is unchanged by `--format json` (for `test`, the per-class report
+  moves from stdout to stderr).
+- **Exit codes** are unchanged (`0` success, `1` failure, `2` usage error).
+  A usage error prints nothing on stdout.
+- Keys are stable. A key never changes type; one that does not apply is
+  `null`. New keys may be added, so consumers must ignore unknown keys.
+
+`lint` and `type-coverage` keep their own documented shapes (a stream of
+diagnostic lines plus a final summary, and a report object). The
+commands below each print **one JSON value** on stdout.
+
+## `beamtalk test --format json`
+
+One object. Printed after the run, also when tests fail (exit `1`). If the run
+aborts before any test executes (a compile error, a runner crash), stdout is
+empty and the error is on stderr.
+
+```json
+{
+  "success": false,
+  "classes": [
+    {
+      "name": "GreeterTest",
+      "kind": "bunit",
+      "total": 2, "passed": 1, "failed": 1, "skipped": 0,
+      "tests": [
+        { "name": "testHello", "status": "passed", "message": null, "frames": [] },
+        { "name": "testBye", "status": "failed", "message": "Expected 'a' but got 'b'",
+          "frames": [ { "class": "GreeterTest", "selector": "testBye", "class_side": false,
+                        "kind": "beamtalk", "block": null, "file": "test/GreeterTest.bt",
+                        "line": 7, "repeat": 1 } ] }
+      ]
+    },
+    { "name": "my_mod_tests", "kind": "native",
+      "total": 3, "passed": 3, "failed": 0, "skipped": 0, "tests": [] }
+  ],
+  "native_output": null,
+  "summary": {
+    "files": 2, "total": 5, "passed": 4, "failed": 1, "skipped": 0,
+    "duration_secs": 1.25
+  }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `success` | bool | `summary.failed == 0` |
+| `classes[].name` | string | Test class name, or the `EUnit` module for `kind: "native"` |
+| `classes[].kind` | `"bunit"` \| `"native"` | |
+| `classes[].tests[].status` | `"passed"` \| `"failed"` \| `"skipped"` | |
+| `classes[].tests[].message` | string \| null | Failure text. `null` unless failed |
+| `classes[].tests[].frames` | array | The runner's structured stack frames for a failure, innermost first, in the shape documented in [surface-parity](development/surface-parity.md) (`class`, `selector`, `kind`, `file`, `line`, `hidden`, ...). `[]` when none were captured |
+| `native_output` | string \| null | Captured `EUnit` output when a native module failed. Native modules report counts only (`tests` is `[]`) |
+| `summary.files` | int | Test files plus native test modules |
+| `summary.duration_secs` | number | Wall-clock seconds for the whole command |
+
+With nothing to test, the document is the same with `classes: []` and zero
+counts.
+
+## `beamtalk build --format json`
+
+One object, printed also when the build fails (exit `1`). Not available with
+`--escript` (rejected with exit `1`, nothing on stdout).
+
+```json
+{
+  "success": false,
+  "error": "Failed to compile './src/bad.bt'",
+  "diagnostics": [
+    { "file": "./src/bad.bt", "line": 3, "column": 1,
+      "severity": "error", "code": null,
+      "message": "Unexpected token: expected expression, found <eof>",
+      "hint": null, "notes": [] }
+  ],
+  "summary": {
+    "files_compiled": 0, "files_unchanged": 0,
+    "errors": 1, "warnings": 0, "hints": 0,
+    "output_dir": "./_build/dev/ebin"
+  }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `success` | bool | The build succeeded (exit `0`) |
+| `error` | string \| null | Why the build failed. `null` on success |
+| `diagnostics[].file` | string | Path as the build saw it |
+| `diagnostics[].line`, `.column` | int | 1-based; the column counts characters |
+| `diagnostics[].severity` | `"error"` \| `"warning"` \| `"hint"` | Lints are not reported by `build` |
+| `diagnostics[].code` | string \| null | The diagnostic category (for example `Type`, `Dnu`, `Unused`), `null` for syntax errors |
+| `diagnostics[].hint` | string \| null | Suggested fix |
+| `diagnostics[].notes` | array | Extra context, kept out of `message`: `{ "message", "line", "column" }` each, with `line`/`column` (1-based) `null` for a note with no source location. `[]` when none. A diagnostic about a protocol's provided method, reported once for every class that flattens it, carries a `while flattening into A, B` note |
+| `summary.files_compiled`, `.files_unchanged` | int | `0` when the build stopped before compiling |
+| `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity. Under `--warnings-as-errors` a warning that fails the build stays `warning` here: decide failure from `success` |
+| `summary.output_dir` | string \| null | `null` if the build stopped before locating it |
+
+Diagnostics for files that were unchanged since the last build are replayed
+from the cache, so a warm build reports the same diagnostics as a cold one.
+`--no-warnings` drops warnings and hints from `diagnostics`.
+
+## `beamtalk check --format json`
+
+One object, printed also when the check fails (exit `1`). `check` analyses
+every file without emitting bytecode, so the document is `build`'s with a
+smaller `summary`. `diagnostics` has exactly the record shape documented for
+`build` above (`file`, `line`, `column`, `severity`, `code`, `message`, `hint`,
+`notes`), and the stdout/stderr and exit-code rules are the same.
+
+```json
+{
+  "success": false,
+  "error": "check failed: 1 of 3 file(s) contain errors",
+  "diagnostics": [
+    { "file": "./src/bad.bt", "line": 3, "column": 1,
+      "severity": "error", "code": null,
+      "message": "Unexpected token: expected expression, found <eof>",
+      "hint": null, "notes": [] }
+  ],
+  "summary": { "files_checked": 3, "errors": 1, "warnings": 0, "hints": 0 }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `success` | bool | The check passed (exit `0`) |
+| `error` | string \| null | Why the check failed. `null` on success |
+| `diagnostics` | array | As for `build` |
+| `summary.files_checked` | int | Source files analysed (a file that could not be read is not counted); `0` when the check stopped before analysing any |
+| `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity. Decide failure from `success` |
+
+## `beamtalk deps list --format json`
+
+One array, one object per declared dependency, in manifest order; `[]` when
+there are none.
+
+```json
+[
+  { "name": "dep1", "version": "0.1.0", "source": "path",
+    "path": "../dep1", "url": null, "tag": null, "branch": null, "rev": null,
+    "requested_version": null, "locked_sha": null },
+  { "name": "json", "version": "0.2.1", "source": "registry",
+    "path": null, "url": "https://github.com/acme/json.git",
+    "tag": "v0.2.1", "branch": null, "rev": null,
+    "requested_version": "0.2.1", "locked_sha": "9f1c…full 40-hex sha" }
+]
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | Dependency name |
+| `version` | string \| null | Version in the dependency's own `beamtalk.toml`; `null` if not fetched yet |
+| `source` | `"path"` \| `"git"` \| `"registry"` | |
+| `path` | string \| null | `path` sources: the manifest path |
+| `url` | string \| null | `git` sources: the manifest URL. `registry` sources: the resolved git URL from the lockfile |
+| `tag`, `branch`, `rev` | string \| null | The git reference; at most one is set |
+| `requested_version` | string \| null | `registry` sources: the version requested in the manifest |
+| `locked_sha` | string \| null | The full commit pinned in `beamtalk.lock`; `null` when unlocked (path dependencies are never locked) |

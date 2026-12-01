@@ -100,6 +100,46 @@ fn new_rejects_invalid_package_name() {
         .failure();
 }
 
+/// BT-5493 (uat `adversarial/path-traversal.test.ts::new ../escape`): a path
+/// given as the project name — `..`-relative or absolute — exits 1 with
+/// `Invalid package name '<name>'` on stderr, the name quoted whole even when
+/// it is long (miette used to wrap it across `│` gutters), nothing on stdout,
+/// and creates nothing anywhere.
+#[test]
+fn new_refuses_a_path_as_name_and_creates_nothing() {
+    let (tmp, long) = cli_common::long_path_dir();
+    let work = long.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let abs = long.join("abs_escape");
+    let names = [
+        "../escape".to_string(),
+        "../../escape".to_string(),
+        "a/../../escape".to_string(),
+        abs.to_str().unwrap().to_string(),
+    ];
+    let before = cli_common::tree_snapshot(tmp.path(), &[]);
+    for name in &names {
+        let out = cli_common::beamtalk()
+            .current_dir(&work)
+            .args(["new", name])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "new {name}: {stderr}");
+        assert!(
+            stderr.contains(&format!("Invalid package name '{name}'")),
+            "new {name}: stderr must quote the name whole:\n{stderr}"
+        );
+        assert!(out.stdout.is_empty(), "new {name}: stdout not empty");
+    }
+    assert_eq!(
+        cli_common::tree_snapshot(tmp.path(), &[]),
+        before,
+        "a refused `new` created something"
+    );
+    assert!(!abs.exists());
+}
+
 /// `PascalCase` class name to the `snake_case` file stem the compiler requires.
 fn snake_case(class_name: &str) -> String {
     let mut out = String::new();

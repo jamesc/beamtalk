@@ -55,10 +55,15 @@ impl McpClient {
     /// alone does not rebuild it, so build the workspace (`just build`) first
     /// or this runs whatever `beamtalk-mcp` was built last.
     fn start(project: &Path) -> Self {
-        cli_common::require_built_stdlib();
         let beamtalk = cli_common::beamtalk_binary();
         let bin_dir = beamtalk.parent().expect("beamtalk has a parent dir");
-        let path = std::env::join_paths(std::iter::once(bin_dir.to_path_buf()).chain(
+        Self::start_with_path_first(project, bin_dir)
+    }
+
+    /// `beamtalk-mcp --start` in `project` with `first` at the head of PATH.
+    fn start_with_path_first(project: &Path, first: &Path) -> Self {
+        cli_common::require_built_stdlib();
+        let path = std::env::join_paths(std::iter::once(first.to_path_buf()).chain(
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
         .expect("join PATH");
@@ -220,4 +225,61 @@ fn mcp_start_answers_and_releases_a_piped_client_bt_5376() {
     assert!(text.contains('2'), "unexpected evaluate result: {eval}");
 
     mcp.close_and_expect_eof(Duration::from_secs(30));
+}
+
+/// BT-5411: `beamtalk-mcp --start` runs the `beamtalk` beside it (the same
+/// install), not one earlier on PATH. A decoy `beamtalk` first on PATH
+/// records that it ran and fails; the server must still boot the workspace
+/// and answer `evaluate`, and the decoy must never run. The steps are uat's
+/// adversarial `injection` "beamtalk-mcp --start runs its own bundle's
+/// beamtalk, not one earlier on PATH (BT-5411)".
+#[cfg(unix)]
+#[test]
+#[ignore = "requires beamtalk binaries and erlang runtime (boots a live workspace, slow)"]
+fn mcp_start_runs_its_own_installs_beamtalk_not_paths_bt_5411() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = cli_common::fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+    };
+    let decoy_dir = tempfile::tempdir().expect("tempdir");
+    let marker = decoy_dir.path().join("decoy-ran");
+    let decoy = decoy_dir.path().join("beamtalk");
+    std::fs::write(
+        &decoy,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .expect("write decoy");
+    std::fs::set_permissions(&decoy, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let mut mcp = McpClient::start_with_path_first(project.path(), decoy_dir.path());
+    mcp.send(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bt-5411","version":"0"}}}"#,
+    );
+    let init = mcp.reply(1, Duration::from_secs(150));
+    assert!(init.get("error").is_none(), "initialize failed: {init}");
+    mcp.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    mcp.send(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"evaluate","arguments":{"code":"1 + 1"}}}"#,
+    );
+    let eval = mcp.reply(2, Duration::from_mins(1));
+    assert!(eval.get("error").is_none(), "evaluate failed: {eval}");
+    assert_eq!(
+        eval["result"]["isError"],
+        serde_json::Value::Bool(false),
+        "evaluate: {eval}"
+    );
+    assert!(
+        eval["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains('2'),
+        "unexpected evaluate result: {eval}"
+    );
+    mcp.close_and_expect_eof(Duration::from_secs(30));
+    assert!(
+        !marker.exists(),
+        "the decoy beamtalk earlier on PATH ran; --start must run its own install's"
+    );
 }

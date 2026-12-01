@@ -276,7 +276,7 @@ pub fn start_detached_node(
     // `beamtalk doctor`'s message instead of a detached-node boot crash.
     crate::commands::build_stamp::require_supported_otp()?;
 
-    let node_name = format!("beamtalk_workspace_{workspace_id}@localhost");
+    let node_name = beamtalk_workspace::workspace_node_name(workspace_id);
     let cookie = read_workspace_cookie(workspace_id)?;
 
     // Keep Erlang distribution off untrusted networks (ADR 0091 Decision 5):
@@ -304,6 +304,7 @@ pub fn start_detached_node(
         extra_code_paths,
         &eval_cmd,
         &project_path,
+        config.caller_env,
     );
 
     let (startup_log_path, startup_log_enabled) =
@@ -883,6 +884,7 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            caller_env: false,
         }
     }
 

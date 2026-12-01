@@ -329,6 +329,7 @@ name = "beamtalk-env"
 version = "0.6.0"
 dependencies = [
  "dirs",
+ "tempfile",
 ]
 
 [[package]]
@@ -417,6 +418,7 @@ name = "beamtalk-mcp"
 version = "0.6.0"
 dependencies = [
  "beamtalk-core",
+ "beamtalk-env",
  "beamtalk-examples",
  "beamtalk-language-service",
  "beamtalk-package",
