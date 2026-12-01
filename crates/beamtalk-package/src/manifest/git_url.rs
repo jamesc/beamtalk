@@ -10,6 +10,7 @@
 //! the CLI and the manifest parser, so the parser and the clone path cannot
 //! drift apart.
 
+use beamtalk_core::compilation::GitReference;
 use miette::Result;
 
 /// Transports a dependency URL may legitimately use.
@@ -51,6 +52,20 @@ pub fn validate_git_url(name: &str, url: &str) -> Result<()> {
         .iter()
         .any(|scheme| url.starts_with(scheme))
     {
+        // git hands an ssh URL's host (and user) to `ssh` as an argument, so
+        // `ssh://-oProxyCommand=<cmd>/x` would be an ssh option that runs a
+        // command (CVE-2017-1000117). Current gits block such a host, older
+        // ones do not: refuse it here rather than rely on the user's git
+        // (BT-5425). No real host or user begins with '-' on any scheme.
+        if url
+            .split_once("://")
+            .is_some_and(|(_, rest)| authority_is_option_like(authority_of(rest)))
+        {
+            miette::bail!(
+                "Dependency '{name}' has an invalid git URL — \
+                 its host or user may not begin with '-' (it would be read as a git option)."
+            );
+        }
         // A URL is written to the committed `beamtalk.lock` and shown in logs,
         // so a secret in it would leak (BT-5174). `ssh://git@host` carries only
         // a username and stays valid.
@@ -107,6 +122,64 @@ pub fn validate_git_url(name: &str, url: &str) -> Result<()> {
         );
     }
 
+    // scp-style `user@-oProxyCommand=…:path`: the same ssh-option hole as an
+    // `ssh://` URL's host (BT-5425).
+    if url
+        .split_once(':')
+        .is_some_and(|(authority, _)| authority_is_option_like(authority))
+    {
+        miette::bail!(
+            "Dependency '{name}' has an invalid git URL — \
+             its host or user may not begin with '-' (it would be read as a git option)."
+        );
+    }
+
+    Ok(())
+}
+
+/// The `[userinfo@]host[:port]` part of a URL after its `scheme://`.
+fn authority_of(rest: &str) -> &str {
+    &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())]
+}
+
+/// Whether the user or host of an authority (`[user@]host[:port]`, or a
+/// bracketed `[host]`) begins with '-', so that `ssh` would read it as an option.
+fn authority_is_option_like(authority: &str) -> bool {
+    let option_like = |part: &str| part.trim_start_matches('[').starts_with('-');
+    match authority.rsplit_once('@') {
+        Some((user, host)) => option_like(user) || option_like(host),
+        None => option_like(authority),
+    }
+}
+
+/// Refuse a git reference (tag, branch or rev) that git would read as an
+/// option.
+///
+/// The one check for every reference, whatever it came from: `deps add
+/// --tag/--branch/--rev`, a manifest, `beamtalk.lock` or a registry index
+/// entry's `tag`, which is third-party data (BT-5405). `git checkout --detach`
+/// has no end-of-options marker for its commit-ish, so a prefix such as
+/// `refs/tags/` is the only thing between such a value and git's option
+/// parser; this check makes that an explicit refusal instead of luck.
+///
+/// # Errors
+///
+/// Returns an error if the reference is empty or begins with '-'.
+pub fn validate_git_reference(name: &str, reference: &GitReference) -> Result<()> {
+    let (kind, value) = match reference {
+        GitReference::Tag(tag) => ("tag", tag.as_str()),
+        GitReference::Branch(branch) => ("branch", branch.as_str()),
+        GitReference::Rev(rev) => ("rev", rev.as_str()),
+    };
+    if value.trim().is_empty() {
+        miette::bail!("Dependency '{name}' has an empty git {kind}");
+    }
+    if value.starts_with('-') {
+        miette::bail!(
+            "Invalid {kind} '{value}' for dependency '{name}'\n\n\
+             A git reference must not start with '-'; git would read it as an option."
+        );
+    }
     Ok(())
 }
 
@@ -352,6 +425,61 @@ mod tests {
                 .unwrap_err()
         );
         assert!(!msg.contains("s3cret"), "{msg}");
+    }
+
+    /// BT-5425: an option-looking ssh host or user is refused by beamtalk
+    /// itself, not left to the user's git version.
+    #[test]
+    fn rejects_option_like_ssh_host_or_user() {
+        for url in [
+            "ssh://-oProxyCommand=touch${IFS}/tmp/pwned/x",
+            "ssh://git@-oProxyCommand=x/repo",
+            "ssh://-oProxyCommand=x@host/repo",
+            "ssh://[-oProxyCommand=x]/repo",
+            "https://-host.test/repo",
+            "git@-oProxyCommand=x:repo.git",
+            "-oProxyCommand=x@host:repo.git",
+        ] {
+            let msg = format!("{:?}", validate_git_url("dep", url).unwrap_err());
+            assert!(
+                msg.contains("would be read as a git option"),
+                "{url}: {msg}"
+            );
+        }
+        for url in [
+            "ssh://git@host-name.test/repo",
+            "ssh://host.test/-repo",
+            "git@host.test:-repo.git",
+        ] {
+            assert!(validate_git_url("dep", url).is_ok(), "should accept {url}");
+        }
+    }
+
+    /// BT-5405: a tag or branch starting with '-' is refused like a rev.
+    #[test]
+    fn rejects_option_like_references() {
+        for reference in [
+            GitReference::Tag("--upload-pack=touch /tmp/x".into()),
+            GitReference::Branch("--upload-pack=touch /tmp/x".into()),
+            GitReference::Rev("-c".into()),
+        ] {
+            let msg = format!(
+                "{:?}",
+                validate_git_reference("dep", &reference).unwrap_err()
+            );
+            assert!(
+                msg.contains("must not start with '-'"),
+                "{reference:?}: {msg}"
+            );
+        }
+        assert!(validate_git_reference("dep", &GitReference::Tag(String::new())).is_err());
+        for reference in [
+            GitReference::Tag("v1.0.0".into()),
+            GitReference::Branch("feature/x-y".into()),
+            GitReference::Rev("abc1234".into()),
+        ] {
+            validate_git_reference("dep", &reference).unwrap();
+        }
     }
 
     #[test]
