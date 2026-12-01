@@ -1089,6 +1089,67 @@ browse_method_value(Class) ->
     ),
     V.
 
+%% BT-5415: several MCP sessions `save_method` one class at once. Each save
+%% reads the class source, compiles the merged class and loads its module, so
+%% two overlapping saves used to race: the second `code:load_binary/3` failed
+%% with `not_purged`, or the later install recompiled a source without the
+%% earlier save's method and silently dropped it. Every save that answers ok
+%% must be live and in the stored class source afterwards.
+t_install_method_concurrent_writers(_Proj) ->
+    Proj = live_project_dir(),
+    Path = write_bt_under(
+        Proj,
+        "src",
+        "InstallRace.bt",
+        <<"Actor subclass: InstallRace\n  state: v = 1\n\n  base -> Integer =>\n    0\n">>
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    Writers = 5,
+    Per = 6,
+    Parent = self(),
+    Install = fun(Sel, Body) ->
+        beamtalk_repl_loader_methods:install_method(
+            <<"InstallRace">>, Sel, Body, durable, <<"test">>, human, [], State1
+        )
+    end,
+    Pids = [
+        spawn_link(fun() ->
+            Own = [
+                {Sel, Install(Sel, <<Sel/binary, " => ", (integer_to_binary(K * 100 + I))/binary>>)}
+             || I <- lists:seq(1, Per),
+                Sel <- [<<"s", (integer_to_binary(K))/binary, "m", (integer_to_binary(I))/binary>>]
+            ],
+            Shared = {<<"shared">>, Install(<<"shared">>, <<"shared => ", (integer_to_binary(K))/binary>>)},
+            Parent ! {self(), [Shared | Own]}
+        end)
+     || K <- lists:seq(1, Writers)
+    ],
+    Results = lists:append([
+        receive
+            {P, R} -> R
+        after 110000 -> error({writer_timeout, P})
+        end
+     || P <- Pids
+    ]),
+    Failed = [{Sel, R} || {Sel, R} <- Results, element(1, R) =/= ok],
+    ?assertEqual([], Failed),
+    Source = unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(<<"InstallRace">>)),
+    Missing = [
+        Sel
+     || {Sel, _} <- Results,
+        Sel =/= <<"shared">>,
+        binary:match(Source, <<Sel/binary, " =>">>) =:= nomatch
+    ],
+    ?assertEqual([], Missing),
+    Pid = beamtalk_class_registry:whereis_class('InstallRace'),
+    NotLive = [
+        Sel
+     || {Sel, _} <- Results,
+        not is_map(gen_server:call(Pid, {method, binary_to_atom(Sel, utf8)}, 5000))
+    ],
+    ?assertEqual([], NotLive).
+
 t_install_method_accumulation_preserves_siblings(_Proj) ->
     Proj = live_project_dir(),
     %% Round-trip fidelity across saves: the stored class source accumulates via
@@ -1315,6 +1376,8 @@ loader_integration_test_() ->
             {"install_method accumulation preserves sibling methods + state", fun() ->
                 t_install_method_accumulation_preserves_siblings(Proj)
             end},
+            {"concurrent install_method writers on one class all land (BT-5415)",
+                {timeout, 120, fun() -> t_install_method_concurrent_writers(Proj) end}},
             {"revert recovers prior body from disk when prev_source absent", fun() ->
                 t_revert_recovers_prev_from_disk(Proj)
             end},

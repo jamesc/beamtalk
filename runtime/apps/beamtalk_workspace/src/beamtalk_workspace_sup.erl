@@ -223,6 +223,18 @@ init(Config) ->
                 modules => [beamtalk_workspace_capability_guard]
             },
 
+            %% In-flight flush staging files (BT-5409): starts early so it
+            %% stops after the sessions that flush, and deletes any staging
+            %% file still in the source tree on SIGTERM or on stop.
+            #{
+                id => beamtalk_workspace_staging,
+                start => {beamtalk_workspace_staging, start_link, []},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_workspace_staging]
+            },
+
             %% Workspace metadata (must start first among the stores - others may query it)
             #{
                 id => beamtalk_workspace_meta,

@@ -71,8 +71,12 @@ a manual `Workspace flush`, say) can stage the same file at once; a shared
 fixed name would let one rename the other's half-written body into place. A
 crash between Phase A and Phase B can therefore leave a stray
 `<file>.bt-staging.<unique>.tmp` behind instead of one that the next attempt overwrites.
-It is never read back. The next successful commit to `<file>` deletes any such
-leftover more than an hour old (`beamtalk_workspace_file:sweep_stale_temps/2`);
+It is never read back. While the workspace runs, every staging file is
+recorded by `beamtalk_workspace_staging` until it is renamed or deleted, and
+a workspace that stops (SIGTERM, or an orderly stop) deletes whatever is still
+recorded, so an interrupted flush leaves no staging file in the source tree
+(BT-5409). For a leftover that escaped that (SIGKILL, power loss), the next
+successful commit to `<file>` deletes any such leftover more than an hour old (`beamtalk_workspace_file:sweep_stale_temps/2`);
 a younger one may belong to a flush still in flight, so it is left alone. The
 sweep matches only the `.bt-staging.` marker, so it never deletes another
 tool's `<file>.<digits>.tmp` from the user's source tree.
@@ -1347,13 +1351,13 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
 %%     marker-failed attempt; no I/O.
 -spec commit(#prepared{}) -> ok | {error, term()}.
 commit(#prepared{op = write, tmp = Tmp, file = File}) ->
-    after_rename(file:rename(Tmp, binary_to_list(File)), File);
+    after_rename(beamtalk_workspace_staging:commit(Tmp, binary_to_list(File)), File);
 commit(#prepared{op = delete, tmp = Tmp}) ->
     file:delete(Tmp);
 commit(#prepared{op = noop}) ->
     ok;
 commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
-    case after_rename(file:rename(Tmp, binary_to_list(NewPath)), NewPath) of
+    case after_rename(beamtalk_workspace_staging:commit(Tmp, binary_to_list(NewPath)), NewPath) of
         ok -> file:delete(binary_to_list(OldPath));
         {error, _} = Err -> Err
     end;
