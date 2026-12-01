@@ -643,7 +643,7 @@ compile_file_tagged_send_has_no_beam_warnings() ->
 compile_file_boolean_conditional_has_no_beam_warnings() ->
     Source = <<
         "Object subclass: Bt5590Cond\n"
-        "  class abs: x :: Integer => x < 0 ifTrue: [0 - x] ifFalse: [x]\n"
+        "  class abs: x :: Integer => 1 < x ifTrue: [x] ifFalse: [0 - x]\n"
         "  class lit => 1 < 2 ifTrue: [1]\n"
         "  class eq: x => x == 1 ifFalse: [2] ifTrue: [3]\n"
     >>,
@@ -654,15 +654,16 @@ compile_file_boolean_conditional_has_no_beam_warnings() ->
 %% names the module.
 stdlib_compiles_with_no_shadow_warnings() ->
     Files = lists:sort(filelib:wildcard(filename:join(stdlib_src_dir(), "*.bt"))),
-    ?assert(length(Files) > 50),
-    Warned = [
-        {filename:basename(F), W}
+    Results = [
+        {filename:basename(F), core_warnings(Source, #{stdlib_mode => true})}
      || F <- Files,
-        {ok, Source} <- [file:read_file(F)],
-        W <- [shadow_warnings(core_warnings(Source, #{stdlib_mode => true}))],
-        W =/= []
+        {ok, Source} <- [file:read_file(F)]
     ],
-    ?assertEqual([], Warned).
+    Checked = [{Name, shadow_warnings(Ws)} || {Name, Ws} <- Results, is_list(Ws)],
+    %% A file that does not compile on its own (it needs its package context)
+    %% is skipped, so require that nearly all of them were really checked.
+    ?assert(length(Checked) >= 100),
+    ?assertEqual([], [Entry || {_, [_ | _]} = Entry <- Checked]).
 
 %% Only "this clause cannot match" warnings: other warnings (an ignored
 %% result, say) are not what this sweep guards.
@@ -676,9 +677,8 @@ core_warnings(Source, Options) ->
         {ok, _Kind, #{core_erlang := Core}} ->
             %% e.g. a protocol definition
             beam_warnings(Core);
-        {error, _} ->
-            %% Not a compilable standalone unit (e.g. needs its package context).
-            []
+        {error, _} = Error ->
+            Error
     end.
 
 beam_warnings(Core) ->

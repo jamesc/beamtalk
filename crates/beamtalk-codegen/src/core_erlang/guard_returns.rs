@@ -983,7 +983,7 @@ impl CoreErlangGenerator {
         // BT-5590: a condition that is already `true` or `false` has nothing
         // for `beamtalk_guard_return` to decide, and the clause would never
         // match.
-        if self.expression_is_boolean_valued(receiver) {
+        if self.condition_is_provably_boolean(receiver) {
             return cond_doc;
         }
         let other = self.fresh_temp_var("GuardCond");

@@ -884,12 +884,18 @@ impl CoreErlangGenerator {
         ])
     }
 
-    /// BT-5590: whether `condition` evaluates to `true` or `false` whatever
-    /// it is bound to: a Boolean literal or structural comparison
+    /// BT-5590: whether a conditional's condition is `true` or `false`
+    /// whatever it evaluates, so its inline `case` needs no non-Boolean
+    /// dispatch clause (`sys_core_fold` proves such a clause unreachable and
+    /// warns on every compile). The one predicate every inline boolean
+    /// lowering reads, and [`Self::guard_condition_doc`] too, which leaves
+    /// such a condition unwrapped. A Boolean literal or structural comparison
     /// ([`is_boolean_by_construction`]), an ordering comparison lowered to a
     /// bare BIF ([`comparison_is_bare`]), or the inlined nil test
-    /// `isNil`/`notNil` (`try_generate_nil_protocol`).
-    pub(in crate::core_erlang) fn expression_is_boolean_valued(
+    /// `isNil`/`notNil` (`try_generate_nil_protocol`; a `self` or `super`
+    /// receiver is a real send). Anything else keeps its runtime check and
+    /// the shared send fallback ([`Self::boolean_fallback_send`]).
+    pub(in crate::core_erlang) fn condition_is_provably_boolean(
         &self,
         condition: &Expression,
     ) -> bool {
@@ -906,7 +912,7 @@ impl CoreErlangGenerator {
                 is_cast: false,
                 ..
             } => {
-                !receiver.is_self()
+                !receiver.is_self_or_super()
                     && matches!(
                         selector.well_known(),
                         Some(WellKnownSelector::IsNil | WellKnownSelector::NotNil)
@@ -933,32 +939,23 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// BT-5590: whether a conditional's condition is `true` or `false`
-    /// whatever it evaluates, so its inline `case` needs no non-Boolean
-    /// dispatch clause (which `sys_core_fold` proves unreachable and warns
-    /// about on every compile). The one predicate every inline boolean
-    /// lowering reads: a Boolean-valued expression
-    /// ([`Self::expression_is_boolean_valued`]; [`Self::guard_condition_doc`]
-    /// leaves such a condition unwrapped). Anything else keeps its runtime check and the shared send
-    /// fallback ([`Self::boolean_fallback_send`]).
-    pub(in crate::core_erlang) fn condition_is_provably_boolean(
-        &self,
-        condition: &Expression,
-    ) -> bool {
-        self.expression_is_boolean_valued(condition)
-    }
-
     /// BT-5590: the head of a boolean `case`'s second clause. A provably
     /// Boolean condition ([`Self::condition_is_provably_boolean`]) has no
     /// third clause, so the second is the catch-all `<_>`: exhaustive to the
     /// Core Erlang compiler (see `case_clause_fallback`) and never shadowed.
     /// Otherwise it is `<'false'>`, followed by the non-Boolean clause.
-    pub(in crate::core_erlang) fn false_clause_head(provable: bool) -> &'static str {
-        if provable {
-            " <_> when 'true' -> "
-        } else {
-            " <'false'> when 'true' -> "
-        }
+    pub(in crate::core_erlang) fn false_clause_head(provable: bool) -> Document<'static> {
+        docvec![
+            " <",
+            if provable {
+                leaf::var("_")
+            } else {
+                leaf::atom("false")
+            },
+            "> when ",
+            leaf::atom("true"),
+            " -> ",
+        ]
     }
 
     /// BT-4070: one arm's document of [`Self::generate_pure_boolean_case`].

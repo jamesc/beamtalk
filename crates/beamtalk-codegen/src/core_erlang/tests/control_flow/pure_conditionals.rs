@@ -1093,3 +1093,15 @@ fn unproven_condition_keeps_its_runtime_check() {
         assert_compiles_through_erlc(&module, &code);
     }
 }
+
+#[test]
+fn super_nil_test_keeps_its_runtime_check() {
+    // `super isNil` is a real send to the superclass method, which may answer
+    // a non-Boolean: only an inlined nil test is provably Boolean.
+    let src = "Object subclass: Probe\n  isNil => super isNil ifTrue: [10] ifFalse: [20]\n";
+    let code = codegen_named(src, "bt@probe_bt5590_super_nil");
+    assert!(
+        code.contains("CondNoMatch"),
+        "`super isNil` is not provably Boolean: keep the clause. Got:\n{code}"
+    );
+}
