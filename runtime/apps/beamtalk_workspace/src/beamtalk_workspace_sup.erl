@@ -697,7 +697,8 @@ write delay passes. The `health` op calls this so that once a client sees
 a healthy workspace (`beamtalk workspace create --background` returns on
 it), every line logged before then, including the startup lines, is in the
 file (BT-5507). A node with no file logger (`BEAMTALK_NO_FILE_LOG=1`, run
-or release mode) has nothing to sync.
+or release mode) has nothing to sync. Never raises: a sync that cannot be
+done is logged (or skipped) and the caller carries on.
 """.
 -spec sync_file_logger() -> ok.
 sync_file_logger() ->
@@ -711,8 +712,10 @@ sync_file_logger() ->
             ),
             ok
     catch
-        %% No file logger on this node: nothing to sync.
-        exit:{noproc, _} ->
+        %% No file logger on this node (`noproc`), or it went away mid-call
+        %% (removed or restarted during shutdown): nothing to sync, and the
+        %% `health` op must still answer.
+        exit:_ ->
             ok
     end.
 
