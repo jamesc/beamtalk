@@ -541,6 +541,11 @@ fn verbose_filter_directive(verbose: u8) -> String {
 }
 
 fn main() {
+    // BT-5376: before anything can spawn a child — on Windows a detached
+    // workspace node would otherwise inherit a caller's stdout/stderr pipes
+    // and keep them open after we exit, so the caller never sees EOF.
+    beamtalk_process::std_handles::disinherit_startup_handles();
+
     let result = std::thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(run)

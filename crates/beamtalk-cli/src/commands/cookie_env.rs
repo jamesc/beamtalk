@@ -214,8 +214,13 @@ fn shim_hint_in(path: &OsStr) -> Option<OsString> {
         let exe = find_on_path(path, manager)?;
         let mut cmd = Command::new(exe);
         cmd.args(["which", "erl"]);
-        let out = output_within(&mut cmd, SHIM_HINT_TIMEOUT)?;
-        let line = String::from_utf8_lossy(&out)
+        // Bounded: a grandchild holding the pipe must not stall us either.
+        let out =
+            beamtalk_process::bounded_output::output_within(&mut cmd, SHIM_HINT_TIMEOUT).ok()?;
+        if !(out.is_complete() && out.status.is_some_and(|s| s.success())) {
+            return None;
+        }
+        let line = String::from_utf8_lossy(&out.stdout)
             .lines()
             .next()?
             .trim()
@@ -246,46 +251,6 @@ fn valid_erl_hint(path: &Path) -> bool {
             .and_then(Path::file_name)
             .is_some_and(|dir| dir == "bin")
         && is_executable(path)
-}
-
-/// Stdout of `cmd` when it exits successfully within `timeout`; the child is
-/// killed on timeout.
-fn output_within(cmd: &mut Command, timeout: std::time::Duration) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    use std::process::Stdio;
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    // Drain on a thread so a chatty child cannot block on a full pipe.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = tx.send(stdout.read_to_end(&mut buf).ok().map(|_| buf));
-    });
-    let deadline = std::time::Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    // A grandchild holding the pipe open must not stall us past the deadline.
-    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-    let buf = rx
-        .recv_timeout(remaining.max(std::time::Duration::from_millis(200)))
-        .ok()??;
-    status.success().then_some(buf)
 }
 
 /// The `erl` on `PATH`, when it already is an installation's own launcher
