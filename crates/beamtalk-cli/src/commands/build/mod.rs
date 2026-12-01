@@ -173,6 +173,15 @@ pub fn build_json(path: &str, options: &beamtalk_core::CompilerOptions, force: b
     result
 }
 
+/// How many of the JSON `diagnostics` have `severity` (shared by the `build`
+/// and `check` reports).
+pub(crate) fn count_severity(diagnostics: &[serde_json::Value], severity: &str) -> usize {
+    diagnostics
+        .iter()
+        .filter(|d| d["severity"] == severity)
+        .count()
+}
+
 /// The `beamtalk build --format json` document: `success`, the `diagnostics`
 /// array, an `error` string (`null` unless the build failed) and a `summary`
 /// of counts. Counts a build never reached are `0`; `output_dir` is `null`
@@ -182,12 +191,7 @@ pub(crate) fn build_report_json(
     facts: &serde_json::Map<String, serde_json::Value>,
     error: Option<&str>,
 ) -> serde_json::Value {
-    let count = |severity: &str| {
-        diagnostics
-            .iter()
-            .filter(|d| d["severity"] == severity)
-            .count()
-    };
+    let count = |severity: &str| count_severity(diagnostics, severity);
     let fact_count = |key: &str| {
         facts
             .get(key)

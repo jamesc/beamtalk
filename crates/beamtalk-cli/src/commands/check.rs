@@ -32,6 +32,48 @@ use crate::commands::build::{
     setup_build_environment, warn_if_otp_out_of_window,
 };
 
+/// [`run_check`] with `--format json`: the human rendering still goes to
+/// stderr and the exit code is unchanged, and stdout gets exactly one JSON
+/// document (see `docs/cli-json-output.md`), also when the check fails.
+pub fn run_check_json(path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
+    crate::diagnostic::collect_begin();
+    let result = run_check(path, options);
+    let (diagnostics, facts) = crate::diagnostic::collect_finish();
+    let report = check_report_json(
+        &diagnostics,
+        &facts,
+        result.as_ref().err().map(ToString::to_string).as_deref(),
+    );
+    println!("{report}");
+    result
+}
+
+/// The `beamtalk check --format json` document: `success`, an `error` string
+/// (`null` unless the check failed), the `diagnostics` array (the record
+/// shape `build --format json` uses) and a `summary` of counts.
+/// `files_checked` is `0` when the check stopped before analysing any file.
+pub(crate) fn check_report_json(
+    diagnostics: &[serde_json::Value],
+    facts: &serde_json::Map<String, serde_json::Value>,
+    error: Option<&str>,
+) -> serde_json::Value {
+    let count = |severity: &str| crate::commands::build::count_severity(diagnostics, severity);
+    serde_json::json!({
+        "success": error.is_none(),
+        "error": error,
+        "diagnostics": diagnostics,
+        "summary": {
+            "files_checked": facts
+                .get("files_checked")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            "errors": count("error"),
+            "warnings": count("warning"),
+            "hints": count("hint"),
+        },
+    })
+}
+
 /// Check Beamtalk source files for errors without emitting bytecode.
 ///
 /// Runs Pass 1 indexing plus the full semantic-analysis diagnostic pipeline
@@ -81,6 +123,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     let options = &pass2_options;
 
     let file_module_pairs = compute_file_module_pairs(&env)?;
+    crate::diagnostic::collect_fact("files_checked", file_module_pairs.len().into());
 
     let mut cached_asts = std::mem::take(&mut index.cached_asts);
     let check_ctx = new_compile_context(&env, &index, native_type_registry);

@@ -1,6 +1,6 @@
 # CLI machine-readable output (`--format json`)
 
-`lint`, `type-coverage`, `workspace list`, `test`, `build` and `deps list`
+`lint`, `type-coverage`, `workspace list`, `test`, `build`, `check` and `deps list`
 take `--format text|json` (default `text`). The rules are the same for every
 command:
 
@@ -15,7 +15,7 @@ command:
   `null`. New keys may be added, so consumers must ignore unknown keys.
 
 `lint` and `type-coverage` keep their own documented shapes (a stream of
-diagnostic lines plus a final summary, and a report object). The three
+diagnostic lines plus a final summary, and a report object). The
 commands below each print **one JSON value** on stdout.
 
 ## `beamtalk test --format json`
@@ -79,7 +79,7 @@ One object, printed also when the build fails (exit `1`). Not available with
     { "file": "./src/bad.bt", "line": 3, "column": 1,
       "severity": "error", "code": null,
       "message": "Unexpected token: expected expression, found <eof>",
-      "hint": null }
+      "hint": null, "notes": [] }
   ],
   "summary": {
     "files_compiled": 0, "files_unchanged": 0,
@@ -98,6 +98,7 @@ One object, printed also when the build fails (exit `1`). Not available with
 | `diagnostics[].severity` | `"error"` \| `"warning"` \| `"hint"` | Lints are not reported by `build` |
 | `diagnostics[].code` | string \| null | The diagnostic category (for example `Type`, `Dnu`, `Unused`), `null` for syntax errors |
 | `diagnostics[].hint` | string \| null | Suggested fix |
+| `diagnostics[].notes` | array | Extra context, kept out of `message`: `{ "message", "line", "column" }` each, with `line`/`column` (1-based) `null` for a note with no source location. `[]` when none. A diagnostic about a protocol's provided method, reported once for every class that flattens it, carries a `while flattening into A, B` note |
 | `summary.files_compiled`, `.files_unchanged` | int | `0` when the build stopped before compiling |
 | `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity. Under `--warnings-as-errors` a warning that fails the build stays `warning` here: decide failure from `success` |
 | `summary.output_dir` | string \| null | `null` if the build stopped before locating it |
@@ -105,6 +106,36 @@ One object, printed also when the build fails (exit `1`). Not available with
 Diagnostics for files that were unchanged since the last build are replayed
 from the cache, so a warm build reports the same diagnostics as a cold one.
 `--no-warnings` drops warnings and hints from `diagnostics`.
+
+## `beamtalk check --format json`
+
+One object, printed also when the check fails (exit `1`). `check` analyses
+every file without emitting bytecode, so the document is `build`'s with a
+smaller `summary`. `diagnostics` has exactly the record shape documented for
+`build` above (`file`, `line`, `column`, `severity`, `code`, `message`, `hint`,
+`notes`), and the stdout/stderr and exit-code rules are the same.
+
+```json
+{
+  "success": false,
+  "error": "check failed: 1 of 3 file(s) contain errors",
+  "diagnostics": [
+    { "file": "./src/bad.bt", "line": 3, "column": 1,
+      "severity": "error", "code": null,
+      "message": "Unexpected token: expected expression, found <eof>",
+      "hint": null, "notes": [] }
+  ],
+  "summary": { "files_checked": 3, "errors": 1, "warnings": 0, "hints": 0 }
+}
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `success` | bool | The check passed (exit `0`) |
+| `error` | string \| null | Why the check failed. `null` on success |
+| `diagnostics` | array | As for `build` |
+| `summary.files_checked` | int | Source files analysed; `0` when the check stopped before analysing any |
+| `summary.errors`, `.warnings`, `.hints` | int | Counts of `diagnostics` by severity. Decide failure from `success` |
 
 ## `beamtalk deps list --format json`
 
