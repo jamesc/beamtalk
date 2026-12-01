@@ -1271,7 +1271,27 @@ splice(Body, Span, Replacement) ->
 -spec phase_b([#prepared{}], [term()], [map()], #{non_neg_integer() => sets:set(binary())}) ->
     {ok, map()}.
 phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
-    phase_b_loop(Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles).
+    %% BT-5409: claim every staged file for this commit pass first, so a
+    %% SIGTERM arriving partway through lets the pass finish instead of
+    %% deleting the files it has not renamed yet (a torn multi-file flush).
+    %% Refused once the workspace is stopping: commit nothing, undo Phase A.
+    Staged = [T || #prepared{op = Op, tmp = T} <- Prepared, Op =:= write orelse Op =:= move],
+    case beamtalk_workspace_staging:begin_commit(Staged) of
+        ok ->
+            phase_b_loop(Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles);
+        {error, workspace_stopping} ->
+            beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
+            Failed = [
+                #{
+                    file => P#prepared.file,
+                    reason => <<"rename_failed">>,
+                    seqs => [beamtalk_workspace_flush_support:seq(E) || E <- P#prepared.entries],
+                    detail => <<"workspace_stopping">>
+                }
+             || P <- Prepared
+            ],
+            phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles)
+    end.
 
 phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     Files = lists:reverse([P#prepared.file || P <- Committed]),

@@ -19,12 +19,14 @@ every other signal.
 
 -behaviour(gen_event).
 
--export([install/0]).
+-include_lib("kernel/include/logger.hrl").
+
+-export([install/0, uninstall/0]).
 -export([init/1, handle_event/2, handle_call/2, handle_info/2, terminate/2]).
 
 -doc """
 Add the handler to `erl_signal_server`, once. A no-op when it is already
-there or the signal server is not running.
+there or the signal server is not running; a failure is logged, never raised.
 """.
 -spec install() -> ok.
 install() ->
@@ -33,9 +35,32 @@ install() ->
             ok;
         _ ->
             case lists:member(?MODULE, gen_event:which_handlers(erl_signal_server)) of
-                true -> ok;
-                false -> gen_event:add_handler(erl_signal_server, ?MODULE, [])
+                true ->
+                    ok;
+                false ->
+                    %% Best effort: without it, an orderly stop still cleans up
+                    %% (`beamtalk_workspace_staging:terminate/2`).
+                    case gen_event:add_handler(erl_signal_server, ?MODULE, []) of
+                        ok ->
+                            ok;
+                        Other ->
+                            ?LOG_WARNING("Could not add the SIGTERM staging handler", #{
+                                result => Other
+                            }),
+                            ok
+                    end
             end
+    end.
+
+-doc "Remove the handler again (the staging server stopped).".
+-spec uninstall() -> ok.
+uninstall() ->
+    case whereis(erl_signal_server) of
+        undefined ->
+            ok;
+        _ ->
+            _ = gen_event:delete_handler(erl_signal_server, ?MODULE, []),
+            ok
     end.
 
 -spec init([]) -> {ok, []}.

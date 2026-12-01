@@ -792,6 +792,11 @@ loader_setup() ->
         _ ->
             ok
     end,
+    %% BT-5415: the per-class edit lock, so concurrent installs serialise.
+    case whereis(beamtalk_workspace_class_lock) of
+        undefined -> {ok, _} = beamtalk_workspace_class_lock:start_link();
+        _ -> ok
+    end,
     %% ADR 0105 Phase 1: a live signature-generation store lets
     %% capture_signature_generation/1 actually record into the store instead
     %% of taking only its best-effort catch path (`noproc`).
@@ -1120,7 +1125,9 @@ t_install_method_concurrent_writers(_Proj) ->
              || I <- lists:seq(1, Per),
                 Sel <- [<<"s", (integer_to_binary(K))/binary, "m", (integer_to_binary(I))/binary>>]
             ],
-            Shared = {<<"shared">>, Install(<<"shared">>, <<"shared => ", (integer_to_binary(K))/binary>>)},
+            Shared =
+                {<<"shared">>,
+                    Install(<<"shared">>, <<"shared => ", (integer_to_binary(K))/binary>>)},
             Parent ! {self(), [Shared | Own]}
         end)
      || K <- lists:seq(1, Writers)
@@ -1134,7 +1141,9 @@ t_install_method_concurrent_writers(_Proj) ->
     ]),
     Failed = [{Sel, R} || {Sel, R} <- Results, element(1, R) =/= ok],
     ?assertEqual([], Failed),
-    Source = unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(<<"InstallRace">>)),
+    Source = unicode:characters_to_binary(
+        beamtalk_workspace_meta:get_class_source(<<"InstallRace">>)
+    ),
     Missing = [
         Sel
      || {Sel, _} <- Results,

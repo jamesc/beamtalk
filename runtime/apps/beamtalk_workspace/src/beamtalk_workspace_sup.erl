@@ -235,6 +235,17 @@ init(Config) ->
                 modules => [beamtalk_workspace_staging]
             },
 
+            %% Per-class edit lock (BT-5415): method saves, removals and
+            %% protocol fan-outs of one class run one at a time.
+            #{
+                id => beamtalk_workspace_class_lock,
+                start => {beamtalk_workspace_class_lock, start_link, []},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_workspace_class_lock]
+            },
+
             %% Workspace metadata (must start first among the stores - others may query it)
             #{
                 id => beamtalk_workspace_meta,

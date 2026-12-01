@@ -66,6 +66,34 @@ abort_all_deletes_and_closes_test() ->
         ?assertEqual([], leftovers(Dir))
     end).
 
+%% A commit pass that has begun is left alone by the SIGTERM path, so a
+%% multi-file flush is not torn; a pass that begins after it is refused.
+claimed_files_survive_abort_all_test() ->
+    with_server(fun(Dir) ->
+        A = filename:join(Dir, "a.bt"),
+        B = filename:join(Dir, "b.bt"),
+        {ok, TmpA} = beamtalk_workspace_staging:stage(A, <<"a">>),
+        {ok, TmpB} = beamtalk_workspace_staging:stage(B, <<"b">>),
+        ok = beamtalk_workspace_staging:begin_commit([TmpA, TmpB]),
+        ?assertEqual([], beamtalk_workspace_staging:abort_all()),
+        ok = beamtalk_workspace_staging:commit(TmpA, A),
+        ok = beamtalk_workspace_staging:commit(TmpB, B),
+        ?assertEqual(["a.bt", "b.bt"], file_names(Dir)),
+        ?assertEqual(
+            {error, {write, workspace_stopping}}, beamtalk_workspace_staging:stage(A, <<"c">>)
+        )
+    end).
+
+begin_commit_refused_once_stopping_test() ->
+    with_server(fun(Dir) ->
+        {ok, Tmp} = beamtalk_workspace_staging:stage(filename:join(Dir, "a.bt"), <<"a">>),
+        _ = beamtalk_workspace_staging:abort_all(),
+        ?assertNot(filelib:is_regular(Tmp)),
+        ?assertEqual(
+            {error, workspace_stopping}, beamtalk_workspace_staging:begin_commit([Tmp])
+        )
+    end).
+
 orderly_stop_deletes_staged_files_test() ->
     Dir = beamtalk_test_fs:tmp_dir("bt5409_stop"),
     try
@@ -86,7 +114,11 @@ sigterm_handler_runs_before_otp_handler_test() ->
         %% Installed once, however many times the server starts.
         ok = beamtalk_workspace_sigterm:install(),
         ?assertEqual(
-            1, length([H || H <- gen_event:which_handlers(erl_signal_server), H =:= beamtalk_workspace_sigterm])
+            1,
+            length([
+                H
+             || H <- gen_event:which_handlers(erl_signal_server), H =:= beamtalk_workspace_sigterm
+            ])
         )
     end).
 
