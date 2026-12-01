@@ -225,6 +225,83 @@ impl Drop for StopWorkspaceOnDrop<'_> {
     }
 }
 
+/// Run `workspace create <name> --background` then, straight after it
+/// returns, `workspace logs <name>` (and, with `level_info`,
+/// `--log-format json --level info`). Returns a diagnostic on failure: the
+/// logs command failed, printed nothing, printed a non-JSON line or one
+/// without `level`, printed no `info` line, or wrote to stderr.
+#[cfg(unix)]
+fn create_then_logs(
+    env: &IsolatedEnv,
+    project: &std::path::Path,
+    name: &str,
+    level_info: bool,
+) -> Result<(), String> {
+    let created = env
+        .command(project)
+        .args(["workspace", "create", name, "--background"])
+        .output()
+        .expect("run create");
+    if !created.status.success() {
+        return Err(format!(
+            "{name}: create --background failed: {}",
+            String::from_utf8_lossy(&created.stderr)
+        ));
+    }
+    let mut args = vec!["workspace", "logs", name];
+    if level_info {
+        args.extend(["--log-format", "json", "--level", "info"]);
+    }
+    let logs = env.command(project).args(&args).output().expect("run logs");
+    let stdout = String::from_utf8_lossy(&logs.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&logs.stderr).into_owned();
+    let path = env
+        .command(project)
+        .args(["workspace", "logs", name, "--path"])
+        .output()
+        .expect("run logs --path");
+    let path = String::from_utf8_lossy(&path.stdout).trim().to_owned();
+    let diag = format!(
+        "{name} ({args:?}): log path: {path}; size at logs: {} bytes on stdout, \
+         file size now: {:?}; stderr: {stderr}",
+        stdout.len(),
+        std::fs::metadata(&path).map(|m| m.len())
+    );
+    if !logs.status.success() {
+        return Err(format!("logs failed: {diag}"));
+    }
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return Err(format!("no log lines on stdout; {diag}"));
+    }
+    let mut saw_info = false;
+    for l in &lines {
+        let v: serde_json::Value =
+            serde_json::from_str(l).map_err(|e| format!("not JSON ({e}): {l}; {diag}"))?;
+        match v.get("level").and_then(serde_json::Value::as_str) {
+            Some("info") => saw_info = true,
+            Some(_) => {}
+            None => return Err(format!("no level field: {l}; {diag}")),
+        }
+    }
+    if !saw_info {
+        return Err(format!("no info line on stdout; {diag}"));
+    }
+    if !stderr.is_empty() {
+        return Err(format!("stderr must be empty; {diag}"));
+    }
+    Ok(())
+}
+
+/// Creates a project under `IsolatedEnv` and returns its path.
+#[cfg(unix)]
+fn new_isolated_project(env: &IsolatedEnv, root: &std::path::Path) -> std::path::PathBuf {
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).expect("mkdir work");
+    env.command(&work).args(["new", "p"]).assert().success();
+    work.join("p")
+}
+
 /// BT-5507: a running workspace's `workspace logs` must print at least one
 /// JSON log line straight after the workspace is up, under beamtalk-uat's
 /// isolated environment (macOS printed nothing).
@@ -233,10 +310,7 @@ impl Drop for StopWorkspaceOnDrop<'_> {
 fn logs_of_a_freshly_started_workspace_are_not_empty() {
     let root = tempfile::tempdir().expect("root tempdir");
     let env = IsolatedEnv::new(root.path());
-    let work = root.path().join("work");
-    std::fs::create_dir_all(&work).expect("mkdir work");
-    env.command(&work).args(["new", "p"]).assert().success();
-    let project = work.join("p");
+    let project = new_isolated_project(&env, root.path());
 
     // Unique name: kept distinct from any other workspace of the same name.
     let name = format!("logs-hot-{}", std::process::id());
@@ -245,41 +319,60 @@ fn logs_of_a_freshly_started_workspace_are_not_empty() {
         project: project.clone(),
         name: name.clone(),
     };
-
-    let created = env
-        .command(&project)
-        .args(["workspace", "create", &name, "--background"])
-        .output()
-        .expect("run create");
-    assert!(
-        created.status.success(),
-        "create --background failed: {}",
-        String::from_utf8_lossy(&created.stderr)
-    );
-    let logs = env
-        .command(&project)
-        .args(["workspace", "logs", &name])
-        .output()
-        .expect("run logs");
-    let stdout = String::from_utf8_lossy(&logs.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&logs.stderr).into_owned();
-    let path = env
-        .command(&project)
-        .args(["workspace", "logs", &name, "--path"])
-        .output()
-        .expect("run logs --path");
-    let path = String::from_utf8_lossy(&path.stdout).trim().to_owned();
-    let diag = format!(
-        "log path: {path}; size: {:?}; stderr: {stderr}",
-        std::fs::metadata(&path).map(|m| m.len())
-    );
-    assert!(logs.status.success(), "logs failed: {diag}");
-    let lines: Vec<&str> = stdout.lines().filter(|l| !l.is_empty()).collect();
-    assert!(!lines.is_empty(), "no log lines on stdout; {diag}");
-    for l in &lines {
-        let v: serde_json::Value =
-            serde_json::from_str(l).unwrap_or_else(|e| panic!("not JSON ({e}): {l}"));
-        assert!(v.get("level").is_some(), "no level field: {l}");
+    if let Err(e) = create_then_logs(&env, &project, &name, false) {
+        panic!("{e}");
     }
-    assert_eq!(stderr, "", "stderr must be empty");
+}
+
+/// BT-5507 regression: under parallel load, `workspace logs` straight after
+/// `workspace create --background` returned saw an empty log, or one with no
+/// `info` lines. The node's file logger (`logger_std_h`, `delayed_write`)
+/// still held its startup lines in memory when `create` returned. Runs the
+/// create-then-logs sequence for several workspaces at once, twice over;
+/// every run must see its startup lines.
+#[cfg(unix)]
+#[test]
+fn logs_after_create_background_see_startup_lines_under_parallel_load() {
+    const PARALLEL: usize = 8;
+    const ROUNDS: usize = 3;
+    let root = tempfile::tempdir().expect("root tempdir");
+    let env = IsolatedEnv::new(root.path());
+    let project = new_isolated_project(&env, root.path());
+
+    let mut failures = Vec::new();
+    for round in 0..ROUNDS {
+        let names: Vec<String> = (0..PARALLEL)
+            .map(|i| format!("logs-par-{}-{round}-{i}", std::process::id()))
+            .collect();
+        let _stops: Vec<StopWorkspaceOnDrop<'_>> = names
+            .iter()
+            .map(|n| StopWorkspaceOnDrop {
+                env: &env,
+                project: project.clone(),
+                name: n.clone(),
+            })
+            .collect();
+        std::thread::scope(|s| {
+            let handles: Vec<_> = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    let (env, project) = (&env, &project);
+                    s.spawn(move || create_then_logs(env, project, n, i % 2 == 1))
+                })
+                .collect();
+            for h in handles {
+                if let Err(e) = h.join().expect("worker thread panicked") {
+                    failures.push(e);
+                }
+            }
+        });
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} create-then-logs runs missed startup lines:\n{}",
+        failures.len(),
+        PARALLEL * ROUNDS,
+        failures.join("\n")
+    );
 }

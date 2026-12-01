@@ -786,6 +786,8 @@ The actual response includes all supported operations (every op in the [Op Refer
 
 Returns workspace identity and a nonce for stale-workspace detection. Requires no additional authorization beyond the normal cookie-authenticated connection.
 
+Before it answers, the workspace writes out its buffered file-log lines and waits for them to reach `workspace.log`. So once a client has a healthy answer, every line logged before it is in the log; `beamtalk workspace create --background` returns on this probe, and `beamtalk workspace logs` reads the file straight after (BT-5507).
+
 **Request:**
 ```json
 {"op": "health", "id": "msg-041"}
