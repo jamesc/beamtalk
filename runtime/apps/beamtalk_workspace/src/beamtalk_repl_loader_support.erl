@@ -87,10 +87,10 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
     ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
     load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES).
 
-%% BT-5415: `not_purged` means a process was still running the module's old
-%% code when this load came to replace it; nothing was loaded (the `on_load`
-%% hook did not run), so trying again once that process has left the old code
-%% is safe. Edits of one class are already serialised
+%% BT-5415: `not_purged` means the module still had old code (an earlier
+%% load's previous version) when this load came to replace it; nothing was
+%% loaded (the `on_load` hook did not run). `code:soft_purge/1` drops that old
+%% code once no process is still running it, so purge softly and try again. Edits of one class are already serialised
 %% (`beamtalk_workspace_class_lock`); this covers a load that overlaps one
 %% from another path (a file reload, say) for a short while.
 -spec load_binary_retrying(atom(), string(), binary(), non_neg_integer()) ->
@@ -98,8 +98,13 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
 load_binary_retrying(ModuleName, LoadPath, Binary, Retries) ->
     case code:load_binary(ModuleName, LoadPath, Binary) of
         {error, not_purged} when Retries > 0 ->
-            receive
-            after ?NOT_PURGED_RETRY_MS -> ok
+            case code:soft_purge(ModuleName) of
+                true ->
+                    ok;
+                false ->
+                    receive
+                    after ?NOT_PURGED_RETRY_MS -> ok
+                    end
             end,
             load_binary_retrying(ModuleName, LoadPath, Binary, Retries - 1);
         Result ->

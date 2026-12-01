@@ -29,6 +29,13 @@ and a holder that dies releases its locks. A lock is re-entrant for the
 process holding it, so a locked edit can call another locked path. With no
 server running (a unit test that never started the workspace supervisor),
 `with_class/2` just runs the fun.
+
+Two limits. A restart of this server forgets every lock, so an edit that
+starts then may overlap one still in flight (the holder's release just logs).
+And keys are sorted within one `with_classes/2` call only: a holder that
+nests a second call for a class sorting before one it already holds can
+deadlock against another holder doing the reverse. No path nests that way;
+keep it so.
 """.
 
 -behaviour(gen_server).
