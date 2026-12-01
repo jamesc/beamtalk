@@ -176,7 +176,7 @@ beamtalk deps add http --git https://github.com/someone/beamtalk-http --branch m
 beamtalk deps add crypto_utils --git https://github.com/someone/bt-crypto --rev abc1234
 ```
 
-`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
+`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. The lockfile then pins the dependency's whole closure: every git or registry package it pulls in that the lock does not pin yet is resolved and locked too, so a project committed straight after `deps add` builds the same everywhere. Packages already in the lock keep their pins. If any part of that fails, `deps add` leaves `beamtalk.toml` and `beamtalk.lock` as they were. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
 
 ### Listing Dependencies
 

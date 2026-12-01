@@ -184,6 +184,10 @@ fn discover_dependency_graph(
 
 /// What `deps update` asks the resolver to forget before re-resolving.
 pub(crate) enum Unlock<'a> {
+    /// No entry: keep every pin and only fetch and pin what the lock lacks.
+    /// `deps add` uses it to pin the closure of the dependency it just
+    /// added (BT-5390).
+    Nothing,
     /// Every git and registry lock entry.
     All,
     /// `name` and everything it pulls in that no *other* direct dependency
@@ -222,6 +226,7 @@ pub(crate) fn relock_dependency_graph(
     let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
     let (unlocked, candidates_for_removal): (Vec<String>, Vec<String>) = match unlock {
+        Unlock::Nothing => (Vec::new(), Vec::new()),
         Unlock::All => {
             let all: Vec<String> = lockfile.packages.keys().cloned().collect();
             (all.clone(), all)
