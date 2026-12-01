@@ -973,13 +973,22 @@ mod tests {
             WorkspaceStatus::Unresponsive
         );
         run_prune(false, Some("hung-")).expect("prune");
-        assert!(workspace_exists(&hung).unwrap(), "prune spares a hung node's workspace");
+        assert!(
+            workspace_exists(&hung).unwrap(),
+            "prune spares a hung node's workspace"
+        );
 
         let err = stop_workspace(Some(&hung), false).unwrap_err().to_string();
         assert!(err.contains("not responding"), "got: {err}");
         stop_workspace(Some(&hung), true).expect("stop --force kills a hung node");
-        assert!(child.try_wait().unwrap().is_some(), "the hung process was killed");
-        assert!(get_node_info(&hung).unwrap().is_none(), "node.info cleaned up");
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "the hung process was killed"
+        );
+        assert!(
+            get_node_info(&hung).unwrap().is_none(),
+            "node.info cleaned up"
+        );
         let _ = child.wait();
     }
 
