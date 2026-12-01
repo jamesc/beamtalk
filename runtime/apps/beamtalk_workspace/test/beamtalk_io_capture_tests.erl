@@ -211,6 +211,8 @@ io_capture_loop_forwards_chunk_to_subscriber_test() ->
         beamtalk_io_capture:io_capture_loop(<<>>, Self, #{
             owner => undefined,
             bytes => unlimited,
+            owner_bytes => 0,
+            other_bytes => 0,
             over => false,
             ref => make_ref(),
             old_gl => group_leader()

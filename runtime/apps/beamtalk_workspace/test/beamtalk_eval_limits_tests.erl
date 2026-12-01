@@ -53,7 +53,7 @@ run_worker(Fun) ->
             end,
             {returned, Value};
         {'DOWN', Ref, process, Pid, Reason} ->
-            {down, beamtalk_repl_shell:worker_down_error(Reason)}
+            {down, beamtalk_repl_shell:worker_down_error(Pid, Reason)}
     after ?WAIT_MS ->
         error(worker_never_finished)
     end.
@@ -157,20 +157,42 @@ stdout_flood_stops_at_the_output_limit_test_() ->
 %% past the limit are dropped, not refused: it is not the evaluation.
 a_child_writing_past_the_limit_is_not_hurt_test_() ->
     with_limits(512, 1, fun() ->
-        {returned, ChildResult} = run_worker(fun() ->
+        {returned, {ChildResult, OwnWrite, Exceeded}} = run_worker(fun() ->
             Capture = beamtalk_io_capture:start(undefined),
             Self = self(),
-            Child = spawn(fun() -> Self ! {child, catch flood_stdout(2000)} end),
-            Result =
+            _Child = spawn(fun() -> Self ! {child, catch flood_stdout(2000)} end),
+            ChildR =
                 receive
                     {child, R} -> R
                 after ?WAIT_MS -> timeout
                 end,
-            _ = Child,
+            %% The child filled its share; the evaluation's own small write
+            %% still goes through, and the evaluation is not over its limit.
+            %% (1000 bytes: more than the room the child's writes leave.)
+            Own = catch io:put_chars(binary:copy(<<"m">>, 1000)),
             _ = beamtalk_io_capture:stop(Capture),
-            Result
+            {ChildR, Own, beamtalk_eval_limits:output_exceeded()}
         end),
-        ?assertEqual(done, ChildResult)
+        ?assertEqual(done, ChildResult),
+        ?assertEqual(ok, OwnWrite),
+        ?assertEqual(false, Exceeded)
+    end).
+
+%% A worker with no heap limit (a connected `run`) that is killed gets the
+%% plain crash error, not advice about a setting that does not apply to it,
+%% even right after a limited evaluation worker ran.
+an_unlimited_worker_killed_is_a_plain_crash_test_() ->
+    with_limits(8, 16, fun() ->
+        {Limited, _} = beamtalk_repl_shell:spawn_eval_worker(fun() -> ok end),
+        {Unlimited, _} = spawn_monitor(fun() -> ok end),
+        ?assertMatch(
+            #beamtalk_error{kind = resource_limit},
+            beamtalk_repl_shell:worker_down_error(Limited, killed)
+        ),
+        ?assertMatch(
+            #beamtalk_error{kind = eval_crashed},
+            beamtalk_repl_shell:worker_down_error(Unlimited, killed)
+        )
     end).
 
 %% A garbage collection briefly holds a second copy of the session state; that

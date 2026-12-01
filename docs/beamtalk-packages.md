@@ -163,9 +163,9 @@ eval-max-output-mb = 16   # Transcript and stdout one evaluation may write
 | Key | Default | What it limits |
 |---|---|---|
 | `eval-max-heap-mb` | 512 | The memory one evaluation allocates in its process, stack included, on top of the session's own variables. Deep recursion that is not a tail call reaches it, as does building a very large list or map. Binaries (large strings) are stored outside the process heap and do not count. |
-| `eval-max-output-mb` | 16 | What one evaluation writes to `Transcript` (`show:`, `showCr:`, `cr`) and to stdout. 16 MB is also the largest message MCP can return. Each of the two is held to the limit on its own. The stdout written up to the limit is returned with the error. |
+| `eval-max-output-mb` | 16 | What one evaluation writes to `Transcript` (`show:`, `showCr:`, `cr`) and to stdout. 16 MB is also the largest message MCP can return. Each of the two is held to the limit on its own. The whole writes made before the limit are returned with the error. |
 
-Both are whole megabytes, and `0` means unlimited. The limits apply to the evaluation's own process. An actor it starts runs in its own process and is not limited, except that its stdout past the limit is dropped until the evaluation ends. The workspace reads the section when it starts, so after changing it, restart the workspace with `beamtalk workspace stop`. If the manifest cannot be read, the workspace starts with the defaults and prints a warning.
+Both are whole megabytes, and `0` means unlimited. The limits apply to the evaluation's own process. An actor it starts runs in its own process and is not limited: its stdout counts separately, and past the limit is dropped until the evaluation ends, without failing the evaluation. The workspace reads the section when it starts, so after changing it, restart the workspace with `beamtalk workspace stop`. If the manifest cannot be read, the workspace starts with the defaults and prints a warning.
 
 ## Dependency Management CLI
 

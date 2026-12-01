@@ -67,7 +67,7 @@ bindings while sharing access to actors and loaded modules.
     clear_bindings/1,
     unload_module/2,
     spawn_eval_worker/1,
-    worker_down_error/1
+    worker_down_error/2
 ]).
 -endif.
 
@@ -76,6 +76,8 @@ bindings while sharing access to actors and loaded modules.
 %% BT-5418: per-evaluation limits, in MB (0 = unlimited).
 -define(DEFAULT_EVAL_MAX_HEAP_MB, 512).
 -define(DEFAULT_EVAL_MAX_OUTPUT_MB, 16).
+%% The last worker `spawn_eval_worker/1` started, and its heap limit.
+-define(LIMITED_WORKER_KEY, '$beamtalk_limited_eval_worker').
 %% Process-dictionary key for client-attachment bookkeeping. Kept out of the gen_server
 %% state tuple (every clause matches `{SessionId, State, Worker}`) and out of
 %% `beamtalk_repl_state` (an eval worker's returned snapshot overwrites it).
@@ -321,26 +323,33 @@ session state the worker is spawned holding, and an output budget of
 spawn_eval_worker(Fun) ->
     HeapMb = eval_max_heap_mb(),
     OutputMb = eval_max_output_mb(),
-    spawn_monitor(fun() ->
-        ok = beamtalk_eval_limits:limit_heap(HeapMb),
-        ok = beamtalk_eval_limits:start_output_budget(OutputMb),
-        Fun()
-    end).
+    {Pid, _Ref} =
+        Spawned = spawn_monitor(fun() ->
+            ok = beamtalk_eval_limits:limit_heap(HeapMb),
+            ok = beamtalk_eval_limits:start_output_budget(OutputMb),
+            Fun()
+        end),
+    %% Which worker runs under which heap limit, for `worker_down_error/2`: a
+    %% worker spawned any other way (a connected `run`) has none.
+    put(?LIMITED_WORKER_KEY, {Pid, HeapMb}),
+    Spawned.
 
 -doc """
-The error an evaluation worker's exit `Reason` is reported as. An interrupt
-demonitors the worker before killing it, so a `killed` worker was most likely
-stopped by its heap limit (BT-5418), and the error says so as a likelihood:
-a kill arriving through a link exits the same way. (The output limit does
-not end the worker; its result carries that error.)
+The error worker `Pid`'s exit `Reason` is reported as. An interrupt
+demonitors the worker before killing it, so a `killed` worker that
+`spawn_eval_worker/1` started under a heap limit was most likely stopped by
+it (BT-5418), and the error says so as a likelihood: a kill arriving through a
+link exits the same way. A worker with no heap limit (a connected `run`)
+gets the plain crash error. (The output limit does not end the worker; its
+result carries that error.)
 """.
--spec worker_down_error(term()) -> #beamtalk_error{}.
-worker_down_error(killed) ->
-    case eval_max_heap_mb() of
-        0 -> eval_crashed_error(killed);
-        HeapMb -> beamtalk_eval_limits:heap_limit_error(HeapMb)
+-spec worker_down_error(pid(), term()) -> #beamtalk_error{}.
+worker_down_error(Pid, killed) ->
+    case get(?LIMITED_WORKER_KEY) of
+        {Pid, HeapMb} when HeapMb > 0 -> beamtalk_eval_limits:heap_limit_error(HeapMb);
+        _ -> eval_crashed_error(killed)
     end;
-worker_down_error(Reason) ->
+worker_down_error(_Pid, Reason) ->
     eval_crashed_error(Reason).
 
 -spec eval_crashed_error(term()) -> #beamtalk_error{}.
@@ -768,7 +777,7 @@ handle_info(
     {'DOWN', MonRef, process, WorkerPid, Reason},
     {SessionId, State, {WorkerPid, MonRef, From}}
 ) ->
-    reply_eval(From, {eval_error, worker_down_error(Reason), <<>>, []}),
+    reply_eval(From, {eval_error, worker_down_error(WorkerPid, Reason), <<>>, []}),
     %% Apply any pending module removals that arrived while the
     %% worker was running.  No WorkerState is returned on crash.
     CleanState0 = drain_pending_removals(State),

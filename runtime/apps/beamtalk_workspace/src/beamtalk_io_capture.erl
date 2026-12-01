@@ -62,7 +62,15 @@ start(Subscriber) ->
         %% stop/1: the monitor lets the capture hand its children back to the
         %% original group leader and not wait forever.
         Ref = erlang:monitor(process, Owner),
-        Limit = #{owner => Owner, ref => Ref, old_gl => OldGL, bytes => Bytes, over => false},
+        Limit = #{
+            owner => Owner,
+            ref => Ref,
+            old_gl => OldGL,
+            bytes => Bytes,
+            owner_bytes => 0,
+            other_bytes => 0,
+            over => false
+        },
         io_capture_loop(<<>>, Subscriber, Limit)
     end),
     group_leader(CapturePid, self()),
@@ -136,12 +144,13 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
                     io_capture_loop(Buffer, Subscriber, Limit);
                 false ->
                     {Reply, NewBuffer} = handle_io_request(Request, Buffer),
-                    case within_limit(NewBuffer, Limit) of
-                        true ->
+                    Added = byte_size(NewBuffer) - byte_size(Buffer),
+                    case charge(From, Added, Limit) of
+                        {ok, Limit1} ->
                             From ! {io_reply, ReplyAs, Reply},
                             forward_chunk(Subscriber, Buffer, NewBuffer),
-                            io_capture_loop(NewBuffer, Subscriber, Limit);
-                        false ->
+                            io_capture_loop(NewBuffer, Subscriber, Limit1);
+                        over ->
                             {Reply1, Limit1} = over_limit(From, Limit),
                             From ! {io_reply, ReplyAs, Reply1},
                             io_capture_loop(Buffer, Subscriber, Limit1)
@@ -160,14 +169,31 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
 -type output_limit() :: #{
     owner := pid() | undefined,
     bytes := pos_integer() | unlimited,
+    owner_bytes := non_neg_integer(),
+    other_bytes := non_neg_integer(),
     over := boolean(),
     ref := reference(),
     old_gl := pid()
 }.
 
--spec within_limit(binary(), output_limit()) -> boolean().
-within_limit(_Buffer, #{bytes := unlimited}) -> true;
-within_limit(Buffer, #{bytes := Bytes}) -> byte_size(Buffer) =< Bytes.
+%% Count `Added` bytes from `From` towards the limit. The evaluation's own
+%% writes (the owner's) and those of the processes it started are counted
+%% apart, each up to the limit: only the evaluation's own output can put it
+%% over its limit, and the buffer stays at most twice the limit.
+-spec charge(pid(), non_neg_integer(), output_limit()) -> {ok, output_limit()} | over.
+charge(_From, _Added, #{bytes := unlimited} = Limit) ->
+    {ok, Limit};
+charge(From, Added, #{owner := Owner, bytes := Bytes} = Limit) ->
+    Key =
+        case From of
+            Owner -> owner_bytes;
+            _ -> other_bytes
+        end,
+    Total = maps:get(Key, Limit) + Added,
+    case Total =< Bytes of
+        true -> {ok, Limit#{Key => Total}};
+        false -> over
+    end.
 
 %% A write past the limit: the owner's fails, and marks the evaluation over
 %% its limit; any other writer's is dropped.
