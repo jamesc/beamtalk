@@ -14,6 +14,11 @@ readme = "README.md"
 keywords = ["subprocess", "process", "beam"]
 categories = ["development-tools"]
 
+[target.'cfg(unix)'.dependencies]
+# why: BT-5641 — `descendants` signals (`kill`) and reaps (`waitpid`) the
+# process tree on Unix.
+libc.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 # why: Win32 Job Object, thread-snapshot and process APIs behind `winjob`
 windows-sys.workspace = true

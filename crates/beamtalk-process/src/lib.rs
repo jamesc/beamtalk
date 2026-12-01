@@ -20,10 +20,15 @@
 //!   node never holds a caller's pipe.
 //! - [`bounded_output`]: a child's output with one deadline covering the
 //!   child *and* its pipes, which a descendant may hold open.
+//! - [`descendants`]: kill and reap every process a binary started before
+//!   it exits, on any OS (BT-5641).
+//! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
 
 pub mod bounded_output;
+pub mod descendants;
 pub mod escalate;
 pub mod exit_code;
+pub mod proc_stat;
 pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;

@@ -39,6 +39,10 @@ beamtalk-repl-protocol = { workspace = true, features = ["ws-client"] }
 # used to locate installed stdlib sources under `{sysroot}/share/beamtalk/`.
 beamtalk-env = { workspace = true }
 beamtalk-workspace = { workspace = true }
+# why: BT-5641 — every exit path kills and reaps the `erl` probes and
+# build-worker nodes still running (`descendants`), so none outlives the
+# server.
+beamtalk-process.workspace = true
 tower-lsp = { workspace = true }
 # why: BT-5413 — `exit_watch` wraps `LspService` in a `tower::Service` to see
 # the `exit` notification, which `tower-lsp`'s `Server::serve` only acts on

@@ -19,6 +19,12 @@ binaries need (BT-5195):
 - `bounded_output`: `output_within`, a child's stdout and stderr with one
   deadline for the child and its pipes (a descendant may hold them). Used by
   `beamtalk`'s erl probe (`cookie_env`) and the CLI's subprocess tests.
+- `descendants`: `contain` (Windows: put the process in a kill-on-close job)
+  and `kill_and_reap` (Unix: stop, kill and reap the whole descendant tree),
+  so no process a binary started outlives it, however it exits (BT-5641).
+  Used by `beamtalk-lsp`.
+- `proc_stat`: `field`, the one parser for a Linux `/proc/<pid>/stat` line.
+  Used by `descendants` and `beamtalk-workspace` (`pid_liveness`).
 
-It has no dependencies beyond the platform bindings, so any crate can sit on
+It has no dependencies beyond the platform bindings (`libc` on Unix, `windows-sys` on Windows), so any crate can sit on
 it.
