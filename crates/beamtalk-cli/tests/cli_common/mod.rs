@@ -459,6 +459,27 @@ pub fn output_within(
     }
 }
 
+/// The mise directories of this process's real `HOME`, for a `beamtalk`
+/// child given an isolated `HOME`: a mise-managed `erl` shim keeps its
+/// installs under the real home, and the isolated one would hide the
+/// toolchain. Only variables the caller has not already set; empty without
+/// a `HOME` (e.g. a Windows runner, whose toolchain is not behind mise).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
+    let Some(real_home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    [
+        ("MISE_DATA_DIR", ".local/share/mise"),
+        ("MISE_CONFIG_DIR", ".config/mise"),
+        ("MISE_CACHE_DIR", ".cache/mise"),
+    ]
+    .into_iter()
+    .filter(|(var, _)| std::env::var_os(var).is_none())
+    .map(|(var, rel)| (var, real_home.join(rel).into_os_string()))
+    .collect()
+}
+
 /// Stops the fixture project's workspace on drop, so a failed assertion in
 /// the test body doesn't leak a detached BEAM node between test runs.
 #[allow(dead_code)] // some test binaries don't call every helper
