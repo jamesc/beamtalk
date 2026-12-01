@@ -44,7 +44,11 @@ counterpart is `beamtalk_env::beamtalk_root_dir`. Resolution, in order:
    structured error) on `undefined`.
 
 The Rust/Erlang agreement is enforced by the shared fixture
-`runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json`.
+`runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json`
+for `BEAMTALK_HOME`, and for `HOME` on Unix only: on Windows the Rust home is
+the OS profile folder and ignores `HOME`. So the CLI never relies on step 2
+for a node it starts: it sets `BEAMTALK_HOME` to the root it resolved
+(`cookie_env::pin_beamtalk_root`, BT-5658).
 """.
 -spec beamtalk_root_dir() -> file:filename() | undefined.
 beamtalk_root_dir() ->

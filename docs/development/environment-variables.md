@@ -15,7 +15,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 
 | Variable | Meaning |
 |---|---|
-| `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. |
+| `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. The CLI always sets it on the BEAM nodes it starts, to the absolute root it resolved itself, so a node never resolves its own: on Windows Rust's home is the profile folder and Erlang's is `HOME`, and they differ whenever `HOME` is set (BT-5658). Code running in a workspace therefore sees `BEAMTALK_HOME` set, and any `beamtalk` it starts inherits that root. |
 | `BEAMTALK_WORKSPACE` | Name of an explicit workspace session; highest priority when the CLI picks a workspace (`crates/beamtalk-cli/src/paths.rs`). |
 | `BEAMTALK_WORKSPACE_TIMEOUT` | Overrides the workspace idle timeout, in seconds (`IDLE_TIMEOUT_ENV_VAR`, `crates/beamtalk-workspace/src/lib.rs`). |
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |

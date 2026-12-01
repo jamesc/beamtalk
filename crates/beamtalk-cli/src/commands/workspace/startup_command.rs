@@ -116,17 +116,9 @@ pub(super) fn build_detached_node_command(
     if let Ok(home) = std::env::var("HOME") {
         cmd.env("HOME", home);
     }
-    // BT-5027: the CLI derives the workspace directory from `BEAMTALK_HOME`
-    // (`beamtalk_env::beamtalk_root_dir`), and the node resolves its `port`
-    // file the same way (`beamtalk_platform:beamtalk_root_dir/0`). Without this
-    // the node falls back to `$HOME/.beamtalk`, writes the port file somewhere
-    // the CLI never looks, and startup times out. A path, not a secret. An
-    // empty value is treated as unset by both resolvers, so it is not forwarded.
-    if let Ok(root) = std::env::var("BEAMTALK_HOME")
-        && !root.is_empty()
-    {
-        cmd.env("BEAMTALK_HOME", root);
-    }
+    // BT-5027, BT-5658: the node writes its `port` file where the CLI waits
+    // for it only if both resolve the same `~/.beamtalk`; hand it ours.
+    cookie_env::pin_beamtalk_root(&mut cmd);
     // Keep Erlang distribution off untrusted networks by default (ADR 0091
     // Decision 5) — see `beamtalk_workspace::pin_epmd_loopback`'s doc
     // comment for the full rationale, shared with
@@ -601,28 +593,38 @@ mod tests {
             build_test_command()
         };
 
-        assert_eq!(
-            env_of(&cmd, "BEAMTALK_HOME").as_deref(),
-            Some("/opt/custom/beamtalk-home")
-        );
+        let expected = std::path::absolute("/opt/custom/beamtalk-home").unwrap();
+        assert_eq!(env_of(&cmd, "BEAMTALK_HOME").as_deref(), expected.to_str());
     }
 
     #[test]
     #[serial_test::serial(env_var)]
-    fn unset_or_empty_beamtalk_home_is_not_forwarded() {
-        // Empty is treated as unset by both resolvers (conformance fixture), so
-        // forwarding it would only add noise. See the note above on why this
-        // goes through `BeamtalkHomeOverride` (BT-5272).
-        let unset = {
+    fn unset_or_empty_beamtalk_home_hands_the_node_the_cli_resolved_root() {
+        // BT-5658: with no override the node still gets the root the CLI
+        // resolved (`<home>/.beamtalk`), so a node whose own home resolution
+        // differs (Windows: Erlang reads `HOME`, Rust the profile folder)
+        // writes its port file where the CLI waits for it. Empty is treated
+        // as unset by both resolvers (conformance fixture). See the note
+        // above on why this goes through `BeamtalkHomeOverride` (BT-5272).
+        let (unset, expected) = {
             let _home = BeamtalkHomeOverride::with_value(None);
-            build_test_command()
+            (
+                build_test_command(),
+                beamtalk_env::beamtalk_root_dir().map(|p| {
+                    std::path::absolute(p)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                }),
+            )
         };
         let empty = {
             let _home = BeamtalkHomeOverride::with_value(Some(std::ffi::OsStr::new("")));
             build_test_command()
         };
 
-        assert_eq!(env_of(&unset, "BEAMTALK_HOME"), None);
-        assert_eq!(env_of(&empty, "BEAMTALK_HOME"), None);
+        assert!(expected.is_some(), "test machine has a home directory");
+        assert_eq!(env_of(&unset, "BEAMTALK_HOME"), expected);
+        assert_eq!(env_of(&empty, "BEAMTALK_HOME"), expected);
     }
 }

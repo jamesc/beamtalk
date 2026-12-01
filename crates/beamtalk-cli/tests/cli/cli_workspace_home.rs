@@ -19,75 +19,84 @@
 
 use crate::cli_common;
 
-/// A workspace started by this test. On drop: stop it, kill the node by the
-/// PID it wrote if `stop` could not (a node whose port the CLI never learned
-/// has no `node.info`), and remove its directory.
+/// The environment every command in this test runs with: `HOME` away from
+/// the profile, the real toolchain still reachable, and no `BEAMTALK_HOME`.
+fn isolate_home<'a>(
+    cmd: &'a mut std::process::Command,
+    project: &std::path::Path,
+    home: &std::path::Path,
+) -> &'a mut std::process::Command {
+    cmd.current_dir(project)
+        .env("HOME", home)
+        .envs(cli_common::mise_dirs_of_real_home())
+        .env_remove("BEAMTALK_HOME")
+}
+
+/// A workspace started by this test. On drop: stop it; if `stop` could not
+/// (a node whose port the CLI never learned has no `node.info`), kill the
+/// node by the PID it wrote, but only while that PID still has the start
+/// time recorded when `create` returned; then remove its directory.
 struct Cleanup {
     project: std::path::PathBuf,
     home: std::path::PathBuf,
     name: String,
+    /// The CLI's directory for this workspace, and the node it holds.
+    dir: Option<std::path::PathBuf>,
+    node: Option<(u32, Option<u64>)>,
 }
 
 impl Cleanup {
-    fn command(&self) -> assert_cmd::Command {
-        let mut cmd = cli_common::beamtalk();
-        cmd.current_dir(&self.project)
-            .env("HOME", &self.home)
-            .envs(cli_common::mise_dirs_of_real_home())
-            .env_remove("BEAMTALK_HOME");
+    fn command(&self, args: &[&str]) -> std::process::Command {
+        let mut cmd = cli_common::beamtalk_std();
+        isolate_home(&mut cmd, &self.project, &self.home).args(args);
         cmd
+    }
+
+    /// Record the workspace directory the CLI uses and the node whose PID
+    /// it holds, now, while that PID can only be our node.
+    fn record_node(&mut self) {
+        let dir = self
+            .command(&["workspace", "logs", &self.name, "--path"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .and_then(|p| {
+                std::path::Path::new(&p)
+                    .parent()
+                    .map(std::path::Path::to_path_buf)
+            });
+        self.node = dir
+            .as_deref()
+            .and_then(|d| std::fs::read_to_string(d.join("pid")).ok())
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|&pid| pid != 0)
+            .map(|pid| (pid, beamtalk_workspace::pid_liveness::proc_start_time(pid)));
+        self.dir = dir;
+    }
+
+    fn clean_up(&self) {
+        let _ = cli_common::output_within(
+            self.command(&["workspace", "stop", "--force", &self.name]),
+            std::time::Duration::from_mins(1),
+        );
+        if let Some((pid, Some(started))) = self.node {
+            let _ = beamtalk_workspace::pid_liveness::kill_process(pid, None, || {
+                beamtalk_workspace::pid_liveness::proc_start_time(pid) == Some(started)
+            });
+        }
+        if let Some(dir) = &self.dir {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        // Best-effort: a panic here (say the binary is missing) while the
-        // test body is already unwinding would abort the whole test binary.
+        // Best-effort: a panic here while the test body is already unwinding
+        // would abort the whole test binary.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.clean_up()));
     }
-}
-
-impl Cleanup {
-    fn clean_up(&self) {
-        let log_path = self
-            .command()
-            .args(["workspace", "logs", &self.name, "--path"])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .filter(|p| !p.is_empty())
-            .map(std::path::PathBuf::from);
-        let _ = self
-            .command()
-            .args(["workspace", "stop", "--force", &self.name])
-            .timeout(std::time::Duration::from_mins(1))
-            .output();
-        let Some(dir) = log_path.as_deref().and_then(std::path::Path::parent) else {
-            return;
-        };
-        if let Some(pid) = std::fs::read_to_string(dir.join("pid"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .filter(|&p| p != 0)
-        {
-            kill(pid);
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
-#[cfg(windows)]
-fn kill(pid: u32) {
-    let _ = std::process::Command::new("taskkill")
-        .args(["/F", "/T", "/PID", &pid.to_string()])
-        .output();
-}
-
-#[cfg(not(windows))]
-fn kill(pid: u32) {
-    let _ = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .output();
 }
 
 /// `workspace create --background` under a `HOME` that is not the profile
@@ -104,21 +113,19 @@ fn kill(pid: u32) {
 fn create_background_reports_its_port_when_home_is_not_the_profile_bt_5658() {
     let project = cli_common::fixture_project();
     let home = tempfile::tempdir().expect("home tempdir");
-    let guard = Cleanup {
+    let mut guard = Cleanup {
         project: project.path().to_path_buf(),
         home: home.path().to_path_buf(),
         name: format!("bt5658-{}", std::process::id()),
+        dir: None,
+        node: None,
     };
 
-    let mut create = cli_common::beamtalk_std();
-    create
-        .current_dir(project.path())
-        .env("HOME", home.path())
-        .envs(cli_common::mise_dirs_of_real_home())
-        .env_remove("BEAMTALK_HOME")
-        .args(["workspace", "create", &guard.name, "--background"]);
-    let out = cli_common::output_within(create, std::time::Duration::from_mins(2))
-        .unwrap_or_else(|e| panic!("`workspace create --background` did not return: {e}"));
+    let create = guard.command(&["workspace", "create", &guard.name, "--background"]);
+    let created = cli_common::output_within(create, std::time::Duration::from_mins(2));
+    guard.record_node();
+    let out =
+        created.unwrap_or_else(|e| panic!("`workspace create --background` did not return: {e}"));
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -127,12 +134,11 @@ fn create_background_reports_its_port_when_home_is_not_the_profile_bt_5658() {
         home.path().display()
     );
 
-    let status = guard
-        .command()
-        .args(["workspace", "status", &guard.name])
-        .timeout(std::time::Duration::from_mins(1))
-        .output()
-        .expect("run workspace status");
+    let status = cli_common::output_within(
+        guard.command(&["workspace", "status", &guard.name]),
+        std::time::Duration::from_mins(1),
+    )
+    .unwrap_or_else(|e| panic!("`workspace status` did not return: {e}"));
     assert!(
         status.status.success(),
         "workspace status failed after create: {}",
