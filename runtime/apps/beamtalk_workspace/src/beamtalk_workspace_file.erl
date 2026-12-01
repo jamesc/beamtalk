@@ -46,6 +46,7 @@ A leaf module: it calls only OTP.
     relative_parts/2,
     temp_path/1,
     write_temp/2, write_temp/3,
+    write_temp_to/4,
     ensure_private_dir/1,
     staging_dir/1,
     is_staging_dir_name/1,
@@ -234,7 +235,16 @@ one, so staging a user's source file never changes its permissions.
 -spec write_temp(string(), iodata(), #{private => boolean()}) ->
     {ok, string()} | {error, {write, term()}}.
 write_temp(Path, Data, Opts) ->
-    Tmp = temp_path(Path),
+    write_temp_to(temp_path(Path), Path, Data, Opts).
+
+-doc """
+`write_temp/3` into a `temp_path/1` name the caller already chose, for a
+caller that must record the name before the file exists
+(`beamtalk_workspace_staging:stage/2`).
+""".
+-spec write_temp_to(string(), string(), iodata(), #{private => boolean()}) ->
+    {ok, string()} | {error, {write, term()}}.
+write_temp_to(Tmp, Path, Data, Opts) ->
     Private = maps:get(private, Opts, false),
     case write_synced(Tmp, Data, Private) of
         ok ->
