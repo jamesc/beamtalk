@@ -191,7 +191,7 @@ io_capture_loop(Buffer, Subscriber, Limit) ->
     {keep | drop, output_limit()} | over.
 charge(_From, _Added, _Held, #{bytes := unlimited} = Limit) ->
     {keep, Limit};
-charge(Owner, _Added, _Held, #{owner := Owner, over := true}) ->
+charge(Owner, Added, _Held, #{owner := Owner, over := true}) when Added > 0 ->
     over;
 charge(Owner, Added, Held, #{owner := Owner, bytes := Bytes, owner_bytes := Own} = Limit) when
     Own + Added =< Bytes

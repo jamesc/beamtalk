@@ -15,9 +15,9 @@ pub(super) fn write_manifest(dir: &TempDir, content: &str) -> Utf8PathBuf {
 
 mod dependencies;
 mod diagnostics;
+mod eval;
 mod hex;
 mod native;
 mod package_name;
 mod parse;
 mod release;
-mod workspace;

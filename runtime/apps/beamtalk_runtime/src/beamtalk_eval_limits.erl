@@ -151,7 +151,7 @@ heap_limit_error(LimitMb) ->
             "(~B MB): deep recursion, or a very large list or map?",
             [LimitMb]
         ),
-        <<"eval-max-heap-mb">>
+        <<"max-heap-mb">>
     ).
 
 -doc "The error for an evaluation stopped at the output limit of `LimitMb` MB.".
@@ -163,7 +163,7 @@ output_limit_error(LimitMb) ->
             "~B MB to Transcript or stdout and was stopped; output truncated",
             [LimitMb, LimitMb]
         ),
-        <<"eval-max-output-mb">>
+        <<"max-output-mb">>
     ).
 
 -doc "`Mb` megabytes (MiB) in bytes.".
@@ -181,7 +181,7 @@ limit_error(Message, Key) ->
             <<"The workspace is still running. To allow more, set ">>,
             Key,
             <<
-                " under [workspace] in beamtalk.toml (0 means unlimited) "
+                " under [eval] in beamtalk.toml (0 means unlimited) "
                 "and restart the workspace (or the REPL)."
             >>
         ])

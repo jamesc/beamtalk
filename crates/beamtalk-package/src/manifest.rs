@@ -91,13 +91,13 @@ pub struct Manifest {
     /// Use [`parse_manifest_full`] to get a validated [`ReleaseConfig`].
     #[serde(default)]
     release: Option<toml::Value>,
-    /// The optional `[workspace]` section: limits a workspace started for
+    /// The optional `[eval]` section: limits a workspace started for
     /// this project applies to each evaluation (BT-5418).
     #[serde(default)]
-    workspace: Option<WorkspaceSettings>,
+    eval: Option<EvalSettings>,
 }
 
-/// The `[workspace]` section of `beamtalk.toml` (BT-5418).
+/// The `[eval]` section of `beamtalk.toml` (BT-5418).
 ///
 /// Per-evaluation resource limits for a workspace started for this project.
 /// A limit that is reached stops that evaluation with a `resource_limit`
@@ -105,30 +105,30 @@ pub struct Manifest {
 /// reads them when it starts, so a change takes effect at its next start.
 ///
 /// ```toml
-/// [workspace]
-/// eval-max-heap-mb = 512
-/// eval-max-output-mb = 16
+/// [eval]
+/// max-heap-mb = 512
+/// max-output-mb = 16
 /// ```
 #[derive(Debug, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct WorkspaceSettings {
+pub struct EvalSettings {
     /// The heap (and stack) one evaluation's process may grow to, in MB.
     /// `None` uses the workspace default (512 MB).
-    pub eval_max_heap_mb: Option<u32>,
+    pub max_heap_mb: Option<u32>,
     /// The output (Transcript and stdout) one evaluation may write, in MB.
     /// `None` uses the workspace default (16 MB).
-    pub eval_max_output_mb: Option<u32>,
+    pub max_output_mb: Option<u32>,
 }
 
-/// The `[workspace]` settings of the manifest at `path` (BT-5418); the
+/// The `[eval]` settings of the manifest at `path` (BT-5418); the
 /// defaults when the section is absent.
 ///
 /// # Errors
 ///
 /// Returns an error if the manifest cannot be read or parsed, including a
-/// `[workspace]` key that is unknown or not a non-negative integer.
-pub fn read_workspace_settings(path: &Utf8Path) -> Result<WorkspaceSettings> {
-    Ok(parse_manifest_raw(path)?.workspace.unwrap_or_default())
+/// key in `[eval]` that is unknown or not a non-negative integer.
+pub fn read_eval_settings(path: &Utf8Path) -> Result<EvalSettings> {
+    Ok(parse_manifest_raw(path)?.eval.unwrap_or_default())
 }
 
 /// The `[registry]` section of `beamtalk.toml`.

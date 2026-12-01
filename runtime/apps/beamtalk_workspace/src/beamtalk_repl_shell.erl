@@ -363,7 +363,7 @@ eval_crashed_error(Reason) ->
 -doc """
 The heap one evaluation may use, in MB; `0` is unlimited (BT-5418). Application
 env `eval_max_heap_mb` of `beamtalk_workspace`, which the CLI sets from the
-project's `[workspace] eval-max-heap-mb`; 512 by default.
+project's `[eval] max-heap-mb`; 512 by default.
 """.
 -spec eval_max_heap_mb() -> non_neg_integer().
 eval_max_heap_mb() ->
@@ -372,7 +372,7 @@ eval_max_heap_mb() ->
 -doc """
 The output one evaluation may write, in MB; `0` is unlimited (BT-5418).
 Application env `eval_max_output_mb` of `beamtalk_workspace`, from the
-project's `[workspace] eval-max-output-mb`; 16 by default (the MCP message
+project's `[eval] max-output-mb`; 16 by default (the MCP message
 limit).
 """.
 -spec eval_max_output_mb() -> non_neg_integer().

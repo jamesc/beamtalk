@@ -12,7 +12,7 @@ structured `resource_limit` error that names the limit, instead of running
 until the node runs out of memory.
 
 The workers are spawned by the shell's own `spawn_eval_worker/1`, under limits
-set through the same application env the CLI sets from `[workspace]`.
+set through the same application env the CLI sets from `[eval]`.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -86,7 +86,7 @@ assert_limit_error(#beamtalk_error{kind = Kind, message = Message, hint = Hint},
     ?assertEqual(resource_limit, Kind),
     Text = render(Message),
     [?assertNotEqual(nomatch, binary:match(Text, W), {Text, W}) || W <- Words],
-    ?assertNotEqual(nomatch, binary:match(render(Hint), <<"[workspace]">>)).
+    ?assertNotEqual(nomatch, binary:match(render(Hint), <<"[eval]">>)).
 
 render({beamtalk_string, Text}) -> Text;
 render(Text) when is_binary(Text) -> Text.
@@ -216,7 +216,9 @@ a_streaming_client_is_sent_the_truncation_note_test_() ->
 drain_chunks(Acc) ->
     receive
         {eval_out, Chunk} -> drain_chunks([Chunk | Acc])
-    after 0 -> lists:reverse(Acc)
+        %% Chunks come from the capture process, the worker's reply from the
+        %% worker: no order between the two pairs, so wait a little.
+    after 100 -> lists:reverse(Acc)
     end.
 
 %% Once the evaluation's own write is refused, so is every later one, however
