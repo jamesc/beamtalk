@@ -1504,6 +1504,46 @@ fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
     stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
 }
 
+/// BT-5381: an in-place restart upgrade (beamtalk-uat J4 "restart upgrade").
+/// The release is built into a fixed directory, booted, pinged and stopped,
+/// then built into the same directory again. The node's epmd outlives the
+/// node. On Windows it used to run from `<dir>\erts-*\bin`, so the directory
+/// could not be moved aside ("os error 32"). epmd runs on a private port
+/// (`ERL_EPMD_PORT`), as in the uat test, so that no epmd already running on
+/// the host can serve the node, and the test stops it at the end.
+#[test]
+fn release_output_in_place_after_stop_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("deploy");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt5381_test_cookie_{}", std::process::id());
+    let node = format!("bt5381_node_{}", std::process::id());
+    let epmd = PrivateEpmd::new();
+    let epmd_port = epmd.0.to_string();
+    let env: [(&str, &std::ffi::OsStr); 1] = [("ERL_EPMD_PORT", epmd_port.as_ref())];
+
+    let mut foreground =
+        spawn_foreground_and_wait_for_ping_with_env(&output_dir, name, &node, &cookie, &env);
+    stop_and_wait_for_exit_with_env(&mut foreground, &output_dir, name, &node, &cookie, &env);
+
+    // The same output again, with epmd still running.
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("ERL_EPMD_PORT", &epmd_port)
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    // The new release boots in place and answers.
+    let mut foreground =
+        spawn_foreground_and_wait_for_ping_with_env(&output_dir, name, &node, &cookie, &env);
+    stop_and_wait_for_exit_with_env(&mut foreground, &output_dir, name, &node, &cookie, &env);
+}
+
 /// Write TLS distribution option files for the BT-5233 tests into `dir`, with
 /// a throwaway CA, server and client certificate from
 /// `public_key:pkix_test_data/1` (no `openssl` needed, so this runs on every
