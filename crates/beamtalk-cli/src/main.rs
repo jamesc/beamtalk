@@ -275,6 +275,11 @@ enum Command {
 
         #[command(flatten)]
         warnings: commands::WarningFlags,
+
+        /// Output format: `json` prints one JSON document (diagnostics and a
+        /// summary) on stdout; human output stays on stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
     },
 
     /// Format Beamtalk source files in-place
@@ -774,9 +779,18 @@ fn dispatch_command(command: Command) -> Result<()> {
             confirm_network,
             &log_level,
         ),
-        Command::Check { path, warnings } => {
-            commands::check::run_check(&path, &warnings.compiler_options())
-        }
+        Command::Check {
+            path,
+            warnings,
+            format,
+        } => match format {
+            commands::OutputFormat::Text => {
+                commands::check::run_check(&path, &warnings.compiler_options())
+            }
+            commands::OutputFormat::Json => {
+                commands::check::run_check_json(&path, &warnings.compiler_options())
+            }
+        },
         Command::Fmt { paths } => commands::fmt::run_fmt(&paths, false),
         Command::FmtCheck { paths } => commands::fmt::run_fmt(&paths, true),
         Command::Lint {
@@ -952,6 +966,7 @@ mod tests {
         let err = dispatch_command(Command::Check {
             path: "/nonexistent-beamtalk-check-path".to_string(),
             warnings: commands::WarningFlags::default(),
+            format: commands::OutputFormat::Text,
         })
         .unwrap_err();
         assert!(err.to_string().contains("does not exist"), "got: {err}");

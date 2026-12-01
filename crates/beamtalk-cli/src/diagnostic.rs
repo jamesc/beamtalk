@@ -185,25 +185,6 @@ pub(crate) fn record_diagnostic(diagnostic: &CoreDiagnostic, file: &str, source:
     });
 }
 
-/// Record an already-rendered diagnostic (provision reports, which are
-/// attributed to the protocol's file) for the JSON report.
-fn record_compiled(d: &CompileDiagnostic) {
-    with_collector(|c| {
-        let source = d.src.inner();
-        let (line, column) =
-            line_column(source, u32::try_from(d.span.offset()).unwrap_or(u32::MAX));
-        c.diagnostics.push(serde_json::json!({
-            "file": d.src.name(),
-            "line": line,
-            "column": column,
-            "severity": format!("{:?}", d.severity).to_lowercase(),
-            "code": serde_json::Value::Null,
-            "message": d.message,
-            "hint": d.help,
-        }));
-    });
-}
-
 /// 1-based `(line, column)` of byte `offset` in `source` (column counts
 /// characters). An offset past the end clamps to the end.
 fn line_column(source: &str, offset: u32) -> (usize, usize) {
@@ -219,7 +200,9 @@ fn line_column(source: &str, offset: u32) -> (usize, usize) {
 
 /// The `beamtalk build --format json` diagnostic object: where it is
 /// (`file`, `line`, `column`, 1-based), what it is (`severity`, `code`, the
-/// diagnostic's category name or `null`, `message`) and the optional `hint`.
+/// diagnostic's category name or `null`, `message`), the optional `hint` and
+/// `notes` (`message` plus the 1-based `line`/`column` of the note's span, both
+/// `null` for a note with none; `[]` when there are no notes).
 #[must_use]
 pub fn located_diagnostic_to_json(
     file: &str,
@@ -227,6 +210,18 @@ pub fn located_diagnostic_to_json(
     diagnostic: &CoreDiagnostic,
 ) -> serde_json::Value {
     let (line, column) = line_column(source, diagnostic.span.start());
+    let notes: Vec<serde_json::Value> = diagnostic
+        .notes
+        .iter()
+        .map(|n| {
+            let at = n.span.map(|s| line_column(source, s.start()));
+            serde_json::json!({
+                "message": n.message.as_str(),
+                "line": at.map(|(l, _)| l),
+                "column": at.map(|(_, c)| c),
+            })
+        })
+        .collect();
     serde_json::json!({
         "file": file,
         "line": line,
@@ -235,6 +230,7 @@ pub fn located_diagnostic_to_json(
         "code": diagnostic.category.map(beamtalk_core::source_analysis::category_name),
         "message": diagnostic.message.as_str(),
         "hint": diagnostic.hint.as_deref(),
+        "notes": notes,
     })
 }
 
@@ -265,8 +261,12 @@ pub fn print_provision_diagnostics(
     protocol_sources: &beamtalk_core::semantic_analysis::ProtocolSourceMap,
     options: &beamtalk_core::CompilerOptions,
 ) {
-    for compile_diag in render_provision_diagnostics(diagnostics, protocol_sources, options) {
-        record_compiled(&compile_diag);
+    for (merged, compile_diag) in
+        render_provision_diagnostics(diagnostics, protocol_sources, options)
+    {
+        // Record the merged diagnostic itself (real `code`, notes kept
+        // separate), attributed to the protocol's file.
+        record_diagnostic(&merged, compile_diag.src.name(), compile_diag.src.inner());
         eprintln!("{:?}", miette::Report::new(compile_diag));
     }
 }
@@ -277,24 +277,22 @@ pub(crate) use beamtalk_core::semantic_analysis::protocol_source::{
     dedupe_provision_diagnostics, provision_report_target,
 };
 
-/// The reports [`print_provision_diagnostics`] prints, separated out so the
-/// merge-and-attribute step is testable.
+/// The reports [`print_provision_diagnostics`] prints, each paired with the
+/// merged core diagnostic it renders (for the JSON report), separated out so
+/// the merge-and-attribute step is testable.
 fn render_provision_diagnostics(
     diagnostics: impl IntoIterator<Item = CoreDiagnostic>,
     protocol_sources: &beamtalk_core::semantic_analysis::ProtocolSourceMap,
     options: &beamtalk_core::CompilerOptions,
-) -> Vec<CompileDiagnostic> {
+) -> Vec<(CoreDiagnostic, CompileDiagnostic)> {
     let tagged = diagnostics.into_iter().filter(|d| d.provision.is_some());
     beamtalk_core::source_analysis::merge_provision_diagnostics(tagged)
         .into_iter()
         .filter(|d| !is_suppressed(d, options))
         .filter_map(|diagnostic| {
             let (path, text) = provision_report_target(&diagnostic, protocol_sources)?;
-            Some(CompileDiagnostic::from_core_diagnostic(
-                &diagnostic,
-                &path,
-                text,
-            ))
+            let rendered = CompileDiagnostic::from_core_diagnostic(&diagnostic, &path, text);
+            Some((diagnostic, rendered))
         })
         .collect()
 }
@@ -356,6 +354,20 @@ mod tests {
         assert!(j["code"].is_null());
         assert_eq!(j["message"], "boom");
         assert!(j["hint"].is_null());
+        assert_eq!(j["notes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn located_diagnostic_json_keeps_notes_separate() {
+        let d = CoreDiagnostic::error("boom", Span::new(0, 1))
+            .with_note("located", Some(Span::new(3, 4)))
+            .with_note("floating", None);
+        let j = located_diagnostic_to_json("a.bt", "ab\ncd", &d);
+        assert_eq!(j["message"], "boom");
+        assert_eq!(j["notes"][0]["message"], "located");
+        assert_eq!(j["notes"][0]["line"], 2);
+        assert_eq!(j["notes"][0]["column"], 1);
+        assert!(j["notes"][1]["line"].is_null());
     }
 
     use super::*;
@@ -515,14 +527,15 @@ mod tests {
         );
 
         assert_eq!(rendered.len(), 1, "{rendered:?}");
-        assert_eq!(rendered[0].src.name(), "src/broken.bt");
-        assert_eq!(rendered[0].span.offset(), span_start as usize);
+        assert_eq!(rendered[0].1.src.name(), "src/broken.bt");
+        assert_eq!(rendered[0].1.span.offset(), span_start as usize);
         assert!(
             rendered[0]
+                .1
                 .message
                 .contains("while flattening into Alpha, Beta"),
             "{}",
-            rendered[0].message
+            rendered[0].1.message
         );
     }
 
