@@ -144,15 +144,22 @@ fn logs_does_not_panic_when_stdout_is_closed_early() {
     );
 }
 
+// The BT-5507 live-node test below is Unix-only: it reproduces uat's isolated
+// Unix environment (HOME, XDG_*, TMPDIR), which has no Windows equivalent, and
+// BT-5507 is a macOS/Linux report. On Windows the node did not report its port
+// under that environment, which says nothing about `workspace logs`.
+
 /// The environment beamtalk-uat gives every `beamtalk` call: an isolated
 /// `HOME` and XDG dirs, a fresh `TMPDIR`, and a private epmd port
 /// (`ERL_EPMD_PORT`). BT-5507 only showed up under it, not under a bare
 /// `BEAMTALK_HOME` override.
+#[cfg(unix)]
 struct IsolatedEnv {
     vars: Vec<(&'static str, std::ffi::OsString)>,
     epmd_port: u16,
 }
 
+#[cfg(unix)]
 impl IsolatedEnv {
     fn new(root: &std::path::Path) -> Self {
         let home = root.join("home");
@@ -197,12 +204,14 @@ impl IsolatedEnv {
 
 /// Stops the named workspace (and the private epmd) on drop, so a failed
 /// assertion cannot leak a node.
+#[cfg(unix)]
 struct StopWorkspaceOnDrop<'a> {
     env: &'a IsolatedEnv,
     project: std::path::PathBuf,
     name: String,
 }
 
+#[cfg(unix)]
 impl Drop for StopWorkspaceOnDrop<'_> {
     fn drop(&mut self) {
         let _ = self
@@ -219,6 +228,7 @@ impl Drop for StopWorkspaceOnDrop<'_> {
 /// BT-5507: a running workspace's `workspace logs` must print at least one
 /// JSON log line straight after the workspace is up, under beamtalk-uat's
 /// isolated environment (macOS printed nothing).
+#[cfg(unix)]
 #[test]
 fn logs_of_a_freshly_started_workspace_are_not_empty() {
     let root = tempfile::tempdir().expect("root tempdir");
