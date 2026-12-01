@@ -9,10 +9,17 @@ plus a VS Code extension for the integrated development experience.
   window is OTP 28–29 ([`otp-support.toml`](https://github.com/jamesc/beamtalk/blob/main/otp-support.toml));
   newer majors run but are untested, and OTP 27 or older cannot load Beamtalk's
   compiled runtime.
-  - macOS: `brew install erlang`
+  - macOS: `brew install erlang` (links `erl` onto PATH). The versioned formulas (`erlang@28`) are keg-only and do **not** link `erl`; if you use one, add its keg to PATH: `export PATH="$(brew --prefix erlang@28)/bin:$PATH"`.
   - Ubuntu/Debian: do **not** use `sudo apt install erlang`. The distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
   - Windows: download from [erlang.org/downloads](https://www.erlang.org/downloads)
-  - Any platform via [asdf](https://asdf-vm.com/): `asdf plugin add erlang && asdf install erlang 29.0`
+  - Any platform via [asdf](https://asdf-vm.com/) (≥ 0.16). Installing is not enough: select the version and put the asdf shims on PATH (add the `export` to your shell profile):
+    ```bash
+    asdf plugin add erlang
+    asdf install erlang 29.0
+    asdf set -u erlang 29.0    # user default; per-directory: `asdf set erlang 29.0`
+    export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
+    erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
+    ```
 - **VS Code 1.85+** — required for the extension (optional for CLI-only use).
 
 ## Quick install (Linux and macOS)
