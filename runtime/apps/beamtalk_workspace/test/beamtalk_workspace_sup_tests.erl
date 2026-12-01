@@ -913,3 +913,65 @@ removed_repl_key_fails_fast_test() ->
         {bad_config, {removed_key, repl, use_mode}},
         beamtalk_workspace_sup:init((run_mode_config())#{repl => false})
     ).
+
+%%% sync_file_logger/0 (BT-5507)
+
+%% Earlier tests here may leave the real `beamtalk_file_log` handler
+%% installed; set it aside for the duration of `Fun` and put it back after.
+without_file_log_handler(Fun) ->
+    Saved =
+        case logger:get_handler_config(beamtalk_file_log) of
+            {ok, Config} ->
+                ok = logger:remove_handler(beamtalk_file_log),
+                {ok, Config};
+            {error, _} ->
+                none
+        end,
+    try
+        Fun()
+    after
+        case Saved of
+            {ok, #{module := Module} = Cfg} ->
+                ok = logger:add_handler(beamtalk_file_log, Module, Cfg);
+            none ->
+                ok
+        end
+    end.
+
+%% No file logger on the node (run/release mode, BEAMTALK_NO_FILE_LOG=1):
+%% nothing to sync, and the `health` op must still answer.
+sync_file_logger_without_file_logger_is_ok_test() ->
+    without_file_log_handler(fun() ->
+        ?assertEqual(ok, beamtalk_workspace_sup:sync_file_logger())
+    end).
+
+%% A line logged just before the sync is in the file once it returns, even
+%% though `logger_std_h` holds it in its `delayed_write` buffer otherwise.
+sync_file_logger_writes_buffered_lines_test() ->
+    without_file_log_handler(fun sync_file_logger_writes_buffered_lines/0).
+
+sync_file_logger_writes_buffered_lines() ->
+    File = "bt5507_sync_file_logger_test.log",
+    _ = file:delete(File),
+    ok = logger:add_handler(beamtalk_file_log, logger_std_h, #{
+        config => #{file => File},
+        level => info,
+        filter_default => stop,
+        filters => [{only_this_test, {fun only_bt5507/2, []}}]
+    }),
+    %% Other tests in the suite may leave the primary level above info.
+    #{level := PrimaryLevel} = logger:get_primary_config(),
+    ok = logger:set_primary_config(level, info),
+    try
+        logger:info("bt5507 startup line", #{bt5507 => true}),
+        ok = beamtalk_workspace_sup:sync_file_logger(),
+        {ok, Content} = file:read_file(File),
+        ?assertNotEqual(nomatch, binary:match(Content, <<"bt5507 startup line">>))
+    after
+        ok = logger:set_primary_config(level, PrimaryLevel),
+        ok = logger:remove_handler(beamtalk_file_log),
+        _ = file:delete(File)
+    end.
+
+only_bt5507(#{meta := #{bt5507 := true}} = Event, _) -> Event;
+only_bt5507(_, _) -> stop.
