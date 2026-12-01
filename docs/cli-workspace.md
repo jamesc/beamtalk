@@ -38,7 +38,7 @@ Usage: beamtalk workspace list [OPTIONS]
 Options:
       --format <FORMAT>    Output format (`text` or `json` for machine-readable consumption) [default: text]
   -v, --verbose...         Increase logging verbosity (-v: debug, -vv+: trace)
-      --status <STATUS>    Only show workspaces with this status (`running`, `stopped` or `stale`)
+      --status <STATUS>    Only show workspaces with this status (`running`, `stopped`, `stale` or `unresponsive`)
       --project <PROJECT>  Only show workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
   -h, --help               Print help
 ```

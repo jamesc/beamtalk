@@ -331,16 +331,23 @@ pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
 }
 
 /// Pass this process's `ERL_EPMD_PORT` to `cmd` unless `cmd` already sets
-/// or removes it. An empty value counts as unset (Erlang ignores it too).
+/// or removes it.
+///
+/// Only a value [`epmd::epmd_port`] accepts is forwarded, normalised (so
+/// `" 4370"` becomes `4370`); an empty or invalid one is dropped. Either
+/// way the node then talks to the same epmd as this process's own queries,
+/// which fall back to the default port for a value they cannot parse.
 fn forward_epmd_port(cmd: &mut std::process::Command) {
     let port_var = std::ffi::OsStr::new(epmd::EPMD_PORT_ENV_VAR);
     if cmd.get_envs().any(|(k, _)| k == port_var) {
         return;
     }
-    if let Some(port) =
-        std::env::var_os(port_var).filter(|v| !v.to_string_lossy().trim().is_empty())
-    {
-        cmd.env(port_var, port);
+    let Ok(raw) = std::env::var(port_var) else {
+        return;
+    };
+    let port = epmd::parse_epmd_port(Some(&raw));
+    if raw.trim().parse::<u16>().is_ok_and(|p| p == port) {
+        cmd.env(port_var, port.to_string());
     }
 }
 
@@ -904,6 +911,18 @@ mod tests {
         let mut caller_wins = std::process::Command::new("erl");
         caller_wins.env_clear().env(epmd::EPMD_PORT_ENV_VAR, "5555");
         pin_epmd_loopback(&mut caller_wins);
+        // Normalised the way the CLI's own epmd queries read it; a value
+        // they reject (and so fall back to 4369 for) is not forwarded.
+        // SAFETY: guarded by EPMD_ENV_LOCK above.
+        unsafe { std::env::set_var(epmd::EPMD_PORT_ENV_VAR, " 4370 ") };
+        let mut trimmed = std::process::Command::new("erl");
+        trimmed.env_clear();
+        pin_epmd_loopback(&mut trimmed);
+        // SAFETY: guarded by EPMD_ENV_LOCK above.
+        unsafe { std::env::set_var(epmd::EPMD_PORT_ENV_VAR, "abc") };
+        let mut invalid = std::process::Command::new("erl");
+        invalid.env_clear();
+        pin_epmd_loopback(&mut invalid);
         // SAFETY: guarded by EPMD_ENV_LOCK above.
         unsafe { std::env::remove_var(epmd::EPMD_PORT_ENV_VAR) };
         let mut unset = std::process::Command::new("erl");
@@ -911,6 +930,8 @@ mod tests {
         pin_epmd_loopback(&mut unset);
         assert_eq!(epmd_port_env(&forwarded).as_deref(), Some("24455"));
         assert_eq!(epmd_port_env(&caller_wins).as_deref(), Some("5555"));
+        assert_eq!(epmd_port_env(&trimmed).as_deref(), Some("4370"));
+        assert_eq!(epmd_port_env(&invalid), None);
         assert_eq!(epmd_port_env(&unset), None);
     }
 

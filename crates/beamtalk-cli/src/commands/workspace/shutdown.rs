@@ -16,8 +16,8 @@ use std::time::Duration;
 use miette::{Result, miette};
 
 use super::epmd::wait_for_epmd_deregistration;
-use super::node_state::is_process_alive;
 use super::node_state::{TCP_READ_TIMEOUT_MS, is_node_running};
+use super::node_state::{is_process_alive, recorded_process_alive};
 use super::storage::{
     NodeInfo, acquire_workspace_lock, cleanup_stale_node_info, get_node_info,
     read_workspace_cookie, workspace_exists,
@@ -142,29 +142,37 @@ fn force_kill_and_wait(
 }
 
 /// How long `stop` waits, once the port is released, for the node's OS
-/// process to exit and its epmd registration to go (BT-5398).
-const NODE_EXIT_WAIT_TIMEOUT_SECS: u64 = 10;
+/// process to exit (BT-5398). Matches the graceful-shutdown budget: OTP
+/// teardown, including `workspace_meta`'s final persist, can take 10+
+/// seconds under load, and must not be cut short.
+const NODE_EXIT_WAIT_TIMEOUT_SECS: u64 = 30;
+
+/// How long to wait for epmd to drop the name once the node's process has
+/// exited (BT-5398), or, when the process cannot be identified, in its place.
+const EPMD_DEREGISTER_AFTER_EXIT_SECS: u64 = 2;
+const EPMD_DEREGISTER_UNIDENTIFIED_SECS: u64 = 10;
 
 /// Wait until the node `info` describes has really gone: its OS process has
-/// exited (PID-reuse safe via `start_time`) and epmd no longer holds its
-/// name (BT-5398). Errs only if a force-kill of a hung node fails.
+/// exited and epmd no longer holds its name (BT-5398).
 ///
 /// A node that releases its REPL port is still tearing down OTP and still
 /// registered with epmd, so a same-named node started in that window is
-/// rejected. If the process outlives `timeout_secs` it is force-killed; a
-/// PID of 0 (unknown) skips the process wait and relies on epmd alone.
-pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) -> Result<()> {
+/// rejected. Best-effort and never kills: the process wait runs only when
+/// `info` records the process's start time (PID-reuse safe; without it the
+/// PID may now be someone else's), and on timeout this warns and returns.
+pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) {
     let interval = Duration::from_millis(50);
     let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
-    if info.pid != 0 {
+    let identified = info.pid != 0 && info.start_time.is_some();
+    if identified {
         while is_process_alive(info.pid) && still_same_process(info.pid, info.start_time) {
             if std::time::Instant::now() >= deadline {
                 eprintln!(
-                    "Workspace node (PID {}) did not exit after shutdown, force-killing...",
+                    "warning: workspace node (PID {}) is still shutting down after {timeout_secs}s; \
+                     starting a workspace of the same name may fail until it exits.",
                     info.pid
                 );
-                force_kill_process(info.pid, info.start_time)?;
-                break;
+                return;
             }
             std::thread::sleep(interval);
         }
@@ -173,21 +181,13 @@ pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) -> Result<(
     // process is gone this is a short wait. Best-effort: the same short name
     // can belong to another node on a shared epmd (another HOME), which is
     // not this stop's to wait out; `workspace create` reports that case.
-    let budget = if info.pid == 0 {
-        deadline
-            .saturating_duration_since(std::time::Instant::now())
-            .as_secs()
-            .max(1)
-    } else {
+    let budget = if identified {
         EPMD_DEREGISTER_AFTER_EXIT_SECS
+    } else {
+        EPMD_DEREGISTER_UNIDENTIFIED_SECS
     };
     let _ = wait_for_epmd_deregistration(&info.node_name, budget);
-    Ok(())
 }
-
-/// How long to wait for epmd to drop the name once the node's process has
-/// exited (BT-5398).
-const EPMD_DEREGISTER_AFTER_EXIT_SECS: u64 = 2;
 
 /// Stop a workspace by name or ID.
 ///
@@ -295,11 +295,29 @@ pub fn stop_workspace(name_or_id: Option<&str>, force: bool) -> Result<()> {
             // the OS process is gone and epmd has dropped its name, so a
             // `workspace create` of the same name straight after this
             // returns does not collide with the old registration.
-            wait_for_node_gone(&info, NODE_EXIT_WAIT_TIMEOUT_SECS)?;
+            wait_for_node_gone(&info, NODE_EXIT_WAIT_TIMEOUT_SECS);
 
             // Clean up node.info after process has exited
             cleanup_stale_node_info(&workspace_id)?;
 
+            println!("Workspace '{workspace_id}' stopped");
+            Ok(())
+        }
+        // Hung: the process is alive but its port does not answer, so the
+        // graceful path cannot reach it. `--force` kills it (PID-reuse safe:
+        // `recorded_process_alive` matched the recorded start time).
+        Some(info) if recorded_process_alive(&info) => {
+            if !force {
+                return Err(miette!(
+                    "Workspace '{workspace_id}' is not responding (PID {} is alive but \
+                     nothing answers on port {}). Use --force to kill it.",
+                    info.pid,
+                    info.port
+                ));
+            }
+            force_kill_process(info.pid, info.start_time)?;
+            wait_for_node_gone(&info, FORCE_KILL_WAIT_TIMEOUT_SECS);
+            cleanup_stale_node_info(&workspace_id)?;
             println!("Workspace '{workspace_id}' stopped");
             Ok(())
         }
@@ -567,6 +585,38 @@ mod tests {
     }
 
     // -- stop_workspace orchestration ---------------------------------------
+
+    /// BT-5398 review: the post-stop wait never kills, and never waits on a
+    /// PID it cannot identify (no recorded start time: the PID may have been
+    /// reused by an unrelated process).
+    #[cfg(unix)]
+    #[test]
+    fn wait_for_node_gone_never_touches_an_unidentified_pid() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let info = NodeInfo {
+            node_name: "bt_5398_unidentified@localhost".to_string(),
+            port: crate::commands::test_support::closed_port(),
+            pid: child.id(),
+            start_time: None,
+            nonce: None,
+            bind_addr: None,
+        };
+        let started = std::time::Instant::now();
+        wait_for_node_gone(&info, 30);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "an unidentified PID must not be waited on"
+        );
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "an unidentified PID must not be killed"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     #[test]
     fn stop_workspace_graceful_shutdown_succeeds_and_cleans_up() {
