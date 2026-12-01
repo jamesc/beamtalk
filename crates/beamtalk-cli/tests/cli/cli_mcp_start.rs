@@ -13,6 +13,28 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// Call `f` with each line of `pipe` (lossily decoded: a line in another code
+/// page must not end the read early) until end of output, a read error, or
+/// `f` returns `false`.
+fn for_each_line(pipe: impl std::io::Read, mut f: impl FnMut(String) -> bool) {
+    let mut reader = BufReader::new(pipe);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => return,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                if !f(line.trim_end_matches(['\r', '\n']).to_owned()) {
+                    return;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
 /// A newline-delimited JSON-RPC client of a `beamtalk-mcp` child, whose every
 /// wait is bounded.
 struct McpClient {
@@ -28,7 +50,12 @@ impl McpClient {
     /// `beamtalk-mcp --start` in `project`, with this build's `beamtalk`
     /// first on PATH (`--start` runs `beamtalk repl`) and the usual
     /// subprocess-test environment (runtime dir, compiler port, caches).
+    ///
+    /// `beamtalk-mcp` is another crate's binary: `cargo test -p beamtalk-cli`
+    /// alone does not rebuild it, so build the workspace (`just build`) first
+    /// or this runs whatever `beamtalk-mcp` was built last.
     fn start(project: &Path) -> Self {
+        cli_common::require_built_stdlib();
         let beamtalk = cli_common::beamtalk_binary();
         let bin_dir = beamtalk.parent().expect("beamtalk has a parent dir");
         let path = std::env::join_paths(std::iter::once(bin_dir.to_path_buf()).chain(
@@ -57,11 +84,7 @@ impl McpClient {
         let (line_tx, lines) = mpsc::channel();
         let stdout = child.stdout.take().expect("piped stdout");
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if line_tx.send(Some(line)).is_err() {
-                    return;
-                }
-            }
+            for_each_line(stdout, |line| line_tx.send(Some(line)).is_ok());
             let _ = line_tx.send(None);
         });
         // Drain stderr so the server never blocks on it; keep it for failures.
@@ -69,11 +92,12 @@ impl McpClient {
         let (sink, (eof_tx, stderr_eof)) = (Arc::clone(&stderr), mpsc::channel());
         let pipe = child.stderr.take().expect("piped stderr");
         std::thread::spawn(move || {
-            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            for_each_line(pipe, |line| {
                 let mut s = sink.lock().unwrap();
                 s.push_str(&line);
                 s.push('\n');
-            }
+                true
+            });
             let _ = eof_tx.send(());
         });
         let stdin = child.stdin.take();

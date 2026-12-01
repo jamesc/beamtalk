@@ -229,9 +229,10 @@ fn runtime_dir() -> &'static Path {
 /// `just build` otherwise fails later with confusing
 /// `Class 'unknown' not found` subprocess errors; this names the missing
 /// prerequisite instead. Private: run-mode tests get it from
-/// [`beamtalk_run`], so a new run-mode test cannot forget it (BT-4379).
+/// [`beamtalk_run`], so a new run-mode test cannot forget it (BT-4379); a test
+/// that boots a workspace another way calls it itself.
 #[allow(dead_code)] // some test binaries don't call every helper
-fn require_built_stdlib() {
+pub fn require_built_stdlib() {
     let sentinel = runtime_dir().join("apps/beamtalk_stdlib/ebin/bt@stdlib@console.beam");
     assert!(
         sentinel.is_file(),
@@ -371,97 +372,41 @@ pub fn write_cross_file_trait_sources(src_dir: &Path) {
 /// stdout and stderr piped and read to end of output — but give up after
 /// `limit` instead of hanging (BT-5376).
 ///
-/// Returns the output once the child has exited *and* both pipes have
-/// reached end of output. `Err` (with whatever was read so far) if that has
-/// not happened within `limit`, saying whether the child itself was still
-/// running or had exited with a descendant still holding its pipes. Either
-/// way the child is killed; a descendant is the caller's to clean up (e.g. a
-/// `workspace stop` guard), which also releases the reader threads.
-///
-/// `assert_cmd`'s own `.timeout()` cannot stand in for this: it bounds the
-/// wait for the child to exit, then joins its pipe readers unbounded, so a
-/// descendant holding a pipe hangs the test anyway.
+/// `Ok` once the child has exited *and* both pipes have reached end of
+/// output. `Err` (with whatever was read) otherwise, saying whether the child
+/// itself was still running or had exited with a descendant still holding its
+/// pipes; a descendant is the caller's to clean up (e.g. a
+/// [`WorkspaceStopGuard`]). `assert_cmd`'s own `.timeout()` cannot stand in
+/// for this: it bounds the wait for the child, then joins its pipe readers
+/// unbounded, so a descendant holding a pipe hangs the test anyway.
 #[allow(dead_code)] // some test binaries don't call every helper
 pub fn output_within(
     mut cmd: std::process::Command,
     limit: std::time::Duration,
 ) -> Result<std::process::Output, String> {
-    use std::io::Read;
-    use std::process::Stdio;
-    use std::sync::{Arc, Mutex, mpsc};
-
-    let started = std::time::Instant::now();
-    let deadline = started + limit;
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let out = beamtalk_process::bounded_output::output_within(&mut cmd, limit)
         .map_err(|e| format!("spawn failed: {e}"))?;
-
-    let (eof_tx, eof_rx) = mpsc::channel::<()>();
-    let pipes: [Box<dyn Read + Send>; 2] = [
-        Box::new(child.stdout.take().expect("piped stdout")),
-        Box::new(child.stderr.take().expect("piped stderr")),
-    ];
-    let buffers: Vec<Arc<Mutex<Vec<u8>>>> = pipes
-        .into_iter()
-        .map(|mut pipe| {
-            let buf = Arc::new(Mutex::new(Vec::new()));
-            let (sink, eof_tx) = (Arc::clone(&buf), eof_tx.clone());
-            std::thread::spawn(move || {
-                let mut chunk = [0u8; 8192];
-                while let Ok(n @ 1..) = pipe.read(&mut chunk) {
-                    sink.lock().unwrap().extend_from_slice(&chunk[..n]);
-                }
-                let _ = eof_tx.send(());
-            });
-            buf
-        })
-        .collect();
-    drop(eof_tx);
-    let text = |i: usize| String::from_utf8_lossy(&buffers[i].lock().unwrap()).into_owned();
-
-    let mut open_pipes = 2;
-    while open_pipes > 0 {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if eof_rx.recv_timeout(left).is_err() {
-            let state = match child.try_wait() {
-                Ok(Some(status)) => format!(
+    match out.status {
+        Some(status) if out.pipes_closed => Ok(std::process::Output {
+            status,
+            stdout: out.stdout,
+            stderr: out.stderr,
+        }),
+        _ => {
+            let state = match out.status {
+                Some(status) => format!(
                     "the child exited ({status}) but its stdout/stderr never reached end of \
                      output: a process it started still holds the caller's pipes"
                 ),
-                _ => "the child was still running".to_string(),
+                None => "the child was still running (killed)".to_string(),
             };
-            let _ = child.kill();
-            return Err(format!(
+            Err(format!(
                 "no end of output within {limit:?}; {state}\n--- stdout ---\n{}\n--- stderr ---\n{}",
-                text(0),
-                text(1)
-            ));
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ))
         }
-        open_pipes -= 1;
     }
-    // Both pipes are closed, so the child has exited or is about to.
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| format!("wait failed: {e}"))? {
-            break status;
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            return Err(format!(
-                "pipes closed but the child did not exit within {limit:?}\n--- stderr ---\n{}",
-                text(1)
-            ));
-        }
-        // sleep: polling a child that has already closed its pipes for its exit.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    Ok(std::process::Output {
-        status,
-        stdout: buffers[0].lock().unwrap().clone(),
-        stderr: buffers[1].lock().unwrap().clone(),
-    })
 }
 
 /// Stops the fixture project's workspace on drop, so a failed assertion in

@@ -12,6 +12,13 @@ binaries need (BT-5195):
   `beamtalk-workspace` (`pid_liveness::kill_process`).
 - `exit_code`: the shell convention for a child's exit status (`128 + signal`
   for a signal death). Used by `beamtalk-exec` and `beamtalk run`.
+- `std_handles`: `disinherit_startup_handles`, called first thing in `main`
+  by `beamtalk` and `beamtalk-mcp`, so on Windows a detached workspace node
+  does not inherit the caller's stdout/stderr pipes and hold them open
+  (BT-5376).
+- `bounded_output`: `output_within`, a child's stdout and stderr with one
+  deadline for the child and its pipes (a descendant may hold them). Used by
+  `beamtalk`'s erl probe (`cookie_env`) and the CLI's subprocess tests.
 
 It has no dependencies beyond the platform bindings, so any crate can sit on
 it.
