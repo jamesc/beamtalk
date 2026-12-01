@@ -294,38 +294,172 @@ fn count_beam_files(dir: &Path) -> usize {
     })
 }
 
-/// Print platform-specific installation instructions, naming the declared
-/// support window (`otp-support.toml`, ADR 0125 §3.1) and recommending its
-/// newest major.
-fn print_install_instructions() {
-    let window = beamtalk_cli::otp_support::window();
+/// Target platform for the install hint (a parameter so tests can cover all).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HintOs {
+    MacOs,
+    Linux,
+    Windows,
+    Other,
+}
+
+impl HintOs {
+    fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "linux") {
+            Self::Linux
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// The asdf steps that leave a supported `erl` on PATH from that install:
+/// install, *select* the version (`asdf set`, asdf >= 0.16), and put the
+/// shims directory on PATH. Without the last two, asdf provides no `erl`.
+fn asdf_steps(major: u32) -> Vec<String> {
+    vec![
+        "  asdf plugin add erlang".to_string(),
+        format!("  asdf install erlang {major}.0"),
+        format!(
+            "  asdf set -u erlang {major}.0       # select it (asdf >= 0.16; older: asdf global)"
+        ),
+        "  export PATH=\"${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH\"   # add to your shell profile"
+            .to_string(),
+    ]
+}
+
+/// Platform-specific installation instructions, naming the declared support
+/// window (`otp-support.toml`, ADR 0125 §3.1) and recommending its newest
+/// major.
+fn install_instructions(
+    os: HintOs,
+    window: beamtalk_cli::otp_support::OtpSupportWindow,
+) -> Vec<String> {
     let recommended = window.max_major;
-    println!();
-    println!(
-        "Install Erlang/OTP {} (recommended: {recommended}):",
-        window.display_range()
-    );
-    if cfg!(target_os = "macos") {
-        println!("  brew install erlang               # Homebrew");
-        println!("  asdf install erlang {recommended}.0   # asdf version manager");
-    } else if cfg!(target_os = "linux") {
-        println!(
-            "  Debian/Ubuntu: the distro `erlang` package is too old (need {}); use asdf or the",
+    let mut lines = vec![
+        String::new(),
+        format!(
+            "Install Erlang/OTP {} (recommended: {recommended}):",
             window.display_range()
-        );
-        println!("  Erlang Solutions / RabbitMQ repos: https://www.erlang.org/downloads");
-        println!("  asdf install erlang {recommended}.0   # asdf version manager");
-    } else if cfg!(target_os = "windows") {
-        println!("  Download from https://www.erlang.org/downloads");
-        println!("  Or use: choco install erlang");
-    } else {
-        println!("  See https://www.erlang.org/downloads");
+        ),
+    ];
+    match os {
+        HintOs::MacOs => {
+            lines.push(
+                "  brew install erlang               # Homebrew (links erl onto PATH)".to_string(),
+            );
+            lines.push(
+                "  # A versioned formula (erlang@N) is keg-only and does not link erl; if you use one, add"
+                    .to_string(),
+            );
+            lines.push(format!(
+                "  #   export PATH=\"$(brew --prefix erlang@{})/bin:$PATH\"",
+                window.min_major
+            ));
+            lines.push("  # Or with asdf:".to_string());
+            lines.extend(asdf_steps(recommended));
+        }
+        HintOs::Linux => {
+            lines.push(format!(
+                "  Debian/Ubuntu: the distro `erlang` package is too old (need {}); use asdf or the",
+                window.display_range()
+            ));
+            lines.push(
+                "  Erlang Solutions / RabbitMQ repos: https://www.erlang.org/downloads".to_string(),
+            );
+            lines.extend(asdf_steps(recommended));
+        }
+        HintOs::Windows => {
+            lines.push("  Download from https://www.erlang.org/downloads".to_string());
+            lines.push("  Or use: choco install erlang".to_string());
+        }
+        HintOs::Other => lines.push("  See https://www.erlang.org/downloads".to_string()),
+    }
+    lines
+}
+
+fn print_install_instructions() {
+    for line in install_instructions(HintOs::current(), beamtalk_cli::otp_support::window()) {
+        println!("{line}");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5513: every asdf hint selects the version and puts the shims on
+    /// PATH — installing alone leaves no working `erl`.
+    #[test]
+    fn asdf_hints_select_version_and_put_shims_on_path() {
+        let w = beamtalk_cli::otp_support::window();
+        for os in [HintOs::MacOs, HintOs::Linux] {
+            let text = install_instructions(os, w).join("\n");
+            assert!(text.contains("asdf install erlang"), "{os:?}: {text}");
+            assert!(
+                text.contains(&format!("asdf set -u erlang {}.0", w.max_major)),
+                "{os:?} must select the installed version: {text}"
+            );
+            assert!(
+                text.contains("/shims:$PATH"),
+                "{os:?} must put the asdf shims on PATH: {text}"
+            );
+        }
+    }
+
+    /// BT-5513: Homebrew's `erlang@N` is keg-only, so the macOS hint must say
+    /// to put its keg on PATH (or use the unversioned formula).
+    #[test]
+    fn macos_hint_covers_keg_only_versioned_formula() {
+        let w = beamtalk_cli::otp_support::window();
+        let text = install_instructions(HintOs::MacOs, w).join("\n");
+        assert!(text.contains("brew install erlang "), "{text}");
+        assert!(
+            text.contains(&format!("$(brew --prefix erlang@{})/bin", w.min_major)),
+            "{text}"
+        );
+    }
+
+    /// BT-5513: README and the installation guide give the same steps the
+    /// doctor hint does (select the version, shims on PATH, keg-only brew).
+    #[test]
+    fn docs_install_steps_match_doctor_hint() {
+        const README: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"));
+        const GUIDE: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/beamtalk-installation.md"
+        ));
+        let w = beamtalk_cli::otp_support::window();
+        // Every asdf command line the hint prints (comment stripped) must be
+        // in both docs, as must the keg-only brew PATH line.
+        let mut expected: Vec<String> = asdf_steps(w.max_major)
+            .iter()
+            .map(|l| {
+                l.split("   #")
+                    .next()
+                    .unwrap()
+                    .split("  #")
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .to_string()
+            })
+            .collect();
+        expected.push(format!("$(brew --prefix erlang@{})/bin", w.min_major));
+        for (name, doc) in [("README.md", README), ("beamtalk-installation.md", GUIDE)] {
+            for want in &expected {
+                assert!(doc.contains(want.as_str()), "{name} is missing `{want}`");
+            }
+            assert!(
+                doc.contains("asdf global erlang"),
+                "{name}: no fallback for asdf < 0.16"
+            );
+        }
+    }
 
     #[test]
     fn count_beam_files_nonexistent_dir() {

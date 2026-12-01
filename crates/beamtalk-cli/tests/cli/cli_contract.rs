@@ -17,6 +17,7 @@ fn verbose_tracing_never_reaches_stdout() {
         &["lint", "--format", "json"][..],
         &["type-coverage", "--format", "json"][..],
         &["check"][..],
+        &["check", "--format", "json"][..],
     ] {
         for v in ["-v", "-vv"] {
             let mut args = vec![v];

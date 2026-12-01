@@ -254,3 +254,110 @@ fn test_json_failure_exits_1_with_message() {
     assert!(class["tests"][0]["message"].is_string());
     assert!(class["tests"][0]["frames"].is_array());
 }
+
+#[test]
+fn check_json_success_has_summary_and_clean_stdout() {
+    let project = cli_common::fixture_project();
+    for flags in [
+        &["check", "--format", "json"][..],
+        &["-v", "check", "--format", "json"][..],
+    ] {
+        let (code, json, _) = run_json(project.path(), flags);
+        assert_eq!(code, 0, "{json}");
+        has_keys(&json, &["success", "error", "diagnostics", "summary"]);
+        assert_eq!(json["success"], true);
+        assert!(json["error"].is_null());
+        assert!(json["diagnostics"].is_array());
+        has_keys(
+            &json["summary"],
+            &["files_checked", "errors", "warnings", "hints"],
+        );
+        assert_eq!(json["summary"]["errors"], 0);
+        assert!(json["summary"]["files_checked"].as_u64().unwrap() >= 1);
+    }
+}
+
+#[test]
+fn check_json_reports_compile_error_with_location_and_exit_1() {
+    let project = cli_common::fixture_project();
+    std::fs::write(
+        project.path().join("src/Bad.bt"),
+        "Object subclass: Bad\n  foo => 1 +\n",
+    )
+    .unwrap();
+    for flags in [
+        &["check", "--format", "json"][..],
+        &["-v", "check", "--format", "json"][..],
+    ] {
+        let (code, json, stderr) = run_json(project.path(), flags);
+        assert_eq!(code, 1);
+        assert_eq!(json["success"], false);
+        assert!(json["error"].is_string());
+        assert!(json["summary"]["errors"].as_u64().unwrap() >= 1);
+        let diag = json["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["file"].as_str().is_some_and(|f| f.ends_with("Bad.bt")))
+            .unwrap_or_else(|| panic!("no diagnostic for Bad.bt in {json}"));
+        has_keys(
+            diag,
+            &[
+                "file", "line", "column", "severity", "code", "message", "hint", "notes",
+            ],
+        );
+        assert_eq!(diag["severity"], "error");
+        assert!(diag["line"].as_u64().unwrap() >= 1);
+        assert!(!stderr.is_empty(), "human diagnostics stay on stderr");
+    }
+}
+
+#[test]
+fn check_rejects_unknown_format() {
+    let project = cli_common::fixture_project();
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["check", "--format", "xml"])
+        .assert()
+        .failure()
+        .code(2)
+        .stdout("");
+}
+
+/// BT-5512: a flattened-provision diagnostic is recorded from the merged
+/// diagnostic, so it keeps its real `code` and carries the "while flattening"
+/// note in `notes` instead of folded into `message`.
+#[test]
+fn build_json_provision_diagnostic_has_code_and_separate_notes() {
+    let project = cli_common::fixture_project();
+    std::fs::write(
+        project.path().join("src/Broken.bt"),
+        "Protocol define: Broken\n  name -> String\n\n  probe -> Integer => 3 bogus\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("src/Alpha.bt"),
+        "Object subclass: Alpha\n  uses: Broken\n  name -> String => \"alpha\"\n",
+    )
+    .unwrap();
+    let (_, json, _) = run_json(project.path(), &["build", "--format", "json"]);
+    let diag = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["file"].as_str().is_some_and(|f| f.ends_with("Broken.bt")))
+        .unwrap_or_else(|| panic!("no provision diagnostic for Broken.bt in {json}"));
+    assert!(diag["code"].is_string(), "code must not be null: {diag}");
+    let message = diag["message"].as_str().unwrap();
+    assert!(
+        !message.contains("while flattening"),
+        "note folded into message: {message}"
+    );
+    let notes = diag["notes"].as_array().expect("notes array");
+    assert!(
+        notes.iter().any(|n| n["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("while flattening into Alpha"))),
+        "notes: {notes:?}"
+    );
+}
