@@ -13,6 +13,10 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
 
+%% How often a `not_purged` load is retried, `?NOT_PURGED_RETRY_MS` apart.
+-define(NOT_PURGED_RETRIES, 25).
+-define(NOT_PURGED_RETRY_MS, 20).
+
 -export([
     track_protocol_source/2,
     track_protocol_source/3,
@@ -81,7 +85,31 @@ autoload) is discarded first instead of being blamed on this load's real cause.
     {module, atom()} | {error, term()}.
 load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
     ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
-    code:load_binary(ModuleName, LoadPath, Binary).
+    load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES).
+
+%% BT-5415: `not_purged` means the module still had old code (an earlier
+%% load's previous version) when this load came to replace it; nothing was
+%% loaded (the `on_load` hook did not run). `code:soft_purge/1` drops that old
+%% code once no process is still running it, so purge softly and try again. Edits of one class are already serialised
+%% (`beamtalk_workspace_class_lock`); this covers a load that overlaps one
+%% from another path (a file reload, say) for a short while.
+-spec load_binary_retrying(atom(), string(), binary(), non_neg_integer()) ->
+    {module, atom()} | {error, term()}.
+load_binary_retrying(ModuleName, LoadPath, Binary, Retries) ->
+    case code:load_binary(ModuleName, LoadPath, Binary) of
+        {error, not_purged} when Retries > 0 ->
+            case code:soft_purge(ModuleName) of
+                true ->
+                    ok;
+                false ->
+                    receive
+                    after ?NOT_PURGED_RETRY_MS -> ok
+                    end
+            end,
+            load_binary_retrying(ModuleName, LoadPath, Binary, Retries - 1);
+        Result ->
+            Result
+    end.
 
 -doc "Check if a file path refers to a stdlib file (under stdlib/src/ directory).".
 -spec is_stdlib_path(string()) -> boolean().

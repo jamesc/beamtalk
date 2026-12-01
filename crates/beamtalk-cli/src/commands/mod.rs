@@ -27,6 +27,15 @@ impl std::str::FromStr for OutputFormat {
     }
 }
 
+/// Print one line of human-facing output: stdout normally, stderr under
+/// `--format json` so stdout carries only the JSON document.
+pub(crate) fn human_line(format: OutputFormat, line: &str) {
+    match format {
+        OutputFormat::Text => println!("{line}"),
+        OutputFormat::Json => eprintln!("{line}"),
+    }
+}
+
 /// The warning-handling flags shared by every command that compiles source
 /// (`build`, `check`, `test`, `build-stdlib` and the hidden test commands).
 ///
