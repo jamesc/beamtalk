@@ -1066,7 +1066,7 @@ test-cache-keys:
 # and only approves and auto-merges patch/minor dependabot PRs.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
