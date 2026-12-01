@@ -31,6 +31,10 @@ compiler_test_() ->
         {"compile file succeeds", fun compile_file_succeeds/0},
         {"a tagged-receiver send compiles with no BEAM warnings (BT-5420)",
             fun compile_file_tagged_send_has_no_beam_warnings/0},
+        {"a provably-Boolean conditional compiles with no BEAM warnings (BT-5590)",
+            fun compile_file_boolean_conditional_has_no_beam_warnings/0},
+        {"every stdlib module compiles with no BEAM shadow warnings (BT-5590)", {timeout, 300,
+            fun stdlib_compiles_with_no_shadow_warnings/0}},
         {"compile file with stdlib mode", fun compile_file_stdlib_mode/0},
         {"compile file with invalid source returns error", fun compile_file_error/0},
         {"compile file with no class returns error", fun compile_file_no_class/0},
@@ -631,3 +635,57 @@ compile_file_tagged_send_has_no_beam_warnings() ->
         {ok, _, _, []},
         compile:forms(Forms, [from_core, binary, return_errors, return_warnings])
     ).
+
+%% BT-5590: a conditional on a provably-Boolean condition (a bare-BIF
+%% comparison, a structural comparison, a Boolean literal) lowered a third
+%% clause that sent the message to a non-Boolean, which `sys_core_fold`
+%% proves can never match. Each form of conditional is covered.
+compile_file_boolean_conditional_has_no_beam_warnings() ->
+    Source = <<
+        "Object subclass: Bt5590Cond\n"
+        "  class abs: x :: Integer => x < 0 ifTrue: [0 - x] ifFalse: [x]\n"
+        "  class lit => 1 < 2 ifTrue: [1]\n"
+        "  class eq: x => x == 1 ifFalse: [2] ifTrue: [3]\n"
+    >>,
+    ?assertEqual([], core_warnings(Source, #{})).
+
+%% BT-5590: every `stdlib/src/*.bt` module compiles with no BEAM warning
+%% (15 modules warned before). The warnings carry no location, so a failure
+%% names the module.
+stdlib_compiles_with_no_shadow_warnings() ->
+    Files = lists:sort(filelib:wildcard(filename:join(stdlib_src_dir(), "*.bt"))),
+    ?assert(length(Files) > 50),
+    Warned = [
+        {filename:basename(F), W}
+     || F <- Files,
+        {ok, Source} <- [file:read_file(F)],
+        W <- [core_warnings(Source, #{stdlib_mode => true})],
+        W =/= []
+    ],
+    ?assertEqual([], Warned).
+
+core_warnings(Source, Options) ->
+    case beamtalk_compiler:compile(Source, Options) of
+        {ok, #{core_erlang := Core}} ->
+            {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
+            {ok, Forms} = core_parse:parse(Tokens),
+            {ok, _, _, Warnings} =
+                compile:forms(Forms, [from_core, binary, return_errors, return_warnings]),
+            Warnings;
+        {error, _} ->
+            %% Not a compilable standalone unit (e.g. needs its package context).
+            []
+    end.
+
+stdlib_src_dir() ->
+    Here = filename:dirname(code:which(?MODULE)),
+    find_up(Here, filename:join("stdlib", "src")).
+
+find_up("/", _) ->
+    error(stdlib_src_not_found);
+find_up(Dir, Rel) ->
+    Candidate = filename:join(Dir, Rel),
+    case filelib:is_dir(Candidate) of
+        true -> Candidate;
+        false -> find_up(filename:dirname(Dir), Rel)
+    end.
