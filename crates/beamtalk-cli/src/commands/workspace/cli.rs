@@ -93,7 +93,7 @@ pub enum WorkspaceCommand {
 
         /// Filter by minimum severity level (debug, info, notice, warning, error)
         #[arg(long, value_parser = logs::parse_level_arg)]
-        level: Option<String>,
+        level: Option<crate::commands::logs::LogLevel>,
 
         /// Format of the log file, used for level filtering
         #[arg(long, value_enum, ignore_case = true)]
@@ -179,7 +179,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             level,
             log_format,
             path,
-        } => logs::run(name.as_deref(), follow, level.as_deref(), log_format, path),
+        } => logs::run(name.as_deref(), follow, level, log_format, path),
         WorkspaceCommand::Create {
             name,
             background,
