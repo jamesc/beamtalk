@@ -286,13 +286,16 @@ fn mcp_start_runs_its_own_installs_beamtalk_not_paths_bt_5411() {
 
 /// uat's `Big`: one method in a file the flush rewrites (adversarial
 /// `signals`, BT-5319).
+#[cfg(unix)]
 const BIG: &str = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n/// Flushed to by MCP (BT-5319).\nObject subclass: Big\n\n  /// The base value.\n  base => 0\n";
 
 /// Methods saved before each flush, as in uat.
+#[cfg(unix)]
 const SAVED: usize = 120;
 
 /// The files under `dir` (recursively) that are not `.bt` sources: what a
 /// flush must never leave in `src/`.
+#[cfg(unix)]
 fn non_source_files(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
