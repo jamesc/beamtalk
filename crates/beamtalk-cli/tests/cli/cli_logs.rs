@@ -36,14 +36,15 @@ fn logs_with_unknown_workspace_name_errors() {
 
 #[test]
 fn logs_with_invalid_level_errors_before_resolving_workspace() {
-    // Level/format parsing happens before workspace resolution, so this
-    // should fail on the bad `--level` value even with no workspace present.
+    // clap rejects the bad `--level` (usage error, exit 2) before any
+    // workspace resolution, even with no workspace present.
     let project = cli_common::fixture_project();
     cli_common::beamtalk()
         .current_dir(project.path())
         .args(["workspace", "logs", "--level", "catastrophic"])
         .assert()
         .failure()
+        .code(2)
         .stderr(contains("Unknown log level"));
 }
 

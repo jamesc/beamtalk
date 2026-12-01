@@ -389,7 +389,7 @@ impl std::fmt::Display for WorkspaceKind {
 }
 
 /// Running status of a workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceStatus {
     /// The workspace BEAM node is alive and reachable.

@@ -72,16 +72,20 @@ impl LogLevel {
     }
 }
 
+/// clap `value_parser` for `--level`: an unknown level is a usage error
+/// (exit 2), not a runtime failure (BT-5395).
+pub fn parse_level_arg(s: &str) -> std::result::Result<LogLevel, String> {
+    LogLevel::from_str_arg(s).map_err(|e| e.to_string())
+}
+
 /// Run the `beamtalk workspace logs` command.
 pub fn run(
     workspace_id: Option<&str>,
     follow: bool,
-    level: Option<&str>,
+    level: Option<LogLevel>,
     log_format: Option<LogFormat>,
     path_only: bool,
 ) -> Result<()> {
-    let min_level = level.map(LogLevel::from_str_arg).transpose()?;
-
     let log_path = resolve_log_path(workspace_id)?;
 
     if path_only {
@@ -98,9 +102,9 @@ pub fn run(
     }
 
     if follow {
-        tail_follow(&log_path, min_level, log_format)
+        tail_follow(&log_path, level, log_format)
     } else {
-        show_last_lines(&log_path, 50, min_level, log_format)
+        show_last_lines(&log_path, 50, level, log_format)
     }
 }
 
@@ -164,10 +168,19 @@ fn show_last_lines(
 /// When `format` is `Json`, attempts to extract the `"level"` field from
 /// the JSON object for filtering. Falls back to text-based detection.
 fn matches_level(line: &str, min: LogLevel, format: Option<LogFormat>) -> bool {
-    if format == Some(LogFormat::Json)
-        && let Some(level) = extract_json_level(line)
+    // The workspace writes JSON lines, so detect them from the line itself
+    // rather than relying on `--log-format json` (BT-5392). `--log-format text`
+    // forces text-marker matching.
+    let looks_json = line.trim_start().starts_with('{');
+    if (format == Some(LogFormat::Json) || (format.is_none() && looks_json))
+        && let Some(level) = parse_json_line(line)
     {
-        return level >= min;
+        // A line that parses as a JSON object is classified by its own
+        // `level` field only; a missing/unknown level passes through.
+        return match level {
+            JsonLevel::Known(l) => l >= min,
+            JsonLevel::Unknown => true,
+        };
     }
     match LogLevel::from_log_line(line) {
         Some(line_level) => line_level >= min,
@@ -175,22 +188,36 @@ fn matches_level(line: &str, min: LogLevel, format: Option<LogFormat>) -> bool {
     }
 }
 
-/// Extract the log level from a JSON log line by looking for `"level":"..."`.
-///
-/// Uses a simple substring search to avoid pulling in a JSON parser on the
-/// CLI side.
-fn extract_json_level(line: &str) -> Option<LogLevel> {
-    // Look for "level":"<value>" pattern
-    let marker = "\"level\":\"";
-    let start = line.find(marker)? + marker.len();
-    let end = line[start..].find('"')? + start;
-    let level_str = &line[start..end];
-    match level_str {
+/// Level of a log line that parsed as a JSON object.
+#[derive(Debug, PartialEq, Eq)]
+enum JsonLevel {
+    /// The `"level"` field holds a recognised level name.
+    Known(LogLevel),
+    /// The field is missing or not a recognised level name.
+    Unknown,
+}
+
+/// Parse a JSON log line. `None` if the line is not a JSON object.
+fn parse_json_line(line: &str) -> Option<JsonLevel> {
+    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    let obj = value.as_object()?;
+    Some(
+        obj.get("level")
+            .and_then(|v| v.as_str())
+            .and_then(json_level)
+            .map_or(JsonLevel::Unknown, JsonLevel::Known),
+    )
+}
+
+/// Map a logger level name to a [`LogLevel`]. Erlang logger levels above
+/// `error` (`critical`, `alert`, `emergency`) rank as `Error`.
+fn json_level(name: &str) -> Option<LogLevel> {
+    match name.to_ascii_lowercase().as_str() {
         "debug" => Some(LogLevel::Debug),
         "info" => Some(LogLevel::Info),
         "notice" => Some(LogLevel::Notice),
-        "warning" => Some(LogLevel::Warning),
-        "error" => Some(LogLevel::Error),
+        "warning" | "warn" => Some(LogLevel::Warning),
+        "error" | "critical" | "alert" | "emergency" => Some(LogLevel::Error),
         _ => None,
     }
 }
@@ -292,16 +319,6 @@ mod tests {
     use crate::commands::test_support::{
         BeamtalkHomeOverride, WorkspaceFixture, closed_port, real_home_guard,
     };
-
-    // --- run(): argument-validation bail branches (before touching a workspace) ---
-
-    #[test]
-    fn run_rejects_unknown_level_before_resolving_workspace() {
-        // An invalid --level bails out of `run()` before `resolve_log_path`
-        // ever runs, so no BEAMTALK_HOME/workspace fixture is needed here.
-        let err = run(None, false, Some("critical"), None, false).unwrap_err();
-        assert!(err.to_string().contains("Unknown log level"), "{err}");
-    }
 
     // --- resolve_log_path: workspace does not exist ---
 
@@ -541,37 +558,50 @@ mod tests {
         assert!(matches_level(line, LogLevel::Error, Some(LogFormat::Json)));
     }
 
-    // --- extract_json_level ---
+    #[test]
+    fn json_lines_are_classified_by_level_field_not_message_text() {
+        // Spacing variants and above-error levels; message text with a
+        // `[error]` marker must not influence classification.
+        let spaced = r#"{"level": "info", "msg": "retrying [error] path"}"#;
+        assert!(!matches_level(spaced, LogLevel::Error, None));
+        let critical = r#"{"level":"critical","msg":"x"}"#;
+        assert!(matches_level(critical, LogLevel::Error, None));
+    }
+
+    // --- parse_json_line ---
 
     #[test]
-    fn extract_json_level_parses_known_levels() {
+    fn parse_json_line_parses_known_levels() {
         assert_eq!(
-            extract_json_level(r#"{"level":"debug"}"#),
-            Some(LogLevel::Debug)
+            parse_json_line(r#"{"level":"debug"}"#),
+            Some(JsonLevel::Known(LogLevel::Debug))
         );
         assert_eq!(
-            extract_json_level(r#"{"level":"error","msg":"x"}"#),
-            Some(LogLevel::Error)
+            parse_json_line(r#"{"level":"error","msg":"x"}"#),
+            Some(JsonLevel::Known(LogLevel::Error))
         );
     }
 
     #[test]
-    fn extract_json_level_returns_none_when_field_absent() {
-        assert_eq!(extract_json_level(r#"{"msg":"no level here"}"#), None);
+    fn parse_json_line_returns_none_when_field_absent() {
+        assert_eq!(
+            parse_json_line(r#"{"msg":"no level here"}"#),
+            Some(JsonLevel::Unknown)
+        );
     }
 
     #[test]
-    fn extract_json_level_returns_none_for_unrecognized_value() {
+    fn parse_json_line_returns_none_for_unrecognized_value() {
         assert_eq!(
-            extract_json_level(r#"{"level":"critical"}"#),
-            None,
+            parse_json_line(r#"{"level":"verbose"}"#),
+            Some(JsonLevel::Unknown),
             "unrecognized level strings should not match any LogLevel"
         );
     }
 
     #[test]
-    fn extract_json_level_returns_none_for_malformed_marker() {
+    fn parse_json_line_returns_none_for_malformed_marker() {
         // Marker present but unterminated (no closing quote before EOL).
-        assert_eq!(extract_json_level(r#"{"level":"debug"#), None);
+        assert_eq!(parse_json_line(r#"{"level":"debug"#), None);
     }
 }

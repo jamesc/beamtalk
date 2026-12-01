@@ -36,11 +36,26 @@ List all workspaces
 Usage: beamtalk workspace list [OPTIONS]
 
 Options:
-      --format <FORMAT>    Output format (`text` or `json` for machine-readable consumption) [default: text]
-  -v, --verbose...         Increase logging verbosity (-v: debug, -vv+: trace)
-      --status <STATUS>    Only show workspaces with this status (`running` or `stopped`)
-      --project <PROJECT>  Only show workspaces whose project path or ID contains this substring (case-insensitive)
-  -h, --help               Print help
+      --format <FORMAT>
+          Output format (`text` or `json` for machine-readable consumption)
+          
+          [default: text]
+
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+
+      --status <STATUS>
+          Only show workspaces with this status (`running` or `stopped`)
+
+          Possible values:
+          - running: The workspace BEAM node is alive and reachable
+          - stopped: The workspace has no running BEAM node
+
+      --project <PROJECT>
+          Only show workspaces whose project path or ID contains this substring (case-insensitive)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `beamtalk workspace stop`

@@ -25,8 +25,8 @@ pub enum WorkspaceCommand {
         format: crate::commands::OutputFormat,
 
         /// Only show workspaces with this status (`running` or `stopped`)
-        #[arg(long)]
-        status: Option<String>,
+        #[arg(long, value_enum, ignore_case = true)]
+        status: Option<super::lifecycle::WorkspaceStatus>,
 
         /// Only show workspaces whose project path or ID contains this substring
         /// (case-insensitive)
@@ -92,8 +92,8 @@ pub enum WorkspaceCommand {
         follow: bool,
 
         /// Filter by minimum severity level (debug, info, notice, warning, error)
-        #[arg(long)]
-        level: Option<String>,
+        #[arg(long, value_parser = logs::parse_level_arg)]
+        level: Option<crate::commands::logs::LogLevel>,
 
         /// Format of the log file, used for level filtering
         #[arg(long, value_enum, ignore_case = true)]
@@ -160,7 +160,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             project,
         } => run_list(
             format == crate::commands::OutputFormat::Json,
-            status.as_deref(),
+            status,
             project.as_deref(),
         ),
         WorkspaceCommand::Stop { name, force } => stop_workspace(name.as_deref(), force),
@@ -179,7 +179,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             level,
             log_format,
             path,
-        } => logs::run(name.as_deref(), follow, level.as_deref(), log_format, path),
+        } => logs::run(name.as_deref(), follow, level, log_format, path),
         WorkspaceCommand::Create {
             name,
             background,
@@ -236,22 +236,6 @@ fn display_project_path(path: &std::path::Path, max_width: usize) -> String {
         format!("…{tail}")
     } else {
         s
-    }
-}
-
-/// Parse the `--status` filter for `workspace list`.
-fn parse_list_status_filter(
-    status_filter: Option<&str>,
-) -> Result<Option<super::lifecycle::WorkspaceStatus>> {
-    use super::lifecycle::WorkspaceStatus;
-
-    match status_filter {
-        None => Ok(None),
-        Some(s) if s.eq_ignore_ascii_case("running") => Ok(Some(WorkspaceStatus::Running)),
-        Some(s) if s.eq_ignore_ascii_case("stopped") => Ok(Some(WorkspaceStatus::Stopped)),
-        Some(s) => Err(miette::miette!(
-            "Invalid --status '{s}': expected 'running' or 'stopped'"
-        )),
     }
 }
 
@@ -426,13 +410,15 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
 
 /// List all workspaces with formatted output.
 ///
-/// `status_filter` accepts `"running"`/`"stopped"` (case-insensitive);
+/// `status_filter` is validated by clap (`running`/`stopped`, case-insensitive);
 /// `project_filter` is a case-insensitive substring matched against the
 /// project path or workspace ID. Both filters also apply to `--format json` output
 /// so scripts can use them too.
-fn run_list(json: bool, status_filter: Option<&str>, project_filter: Option<&str>) -> Result<()> {
-    let status_filter = parse_list_status_filter(status_filter)?;
-
+fn run_list(
+    json: bool,
+    status_filter: Option<super::lifecycle::WorkspaceStatus>,
+    project_filter: Option<&str>,
+) -> Result<()> {
     let workspaces = list_workspaces()?;
     let total = workspaces.len();
     let workspaces = apply_list_filters(workspaces, status_filter, project_filter);
@@ -666,6 +652,7 @@ fn run_create_background(
 /// no new coverage.
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::WorkspaceStatus as ListStatus;
     use super::*;
     use crate::commands::test_support::{BeamtalkHomeOverride, WorkspaceFixture};
     use crate::commands::workspace::workspace_exists;
@@ -708,11 +695,11 @@ mod tests {
         run_list(false, None, None).expect("table output should succeed");
         run_list(true, None, None).expect("json output should succeed");
         // Filters that match / don't match the seeded workspace.
-        run_list(false, Some("stopped"), None).expect("status filter should succeed");
+        run_list(false, Some(ListStatus::Stopped), None).expect("status filter should succeed");
         run_list(false, None, Some(&name)).expect("project filter should succeed");
         run_list(false, None, Some("no-such-project-xyz"))
             .expect("non-matching filter should succeed with empty table");
-        run_list(true, Some("running"), None).expect("json with filter should succeed");
+        run_list(true, Some(ListStatus::Running), None).expect("json with filter should succeed");
     }
 
     /// The KIND column only renders when workspace and release rows are
@@ -810,16 +797,6 @@ mod tests {
             workspace_exists(&running).unwrap(),
             "running workspace must survive an unscoped prune too"
         );
-    }
-
-    #[test]
-    fn run_list_rejects_invalid_status_filter() {
-        let tmp = tempfile::TempDir::new().expect("tempdir");
-        let _home = BeamtalkHomeOverride::new(tmp.path());
-
-        assert!(run_list(false, Some("bogus"), None).is_err());
-        // Case-insensitive acceptance is checked by success, not output text.
-        run_list(false, Some("RUNNING"), None).expect("status should be case-insensitive");
     }
 
     /// Sibling checkouts must stay distinguishable: the table keeps the
