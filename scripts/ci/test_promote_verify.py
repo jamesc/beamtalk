@@ -27,6 +27,7 @@ DIGEST = "sha256:" + "c" * 64
 BYTES = {
     "beamtalk-0.6.0-linux-x86_64.tar.gz": b"linux bundle",
     "beamtalk-0.6.0-windows-x86_64.zip": b"windows bundle",
+    "install.sh": b"#!/bin/sh\n",
     "beamtalk-vscode-0.6.0.vsix": b"vsix",
     "beamtalk-ide-0.6.0-linux-x86_64.tar.gz": b"ide archive",
 }
