@@ -1038,8 +1038,8 @@ fn spawn_foreground_and_wait_for_ping_with_env(
             .iter()
             .find_map(|v| v.strip_prefix("BEAMTALK_COOKIE_HOME="))
             .expect("the node booted from a private cookie home");
-        // `ping` answers once distribution is up, which can be before
-        // `beamtalk_runtime` starts and removes the directory.
+        // `ping` answers only after boot, so the directory should already be
+        // gone; the poll tolerates a slow filesystem.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::path::Path::new(home).exists() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: poll for the node's restore step
@@ -1608,23 +1608,15 @@ fn release_launcher_tls_distribution_opt_in_test() {
         assert!(!args.iter().any(|a| a == "-sname"), "{args:?}");
     }
 
-    // `ping` answers once distribution is up, which can be before the
-    // project's application has registered `Smoke`; retry until it has.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    let rpc = loop {
-        let rpc = launcher_command(&output_dir, name)
-            .args(["rpc", "Smoke run"])
-            .envs(env.iter().copied())
-            .env("RELEASE_NODE", &node)
-            .env("RELEASE_COOKIE", &cookie)
-            .output()
-            .expect("spawn bin/<name> rpc");
-        let booting = String::from_utf8_lossy(&rpc.stderr).contains("Unknown class: Smoke");
-        if rpc.status.success() || !booting || std::time::Instant::now() > deadline {
-            break rpc;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: poll for the project app to finish starting
-    };
+    // `ping` only answered once the release finished booting, so the first
+    // `rpc` resolves the project's `Smoke` (BT-5406).
+    let rpc = launcher_command(&output_dir, name)
+        .args(["rpc", "Smoke run"])
+        .envs(env.iter().copied())
+        .env("RELEASE_NODE", &node)
+        .env("RELEASE_COOKIE", &cookie)
+        .output()
+        .expect("spawn bin/<name> rpc");
     let rpc_stdout = String::from_utf8_lossy(&rpc.stdout);
     assert!(
         rpc.status.success() && rpc_stdout.contains("42"),

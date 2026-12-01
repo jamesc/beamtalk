@@ -215,6 +215,13 @@ local node over TLS. Each of them first runs the TLS check in a short-lived VM,
 so a `ping` takes about twice as long as on loopback: allow for that in health
 check timeouts.
 
+`ping` is a readiness check, not just a liveness check: it answers `pong`
+(exit 0) only once the release has finished booting and its classes are
+registered, and exits 1 with "is starting" before that. A container
+`HEALTHCHECK` or systemd watchdog needs a start period (grace window) at least
+as long as the release's boot, or it will restart a node that is starting
+normally. An `rpc` sent during that window waits for boot to finish.
+
 **Unauthenticated clients and the distribution port.** A client that does
 not speak TLS (for example a plain `erl -sname` node) is turned away in a few
 milliseconds and does not hold up the next peer. A client that opens TCP

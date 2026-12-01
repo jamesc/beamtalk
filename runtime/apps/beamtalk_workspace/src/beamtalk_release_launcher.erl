@@ -10,7 +10,7 @@ Erlang-side entry points for `bin/<name>`/`bin/<name>.cmd`'s `eval` and `rpc`
 verbs (ADR 0125 §1.7, BT-3573). The shell/`.cmd` launcher scripts do only
 process/argument wiring (which `erl` to run, `-pa`/`-sname`/`-extra`); every
 verb that dispatches into Beamtalk code calls one function here, so there is
-exactly one dispatcher (`beamtalk_repl_eval:dispatch_sync/3`) behind both the
+exactly one dispatcher (`beamtalk_repl_eval:dispatch_sync/4`, `release` context) behind both the
 WebSocket `run-entry` op and these launcher verbs — never a second one.
 
 * `eval_main/0` runs in `eval`'s throwaway VM: starts the runtime closure
@@ -236,9 +236,9 @@ do_eval_main(ClassStr, SelectorStr, RestArgs) ->
 -doc """
 Runs **on the foreground node**, invoked via `rpc:call/5` from
 `rpc_client_main/0`. Validates the run-entry shape, then dispatches through
-the same `beamtalk_repl_eval:dispatch_sync/3` `eval_main/0` uses. Never
+the same `beamtalk_repl_eval:dispatch_sync/4` `eval_main/0` uses. Never
 halts and never lets `Program exit:` propagate out of the `rpc:call` worker
-(`dispatch_sync/3` already catches it) — the result is always plain data the
+(`dispatch_sync/4` already catches it) — the result is always plain data the
 client can print.
 """.
 -spec rpc_entry(binary(), binary(), [binary()]) ->
@@ -248,14 +248,24 @@ rpc_entry(ClassBin, SelectorBin, Argv) ->
         {ok, ValidArgv} ->
             %% BT-5406/BT-5408: a node still booting has not yet activated its
             %% classes, so wait it out rather than answering "Unknown class".
-            _ = await_boot_complete(?BOOT_WAIT_MS),
-            beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release);
+            case await_boot_complete(?BOOT_WAIT_MS) of
+                true ->
+                    beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release);
+                false ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            release_starting,
+                            'Program',
+                            <<"The release is still starting; its applications have not all started">>,
+                            <<"Wait for `ping` to report the node running, then retry.">>
+                        )}
+            end;
         {error, Err} ->
             {error, Err}
     end.
 
 -doc """
-True once the release boot script has finished: every application is started,
+True once the release boot script has finished (and the node is not shutting down): every application is started,
 so the workspace's `activate_release_modules/0` (which runs inside
 `beamtalk_workspace`'s own `start/2`) has registered every shipped class,
 the project's own among them (BT-5406). `bin/<name> ping` reports the node
@@ -269,6 +279,7 @@ boot_complete() ->
     %% the first is its internal status, which stays `starting` while a `-s`/
     %% `-eval` start function is still running, as under `rebar3 eunit`.
     case init:get_status() of
+        {stopping, _} -> false;
         {_Internal, started} -> true;
         _ -> false
     end.
@@ -365,11 +376,21 @@ ping_client_main() ->
                         true ->
                             io:format("~s is running (pong)~n", [NodeStr]),
                             erlang:halt(0);
-                        _ ->
+                        false ->
                             io:format(
                                 standard_error,
                                 "~s is starting (not ready yet; its applications are still booting)~n",
                                 [NodeStr]
+                            ),
+                            erlang:halt(1);
+                        Other ->
+                            %% e.g. `{badrpc, _}`: the node went away between
+                            %% the two calls, or answered without a readiness
+                            %% check. Say so rather than calling it "starting".
+                            io:format(
+                                standard_error,
+                                "~s answered but its boot status is unavailable: ~tp~n",
+                                [NodeStr, Other]
                             ),
                             erlang:halt(1)
                     end;
