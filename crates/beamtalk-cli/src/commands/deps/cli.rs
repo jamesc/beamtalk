@@ -295,9 +295,7 @@ fn restore_after_failed_add(
 ) -> std::io::Result<()> {
     crate::commands::util::write_atomic(manifest_path, original_manifest, ".beamtalk-manifest.")?;
     match original_lock {
-        Some(content) => {
-            crate::commands::util::write_atomic(lock_path, content, ".beamtalk-lock.")
-        }
+        Some(content) => crate::commands::util::write_atomic(lock_path, content, ".beamtalk-lock."),
         None => match std::fs::remove_file(lock_path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -802,8 +800,7 @@ mod tests {
         run_git_cmd(path, &["config", "user.name", "Test"]);
         run_git_cmd(path, &["config", "commit.gpgsign", "false"]);
 
-        let content =
-            format!("[package]\nname = \"{pkg_name}\"\nversion = \"{version}\"\n{tail}");
+        let content = format!("[package]\nname = \"{pkg_name}\"\nversion = \"{version}\"\n{tail}");
         std::fs::write(path.join("beamtalk.toml"), content).unwrap();
 
         run_git_cmd(path, &["add", "."]);
@@ -1330,7 +1327,9 @@ utils = { path = \"utils\" }
         let result = run_add(&root, "web", None, None, None, None, None, None);
         assert!(result.is_ok(), "Error: {:?}", result.unwrap_err());
 
-        let lock = Lockfile::read(&root).unwrap().expect("beamtalk.lock written");
+        let lock = Lockfile::read(&root)
+            .unwrap()
+            .expect("beamtalk.lock written");
         let locked: Vec<&str> = lock.packages.keys().map(String::as_str).collect();
         assert_eq!(locked, ["http", "web"], "the closure is pinned");
         let http = lock.get("http").unwrap();
@@ -1364,14 +1363,20 @@ utils = { path = \"utils\" }
             None,
         );
 
-        assert!(result.is_err(), "an unresolvable transitive must fail the add");
+        assert!(
+            result.is_err(),
+            "an unresolvable transitive must fail the add"
+        );
         let err = format!("{:?}", result.unwrap_err());
         assert!(err.contains("left unchanged"), "Error: {err}");
         assert_eq!(
             std::fs::read_to_string(root.join("beamtalk.toml")).unwrap(),
             manifest_before
         );
-        assert!(!root.join(LOCKFILE_NAME).exists(), "no lockfile left behind");
+        assert!(
+            !root.join(LOCKFILE_NAME).exists(),
+            "no lockfile left behind"
+        );
     }
 
     /// Minimal parser wrapping `DepsCommand`, for exercising clap's own

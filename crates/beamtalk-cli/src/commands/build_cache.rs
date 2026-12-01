@@ -194,11 +194,7 @@ fn stored_key(build_dir: &Utf8Path, key: &str) -> String {
     }
     let base: Vec<Utf8Component<'_>> = build_dir.components().collect();
     let parts: Vec<Utf8Component<'_>> = key_path.components().collect();
-    let common = base
-        .iter()
-        .zip(&parts)
-        .take_while(|(a, b)| a == b)
-        .count();
+    let common = base.iter().zip(&parts).take_while(|(a, b)| a == b).count();
     let ups = &base[common..];
     let rest = &parts[common..];
     // Only plain directory names can be climbed back out of; `rest` must name
