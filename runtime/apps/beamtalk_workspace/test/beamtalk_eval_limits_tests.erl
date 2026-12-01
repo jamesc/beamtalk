@@ -58,6 +58,14 @@ run_worker(Fun) ->
         error(worker_never_finished)
     end.
 
+%% `Fun()`, or `{raised, Class, Reason}` if it raises.
+attempt(Fun) ->
+    try
+        Fun()
+    catch
+        Class:Reason -> {raised, Class, Reason}
+    end.
+
 %% Recursion that is not a tail call, like the uat `Deep down:`.
 deep(0) -> 0;
 deep(N) -> 1 + deep(N - 1).
@@ -143,7 +151,7 @@ stdout_flood_stops_at_the_output_limit_test_() ->
     with_limits(512, 1, fun() ->
         {returned, {Kept, Exceeded}} = run_worker(fun() ->
             Capture = beamtalk_io_capture:start(undefined),
-            Stopped = (catch flood_stdout(100000)),
+            Stopped = attempt(fun() -> flood_stdout(100000) end),
             Output = beamtalk_io_capture:stop(Capture),
             {Stopped =/= done andalso byte_size(Output), beamtalk_eval_limits:output_exceeded()}
         end),
@@ -160,7 +168,7 @@ a_child_writing_past_the_limit_is_not_hurt_test_() ->
         {returned, {ChildResult, OwnWrite, Exceeded}} = run_worker(fun() ->
             Capture = beamtalk_io_capture:start(undefined),
             Self = self(),
-            _Child = spawn(fun() -> Self ! {child, catch flood_stdout(2000)} end),
+            _Child = spawn(fun() -> Self ! {child, attempt(fun() -> flood_stdout(2000) end)} end),
             ChildR =
                 receive
                     {child, R} -> R
@@ -169,7 +177,7 @@ a_child_writing_past_the_limit_is_not_hurt_test_() ->
             %% The child filled its share; the evaluation's own small write
             %% still goes through, and the evaluation is not over its limit.
             %% (1000 bytes: more than the room the child's writes leave.)
-            Own = catch io:put_chars(binary:copy(<<"m">>, 1000)),
+            Own = attempt(fun() -> io:put_chars(binary:copy(<<"m">>, 1000)) end),
             _ = beamtalk_io_capture:stop(Capture),
             {ChildR, Own, beamtalk_eval_limits:output_exceeded()}
         end),
@@ -277,13 +285,13 @@ the_budget_raises_on_every_write_once_spent_test() ->
     spawn(fun() ->
         ok = beamtalk_eval_limits:start_output_budget(1),
         ok = beamtalk_eval_limits:charge_output(1024 * 1024),
-        First = catch beamtalk_eval_limits:charge_output(1),
-        Second = catch beamtalk_eval_limits:charge_output(0),
+        First = attempt(fun() -> beamtalk_eval_limits:charge_output(1) end),
+        Second = attempt(fun() -> beamtalk_eval_limits:charge_output(0) end),
         Self ! {budget, First, Second}
     end),
     receive
         {budget, First, Second} ->
-            ?assertMatch({'EXIT', _}, First),
-            ?assertMatch({'EXIT', _}, Second)
+            ?assertMatch({raised, error, _}, First),
+            ?assertMatch({raised, error, _}, Second)
     after ?WAIT_MS -> error(timeout)
     end.
