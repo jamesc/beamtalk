@@ -226,14 +226,27 @@ pub(super) fn build_detached_node_command(
 /// - `ERL_LIBS` and `ERL_COMPILER_OPTIONS` would put other code on the
 ///   node's path and change how it compiles REPL and hot-reloaded code, which
 ///   no other workspace sees;
+/// - `ERL_ROOTDIR` picks the runtime the `erl` script starts, and
+///   `ERL_INETRC` its inet configuration (`ROOTDIR`, `BINDIR`, `EMU` and
+///   `PROGNAME` need no filtering: the script always sets them itself);
 /// - `BEAMTALK_COOKIE_HOME` and `BEAMTALK_ORIG_*` belong to the private
 ///   cookie home; [`cookie_env::CookieHome::apply_cleared`] sets them.
 pub(super) fn is_node_boot_var(name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
     };
+    // Windows environment names are case-insensitive.
+    let name = if cfg!(windows) {
+        std::borrow::Cow::Owned(name.to_ascii_uppercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    let name = name.as_ref();
     beamtalk_workspace::ERL_ARGV_ENV_VARS.contains(&name)
-        || matches!(name, "ERL_LIBS" | "ERL_COMPILER_OPTIONS")
+        || matches!(
+            name,
+            "ERL_LIBS" | "ERL_COMPILER_OPTIONS" | "ERL_ROOTDIR" | "ERL_INETRC"
+        )
         || name == cookie_env::COOKIE_HOME_ENV
         || name.starts_with(cookie_env::ORIG_PREFIX)
 }
@@ -287,6 +300,7 @@ mod tests {
         unsafe {
             std::env::set_var("PORT", "4517");
             std::env::set_var("ERL_AFLAGS", "-setcookie leaked");
+            std::env::set_var("ERL_ROOTDIR", "/elsewhere/erlang");
             std::env::set_var("BEAMTALK_ORIG_HOME", "set:/elsewhere");
         }
         let service = build_test_command_with(true);
@@ -295,6 +309,7 @@ mod tests {
         unsafe {
             std::env::remove_var("PORT");
             std::env::remove_var("ERL_AFLAGS");
+            std::env::remove_var("ERL_ROOTDIR");
             std::env::remove_var("BEAMTALK_ORIG_HOME");
         }
 
@@ -302,6 +317,7 @@ mod tests {
         assert_eq!(env_of(&workspace, "PORT"), None, "the allowlist holds");
         for cmd in [&service, &workspace] {
             assert_eq!(env_of(cmd, "ERL_AFLAGS"), None, "argv flags never pass");
+            assert_eq!(env_of(cmd, "ERL_ROOTDIR"), None, "nor the runtime choice");
             // The cookie home records the real HOME, not the caller's
             // `BEAMTALK_ORIG_HOME`.
             assert_ne!(
