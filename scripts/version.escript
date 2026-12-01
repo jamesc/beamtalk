@@ -19,6 +19,9 @@
 %%   "0.2.0-edge+abc1234"  — when BEAMTALK_BUILD_CHANNEL=edge (edge.yml /
 %%                           nightly.yml set it), tagged or not (BT-5378)
 %%   "0.2.0-dev+abc1234"   — otherwise, when HEAD is not on a release tag
+%%
+%% The commit is BEAMTALK_BUILD_COMMIT (cut to 7 characters) when set, else
+%% `git rev-parse --short HEAD`.
 
 main(_Args) ->
     %% Locate VERSION relative to this script's directory.
@@ -39,30 +42,30 @@ read_version(Path) ->
 
 maybe_append_git_suffix(BaseVersion) ->
     Channel = build_channel(),
-    case os:find_executable("git") of
-        false ->
-            BaseVersion;
-        _Git ->
-            %% An explicit channel beats the tag check, as in the CLI.
-            OnTag =
-                Channel =:= none andalso
-                    run_git(["describe", "--exact-match", "--tags", "HEAD"]) =/= error,
-            case OnTag of
-                true ->
-                    BaseVersion;
-                false ->
-                    case run_git(["rev-parse", "--short", "HEAD"]) of
-                        {ok, ShortSha} ->
-                            Label =
-                                case Channel of
-                                    none -> "dev";
-                                    _ -> Channel
-                                end,
-                            BaseVersion ++ "-" ++ Label ++ "+" ++ ShortSha;
-                        error ->
-                            BaseVersion
-                    end
-            end
+    HasGit = os:find_executable("git") =/= false,
+    %% An explicit channel beats the tag check, as in the CLI.
+    OnTag =
+        HasGit andalso Channel =:= none andalso
+            run_git(["describe", "--exact-match", "--tags", "HEAD"]) =/= error,
+    case {OnTag, build_commit(HasGit)} of
+        {false, {ok, ShortSha}} ->
+            Label =
+                case Channel of
+                    none -> "dev";
+                    _ -> Channel
+                end,
+            BaseVersion ++ "-" ++ Label ++ "+" ++ ShortSha;
+        _ ->
+            BaseVersion
+    end.
+
+%% `BEAMTALK_BUILD_COMMIT` cut to 7 characters when set, else
+%% `git rev-parse --short HEAD` — the CLI's `build_commit()`.
+build_commit(HasGit) ->
+    case string:trim(os:getenv("BEAMTALK_BUILD_COMMIT", "")) of
+        "" when HasGit -> run_git(["rev-parse", "--short", "HEAD"]);
+        "" -> error;
+        Commit -> {ok, lists:sublist(Commit, 7)}
     end.
 
 %% `BEAMTALK_BUILD_CHANNEL` (`edge` / `nightly`), trimmed; `none` when unset

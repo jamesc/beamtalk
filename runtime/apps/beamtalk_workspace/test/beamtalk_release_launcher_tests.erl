@@ -56,6 +56,12 @@ render_result_never_shows_internal_tuples_test() ->
     ?assertEqual(nomatch, binary:match(Text, <<"beamtalk_string">>)),
     ?assertNotEqual(nomatch, binary:match(Text, <<"\"a\"">>)).
 
+render_result_symbol_and_list_are_print_strings_test() ->
+    ?assertEqual(<<"#active">>, beamtalk_release_launcher:render_result(active)),
+    ?assertEqual(<<"nil">>, beamtalk_release_launcher:render_result(nil)),
+    %% A printable integer List must not read as the String "hi".
+    ?assertEqual(<<"#(104, 105)">>, beamtalk_release_launcher:render_result([104, 105])).
+
 %% BT-5406: `ping` gates on this; a fully-booted node (the eunit VM is one)
 %% reports ready.
 boot_complete_true_on_a_started_node_test() ->

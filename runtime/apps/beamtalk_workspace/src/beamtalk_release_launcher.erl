@@ -276,27 +276,51 @@ dispatch_rpc_entry(ClassBin, SelectorBin, Argv) ->
 
 -doc """
 The text `rpc` prints for a result (BT-5377). A Beamtalk value prints the way
-the REPL shows it, its print string (`"hello"`, `a Counter`, `Counter`), so
-the output never exposes the runtime's internal tuples
-(`{beamtalk_string,…}`, `{beamtalk_object,…}`). A plain Erlang term with no
-Beamtalk value inside, such as `Beamtalk releaseInfo`'s map, keeps the Erlang
-term format (`~tp`). A plain container holding a Beamtalk value (a List of
-Strings) is a Beamtalk value.
+the REPL shows it, its print string (`"hello"`, `#active`, `#(1, 2)`,
+`Actor(Counter, 0.123.0)`, `Counter`), so the output never exposes the
+runtime's internal tuples (`{beamtalk_string,…}`, `{beamtalk_object,…}`). A
+plain Erlang map or tuple with no Beamtalk value inside, such as
+`Beamtalk releaseInfo`'s map, keeps the Erlang term format (`~tp`). Rendering
+never fails the call: the entry has already run, so a raising `printString`
+falls back to `~tp`.
 """.
 -spec render_result(term()) -> binary().
 render_result(Value) ->
-    case contains_beamtalk_value(Value) of
-        false ->
-            beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value]));
+    try
+        render_result_unsafe(Value)
+    catch
+        _:_ -> term_text(Value)
+    end.
+
+-spec render_result_unsafe(term()) -> binary().
+render_result_unsafe(Value) ->
+    case is_plain_erlang_term(Value) of
         true ->
-            %% The REPL's own rendering: honours a `printString` override on an
-            %% actor or value object, with the REPL's timeout fallback.
+            term_text(Value);
+        false when is_atom(Value); is_list(Value) ->
+            %% `#foo` / `true` / `nil`, and `#(…)` for a List (the REPL renders a
+            %% List as a JSON array and a printable one as bare text).
+            beamtalk_runtime_api:print_string(Value);
+        false ->
+            %% The REPL's own rendering: honours a value object's `printString`,
+            %% with the REPL's timeout fallback for an actor.
             case beamtalk_repl_json:term_to_json(Value) of
                 Text when is_binary(Text) -> Text;
-                %% A List renders as a JSON array there; print it whole.
                 _ -> beamtalk_runtime_api:print_string(Value)
             end
     end.
+
+-spec term_text(term()) -> binary().
+term_text(Value) ->
+    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value])).
+
+%% An untagged map or a tuple holding no Beamtalk value: Erlang data an
+%% operator reads in Erlang term format.
+-spec is_plain_erlang_term(term()) -> boolean().
+is_plain_erlang_term(Value) when is_map(Value); is_tuple(Value) ->
+    not contains_beamtalk_value(Value);
+is_plain_erlang_term(_) ->
+    false.
 
 %% True when `Term` is, or contains, a value whose runtime representation is
 %% not what an operator reads as that value: a String, an actor, class or
@@ -382,9 +406,14 @@ rpc_client_main() ->
                     Node, ?MODULE, rpc_entry, [ClassBin, SelectorBin, Argv], ?RPC_CALL_TIMEOUT_MS
                 )
             of
-                {ok, Text} ->
+                {ok, Text} when is_binary(Text) ->
                     %% Rendered on the target node by `rpc_entry/3` (BT-5377).
                     io:put_chars([Text, $\n]),
+                    erlang:halt(0);
+                {ok, Value} ->
+                    %% A node still running launcher code from before BT-5377
+                    %% answers the raw value.
+                    io:format("~tp~n", [Value]),
                     erlang:halt(0);
                 {script_exit, Code} ->
                     erlang:halt(Code);
