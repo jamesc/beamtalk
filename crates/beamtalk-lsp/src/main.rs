@@ -14,6 +14,9 @@ mod server;
 /// WebSocket client to a running workspace (ADR 0082 Phase 3).
 mod runtime;
 
+/// Exit the process on the LSP `exit` notification (BT-5413).
+mod exit_watch;
+
 use clap::{ArgAction, Parser};
 use tower_lsp::{ClientSocket, LspService, Server};
 use tracing_subscriber::{self, EnvFilter};
@@ -40,6 +43,15 @@ struct Cli {
 /// Entry point for the beamtalk language server.
 ///
 /// Initialises tracing, creates the LSP service, and serves over stdin/stdout.
+///
+/// The process ends on the `exit` notification, with code 0 after a
+/// successful `shutdown` and 1 without one (LSP 3.17), even while the client
+/// keeps stdin open (BT-5413); or when stdin closes. On `exit` it keeps
+/// serving for [`EXIT_GRACE`] so replies already in flight (a `shutdown`
+/// reply the client did not wait for) reach stdout, then calls
+/// [`std::process::exit`] rather than returning: the runtime's shutdown
+/// would wait on `tokio::io::stdin`'s blocking read, which never returns
+/// while the client holds the pipe open.
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -49,8 +61,26 @@ async fn main() {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = build_service();
-    Server::new(stdin, stdout, socket).serve(service).await;
+    let (service, mut exit_rx, status) = exit_watch::ExitWatch::new(service);
+    let serve = Server::new(stdin, stdout, socket).serve(service);
+    tokio::pin!(serve);
+    tokio::select! {
+        () = &mut serve => {
+            // stdin closed. If `exit` came in on the same read, honour its code.
+            if exit_rx.try_recv().is_err() {
+                return;
+            }
+        }
+        Ok(()) = &mut exit_rx => {
+            let _ = tokio::time::timeout(EXIT_GRACE, &mut serve).await;
+        }
+    }
+    std::process::exit(status.code());
 }
+
+/// How long the server keeps serving after `exit` before the process ends,
+/// so replies already in flight are written.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Build the LSP service plus its client socket, registering every custom
 /// (non-standard-LSP) method the Beamtalk server answers.

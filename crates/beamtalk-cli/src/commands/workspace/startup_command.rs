@@ -31,7 +31,10 @@ use std::os::unix::process::CommandExt as _;
 /// # Security hardening
 ///
 /// - **Environment allowlist**: `env_clear()` prevents leaking sensitive env vars
-///   (`AWS_*`, `DATABASE_URL`, `SSH_AUTH_SOCK`, etc.) to the BEAM node.
+///   (`AWS_*`, `DATABASE_URL`, `SSH_AUTH_SOCK`, etc.) to the BEAM node. With
+///   `caller_env` (`beamtalk run .`, BT-5389) the node is the user's own
+///   service and gets the caller's environment instead, less the variables
+///   that change how it boots ([`is_node_boot_var`]).
 /// - **Cookie from a private home** (BT-5126, BT-5185): `-setcookie`,
 ///   `ERL_AFLAGS` and `-args_file` all expand into the emulator's argv, so the
 ///   node boots with its cookie read from `cookie_home` (a private directory
@@ -47,6 +50,7 @@ pub(super) fn build_detached_node_command(
     extra_code_paths: &[PathBuf],
     eval_cmd: &str,
     project_root: &Path,
+    caller_env: bool,
 ) -> Command {
     let (node_flag, node_arg) = if let Some((_local, host)) = node_name.split_once('@') {
         if host.contains('.') {
@@ -89,6 +93,20 @@ pub(super) fn build_detached_node_command(
     // Security: clear inherited environment, then allowlist only required vars.
     // Prevents leaking AWS_*, DATABASE_URL, SSH_AUTH_SOCK, etc.
     cmd.env_clear();
+
+    // BT-5389: a `run .` service is configured through its environment
+    // (`PORT=8080 beamtalk run .`), as a script run is. The allowlisted
+    // variables below are set again on top, to the same values. The node is
+    // the project's persistent workspace, so whoever attaches to it later
+    // (only the same user, with its cookie) can read these through
+    // `System getEnv:`, as the service itself can.
+    if caller_env {
+        for (name, value) in std::env::vars_os() {
+            if !is_node_boot_var(&name) {
+                cmd.env(name, value);
+            }
+        }
+    }
 
     // Erlang needs PATH to find epmd and other tools
     if let Ok(path) = std::env::var("PATH") {
@@ -199,6 +217,40 @@ pub(super) fn build_detached_node_command(
     cmd
 }
 
+/// Variables a node started with `caller_env` still does not inherit: they
+/// decide how the node boots, which the CLI sets itself (BT-5389).
+///
+/// - [`beamtalk_workspace::ERL_ARGV_ENV_VARS`] expand into the emulator's
+///   argv, where a `-setcookie` or `-sname` would replace the workspace's
+///   private cookie or name (BT-5126; `cookie_env`);
+/// - `ERL_LIBS` and `ERL_COMPILER_OPTIONS` would put other code on the
+///   node's path and change how it compiles REPL and hot-reloaded code, which
+///   no other workspace sees;
+/// - `ERL_ROOTDIR` picks the runtime the `erl` script starts, and
+///   `ERL_INETRC` its inet configuration (`ROOTDIR`, `BINDIR`, `EMU` and
+///   `PROGNAME` need no filtering: the script always sets them itself);
+/// - `BEAMTALK_COOKIE_HOME` and `BEAMTALK_ORIG_*` belong to the private
+///   cookie home; [`cookie_env::CookieHome::apply_cleared`] sets them.
+pub(super) fn is_node_boot_var(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    // Windows environment names are case-insensitive.
+    let name = if cfg!(windows) {
+        std::borrow::Cow::Owned(name.to_ascii_uppercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    let name = name.as_ref();
+    beamtalk_workspace::ERL_ARGV_ENV_VARS.contains(&name)
+        || matches!(
+            name,
+            "ERL_LIBS" | "ERL_COMPILER_OPTIONS" | "ERL_ROOTDIR" | "ERL_INETRC"
+        )
+        || name == cookie_env::COOKIE_HOME_ENV
+        || name.starts_with(cookie_env::ORIG_PREFIX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +260,10 @@ mod tests {
 
     /// Helper: build a test command and return its env vars and args.
     fn build_test_command() -> Command {
+        build_test_command_with(false)
+    }
+
+    fn build_test_command_with(caller_env: bool) -> Command {
         let tmp = std::env::temp_dir();
         let beam_dir = tmp.join("test_beam");
         let paths = beamtalk_cli::repl_startup::BeamPaths {
@@ -229,7 +285,53 @@ mod tests {
             &[],
             "ok.",
             &tmp,
+            caller_env,
         )
+    }
+
+    /// BT-5389 (uat J3): `beamtalk run .` starts its service in a node that
+    /// sees the caller's environment (`PORT=4517 beamtalk run .`), less the
+    /// variables that would change how the node boots. Any other workspace
+    /// keeps the allowlist.
+    #[test]
+    #[serial_test::serial(env_var)]
+    fn caller_env_reaches_a_run_service_but_not_boot_vars() {
+        // SAFETY: serialized via #[serial(env_var)]; removed before returning.
+        unsafe {
+            std::env::set_var("PORT", "4517");
+            std::env::set_var("ERL_AFLAGS", "-setcookie leaked");
+            std::env::set_var("ERL_ROOTDIR", "/elsewhere/erlang");
+            std::env::set_var("BEAMTALK_ORIG_HOME", "set:/elsewhere");
+        }
+        let service = build_test_command_with(true);
+        let workspace = build_test_command_with(false);
+        // SAFETY: see above.
+        unsafe {
+            std::env::remove_var("PORT");
+            std::env::remove_var("ERL_AFLAGS");
+            std::env::remove_var("ERL_ROOTDIR");
+            std::env::remove_var("BEAMTALK_ORIG_HOME");
+        }
+
+        assert_eq!(env_of(&service, "PORT").as_deref(), Some("4517"));
+        assert_eq!(env_of(&workspace, "PORT"), None, "the allowlist holds");
+        for cmd in [&service, &workspace] {
+            assert_eq!(env_of(cmd, "ERL_AFLAGS"), None, "argv flags never pass");
+            assert_eq!(env_of(cmd, "ERL_ROOTDIR"), None, "nor the runtime choice");
+            // The cookie home records the real HOME, not the caller's
+            // `BEAMTALK_ORIG_HOME`.
+            assert_ne!(
+                env_of(cmd, "BEAMTALK_ORIG_HOME").as_deref(),
+                Some("set:/elsewhere")
+            );
+            assert!(env_of(cmd, cookie_env::COOKIE_HOME_ENV).is_some());
+        }
+        #[cfg(unix)]
+        assert_eq!(
+            env_of(&service, "ERL_EPMD_ADDRESS"),
+            env_of(&workspace, "ERL_EPMD_ADDRESS"),
+            "the epmd pin is unchanged"
+        );
     }
 
     #[test]
@@ -355,6 +457,7 @@ mod tests {
             &[],
             "ok.",
             &tmp,
+            false,
         )
     }
 
@@ -431,6 +534,7 @@ mod tests {
             &extra,
             "ok.",
             &tmp,
+            false,
         );
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
 

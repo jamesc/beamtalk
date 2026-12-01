@@ -7,6 +7,9 @@ Shared leaf crate: Beamtalk environment resolution.
 - `sysroot_from_exe_path()` / `current_sysroot()` — the installation sysroot
   (`{sysroot}/bin/beamtalk` → `{sysroot}`), shared by `beamtalk-cli`, `beamtalk-lsp`,
   `beamtalk-package` and `beamtalk-examples`.
+- `binary_in()` / `sibling_binary()` — a binary of the same install, in the running executable's
+  own directory, so `beamtalk-mcp --start` runs its own bundle's `beamtalk` rather than one earlier
+  on `PATH` (BT-5411); `beamtalk-cli` finds `beamtalk-compiler-port` the same way.
 
-Both live below their consumers so no one depends on another — the shared-leaf-module pattern from
+All live below their consumers so no one depends on another — the shared-leaf-module pattern from
 [`docs/development/architecture-principles.md`](../../docs/development/architecture-principles.md) §6.

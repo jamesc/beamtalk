@@ -49,6 +49,141 @@ fn make_releasable(project: &std::path::Path) {
     .expect("write src/FixtureSup.bt");
 }
 
+/// A releasable fixture project at a long path (see
+/// [`cli_common::long_path_dir`]), so an error quoting a path under it
+/// would wrap at miette's default 80 columns. Returns the guard and the root.
+fn long_path_releasable_project() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, long) = cli_common::long_path_dir();
+    let project = long.join("hello_release");
+    std::fs::create_dir(&project).unwrap();
+    cli_common::write_fixture_project(&project);
+    make_releasable(&project);
+    (tmp, project)
+}
+
+/// BT-5472 (uat `cli/release.test.ts::release --output refuses a non-empty
+/// directory it did not write`): exit 1, stdout empty, the reason on stderr
+/// in one piece even when the project path is long, and nothing deleted.
+#[test]
+fn release_output_busy_dir_is_refused_with_an_unwrapped_reason_test() {
+    let (_tmp, project) = long_path_releasable_project();
+    let busy = project.join("busy");
+    std::fs::create_dir(&busy).unwrap();
+    std::fs::write(busy.join("keep.txt"), "mine\n").unwrap();
+
+    let out = cli_common::beamtalk()
+        .current_dir(&project)
+        .args(["release", "--no-include-erts", "--output", "busy"])
+        .timeout(std::time::Duration::from_mins(3))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    // The quoted path's tail and the reason on one line: true only if miette
+    // did not wrap it. (Not the whole path: on macOS the CLI quotes the cwd's
+    // `/private/var/…` form of the tempdir's `/var/…`.)
+    let quoted_tail = format!(
+        "{sep}{}{sep}hello_release{sep}busy' already exists and was not written by `beamtalk release`",
+        cli_common::LONG_DIR_NAME,
+        sep = std::path::MAIN_SEPARATOR
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l.contains("'--output ") && l.contains(&quoted_tail)),
+        "the path and reason must not be wrapped:\n{stderr}"
+    );
+    assert!(out.stdout.is_empty(), "stdout not empty");
+    assert_eq!(
+        std::fs::read_to_string(busy.join("keep.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+/// BT-5494 (uat `adversarial/path-traversal.test.ts::release --output refuses
+/// ~, /, the project root and src/`): each protected `--output`, with and
+/// without `--force-output`, exits 1 saying `refusing to use it` in one
+/// piece, and leaves the directory untouched. `~` is a temp `HOME` (unix
+/// only: `dirs::home_dir` ignores `HOME` on Windows); `/` is never run
+/// here — the unit tests of `is_protected_output_with` cover it.
+#[test]
+fn release_output_protected_dirs_are_refused_and_untouched_test() {
+    let (tmp, project) = long_path_releasable_project();
+    let home = tmp.path().join(cli_common::LONG_DIR_NAME).join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("precious.txt"), "the user's own file\n").unwrap();
+    let home_before = cli_common::tree_snapshot(&home, &[]);
+    let sources_before = cli_common::tree_snapshot(&project, &["_build"]);
+
+    let mut targets: Vec<std::path::PathBuf> = vec![
+        project.clone(),
+        ".".into(),
+        "src".into(),
+        project.join("src"),
+    ];
+    if cfg!(unix) {
+        targets.insert(0, home.clone());
+    }
+    // Unix only (see above). A version-manager shim for `erl` (mise, asdf)
+    // reads its config from HOME, so resolve the real OTP `bin/` first and
+    // put it on PATH.
+    let fake_home_env: Vec<(&str, std::ffi::OsString)> = if cfg!(unix) {
+        let otp_root = beamtalk_workspace::erl_command()
+            .args([
+                "-noshell",
+                "-eval",
+                "io:format(\"~s\", [code:root_dir()]), halt().",
+            ])
+            .output()
+            .expect("run erl");
+        let otp_bin =
+            std::path::PathBuf::from(String::from_utf8(otp_root.stdout).unwrap()).join("bin");
+        let path = std::env::join_paths(
+            std::iter::once(otp_bin)
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        vec![("HOME", home.clone().into_os_string()), ("PATH", path)]
+    } else {
+        Vec::new()
+    };
+    for target in &targets {
+        for force in [&[][..], &["--force-output"][..]] {
+            let out = cli_common::beamtalk()
+                .current_dir(&project)
+                .envs(fake_home_env.iter().cloned())
+                .args(["release", "--no-include-erts", "--output"])
+                .arg(target)
+                .args(force)
+                .timeout(std::time::Duration::from_mins(3))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let label = format!("--output {} {force:?}", target.display());
+            assert_eq!(out.status.code(), Some(1), "{label}: {stderr}");
+            assert!(
+                // The whole sentence, from the quoted path to the refusal,
+                // on one line: true only if miette did not wrap it, at any
+                // path length.
+                stderr.lines().any(|l| l.contains("'--output ")
+                    && l.contains("refusing to use it, even with --force-output")),
+                "{label}: the refusal must not be wrapped:\n{stderr}"
+            );
+            assert!(out.stdout.is_empty(), "{label}: stdout not empty");
+            assert_eq!(
+                cli_common::tree_snapshot(&home, &[]),
+                home_before,
+                "{label}: HOME touched"
+            );
+            assert_eq!(
+                cli_common::tree_snapshot(&project, &["_build"]),
+                sources_before,
+                "{label}: project sources touched"
+            );
+        }
+    }
+}
+
 #[test]
 fn release_requires_application_supervisor() {
     // The unmodified library fixture has no [application] section.
@@ -79,16 +214,9 @@ fn release_output_with_only_lib_dir_is_refused_and_untouched_test() {
         .timeout(std::time::Duration::from_mins(3))
         .assert()
         .failure()
-        // miette wraps at 80 columns and may break inside the marker name
-        // (at its hyphen) when the temp path is long, as on Windows
-        // (BT-5119): match with the gutter and all whitespace removed.
-        .stderr(predicates::function::function(|stderr: &str| {
-            let flat: String = stderr
-                .chars()
-                .filter(|c| *c != '│' && !c.is_whitespace())
-                .collect();
-            flat.contains("'.beamtalk-release'markerfile") && flat.contains("refusingtodelete")
-        }));
+        // Not wrapped when stderr is not a terminal (BT-5119, BT-5472).
+        .stderr(contains("'.beamtalk-release' marker file"))
+        .stderr(contains("refusing to delete"));
 
     assert!(out.join("sentinel.txt").is_file(), "sentinel must survive");
     assert!(out.join("lib").is_dir());

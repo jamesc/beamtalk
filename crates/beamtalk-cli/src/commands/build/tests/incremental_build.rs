@@ -952,6 +952,50 @@ fn test_incremental_rebuilds_unchanged_caller_when_provision_renamed() {
     );
 }
 
+/// BT-5391 (uat J3): `beamtalk build` names the project `.` and `beamtalk run .`
+/// names it by its absolute path, so the same file is `./src/a.bt` to one and
+/// `/…/src/a.bt` to the other. The incremental caches must key both to one
+/// entry: alternating the two spellings compiles nothing once either built.
+#[test]
+#[serial_test::serial(cwd)]
+fn test_relative_and_absolute_project_paths_share_the_build_cache() {
+    let temp = TempDir::new().unwrap();
+    let project = Utf8PathBuf::from_path_buf(temp.path().canonicalize().unwrap()).unwrap();
+    let src = project.join("src");
+    fs::create_dir_all(&src).unwrap();
+    write_test_file(
+        &project.join("beamtalk.toml"),
+        "[package]\nname = \"test_pkg\"\nversion = \"0.1.0\"\n",
+    );
+    write_test_file(&src.join("a.bt"), "Object subclass: A\n  x => 1\n");
+    write_test_file(&src.join("b.bt"), "Object subclass: B\n  y => A new x\n");
+
+    beamtalk_workspace::test_cwd::with_cwd(&project, || {
+        // `beamtalk build`
+        let (changed, _) = detect_and_record(Utf8Path::new("."));
+        assert_eq!(changed, ["a.bt", "b.bt"]);
+        // `beamtalk run .`
+        let (changed, unchanged) = detect_and_record(&project);
+        assert!(
+            changed.is_empty(),
+            "an absolute spelling must reuse the relative build: {changed:?}"
+        );
+        assert_eq!(unchanged, ["a.bt", "b.bt"]);
+        // `beamtalk build` again
+        let (changed, _) = detect_and_record(Utf8Path::new("."));
+        assert!(
+            changed.is_empty(),
+            "a relative spelling must reuse the absolute build: {changed:?}"
+        );
+        // A real edit is still seen through either spelling.
+        write_test_file(&src.join("a.bt"), "Object subclass: A\n  x => 2\n");
+        let (changed, _) = detect_and_record(&project);
+        assert_eq!(changed, ["a.bt"]);
+        let (changed, _) = detect_and_record(Utf8Path::new("."));
+        assert!(changed.is_empty(), "{changed:?}");
+    });
+}
+
 /// BT-5074: `clean_stale_bt_artifacts` (used for dependency ebins) removes
 /// `bt@*` beams and cores nothing produces any more and leaves the `.app`
 /// and non-`bt@` files alone.

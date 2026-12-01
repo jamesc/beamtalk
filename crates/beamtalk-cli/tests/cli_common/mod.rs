@@ -293,8 +293,60 @@ pub fn beamtalk_run_std() -> std::process::Command {
 #[allow(dead_code)] // some test binaries don't call every helper
 pub fn fixture_project() -> TempDir {
     let dir = tempfile::tempdir().expect("create tempdir");
-    let root = dir.path();
+    write_fixture_project(dir.path());
+    dir
+}
 
+/// A directory component long enough that any absolute path under it, quoted
+/// in an error message, runs past miette's 80-column wrap (as a macOS
+/// `/private/var/folders/…` temp path does). See [`long_path_dir`].
+#[allow(dead_code)]
+pub const LONG_DIR_NAME: &str = "a_directory_name_long_enough_to_pass_eighty_cols";
+
+/// A temp directory holding [`LONG_DIR_NAME`]; returns the guard and that
+/// long directory. Use it where a test asserts an error message quotes a path
+/// whole (BT-5472, BT-5493, BT-5494).
+#[allow(dead_code)]
+pub fn long_path_dir() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let long = dir.path().join(LONG_DIR_NAME);
+    std::fs::create_dir(&long).expect("mkdir long dir");
+    (dir, long)
+}
+
+/// Every entry under `root`, recursively, as `(path relative to root,
+/// contents)` sorted by path: `None` for a directory, `Some(bytes)` for a
+/// file. Top-level entries named in `skip` are left out. Compare two calls to
+/// prove a directory was left untouched, or print one to show a tree.
+#[allow(dead_code)]
+pub fn tree_snapshot(root: &Path, skip: &[&str]) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path.strip_prefix(root).expect("under root").to_path_buf();
+            if dir == root && skip.iter().any(|s| rel == Path::new(s)) {
+                continue;
+            }
+            if path.is_dir() {
+                out.push((rel, None));
+                stack.push(path);
+            } else {
+                out.push((rel, Some(std::fs::read(&path).expect("read file"))));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Write the [`fixture_project`] library project into an existing `root`.
+#[allow(dead_code)]
+pub fn write_fixture_project(root: &Path) {
     std::fs::create_dir_all(root.join("src")).expect("mkdir src");
     std::fs::create_dir_all(root.join("test")).expect("mkdir test");
 
@@ -333,8 +385,6 @@ pub fn fixture_project() -> TempDir {
          \x20\x20testHello => self assert: Greeter new hello equals: \"hello\"\n",
     )
     .expect("write test/GreeterTest.bt");
-
-    dir
 }
 
 /// Writes a trait (`Tagged`, with provided method `tag`) and a class that
