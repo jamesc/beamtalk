@@ -136,6 +136,7 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
     };
 
     let env = setup_build_environment(path)?;
+    crate::diagnostic::collect_fact("output_dir", env.build_dir.as_str().into());
 
     let options = prepare_options(&env, path, options);
     let options = &options;
@@ -154,6 +155,58 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
     post_process_package_artifacts(&env, &dep_ctx, &passes, options)?;
 
     Ok(())
+}
+
+/// [`build`] with `--format json`: the human rendering still goes to stderr
+/// and the exit code is unchanged, and stdout gets exactly one JSON document
+/// (see `docs/cli-json-output.md`), also when the build fails.
+pub fn build_json(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) -> Result<()> {
+    crate::diagnostic::collect_begin();
+    let result = build(path, options, force);
+    let (diagnostics, facts) = crate::diagnostic::collect_finish();
+    let report = build_report_json(
+        &diagnostics,
+        &facts,
+        result.as_ref().err().map(ToString::to_string).as_deref(),
+    );
+    println!("{report}");
+    result
+}
+
+/// The `beamtalk build --format json` document: `success`, the `diagnostics`
+/// array, an `error` string (`null` unless the build failed) and a `summary`
+/// of counts. Counts a build never reached are `0`; `output_dir` is `null`
+/// when the build stopped before locating it.
+pub(crate) fn build_report_json(
+    diagnostics: &[serde_json::Value],
+    facts: &serde_json::Map<String, serde_json::Value>,
+    error: Option<&str>,
+) -> serde_json::Value {
+    let count = |severity: &str| {
+        diagnostics
+            .iter()
+            .filter(|d| d["severity"] == severity)
+            .count()
+    };
+    let fact_count = |key: &str| {
+        facts
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    };
+    serde_json::json!({
+        "success": error.is_none(),
+        "error": error,
+        "diagnostics": diagnostics,
+        "summary": {
+            "files_compiled": fact_count("files_compiled"),
+            "files_unchanged": fact_count("files_unchanged"),
+            "errors": count("error"),
+            "warnings": count("warning"),
+            "hints": count("hint"),
+            "output_dir": facts.get("output_dir").cloned().unwrap_or(serde_json::Value::Null),
+        },
+    })
 }
 
 /// Shape `options` for a build or check of `path`: the cross-file knowledge
@@ -670,11 +723,18 @@ fn finish_pass2(
         );
     }
     let miss_recompiles = compiled.diagnostics_cache_miss_recompiles;
+    let compiled_count = changes.changed_files.len() + miss_recompiles;
+    let unchanged_count = changes
+        .unchanged_files
+        .len()
+        .saturating_sub(miss_recompiles);
+    crate::diagnostic::collect_fact("files_compiled", compiled_count.into());
+    crate::diagnostic::collect_fact("files_unchanged", unchanged_count.into());
     compile_to_beam(
         &env.build_dir,
         &compiled.core_files,
-        changes.changed_files.len() + miss_recompiles,
-        changes.unchanged_files.len() - miss_recompiles,
+        compiled_count,
+        unchanged_count,
         total_files,
     )?;
 
