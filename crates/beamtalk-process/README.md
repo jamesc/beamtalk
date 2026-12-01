@@ -25,6 +25,10 @@ binaries need (BT-5195):
   Used by `beamtalk-lsp`.
 - `proc_stat`: `field`, the one parser for a Linux `/proc/<pid>/stat` line.
   Used by `descendants` and `beamtalk-workspace` (`pid_liveness`).
+- `winproc` (Windows): `processes` (the process table), `image_path` (a
+  process's executable) and `listening_tcp_ports` (the TCP ports a process
+  listens on). Used by `beamtalk release` (the epmd that holds a release
+  directory, BT-5381) and `beamtalk-desktop-broker`'s tests.
 
 It has no dependencies beyond the platform bindings (`libc` on Unix, `windows-sys` on Windows), so any crate can sit on
 it.

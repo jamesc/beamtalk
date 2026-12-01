@@ -2030,45 +2030,11 @@ mod tests {
     /// membership some other way (job membership, below).
     #[cfg(windows)]
     fn find_child_pids(parent_pid: u32) -> Vec<u32> {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
-        };
-
-        // SAFETY: Windows API call with documented parameters — a snapshot
-        // of all processes (0 as th32ProcessID, per the API contract) is
-        // requested, and the returned handle is checked before further use.
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snapshot == INVALID_HANDLE_VALUE {
-            return Vec::new();
-        }
-
-        let mut entry = PROCESSENTRY32W {
-            dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>())
-                .expect("struct size fits in u32"),
-            ..Default::default()
-        };
-        let mut found = Vec::new();
-        // SAFETY: `snapshot` is the just-created, still-owned handle above;
-        // `entry` is a validly-initialized, correctly-sized buffer for this
-        // call (`dwSize` set per the API's documented requirement).
-        if unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0 {
-            loop {
-                if entry.th32ParentProcessID == parent_pid {
-                    found.push(entry.th32ProcessID);
-                }
-                // SAFETY: same snapshot/entry as above, called in a loop
-                // until it reports no more entries.
-                if unsafe { Process32NextW(snapshot, &raw mut entry) } == 0 {
-                    break;
-                }
-            }
-        }
-        // SAFETY: `snapshot` is a valid handle owned by this function, not
-        // used again after this point.
-        unsafe { CloseHandle(snapshot) };
-        found
+        beamtalk_process::winproc::processes()
+            .into_iter()
+            .filter(|p| p.parent_pid == parent_pid)
+            .map(|p| p.pid)
+            .collect()
     }
 
     /// How long the process-tree-kill test below waits for `ping.exe` to

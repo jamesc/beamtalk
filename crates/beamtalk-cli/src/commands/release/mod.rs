@@ -21,6 +21,7 @@
 
 pub mod assembly;
 pub mod closure;
+mod epmd_lock;
 pub mod launcher;
 pub mod provenance;
 pub mod upgrade;
@@ -1400,9 +1401,15 @@ impl ReleaseSwap {
         // From here a failed step returns early and `Drop` restores what was parked.
         if dir_exists {
             let parked = parked_path(release_dir);
-            std::fs::rename(release_dir.as_std_path(), parked.as_std_path())
-                .into_diagnostic()
-                .wrap_err_with(|| format!("Failed to move the existing '{release_dir}' aside"))?;
+            if let Err(err) = std::fs::rename(release_dir.as_std_path(), parked.as_std_path()) {
+                // BT-5381: an epmd running from the directory's ERTS holds it.
+                if let Some(msg) = epmd_lock::explain_move_failure(release_dir, &err) {
+                    miette::bail!("{msg}");
+                }
+                return Err(err).into_diagnostic().wrap_err_with(|| {
+                    format!("Failed to move the existing '{release_dir}' aside")
+                });
+            }
             swap.parked_dir = Some(parked);
             swap.owns_dir = true;
         }

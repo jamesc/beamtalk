@@ -1568,8 +1568,12 @@ fn release_output_in_place_after_stop_test() {
     let epmd_port = epmd.0.to_string();
     let path = path_without_epmd();
     let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ERL_EPMD_PORT", epmd_port.as_ref())];
+    // A fresh LOCALAPPDATA, so every run makes the per-user epmd copy and
+    // leaves nothing behind.
+    let local_app_data = project.path().join("localappdata");
     if cfg!(windows) {
         env.push(("PATH", path.as_os_str()));
+        env.push(("LOCALAPPDATA", local_app_data.as_os_str()));
     }
 
     let mut foreground = spawn_foreground_and_wait_for_ping_in(
