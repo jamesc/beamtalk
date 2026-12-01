@@ -223,10 +223,9 @@ pub(crate) fn generate_comparison_bif(
 /// ```erlang
 /// case call 'erlang':'is_number'(Other) of
 ///   <'true'> when 'true' -> call 'erlang':'<'(Self, Other)
-///   <'false'> when 'true' ->
+///   <_> when 'true' ->
 ///     call 'beamtalk_message_dispatch':'send_number_comparison'(
 ///         Other, 'lessThanFromNumber:', [Self], '<')
-///   <CmpNoMatch> when 'true' -> call 'erlang':'error'({'case_clause', CmpNoMatch})
 /// end
 /// ```
 ///
@@ -262,13 +261,7 @@ pub(crate) fn generate_ordering_comparison_bif(
             ordering_type_error_raise(selector, leaf::var("Self"), leaf::var(p0.clone()))
         }
     };
-    Some(right_tested_comparison(
-        kind,
-        p0,
-        bif,
-        wrong_kind,
-        "CmpNoMatch".to_string(),
-    ))
+    Some(right_tested_comparison(kind, p0, bif, wrong_kind))
 }
 
 /// Returns a binary BIF call: `call 'erlang':'op'(Self, Param0)`
@@ -493,11 +486,9 @@ mod tests {
                     Some(format!(
                         "case call 'erlang':'is_number'(Other) of \
                          <'true'> when 'true' -> call 'erlang':'{erl}'(Self, Other) \
-                         <'false'> when 'true' -> \
+                         <_> when 'true' -> \
                          call 'beamtalk_message_dispatch':'send_number_comparison'\
-                         (Other, '{hook}', [Self], '{sel}') \
-                         <CmpNoMatch> when 'true' -> \
-                         call 'erlang':'error'({{'case_clause', CmpNoMatch}}) end"
+                         (Other, '{hook}', [Self], '{sel}') end"
                     )),
                     "{class} {sel}"
                 );
@@ -535,10 +526,8 @@ mod tests {
                     Some(format!(
                         "case {test} of \
                          <'true'> when 'true' -> call 'erlang':'{erl}'(Self, Other) \
-                         <'false'> when 'true' -> \
-                         call 'erlang':'error'({{'beamtalk_ordering_type_error', Self, '{sel}', Other}}) \
-                         <CmpNoMatch> when 'true' -> \
-                         call 'erlang':'error'({{'case_clause', CmpNoMatch}}) end"
+                         <_> when 'true' -> \
+                         call 'erlang':'error'({{'beamtalk_ordering_type_error', Self, '{sel}', Other}}) end"
                     )),
                     "{class} {sel}"
                 );

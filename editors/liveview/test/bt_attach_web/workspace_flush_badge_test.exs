@@ -11,7 +11,7 @@ defmodule BtAttachWeb.WorkspaceFlushBadgeTest do
   workspace client (`BtAttachWeb.StubWorkspaceClient`). No `:workspace` tag, so
   this runs in the bare `mix test` lane.
 
-  The stub client's `save_method/3` adds an entry to the shared change log,
+  The stub client's `save_method/4` adds an entry to the shared change log,
   and `flush/0` clears it — so the flush actually "writes" the method from the
   perspective of the reconcile logic (`flushed_method_keys/3` /
   `clear_disk_differs/2`).
