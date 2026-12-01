@@ -45,7 +45,7 @@ install() ->
                             ok;
                         Other ->
                             ?LOG_WARNING("Could not add the SIGTERM staging handler", #{
-                                result => Other
+                                result => Other, domain => [beamtalk, runtime]
                             }),
                             ok
                     end
