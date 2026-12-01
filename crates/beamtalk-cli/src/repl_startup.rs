@@ -120,6 +120,39 @@ pub fn eval_limits_fragment(heap_mb: Option<u32>, output_mb: Option<u32>) -> Str
     .collect()
 }
 
+/// The `[workspace]` settings of the project at `project_path` (BT-5418): the
+/// defaults when it has no `beamtalk.toml` (a REPL started outside a
+/// project). A manifest that cannot be read is warned about and the defaults
+/// used: a broken manifest must not keep the REPL, where it gets fixed, from
+/// starting.
+pub fn project_workspace_settings(
+    project_path: &std::path::Path,
+) -> beamtalk_package::manifest::WorkspaceSettings {
+    let defaults = beamtalk_package::manifest::WorkspaceSettings::default();
+    let Ok(manifest) = camino::Utf8PathBuf::from_path_buf(project_path.join("beamtalk.toml"))
+    else {
+        return defaults;
+    };
+    if !manifest.is_file() {
+        return defaults;
+    }
+    beamtalk_package::manifest::read_workspace_settings(&manifest).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: using the default evaluation limits; could not read [workspace] from \
+             '{manifest}': {e}"
+        );
+        defaults
+    })
+}
+
+/// [`eval_limits_fragment`] for the project at `project_path`: every launcher
+/// that starts a workspace node (detached or foreground) sets the limits
+/// through this one function (BT-5418).
+pub fn project_eval_limits_fragment(project_path: &std::path::Path) -> String {
+    let settings = project_workspace_settings(project_path);
+    eval_limits_fragment(settings.eval_max_heap_mb, settings.eval_max_output_mb)
+}
+
 /// Build the Erlang fragment that marks the root package ambiguous
 /// (`beamtalk test` over several packages, BT-3651).
 pub const AMBIGUOUS_ROOT_PACKAGE_FRAGMENT: &str = "beamtalk_package:set_ambiguous_root_package(), ";
@@ -311,6 +344,41 @@ pub fn discover_beam_paths() -> miette::Result<DiscoveredRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5418: the project's `[workspace]` section is read; no manifest, or
+    /// one that cannot be read, gives the defaults.
+    #[test]
+    fn project_workspace_settings_reads_the_section_and_defaults_otherwise() {
+        use beamtalk_package::manifest::WorkspaceSettings;
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(
+            project_workspace_settings(dir.path()),
+            WorkspaceSettings::default()
+        );
+
+        let manifest = dir.path().join("beamtalk.toml");
+        let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n";
+        std::fs::write(
+            &manifest,
+            format!("{package}[workspace]\neval-max-heap-mb = 64\neval-max-output-mb = 0\n"),
+        )
+        .unwrap();
+        let settings = project_workspace_settings(dir.path());
+        assert_eq!(settings.eval_max_heap_mb, Some(64));
+        assert_eq!(settings.eval_max_output_mb, Some(0));
+        assert!(project_eval_limits_fragment(dir.path()).contains("eval_max_heap_mb, 64"));
+
+        // A bad value must not keep the workspace from starting.
+        std::fs::write(
+            &manifest,
+            format!("{package}[workspace]\neval-max-heap-mb = \"lots\"\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            project_workspace_settings(dir.path()),
+            WorkspaceSettings::default()
+        );
+    }
 
     /// BT-5418: a configured limit is set (persistently) before the workspace
     /// starts; an unset one is left to the workspace default.

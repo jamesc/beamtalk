@@ -634,17 +634,19 @@ do_eval_trace_expression(Expression, State) ->
                             cleanup_module(ModuleName)
                         end,
                     Output = beamtalk_io_capture:stop(CaptureRef),
-                    case EvalResult of
-                        {ok, Steps2, FinalState2} ->
-                            {ok, Steps2, Output, Warnings, FinalState2};
-                        {script_exit, ExitCode, ScState} ->
-                            {script_exit, ExitCode, Output, Warnings, ScState};
-                        {error, ErrorReason, ErrorState} ->
-                            WrappedReason = beamtalk_repl_errors:ensure_structured_error(
-                                ErrorReason
-                            ),
-                            {error, WrappedReason, Output, Warnings, ErrorState}
-                    end;
+                    apply_output_limit(
+                        case EvalResult of
+                            {ok, Steps2, FinalState2} ->
+                                {ok, Steps2, Output, Warnings, FinalState2};
+                            {script_exit, ExitCode, ScState} ->
+                                {script_exit, ExitCode, Output, Warnings, ScState};
+                            {error, ErrorReason, ErrorState} ->
+                                WrappedReason = beamtalk_repl_errors:ensure_structured_error(
+                                    ErrorReason
+                                ),
+                                {error, WrappedReason, Output, Warnings, ErrorState}
+                        end
+                    );
                 {error, Reason} ->
                     wrap_load_err(Reason, Warnings, NewState)
             end;
@@ -1377,7 +1379,7 @@ eval_loaded_module(
             cleanup_module(ModuleName)
         end,
     Output = beamtalk_io_capture:stop(CaptureRef),
-    inject_output(EvalResult, Output, Warnings).
+    apply_output_limit(inject_output(EvalResult, Output, Warnings)).
 
 -doc "Execute module and process the result (assignment/future handling).".
 -spec execute_and_process(
@@ -1609,6 +1611,26 @@ inject_output({error, Reason, State}, Output, Warnings) ->
 %% output captured before the exit signal fired.
 inject_output({script_exit, Code, State}, Output, Warnings) ->
     {script_exit, Code, Output, Warnings, State}.
+
+-doc """
+BT-5418: an evaluation whose output went past the workspace limit answers the
+output-limit error, with the output kept up to the limit, whatever it would
+have answered: user code may have caught the error the limit raised and
+carried on. Anything else is returned as it is. Runs in the evaluation worker,
+which holds the budget.
+""".
+-spec apply_output_limit(Result) -> Result when Result :: tuple().
+apply_output_limit({Kind, _Value, Output, Warnings, State} = Result) when
+    Kind =:= ok; Kind =:= error
+->
+    case beamtalk_eval_limits:output_exceeded() of
+        {true, LimitMb} ->
+            {error, beamtalk_eval_limits:output_limit_error(LimitMb), Output, Warnings, State};
+        false ->
+            Result
+    end;
+apply_output_limit(Result) ->
+    Result.
 
 -doc "Wrap a compile error as a structured #beamtalk_error{} result tuple.".
 -spec wrap_compile_err(term(), beamtalk_repl_state:state()) ->

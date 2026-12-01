@@ -313,19 +313,19 @@ session_idle_seconds() ->
 
 -doc """
 Spawn a monitored evaluation worker running `Fun`, under the workspace's
-per-evaluation limits (BT-5418): a `max_heap_size` of `eval_max_heap_mb/0`, and
-an output budget of `eval_max_output_mb/0` (`beamtalk_eval_limits`).
+per-evaluation limits (BT-5418): a heap of `eval_max_heap_mb/0` beyond the
+session state the worker is spawned holding, and an output budget of
+`eval_max_output_mb/0` (`beamtalk_eval_limits`).
 """.
 -spec spawn_eval_worker(fun(() -> term())) -> {pid(), reference()}.
 spawn_eval_worker(Fun) ->
+    HeapMb = eval_max_heap_mb(),
     OutputMb = eval_max_output_mb(),
-    erlang:spawn_opt(
-        fun() ->
-            ok = beamtalk_eval_limits:start_output_budget(OutputMb),
-            Fun()
-        end,
-        [monitor | beamtalk_eval_limits:heap_spawn_opts(eval_max_heap_mb())]
-    ).
+    spawn_monitor(fun() ->
+        ok = beamtalk_eval_limits:limit_heap(HeapMb),
+        ok = beamtalk_eval_limits:start_output_budget(OutputMb),
+        Fun()
+    end).
 
 -doc """
 The error an evaluation worker's exit `Reason` is reported as. An interrupt
@@ -694,7 +694,10 @@ handle_cast(
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
+    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+        %% BT-5418: not under the evaluation limits. A connected `run` is a
+        %% program, not an evaluation: its entry runs in its class process
+        %% and may write output for as long as it runs.
         seed_session_context(Self, SessionId, SessionMeta),
         Result = beamtalk_repl_eval:do_dispatch(
             ClassNameBin, SelectorBin, Argv, Subscriber, State

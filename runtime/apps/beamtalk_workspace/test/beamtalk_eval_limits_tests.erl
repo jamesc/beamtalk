@@ -17,6 +17,7 @@ set through the same application env the CLI sets from `[workspace]`.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -define(WAIT_MS, 60000).
 
@@ -97,37 +98,79 @@ recursion_within_the_heap_limit_answers_test_() ->
 
 an_unlimited_heap_is_not_capped_test_() ->
     with_limits(0, 16, fun() ->
-        ?assertEqual([], beamtalk_eval_limits:heap_spawn_opts(0)),
         ?assertEqual({returned, 1000000}, run_worker(fun() -> deep(1000000) end))
+    end).
+
+%% The worker is spawned holding the session state (its closure). That is not
+%% the evaluation's allocation: a session holding more than the limit can still
+%% evaluate.
+session_state_does_not_count_against_the_heap_limit_test_() ->
+    with_limits(8, 16, fun() ->
+        Bindings = lists:seq(1, 3000000),
+        ?assertEqual(
+            {returned, {3000000, 2}},
+            run_worker(fun() -> {length(Bindings), 1 + 1} end)
+        )
     end).
 
 transcript_flood_stops_at_the_output_limit_test_() ->
     with_limits(512, 1, fun() ->
-        %% 100 MB asked for (the uat loop); 1 MB allowed.
-        Result = run_worker(fun() ->
-            try flood_transcript(1000000) of
-                done -> done
-            catch
-                error:Raised -> {raised, Raised}
-            end
-        end),
-        {returned, {raised, #{error := Err}}} = Result,
-        assert_limit_error(Err, [<<"output limit (1 MB)">>, <<"Transcript">>])
+        %% 100 MB asked for (the uat loop); 1 MB allowed. Charged in the
+        %% process that writes, like the evaluation worker.
+        ok = beamtalk_eval_limits:start_output_budget(1),
+        try
+            ?assertBtError(resource_limit, 'Workspace', flood_transcript(1000000)),
+            ?assertEqual({true, 1}, beamtalk_eval_limits:output_exceeded())
+        after
+            beamtalk_eval_limits:start_output_budget(0)
+        end
     end).
+
+transcript_limit_error_names_the_limit_and_the_key_test() ->
+    assert_limit_error(
+        beamtalk_eval_limits:output_limit_error(1), [<<"output limit (1 MB)">>, <<"Transcript">>]
+    ).
 
 transcript_within_the_output_limit_answers_test_() ->
     with_limits(512, 1, fun() ->
         ?assertEqual({returned, done}, run_worker(fun() -> flood_transcript(100) end))
     end).
 
+%% Stdout past the limit: the worker's write is refused, so the flood stops;
+%% the output up to the limit is kept; the worker finishes normally (its
+%% cleanup runs) and knows its output went over.
 stdout_flood_stops_at_the_output_limit_test_() ->
     with_limits(512, 1, fun() ->
-        {down, Err} = run_worker(fun() ->
+        {returned, {Kept, Exceeded}} = run_worker(fun() ->
             Capture = beamtalk_io_capture:start(undefined),
-            flood_stdout(100000),
-            beamtalk_io_capture:stop(Capture)
+            Stopped = (catch flood_stdout(100000)),
+            Output = beamtalk_io_capture:stop(Capture),
+            {Stopped =/= done andalso byte_size(Output), beamtalk_eval_limits:output_exceeded()}
         end),
-        assert_limit_error(Err, [<<"output limit (1 MB)">>])
+        %% Whole writes are kept, up to the limit.
+        Limit = beamtalk_eval_limits:mb_to_bytes(1),
+        ?assert(Kept =< Limit andalso Kept > Limit - 1000, Kept),
+        ?assertEqual({true, 1}, Exceeded)
+    end).
+
+%% A process the evaluation started shares its captured stdout. Its writes
+%% past the limit are dropped, not refused: it is not the evaluation.
+a_child_writing_past_the_limit_is_not_hurt_test_() ->
+    with_limits(512, 1, fun() ->
+        {returned, ChildResult} = run_worker(fun() ->
+            Capture = beamtalk_io_capture:start(undefined),
+            Self = self(),
+            Child = spawn(fun() -> Self ! {child, catch flood_stdout(2000)} end),
+            Result =
+                receive
+                    {child, R} -> R
+                after ?WAIT_MS -> timeout
+                end,
+            _ = Child,
+            _ = beamtalk_io_capture:stop(Capture),
+            Result
+        end),
+        ?assertEqual(done, ChildResult)
     end).
 
 a_process_with_no_budget_is_not_charged_test() ->

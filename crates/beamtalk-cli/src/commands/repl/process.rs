@@ -90,13 +90,19 @@ pub(crate) fn start_beam_node(
             ));
         }
     }
-    let eval_cmd = repl_startup::build_eval_cmd(
-        config.port,
-        config.bind_addr,
-        config.log_level,
-        config.otp_app_name,
-        config.root_package,
-        config.hex_dep_names,
+    // BT-5418: the foreground node applies the project's per-evaluation
+    // limits like a detached workspace does.
+    let eval_cmd = format!(
+        "{}{}",
+        repl_startup::project_eval_limits_fragment(project_root),
+        repl_startup::build_eval_cmd(
+            config.port,
+            config.bind_addr,
+            config.log_level,
+            config.otp_app_name,
+            config.root_package,
+            config.hex_dep_names,
+        )
     );
 
     // Start erl with beamtalk_workspace running

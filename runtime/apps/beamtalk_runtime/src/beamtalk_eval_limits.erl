@@ -12,18 +12,24 @@ A workspace evaluation runs in its own worker process. Two limits stop a
 runaway evaluation with a structured `resource_limit` error, and the
 workspace keeps answering:
 
-* **Heap.** The worker is spawned with `max_heap_size`
-  ([`heap_spawn_opts/1`](`heap_spawn_opts/1`)). Deep recursion that is not a
-  tail call grows the stack, which counts towards the heap, so it is stopped
-  too. The VM kills the worker, and the shell reports
+* **Heap.** The worker caps its own heap with [`limit_heap/1`](`limit_heap/1`),
+  counted from what it already holds (the session state copied in at spawn),
+  so the limit is on what the evaluation allocates. Deep recursion that is
+  not a tail call grows the stack, which counts towards the heap. Binaries
+  (large strings) live off the heap and are not counted. Past the limit the
+  VM kills the worker, and the shell reports
   [`heap_limit_error/1`](`heap_limit_error/1`).
 * **Output.** The worker holds an output budget in its process dictionary
   ([`start_output_budget/1`](`start_output_budget/1`)). `Transcript show:`
   and friends [`charge_output/1`](`charge_output/1`) against it, and the
   write that would overspend it raises
-  [`output_limit_error/1`](`output_limit_error/1`) in the worker. The
-  evaluation's captured stdout is held to the same limit
-  (`beamtalk_io_capture`).
+  [`output_limit_error/1`](`output_limit_error/1`) in the worker. Captured
+  stdout is held to the same limit by `beamtalk_io_capture`, which refuses
+  the worker's writes past it and reports the overflow
+  ([`mark_output_exceeded/0`](`mark_output_exceeded/0`)). Either way the
+  evaluation ends normally (its cleanup runs) and its result becomes the
+  output-limit error ([`output_exceeded/0`](`output_exceeded/0`)), even if
+  user code caught the error and carried on.
 
 Limits are in MB; `0` means unlimited. A process with no budget (anything
 but an evaluation worker) is never charged.
@@ -32,10 +38,12 @@ but an evaluation worker) is never charged.
 -include("beamtalk.hrl").
 
 -export([
+    limit_heap/1,
     start_output_budget/1,
     output_limit_bytes/0,
     charge_output/1,
-    heap_spawn_opts/1,
+    mark_output_exceeded/0,
+    output_exceeded/0,
     heap_limit_error/1,
     output_limit_error/1,
     mb_to_bytes/1
@@ -47,6 +55,21 @@ but an evaluation worker) is never charged.
 -export_type([mb/0]).
 
 -doc """
+Cap the calling process's heap (and stack) at `LimitMb` MB more than it holds
+now: the VM kills it, quietly, past that. `0` means unlimited.
+""".
+-spec limit_heap(mb()) -> ok.
+limit_heap(0) ->
+    ok;
+limit_heap(LimitMb) when is_integer(LimitMb), LimitMb > 0 ->
+    {total_heap_size, HeldWords} = erlang:process_info(self(), total_heap_size),
+    Words = HeldWords + mb_to_bytes(LimitMb) div erlang:system_info(wordsize),
+    _ = erlang:process_flag(
+        max_heap_size, #{size => Words, kill => true, error_logger => false}
+    ),
+    ok.
+
+-doc """
 Give the calling process (an evaluation worker) an output budget of `LimitMb`
 MB. `0` means unlimited: no budget is kept.
 """.
@@ -55,8 +78,7 @@ start_output_budget(0) ->
     _ = erase(?BUDGET_KEY),
     ok;
 start_output_budget(LimitMb) when is_integer(LimitMb), LimitMb > 0 ->
-    Bytes = mb_to_bytes(LimitMb),
-    put(?BUDGET_KEY, {LimitMb, Bytes}),
+    put(?BUDGET_KEY, {LimitMb, mb_to_bytes(LimitMb)}),
     ok.
 
 -doc """
@@ -91,23 +113,41 @@ charge_output(Bytes) ->
     end.
 
 -doc """
-The `spawn_opt/2` options that cap a process's heap at `LimitMb` MB: the VM
-kills it, quietly, when it grows past that. `[]` for `0` (unlimited).
+Record that the calling process's output went past its limit somewhere it
+could not be charged as it was written (captured stdout). Every later
+[`charge_output/1`](`charge_output/1`) raises.
 """.
--spec heap_spawn_opts(mb()) -> [{max_heap_size, map()}].
-heap_spawn_opts(0) ->
-    [];
-heap_spawn_opts(LimitMb) when is_integer(LimitMb), LimitMb > 0 ->
-    Words = mb_to_bytes(LimitMb) div erlang:system_info(wordsize),
-    [{max_heap_size, #{size => Words, kill => true, error_logger => false}}].
+-spec mark_output_exceeded() -> ok.
+mark_output_exceeded() ->
+    case get(?BUDGET_KEY) of
+        {LimitMb, _Remaining} -> put(?BUDGET_KEY, {LimitMb, spent});
+        undefined -> ok
+    end,
+    ok.
 
--doc "The error for an evaluation stopped at the heap limit of `LimitMb` MB.".
+-doc """
+`{true, LimitMb}` when the calling process's output went past its limit, so
+its evaluation's result is the output-limit error; else `false`.
+""".
+-spec output_exceeded() -> {true, pos_integer()} | false.
+output_exceeded() ->
+    case get(?BUDGET_KEY) of
+        {LimitMb, spent} -> {true, LimitMb};
+        _ -> false
+    end.
+
+-doc """
+The error for an evaluation killed while its heap limit was `LimitMb` MB.
+Reaching the limit is the likely cause, not a certain one: a worker killed
+from outside (an `exit(Pid, kill)` reaching it through a link) exits the
+same way.
+""".
 -spec heap_limit_error(mb()) -> #beamtalk_error{}.
 heap_limit_error(LimitMb) ->
     limit_error(
         io_lib:format(
-            "Evaluation exceeded the process heap limit (~B MB) and was stopped: "
-            "deep recursion, or a very large value?",
+            "Evaluation was killed, most likely for exceeding the process heap limit "
+            "(~B MB): deep recursion, or a very large list or map?",
             [LimitMb]
         ),
         <<"eval-max-heap-mb">>
