@@ -323,8 +323,14 @@ fn non_source_files(dir: &Path) -> Vec<String> {
 ///
 /// Each trial saves its own methods and flushes them; the server is killed
 /// after a different delay each time, to land in different moments of the
-/// flush. `src/` is checked the moment the server's output closes, as uat
-/// does.
+/// flush. `src/` is watched from the moment the server's output closes (when
+/// uat looks) until the flush lands. The watch does not sleep: on Linux the
+/// staging window is a few ms, and a polling interval would step over it.
+///
+/// Runs on macOS, where uat saw it: `file:sync/1` is `F_FULLFSYNC` there,
+/// which widens the window. Elsewhere it is `#[ignore]`d with the other
+/// live-workspace tests; it fails on Linux too without the fix
+/// (`cargo test -p beamtalk-cli --test cli bt_5648 -- --ignored`).
 #[cfg(unix)]
 #[test]
 #[cfg_attr(
@@ -376,9 +382,7 @@ fn mcp_client_killed_during_flush_leaves_no_staging_file_in_src_bt_5648() {
         mcp.send(
             r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"flush","arguments":{}}}"#,
         );
-        if delay_ms > 0 {
-            std::thread::sleep(Duration::from_millis(delay_ms)); // sleep: land the kill inside the flush
-        }
+        std::thread::sleep(Duration::from_millis(delay_ms)); // sleep: land the kill inside the flush
         let pid = libc::pid_t::try_from(mcp.child.id()).expect("pid fits");
         // SAFETY: kill(2) takes plain integers and touches no memory; `pid`
         // is our own child, which has not been waited on yet.

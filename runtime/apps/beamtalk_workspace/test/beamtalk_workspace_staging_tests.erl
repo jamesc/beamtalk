@@ -179,6 +179,53 @@ commit_via_sibling_test() ->
         ?assertEqual([], beamtalk_workspace_staging:staged())
     end).
 
+%% A staging directory that refuses the write falls back to the target's own
+%% directory instead of failing the flush. Skipped where the write is not
+%% refused (root ignores the mode).
+unwritable_staging_dir_falls_back_beside_the_target_test() ->
+    with_project(fun(Root) ->
+        Staging = filename:join([Root, "_build", "flush-staging"]),
+        ok = file:change_mode(Staging, 8#555),
+        try
+            case file:write_file(filename:join(Staging, "probe"), <<>>) of
+                ok ->
+                    ok;
+                {error, _} ->
+                    Path = filename:join([Root, "src", "a.bt"]),
+                    {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"a">>),
+                    ?assertEqual(filename:join(Root, "src"), filename:dirname(Tmp)),
+                    ok = beamtalk_workspace_staging:commit(Tmp, Path),
+                    ?assertEqual(["a.bt"], file_names(filename:join(Root, "src")))
+            end
+        after
+            file:change_mode(Staging, 8#755)
+        end
+    end).
+
+%% Leftovers of a SIGKILLed node in the staging directory are swept at start
+%% once they are an hour old; a fresh one may be a live flush's and stays.
+start_sweeps_stale_leftovers_of_the_staging_dir_test() ->
+    with_dir(fun(Root) ->
+        Staging = filename:join([Root, "_build", "flush-staging"]),
+        ok = filelib:ensure_path(Staging),
+        Old = beamtalk_workspace_file:temp_path(filename:join(Staging, "a.bt")),
+        Fresh = beamtalk_workspace_file:temp_path(filename:join(Staging, "b.bt")),
+        ok = file:write_file(Old, <<"old">>),
+        ok = file:write_file(Fresh, <<"fresh">>),
+        TwoHoursAgo = calendar:system_time_to_universal_time(
+            erlang:system_time(second) - 7200, second
+        ),
+        ok = file:change_time(Old, TwoHoursAgo, TwoHoursAgo),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
+        unlink(Pid),
+        try
+            ?assertNot(filelib:is_regular(Old)),
+            ?assert(filelib:is_regular(Fresh))
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
 %% The handler sits in front of OTP's own SIGTERM handler, so it runs first.
 sigterm_handler_runs_before_otp_handler_test() ->
     with_server(fun(_Dir) ->
