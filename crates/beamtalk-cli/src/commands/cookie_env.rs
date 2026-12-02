@@ -178,12 +178,13 @@ pub(crate) fn erl_command() -> Command {
 /// The node writes workspace state (`port`, `metadata.json`,
 /// `workspace.log`, the changelog) under `beamtalk_platform:beamtalk_root_dir/0`
 /// and the CLI reads it under `beamtalk_env::beamtalk_root_dir`. Both give
-/// `BEAMTALK_HOME` precedence, but without it they disagree on Windows:
-/// Rust's home is the OS profile folder (`HOME` is ignored), Erlang reads
-/// `HOME` first. With `HOME` set elsewhere (Git Bash, an isolated CI or test
-/// environment) a workspace node wrote its port file where the CLI never
-/// looks. Handing over the root the CLI resolved means the node never
-/// resolves its own. The path is made absolute first: a relative override
+/// `BEAMTALK_HOME` precedence and then read `HOME`, then `USERPROFILE`
+/// (`beamtalk_env::home_dir`), so they normally agree; before that rule was
+/// shared, Rust used the Windows profile folder and ignored `HOME`, and a
+/// node wrote its port file where the CLI never looked. Handing over the
+/// root the CLI resolved still means the node never resolves its own, so an
+/// environment the node does not inherit (`env_clear`, a different `HOME`
+/// in a launcher) cannot split them. The path is made absolute first: a relative override
 /// would otherwise be resolved against the node's working directory (the
 /// project root), not the CLI's.
 ///

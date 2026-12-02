@@ -2,6 +2,8 @@
 
 Shared leaf crate: Beamtalk environment resolution.
 
+- `home_dir()` — the home directory as Beamtalk sees it: `HOME`, then `USERPROFILE`, then the OS
+  home, on every platform (the same order as the runtime's `beamtalk_platform:home_dir/0`).
 - `beamtalk_root_dir()` — the global config directory (`~/.beamtalk`, overridable with
   `BEAMTALK_HOME`), shared by `beamtalk-project` and `beamtalk-workspace`.
 - `sysroot_from_exe_path()` / `current_sysroot()` — the installation sysroot

@@ -1915,7 +1915,7 @@ git = "g"
     }
 
     #[test]
-    // Reads `dirs::home_dir()` (via `$HOME`); serialized against
+    // Reads the home directory (`beamtalk_env::home_dir`, `$HOME` first); serialized against
     // `test_registry_cache_root_no_home_dir_still_keys_by_url`, which
     // unsets `$HOME` to exercise the fallback path.
     #[serial_test::serial(env_var)]

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changed: on Windows the CLI honours `HOME` for `~/.beamtalk`.** The CLI, MCP and LSP now resolve the home directory the same way as the runtime on every platform: `HOME`, then `USERPROFILE`, then the OS profile folder. Before, the Windows CLI used the profile folder and ignored `HOME`, so under Git Bash or an isolated `HOME` its workspace registry, `list`, `prune` and `logs` used a different `.beamtalk` from the one you pointed it at. If you set `HOME` on Windows, workspaces started by an older CLI stay under `%USERPROFILE%\.beamtalk`: stop them first, or set `BEAMTALK_HOME` to that folder to keep it. An empty `HOME` now falls back to `USERPROFILE` in the runtime too.
+
 - **Fix: a warning for a nested map-pattern key no closed shape names (BT-5361, #5960).** A map pattern nested in a tuple, list or `Result` position now warns "can never match" for a key the closed shape does not name, as a top-level map pattern already did. Open shapes and valid keys stay silent.
 
 - **Fix: no spurious "this clause cannot match" compile warnings (BT-5420, BT-5590, #5950, #5962).** A typed send to a tagged-map receiver, an operator guard on an untyped receiver and an inlined conditional on a provably-Boolean condition no longer emit an unreachable clause, so a live compile does not print `no_file: Warning: this clause cannot match` and 15 stdlib modules compile without `beam_core_to_ssa` shadow warnings. A live node (workspace, or a release with `include-compiler = true`) logs compile warnings through OTP logger naming the module instead of printing to its console.

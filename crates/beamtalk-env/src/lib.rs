@@ -10,8 +10,9 @@
 //! "shared-leaf-module pattern" from
 //! `docs/development/architecture-principles.md` §6:
 //!
-//! - [`home`]: the global config directory (`~/.beamtalk`), used by
-//!   `beamtalk-project` and `beamtalk-workspace`.
+//! - [`home`]: the home directory ([`home_dir`]) and the global config
+//!   directory (`~/.beamtalk`, [`beamtalk_root_dir`]), used by
+//!   `beamtalk-project`, `beamtalk-workspace` and `beamtalk-cli`.
 //! - [`sysroot`]: the installation sysroot derived from the running
 //!   executable path, used by `beamtalk-cli`, `beamtalk-lsp`,
 //!   `beamtalk-package` and `beamtalk-examples`.
@@ -23,6 +24,6 @@ pub mod home;
 pub mod sibling;
 pub mod sysroot;
 
-pub use home::beamtalk_root_dir;
+pub use home::{beamtalk_root_dir, home_dir};
 pub use sibling::{binary_file_name, binary_in, sibling_binary};
 pub use sysroot::{current_sysroot, sysroot_from_exe_path};

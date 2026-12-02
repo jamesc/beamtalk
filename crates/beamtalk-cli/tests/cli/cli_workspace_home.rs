@@ -1,21 +1,21 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-5658: a workspace starts when the caller's `HOME` is not the user's
-//! profile directory.
+//! A workspace under a `HOME` that is not the user's profile directory.
 //!
-//! The CLI resolves the workspace directory with `beamtalk_env`, whose home
-//! on Windows is the OS profile folder (`HOME` is ignored); the node resolves
-//! the same directory with `beamtalk_platform`, which reads `HOME` first. A
-//! caller with `HOME` set elsewhere (beamtalk-uat's isolated environment, Git
-//! Bash, CI) got a node that wrote its `port` file under `$HOME\.beamtalk`
-//! while the CLI waited for it under the profile, and every workspace start
-//! failed with "BEAM node did not report its port".
+//! BT-5658: the CLI resolved the workspace directory with `beamtalk_env`,
+//! whose home on Windows was the OS profile folder (`HOME` ignored); the node
+//! resolved it with `beamtalk_platform`, which reads `HOME` first. A caller
+//! with `HOME` set elsewhere (beamtalk-uat's isolated environment, Git Bash,
+//! CI) got a node that wrote its `port` file under `$HOME\.beamtalk` while
+//! the CLI waited for it under the profile. Pinning `BEAMTALK_HOME` on the
+//! nodes the CLI starts fixed that, but the CLI's own state (`create`,
+//! `list`, `prune`, `logs`) still lived under the profile, shared with the
+//! runner's real `~\.beamtalk`. Both sides now resolve `<home>` the same
+//! way, `HOME` first, on every platform.
 //!
 //! No `BEAMTALK_HOME` here: an override makes both sides agree and hides the
-//! bug. So on Windows this test's workspace state lands in the runner's real
-//! `~\.beamtalk` (Rust cannot be pointed anywhere else); the workspace has a
-//! per-run name and is stopped and removed on drop.
+//! bug.
 
 use crate::cli_common;
 
@@ -73,6 +73,31 @@ impl Cleanup {
             .filter(|&pid| pid != 0)
             .map(|pid| (pid, beamtalk_workspace::pid_liveness::proc_start_time(pid)));
         self.dir = dir;
+    }
+
+    /// Run `workspace prune --project <name>` until `dir` is gone, for up to
+    /// 30s, and answer the last run's output. `stop` can return while the
+    /// node is still exiting and holding `workspace.log` open (Windows
+    /// refuses to delete an open file), so a single prune can race it.
+    fn prune_until_gone(&self, dir: &std::path::Path) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut last = String::new();
+        while dir.exists() && std::time::Instant::now() < deadline {
+            let out = cli_common::output_within(
+                self.command(&["workspace", "prune", "--project", &self.name]),
+                std::time::Duration::from_mins(1),
+            )
+            .unwrap_or_else(|e| panic!("`workspace prune` did not return: {e}"));
+            last = format!(
+                "stdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if dir.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+        last
     }
 
     fn clean_up(&self) {
@@ -143,5 +168,117 @@ fn create_background_reports_its_port_when_home_is_not_the_profile_bt_5658() {
         status.status.success(),
         "workspace status failed after create: {}",
         String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+/// The OS profile folder's workspace directory for `name`: where the CLI
+/// used to put state on Windows whatever `HOME` said.
+fn profile_workspace_dir(name: &str) -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|p| p.join(".beamtalk").join("workspaces").join(name))
+}
+
+/// `workspace create`, `list` and `prune` keep their state under
+/// `$HOME\.beamtalk` when `HOME` is not the profile directory, and write
+/// nothing under the profile's `.beamtalk`.
+///
+/// Runs on Windows, where `HOME` and the profile differ; elsewhere `HOME`
+/// *is* the OS home, so it is ignored with the other live-workspace tests.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn workspace_state_lives_under_home_not_the_profile() {
+    let project = cli_common::fixture_project();
+    let home = tempfile::tempdir().expect("home tempdir");
+    let home_path = beamtalk_core::paths::canonicalize(home.path()).expect("canonical home");
+    let mut guard = Cleanup {
+        project: project.path().to_path_buf(),
+        home: home_path.clone(),
+        name: format!("bt-home-{}", std::process::id()),
+        dir: None,
+        node: None,
+    };
+    let in_profile = profile_workspace_dir(&guard.name)
+        .filter(|d| !d.starts_with(&home_path))
+        .expect("an OS profile directory distinct from the temp HOME");
+    let under_home = home_path
+        .join(".beamtalk")
+        .join("workspaces")
+        .join(&guard.name);
+    // create
+    let created = cli_common::output_within(
+        guard.command(&["workspace", "create", &guard.name, "--background"]),
+        std::time::Duration::from_mins(2),
+    );
+    guard.record_node();
+    let created = created.unwrap_or_else(|e| panic!("`workspace create` did not return: {e}"));
+    assert!(
+        created.status.success(),
+        "workspace create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    assert!(
+        under_home.is_dir(),
+        "create must keep state under $HOME\\.beamtalk ({}); the CLI used {:?}",
+        under_home.display(),
+        guard.dir
+    );
+    let dir = guard
+        .dir
+        .clone()
+        .expect("`workspace logs --path` names a directory");
+    let dir = beamtalk_core::paths::canonicalize(&dir).unwrap_or(dir);
+    assert!(
+        dir.starts_with(&home_path),
+        "`workspace logs --path` must point under HOME={}, got {}",
+        home_path.display(),
+        dir.display()
+    );
+    assert!(
+        !in_profile.exists(),
+        "create wrote state under the profile: {}",
+        in_profile.display()
+    );
+
+    let run = |args: &[&str]| {
+        let out = cli_common::output_within(guard.command(args), std::time::Duration::from_mins(2))
+            .unwrap_or_else(|e| panic!("`beamtalk {}` did not return: {e}", args.join(" ")));
+        assert!(
+            out.status.success(),
+            "`beamtalk {}` failed under HOME={}:\nstdout: {}\nstderr: {}",
+            args.join(" "),
+            home_path.display(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    // list
+    let listed = run(&["workspace", "list", "--format", "json"]);
+    assert!(
+        listed.contains(&guard.name),
+        "`workspace list` under HOME must show {}: {listed}",
+        guard.name
+    );
+
+    // prune (after stop)
+    run(&["workspace", "stop", &guard.name]);
+    let pruned = guard.prune_until_gone(&under_home);
+    assert!(
+        !under_home.exists(),
+        "prune must remove {} from $HOME\\.beamtalk:\n{pruned}",
+        under_home.display()
+    );
+    let listed = run(&["workspace", "list", "--format", "json"]);
+    assert!(
+        !listed.contains(&guard.name),
+        "pruned workspace still listed: {listed}"
+    );
+    assert!(
+        !in_profile.exists(),
+        "a command wrote state under the profile: {}",
+        in_profile.display()
     );
 }

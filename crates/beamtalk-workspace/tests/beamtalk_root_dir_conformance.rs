@@ -12,14 +12,13 @@
 //! `runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json`
 //! (Erlang side: `beamtalk_platform_tests:root_dir_conformance_matches_shared_corpus_test/0`).
 //!
-//! Fixture `rust` column: `always` = run everywhere; `unix` = needs `HOME` to
-//! drive `dirs::home_dir()` (Windows ignores it); `never` = Erlang-only (the
-//! Rust resolver cannot be forced into "no home" portably because `dirs`
-//! falls back to the passwd database — Rust surfaces that case as an error
-//! from `workspaces_base_dir`, and Erlang as `undefined`; neither invents a
-//! fallback directory). The `USERPROFILE`-only row is also `never`: Erlang
-//! reads that env var, but Rust `dirs::home_dir()` on Windows asks the OS
-//! (known-folder API) and ignores it, and on Unix it ignores it too.
+//! Fixture `rust` column: `always` = run everywhere (Windows included: both
+//! sides read `HOME`, then `USERPROFILE`, with empty values unset); `unix` =
+//! Unix only; `never` = Erlang-only. The "no home" row is `never`: with
+//! neither variable set, the Rust resolver falls back to the OS home
+//! (`dirs::home_dir`: the Windows profile known folder or the passwd entry),
+//! which cannot be forced away portably, while Erlang resolves to
+//! `undefined`.
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +52,7 @@ fn rust_resolver_matches_shared_corpus() {
         unsafe {
             std::env::remove_var("BEAMTALK_HOME");
             std::env::remove_var("HOME");
+            std::env::remove_var("USERPROFILE");
             for (k, v) in case["env"].as_object().expect("case.env") {
                 std::env::set_var(k, v.as_str().expect("env value"));
             }
