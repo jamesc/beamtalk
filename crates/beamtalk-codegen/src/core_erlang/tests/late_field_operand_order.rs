@@ -98,3 +98,69 @@ fn self_send_arguments_that_may_raise_are_sequenced() {
         assert!(report.contains("RacingOperands"), "{body}: {report}");
     }
 }
+
+/// BT-5352: a `late` read the method assigned earlier on every path cannot
+/// raise, so it is stable again: no `_ListLit` temp. Unassigned and
+/// maybe-assigned reads keep it.
+const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
+  late state: first :: Integer
+  late state: second :: Integer
+  state: count :: Integer = 0
+
+  assignedBoth -> List =>
+    self.first := 1.
+    self.second := 2.
+    #(self.first, self.second)
+
+  assignedFirstOnly -> List =>
+    (self.count > 0) ifTrue: [self.first := 1. self.second := 2].
+    #(self.first, self.second)
+
+  readBeforeAssign -> List =>
+    r := #(self.first, self.second).
+    self.first := 1.
+    self.second := 2.
+    r
+";
+
+/// Source text of `selector`'s dispatch clause (up to the next selector's;
+/// nested `true`/`false` case clauses do not end it).
+fn function_text<'a>(code: &'a str, selector: &str) -> &'a str {
+    let start = code
+        .find(&format!("'{selector}'> when"))
+        .unwrap_or_else(|| panic!("no function for {selector}:\n{code}"));
+    let rest = &code[start..];
+    let mut from = selector.len() + 2;
+    while let Some(i) = rest[from..].find("'> when 'true' ->") {
+        let at = from + i;
+        let head = &rest[..at];
+        if !(head.ends_with("<'true") || head.ends_with("<'false")) {
+            return &rest[..at];
+        }
+        from = at + 1;
+    }
+    rest
+}
+
+#[test]
+fn definitely_assigned_late_reads_get_no_temp() {
+    let code = codegen_named(ASSIGNED_SRC, "late_assigned");
+    let f = function_text(&code, "assignedBoth");
+    assert!(
+        !f.contains("_Tmp@") && !f.contains("_ListLit@"),
+        "no racing temp expected:\n{f}"
+    );
+    assert_eq!(verifier_report(ASSIGNED_SRC, None), None);
+}
+
+#[test]
+fn maybe_assigned_and_unassigned_late_reads_keep_the_temp() {
+    let code = codegen_named(ASSIGNED_SRC, "late_assigned");
+    for sel in ["assignedFirstOnly", "readBeforeAssign"] {
+        let f = function_text(&code, sel);
+        assert!(
+            f.contains("_Tmp@") || f.contains("_ListLit@"),
+            "{sel} must keep the temp:\n{f}"
+        );
+    }
+}
