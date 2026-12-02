@@ -241,12 +241,14 @@ jobs:
 
   # ─── A refusal is a Bug ──────────────────────────────────────────────────
   # Only for a uat-gate dispatch: a refused waiver is a red run the person who
-  # started it is watching.
+  # started it is watching. A missing or misspelt RELEASE_PUBLISH_MODE fails
+  # publish-mode (verify is then skipped) and is filed too: otherwise a
+  # candidate uat passed would sit unpublished with nothing but a red run.
   file-bug:
-    needs: verify
+    needs: [publish-mode, verify]
     if: >-
-      ${{ !cancelled() && needs.verify.result == 'failure'
-      && github.event_name == 'repository_dispatch' }}
+      ${{ !cancelled() && github.event_name == 'repository_dispatch'
+      && (needs.verify.result == 'failure' || needs.publish-mode.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -263,9 +265,13 @@ jobs:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           TAG: ${{ github.event.client_payload.tag }}
           REFUSAL: ${{ needs.verify.outputs.refusal }}
+          MODE_RESULT: ${{ needs.publish-mode.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          if [ "${MODE_RESULT}" = failure ]; then
+            REFUSAL='["RELEASE_PUBLISH_MODE is unset or not an accepted value (promote | legacy), so nothing was promoted. The owner sets it, then re-runs this Promote run (docs/development/releasing.md)."]'
+          fi
           # The verifier died before recording a refusal: say so, not nothing.
           printf '%s' "${REFUSAL:-[\"promote.yml failed before the verifier recorded its reasons; see the run\"]}" > refusal.json
           python3 scripts/ci/promote_verify.py file-bug --tag "${TAG:-unknown tag}" --run-url "${RUN_URL}" --refusal-file refusal.json

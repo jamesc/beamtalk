@@ -20,10 +20,10 @@ fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
 guard() {
     local mode="$1" caller="$2" kind="${3:-}"
     if [ "${mode}" = - ]; then
-        env -u RELEASE_PUBLISH_MODE GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF="${caller}" \
+        env -u RELEASE_PUBLISH_MODE -u GITHUB_OUTPUT GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF="${caller}" \
             "${here}/publish-guard.sh" test ${kind:+"${kind}"} >/dev/null 2>&1
     else
-        RELEASE_PUBLISH_MODE="${mode}" GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF="${caller}" \
+        RELEASE_PUBLISH_MODE="${mode}" env -u GITHUB_OUTPUT GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF="${caller}" \
             "${here}/publish-guard.sh" test ${kind:+"${kind}"} >/dev/null 2>&1
     fi
 }
@@ -85,26 +85,48 @@ guard bogus "${PROMOTE}" && fail "an unknown mode was allowed" || pass "an unkno
 guard - "${NIGHTLY}" rolling && fail "unset mode: nightly.yml was allowed (rolling)" || pass "unset mode is refused (rolling)"
 
 # ─── Workflows read the variable only through publish-mode.sh ───────────
-# A workflow `if:` comparing vars.RELEASE_PUBLISH_MODE is a second parser: `!=
-# 'promote'` fails open when the variable is unset, and `==` ignores case. The
-# only allowed use is handing the variable to a step as RELEASE_PUBLISH_MODE.
+# A workflow expression comparing the variable is a second parser: `!=
+# 'promote'` fails open when it is unset, and `==` ignores case. The only
+# allowed use is handing it to one step as RELEASE_PUBLISH_MODE (a step-level
+# env, so no `env.RELEASE_PUBLISH_MODE` expression can see it), and every
+# checkout step that sparse-checks-out publish-guard.sh must also check out
+# publish-mode.sh, which the guard runs.
 wf="${here}/../../.github/workflows"
-stray="$(grep -n "vars\.RELEASE_PUBLISH_MODE" "${wf}"/*.yml \
-    | grep -v -E ":[[:space:]]+RELEASE_PUBLISH_MODE: \\\$\{\{ vars\.RELEASE_PUBLISH_MODE \}\}$" || true)"
-[ -z "${stray}" ] && pass "workflows read RELEASE_PUBLISH_MODE only as a step env" \
-    || fail "workflows compare RELEASE_PUBLISH_MODE outside publish-mode.sh:
-${stray}"
-# publish-guard.sh runs publish-mode.sh beside it: a sparse checkout of the
-# guard must check that out too.
-missing=0
-for f in "${wf}"/*.yml; do
-    if grep -q -E "^[[:space:]]+(sparse-checkout: )?scripts/ci/publish-guard\.sh$" "${f}" \
-        && ! grep -q -E "^[[:space:]]+(sparse-checkout: )?scripts/ci/publish-mode\.sh$" "${f}"; then
-        fail "$(basename "${f}"): sparse-checks-out publish-guard.sh without publish-mode.sh"
-        missing=1
-    fi
-done
-[ "${missing}" -eq 1 ] || pass "sparse checkouts of publish-guard.sh include publish-mode.sh"
+if out="$(python3 - "${wf}" <<'PY' 2>&1
+import pathlib, re, sys
+import yaml
+
+ALLOWED = "${{ vars.RELEASE_PUBLISH_MODE }}"
+problems = []
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*.y*ml")):
+    text = path.read_text()
+    for n, line in enumerate(text.splitlines(), 1):
+        code = line.split("#", 1)[0] if line.lstrip().startswith("#") else line
+        if "RELEASE_PUBLISH_MODE" in code and "${{" in code:
+            if code.strip() != "RELEASE_PUBLISH_MODE: " + ALLOWED:
+                problems.append(f"{path.name}:{n}: expression reads the variable: {line.strip()}")
+    doc = yaml.safe_load(text) or {}
+    if "RELEASE_PUBLISH_MODE" in (doc.get("env") or {}):
+        problems.append(f"{path.name}: workflow-level env carries RELEASE_PUBLISH_MODE")
+    for job_id, job in (doc.get("jobs") or {}).items():
+        if "RELEASE_PUBLISH_MODE" in (job.get("env") or {}):
+            problems.append(f"{path.name}: job {job_id}: job-level env carries RELEASE_PUBLISH_MODE")
+        for i, step in enumerate(job.get("steps") or []):
+            sparse = (step.get("with") or {}).get("sparse-checkout")
+            if not isinstance(sparse, str):
+                continue
+            paths = {p.strip() for p in sparse.split()}
+            if "scripts/ci/publish-guard.sh" in paths and "scripts/ci/publish-mode.sh" not in paths:
+                problems.append(f"{path.name}: job {job_id} step {i}: sparse-checks-out publish-guard.sh without publish-mode.sh")
+print("\n".join(problems))
+sys.exit(1 if problems else 0)
+PY
+)"; then
+    pass "workflows read RELEASE_PUBLISH_MODE only as a step env, and check out publish-mode.sh with the guard"
+else
+    fail "workflow use of RELEASE_PUBLISH_MODE:
+${out}"
+fi
 
 # ─── verify-release-assets.sh ────────────────────────────────────────────
 # The stub copies the files of ${tmp}/release/<case>/ that match --pattern.

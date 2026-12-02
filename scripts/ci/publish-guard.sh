@@ -39,7 +39,8 @@ case "${KIND}" in
     "" | rolling) ;;
     *) echo "::error::${WHAT}: second argument must be 'rolling' or omitted, got '${KIND}'." >&2; exit 2 ;;
 esac
-if ! MODE="$("$(dirname "$0")/publish-mode.sh")"; then
+# Not the caller's step output: the guard only needs the value.
+if ! MODE="$(env -u GITHUB_OUTPUT "$(dirname "$0")/publish-mode.sh")"; then
     echo "::error::${WHAT}: refused, RELEASE_PUBLISH_MODE is missing or not an accepted value." >&2
     exit 1
 fi
