@@ -47,7 +47,16 @@ pub(super) fn definitely_assigned_reads(body: &[ExpressionStatement]) -> HashSet
     let mut stable: HashSet<Span> = HashSet::new();
     for stmt in body {
         if !assigned.is_empty() {
-            walk_expression(&stmt.expression, &mut |e| {
+            // An assignment target is not a read: record only the value.
+            let root = match stmt.expression.unwrap_parens() {
+                Expression::Assignment { value, .. }
+                    if assigned_self_field(&stmt.expression).is_some() =>
+                {
+                    value.as_ref()
+                }
+                other => other,
+            };
+            walk_expression(root, &mut |e| {
                 if let Expression::FieldAccess {
                     receiver, field, ..
                 } = e

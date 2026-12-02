@@ -108,18 +108,22 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
   state: count :: Integer = 0
 
   assignedBoth -> List =>
-    self.first := 1.
-    self.second := 2.
+    self.first := 1
+    self.second := 2
     #(self.first, self.second)
 
   assignedFirstOnly -> List =>
-    (self.count > 0) ifTrue: [self.first := 1. self.second := 2].
+    (self.count > 0) ifTrue: [self.first := 1. self.second := 2]
+    #(self.first, self.second)
+
+  onlyFirstAssigned -> List =>
+    self.first := 1
     #(self.first, self.second)
 
   readBeforeAssign -> List =>
-    r := #(self.first, self.second).
-    self.first := 1.
-    self.second := 2.
+    r := #(self.first, self.second)
+    self.first := 1
+    self.second := 2
     r
 ";
 
@@ -151,6 +155,17 @@ fn definitely_assigned_late_reads_get_no_temp() {
         "no racing temp expected:\n{f}"
     );
     assert_eq!(verifier_report(ASSIGNED_SRC, None), None);
+}
+
+/// Only `first` is assigned: its read is bare, `second` stays guarded and is
+/// the sole racing operand, so `first` is neither hoisted nor guarded.
+#[test]
+fn a_partially_assigned_pair_guards_only_the_unassigned_read() {
+    let code = codegen_named(ASSIGNED_SRC, "late_assigned");
+    let f = function_text(&code, "onlyFirstAssigned");
+    assert!(f.contains("'maps':'get'('first'"), "{f}");
+    assert!(f.contains("'maps':'find'('second'"), "{f}");
+    assert!(!f.contains("'maps':'find'('first'"), "{f}");
 }
 
 #[test]
