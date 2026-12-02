@@ -17,8 +17,8 @@
 # `off `, `of`) is an error, so a typo stops the run instead of silently
 # publishing or silently not publishing.
 #
-# Prints the mode on stdout. When GITHUB_OUTPUT is set it writes `mode=<mode>`
-# and `publish=true|false` to it. `off` prints a ::notice::. Exits 1 with an
+# Prints the mode on stdout. When GITHUB_OUTPUT is set it writes
+# `publish=true|false` to it. `off` prints a ::notice::. Exits 1 with an
 # ::error:: naming the accepted values otherwise.
 #
 # Usage: scripts/ci/vscode-marketplace.sh
@@ -52,9 +52,6 @@ case "${MODE}" in
 esac
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    {
-        echo "mode=${MODE}"
-        echo "publish=${PUBLISH}"
-    } >> "${GITHUB_OUTPUT}"
+    echo "publish=${PUBLISH}" >> "${GITHUB_OUTPUT}"
 fi
 echo "${MODE}"

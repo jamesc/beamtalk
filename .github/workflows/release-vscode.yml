@@ -188,7 +188,8 @@ jobs:
   # ─── The owner switch for the Marketplace publish (BT-5740) ───────────
   # A job of its own, before publish-vscode, so that `off` skips the publish
   # without waiting on the release-promotion Environment's approval, and a
-  # misspelt value fails the run here, before anything is published.
+  # misspelt value fails this job, so the Marketplace publish does not run.
+  # It reads the repository-level variable (this job has no Environment).
   marketplace-switch:
     if: ${{ inputs.publish }}
     runs-on: ubuntu-24.04

@@ -11,6 +11,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
+# Never write to a real step output when run inside Actions.
+unset GITHUB_OUTPUT
 failures=0
 pass() { echo "ok: $1"; }
 fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
@@ -63,7 +65,7 @@ grep -q '^::notice::Marketplace publish is off (.*not set' <<<"${notice}" \
 # ─── The workflows ───────────────────────────────────────────────────────
 wf="${here}/../../.github/workflows"
 if out="$(python3 - "${wf}" <<'PY' 2>&1
-import pathlib, sys
+import pathlib, re, sys
 import yaml
 
 ALLOWED = "VSCODE_MARKETPLACE: ${{ vars.VSCODE_MARKETPLACE }}"
@@ -73,8 +75,12 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob("*.y*ml")):
     for n, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("#"):
             continue
-        if "VSCODE_MARKETPLACE" in line and "${{" in line and line.strip() != ALLOWED:
+        if "vscode_marketplace" in line.lower() and "${{" in line and line.strip() != ALLOWED:
             problems.append(f"{path.name}:{n}: expression reads the variable: {line.strip()}")
+    # An expression may name the variable in any case or as vars['...'].
+    for m in re.finditer(r"\$\{\{.*?\}\}", text, re.S):
+        if "vscode_marketplace" in m.group(0).lower() and m.group(0) != "${{ vars.VSCODE_MARKETPLACE }}":
+            problems.append(f"{path.name}: expression reads the variable: {m.group(0)!r}")
     doc = yaml.safe_load(text) or {}
     if "VSCODE_MARKETPLACE" in (doc.get("env") or {}):
         problems.append(f"{path.name}: workflow-level env carries VSCODE_MARKETPLACE")
