@@ -27,6 +27,42 @@ the same JSON the WebSocket transport returns via `handle_op/4`.
 %% dispatch/4 — term shapes (no JSON in the core path)
 %%====================================================================
 
+%% BT-5727: the one access check. An op runs only for a grant holding its
+%% class; an op the table does not name is unknown, never permitted.
+check_access_test_() ->
+    [
+        ?_assertEqual(ok, beamtalk_repl_ops:check_access(<<"git-status">>, [read])),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = permission_denied}},
+            beamtalk_repl_ops:check_access(<<"git-commit">>, [read])
+        ),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = permission_denied}},
+            beamtalk_repl_ops:check_access(<<"kill">>, [read, execute])
+        ),
+        ?_assertEqual(ok, beamtalk_repl_ops:check_access(<<"kill">>, [admin])),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = unknown_op}},
+            beamtalk_repl_ops:check_access(<<"no-such-op">>, [read, execute, admin])
+        )
+    ].
+
+%% `request/4` refuses an op outside the caller's grant before it runs.
+request_with_read_grant_refuses_execute_op_test() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = permission_denied}},
+        beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"1 + 1">>}, self(), [read])
+    ).
+
+parse_grant_test_() ->
+    [
+        ?_assertEqual({ok, [read, execute, admin]}, beamtalk_repl_ops:parse_grant(undefined)),
+        ?_assertEqual({ok, [read]}, beamtalk_repl_ops:parse_grant([<<"read">>, <<"read">>])),
+        ?_assertEqual(error, beamtalk_repl_ops:parse_grant([])),
+        ?_assertEqual(error, beamtalk_repl_ops:parse_grant([<<"write">>])),
+        ?_assertEqual(error, beamtalk_repl_ops:parse_grant(<<"read">>))
+    ].
+
 dispatch_eval_empty_code_returns_error_term_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
     %% Empty code short-circuits before touching the session pid.

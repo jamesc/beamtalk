@@ -102,6 +102,10 @@ dist-attached clients consume the live terms directly without any JSON step.
 -export([
     dispatch/4,
     request/3,
+    request/4,
+    check_access/2,
+    parse_grant/1,
+    full_grant/0,
     render/2,
     encode/2,
     start_session/2,
@@ -165,7 +169,27 @@ keys), so a handler cannot tell this entry point from the WebSocket. The
 envelope keys `op`, `id` and `session` are not params and are dropped.
 """.
 -spec request(binary(), map(), pid()) -> op_result().
-request(Op, Params, SessionPid) when is_binary(Op), is_map(Params), is_pid(SessionPid) ->
+request(Op, Params, SessionPid) ->
+    request(Op, Params, SessionPid, full_grant()).
+
+-doc """
+`request/3` for a caller holding only `Grant`, a list of access classes
+(`beamtalk_repl_op_table:access_class()`): an op whose class is not in it is
+refused by `check_access/2` before it runs (BT-5727). A dist-attached front that
+serves several users (LiveView) passes the signed-in user's grant, so the
+workspace enforces the class as well as the front.
+""".
+-spec request(binary(), map(), pid(), [beamtalk_repl_op_table:access_class()]) -> op_result().
+request(Op, Params, SessionPid, Grant) when
+    is_binary(Op), is_map(Params), is_pid(SessionPid), is_list(Grant)
+->
+    case check_access(Op, Grant) of
+        ok -> request_granted(Op, Params, SessionPid);
+        {error, _} = Refusal -> Refusal
+    end.
+
+-spec request_granted(binary(), map(), pid()) -> op_result().
+request_granted(Op, Params, SessionPid) ->
     case beamtalk_repl_protocol:decode_map(Params#{<<"op">> => Op}) of
         {ok, Msg} ->
             dispatch(Op, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid);
@@ -363,6 +387,73 @@ route(Op, Params, Msg, SessionPid) ->
         error ->
             unknown_op(Op)
     end.
+
+-doc """
+Every access class: what a WebSocket client holding the workspace cookie gets
+unless its `auth` message asks for less, and what `request/3` assumes.
+""".
+-spec full_grant() -> [beamtalk_repl_op_table:access_class()].
+full_grant() ->
+    [read, execute, admin].
+
+-doc """
+The one access check (ADR 0091 Decisions 3 and 4, BT-5727): `ok` when the
+caller's `Grant` holds `Op`'s access class (`beamtalk_repl_op_table:access/1`),
+else a structured `permission_denied` error. An op the table does not name is
+refused as unknown, never read as permitted. Every transport calls it before an
+op runs: the WebSocket handler per connection, `request/4` per call.
+""".
+-spec check_access(binary(), [beamtalk_repl_op_table:access_class()]) ->
+    ok | {error, #beamtalk_error{}}.
+check_access(Op, Grant) ->
+    case beamtalk_repl_op_table:access(Op) of
+        {ok, Class} ->
+            case lists:member(Class, Grant) of
+                true ->
+                    ok;
+                false ->
+                    {error,
+                        beamtalk_error:with_hint(
+                            beamtalk_error:with_message(
+                                beamtalk_error:new(permission_denied, 'REPL'),
+                                iolist_to_binary([
+                                    <<"Operation ">>,
+                                    Op,
+                                    <<" needs ">>,
+                                    atom_to_binary(Class),
+                                    <<" access, which this connection does not hold">>
+                                ])
+                            ),
+                            <<"Reconnect with an access grant that includes it.">>
+                        )}
+            end;
+        error ->
+            unknown_op(Op)
+    end.
+
+-doc """
+Read a client's requested grant: absent (`undefined`) is `full_grant/0`; a
+non-empty list of class names (`<<"read">>`, `<<"execute">>`, `<<"admin">>`) is
+that set. Anything else is `error`, so a malformed request is refused rather
+than widened.
+""".
+-spec parse_grant(term()) -> {ok, [beamtalk_repl_op_table:access_class()]} | error.
+parse_grant(undefined) ->
+    {ok, full_grant()};
+parse_grant(Names) when is_list(Names), Names =/= [] ->
+    Classes = [grant_class(N) || N <- Names],
+    case lists:member(error, Classes) of
+        true -> error;
+        false -> {ok, lists:usort(Classes)}
+    end;
+parse_grant(_Other) ->
+    error.
+
+-spec grant_class(term()) -> beamtalk_repl_op_table:access_class() | error.
+grant_class(<<"read">>) -> read;
+grant_class(<<"execute">>) -> execute;
+grant_class(<<"admin">>) -> admin;
+grant_class(_) -> error.
 
 -spec unknown_op(binary()) -> op_result().
 unknown_op(Op) ->

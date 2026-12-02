@@ -14,18 +14,60 @@ not be empty or hold a NUL byte. The ops that read or change the working
 tree (`git-*`, `reload-file`) all check it here, so no op carries its own
 copy of the rule.
 
-This is a check on the text, not on the file system: it refuses a path that
-could name anything outside the root, and leaves it to the caller (git, the
-loader) to resolve what is inside it.
+`check_relative/1` is a check on the text alone. `resolve/2` adds the file
+system: it joins the path to the project root and confirms with the shared
+`beamtalk_workspace_file:path_inside/2` that the result is still inside the
+root once symlinks are followed (and, on a case-insensitive file system,
+ignoring case), so a link inside the project that points outside it is refused
+too (BT-5727). Every op that acts on a client-supplied project path resolves it
+here against `project_root/0`.
 """.
 
--export([check_relative/1, check_relative/2]).
+-export([check_relative/1, check_relative/2, resolve/2, project_root/0]).
 
 -define(IS_LETTER(L), ((L >= $a andalso L =< $z) orelse (L >= $A andalso L =< $Z))).
 
 -export_type([refusal/0]).
 
 -type refusal() :: not_a_string | empty | nul | absolute | parent_segment | whole_tree.
+-type resolve_refusal() :: refusal() | outside.
+
+-export_type([resolve_refusal/0]).
+
+-doc """
+The workspace's project root (`project_path` in `beamtalk_workspace_meta`) as an
+absolute path: `{ok, Root}`, `{error, no_project}` when the workspace has no
+project path, or `{error, not_started}` when the workspace is not running.
+""".
+-spec project_root() -> {ok, binary()} | {error, no_project | not_started}.
+project_root() ->
+    case beamtalk_workspace_meta:get_metadata() of
+        {ok, #{project_path := Path}} when is_binary(Path), Path =/= <<>> ->
+            {ok, unicode:characters_to_binary(filename:absname(Path))};
+        {ok, _} ->
+            {error, no_project};
+        {error, not_started} ->
+            {error, not_started}
+    end.
+
+-doc """
+`Path` (a client-supplied project-relative path) joined to `Root`, or why it is
+refused: any `check_relative/1` refusal, or `outside` when the joined path is not
+inside `Root` once symlinks are resolved (`beamtalk_workspace_file:path_inside/2`).
+`Root` is absolute (as `project_root/0` returns it).
+""".
+-spec resolve(binary(), term()) -> {ok, binary()} | {error, resolve_refusal()}.
+resolve(Root, Path) ->
+    case check_relative(Path) of
+        ok ->
+            Abs = filename:join(Root, Path),
+            case beamtalk_workspace_file:path_inside(Root, Abs) of
+                true -> {ok, Abs};
+                false -> {error, outside}
+            end;
+        {error, _} = Refusal ->
+            Refusal
+    end.
 
 -doc """
 `ok` for a project-relative path, else why it is refused: `not_a_string`,

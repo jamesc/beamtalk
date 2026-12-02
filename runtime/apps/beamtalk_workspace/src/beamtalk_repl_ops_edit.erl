@@ -122,9 +122,9 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
     case fields([{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}]) of
         {ok, [Path]} ->
-            case project_relative_bt_path(Path) of
-                ok ->
-                    case beamtalk_repl_eval:reload_file(binary_to_list(Path)) of
+            case project_bt_path(Path) of
+                {ok, AbsPath} ->
+                    case beamtalk_repl_eval:reload_file(binary_to_list(AbsPath)) of
                         {ok, ClassNames} ->
                             {value, #{<<"classes">> => ClassNames}};
                         {error, Reason} ->
@@ -176,22 +176,35 @@ save_side({error, _Other}) ->
         )}.
 
 %% `reload-file` takes the project-relative `.bt` path a git operation just
-%% restored: the shared path policy (`beamtalk_repl_paths`), `.bt` only.
--spec project_relative_bt_path(binary()) -> ok | {error, #beamtalk_error{}}.
-project_relative_bt_path(Path) ->
-    case
-        beamtalk_repl_paths:check_relative(Path) =:= ok andalso
-            filename:extension(Path) =:= <<".bt">>
-    of
-        true ->
-            ok;
-        false ->
+%% restored (the form `git-status` reports), resolved against the project root,
+%% never the node's cwd, by the shared path policy (`beamtalk_repl_paths`,
+%% BT-5727): inside the root once symlinks are followed, `.bt` only.
+-spec project_bt_path(binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
+project_bt_path(Path) ->
+    case beamtalk_repl_paths:project_root() of
+        {ok, Root} ->
+            case
+                filename:extension(Path) =:= <<".bt">> andalso
+                    beamtalk_repl_paths:resolve(Root, Path)
+            of
+                {ok, AbsPath} ->
+                    {ok, AbsPath};
+                _ ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            invalid_argument,
+                            'Workspace',
+                            <<"reload-file requires a .bt path inside the project">>,
+                            <<"Pass a path relative to the project root, such as src/Counter.bt, without '..'.">>
+                        )}
+            end;
+        {error, _} ->
             {error,
                 beamtalk_repl_errors:make(
-                    invalid_argument,
+                    file_not_found,
                     'Workspace',
-                    <<"reload-file requires a project-relative .bt path">>,
-                    <<"Pass a path such as src/Counter.bt, without '..'.">>
+                    <<"reload-file needs a workspace with a project root">>,
+                    <<"Open a project directory to reload its files.">>
                 )}
     end.
 
