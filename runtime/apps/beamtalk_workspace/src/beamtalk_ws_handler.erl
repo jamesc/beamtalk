@@ -680,8 +680,32 @@ handle_auth_message(Decoded, State) ->
                     ClientSurface = maps:get(<<"client">>, AuthMsg, undefined),
                     ShutdownOnly = ClientSurface =:= <<"shutdown">>,
                     VersionCheck = check_client_versions(ClientSurface, AuthMsg),
-                    case VersionCheck of
-                        ok ->
+                    %% BT-5727: an optional `access` list narrows what this
+                    %% connection may do; absent, the cookie grants every class.
+                    Grant = beamtalk_repl_ops:parse_grant(
+                        maps:get(<<"access">>, AuthMsg, undefined)
+                    ),
+                    case {VersionCheck, Grant} of
+                        {ok, error} ->
+                            ?LOG_WARNING("WebSocket auth failed: invalid access grant", #{
+                                peer => State#ws_state.peer,
+                                domain => [beamtalk, runtime]
+                            }),
+                            GrantReply = iolist_to_binary(
+                                json:encode(#{
+                                    <<"type">> => <<"auth_error">>,
+                                    <<"message">> =>
+                                        <<
+                                            "access must be a non-empty list of "
+                                            "\"read\", \"execute\" and \"admin\""
+                                        >>
+                                })
+                            ),
+                            {
+                                [{text, GrantReply}, {close, 1008, <<"Invalid access grant">>}],
+                                State
+                            };
+                        {ok, {ok, Classes}} ->
                             %% Check for session resume request
                             ResumeId = maps:get(<<"resume">>, AuthMsg, undefined),
                             %% Origin/debug metadata for a freshly-created session: the
@@ -694,9 +718,11 @@ handle_auth_message(Decoded, State) ->
                                 connected_at => erlang:system_time(microsecond)
                             },
                             admit_and_start(
-                                ResumeId, Meta, State#ws_state{shutdown_only = ShutdownOnly}
+                                ResumeId, Meta, State#ws_state{
+                                    shutdown_only = ShutdownOnly, grant = Classes
+                                }
                             );
-                        {error, VersionMessage} ->
+                        {{error, VersionMessage}, _} ->
                             ?LOG_WARNING("WebSocket auth failed: version mismatch", #{
                                 peer => State#ws_state.peer,
                                 domain => [beamtalk, runtime]
@@ -889,8 +915,10 @@ display_vsn(_) -> <<"<invalid>">>.
 -doc """
 Dispatch a protocol message after authentication.
 
-Connections on the version-exempt `shutdown` admin surface (BT-4327) may
-only issue the `shutdown` op — anything else is rejected and the
+Every op is checked against the connection's access grant
+(`beamtalk_repl_ops:check_access/2`, BT-5727): the classes its `auth` message
+asked for, or all of them. Connections on the version-exempt `shutdown` admin
+surface (BT-4327) may only issue the `shutdown` op — anything else is rejected and the
 connection closed, so the exemption grants no compilation or eval
 capability to a version-mismatched client.
 """.
@@ -917,7 +945,14 @@ handle_protocol(Data, SessionPid, State) ->
                     ),
                     {[{text, Restricted}, {close, 1008, <<"Restricted session">>}], State};
                 false ->
-                    dispatch_protocol_op(Op, Msg, SessionPid, State)
+                    %% BT-5727: every op, table-routed or served here, is
+                    %% checked against this connection's access grant.
+                    case beamtalk_repl_ops:check_access(Op, State#ws_state.grant) of
+                        ok ->
+                            dispatch_protocol_op(Op, Msg, SessionPid, State);
+                        {error, Refusal} ->
+                            {[{text, beamtalk_repl_json:encode_error(Refusal, Msg)}], State}
+                    end
             end;
         {error, DecodeError} ->
             ErrorJson = beamtalk_repl_json:format_error(DecodeError),

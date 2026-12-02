@@ -23,12 +23,18 @@ a repository and a `git` that is not installed all arrive that way.
 
 ## Paths and limits
 
-A `path` is checked by the shared path policy
-(`beamtalk_repl_paths:check_relative/1`) before git runs: relative, no `..`
-segment, no NUL byte, not the tree root itself (`.`). It is relative to the
-repository root, the form `git-status` reports (the project directory when it
-is the root). A refused path is an `invalid_argument` error and git is not
-started.
+Every op is confined to the workspace project (BT-5727). When the project is a
+subdirectory of a larger repository, `git-status` and `git-log` report only the
+project, `git-commit` refuses while a change outside the project is staged, and
+no path outside the project can be diffed, staged or reverted. See
+`beamtalk_git`'s moduledoc for how.
+
+A `path` is relative to the project root, the form `git-status` reports. It is
+checked by the shared path policy (`beamtalk_repl_paths`) before git runs:
+relative, no `..` segment, no NUL byte, not the tree root itself (`.`), and
+inside the project root once symlinks are followed. `git-diff` and
+`git-revert-file` also accept only a path `git-status` reports. A refused path
+is an `invalid_argument` error and git is not started.
 
 `git-stage` and `git-unstage` accept a directory (the Git panel stages an
 untracked directory by the `dir/` path `git-status` reports).
@@ -193,7 +199,7 @@ log_limit(_Other) ->
 refused_path(Op, Refusal) ->
     invalid(
         iolist_to_binary([Op, <<": ">>, refusal_text(Refusal)]),
-        <<"Pass a path relative to the repository root, as git-status reports it, without '..'.">>
+        <<"Pass a path relative to the project root, as git-status reports it, without '..'.">>
     ).
 
 -spec refusal_text(beamtalk_repl_paths:refusal()) -> binary().

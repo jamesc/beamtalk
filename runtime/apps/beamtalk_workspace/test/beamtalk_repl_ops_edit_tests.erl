@@ -47,7 +47,9 @@ edit_ops_test_() ->
             fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
-        {"reload-file of a missing file is a structured error", fun reload_file_missing/0}
+        {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
+        {"reload-file refuses a symlink out of the project",
+            fun reload_file_refuses_symlink_out_of_project/0}
     ]}.
 
 setup() ->
@@ -358,17 +360,49 @@ save_class_bad_path() ->
     }),
     ?assertMatch({error, #beamtalk_error{}}, Result).
 
+%% BT-5727: the path is relative to the project root, the form git-status
+%% reports, never to the node's cwd (the project here is a temp directory the
+%% node does not run in).
 reload_file_reloads() ->
-    File = "edit_ops_reload_tmp.bt",
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    {ok, Cwd} = file:get_cwd(),
+    ?assertNotEqual(filename:absname(Project), list_to_binary(Cwd)),
+    File = filename:join([Project, "src", "edit_ops_reload_tmp.bt"]),
+    ok = filelib:ensure_dir(File),
     ok = file:write_file(File, <<"Value subclass: EditOpsReloaded\n  v => 11\n">>),
     try
         ?assertEqual(
             {value, #{<<"classes">> => [<<"EditOpsReloaded">>]}},
-            request(<<"reload-file">>, #{<<"path">> => list_to_binary(File)})
+            request(<<"reload-file">>, #{<<"path">> => <<"src/edit_ops_reload_tmp.bt">>})
         ),
         ?assertEqual(11, current_v(<<"EditOpsReloaded">>))
     after
         _ = file:delete(File)
+    end.
+
+%% BT-5727: a symlink inside the project that leads outside it cannot carry a
+%% reload out of the project.
+reload_file_refuses_symlink_out_of_project() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    Outside = beamtalk_test_fs:tmp_dir("bt5727_reload_outside"),
+    ok = file:write_file(
+        filename:join(Outside, "Escaped.bt"), <<"Value subclass: EditOpsEscaped\n  v => 1\n">>
+    ),
+    Link = filename:join(Project, "escape"),
+    try
+        case file:make_symlink(Outside, Link) of
+            ok ->
+                ?assertMatch(
+                    {error, #beamtalk_error{kind = invalid_argument}},
+                    request(<<"reload-file">>, #{<<"path">> => <<"escape/Escaped.bt">>})
+                );
+            {error, _} ->
+                %% No symlink privilege (Windows without developer mode).
+                ok
+        end
+    after
+        _ = file:delete(Link),
+        _ = file:del_dir_r(Outside)
     end.
 
 reload_file_missing() ->

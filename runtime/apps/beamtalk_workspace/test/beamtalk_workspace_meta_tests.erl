@@ -1415,39 +1415,39 @@ settings_int_and_binary_survive_restart_test() ->
         _ = file:delete(MetaFile)
     end.
 
-%%% git repo toplevel cache (set/get, project-path invalidation)
+%%% git repo prefix cache (set/get, project-path invalidation)
 
-git_toplevel_cache_roundtrips_test() ->
+git_prefix_cache_roundtrips_test() ->
     stop_if_running(),
     {ok, Pid} = beamtalk_workspace_meta:start_link(test_metadata()),
 
     %% Never-set ⇒ miss.
-    ?assertEqual(miss, beamtalk_workspace_meta:get_git_toplevel(<<"/bt_test/proj">>)),
+    ?assertEqual(miss, beamtalk_workspace_meta:get_git_prefix(<<"/bt_test/proj">>)),
 
-    %% After caching, the exact project path resolves to the stored toplevel.
-    ok = beamtalk_workspace_meta:set_git_toplevel(<<"/bt_test/proj">>, <<"/bt_test/repo">>),
+    %% After caching, the exact project path resolves to the stored prefix.
+    ok = beamtalk_workspace_meta:set_git_prefix(<<"/bt_test/proj">>, <<"/bt_test/repo">>),
     ok = beamtalk_test_wait:sync(beamtalk_workspace_meta),
     ?assertEqual(
         {ok, <<"/bt_test/repo">>},
-        beamtalk_workspace_meta:get_git_toplevel(<<"/bt_test/proj">>)
+        beamtalk_workspace_meta:get_git_prefix(<<"/bt_test/proj">>)
     ),
 
     %% A different project path misses — the cache self-invalidates on project
-    %% switch rather than returning a stale toplevel.
-    ?assertEqual(miss, beamtalk_workspace_meta:get_git_toplevel(<<"/bt_test/other">>)),
+    %% switch rather than returning a stale prefix.
+    ?assertEqual(miss, beamtalk_workspace_meta:get_git_prefix(<<"/bt_test/other">>)),
 
     %% Re-caching under a new project path overwrites the single entry.
-    ok = beamtalk_workspace_meta:set_git_toplevel(<<"/bt_test/other">>, <<"/bt_test/other_repo">>),
+    ok = beamtalk_workspace_meta:set_git_prefix(<<"/bt_test/other">>, <<"/bt_test/other_repo">>),
     ok = beamtalk_test_wait:sync(beamtalk_workspace_meta),
     ?assertEqual(
         {ok, <<"/bt_test/other_repo">>},
-        beamtalk_workspace_meta:get_git_toplevel(<<"/bt_test/other">>)
+        beamtalk_workspace_meta:get_git_prefix(<<"/bt_test/other">>)
     ),
-    ?assertEqual(miss, beamtalk_workspace_meta:get_git_toplevel(<<"/bt_test/proj">>)),
+    ?assertEqual(miss, beamtalk_workspace_meta:get_git_prefix(<<"/bt_test/proj">>)),
 
     gen_server:stop(Pid).
 
-git_toplevel_cache_not_persisted_test() ->
+git_prefix_cache_not_persisted_test() ->
     %% The toplevel cache is derived state living only in ETS — it must never be
     %% written to metadata.json, so it cannot be restored stale across restarts
     %% (or across machines, where the cached path would not exist).
@@ -1463,7 +1463,7 @@ git_toplevel_cache_not_persisted_test() ->
         },
         {ok, Pid} = beamtalk_workspace_meta:start_link(Init),
         %% Distinctive token unlikely to occur elsewhere in the metadata blob.
-        ok = beamtalk_workspace_meta:set_git_toplevel(
+        ok = beamtalk_workspace_meta:set_git_prefix(
             <<"/bt_test/gittop">>, <<"/bt_test/repo_toplevel_token">>
         ),
         %% terminate/2 persists synchronously on stop.
@@ -1476,15 +1476,15 @@ git_toplevel_cache_not_persisted_test() ->
         _ = file:delete(MetaFile)
     end.
 
-git_toplevel_cache_miss_when_not_started_test() ->
+git_prefix_cache_miss_when_not_started_test() ->
     stop_if_running(),
     %% No server: lookup gracefully misses rather than crashing.
-    ?assertEqual(miss, beamtalk_workspace_meta:get_git_toplevel(<<"/x">>)).
+    ?assertEqual(miss, beamtalk_workspace_meta:get_git_prefix(<<"/x">>)).
 
-set_git_toplevel_when_not_started_test() ->
+set_git_prefix_when_not_started_test() ->
     stop_if_running(),
     %% No server: the cast helper returns ok without spawning a server.
-    ?assertEqual(ok, beamtalk_workspace_meta:set_git_toplevel(<<"/x">>, <<"/y">>)).
+    ?assertEqual(ok, beamtalk_workspace_meta:set_git_prefix(<<"/x">>, <<"/y">>)).
 
 %%% Class source persistence round-trip (covers class_sources restore branch)
 
