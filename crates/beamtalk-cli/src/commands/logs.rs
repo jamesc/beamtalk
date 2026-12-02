@@ -290,7 +290,7 @@ fn tail_follow(
 }
 
 /// Number of existing lines `--follow` prints before streaming (like `tail -f`).
-const FOLLOW_BACKLOG_LINES: usize = 0;
+const FOLLOW_BACKLOG_LINES: usize = 10;
 
 /// Core of [`tail_follow`]: `emit` receives each line; the loop ends when
 /// `keep_going` returns false (always true in production).
