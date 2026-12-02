@@ -14,8 +14,8 @@
 #                     tested bytes) and does not rebuild; without `tag` it
 #                     packages a fresh one (an independent, LSP-only release).
 #                     Callable only from promote.yml once RELEASE_PUBLISH_MODE=
-#                     promote (scripts/ci/publish-guard.sh); until then
-#                     release.yml's interim-publish job calls it after a tag
+#                     promote (scripts/ci/publish-guard.sh); with it
+#                     explicitly `legacy`, release.yml's interim-publish job calls it after a tag
 #                     push, as the release used to. A publish without the
 #                     VSCE_PAT secret fails the run.
 #
@@ -218,6 +218,7 @@ jobs:
             editors/vscode/package.json
             editors/vscode/package-lock.json
             scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
