@@ -157,7 +157,8 @@ cookie in `BT_WORKSPACE_COOKIE_FILE` (the workspace's own file, or a secret your
 secret-management path mounts). Pass a path, not the cookie: an environment
 variable is inherited by every process Phoenix starts. `BT_WORKSPACE_COOKIE`
 (the cookie itself) is still accepted; Phoenix moves it out of its environment
-at boot. **It is never sent to a browser** (browser ↔
+when the application starts, but processes started before that (the release
+scripts, the VM's own helpers) still see it, so prefer the file. **It is never sent to a browser** (browser ↔
 Phoenix is HTTPS only; the cookie is used solely for the Phoenix ↔ workspace dist
 link).
 
@@ -186,13 +187,24 @@ docker run --network host \
   -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
   -e PHX_HOST=ide.example.com \
   -e BT_WORKSPACE_NODE="beamtalk_workspace_ws@localhost" \
-  -v ~/.beamtalk/workspaces/ws/cookie:/run/secrets/bt_cookie:ro \
+  -v /srv/beamtalk-ide/bt_cookie:/run/secrets/bt_cookie:ro \
   -e BT_WORKSPACE_COOKIE_FILE=/run/secrets/bt_cookie \
   -e BT_OIDC_ISSUER=https://idp.example.com \
   -e BT_OIDC_CLIENT_ID=beamtalk-ide \
   -e BT_OIDC_CLIENT_SECRET="$BT_OIDC_CLIENT_SECRET" \
   ghcr.io/jamesc/beamtalk-ide:0.6.0
 ```
+
+The container runs as uid 1000, and the workspace's own cookie file is
+private to your user (mode 0600), so mount a copy that uid can read, for
+example:
+
+```sh
+sudo install -D -m 0400 -o 1000 ~/.beamtalk/workspaces/ws/cookie /srv/beamtalk-ide/bt_cookie
+```
+
+Re-copy it when the cookie changes. A Docker or Kubernetes secret with the
+same owner works too.
 
 `--network host` co-locates the container with the workspace so the Phoenix ↔
 workspace **Erlang distribution link stays on loopback** (ADR 0091 Decision 5);

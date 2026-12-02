@@ -80,7 +80,8 @@ defmodule BtAttach.BeamtalkHome do
          {:ok, node} <- read_node_name(meta),
          {:ok, cookie} <- File.read(cookie_file),
          true <- String.trim(cookie) != "" || {:error, "The cookie file #{cookie_file} is empty."} do
-      {:ok, node, cookie_file}
+      # Absolute: bin/server changes directory before the front reads it.
+      {:ok, node, Path.expand(cookie_file)}
     else
       {:error, reason} when is_binary(reason) -> {:error, reason}
       {:error, reason} -> {:error, "Could not read workspace '#{id}': #{inspect(reason)}"}

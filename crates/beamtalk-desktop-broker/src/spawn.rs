@@ -657,7 +657,10 @@ fn build_launch_command(config: &SpawnConfig, port_file: &Path) -> Result<Comman
     // fail fast on a missing or empty file.
     beamtalk_workspace::read_cookie_file(&config.workspace_id)?
         .ok_or_else(|| BrokerError::MissingCookie(config.workspace_id.clone()))?;
-    let cookie_file = beamtalk_workspace::workspace_dir(&config.workspace_id)?.join("cookie");
+    // Absolute: the command runs from the release root (below), and a
+    // relative BEAMTALK_HOME would otherwise resolve against it.
+    let cookie_file =
+        std::path::absolute(beamtalk_workspace::cookie_file_path(&config.workspace_id)?)?;
 
     let mut cmd = Command::new(&config.launcher);
     cmd.arg("start");
@@ -1239,9 +1242,11 @@ mod tests {
             std::fs::read_to_string(cookie_file).unwrap().trim(),
             "testcookie123"
         );
+        // An inherited legacy value is removed, not merely left unset here.
         assert!(
-            !envs.contains_key("BT_WORKSPACE_COOKIE"),
-            "the cookie must not be passed in the environment"
+            cmd.get_envs()
+                .any(|(k, v)| k == std::ffi::OsStr::new("BT_WORKSPACE_COOKIE") && v.is_none()),
+            "the broker must remove an inherited BT_WORKSPACE_COOKIE"
         );
         assert!(
             !envs.values().any(|v| v.contains("testcookie123")),

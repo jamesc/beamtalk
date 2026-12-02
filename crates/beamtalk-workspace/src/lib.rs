@@ -599,6 +599,25 @@ pub fn read_cookie_file(workspace_id: &str) -> Result<Option<String>> {
     read_cookie_file_under(&workspaces_base_dir()?, workspace_id)
 }
 
+/// The path of a workspace's cookie file (which may not exist yet).
+///
+/// # Errors
+///
+/// Returns an error if the home directory cannot be determined or the ID is
+/// invalid.
+pub fn cookie_file_path(workspace_id: &str) -> Result<PathBuf> {
+    cookie_file_path_in(&workspaces_base_dir()?, workspace_id)
+}
+
+/// [`cookie_file_path`] under an explicit `workspaces_root`.
+///
+/// # Errors
+///
+/// Returns an error if the ID is invalid.
+pub fn cookie_file_path_in(workspaces_root: &Path, workspace_id: &str) -> Result<PathBuf> {
+    Ok(workspace_dir_in(workspaces_root, workspace_id)?.join("cookie"))
+}
+
 /// [`read_cookie_file`] under an explicit `workspaces_root`.
 ///
 /// # Errors
@@ -608,7 +627,7 @@ pub fn read_cookie_file_under(
     workspaces_root: &Path,
     workspace_id: &str,
 ) -> Result<Option<String>> {
-    let cookie_path = workspace_dir_in(workspaces_root, workspace_id)?.join("cookie");
+    let cookie_path = cookie_file_path_in(workspaces_root, workspace_id)?;
 
     let content = match fs::read_to_string(&cookie_path) {
         Ok(content) => content,

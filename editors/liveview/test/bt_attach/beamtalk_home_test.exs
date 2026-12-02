@@ -56,6 +56,20 @@ defmodule BtAttach.BeamtalkHomeTest do
                BeamtalkHome.workspace_env("ws1", env)
     end
 
+    # BT-5730: bin/server changes directory before the front reads the file,
+    # so the path must not depend on the current directory.
+    test "the cookie file path is absolute under a relative BEAMTALK_HOME", %{root: root} do
+      make_workspace(root, "ws4", ~s({"node_name": "n@localhost"}))
+      relative = Path.relative_to(root, File.cwd!(), force: true)
+      assert Path.type(relative) == :relative
+
+      assert {:ok, _, cookie_file} =
+               BeamtalkHome.workspace_env("ws4", %{"BEAMTALK_HOME" => relative})
+
+      assert Path.type(cookie_file) == :absolute
+      assert cookie_file == Path.join([root, "workspaces", "ws4", "cookie"])
+    end
+
     # BT-5730: the front gets the cookie file's path, never the cookie, so an
     # empty file is refused here rather than at the first connect.
     test "an empty cookie file is an error", %{root: root, env: env} do

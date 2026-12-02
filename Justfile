@@ -502,7 +502,7 @@ dist-liveview:
     mix phx.digest.clean --all
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Output "✅ LiveView IDE release ready in dist-liveview/"
-    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
+    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
     Write-Output "   (no bin\server equivalent — beamtalk-desktop-broker's Windows spawn path sets these directly, BT-2988)"
 
 # Usage: just dist-desktop-platform appimage,deb

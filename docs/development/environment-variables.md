@@ -103,7 +103,7 @@ Read by `config/runtime.exs` and the `bt_attach` application.
 | `BT_IDE_CONFIG` | Path of the IDE config file (`ide.toml`) read by the desktop broker. |
 | `BT_WORKSPACE_NODE` | Workspace node to attach to; default `beamtalk_workspace_spike@localhost`. |
 | `BT_WORKSPACE_COOKIE_FILE` | LiveView front: path of a file holding the workspace node's cookie (normally `~/.beamtalk/workspaces/<id>/cookie`, or a mounted secret). Preferred over `BT_WORKSPACE_COOKIE`. |
-| `BT_WORKSPACE_COOKIE` | LiveView front: the workspace node's cookie itself. Still accepted; the front moves it out of its OS environment at boot so the processes it starts do not inherit it. Prefer `BT_WORKSPACE_COOKIE_FILE`. |
+| `BT_WORKSPACE_COOKIE` | LiveView front: the workspace node's cookie itself. Still accepted; the front moves it out of its OS environment when the application starts, so the processes it starts after that do not inherit it (ones started earlier, such as the release scripts, do). Prefer `BT_WORKSPACE_COOKIE_FILE`. |
 | `BT_WORKSPACE_ID_ARG` | Workspace id handed to the `beamtalk_home` eval, never interpolated into the eval string. |
 | `BT_OIDC_ISSUER` | OIDC override of the config file's issuer. |
 | `BT_OIDC_CLIENT_ID` | OIDC client id override. |

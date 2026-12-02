@@ -256,6 +256,8 @@ fn bad_cookie_readiness_resolves_within_the_default_budget() {
     let mut cmd = Command::new(launcher());
     cmd.env("BT_WORKSPACE_NODE", &node_name);
     cmd.env("BT_WORKSPACE_COOKIE", "bt3004-deliberately-wrong-cookie");
+    // The cookie file, if the environment names one, would win (BT-5730).
+    cmd.env_remove("BT_WORKSPACE_COOKIE_FILE");
     cmd.env("PORT", "0");
     cmd.env(port::PORT_FILE_ENV, &port_file);
     cmd.env("BT_ATTACH_BIND_IP", "127.0.0.1");

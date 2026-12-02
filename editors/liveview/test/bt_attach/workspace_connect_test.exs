@@ -43,10 +43,19 @@ defmodule BtAttach.WorkspaceConnectTest do
     # moduledoc. The no-arg form tolerates an already-gone mock; the 1-arg
     # form raises {not_mocked, _} on it.
     on_exit(fn -> :meck.unload() end)
-    # BT-5730: a cookie adopted from BT_WORKSPACE_COOKIE by an earlier test
-    # would otherwise outlive that test's env restore.
-    BtAttach.Workspace.forget_adopted_cookie()
-    on_exit(fn -> BtAttach.Workspace.forget_adopted_cookie() end)
+    # BT-5730: these tests drive the cookie through BT_WORKSPACE_COOKIE, so
+    # clear the file setting (which wins) and the cookie the app adopted at
+    # boot, and put both back afterwards.
+    adopted = Workspace.adopted_cookie()
+    cookie_file = System.get_env("BT_WORKSPACE_COOKIE_FILE")
+    Workspace.restore_adopted_cookie(nil)
+    System.delete_env("BT_WORKSPACE_COOKIE_FILE")
+
+    on_exit(fn ->
+      Workspace.restore_adopted_cookie(adopted)
+      if cookie_file, do: System.put_env("BT_WORKSPACE_COOKIE_FILE", cookie_file)
+    end)
+
     :ok
   end
 
@@ -98,6 +107,34 @@ defmodule BtAttach.WorkspaceConnectTest do
 
       assert Workspace.connect() ==
                {:error, {:connect_failed, Workspace.node_name(), :ignored}}
+    end
+  end
+
+  describe "connect/0 — BT_WORKSPACE_COOKIE_FILE cannot be used (BT-5730)" do
+    test "a missing file fails the connect, and readiness says why" do
+      missing = Path.join(System.tmp_dir!(), "bt5730-none-#{System.unique_integer([:positive])}")
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", missing)
+      on_exit(fn -> System.delete_env("BT_WORKSPACE_COOKIE_FILE") end)
+
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(Node, :connect, fn _node -> flunk("must not connect without the cookie") end)
+
+      assert Workspace.connect() == {:error, {:cookie_unreadable, missing, :enoent}}
+      assert Workspace.readiness() == {:error, :cookie_unreadable}
+    end
+
+    test "an empty file fails the connect" do
+      path = Path.join(System.tmp_dir!(), "bt5730-empty-#{System.unique_integer([:positive])}")
+      File.write!(path, "\n")
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", path)
+
+      on_exit(fn ->
+        System.delete_env("BT_WORKSPACE_COOKIE_FILE")
+        File.rm(path)
+      end)
+
+      :meck.expect(Node, :alive?, fn -> true end)
+      assert Workspace.connect() == {:error, {:cookie_unreadable, path, :empty}}
     end
   end
 

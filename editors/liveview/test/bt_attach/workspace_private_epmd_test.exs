@@ -110,7 +110,9 @@ defmodule BtAttach.WorkspacePrivateEpmdTest do
           env: [
             {~c"ERL_EPMD_PORT", String.to_charlist(port_str)},
             {~c"BT_WORKSPACE_NODE", String.to_charlist("#{target}@localhost")},
-            {~c"BT_WORKSPACE_COOKIE", @cookie}
+            {~c"BT_WORKSPACE_COOKIE", @cookie},
+            # A cookie file named in this environment would win (BT-5730).
+            {~c"BT_WORKSPACE_COOKIE_FILE", false}
           ],
           connection: :standard_io
         })

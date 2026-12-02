@@ -15,16 +15,18 @@ defmodule BtAttach.CookieProvisioningTest do
       {System.get_env("BT_WORKSPACE_NODE"), System.get_env("BT_WORKSPACE_COOKIE"),
        System.get_env("BT_WORKSPACE_COOKIE_FILE")}
 
+    adopted = BtAttach.Workspace.adopted_cookie()
+
     on_exit(fn ->
       {node, cookie, cookie_file} = saved
       put_or_delete("BT_WORKSPACE_NODE", node)
       put_or_delete("BT_WORKSPACE_COOKIE", cookie)
       put_or_delete("BT_WORKSPACE_COOKIE_FILE", cookie_file)
-      BtAttach.Workspace.forget_adopted_cookie()
+      BtAttach.Workspace.restore_adopted_cookie(adopted)
     end)
 
     System.delete_env("BT_WORKSPACE_COOKIE_FILE")
-    BtAttach.Workspace.forget_adopted_cookie()
+    BtAttach.Workspace.restore_adopted_cookie(nil)
     :ok
   end
 
@@ -69,6 +71,16 @@ defmodule BtAttach.CookieProvisioningTest do
 
       assert {:error, ^missing, :enoent} = BtAttach.Workspace.workspace_cookie()
       refute BtAttach.Workspace.cookie_configured?()
+    end
+
+    test "a leading ~ in the path is expanded" do
+      home = System.user_home!()
+      name = ".bt5730-cookie-#{System.unique_integer([:positive])}"
+      File.write!(Path.join(home, name), "tilde-cookie")
+      on_exit(fn -> File.rm(Path.join(home, name)) end)
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", "~/" <> name)
+
+      assert BtAttach.Workspace.workspace_cookie() == {:ok, "tilde-cookie"}
     end
 
     test "a BT_WORKSPACE_COOKIE value is used but leaves the OS environment" do
