@@ -106,6 +106,7 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
   late state: first :: Integer
   late state: second :: Integer
   state: count :: Integer = 0
+  state: other :: Object = 0
 
   assignedBoth -> List =>
     self.first := 1
@@ -133,6 +134,23 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
     #(self.first, self.second)
 
   + other => self clearField: #first
+
+  clearedByOtherBinary -> List =>
+    self.first := 1
+    self.second := 2
+    self.other + 1
+    #(self.first, self.second)
+
+  clearedByInterpolation -> List =>
+    self.first := 1
+    self.second := 2
+    x := \"{self.other}\"
+    #(self.first, self.second)
+
+  operandsReadBeforeTheSend -> List =>
+    self.first := 1
+    self.second := 2
+    #(self.first + self.second, self.second)
 
   clearedBySelfSend -> List =>
     self.first := 1
@@ -203,6 +221,8 @@ fn maybe_assigned_and_unassigned_late_reads_keep_the_temp() {
         "clearedBeforeRead",
         "clearedBySelfSend",
         "clearedByBinarySelfSend",
+        "clearedByOtherBinary",
+        "clearedByInterpolation",
     ] {
         let f = function_text(&code, sel);
         assert!(
@@ -222,10 +242,21 @@ fn unassignable_slots_and_escaped_blocks_keep_the_guard() {
         "clearedBeforeRead",
         "clearedBySelfSend",
         "clearedByBinarySelfSend",
+        "clearedByOtherBinary",
+        "clearedByInterpolation",
     ] {
         let f = function_text(&code, sel);
         assert!(f.contains("'maps':'find'('first'"), "{sel}:\n{f}");
     }
     let f = function_text(&code, "escapedBlock");
     assert!(!f.contains("'maps':'get'('first'"), "escapedBlock:\n{f}");
+}
+
+/// The atomic operands of a statement's only send are read before it runs, so
+/// `self.first + self.second` over assigned fields stays bare.
+#[test]
+fn atomic_operands_of_a_single_send_stay_stable() {
+    let code = codegen_named(ASSIGNED_SRC, "late_assigned");
+    let f = function_text(&code, "operandsReadBeforeTheSend");
+    assert!(!f.contains("'maps':'find'('first'"), "{f}");
 }

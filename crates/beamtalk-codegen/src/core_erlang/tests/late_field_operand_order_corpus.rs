@@ -176,15 +176,24 @@ fn late_reads_are_guarded_exactly_when_unassigned() {
             // A statement that may run user code (a send, a block) keeps every
             // read guarded; only a send-free `root` cell can lose the guard.
             let parts: Vec<&str> = name.split('_').collect();
+            let plain = |part: &str| ["late1", "late2", "eager", "local"].contains(&part);
             let send_free = parts[3] == "root"
                 && ["list", "map", "tuple", "binary"].contains(&parts[0])
-                && parts[1] != "send"
-                && parts[2] != "send";
-            let expect_guarded = !(assigned.contains(&field) && send_free);
-            assert_eq!(
-                guarded, expect_guarded,
-                "{name}: late read of {field} guarded={guarded}, assigned={assigned:?}"
-            );
+                && plain(parts[1])
+                && plain(parts[2]);
+            if !assigned.contains(&field) {
+                // An unassigned late read always keeps its guard.
+                assert!(
+                    guarded,
+                    "{name}: unassigned late read of {field} lost its guard"
+                );
+            } else if send_free {
+                // A send-free statement after the assignment reads it bare.
+                assert!(
+                    !guarded,
+                    "{name}: assigned late read of {field} kept its guard"
+                );
+            }
             checked += 1;
         }
     }
