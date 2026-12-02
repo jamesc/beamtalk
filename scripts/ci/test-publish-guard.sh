@@ -2,8 +2,10 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests scripts/ci/publish-guard.sh and scripts/ci/verify-release-assets.sh
-# (BT-5313), the latter against a stub `gh`.
+# Tests scripts/ci/publish-mode.sh (BT-5714), scripts/ci/publish-guard.sh and
+# scripts/ci/verify-release-assets.sh (BT-5313), the latter against a stub
+# `gh`, and that the workflows read RELEASE_PUBLISH_MODE only through
+# publish-mode.sh.
 # shellcheck disable=SC2015  # pass/fail always return 0, so A && B || C is if/else here
 set -euo pipefail
 
@@ -28,7 +30,40 @@ guard() {
 PROMOTE="o/r/.github/workflows/promote.yml@refs/heads/main"
 RELEASE="o/r/.github/workflows/release.yml@refs/tags/v0.6.0"
 
-guard - "${RELEASE}" && pass "unset mode is legacy: release.yml may publish" || fail "unset mode refused release.yml"
+# ─── publish-mode.sh: exact, fail closed (BT-5714) ──────────────────────
+# mode <value|->: stdout of publish-mode.sh, or "ERR" when it exits non-zero
+mode() {
+    if [ "$1" = - ]; then
+        env -u RELEASE_PUBLISH_MODE -u GITHUB_OUTPUT "${here}/publish-mode.sh" 2>/dev/null || echo ERR
+    else
+        RELEASE_PUBLISH_MODE="$1" env -u GITHUB_OUTPUT "${here}/publish-mode.sh" 2>/dev/null || echo ERR
+    fi
+}
+[ "$(mode promote)" = promote ] && pass "mode: promote" || fail "mode: promote not accepted"
+[ "$(mode legacy)" = legacy ] && pass "mode: explicit legacy" || fail "mode: legacy not accepted"
+for bad in - "" Promote PROMOTE Legacy "promote " " legacy" legcy promoted "promote
+legacy"; do
+    [ "$(mode "${bad}")" = ERR ] && pass "mode: '${bad}' is refused" || fail "mode: '${bad}' was accepted as $(mode "${bad}")"
+done
+err="$(env -u RELEASE_PUBLISH_MODE "${here}/publish-mode.sh" 2>&1 >/dev/null || true)"
+grep -q "'promote'" <<<"${err}" && grep -q "'legacy'" <<<"${err}" \
+    && pass "mode: the unset error names the accepted values" || fail "mode: unset error does not name the accepted values: ${err}"
+err="$(RELEASE_PUBLISH_MODE=Promote "${here}/publish-mode.sh" 2>&1 >/dev/null || true)"
+grep -q "Promote" <<<"${err}" && grep -q "'promote'" <<<"${err}" && grep -q "'legacy'" <<<"${err}" \
+    && pass "mode: an unknown value's error shows it and the accepted values" || fail "mode: unknown-value error unclear: ${err}"
+: > "${tmp}/out"
+RELEASE_PUBLISH_MODE=promote GITHUB_OUTPUT="${tmp}/out" "${here}/publish-mode.sh" >/dev/null
+[ "$(cat "${tmp}/out")" = "mode=promote" ] && pass "mode: written to GITHUB_OUTPUT" || fail "mode: GITHUB_OUTPUT holds '$(cat "${tmp}/out")'"
+: > "${tmp}/out"
+RELEASE_PUBLISH_MODE=bogus GITHUB_OUTPUT="${tmp}/out" "${here}/publish-mode.sh" >/dev/null 2>&1 || true
+[ ! -s "${tmp}/out" ] && pass "mode: nothing written to GITHUB_OUTPUT on refusal" || fail "mode: refusal wrote '$(cat "${tmp}/out")'"
+
+# ─── publish-guard.sh ────────────────────────────────────────────────────
+guard - "${RELEASE}" && fail "unset mode: release.yml was allowed (fails open)" || pass "unset mode is refused"
+guard "" "${RELEASE}" && fail "empty mode: release.yml was allowed" || pass "empty mode is refused"
+guard Promote "${PROMOTE}" && fail "'Promote': promote.yml was allowed" || pass "'Promote' is refused (exact match)"
+guard Promote "${RELEASE}" && fail "'Promote': release.yml was allowed" || pass "'Promote' is refused for release.yml"
+guard Legacy "${RELEASE}" && fail "'Legacy': release.yml was allowed" || pass "'Legacy' is refused (exact match)"
 guard legacy "${RELEASE}" && pass "legacy: release.yml may publish" || fail "legacy refused release.yml"
 guard promote "${PROMOTE}" && pass "promote: promote.yml on main may publish" || fail "promote refused promote.yml on main"
 guard promote "${RELEASE}" && fail "promote: release.yml was allowed" || pass "promote: release.yml is refused"
@@ -47,6 +82,29 @@ guard promote "o/r/.github/workflows/nightly.yml@refs/heads/feature" rolling \
 guard promote "${RELEASE}" rolling && fail "promote: release.yml was allowed (rolling)" || pass "promote: release.yml is refused (rolling)"
 guard promote "${PROMOTE}" bogus && fail "an unknown kind was allowed" || pass "an unknown kind is refused"
 guard bogus "${PROMOTE}" && fail "an unknown mode was allowed" || pass "an unknown mode is refused"
+guard - "${NIGHTLY}" rolling && fail "unset mode: nightly.yml was allowed (rolling)" || pass "unset mode is refused (rolling)"
+
+# ─── Workflows read the variable only through publish-mode.sh ───────────
+# A workflow `if:` comparing vars.RELEASE_PUBLISH_MODE is a second parser: `!=
+# 'promote'` fails open when the variable is unset, and `==` ignores case. The
+# only allowed use is handing the variable to a step as RELEASE_PUBLISH_MODE.
+wf="${here}/../../.github/workflows"
+stray="$(grep -n "vars\.RELEASE_PUBLISH_MODE" "${wf}"/*.yml \
+    | grep -v -E ":[[:space:]]+RELEASE_PUBLISH_MODE: \\\$\{\{ vars\.RELEASE_PUBLISH_MODE \}\}$" || true)"
+[ -z "${stray}" ] && pass "workflows read RELEASE_PUBLISH_MODE only as a step env" \
+    || fail "workflows compare RELEASE_PUBLISH_MODE outside publish-mode.sh:
+${stray}"
+# publish-guard.sh runs publish-mode.sh beside it: a sparse checkout of the
+# guard must check that out too.
+missing=0
+for f in "${wf}"/*.yml; do
+    if grep -q -E "^[[:space:]]+(sparse-checkout: )?scripts/ci/publish-guard\.sh$" "${f}" \
+        && ! grep -q -E "^[[:space:]]+(sparse-checkout: )?scripts/ci/publish-mode\.sh$" "${f}"; then
+        fail "$(basename "${f}"): sparse-checks-out publish-guard.sh without publish-mode.sh"
+        missing=1
+    fi
+done
+[ "${missing}" -eq 1 ] || pass "sparse checkouts of publish-guard.sh include publish-mode.sh"
 
 # ─── verify-release-assets.sh ────────────────────────────────────────────
 # The stub copies the files of ${tmp}/release/<case>/ that match --pattern.
@@ -105,4 +163,4 @@ mkdir -p "${tmp}/release/empty"
 verify empty 1 && fail "no assets accepted" || pass "no assets are refused"
 
 [ "${failures}" -eq 0 ] || { echo "${failures} failure(s)" >&2; exit 1; }
-echo "all publish-guard / verify-release-assets tests passed"
+echo "all publish-mode / publish-guard / verify-release-assets tests passed"

@@ -20,8 +20,8 @@
 #   publish           (`publish` + `image` + `version`) retags the given digest
 #                     as :<version> and :latest. No build. Callable only from
 #                     promote.yml once RELEASE_PUBLISH_MODE=promote
-#                     (scripts/ci/publish-guard.sh); until then release.yml's
-#                     interim-publish job calls it, as the release used to.
+#                     (scripts/ci/publish-guard.sh); with it explicitly `legacy`
+#                     release.yml's interim-publish job calls it, as the release used to.
 #
 # Trigger modes:
 #   - pull_request (Dockerfile-related paths): build only, verifies the image
@@ -221,7 +221,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci/publish-guard.sh
+          sparse-checkout: |
+            scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
