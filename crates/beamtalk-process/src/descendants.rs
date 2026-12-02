@@ -59,11 +59,17 @@ pub fn contain() -> std::io::Result<()> {
 /// nothing or `reap_within` has passed. Windows: a no-op ([`contain`]
 /// covers it).
 ///
+/// Closes the [`spawn_gate`](crate::spawn_gate) first, so spawn sites that use
+/// it start nothing new once this is called.
+///
 /// Best effort: a process table that cannot be read leaves the tree alone,
 /// and a thread that spawns between the last walk and the process exiting
 /// is not seen. Call it only on the way out — it reaps children other code
 /// in the process may still hold a `Child` handle for.
 pub fn kill_and_reap(reap_within: Duration) {
+    // Close first: a spawn site that goes through the gate can no longer add
+    // to the tree being walked (BT-5629), on every OS.
+    crate::spawn_gate::close();
     #[cfg(unix)]
     unix::kill_and_reap(reap_within);
     #[cfg(not(unix))]
@@ -400,6 +406,67 @@ mod tests {
             // sleep: polling for init to reap the killed grandchild.
             std::thread::sleep(Duration::from_millis(10));
         }
+        println!("helper ok");
+    }
+
+    /// BT-5629: a thread that starts its next child a while after the last
+    /// one died (an `erl` probe chain on a loaded machine) must not slip a
+    /// process past `kill_and_reap`. The spawner here waits far longer than
+    /// the walk's settle time before each spawn; the gate refuses it.
+    #[test]
+    fn kill_and_reap_leaves_no_child_a_slow_spawner_starts_later() {
+        if std::env::var_os("BT_DESCENDANTS_HELPER").is_some() {
+            return;
+        }
+        let out = Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "descendants::tests::helper_slow_spawner",
+                "--nocapture",
+                "--include-ignored",
+            ])
+            .env("BT_DESCENDANTS_HELPER", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run helper");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("helper ok"),
+            "helper failed: {stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "run by kill_and_reap_leaves_no_child_a_slow_spawner_starts_later in a child process"]
+    fn helper_slow_spawner() {
+        if std::env::var_os("BT_DESCENDANTS_HELPER").is_none() {
+            return;
+        }
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            loop {
+                let mut cmd = Command::new("sleep");
+                cmd.arg("300");
+                let Ok(mut child) = crate::spawn_gate::spawn(&mut cmd) else {
+                    return;
+                };
+                let _ = started_tx.send(());
+                let _ = child.wait();
+                // sleep: a spawner thread that is slow to start its next
+                // child, longer than the walk's settle time.
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        });
+        started_rx.recv().expect("first child started");
+
+        kill_and_reap(Duration::from_secs(5));
+
+        // sleep: let the spawner run its next iteration; it must find the gate closed.
+        std::thread::sleep(Duration::from_millis(1200));
+        let (table, _) = unix::ps_table().expect("run ps");
+        let left = descendants_of(std::process::id(), &table);
+        assert!(left.is_empty(), "children outlived kill_and_reap: {left:?}");
         println!("helper ok");
     }
 

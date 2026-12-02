@@ -70,10 +70,45 @@ fn alive(pid: u32) -> bool {
     !stat.is_empty() && !stat.starts_with('Z')
 }
 
+/// Open a file and ask hover, completion and documentSymbol, as uat's
+/// `lsp/hover`, `lsp/completion` and `lsp/document_symbol` do (ids 10-13),
+/// waiting for each reply before `shutdown`.
+fn send_navigation_requests(
+    stdin: &mut std::process::ChildStdin,
+    rx: &std::sync::mpsc::Receiver<serde_json::Value>,
+    root: &Path,
+) {
+    let uri = format!("file://{}/Counter.bt", root.to_string_lossy());
+    let text = "Object subclass: Counter\n  increment => 1\n";
+    support::send(
+        stdin,
+        &serde_json::json!({"jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "languageId": "beamtalk", "version": 1, "text": text}}}),
+    );
+    let at =
+        serde_json::json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 3}});
+    for (id, method, params) in [
+        (10, "textDocument/hover", at.clone()),
+        (11, "textDocument/completion", at),
+        (
+            12,
+            "textDocument/documentSymbol",
+            serde_json::json!({"textDocument": {"uri": uri}}),
+        ),
+    ] {
+        support::send(
+            stdin,
+            &serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        );
+        let reply = support::reply(rx, id);
+        assert!(reply.get("error").is_none(), "{method} failed: {reply}");
+    }
+}
+
 /// Run the uat steps against a server whose `erl` is the shim, with `root`
 /// as the workspace root (`None`: AST mode), and assert no logged BEAM
 /// survives the server.
-fn assert_no_beam_outlives_the_server(root: Option<&Path>) {
+fn assert_no_beam_outlives_the_server(root: Option<&Path>, with_requests: bool) {
     let scratch = tempfile::tempdir().expect("tempdir");
     let shim_dir = scratch.path().join("bin");
     std::fs::create_dir(&shim_dir).expect("shim dir");
@@ -100,6 +135,9 @@ fn assert_no_beam_outlives_the_server(root: Option<&Path>) {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    if with_requests {
+        send_navigation_requests(&mut stdin, &rx, root.expect("workspace root"));
+    }
     support::shutdown_and_exit(&mut stdin, &rx);
     let status = support::wait_exit(&mut child, Duration::from_secs(10));
     drop(stdin);
@@ -120,10 +158,18 @@ fn assert_no_beam_outlives_the_server(root: Option<&Path>) {
 #[test]
 fn no_beam_outlives_exit_after_shutdown_with_a_workspace_bt_5641() {
     let project = tempfile::tempdir().expect("project");
-    assert_no_beam_outlives_the_server(Some(project.path()));
+    assert_no_beam_outlives_the_server(Some(project.path()), false);
 }
 
 #[test]
 fn no_beam_outlives_exit_after_shutdown_in_ast_mode_bt_5641() {
-    assert_no_beam_outlives_the_server(None);
+    assert_no_beam_outlives_the_server(None, false);
+}
+
+/// BT-5629: a normal `shutdown` + `exit` after hover, completion and
+/// documentSymbol leaves no BEAM behind either.
+#[test]
+fn no_beam_outlives_exit_after_navigation_requests_bt_5629() {
+    let project = tempfile::tempdir().expect("project");
+    assert_no_beam_outlives_the_server(Some(project.path()), true);
 }

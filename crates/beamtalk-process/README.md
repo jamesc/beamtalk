@@ -23,6 +23,10 @@ binaries need (BT-5195):
   and `kill_and_reap` (Unix: stop, kill and reap the whole descendant tree),
   so no process a binary started outlives it, however it exits (BT-5641).
   Used by `beamtalk-lsp`.
+- `spawn_gate`: `spawn` / `output` start a child through a process-wide gate
+  that `kill_and_reap` closes first, so nothing starts after the final walk
+  (BT-5629). Every spawn site that can run on an LSP background thread
+  (`beamtalk-core`'s `erl` probes, the LSP's OTP lib-dir probe) must use it.
 - `proc_stat`: `field`, the one parser for a Linux `/proc/<pid>/stat` line.
   Used by `descendants` and `beamtalk-workspace` (`pid_liveness`).
 - `winproc` (Windows): `processes` (the process table), `image_path` (a

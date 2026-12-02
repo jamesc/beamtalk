@@ -22,6 +22,8 @@
 //!   child *and* its pipes, which a descendant may hold open.
 //! - [`descendants`]: kill and reap every process a binary started before
 //!   it exits, on any OS (BT-5641).
+//! - [`spawn_gate`]: refuse new children once shutdown starts, so the
+//!   `descendants` walk is final (BT-5629).
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
 //! - `winproc` (Windows only): the process table, a process's executable
 //!   path and the TCP ports it listens on.
@@ -31,6 +33,7 @@ pub mod descendants;
 pub mod escalate;
 pub mod exit_code;
 pub mod proc_stat;
+pub mod spawn_gate;
 pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;

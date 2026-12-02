@@ -278,6 +278,7 @@ dependencies = [
  "beamtalk-build",
  "beamtalk-cerl-doc",
  "beamtalk-codegen",
+ "beamtalk-process",
  "beamtalk-workspace",
  "camino",
  "criterion",
