@@ -1074,7 +1074,28 @@ fn spawn_foreground_and_wait_for_ping_with_env(
     cookie: &str,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> ForegroundGuard {
-    let child = launcher_command(output_dir, name)
+    spawn_foreground_and_wait_for_ping_in(output_dir, name, node, cookie, env, None)
+}
+
+/// [`spawn_foreground_and_wait_for_ping_with_env`] with the `foreground` and
+/// every `ping` run from `cwd` when given (BT-5381: an operator, and uat,
+/// run the launcher from inside the release directory).
+fn spawn_foreground_and_wait_for_ping_in(
+    output_dir: &std::path::Path,
+    name: &str,
+    node: &str,
+    cookie: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    cwd: Option<&std::path::Path>,
+) -> ForegroundGuard {
+    let launcher = || {
+        let mut cmd = launcher_command(output_dir, name);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        }
+        cmd
+    };
+    let child = launcher()
         .arg("foreground")
         .envs(env.iter().copied())
         .env("RELEASE_NODE", node)
@@ -1111,7 +1132,7 @@ fn spawn_foreground_and_wait_for_ping_with_env(
                 "bin/<name> foreground exited early: {status:?}\nstdout={stdout}\nstderr={stderr}"
             );
         }
-        let ping = launcher_command(output_dir, name)
+        let ping = launcher()
             .arg("ping")
             .envs(env.iter().copied())
             .env("RELEASE_NODE", node)
@@ -1216,7 +1237,24 @@ fn stop_and_wait_for_exit_with_env(
     cookie: &str,
     env: &[(&str, &std::ffi::OsStr)],
 ) {
-    let stop = launcher_command(output_dir, name)
+    stop_and_wait_for_exit_in(foreground, output_dir, name, node, cookie, env, None);
+}
+
+/// [`stop_and_wait_for_exit_with_env`] with `stop` run from `cwd` when given.
+fn stop_and_wait_for_exit_in(
+    foreground: &mut ForegroundGuard,
+    output_dir: &std::path::Path,
+    name: &str,
+    node: &str,
+    cookie: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    cwd: Option<&std::path::Path>,
+) {
+    let mut stop = launcher_command(output_dir, name);
+    if let Some(cwd) = cwd {
+        stop.current_dir(cwd);
+    }
+    let stop = stop
         .arg("stop")
         .envs(env.iter().copied())
         .env("RELEASE_NODE", node)
@@ -1543,6 +1581,97 @@ fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
     }
 
     stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
+}
+
+/// BT-5381: an in-place restart upgrade (beamtalk-uat J4 "restart upgrade").
+/// The release is built into a fixed directory, booted, pinged and stopped,
+/// then built into the same directory again. The node's epmd outlives the
+/// node. On Windows it used to run from `<dir>\erts-*\bin`, so the directory
+/// could not be moved aside ("os error 32"). epmd runs on a private port
+/// (`ERL_EPMD_PORT`), as in the uat test, so that no epmd already running on
+/// the host can serve the node, and the test stops it at the end. On Windows
+/// the launcher runs with no `epmd.exe` on PATH, as on a host with no Erlang
+/// installed: it must then start a per-user copy of the bundled one. Every
+/// launcher verb runs from inside the release directory, as in uat: epmd
+/// inherits erl's working directory, and on Windows a process's working
+/// directory keeps that directory from being moved, just as its executable
+/// does.
+#[test]
+fn release_output_in_place_after_stop_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("deploy");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt5381_test_cookie_{}", std::process::id());
+    let node = format!("bt5381_node_{}", std::process::id());
+    let epmd = PrivateEpmd::new();
+    let epmd_port = epmd.0.to_string();
+    let path = path_without_epmd();
+    let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ERL_EPMD_PORT", epmd_port.as_ref())];
+    // A fresh LOCALAPPDATA, so every run makes the per-user epmd copy and
+    // leaves nothing behind.
+    let local_app_data = project.path().join("localappdata");
+    if cfg!(windows) {
+        env.push(("PATH", path.as_os_str()));
+        env.push(("LOCALAPPDATA", local_app_data.as_os_str()));
+    }
+
+    let mut foreground = spawn_foreground_and_wait_for_ping_in(
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+    stop_and_wait_for_exit_in(
+        &mut foreground,
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+
+    // The same output again, with epmd still running.
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("ERL_EPMD_PORT", &epmd_port)
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    // The new release boots in place and answers.
+    let mut foreground = spawn_foreground_and_wait_for_ping_in(
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+    stop_and_wait_for_exit_in(
+        &mut foreground,
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+}
+
+/// `PATH` without the directories that hold an `epmd.exe` (BT-5381).
+fn path_without_epmd() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let kept: Vec<_> = std::env::split_paths(&path)
+        .filter(|dir| !dir.join("epmd.exe").is_file())
+        .collect();
+    std::env::join_paths(kept).expect("PATH entries rejoin")
 }
 
 /// Write TLS distribution option files for the BT-5233 tests into `dir`, with

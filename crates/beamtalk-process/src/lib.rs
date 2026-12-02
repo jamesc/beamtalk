@@ -23,6 +23,8 @@
 //! - [`descendants`]: kill and reap every process a binary started before
 //!   it exits, on any OS (BT-5641).
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
+//! - `winproc` (Windows only): the process table, a process's executable
+//!   path and the TCP ports it listens on.
 
 pub mod bounded_output;
 pub mod descendants;
@@ -32,3 +34,5 @@ pub mod proc_stat;
 pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;
+#[cfg(windows)]
+pub mod winproc;

@@ -20,7 +20,8 @@ categories = ["development-tools"]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-# why: Win32 Job Object, thread-snapshot and process APIs behind `winjob`
+# why: Win32 Job Object, thread-snapshot and process APIs behind `winjob`,
+# and the process and TCP tables behind `winproc` (BT-5381)
 windows-sys.workspace = true
 
 [dev-dependencies]

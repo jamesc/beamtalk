@@ -362,6 +362,8 @@ The generated `bin/<name>` script (and `bin/<name>.cmd` on Windows) supports the
 
 The launcher enforces an OTP-major boot check — it refuses to start when the host OTP version is outside the build-major window declared in `otp-support.toml`.
 
+epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On Windows, `bin\<name>.cmd` has erl start it from outside the release directory, with its working directory outside it too, so a stopped release can be replaced in place with `beamtalk release --output <dir>`. It uses the host's `epmd.exe` on `PATH`, unless that one belongs to a beamtalk release, and otherwise a per-user copy of the bundled one in `%LOCALAPPDATA%\beamtalk\epmd\erts-<vsn>\`. It honours `ERL_EPMD_PORT`. A release built by an older beamtalk started epmd from `<dir>\erts-*\bin`, in the launcher's working directory. If such an epmd is still running, `beamtalk release --output <dir>` names it and prints how to stop it: `epmd -kill` with its port when no node is registered with it, or `taskkill` when its port cannot be found.
+
 ### Upgrade Preflight
 
 `beamtalk release --upgrade-from <prev-release-dir-or-tarball>` compares the new release's `shapes.json` and `beamtalk-provenance.json` against a previous release and prints a compatibility report:
