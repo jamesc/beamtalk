@@ -1,6 +1,6 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-"""Fixture tests for promote_verify.py (BT-5315).
+"""Fixture tests for promote_verify.py (BT-5315, BT-5713).
 
 A fake GitHub stands in for `gh api` and ghcr. Each test starts from a candidate
 that promotes and breaks one thing: the verifier must refuse for that reason
@@ -10,10 +10,12 @@ schemas/dispatch.ts, lib/handshake.ts).
 
 import copy
 import hashlib
+import io
 import json
 import os
 import tempfile
 import unittest
+import zipfile
 
 import promote_verify as pv
 
@@ -58,9 +60,18 @@ class FakeGitHub:
             "conclusion": "success",
             "display_title": "Gate · release · 0.6.0",
             "created_at": "2026-11-30T11:00:00Z",
+            "run_attempt": 1,
         }}
         self.digests = {}  # name -> digest GitHub reports, if it differs from the bytes
         self.downloads = []
+        # uat's run artifacts; the resolve artifact holds what the run tested.
+        self.artifacts = {RUN_ID: [
+            {"id": 900, "name": f"beamtalk-artifact-{RUN_ID}-1", "expired": False, "workflow_run": {"id": RUN_ID}},
+            {"id": 901, "name": "handshake-input-1", "expired": False, "workflow_run": {"id": RUN_ID}},
+        ]}
+        # artifact id -> its manifest.json (a dict), or (None, why) for an unreadable one
+        self.manifests = {900: good_manifest()}
+        self.manifest_reads = []
 
     def tag_commit(self, tag):
         return self.tags.get(tag)
@@ -86,6 +97,32 @@ class FakeGitHub:
     def gate_run(self, run_id):
         return self.runs.get(run_id)
 
+    def gate_artifacts(self, run_id):
+        return self.artifacts.get(run_id, [])
+
+    def gate_manifest(self, artifact):
+        self.manifest_reads.append(artifact["name"])
+        m = self.manifests.get(artifact["id"], (None, "the artifact has no manifest.json"))
+        return m if isinstance(m, tuple) else (copy.deepcopy(m), None)
+
+
+def good_manifest():
+    """uat's resolve manifest for the good candidate (beamtalk-uat schemas/manifest.ts)."""
+    return {
+        "schemaVersion": 1,
+        "source": "payload",
+        "channel": "release",
+        "version": "0.6.0",
+        "tag": "v0.6.0",
+        "sha": SHA,
+        "otp": {"min-major": 27, "max-major": 28},
+        "assets": {name: {"sha256": sha256(data), "size": len(data)} for name, data in BYTES.items()},
+        "toolchains": {"linux-x86_64": "beamtalk-0.6.0-linux-x86_64.tar.gz",
+                       "windows-x86_64": "beamtalk-0.6.0-windows-x86_64.zip"},
+        "unverified": [],
+        "ide_image": f"{IMAGE_REPO}@{DIGEST}",
+    }
+
 
 def good_payload():
     return {
@@ -104,8 +141,8 @@ class VerifyTest(unittest.TestCase):
         self.gh = FakeGitHub()
         self.payload = good_payload()
 
-    def verify(self, waiver=False):
-        return pv.verify(self.payload, self.gh, IMAGE_REPO, waiver=waiver)
+    def verify(self, waiver=False, record=None):
+        return pv.verify(self.payload, self.gh, IMAGE_REPO, waiver=waiver, record=record)
 
     def assertRefused(self, fragment):
         problems = self.verify()
@@ -195,6 +232,7 @@ class VerifyTest(unittest.TestCase):
     def test_null_ide_image_skips_the_image_check(self):
         self.payload["ide_image"] = None
         self.gh.images.clear()
+        del self.gh.manifests[900]["ide_image"]  # uat's manifest omits it
         self.assertEqual(self.verify(), [])
 
     def test_missing_ide_image_refuses(self):
@@ -255,6 +293,159 @@ class VerifyTest(unittest.TestCase):
         problems = self.verify()
         self.assertTrue(any("resolves to" in p for p in problems))
         self.assertTrue(any("uat run not found" in p for p in problems))
+
+    # ── the Gate run's own manifest (BT-5713) ──
+
+    def manifest(self):
+        return self.gh.manifests[900]
+
+    def forge(self, name, data):
+        """Scenario 1 of BT-5713: replace an asset after uat passed and send a
+        uat-gate payload carrying the new hash and the real run_id."""
+        self.gh.files[name] = data
+        self.payload["assets"][name] = sha256(data)
+
+    def test_good_candidate_reads_the_runs_manifest_and_records_the_attempt(self):
+        record = {}
+        self.assertEqual(self.verify(record=record), [])
+        self.assertEqual(self.gh.manifest_reads, [f"beamtalk-artifact-{RUN_ID}-1"])
+        self.assertEqual(record, {"gate_attempt": "1", "gate_artifact": f"beamtalk-artifact-{RUN_ID}-1"})
+
+    def test_forged_payload_hashes_refuse(self):
+        # The release and the payload agree with each other, not with what uat tested.
+        name = "beamtalk-0.6.0-linux-x86_64.tar.gz"
+        self.forge(name, b"swapped after the gate passed")
+        problems = self.assertRefused(f"asset {name}: the uat run tested {sha256(BYTES[name])}")
+        self.assertEqual(self.gh.downloads, [], "nothing is re-hashed once the manifest refuses")
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_forged_vsix_refuses(self):
+        name = "beamtalk-vscode-0.6.0.vsix"
+        self.forge(name, b"another extension")
+        self.assertRefused(f"asset {name}: the uat run tested")
+
+    def test_manifest_hash_differs_from_the_release_refuses(self):
+        # A run that tested other bytes under this title (scenario 2): the payload
+        # copies the release, the manifest records what was really tested.
+        name = "beamtalk-0.6.0-windows-x86_64.zip"
+        self.manifest()["assets"][name]["sha256"] = "f" * 64
+        self.assertRefused(f"asset {name}: the uat run tested {'f' * 64}")
+
+    def test_manifest_for_another_tag_refuses(self):
+        self.manifest()["tag"] = "v0.5.9"
+        self.assertRefused("records tag 'v0.5.9', not the payload's 'v0.6.0'")
+
+    def test_manifest_for_another_version_refuses(self):
+        self.manifest()["version"] = "0.5.9"
+        self.assertRefused("records version '0.5.9'")
+
+    def test_manifest_for_another_commit_refuses(self):
+        self.manifest()["sha"] = OTHER_SHA
+        self.assertRefused(f"records sha {OTHER_SHA!r}")
+
+    def test_manifest_without_a_sha_refuses(self):
+        del self.manifest()["sha"]
+        self.assertRefused("records sha None")
+
+    def test_manifest_for_another_image_refuses(self):
+        self.manifest()["ide_image"] = f"{IMAGE_REPO}@sha256:{'d' * 64}"
+        self.assertRefused("records ide_image")
+
+    def test_manifest_from_a_selector_run_refuses(self):
+        self.manifest()["source"] = "selector"
+        self.assertRefused("not a beamtalk-artifact payload")
+
+    def test_manifest_for_another_channel_refuses(self):
+        self.manifest()["channel"] = "nightly"
+        self.assertRefused("channel 'nightly', not release")
+
+    def test_manifest_with_unverified_assets_refuses(self):
+        self.manifest()["unverified"] = ["install.sh"]
+        self.assertRefused("lists unverified assets")
+
+    def test_manifest_missing_an_asset_refuses(self):
+        del self.manifest()["assets"]["install.sh"]
+        self.assertRefused("asset install.sh is in the payload but the uat run never tested it")
+
+    def test_manifest_with_an_extra_asset_refuses(self):
+        self.manifest()["assets"]["beamtalk-extra.tar.gz"] = {"sha256": "1" * 64, "size": 1}
+        self.assertRefused("beamtalk-extra.tar.gz was tested by the uat run but is not in the payload")
+
+    def test_manifest_with_a_bad_hash_refuses(self):
+        self.manifest()["assets"]["install.sh"] = {"sha256": "ABC", "size": 1}
+        self.assertRefused("assets['install.sh'] has no lowercase hex sha256")
+
+    def test_manifest_of_another_schema_refuses(self):
+        self.manifest()["schemaVersion"] = 2
+        self.assertRefused("schemaVersion 2")
+
+    def test_malformed_manifests_refuse(self):
+        for bad in ([], "manifest", None, {"schemaVersion": 1}):
+            with self.subTest(manifest=bad):
+                self.gh.manifests[900] = bad
+                self.assertTrue(self.verify(), f"{bad!r} was accepted")
+
+    def test_unreadable_manifest_refuses(self):
+        self.gh.manifests[900] = (None, "manifest.json is not JSON")
+        self.assertRefused("has no readable manifest.json: manifest.json is not JSON")
+
+    def test_missing_artifact_refuses(self):
+        self.gh.artifacts[RUN_ID] = [a for a in self.gh.artifacts[RUN_ID] if not a["name"].startswith("beamtalk-artifact-")]
+        self.assertRefused("there is no record of what it tested")
+
+    def test_expired_artifact_refuses(self):
+        self.gh.artifacts[RUN_ID][0]["expired"] = True
+        self.assertRefused("has expired")
+
+    def test_artifact_of_another_run_is_ignored(self):
+        self.gh.artifacts[RUN_ID][0]["name"] = f"beamtalk-artifact-{RUN_ID + 1}-1"
+        self.assertRefused("there is no record of what it tested")
+
+    def test_artifact_listed_under_another_run_is_ignored(self):
+        self.gh.artifacts[RUN_ID][0]["workflow_run"] = {"id": RUN_ID + 1}
+        self.assertRefused("there is no record of what it tested")
+
+    def test_newest_attempt_is_used(self):
+        # A full re-run resolved again; attempt 2's manifest is what the run tested.
+        self.gh.runs[RUN_ID]["run_attempt"] = 2
+        self.gh.artifacts[RUN_ID].append(
+            {"id": 902, "name": f"beamtalk-artifact-{RUN_ID}-2", "expired": False, "workflow_run": {"id": RUN_ID}})
+        stale = good_manifest()
+        stale["assets"]["install.sh"]["sha256"] = "0" * 64
+        self.gh.manifests[900] = stale
+        self.gh.manifests[902] = good_manifest()
+        record = {}
+        self.assertEqual(self.verify(record=record), [])
+        self.assertEqual(record["gate_attempt"], "2")
+        # ... and a bad newest attempt refuses even when an older one matches.
+        self.gh.manifests[900], self.gh.manifests[902] = good_manifest(), stale
+        self.assertRefused("asset install.sh: the uat run tested " + "0" * 64)
+
+    def test_rerun_of_failed_jobs_keeps_resolves_artifact(self):
+        # Attempt 3 re-ran failed legs only: resolve's artifact is still attempt 1's.
+        self.gh.runs[RUN_ID]["run_attempt"] = 3
+        record = {}
+        self.assertEqual(self.verify(record=record), [])
+        # The passing attempt is 3; it tested attempt 1's resolve artifact.
+        self.assertEqual(record, {"gate_attempt": "3", "gate_artifact": f"beamtalk-artifact-{RUN_ID}-1"})
+
+    def test_artifact_of_a_later_attempt_than_the_run_reports_is_ignored(self):
+        self.gh.artifacts[RUN_ID][0]["name"] = f"beamtalk-artifact-{RUN_ID}-2"
+        self.assertRefused("there is no record of what it tested")
+
+    def test_run_without_an_attempt_refuses(self):
+        del self.gh.runs[RUN_ID]["run_attempt"]
+        self.assertRefused("reports no run_attempt")
+
+    def test_unacceptable_run_reads_no_artifact(self):
+        self.gh.runs[RUN_ID]["head_branch"] = "feature"
+        self.verify()
+        self.assertEqual(self.gh.manifest_reads, [])
+
+    def test_waiver_reads_no_manifest(self):
+        payload = pv.waiver_payload("v0.6.0", SHA, self.gh, IMAGE_REPO)
+        self.assertEqual(pv.verify(payload, self.gh, IMAGE_REPO, waiver=True), [])
+        self.assertEqual(self.gh.manifest_reads, [])
 
     # ── waiver ──
 
@@ -320,7 +511,7 @@ class OutputsTest(unittest.TestCase):
             with open(pfile, "w") as f:
                 json.dump(payload, f)
             orig = pv.GitHub
-            pv.GitHub = lambda repo, image_repo: FakeGitHub()
+            pv.GitHub = lambda repo, image_repo, uat_token=None: FakeGitHub()
             try:
                 rc = pv.main(["verify", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pfile, "--github-output", out])
             finally:
@@ -332,6 +523,23 @@ class OutputsTest(unittest.TestCase):
         self.assertIn("\ntrue\n", text)
         self.assertNotIn("vsix_sha256", text)
 
+    def test_cli_writes_the_gate_attempt_when_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            pfile, out = os.path.join(d, "p.json"), os.path.join(d, "out")
+            with open(pfile, "w") as f:
+                json.dump(good_payload(), f)
+            orig = pv.GitHub
+            pv.GitHub = lambda repo, image_repo, uat_token=None: FakeGitHub()
+            try:
+                rc = pv.main(["verify", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pfile, "--github-output", out])
+            finally:
+                pv.GitHub = orig
+            with open(out) as f:
+                text = f.read()
+        self.assertEqual(rc, 0)
+        self.assertIn("gate_attempt<<", text)
+        self.assertIn(f"\nbeamtalk-artifact-{RUN_ID}-1\n", text)
+
     def test_accepted_outputs(self):
         out = pv.accepted_outputs(good_payload())
         self.assertEqual(out["vsix_sha256"], sha256(b"vsix"))
@@ -341,12 +549,80 @@ class OutputsTest(unittest.TestCase):
         self.assertEqual(pv.accepted_outputs(payload)["ide_image"], "")
 
 
+class ReadManifestZipTest(unittest.TestCase):
+    """read_manifest_zip over real zip bytes, as the artifact zip endpoint returns them."""
+
+    def zipped(self, files):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        buf.seek(0)
+        return buf
+
+    def test_manifest_at_the_root_is_read(self):
+        m, why = pv.read_manifest_zip(self.zipped({
+            "manifest.json": json.dumps(good_manifest()), "assets/install.sh": b"#!/bin/sh\n"}))
+        self.assertIsNone(why)
+        self.assertEqual(m, good_manifest())
+
+    def test_missing_manifest(self):
+        self.assertEqual(pv.read_manifest_zip(self.zipped({"assets/x": b"x"})),
+                         (None, "the artifact has no manifest.json"))
+
+    def test_nested_manifest_is_not_the_runs(self):
+        m, why = pv.read_manifest_zip(self.zipped({"assets/manifest.json": "{}"}))
+        self.assertIsNone(m)
+
+    def test_not_json(self):
+        m, why = pv.read_manifest_zip(self.zipped({"manifest.json": "{nope"}))
+        self.assertIsNone(m)
+        self.assertIn("not JSON", why)
+
+    def test_not_a_zip(self):
+        m, why = pv.read_manifest_zip(io.BytesIO(b"<html>sign in</html>"))
+        self.assertIsNone(m)
+        self.assertIn("not a zip", why)
+
+
+class GitHubArtifactsTest(unittest.TestCase):
+    def test_every_page_is_read(self):
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        pages = {1: [{"name": f"a{i}"} for i in range(100)], 2: [{"name": "beamtalk-artifact-1-1"}]}
+        g._api = lambda path, *extra, env=None: json.dumps({"artifacts": pages.get(int(path.rsplit("=", 1)[1]), [])})
+        self.assertEqual(len(g.gate_artifacts(1)), 101)
+
+    def test_too_many_pages_is_an_error(self):
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        g._api = lambda path, *extra, env=None: json.dumps({"artifacts": [{"name": "x"}] * 100})
+        with self.assertRaises(SystemExit):
+            g.gate_artifacts(1)
+
+
+class GitHubPagingTest(unittest.TestCase):
+    def test_release_assets_read_every_page(self):
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        pages = {1: [{"name": f"a{i}"} for i in range(100)], 2: [{"name": "z"}]}
+        g._api = lambda path, *extra, env=None: json.dumps(pages.get(int(path.rsplit("=", 1)[1]), []))
+        self.assertEqual(len(g.release_assets(7)), 101)
+
+    def test_uat_calls_use_the_uat_token(self):
+        g = pv.GitHub(REPO, IMAGE_REPO, "uat-read")
+        seen = []
+        g._api = lambda path, *extra, env=None: seen.append((path, (env or {}).get("GH_TOKEN"))) or json.dumps({"artifacts": []})
+        g.gate_artifacts(1)
+        g.gate_run(1)
+        g._api = lambda path, *extra, env=None: seen.append((path, (env or {}).get("GH_TOKEN"))) or "[]"
+        g.release_assets(7)
+        self.assertEqual([t for _, t in seen], ["uat-read", "uat-read", None])
+
+
 class GitHubTagTest(unittest.TestCase):
     """GitHub.tag_commit over canned `gh api` answers (git/ref answers 404 for a missing tag)."""
 
     def gh(self, answers):
         g = pv.GitHub(REPO, IMAGE_REPO)
-        g._api = lambda path, *extra: answers.get(path)
+        g._api = lambda path, *extra, env=None: answers.get(path)
         return g
 
     def test_lightweight_tag(self):
