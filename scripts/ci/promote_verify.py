@@ -56,7 +56,8 @@ Subcommands:
                                   file (or add to) a Linear Bug for a refusal.
 
 Needs: gh authenticated (GH_TOKEN), docker (buildx imagetools) for the image
-check, and LINEAR_API_KEY for file-bug. Tests: test_promote_verify.py.
+check, and LINEAR_API_KEY for file-bug. UAT_ACTIONS_READ_TOKEN, when set, is used
+instead of GH_TOKEN for uat's run and artifacts (actions: read on beamtalk-uat). Tests: test_promote_verify.py.
 """
 
 import argparse
@@ -78,12 +79,16 @@ TAG_RE = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 VSIX_RE = re.compile(r"^beamtalk-vscode-.*\.vsix$")
-# uat's resolve job uploads `beamtalk-artifact-<run_id>-<attempt>` (beamtalk-uat gate.yml)
-# holding the downloaded assets and manifest.json (schemas/manifest.ts).
+# The resolve artifact as beamtalk-uat names it at cbd28d8 (gate.yml `resolve`):
+# `beamtalk-artifact-<run_id>-<attempt>`, the downloaded assets plus manifest.json
+# (schemas/manifest.ts) at its root. This is uat's contract, read here: if uat
+# renames it, every promotion is refused (fail closed) until this follows.
 GATE_ARTIFACT_PREFIX = "beamtalk-artifact-"
 GATE_MANIFEST = "manifest.json"
-# Like uat's handshake.ts: more artifacts than this is an error, never "none found".
-MAX_ARTIFACT_PAGES = 10
+# More artifacts than this is an error, never "none found". uat's handshake.ts reads up
+# to 50 pages of the same listing before it sends uat-gate; reading fewer here would
+# refuse a run uat reported on.
+MAX_ARTIFACT_PAGES = 50
 LINEAR_TEAM_KEY = "BT"
 
 
@@ -263,7 +268,8 @@ def check_asset_names(release_assets, expected):
 
 def verify(payload, src, image_repo, waiver=False, record=None):
     """Every problem that refuses promotion; empty means promote. `record`, if given,
-    receives `gate_attempt` and `gate_artifact` (which manifest was read)."""
+    receives `gate_attempt` (the run's latest attempt, the one that passed) and
+    `gate_artifact` (the resolve artifact whose manifest was read)."""
     problems = check_shape(payload, image_repo, waiver)
     if problems:
         return problems
@@ -295,10 +301,14 @@ def verify(payload, src, image_repo, waiver=False, record=None):
             return problems
         manifest, why = src.gate_manifest(artifact)
         if manifest is None:
-            return problems + [f"uat run {payload['run_id']}'s {artifact['name']} has no readable {GATE_MANIFEST}: {why}"]
+            return problems + [f"uat run {payload['run_id']}'s {artifact['name']} has no readable {GATE_MANIFEST}: {why} "
+                               "(promote.yml reads it with UAT_ACTIONS_READ_TOKEN if set, else github.token; "
+                               "docs/development/releasing.md § Promotion)"]
         problems += check_gate_manifest(manifest, payload, artifact["name"])
         if record is not None:
-            record["gate_attempt"] = str(int(artifact["name"].rsplit("-", 1)[1]))
+            # The attempt whose success promotes, and the (possibly earlier) attempt's
+            # resolve artifact it tested: a re-run of failed jobs keeps resolve's.
+            record["gate_attempt"] = str(attempt)
             record["gate_artifact"] = artifact["name"]
 
     image = payload["ide_image"]
@@ -395,17 +405,35 @@ def waiver_payload(tag, sha, src, image_repo):
 class GitHub:
     """The live sources: `gh api` for GitHub, `docker buildx imagetools` for ghcr."""
 
-    def __init__(self, repo, image_repo):
+    def __init__(self, repo, image_repo, uat_token=None):
         self.repo = repo
         self.image_repo = image_repo
+        # uat's run, its artifacts and their zips are read with this token when given
+        # (actions: read on beamtalk-uat); otherwise with gh's own (GH_TOKEN).
+        self.uat_env = {**os.environ, "GH_TOKEN": uat_token} if uat_token else None
 
-    def _api(self, path, *extra):
-        out = subprocess.run(["gh", "api", path, *extra], capture_output=True, text=True)
+    def _api(self, path, *extra, env=None):
+        out = subprocess.run(["gh", "api", path, *extra], capture_output=True, text=True, env=env)
         if out.returncode != 0:
             if "HTTP 404" in out.stderr:
                 return None
             raise SystemExit(f"error: gh api {path} failed: {out.stderr.strip()}")
         return out.stdout
+
+    def _api_pages(self, path, key=None, max_pages=None, env=None):
+        """Every item of a paginated listing, 100 a page (`--paginate` can stop after
+        the first). `key` names the list in an object answer; None means a bare list.
+        More than `max_pages` pages is an error, never a silently short list."""
+        items, page = [], 1
+        sep = "&" if "?" in path else "?"
+        while max_pages is None or page <= max_pages:
+            out = json.loads(self._api(f"{path}{sep}per_page=100&page={page}", env=env) or ("{}" if key else "[]"))
+            batch = out.get(key, []) if key else out
+            items += batch
+            if len(batch) < 100:
+                return items
+            page += 1
+        raise SystemExit(f"error: {path} lists more than {max_pages * 100} items; refusing to guess")
 
     def tag_commit(self, tag):
         # git/ref answers 404 for a missing tag (commits/<ref> answers 422).
@@ -422,14 +450,7 @@ class GitHub:
         return json.loads(out) if out else None
 
     def release_assets(self, release_id):
-        assets, page = [], 1
-        while True:
-            out = self._api(f"repos/{self.repo}/releases/{release_id}/assets?per_page=100&page={page}")
-            batch = json.loads(out or "[]")
-            assets += batch
-            if len(batch) < 100:
-                return assets
-            page += 1
+        return self._api_pages(f"repos/{self.repo}/releases/{release_id}/assets")
 
     def asset_sha256(self, asset):
         with tempfile.TemporaryFile() as f:
@@ -454,27 +475,20 @@ class GitHub:
         return out.stdout.strip() or None
 
     def gate_run(self, run_id):
-        out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}")
+        out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}", env=self.uat_env)
         return json.loads(out) if out else None
 
     def gate_artifacts(self, run_id):
         """Every artifact of uat's run, all pages (one page silently missed one in BT-5385)."""
-        artifacts = []
-        for page in range(1, MAX_ARTIFACT_PAGES + 1):
-            out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}/artifacts?per_page=100&page={page}")
-            batch = json.loads(out or "{}").get("artifacts", [])
-            artifacts += batch
-            if len(batch) < 100:
-                return artifacts
-        raise SystemExit(f"error: uat run {run_id} lists more than {MAX_ARTIFACT_PAGES * 100} artifacts; "
-                         "refusing to guess which one it tested")
+        return self._api_pages(f"repos/{UAT_REPO}/actions/runs/{run_id}/artifacts", key="artifacts",
+                               max_pages=MAX_ARTIFACT_PAGES, env=self.uat_env)
 
     def gate_manifest(self, artifact):
         """(manifest, None) from the artifact's manifest.json, or (None, why). The zip holds
         every tested asset too, so it goes to a temporary file, not memory."""
         with tempfile.TemporaryFile() as f:
             proc = subprocess.run(["gh", "api", f"repos/{UAT_REPO}/actions/artifacts/{artifact['id']}/zip"],
-                                  stdout=f, stderr=subprocess.PIPE)
+                                  stdout=f, stderr=subprocess.PIPE, env=self.uat_env)
             if proc.returncode != 0:
                 return None, f"downloading it failed: {proc.stderr.decode().strip()}"
             f.seek(0)
@@ -616,7 +630,7 @@ def main(argv=None):
 
     if not args.repo:
         ap.error("--repo or GITHUB_REPOSITORY is required")
-    src = GitHub(args.repo, args.image_repo)
+    src = GitHub(args.repo, args.image_repo, os.environ.get("UAT_ACTIONS_READ_TOKEN") or None)
 
     if args.cmd == "waiver-payload":
         print(json.dumps(waiver_payload(args.tag, args.sha, src, args.image_repo), separators=(",", ":"), sort_keys=True))

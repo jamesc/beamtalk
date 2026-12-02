@@ -114,11 +114,14 @@ jobs:
   verify:
     if: ${{ vars.RELEASE_PUBLISH_MODE == 'promote' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The Gate run's resolve artifact holds every tested asset, so its manifest
+    # costs one more download of the release's bytes on top of the re-hash.
+    timeout-minutes: 45
     permissions:
       contents: read # read the release and download its assets
       packages: read # resolve rc-<sha> on ghcr
-      actions: read # list and download the uat Gate run's artifacts (public repository)
+      # No `actions: read`: that grant is for this repository only. uat's run and its
+      # artifacts are read with UAT_ACTIONS_READ_TOKEN (below) when it is set.
     outputs:
       refused: ${{ steps.verify.outputs.refused }}
       refusal: ${{ steps.verify.outputs.refusal }}
@@ -187,6 +190,10 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
+          # A fine-grained token with Actions: read on jamesc/beamtalk-uat, for the Gate
+          # run's resolve artifact (BT-5713). Unset: github.token is tried, and a refused
+          # download refuses the promotion (fail closed).
+          UAT_ACTIONS_READ_TOKEN: ${{ secrets.UAT_ACTIONS_READ_TOKEN }}
           IMAGE_REPO: ${{ steps.image.outputs.repo }}
           WAIVER: ${{ github.event_name == 'workflow_dispatch' && '--waiver' || '' }}
         run: |
@@ -224,7 +231,7 @@ jobs:
             echo "## Verified \`${TAG}\` at \`${SHA}\`"
             echo ""
             if [ "${EVENT_NAME}" = repository_dispatch ]; then
-              echo "uat Gate run: https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID} (attempt ${GATE_ATTEMPT}); every hash below equals that run's \`${GATE_ARTIFACT}/manifest.json\`."
+              echo "uat Gate run: https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID} (passed on attempt ${GATE_ATTEMPT}); every hash below equals that run's own record of what it tested, \`${GATE_ARTIFACT}/manifest.json\`."
             else
               echo "**Waiver**: uat's result, run and manifest were not checked."
             fi
@@ -370,7 +377,7 @@ jobs:
             echo ""
             echo "---"
             if [ "${EVENT_NAME}" = repository_dispatch ]; then
-              echo "Promoted from \`${SHA}\` after the [beamtalk-uat gate](https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}) (attempt ${GATE_ATTEMPT}) passed on these exact assets ([promotion](${RUN_URL}))."
+              echo "Promoted from \`${SHA}\` after the [beamtalk-uat gate](https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}) passed on these exact assets (attempt ${GATE_ATTEMPT}) ([promotion](${RUN_URL}))."
             else
               echo "**uat waived.** Promoted from \`${SHA}\` by @${ACTOR} without a passing beamtalk-uat gate ([promotion](${RUN_URL}))."
               echo ""

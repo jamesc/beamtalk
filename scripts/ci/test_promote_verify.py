@@ -426,7 +426,8 @@ class VerifyTest(unittest.TestCase):
         self.gh.runs[RUN_ID]["run_attempt"] = 3
         record = {}
         self.assertEqual(self.verify(record=record), [])
-        self.assertEqual(record["gate_attempt"], "1")
+        # The passing attempt is 3; it tested attempt 1's resolve artifact.
+        self.assertEqual(record, {"gate_attempt": "3", "gate_artifact": f"beamtalk-artifact-{RUN_ID}-1"})
 
     def test_artifact_of_a_later_attempt_than_the_run_reports_is_ignored(self):
         self.gh.artifacts[RUN_ID][0]["name"] = f"beamtalk-artifact-{RUN_ID}-2"
@@ -510,7 +511,7 @@ class OutputsTest(unittest.TestCase):
             with open(pfile, "w") as f:
                 json.dump(payload, f)
             orig = pv.GitHub
-            pv.GitHub = lambda repo, image_repo: FakeGitHub()
+            pv.GitHub = lambda repo, image_repo, uat_token=None: FakeGitHub()
             try:
                 rc = pv.main(["verify", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pfile, "--github-output", out])
             finally:
@@ -528,7 +529,7 @@ class OutputsTest(unittest.TestCase):
             with open(pfile, "w") as f:
                 json.dump(good_payload(), f)
             orig = pv.GitHub
-            pv.GitHub = lambda repo, image_repo: FakeGitHub()
+            pv.GitHub = lambda repo, image_repo, uat_token=None: FakeGitHub()
             try:
                 rc = pv.main(["verify", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pfile, "--github-output", out])
             finally:
@@ -588,14 +589,32 @@ class GitHubArtifactsTest(unittest.TestCase):
     def test_every_page_is_read(self):
         g = pv.GitHub(REPO, IMAGE_REPO)
         pages = {1: [{"name": f"a{i}"} for i in range(100)], 2: [{"name": "beamtalk-artifact-1-1"}]}
-        g._api = lambda path, *extra: json.dumps({"artifacts": pages.get(int(path.rsplit("=", 1)[1]), [])})
+        g._api = lambda path, *extra, env=None: json.dumps({"artifacts": pages.get(int(path.rsplit("=", 1)[1]), [])})
         self.assertEqual(len(g.gate_artifacts(1)), 101)
 
     def test_too_many_pages_is_an_error(self):
         g = pv.GitHub(REPO, IMAGE_REPO)
-        g._api = lambda path, *extra: json.dumps({"artifacts": [{"name": "x"}] * 100})
+        g._api = lambda path, *extra, env=None: json.dumps({"artifacts": [{"name": "x"}] * 100})
         with self.assertRaises(SystemExit):
             g.gate_artifacts(1)
+
+
+class GitHubPagingTest(unittest.TestCase):
+    def test_release_assets_read_every_page(self):
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        pages = {1: [{"name": f"a{i}"} for i in range(100)], 2: [{"name": "z"}]}
+        g._api = lambda path, *extra, env=None: json.dumps(pages.get(int(path.rsplit("=", 1)[1]), []))
+        self.assertEqual(len(g.release_assets(7)), 101)
+
+    def test_uat_calls_use_the_uat_token(self):
+        g = pv.GitHub(REPO, IMAGE_REPO, "uat-read")
+        seen = []
+        g._api = lambda path, *extra, env=None: seen.append((path, (env or {}).get("GH_TOKEN"))) or json.dumps({"artifacts": []})
+        g.gate_artifacts(1)
+        g.gate_run(1)
+        g._api = lambda path, *extra, env=None: seen.append((path, (env or {}).get("GH_TOKEN"))) or "[]"
+        g.release_assets(7)
+        self.assertEqual([t for _, t in seen], ["uat-read", "uat-read", None])
 
 
 class GitHubTagTest(unittest.TestCase):
@@ -603,7 +622,7 @@ class GitHubTagTest(unittest.TestCase):
 
     def gh(self, answers):
         g = pv.GitHub(REPO, IMAGE_REPO)
-        g._api = lambda path, *extra: answers.get(path)
+        g._api = lambda path, *extra, env=None: answers.get(path)
         return g
 
     def test_lightweight_tag(self):
