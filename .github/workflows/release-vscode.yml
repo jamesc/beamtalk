@@ -17,7 +17,11 @@
 #                     promote (scripts/ci/publish-guard.sh); with it
 #                     explicitly `legacy`, release.yml's interim-publish job calls it after a tag
 #                     push, as the release used to. A publish without the
-#                     VSCE_PAT secret fails the run.
+#                     VSCE_PAT secret fails the run. The repository variable
+#                     VSCODE_MARKETPLACE (scripts/ci/vscode-marketplace.sh) is
+#                     the owner switch: `on` publishes, `off` or unset skips
+#                     the publish job with a notice (BT-5740). The .vsix is
+#                     built and attached either way.
 #
 # The extension no longer bundles a platform-specific beamtalk-lsp binary.
 # Instead, it discovers beamtalk-lsp at runtime via `beamtalk --print-sysroot`,
@@ -181,13 +185,40 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --clobber
 
+  # ─── The owner switch for the Marketplace publish (BT-5740) ───────────
+  # A job of its own, before publish-vscode, so that `off` skips the publish
+  # without waiting on the release-promotion Environment's approval, and a
+  # misspelt value fails this job, so the Marketplace publish does not run.
+  # It reads the repository-level variable (this job has no Environment).
+  marketplace-switch:
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.switch.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/vscode-marketplace.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read VSCODE_MARKETPLACE
+        id: switch
+        env:
+          VSCODE_MARKETPLACE: ${{ vars.VSCODE_MARKETPLACE }}
+        run: scripts/ci/vscode-marketplace.sh
+
   # ─── Publish: the .vsix to the VS Code Marketplace ────────────────────
   publish-vscode:
-    needs: [package-vscode, attach-vscode]
+    needs: [package-vscode, attach-vscode, marketplace-switch]
     # After attach when both are asked for; on its own for a publish of an
     # attached .vsix (package-vscode skipped).
     if: >-
       ${{ !cancelled() && inputs.publish
+      && needs.marketplace-switch.outputs.publish == 'true'
       && contains(fromJSON('["success","skipped"]'), needs.package-vscode.result)
       && contains(fromJSON('["success","skipped"]'), needs.attach-vscode.result) }}
     # promote.yml passes `release-promotion` (BT-5315): the job then needs that

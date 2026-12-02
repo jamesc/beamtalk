@@ -37,7 +37,7 @@ Each channel workflow has two entry points, as inputs:
 
 | Workflow | Build-and-attach (tag flow) | Publish (promotion) |
 |----------|-----------------------------|---------------------|
-| `release-vscode.yml` | `attach_to_release` + `tag` | `publish` + `tag`: publishes the `.vsix` attached to the release to the Marketplace, without rebuilding |
+| `release-vscode.yml` | `attach_to_release` + `tag` | `publish` + `tag`: publishes the `.vsix` attached to the release to the Marketplace (only when `VSCODE_MARKETPLACE=on`), without rebuilding |
 | `liveview-release.yml` | `attach` + `tag` | `publish` + `tag`: re-hashes the attached `beamtalk-ide-*` archives against their sidecars |
 | `liveview-docker.yml` | `push_rc` (output `image`, pinned by digest) | `publish` + `image` + `version`: retags that digest as `<version>` and `latest`, without rebuilding |
 | `desktop-release.yml` | `attach` + `tag` | `publish` + `tag`: re-hashes the attached `beamtalk-desktop-*` installers against their sidecars |
@@ -81,7 +81,7 @@ The whole flow, once `RELEASE_PUBLISH_MODE` is `promote`:
 4. **Publish.** Once verified:
    - `liveview-release.yml` and `desktop-release.yml` re-check the IDE archives and installers against their sidecars.
    - Three jobs then wait for one approval of the `release-promotion` Environment:
-     - `release-vscode.yml` publishes the attached `.vsix` to the Marketplace, refusing if its sha256 is not the tested one.
+     - `release-vscode.yml` publishes the attached `.vsix` to the Marketplace, refusing if its sha256 is not the tested one. Skipped, with a notice, unless `VSCODE_MARKETPLACE=on`.
      - `liveview-docker.yml` retags the tested image digest as `<version>` and `latest`.
      - `make-latest` re-checks every asset's digest against the payload, records the promotion in the release notes and marks the release latest (no longer a pre-release).
 
@@ -98,6 +98,20 @@ The whole flow, once `RELEASE_PUBLISH_MODE` is `promote`:
 
 A refused waiver files no Bug: the person who started it is watching the run.
 
+### The Marketplace switch (`VSCODE_MARKETPLACE`)
+
+The project has no Marketplace token yet and does not publish to the VS Code Marketplace (BT-5740). The repository variable `VSCODE_MARKETPLACE` is the owner's switch, read only by `scripts/ci/vscode-marketplace.sh` (exact, lower case):
+
+| Value | Effect |
+|---|---|
+| `off`, or unset | The Marketplace publish job is skipped, with `::notice::Marketplace publish is off (VSCODE_MARKETPLACE=off); the .vsix is attached to the release`. No `VSCE_PAT` is needed and the `release-promotion` approval is not asked for it. |
+| `on` | The publish runs. A missing `VSCE_PAT` fails the run loudly. |
+| anything else (`On`, `true`, `off `) | The switch job fails, with an error that names `on` and `off`, and the Marketplace publish does not run. The rest of the run is unaffected: in `promote.yml` the other publish jobs still proceed, and the red `publish-vscode` job (and so no `notify-uat`) is the signal. |
+
+**Unset means `off`**, because publishing to an external store should be opt-in, and the cost of a wrong default is asymmetric: an unset variable that publishes would push a release to a public store, while one that skips only delays it. (`RELEASE_PUBLISH_MODE` fails closed on unset because it chooses which workflow may publish at all; here the safe action is simply not to publish.)
+
+Set it as a **repository** variable (not an Environment variable: the switch job has no Environment, so an Environment-scoped value is not seen and reads as unset). **Upgrade note:** an owner who already publishes in `legacy` mode must set `VSCODE_MARKETPLACE=on` or the Marketplace publish stops. The `.vsix` is built and attached to every GitHub release in both modes. The switch applies on both paths: `legacy` (`release.yml`'s `interim-publish-vscode`) and `promote` (`promote.yml`'s `publish-vscode`), which share the one job in `release-vscode.yml`. With the switch off, `publish-vscode` is skipped and `notify-uat` still runs. Tests: `scripts/ci/test-vscode-marketplace.sh` (`just test-vscode-marketplace`), which also fails if a workflow compares `vars.VSCODE_MARKETPLACE` anywhere but in a step's `env`.
+
 ### Owner setup: the `release-promotion` Environment
 
 These steps need repository admin. Do them in one sitting, with no `v*` tag pushed in between: once `VSCE_PAT` leaves the repository secrets, the interim Marketplace publish cannot run.
@@ -112,14 +126,15 @@ These steps need repository admin. Do them in one sitting, with no `v*` tag push
    ```
 2. **Deployment branches:** "Selected branches and tags" with exactly one rule, the branch `main`. No tag rules. Only `promote.yml` references the Environment, and `scripts/ci/publish-guard.sh` refuses any other caller in `promote` mode.
 3. **Required reviewers:** yourself. Leave "Prevent self-review" off so you can approve your own release. Keep the reviewer for the first three promotions. After that, removing it is your call; the Environment's branch rule and secrets stay either way.
-4. **Move the Marketplace token:** add `VSCE_PAT` as an Environment secret (`gh secret set VSCE_PAT --env release-promotion --repo jamesc/beamtalk`), then delete the repository secret (`gh secret delete VSCE_PAT --repo jamesc/beamtalk`). The publish job in `release-vscode.yml` reads it from the Environment when promote.yml passes `environment: release-promotion`. An LSP-only Marketplace publish (`release-vscode.yml` by hand) is refused in `promote` mode anyway.
+4. **Move the Marketplace token (only when the Marketplace is on):** skip this while `VSCODE_MARKETPLACE` is off or unset, as it is today: there is no token to move. When you start publishing, add `VSCE_PAT` as an Environment secret (`gh secret set VSCE_PAT --env release-promotion --repo jamesc/beamtalk`), then delete the repository secret (`gh secret delete VSCE_PAT --repo jamesc/beamtalk`). The publish job in `release-vscode.yml` reads it from the Environment when promote.yml passes `environment: release-promotion`. An LSP-only Marketplace publish (`release-vscode.yml` by hand) is refused in `promote` mode anyway. Then turn the switch on (step 9).
 5. **ghcr:** there is no ghcr secret to move. The `<version>`/`latest` retag uses `GITHUB_TOKEN` with `packages: write`, which cannot live in an Environment, so the retag job runs inside `release-promotion`. That gives it the approval and the `main` rule.
 
    **Residual risk:** this is not credential isolation. `release.yml` keeps `packages: write` on the same `beamtalk-ide` package for the `rc-<sha>` push and the dry-run cleanup, so a run with that grant could technically move `:latest` without the Environment. The interim retag job, which is skipped in `promote` mode, still declares the grant until BT-5394 removes the `interim-*` jobs. Full isolation needs a separate rc package, read-only Actions access on `beamtalk-ide`, and a retag PAT held only in the Environment. That is an owner decision, tracked as BT-5393.
 6. **Keep as repository secrets:** `UAT_DISPATCH_TOKEN` (`release.yml` sends `beamtalk-artifact` with it, `promote.yml` sends `beamtalk-promoted`) and `LINEAR_API_KEY` (the refusal Bug). The Apple signing secrets also stay: they are build secrets, not publish ones.
 7. **Gate artifacts:** create a fine-grained token with **Actions: Read** on jamesc/beamtalk-uat only, and save it as the repository secret `UAT_ACTIONS_READ_TOKEN` (`gh secret set UAT_ACTIONS_READ_TOKEN --repo jamesc/beamtalk`). `promote.yml` reads the Gate run and its resolve manifest with it (BT-5713).
 8. **uat side:** beamtalk-uat's `BEAMTALK_STATUS_TOKEN` must have Contents: Read and write on jamesc/beamtalk, which `POST /dispatches` needs to send `uat-gate`.
-9. **Switch over last:** `gh variable set RELEASE_PUBLISH_MODE --body promote --repo jamesc/beamtalk` (a variable, not a secret). From the next tag on, the `interim-*` jobs are skipped and only `promote.yml` publishes. Until then the variable must say `legacy` explicitly: an unset variable publishes nothing (see **The mode fails closed** above).
+9. **When you start publishing to the Marketplace:** add `VSCE_PAT` as a `release-promotion` Environment secret (step 4) and set `gh variable set VSCODE_MARKETPLACE --body on --repo jamesc/beamtalk`. Until then nothing is needed: unset is `off`.
+10. **Switch over last:** `gh variable set RELEASE_PUBLISH_MODE --body promote --repo jamesc/beamtalk` (a variable, not a secret). From the next tag on, the `interim-*` jobs are skipped and only `promote.yml` publishes. Until then the variable must say `legacy` explicitly: an unset variable publishes nothing (see **The mode fails closed** above).
 
 To check before a real release: push a tag and watch for the `uat-gate` dispatch and the Promote run. The first three promotions stop for your approval, so nothing publishes unreviewed.
 
@@ -151,4 +166,4 @@ To check before a real release: push a tag and watch for the `uat-gate` dispatch
 - **Timing.** `edge` and `nightly` dispatch after the rolling release is updated, and only from `main`. `release` dispatches from `notify-uat` on the tag push (not on `release: published`), after the VS Code, LiveView IDE, IDE image and desktop lanes, so the asset map is complete. It is gated on the four platform builds and the `installer` job (`install.sh` is an asset J1 needs): a failed IDE, desktop or `.vsix` lane contributes no assets but does not stop the dispatch, a failed `installer` does. Each dispatch is its own job (`notify-uat`) so it can be re-run without rebuilding.
 - **Runner images.** `release.yml`, `edge.yml`, `nightly.yml`, `liveview-release.yml`, `desktop-release.yml`, `release-vscode.yml` and `liveview-docker.yml` pin `ubuntu-24.04` and `macos-15` (not `*-latest`), because uat tests each target on the image that built it. Bumping an image is a reviewed change on both sides.
 - **Legacy event.** `release.yml` no longer sends `beamtalk-release`, and beamtalk-uat's `gate.yml` now accepts only `beamtalk-artifact`: BT-5335 (beamtalk-uat#34) removed the legacy path. The release result comes back as the `uat-gate` dispatch from uat's `handshake.yml` once the Gate run concludes (see [Promotion](#promotion-adr-0154--10-step-4)).
-- The payload is tested by `scripts/ci/test-uat-dispatch-payload.sh`, the publish mode, the publish guard and asset check by `scripts/ci/test-publish-guard.sh`, and promotion's verifier by `scripts/ci/test_promote_verify.py` (`just test-promote-verify`).
+- The payload is tested by `scripts/ci/test-uat-dispatch-payload.sh`, the publish mode, the publish guard and asset check by `scripts/ci/test-publish-guard.sh`, and the Marketplace switch by `scripts/ci/test-vscode-marketplace.sh`, and promotion's verifier by `scripts/ci/test_promote_verify.py` (`just test-promote-verify`).
