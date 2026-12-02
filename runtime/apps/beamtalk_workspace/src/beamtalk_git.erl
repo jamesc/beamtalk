@@ -385,14 +385,16 @@ is_one_tracked_file(Selector, Path, Project) ->
 staged_outside(#{prefix := <<>>}) ->
     {ok, []};
 staged_outside(#{prefix := Prefix} = Project) ->
-    %% `--no-relative`: a user's `diff.relative=true` would otherwise print only
-    %% the project's paths, relative to the cwd.
+    %% `diff.relative=false`: a user's `diff.relative=true` would otherwise
+    %% print only the project's paths, relative to the cwd. Set with `-c`
+    %% rather than `--no-relative`, which needs git 2.28 or later.
     Args = [
+        <<"-c">>,
+        <<"diff.relative=false">>,
         <<"diff">>,
         <<"--cached">>,
         <<"--name-only">>,
         <<"--no-renames">>,
-        <<"--no-relative">>,
         <<"-z">>
     ],
     case run_git_at(git_commit, Args, Project) of
@@ -406,7 +408,9 @@ staged_outside(#{prefix := Prefix} = Project) ->
     end.
 
 -spec outside_staged_error([binary()]) -> #beamtalk_error{}.
-outside_staged_error(Outside) ->
+outside_staged_error(Outside0) ->
+    %% A path is bytes and need not be UTF-8; the error's text must be.
+    Outside = [printable(P) || P <- Outside0],
     Shown = lists:sublist(Outside, 5),
     More =
         case length(Outside) > length(Shown) of
@@ -430,6 +434,15 @@ outside_staged_error(Outside) ->
         ),
         #{paths => Outside}
     ).
+
+%% `Bin` as valid UTF-8 text: unchanged when it already is, else read as
+%% Latin-1 (every byte sequence is), as `git-diff` does with its text.
+-spec printable(binary()) -> binary().
+printable(Bin) ->
+    case unicode:characters_to_binary(Bin) of
+        Text when is_binary(Text) -> Text;
+        _ -> unicode:characters_to_binary(Bin, latin1)
+    end.
 
 -spec mutate(atom(), [binary()], binary(), project()) -> {ok, nil} | {error, #beamtalk_error{}}.
 mutate(Selector, Args, FailMsg, Project) ->

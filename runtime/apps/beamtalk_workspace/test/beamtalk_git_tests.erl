@@ -634,6 +634,23 @@ commit_scope_ignores_diff_relative_config_test() ->
         ?assertEqual({ok, nil}, beamtalk_git:git_commit(<<"project change">>))
     end).
 
+%% A staged outside path that is not UTF-8 still gives a refusal whose text is
+%% valid UTF-8 (the message is a String).
+commit_refusal_text_is_utf8_for_a_non_utf8_path_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        Name = <<"other/bad", 16#ff, ".bt">>,
+        case file:write_file(filename:join(binary_to_list(Top), Name), <<"x\n">>) of
+            ok ->
+                git_in(binary_to_list(Top), ["add", "--", binary_to_list(Name)]),
+                {error, #beamtalk_error{message = {beamtalk_string, Text}}} =
+                    beamtalk_git:git_commit(<<"project change">>),
+                ?assert(is_binary(unicode:characters_to_binary(Text)));
+            {error, _} ->
+                %% A file system that refuses the name (Windows, macOS).
+                ok
+        end
+    end).
+
 %% A commit from the workspace never carries a file outside the project: while
 %% one is staged it is refused, and once only project files are staged it runs.
 commit_refuses_changes_staged_outside_project_test() ->
