@@ -9,7 +9,7 @@
 #
 # The workspace is a stand-in: a BEAMTALK_HOME holding
 # workspaces/<id>/{metadata.json,cookie}, which is all `bin/server <id>` reads
-# to resolve BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE. No workspace node needs
+# to resolve BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE_FILE. No workspace node needs
 # to run: the front boots and serves its pages without one (it attaches on
 # LiveView mount). SECRET_KEY_BASE is left unset, so the launcher's own key
 # generation is exercised too.

@@ -42,9 +42,16 @@ defmodule BtAttach.Workspace do
   Configuration comes from the environment so this stays decoupled from the
   workspace's own config:
 
-    * `BT_WORKSPACE_NODE`   — e.g. `beamtalk_workspace_spike@localhost`
-    * `BT_WORKSPACE_COOKIE` — contents of `~/.beamtalk/workspaces/<id>/vm.args`
-                              (`-setcookie <token>`), token only
+    * `BT_WORKSPACE_NODE`        — e.g. `beamtalk_workspace_spike@localhost`
+    * `BT_WORKSPACE_COOKIE_FILE` — path of a file holding the workspace
+      cookie, normally the workspace's own `~/.beamtalk/workspaces/<id>/cookie`
+      (what `bin/server <id>` and the desktop broker pass), or a mounted
+      secret such as `/run/secrets/bt_cookie`
+    * `BT_WORKSPACE_COOKIE`      — the cookie itself; still accepted for
+      deployments that provision it this way, but the application moves it out
+      of the OS environment when it starts, so no process it starts inherits it
+      (BT-5730); processes started before the application (the release
+      scripts) still see it. Prefer the file.
 
   ## Self node name (ADR 0097 Implementation §1a)
 
@@ -136,14 +143,15 @@ defmodule BtAttach.Workspace do
   connected to the workspace node. Idempotent — safe to call on every mount.
 
   Returns `:ok`, or `{:error, :epmd_absent}` if this node could not even
-  publish itself to the local epmd (ADR 0097 Implementation §1c), or
+  publish itself to the local epmd (ADR 0097 Implementation §1c),
+  `{:error, {:cookie_unreadable, path, reason}}` if `BT_WORKSPACE_COOKIE_FILE`
+  names a file that cannot be read or is empty (BT-5730), or
   `{:error, {:connect_failed, node, reason}}` if distribution started fine but
   the target workspace node didn't accept the connection.
   """
   def connect do
-    with :ok <- ensure_distributed() do
-      set_cookie()
-
+    with :ok <- ensure_distributed(),
+         :ok <- set_cookie() do
       case Node.connect(node_name()) do
         true -> :ok
         reason -> {:error, {:connect_failed, node_name(), reason}}
@@ -161,6 +169,9 @@ defmodule BtAttach.Workspace do
     * `{:error, :epmd_absent}`   — no local dist name server to publish to.
     * `{:error, :bad_cookie}`    — epmd knows the target node; dist handshake
                                    rejected (mismatched cookie).
+    * `{:error, :cookie_unreadable}` — `BT_WORKSPACE_COOKIE_FILE` names a file
+                                   this front cannot read, or an empty one
+                                   (BT-5730); nothing was sent to the workspace.
     * `{:error, :workspace_too_old}` — the workspace is running but predates the
                                     operation layer this front calls
                                     (`beamtalk_repl_ops:request/3` is `undef`, or
@@ -185,6 +196,9 @@ defmodule BtAttach.Workspace do
 
       {:error, :epmd_absent} = err ->
         err
+
+      {:error, {:cookie_unreadable, _path, _reason}} ->
+        {:error, :cookie_unreadable}
 
       {:error, {:connect_failed, node, false}} ->
         {:error, classify_unreachable(node)}
@@ -2685,11 +2699,117 @@ defmodule BtAttach.Workspace do
   def dist_start_options, do: %{name_domain: :shortnames, hidden: true}
 
   defp set_cookie do
-    case System.get_env("BT_WORKSPACE_COOKIE") do
-      nil -> Logger.warning("BT_WORKSPACE_COOKIE not set; relying on ~/.erlang.cookie")
-      "" -> :ok
-      token -> Node.set_cookie(node_name(), String.to_atom(token))
+    case workspace_cookie() do
+      {:ok, token} ->
+        Node.set_cookie(node_name(), String.to_atom(token))
+        :ok
+
+      :empty ->
+        :ok
+
+      :unset ->
+        Logger.warning(
+          "Neither BT_WORKSPACE_COOKIE_FILE nor BT_WORKSPACE_COOKIE is set; relying on ~/.erlang.cookie"
+        )
+
+        :ok
+
+      {:error, path, reason} ->
+        Logger.error(
+          "Cannot use the workspace cookie file #{path}: #{describe_cookie_error(reason)}"
+        )
+
+        {:error, {:cookie_unreadable, path, reason}}
     end
+  end
+
+  defp describe_cookie_error(:empty), do: "it is empty"
+  defp describe_cookie_error(reason), do: to_string(:file.format_error(reason))
+
+  @cookie_key {__MODULE__, :env_cookie}
+
+  @doc """
+  The cookie to present to the workspace (BT-5730).
+
+  `BT_WORKSPACE_COOKIE_FILE` names a file holding it (trailing whitespace is
+  ignored; a leading `~` is expanded, since not every shell expands it in an
+  assignment). Without it, a `BT_WORKSPACE_COOKIE` value is used, after
+  `adopt_cookie_env/0` has moved it out of the OS environment. Returns
+  `{:ok, token}`, `:empty` for an explicitly empty `BT_WORKSPACE_COOKIE`,
+  `:unset`, or `{:error, path, reason}` when the file cannot be read or is
+  empty (`reason` is then `:empty`).
+  """
+  @spec workspace_cookie() ::
+          {:ok, String.t()} | :empty | :unset | {:error, String.t(), File.posix() | :empty}
+  def workspace_cookie do
+    adopt_cookie_env()
+
+    case System.get_env("BT_WORKSPACE_COOKIE_FILE") do
+      path when path not in [nil, ""] ->
+        path = Path.expand(path)
+
+        case File.read(path) do
+          {:ok, body} ->
+            case String.trim(body) do
+              "" -> {:error, path, :empty}
+              token -> {:ok, token}
+            end
+
+          {:error, reason} ->
+            {:error, path, reason}
+        end
+
+      _ ->
+        case :persistent_term.get(@cookie_key, nil) do
+          nil -> :unset
+          "" -> :empty
+          token -> {:ok, token}
+        end
+    end
+  end
+
+  @doc """
+  Move a `BT_WORKSPACE_COOKIE` value from the OS environment into this node's
+  memory, so no process this front starts (a port, `System.cmd/3`) inherits
+  the cookie (BT-5730). Called at application start and before each cookie
+  read; a no-op when the variable is unset.
+  """
+  @spec adopt_cookie_env() :: :ok
+  def adopt_cookie_env do
+    case System.get_env("BT_WORKSPACE_COOKIE") do
+      nil ->
+        :ok
+
+      token ->
+        :persistent_term.put(@cookie_key, token)
+        System.delete_env("BT_WORKSPACE_COOKIE")
+    end
+  end
+
+  @doc """
+  Whether a workspace cookie is configured, from either source. For the test
+  helper, which runs after `adopt_cookie_env/0` has cleared the variable.
+  """
+  @spec cookie_configured?() :: boolean()
+  def cookie_configured? do
+    match?({:ok, _}, workspace_cookie())
+  end
+
+  @doc false
+  # Tests only: the cookie adopted from the environment (or `nil`), so a test
+  # can restore it with `restore_adopted_cookie/1` after changing it.
+  def adopted_cookie, do: :persistent_term.get(@cookie_key, nil)
+
+  @doc false
+  # Tests only: put back what `adopted_cookie/0` returned.
+  def restore_adopted_cookie(nil) do
+    :persistent_term.erase(@cookie_key)
+    :ok
+  end
+
+  def restore_adopted_cookie(token) do
+    :persistent_term.put(@cookie_key, token)
+    :ok
   end
 
   @doc """

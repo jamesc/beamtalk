@@ -2447,7 +2447,7 @@
                   Not attached. {@error} Start a workspace and export its node + cookie:
                   beamtalk workspace create spike --background --persistent
                   export BT_WORKSPACE_NODE=beamtalk_workspace_spike@localhost
-                  export BT_WORKSPACE_COOKIE=$(sed 's/-setcookie //;s/ //g' ~/.beamtalk/workspaces/spike/vm.args)
+                  export BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/spike/cookie
                   then restart this server.
                 </div>
               <% else %>

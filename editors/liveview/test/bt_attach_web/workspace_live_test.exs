@@ -12,8 +12,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
 
       beamtalk workspace create spike --background --persistent
       export BT_WORKSPACE_NODE=beamtalk_workspace_spike@localhost
-      export BT_WORKSPACE_COOKIE=$(sed 's/-setcookie //;s/ //g' \\
-        ~/.beamtalk/workspaces/spike/vm.args)
+      export BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/spike/cookie
 
   Tag-gated: excluded from the default `mix test` run (see test_helper.exs) and
   run only in the workspace-gated CI job.
@@ -21,7 +20,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
   use BtAttachWeb.ConnCase
   import Phoenix.LiveViewTest
 
-  # Excluded by default in test_helper.exs unless BT_WORKSPACE_COOKIE is set.
+  # Excluded by default in test_helper.exs unless a workspace cookie is set.
   @moduletag :workspace
 
   # ── RBAC: a read-only Observer at the connected LiveView (BT-2421/2424) ──────

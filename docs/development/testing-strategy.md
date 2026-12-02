@@ -979,7 +979,7 @@ gated by tags in `test/test_helper.exs`:
 |-------|-----|-------|---------|
 | Pure / unit | *(none — bare `mix test`)* | nothing | `test/bt_attach/doc_format_test.exs` |
 | LiveView integration | *(none)* | the `StubWorkspaceClient` stub | `test/bt_attach_web/workspace_doc_block_test.exs` |
-| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE` | `test/bt_attach_web/workspace_live_test.exs` |
+| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE_FILE` | `test/bt_attach_web/workspace_live_test.exs` |
 | Browser e2e | `:playwright` | a workspace node **and** Playwright/Chromium (`PHX_PLAYWRIGHT=1`) | `test/bt_attach_web/workspace_browser_test.exs` |
 
 The bare `mix test` lane (the `liveview` CI job) runs the first two layers

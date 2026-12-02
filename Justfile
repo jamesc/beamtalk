@@ -361,8 +361,9 @@ web-setup:
     @echo "   install the esbuild + tailwind binaries (downloaded on first use)."
 
 # Run the LiveView IDE against a running workspace (Attach topology).
-# Discovers the workspace's node name + cookie via the CLI, exports
-# BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE, then starts Phoenix on :4000.
+# Discovers the workspace's node name + cookie file via the CLI, exports
+# BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE_FILE (a path, never the cookie:
+# BT-5730), then starts Phoenix on :4000.
 #   just web <workspace-name>
 [unix]
 web name:
@@ -385,7 +386,8 @@ web name:
       exit 1
     fi
     export BT_WORKSPACE_NODE="${node}"
-    export BT_WORKSPACE_COOKIE="$(cat "${cookie_file}")"
+    export BT_WORKSPACE_COOKIE_FILE="${cookie_file}"
+    unset BT_WORKSPACE_COOKIE
     export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
     echo "🌐 LiveView IDE → ${node}  (http://localhost:4000)"
     cd editors/liveview
@@ -393,7 +395,7 @@ web name:
 
 # Run the LiveView IDE as a NON-LOCALHOST authenticated front (ADR 0091).
 # Like `web`, but starts the server in prod mode behind OIDC + HTTPS, with the
-# dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (env), never
+# dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (a file), never
 # exposed to a browser. Distribution stays internal (co-located/loopback by
 # default; see docs/deployment/remote-liveview-ide.md for the private-interface
 # option). Prereqs (fail fast if missing):
@@ -419,11 +421,13 @@ web-remote name:
       echo "❌ Workspace cookie not found at ${cookie_file}" >&2
       exit 1
     fi
-    # The cookie is an infra secret shared between the two trusted hosts — it is
-    # set in the server's env and used ONLY for the Phoenix↔workspace dist link;
+    # The cookie is an infra secret shared between the two trusted hosts — the
+    # server reads it from the file (never from its env, which its children
+    # would inherit) and uses it ONLY for the Phoenix↔workspace dist link;
     # it is never placed in a page, assign, or URL (browser ↔ Phoenix is HTTPS).
     export BT_WORKSPACE_NODE="${node}"
-    export BT_WORKSPACE_COOKIE="$(cat "${cookie_file}")"
+    export BT_WORKSPACE_COOKIE_FILE="${cookie_file}"
+    unset BT_WORKSPACE_COOKIE
     export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
     export PHX_SERVER=true
     export MIX_ENV=prod
@@ -498,7 +502,7 @@ dist-liveview:
     mix phx.digest.clean --all
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Output "✅ LiveView IDE release ready in dist-liveview/"
-    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
+    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
     Write-Output "   (no bin\server equivalent — beamtalk-desktop-broker's Windows spawn path sets these directly, BT-2988)"
 
 # Usage: just dist-desktop-platform appimage,deb

@@ -131,7 +131,7 @@ a person at those machines).
 - **Broker spawn path is unverified against a real Windows `mix release`
   boot.** `beamtalk-desktop-broker`'s Windows `build_launch_command`
   (`crates/beamtalk-desktop-broker/src/spawn.rs`) resolves
-  `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE` from disk, generates an ephemeral
+  `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE_FILE` from disk, generates an ephemeral
   `SECRET_KEY_BASE`, and invokes `bin\bt_attach.bat start` directly — the
   logic cross-checks against `bin/server`'s actual Unix behavior and
   `config/runtime.exs`'s env-var contract, and has unit test coverage, but
@@ -379,7 +379,7 @@ cargo tauri dev
 
 On Windows (BT-2988), the equivalent points at `bin\bt_attach.bat` instead —
 there is no `bin/server` there for the broker to shell out to, so it resolves
-`BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE`/`SECRET_KEY_BASE` itself (see the
+`BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE_FILE`/`SECRET_KEY_BASE` itself (see the
 "Windows-specific gaps" section above):
 
 ```powershell

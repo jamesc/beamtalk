@@ -48,6 +48,11 @@ defmodule BtAttachWeb.ReadinessControllerTest do
     def readiness, do: {:error, :workspace_too_old}
   end
 
+  defmodule CookieUnreadableClient do
+    @moduledoc false
+    def readiness, do: {:error, :cookie_unreadable}
+  end
+
   setup do
     on_exit(fn -> Application.delete_env(:bt_attach, :workspace_client) end)
     :ok
@@ -129,5 +134,15 @@ defmodule BtAttachWeb.ReadinessControllerTest do
     assert %{"status" => "error", "reason" => "workspace_too_old", "message" => message} = body
     assert message =~ "older than this app"
     assert message =~ "beamtalk workspace stop"
+  end
+
+  # BT-5730: an unusable cookie file is its own bucket, not a bad cookie.
+  test "503 with reason cookie_unreadable and a message naming the setting", %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, CookieUnreadableClient)
+
+    body = conn |> get(~p"/readiness") |> json_response(503)
+
+    assert %{"status" => "error", "reason" => "cookie_unreadable", "message" => message} = body
+    assert message =~ "BT_WORKSPACE_COOKIE_FILE"
   end
 end

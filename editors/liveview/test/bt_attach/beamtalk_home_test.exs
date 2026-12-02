@@ -50,7 +50,32 @@ defmodule BtAttach.BeamtalkHomeTest do
 
     test "resolves a workspace under BEAMTALK_HOME", %{root: root, env: env} do
       make_workspace(root, "ws1", ~s({"node_name": "beamtalk_ws1@localhost", "port": 1}))
-      assert {:ok, "beamtalk_ws1@localhost", "s3cret"} = BeamtalkHome.workspace_env("ws1", env)
+      cookie_file = Path.join([root, "workspaces", "ws1", "cookie"])
+
+      assert {:ok, "beamtalk_ws1@localhost", ^cookie_file} =
+               BeamtalkHome.workspace_env("ws1", env)
+    end
+
+    # BT-5730: bin/server changes directory before the front reads the file,
+    # so the path must not depend on the current directory.
+    test "the cookie file path is absolute under a relative BEAMTALK_HOME", %{root: root} do
+      make_workspace(root, "ws4", ~s({"node_name": "n@localhost"}))
+      relative = Path.relative_to(root, File.cwd!(), force: true)
+      assert Path.type(relative) == :relative
+
+      assert {:ok, _, cookie_file} =
+               BeamtalkHome.workspace_env("ws4", %{"BEAMTALK_HOME" => relative})
+
+      assert Path.type(cookie_file) == :absolute
+      assert cookie_file == Path.join([root, "workspaces", "ws4", "cookie"])
+    end
+
+    # BT-5730: the front gets the cookie file's path, never the cookie, so an
+    # empty file is refused here rather than at the first connect.
+    test "an empty cookie file is an error", %{root: root, env: env} do
+      make_workspace(root, "ws3", ~s({"node_name": "n@localhost"}), "\n")
+      assert {:error, msg} = BeamtalkHome.workspace_env("ws3", env)
+      assert msg =~ "is empty"
     end
 
     test "parses metadata.json as JSON, not with a regex", %{root: root, env: env} do
@@ -101,8 +126,8 @@ defmodule BtAttach.BeamtalkHomeTest do
       exit 1
     fi
     case "$1" in
-      eval) printf 'bt_node@host\nsecret-cookie\n' ;;
-      start) echo "started node=${BT_WORKSPACE_NODE} cookie=${BT_WORKSPACE_COOKIE} skb=${SECRET_KEY_BASE}" ;;
+      eval) printf 'bt_node@host\n/ws/cookie\n' ;;
+      start) echo "started node=${BT_WORKSPACE_NODE} cookie_file=${BT_WORKSPACE_COOKIE_FILE} cookie=${BT_WORKSPACE_COOKIE-unset} skb=${SECRET_KEY_BASE}" ;;
     esac
     """
 
@@ -123,8 +148,22 @@ defmodule BtAttach.BeamtalkHomeTest do
       env = [{"SECRET_KEY_BASE", nil}]
       {out, status} = System.cmd("sh", [bin, "ws1"], env: env, stderr_to_stdout: true)
       assert status == 0, out
-      assert out =~ "started node=bt_node@host cookie=secret-cookie skb="
+      assert out =~ "started node=bt_node@host cookie_file=/ws/cookie cookie=unset skb="
       refute out =~ "skb=\n"
+    end
+
+    # BT-5730: `bin/server <id>` hands the front the workspace's cookie file,
+    # and an inherited cookie value does not reach it (or its children).
+    test "`bin/server <id>` passes a cookie file, never the cookie, in the environment",
+         %{bin: bin} do
+      {out, 0} =
+        System.cmd("sh", [bin, "ws1"],
+          env: [{"SECRET_KEY_BASE", "explicit"}, {"BT_WORKSPACE_COOKIE", "inherited"}],
+          stderr_to_stdout: true
+        )
+
+      assert out =~ "cookie_file=/ws/cookie cookie=unset"
+      refute out =~ "inherited"
     end
 
     test "an explicit SECRET_KEY_BASE is passed through untouched", %{bin: bin} do
