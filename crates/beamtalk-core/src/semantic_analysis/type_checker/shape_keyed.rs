@@ -456,10 +456,11 @@ impl TypeChecker {
         })
     }
 
-    /// Warns on a top-level map pattern `#{#k => v}` whose key no closed shape
-    /// of `scrutinee_ty` names (it can never match, or is always absent for an
-    /// optional key). The variables' types come from the position walk
-    /// (`narrow_in_position`, BT-5351).
+    /// Warns on a map pattern `#{#k => v}` whose key no closed shape of
+    /// `scrutinee_ty` names (it can never match, or is always absent for an
+    /// optional key). Called once per `Pattern::Map` by `narrow_in_position`
+    /// at any depth (BT-5361), with `scrutinee_ty` the type at that position;
+    /// the same walk types the variables (BT-5351).
     pub(super) fn warn_map_pattern_keys(&mut self, pattern: &Pattern, scrutinee_ty: &InferredType) {
         let Pattern::Map { pairs, .. } = pattern else {
             return;

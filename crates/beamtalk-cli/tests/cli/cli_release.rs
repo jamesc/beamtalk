@@ -848,9 +848,22 @@ fn add_smoke_class(project: &std::path::Path) {
          \n\
          Object subclass: Smoke\n\
          \n\
-         \x20\x20class run => 21 + 21\n",
+         \x20\x20class run => 21 + 21\n\
+         \n\
+         \x20\x20class greeting => \"hello\"\n",
     )
     .expect("write src/Smoke.bt");
+    // BT-5377: an actor for `rpc "Ticker spawn"` to print.
+    std::fs::write(
+        project.join("src/Ticker.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Ticker\n\
+         \n\
+         \x20\x20tick => 1\n",
+    )
+    .expect("write src/Ticker.bt");
 }
 
 /// Add an `Exiter` class whose `run` entry calls `Program exit: 3` — used to
@@ -1349,6 +1362,34 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
     assert!(
         rpc_stdout.contains("42"),
         "expected `Smoke run`'s result (42) in rpc output: {rpc_stdout}"
+    );
+
+    // BT-5377: `rpc` prints a Beamtalk value the way the REPL does (its
+    // print string), never the runtime's internal tuple.
+    let rpc_out = |entry: &str| {
+        let out = launcher_command(&output_dir, name)
+            .args(["rpc", entry])
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie)
+            .output()
+            .unwrap_or_else(|e| panic!("spawn bin/<name> rpc {entry:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "rpc {entry:?} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    };
+    let greeting = rpc_out("Smoke greeting");
+    assert_eq!(
+        greeting, "\"hello\"",
+        "a String prints as its print string, not {{beamtalk_string,…}}"
+    );
+    let ticker = rpc_out("Ticker spawn");
+    assert!(
+        ticker.starts_with("Actor(Ticker, ") && ticker.ends_with(')'),
+        "an actor prints as its print string, not {{beamtalk_object,…}}: {ticker}"
     );
 
     // BT-5126 / BT-5185: `remote_console` boots with the cookie from its
