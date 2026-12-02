@@ -120,6 +120,24 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
     self.first := 1
     #(self.first, self.second)
 
+  clearedBeforeRead -> List =>
+    self.first := 1
+    self.second := 2
+    self clearField: #first
+    #(self.first, self.second)
+
+  clearedBySelfSend -> List =>
+    self.first := 1
+    self.second := 2
+    self stop
+    #(self.first, self.second)
+
+  stop => self clearField: #first
+
+  escapedBlock =>
+    self.first := 1
+    [self.first]
+
   readBeforeAssign -> List =>
     r := #(self.first, self.second)
     self.first := 1
@@ -171,11 +189,30 @@ fn a_partially_assigned_pair_guards_only_the_unassigned_read() {
 #[test]
 fn maybe_assigned_and_unassigned_late_reads_keep_the_temp() {
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
-    for sel in ["assignedFirstOnly", "readBeforeAssign"] {
+    for sel in [
+        "assignedFirstOnly",
+        "readBeforeAssign",
+        "clearedBeforeRead",
+        "clearedBySelfSend",
+    ] {
         let f = function_text(&code, sel);
         assert!(
             f.contains("_Tmp@") || f.contains("_ListLit@"),
             "{sel} must keep the temp:\n{f}"
         );
     }
+}
+
+/// BT-5352: a slot can be un-assigned (`clearField:`, also through a
+/// self-send), and a block can escape and read the live cell later, so none of
+/// those reads loses its guard.
+#[test]
+fn unassignable_slots_and_escaped_blocks_keep_the_guard() {
+    let code = codegen_named(ASSIGNED_SRC, "late_assigned");
+    for sel in ["clearedBeforeRead", "clearedBySelfSend"] {
+        let f = function_text(&code, sel);
+        assert!(f.contains("'maps':'find'('first'"), "{sel}:\n{f}");
+    }
+    let f = function_text(&code, "escapedBlock");
+    assert!(!f.contains("'maps':'get'('first'"), "escapedBlock:\n{f}");
 }

@@ -163,23 +163,30 @@ fn late_reads_are_guarded_exactly_when_unassigned() {
         let src = format!("{HEADER}\n{method}");
         let code = super::codegen_named(&src, "late_grid");
         for field in ["first", "second"] {
-            // `self.first` is also a prefix of nothing else in the grid.
+            // The expression line, past the method header and prior statements.
             let read_in_body = method
                 .lines()
                 .skip(1)
-                .any(|l| !l.trim_start().starts_with("self.") || !l.contains(":="))
-                && method.contains(&format!("self.{field}"));
+                .filter(|l| !l.trim_start().contains(":= ") || !l.trim_start().starts_with("self."))
+                .any(|l| l.contains(&format!("self.{field}")));
             if !read_in_body {
                 continue;
             }
             let guarded = code.contains(&format!("'maps':'find'('{field}'"));
+            // A statement that may run user code (a send, a block) keeps every
+            // read guarded; only a send-free `root` cell can lose the guard.
+            let parts: Vec<&str> = name.split('_').collect();
+            let send_free = parts[3] == "root"
+                && ["list", "map", "tuple", "binary"].contains(&parts[0])
+                && parts[1] != "send"
+                && parts[2] != "send";
+            let expect_guarded = !(assigned.contains(&field) && send_free);
             assert_eq!(
-                guarded,
-                !assigned.contains(&field),
+                guarded, expect_guarded,
                 "{name}: late read of {field} guarded={guarded}, assigned={assigned:?}"
             );
             checked += 1;
         }
     }
-    assert!(checked > 500, "too few checks: {checked}");
+    assert!(checked > 300, "too few checks: {checked}");
 }

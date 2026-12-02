@@ -13,16 +13,21 @@
 //!
 //! The analysis is deliberately conservative and syntactic. Only a
 //! **top-level** statement `self.f := value` (straight-line code: it runs on
-//! every path that reaches a later statement) assigns `f`. An assignment
-//! buried in a branch, loop or block never counts, so a maybe-assigned read
-//! stays racing. A read is stable when it sits in a statement strictly after
-//! such an assignment — or in the `value` of a later one — and is judged
-//! against the set assigned at the *start* of its statement. Slots are never
-//! un-assigned, so a block created after the assignment sees it assigned
-//! whenever it runs.
+//! every path that reaches a later statement) assigns `f`; an assignment
+//! buried in a branch, loop or block never counts.
+//!
+//! A slot can be *un-assigned* (`self clearField: #f`, ADR 0124 §1/B4), by
+//! this method, by a self-send it makes, or by any code a send may run. So a
+//! statement that may run user code — any send other than a binary operator,
+//! a cascade, `super` or a primitive — ends the assigned set: its own reads
+//! are not marked and nothing assigned before it survives it (what it
+//! assigns itself is added afterwards). Reads inside a block literal are never
+//! marked either: the block may escape and run at home later, against the
+//! live cell, after another message cleared the slot.
 
+use beamtalk_core::ast::MessageSelector;
 use beamtalk_core::ast::{Expression, ExpressionStatement};
-use beamtalk_core::ast_walker::walk_expression;
+use beamtalk_core::ast_walker::{for_each_child, walk_expression};
 use beamtalk_core::source_analysis::Span;
 use std::collections::HashSet;
 
@@ -40,13 +45,46 @@ fn assigned_self_field(expr: &Expression) -> Option<&str> {
     }
 }
 
+/// Whether evaluating `expr` may run user code that un-assigns a slot.
+fn may_run_user_code(expr: &Expression) -> bool {
+    let mut runs = false;
+    walk_expression(expr, &mut |e| {
+        runs |= match e {
+            Expression::MessageSend { selector, .. } => {
+                !matches!(selector, MessageSelector::Binary(_))
+            }
+            Expression::Cascade { .. } | Expression::Super(..) | Expression::Primitive { .. } => {
+                true
+            }
+            _ => false,
+        };
+    });
+    runs
+}
+
+/// Records the stable reads under `expr`, never descending into a block.
+fn mark_reads(expr: &Expression, assigned: &HashSet<&str>, stable: &mut HashSet<Span>) {
+    match expr {
+        Expression::Block(_) => return,
+        Expression::FieldAccess {
+            receiver, field, ..
+        } if receiver.is_self() && assigned.contains(field.name.as_str()) => {
+            stable.insert(field.span);
+        }
+        _ => {}
+    }
+    for_each_child(expr, &mut |child| mark_reads(child, assigned, stable));
+}
+
 /// The `field` identifier spans of every `self.f` read in `body` whose field
 /// the method definitely assigned in an earlier top-level statement.
 pub(super) fn definitely_assigned_reads(body: &[ExpressionStatement]) -> HashSet<Span> {
     let mut assigned: HashSet<&str> = HashSet::new();
     let mut stable: HashSet<Span> = HashSet::new();
     for stmt in body {
-        if !assigned.is_empty() {
+        if may_run_user_code(&stmt.expression) {
+            assigned.clear();
+        } else if !assigned.is_empty() {
             // An assignment target is not a read: record only the value.
             let root = match stmt.expression.unwrap_parens() {
                 Expression::Assignment { value, .. }
@@ -56,16 +94,7 @@ pub(super) fn definitely_assigned_reads(body: &[ExpressionStatement]) -> HashSet
                 }
                 other => other,
             };
-            walk_expression(root, &mut |e| {
-                if let Expression::FieldAccess {
-                    receiver, field, ..
-                } = e
-                    && receiver.is_self()
-                    && assigned.contains(field.name.as_str())
-                {
-                    stable.insert(field.span);
-                }
-            });
+            mark_reads(root, &assigned, &mut stable);
         }
         if let Some(field) = assigned_self_field(&stmt.expression) {
             assigned.insert(field);
