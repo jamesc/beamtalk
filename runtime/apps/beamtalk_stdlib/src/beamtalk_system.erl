@@ -52,9 +52,9 @@ detecting the operating system and architecture, and querying process info.
 -spec getEnv(beamtalk_string:t() | binary()) -> beamtalk_string:t() | 'nil'.
 getEnv(Arg) ->
     Name = beamtalk_text:unwrap_or_raise(Arg, 'System', 'getEnv:', <<"Argument must be a String">>),
-    case os:getenv(binary_to_list(Name)) of
+    case os:getenv(env_to_os(Name)) of
         false -> nil;
-        Value -> beamtalk_primitive:string_from_binary(list_to_binary(Value))
+        Value -> beamtalk_primitive:string_from_binary(env_from_os(Value))
     end.
 
 -doc "Read an environment variable with a default fallback.".
@@ -67,10 +67,10 @@ getEnv(NameArg, DefaultArg) ->
     Default = beamtalk_text:unwrap_or_raise(
         DefaultArg, 'System', 'getEnv:default:', <<"Default argument must be a String">>
     ),
-    case os:getenv(binary_to_list(Name)) of
+    case os:getenv(env_to_os(Name)) of
         %% BT-4173: the default was a String at the boundary — re-tag it.
         false -> beamtalk_primitive:string_from_binary(Default);
-        Value -> beamtalk_primitive:string_from_binary(list_to_binary(Value))
+        Value -> beamtalk_primitive:string_from_binary(env_from_os(Value))
     end.
 
 -doc "Set an environment variable. Returns true.".
@@ -83,8 +83,60 @@ setEnv(NameArg, ValueArg) ->
     Value = beamtalk_text:unwrap_or_raise(
         ValueArg, 'System', 'setEnv:value:', <<"Value argument must be a String">>
     ),
-    os:putenv(binary_to_list(Name), binary_to_list(Value)),
+    os:putenv(env_to_os(Name), env_to_os(Value)),
     true.
+
+%% BT-5737: `os:getenv/1`, `os:putenv/2` and `os:unsetenv/1` take and return
+%% strings in the VM's native name encoding (the `+fnu` / `+fnl` flag; always
+%% Unicode on Windows). In a Unicode VM that is a list of code points, so a
+%% Beamtalk String (UTF-8) converts with `unicode:characters_to_list/1` and
+%% back with `unicode:characters_to_binary/1`; `list_to_binary/1` raises
+%% `badarg` above U+00FF and `binary_to_list/1` hands the OS the UTF-8 bytes as
+%% Latin-1 code points. In a Latin-1 VM (no UTF-8 locale) the list holds the
+%% raw bytes of the OS environment instead, so the UTF-8 bytes go in and come
+%% out unchanged.
+-spec env_to_os(binary()) -> string().
+env_to_os(Bin) ->
+    case file:native_name_encoding() of
+        utf8 ->
+            case unicode:characters_to_list(Bin) of
+                Str when is_list(Str) -> Str;
+                %% Not valid UTF-8: hand the OS the raw bytes, as before.
+                _ -> binary_to_list(Bin)
+            end;
+        latin1 ->
+            binary_to_list(Bin)
+    end.
+
+-spec env_from_os(string()) -> binary().
+env_from_os(Str) ->
+    case file:native_name_encoding() of
+        utf8 ->
+            case unicode:characters_to_binary(Str) of
+                Bin when is_binary(Bin) ->
+                    Bin;
+                %% A value the OS holds that is not a Unicode scalar (a lone
+                %% surrogate): replace those code points with U+FFFD.
+                _ ->
+                    unicode:characters_to_binary([
+                        case C of
+                            _ when C >= 16#D800, C =< 16#DFFF -> 16#FFFD;
+                            _ when C > 16#10FFFF -> 16#FFFD;
+                            _ -> C
+                        end
+                     || C <- Str
+                    ])
+            end;
+        latin1 ->
+            Bytes = list_to_binary(Str),
+            %% A byte-oriented environment is normally UTF-8; if these bytes
+            %% are not (a Latin-1 locale), read them as Latin-1 instead. This is a
+            %% heuristic: Latin-1 text that is also valid UTF-8 reads as UTF-8.
+            case unicode:characters_to_binary(Bytes, utf8, utf8) of
+                Utf8 when is_binary(Utf8) -> Utf8;
+                _ -> unicode:characters_to_binary(Bytes, latin1, utf8)
+            end
+    end.
 
 -doc "Remove an environment variable. Returns true.".
 -spec unsetEnv(beamtalk_string:t() | binary()) -> 'true'.
@@ -92,7 +144,7 @@ unsetEnv(Arg) ->
     Name = beamtalk_text:unwrap_or_raise(
         Arg, 'System', 'unsetEnv:', <<"Argument must be a String">>
     ),
-    os:unsetenv(binary_to_list(Name)),
+    os:unsetenv(env_to_os(Name)),
     true.
 
 -doc """
