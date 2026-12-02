@@ -2725,6 +2725,7 @@ fn payloads_that_ran(marks: &std::path::Path) -> Vec<String> {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
+    const VERB_LIMIT: std::time::Duration = std::time::Duration::from_mins(2);
     let project = cli_common::fixture_project();
     let output_dir = project.path().join("dist");
     make_releasable(project.path());
@@ -2746,14 +2747,15 @@ fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
         // error for a non-ASCII value on Windows; there only `rpc` below
         // checks the argument (it runs the same capture in launcher.cmd).
         let selector = if arg.is_ascii() { "check:" } else { "echo:" };
-        let out = launcher_verb(&output_dir, name, "eval", &format!("Echo {selector} {arg}"))
-            .env(
-                "RELEASE_NODE",
-                format!("bt5560_eval_{}", std::process::id()),
-            )
-            .env("BT5560_EXPECT", arg)
-            .output()
-            .expect("spawn bin/<name> eval");
+        let mut eval = launcher_verb(&output_dir, name, "eval", &format!("Echo {selector} {arg}"));
+        eval.env(
+            "RELEASE_NODE",
+            format!("bt5560_eval_{}", std::process::id()),
+        )
+        .env("BT5560_EXPECT", arg);
+        // Bounded, so a launcher that hangs on an argument fails here, naming it.
+        let out = cli_common::output_within(eval, VERB_LIMIT)
+            .unwrap_or_else(|e| panic!("eval, {what} ({arg}): {e}"));
         assert!(
             out.status.success(),
             "eval, {what} ({arg}): {}; stdout={} stderr={}",
@@ -2772,11 +2774,10 @@ fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
     let node = format!("bt5560_node_{}", std::process::id());
     let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
     let rpc = |entry: &str| {
-        launcher_verb(&output_dir, name, "rpc", entry)
-            .env("RELEASE_NODE", &node)
-            .env("RELEASE_COOKIE", &cookie)
-            .output()
-            .expect("spawn bin/<name> rpc")
+        let mut rpc = launcher_verb(&output_dir, name, "rpc", entry);
+        rpc.env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie);
+        cli_common::output_within(rpc, VERB_LIMIT).unwrap_or_else(|e| panic!("rpc {entry:?}: {e}"))
     };
     // `ping` answers before the release's own classes are loaded (BT-5406).
     let ready_deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
