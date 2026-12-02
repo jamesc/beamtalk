@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Changed: on Windows the CLI honours `HOME` for `~/.beamtalk`.** The CLI, MCP and LSP now resolve the home directory the same way as the runtime on every platform: `HOME`, then `USERPROFILE`, then the OS profile folder. Before, the Windows CLI used the profile folder and ignored `HOME`, so under Git Bash or an isolated `HOME` its workspace registry, `list`, `prune` and `logs` used a different `.beamtalk` from the one you pointed it at. If you set `HOME` on Windows, workspaces started by an older CLI stay under `%USERPROFILE%\.beamtalk`: stop them first, or set `BEAMTALK_HOME` to that folder to keep it. An empty `HOME` now falls back to `USERPROFILE` in the runtime too.
+
 - **Fix: a release's `rpc` prints Beamtalk values as the REPL does (BT-5377).** `bin/<name> rpc "Beamtalk version"` prints `"0.6.0"`, not `{beamtalk_string,<<"0.6.0">>}`, and `rpc "Counter spawn"` prints the actor's label, not `{beamtalk_object,…}`. A plain Erlang term with no Beamtalk value inside, such as `Beamtalk releaseInfo`'s map, still prints in Erlang term format.
 
 - **Fix: an edge or nightly toolchain's release reports its real version (BT-5378).** A release built by `0.6.0-edge+<sha>` now says `0.6.0-edge+<sha>` in `beamtalk-provenance.json`, `Beamtalk releaseInfo`, `Beamtalk version`, `bin/<name> version` and its bundled app names, the same string as `beamtalk --version`, instead of `0.6.0-dev+<sha>`. Tagged releases are unchanged.

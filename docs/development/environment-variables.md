@@ -80,7 +80,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |
 | `TMP` | Second choice for `File tempDirectory`; see `TMPDIR`. |
 | `TEMP` | Third choice for `File tempDirectory`; see `TMPDIR`. |
-| `USERPROFILE` | Read only by `beamtalk_platform_tests.erl` (Windows home-directory fallback test). |
+| `USERPROFILE` | Home directory for `~/.beamtalk` when `HOME` is unset or empty (step 2 of `beamtalk_env::home_dir` and `beamtalk_platform:home_dir/0`); the native Windows profile folder. |
 
 ## LiveView IDE (`editors/liveview`)
 

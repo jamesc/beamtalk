@@ -75,6 +75,31 @@ impl Cleanup {
         self.dir = dir;
     }
 
+    /// Run `workspace prune --project <name>` until `dir` is gone, for up to
+    /// 30s, and answer the last run's output. `stop` can return while the
+    /// node is still exiting and holding `workspace.log` open (Windows
+    /// refuses to delete an open file), so a single prune can race it.
+    fn prune_until_gone(&self, dir: &std::path::Path) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut last = String::new();
+        while dir.exists() && std::time::Instant::now() < deadline {
+            let out = cli_common::output_within(
+                self.command(&["workspace", "prune", "--project", &self.name]),
+                std::time::Duration::from_mins(1),
+            )
+            .unwrap_or_else(|e| panic!("`workspace prune` did not return: {e}"));
+            last = format!(
+                "stdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if dir.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+        last
+    }
+
     fn clean_up(&self) {
         let _ = cli_common::output_within(
             self.command(&["workspace", "stop", "--force", &self.name]),
@@ -240,10 +265,10 @@ fn workspace_state_lives_under_home_not_the_profile() {
 
     // prune (after stop)
     run(&["workspace", "stop", &guard.name]);
-    let pruned = run(&["workspace", "prune", "--project", &guard.name]);
+    let pruned = guard.prune_until_gone(&under_home);
     assert!(
         !under_home.exists(),
-        "prune must remove {} from $HOME\\.beamtalk: {pruned}",
+        "prune must remove {} from $HOME\\.beamtalk:\n{pruned}",
         under_home.display()
     );
     let listed = run(&["workspace", "list", "--format", "json"]);
