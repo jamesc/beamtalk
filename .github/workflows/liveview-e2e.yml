@@ -146,9 +146,9 @@ jobs:
           done
           if [ -z "${node:-}" ]; then echo "::error::workspace did not start"; exit 1; fi
           id="${node#beamtalk_workspace_}"; id="${id%@*}"
-          cookie=$(cat "${HOME}/.beamtalk/workspaces/${id}/cookie")
+          # A path, never the cookie itself (BT-5730).
           echo "BT_WORKSPACE_NODE=${node}" >> "$GITHUB_ENV"
-          echo "BT_WORKSPACE_COOKIE=${cookie}" >> "$GITHUB_ENV"
+          echo "BT_WORKSPACE_COOKIE_FILE=${HOME}/.beamtalk/workspaces/${id}/cookie" >> "$GITHUB_ENV"
 
       - name: Fetch LiveView deps + build assets
         working-directory: editors/liveview

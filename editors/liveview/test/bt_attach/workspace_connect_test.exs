@@ -43,6 +43,10 @@ defmodule BtAttach.WorkspaceConnectTest do
     # moduledoc. The no-arg form tolerates an already-gone mock; the 1-arg
     # form raises {not_mocked, _} on it.
     on_exit(fn -> :meck.unload() end)
+    # BT-5730: a cookie adopted from BT_WORKSPACE_COOKIE by an earlier test
+    # would otherwise outlive that test's env restore.
+    BtAttach.Workspace.forget_adopted_cookie()
+    on_exit(fn -> BtAttach.Workspace.forget_adopted_cookie() end)
     :ok
   end
 

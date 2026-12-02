@@ -27,7 +27,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
   The interesting UI lives behind the *connected* render (`if @connected`), which
   only appears once the LiveView attaches to a workspace node. So these need BOTH:
 
-    * a running workspace + its cookie (`BT_WORKSPACE_COOKIE`) — the `:workspace`
+    * a running workspace + its cookie (`BT_WORKSPACE_COOKIE_FILE`) — the `:workspace`
       gate, exactly like `WorkspaceLiveTest`; and
     * the Playwright browser install + `PHX_PLAYWRIGHT=1` — the `:playwright` gate.
 
@@ -42,7 +42,7 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
       npm --prefix assets install
       npx --prefix assets playwright install chromium --with-deps
       export BT_WORKSPACE_NODE=beamtalk_workspace_e2e@localhost
-      export BT_WORKSPACE_COOKIE=$(cat ~/.beamtalk/workspaces/e2e/cookie)
+      export BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/e2e/cookie
       export PHX_PLAYWRIGHT=1
       mix test --only playwright
 
