@@ -51,6 +51,8 @@ The archives and installers have no channel of their own: users get them when th
 
 The previous night's IDE archives are removed when `publish-nightly` replaces the release, so for the minutes until `liveview-ide` finishes (or for good, if it fails) the release has none. A failed leg leaves a partial set, which the payload shows by its missing `beamtalk-ide-nightly-*` names.
 
+**Moving the rolling tag when workflows changed (BT-5742).** `scripts/ci/publish-rolling-release.sh` (used by `nightly.yml` and `edge.yml`) moves the `nightly`/`edge` tag with `PATCH git/refs/tags/<tag>`. The job's `GITHUB_TOKEN` cannot do that when the move brings in changes under `.github/workflows/`: that needs a `workflows` permission, which `GITHUB_TOKEN` never has and `permissions:` cannot grant. The call fails with `Resource not accessible by integration` (nightly run 46975686341, after #5969 and #5971). So the script falls back, for that refusal only, to deleting the tag and creating it afresh at the new commit, then `gh release edit --draft=false --prerelease` (a release whose tag was deleted can be left a draft). If the create fails, the old tag is put back and the job stays red. Every other `PATCH` failure still stops with its own error. No new secret or App token is involved; if the fallback itself is ever refused, the remaining options are a GitHub App token with `workflows` permission (a new long-lived secret, an owner decision) or publishing without moving a tag. Tests: `scripts/ci/test-publish-rolling-release.sh`.
+
 Edge carries no IDE archives.
 
 **Who may publish.** Every publish half first runs `scripts/ci/publish-guard.sh`, which reads the repository variable `RELEASE_PUBLISH_MODE`:

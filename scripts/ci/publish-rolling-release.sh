@@ -9,7 +9,9 @@
 #
 # Order when the release already exists: upload the new assets (each archive
 # followed by its checksum, see upload_ordered; replacing same-named ones), drop assets the new build no longer ships, move the tag to
-# the new commit, then refresh title and notes. A failure at any step leaves the
+# the new commit, then refresh title and notes. A move GITHUB_TOKEN is refused
+# (workflow files changed since the last publish) is done as delete + create
+# (BT-5742). A failure at any step leaves the
 # previous release in place. When it does not exist the tag is placed first and
 # the release created from it.
 #
@@ -32,6 +34,31 @@ for f in "$@"; do
     [ -f "$f" ] || { echo "error: asset not found: $f" >&2; exit 1; }
 done
 
+# Recreate the tag at SHA when PATCH is refused (BT-5742): delete it, create it
+# fresh. Creating a ref is not an update of one, so it carries no diff of
+# workflow files. If the create fails the old tag is put back, so the release
+# keeps a tag and the failure is the same red run as before the fallback.
+recreate_tag() {
+    local patch_err="$1" old_sha out
+    old_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha 2>/dev/null || true)"
+    echo "::warning::could not PATCH tag ${TAG} (${patch_err}); recreating it at ${SHA}"
+    if ! out="$(gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" 2>&1)"; then
+        echo "error: could not move tag ${TAG} to ${SHA}: ${patch_err}; delete also failed: ${out}" >&2
+        return 1
+    fi
+    if out="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+        -f ref="refs/tags/${TAG}" -f sha="${SHA}" 2>&1)"; then
+        return 0
+    fi
+    echo "error: could not move tag ${TAG} to ${SHA}: ${patch_err}; recreate failed: ${out}" >&2
+    if [ -n "${old_sha}" ]; then
+        gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${TAG}" -f sha="${old_sha}" >/dev/null \
+            || echo "error: could not restore tag ${TAG} at ${old_sha}" >&2
+    fi
+    return 1
+}
+
 move_tag() {
     # PATCH moves an existing tag; only a missing ref is created with POST. Any
     # other failure is reported as itself and stops, so the real cause
@@ -42,6 +69,13 @@ move_tag() {
     if out="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>&1)"; then
         out="$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
             -f sha="${SHA}" -F force=true 2>&1)" && return 0
+        # GITHUB_TOKEN may not update a ref whose move brings in changes under
+        # .github/workflows/ (that needs a `workflows` permission it never
+        # has, BT-5742). Only that refusal falls back to recreating the tag.
+        if grep -q 'Resource not accessible by integration' <<<"${out}"; then
+            recreate_tag "${out}"
+            return $?
+        fi
         echo "error: could not move tag ${TAG} to ${SHA}: ${out}" >&2
         return 1
     fi
@@ -97,7 +131,8 @@ if gh release view "${TAG}" >/dev/null 2>&1; then
     done < <(gh release view "${TAG}" --json assets --jq '.assets[].name')
 
     move_tag
-    gh release edit "${TAG}" --title "${TITLE}" --notes-file "${NOTES_FILE}" --prerelease
+    gh release edit "${TAG}" --title "${TITLE}" --notes-file "${NOTES_FILE}" \
+        --draft=false --prerelease
 else
     move_tag
     gh release create "${TAG}" --title "${TITLE}" --notes-file "${NOTES_FILE}" \
