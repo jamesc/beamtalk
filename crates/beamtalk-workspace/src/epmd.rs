@@ -243,6 +243,31 @@ mod tests {
         assert_eq!(parse_epmd_port(Some("70000")), DEFAULT_EPMD_PORT);
     }
 
+    /// Shared with Elixir `BtAttach.Workspace.parse_epmd_port/1` (BT-5652): both
+    /// read `tests/conformance/epmd_port_conformance.json`.
+    #[test]
+    fn parse_epmd_port_matches_the_shared_conformance_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/epmd_port_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            fixture["default_port"].as_u64().unwrap(),
+            u64::from(DEFAULT_EPMD_PORT)
+        );
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let value = case["value"].as_str();
+            assert_eq!(
+                u64::from(parse_epmd_port(value)),
+                case["port"].as_u64().unwrap(),
+                "case {}: {value:?}",
+                case["name"]
+            );
+        }
+    }
+
     #[test]
     fn wait_for_epmd_deregistration_zero_timeout_still_queries_once() {
         // epmd not running (or the name absent): a zero timeout must still

@@ -245,11 +245,14 @@ defmodule BtAttach.WorkspaceConnectTest do
 
       on_exit(fn -> :meck.unload() end)
 
-      # Fake a reachable local epmd on the real port only — every other
-      # host/port (e.g. workspace_test.exs's own throwaway-listener tests, had
-      # they run concurrently) passes through to the real :gen_tcp.
+      # Fake a reachable local epmd on the real port only (4369, or whatever
+      # ERL_EPMD_PORT names, BT-5652) — every other host/port (e.g.
+      # workspace_test.exs's own throwaway-listener tests, had they run
+      # concurrently) passes through to the real :gen_tcp.
+      epmd_port = Workspace.epmd_port()
+
       :meck.expect(:gen_tcp, :connect, fn
-        _host, 4369, _opts, _timeout -> {:ok, :fake_epmd_socket}
+        _host, ^epmd_port, _opts, _timeout -> {:ok, :fake_epmd_socket}
         host, port, opts, timeout -> :meck.passthrough([host, port, opts, timeout])
       end)
 

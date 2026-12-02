@@ -17,18 +17,20 @@ defmodule BtAttach.WorkspacePrivateEpmdTest do
   """
   use ExUnit.Case, async: false
 
+  @fixture_path Path.expand("../../../../tests/conformance/epmd_port_conformance.json", __DIR__)
+  @external_resource @fixture_path
+  @fixture @fixture_path |> File.read!() |> :json.decode()
+
   alias BtAttach.Workspace
 
   @cookie ~c"bt5652cookie"
 
   describe "epmd_port/0 and parse_epmd_port/1" do
-    test "parse_epmd_port/1 accepts only a valid non-zero port" do
-      assert Workspace.parse_epmd_port("28943") == 28_943
-      assert Workspace.parse_epmd_port(" 28943 ") == 28_943
-      assert Workspace.parse_epmd_port("65535") == 65_535
-
-      for bad <- [nil, "", "0", "65536", "-1", "abc", "12x"] do
-        assert Workspace.parse_epmd_port(bad) == 4369, "expected default for #{inspect(bad)}"
+    # Shared with Rust `beamtalk_workspace::epmd::parse_epmd_port`: both read
+    # tests/conformance/epmd_port_conformance.json.
+    for %{"name" => name, "value" => value, "port" => port} <- @fixture["cases"] do
+      test "conformance: #{name}" do
+        assert Workspace.parse_epmd_port(unquote(value)) == unquote(port)
       end
     end
 
@@ -67,15 +69,30 @@ defmodule BtAttach.WorkspacePrivateEpmdTest do
 
   describe "connect/0 under a private epmd" do
     @describetag :private_epmd
+    @describetag skip: if(System.find_executable("epmd"), do: false, else: "epmd not on PATH")
 
     setup do
       epmd = System.find_executable("epmd")
-      if is_nil(epmd), do: flunk("epmd is not on PATH")
 
       port = free_port()
       port_str = Integer.to_string(port)
-      {_, 0} = System.cmd(epmd, ["-port", port_str, "-address", "127.0.0.1", "-daemon"])
-      on_exit(fn -> System.cmd(epmd, ["-port", port_str, "-kill"], stderr_to_stdout: true) end)
+      # `-relaxed_command_check`: the kill below runs right after the peers
+      # stop, while they may still be registered; without it epmd refuses with
+      # "living nodes in database" and the daemon would leak on its private port.
+      {_, 0} =
+        System.cmd(epmd, [
+          "-port",
+          port_str,
+          "-address",
+          "127.0.0.1",
+          "-relaxed_command_check",
+          "-daemon"
+        ])
+
+      on_exit(fn ->
+        {out, status} = System.cmd(epmd, ["-port", port_str, "-kill"], stderr_to_stdout: true)
+        assert status == 0 and out =~ ~r/killed/i, "epmd on #{port_str} was not killed: #{out}"
+      end)
 
       suffix = System.unique_integer([:positive])
       target = "bt5652_target_#{suffix}"
@@ -99,7 +116,15 @@ defmodule BtAttach.WorkspacePrivateEpmdTest do
         })
 
       on_exit(fn ->
-        for p <- [attach_peer, target_peer], Process.alive?(p), do: :peer.stop(p)
+        # The peers are linked to the test process, which has already exited by
+        # now, so one may be stopping on its own; either way it is gone.
+        for p <- [attach_peer, target_peer] do
+          try do
+            :peer.stop(p)
+          catch
+            :exit, _ -> :ok
+          end
+        end
       end)
 
       {:ok, attach_peer: attach_peer, port: port}
