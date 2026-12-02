@@ -16,6 +16,9 @@
 //! every path that reaches a later statement) assigns `f`; an assignment
 //! buried in a branch, loop or block never counts.
 //!
+//! An assignment counts only when its value is provably non-nil: a guarded
+//! read also raises on `nil` (ADR 0124 §3) and declared types are unchecked.
+//!
 //! A slot can be *un-assigned* (`self clearField: #f`, ADR 0124 §1/B4), by
 //! this method, by a self-send it makes, or by any code a send may run (a
 //! user operator, a `displayString` override). A statement that may run user
@@ -35,14 +38,14 @@ use std::collections::HashSet;
 
 /// Name of the field `self.f := …` assigns, for a statement of exactly that
 /// shape.
-fn assigned_self_field(expr: &Expression) -> Option<&str> {
-    let Expression::Assignment { target, .. } = expr else {
+fn assigned_self_field(expr: &Expression) -> Option<(&str, &Expression)> {
+    let Expression::Assignment { target, value, .. } = expr else {
         return None;
     };
     match target.as_ref() {
         Expression::FieldAccess {
             receiver, field, ..
-        } if receiver.is_self() => Some(field.name.as_str()),
+        } if receiver.is_self() => Some((field.name.as_str(), value.as_ref())),
         _ => None,
     }
 }
@@ -129,10 +132,12 @@ fn mark_reads(expr: &Expression, assigned: &HashSet<&str>, stable: &mut HashSet<
 ///
 /// `no_user_code` answers whether a send is a `no_user_code` primitive
 /// (`CoreErlangGenerator::is_no_user_code_send`, the classifier ADR 0137 §4
-/// uses); every other send may run user code.
+/// uses); every other send may run user code. `provably_non_nil` answers
+/// whether a value is certainly not `nil` (`is_provably_non_nil`).
 pub(super) fn definitely_assigned_reads(
     body: &[ExpressionStatement],
     no_user_code: &dyn Fn(&Expression, &MessageSelector) -> bool,
+    provably_non_nil: &dyn Fn(&Expression) -> bool,
 ) -> HashSet<Span> {
     let mut assigned: HashSet<&str> = HashSet::new();
     let mut stable: HashSet<Span> = HashSet::new();
@@ -160,8 +165,16 @@ pub(super) fn definitely_assigned_reads(
         if fx.runs_user_code {
             assigned.clear();
         }
-        if let Some(field) = assigned_self_field(&stmt.expression) {
-            assigned.insert(field);
+        if let Some((field, value)) = assigned_self_field(&stmt.expression) {
+            // A guarded `late` read also raises when the slot holds `nil`
+            // (ADR 0124 §3), and a declared type is not checked at run time,
+            // so only a value the compiler proves non-nil counts as assigned.
+            // Any other value may leave the slot `nil`: it is unassigned again.
+            if provably_non_nil(value) {
+                assigned.insert(field);
+            } else {
+                assigned.remove(field);
+            }
         }
     }
     stable
