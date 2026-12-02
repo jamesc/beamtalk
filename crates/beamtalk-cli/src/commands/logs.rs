@@ -286,16 +286,44 @@ fn tail_follow(
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
 ) -> std::result::Result<(), LogsError> {
+    follow_loop(path, min_level, format, &mut |l| emit_line(l), &mut || true)
+}
+
+/// Number of existing lines `--follow` prints before streaming (like `tail -f`).
+const FOLLOW_BACKLOG_LINES: usize = 0;
+
+/// Core of [`tail_follow`]: `emit` receives each line; the loop ends when
+/// `keep_going` returns false (always true in production).
+fn follow_loop(
+    path: &PathBuf,
+    min_level: Option<LogLevel>,
+    format: Option<LogFormat>,
+    emit: &mut dyn FnMut(&str) -> std::result::Result<(), LogsError>,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> std::result::Result<(), LogsError> {
+    // Print the last few existing lines first, as `tail -f` does. Seeking
+    // straight to the end printed nothing on a quiet workspace (BT-5734).
+    let existing = fs::read_to_string(path).into_diagnostic()?;
+    let backlog: Vec<&str> = existing
+        .lines()
+        .filter(|l| min_level.is_none_or(|min| matches_level(l, min, format)))
+        .collect();
+    for l in &backlog[backlog.len().saturating_sub(FOLLOW_BACKLOG_LINES)..] {
+        emit(l)?;
+    }
+
     let file = File::open(path).into_diagnostic()?;
     let mut reader = BufReader::new(file);
     let mut current_inode = file_inode(reader.get_ref());
 
-    // Seek to end — we only want new content
-    reader.seek(SeekFrom::End(0)).into_diagnostic()?;
+    // Stream only content appended after the backlog snapshot.
+    reader
+        .seek(SeekFrom::Start(existing.len() as u64))
+        .into_diagnostic()?;
 
     let mut line = String::new();
     let mut stale_polls: u32 = 0;
-    loop {
+    while keep_going() {
         line.clear();
         match reader.read_line(&mut line) {
             Ok(0) => {
@@ -311,7 +339,7 @@ fn tail_follow(
                             line.clear();
                             match reader.read_line(&mut line) {
                                 Ok(0) | Err(_) => break,
-                                Ok(_) => print_if_matches(&line, min_level, format)?,
+                                Ok(_) => print_if_matches(&line, min_level, format, emit)?,
                             }
                         }
                         let new_file = File::open(path).into_diagnostic()?;
@@ -324,13 +352,14 @@ fn tail_follow(
             }
             Ok(_) => {
                 stale_polls = 0;
-                print_if_matches(&line, min_level, format)?;
+                print_if_matches(&line, min_level, format, emit)?;
             }
             Err(e) => {
                 return Err(miette!("Error reading log file: {e}").into());
             }
         }
     }
+    Ok(())
 }
 
 /// Print a log line if it passes the level filter.
@@ -338,11 +367,12 @@ fn print_if_matches(
     line: &str,
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
+    emit: &mut dyn FnMut(&str) -> std::result::Result<(), LogsError>,
 ) -> std::result::Result<(), LogsError> {
     let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
     match min_level {
         Some(min) if !matches_level(trimmed, min, format) => Ok(()),
-        _ => emit_line(trimmed),
+        _ => emit(trimmed),
     }
 }
 
@@ -445,6 +475,53 @@ mod tests {
         show_last_lines(&path, 1000, None, None).expect("show_last_lines");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// BT-5734: `--follow` on a workspace that logs nothing new must still
+    /// print the existing log (the uat contract: "prints the log and stays
+    /// open"), then keep streaming appended lines.
+    #[test]
+    fn follow_prints_existing_tail_then_appended_lines() {
+        let path = std::env::temp_dir().join(format!("bt5734-follow-{}.log", std::process::id()));
+        let mut content = String::new();
+        for i in 0..15 {
+            content.push_str(&format!("{{\"level\":\"info\",\"msg\":\"old{i}\"}}\n"));
+        }
+        std::fs::write(&path, content).expect("write log");
+
+        let mut out: Vec<String> = Vec::new();
+        let mut polls = 0;
+        let appender = path.clone();
+        follow_loop(
+            &path,
+            None,
+            None,
+            &mut |l| {
+                out.push(l.to_string());
+                Ok(())
+            },
+            &mut || {
+                polls += 1;
+                if polls == 2 {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&appender)
+                        .unwrap();
+                    writeln!(f, "{{\"level\":\"info\",\"msg\":\"new\"}}").unwrap();
+                }
+                polls < 4
+            },
+        )
+        .expect("follow_loop");
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(out.len(), 11, "last 10 existing + 1 appended: {out:?}");
+        assert!(
+            out[0].contains("old5") && out[9].contains("old14"),
+            "{out:?}"
+        );
+        assert!(out[10].contains("new"), "{out:?}");
     }
 
     // --- file_inode / path_inode (Unix) ---
