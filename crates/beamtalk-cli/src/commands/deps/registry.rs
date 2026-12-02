@@ -533,15 +533,22 @@ fn reclone_git_index(url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> 
 }
 
 /// Why an index read failed (BT-5730): only a [`IndexReadError::Corrupt`]
-/// file is worth re-cloning. A permission or other I/O error would fail the
-/// same way on a fresh clone, so it is reported as it is.
+/// file is worth re-cloning. A permission error would fail the same way on a
+/// fresh clone, so it is reported as it is.
 #[derive(Debug)]
 pub(crate) enum IndexReadError {
-    /// The file was read but is not valid UTF-8 or not a valid entry.
+    /// The file or directory is damaged or missing: it is not valid UTF-8,
+    /// not a valid entry, or reading it failed for a reason other than
+    /// permissions (an I/O error, a missing `packages/` directory).
     Corrupt(miette::Report),
-    /// Anything else: the file or directory could not be read at all, or the
-    /// package name is invalid.
+    /// Permission denied, or the package name is invalid.
     Other(miette::Report),
+}
+
+/// Whether a read failure is damage a fresh clone repairs (BT-5730): every
+/// I/O error except a permission error, which a fresh clone would hit too.
+fn is_integrity_error(e: &std::io::Error) -> bool {
+    e.kind() != std::io::ErrorKind::PermissionDenied
 }
 
 #[cfg(test)]
@@ -828,7 +835,7 @@ pub(crate) fn read_entry_checked(
     }
 
     let bytes = std::fs::read(&entry_path).map_err(|e| {
-        let corrupt = e.kind() == std::io::ErrorKind::InvalidData;
+        let corrupt = is_integrity_error(&e);
         let report = miette::Report::msg(e).wrap_err(format!(
             "Failed to read registry index entry '{entry_path}'"
         ));
@@ -1045,10 +1052,17 @@ fn list_all_entries_checked(
     index_root: &Utf8Path,
 ) -> std::result::Result<Vec<RegistryEntry>, IndexReadError> {
     let packages_dir = index_root.join("packages");
-    let dir = std::fs::read_dir(&packages_dir)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read registry packages directory '{packages_dir}'"))
-        .map_err(IndexReadError::Other)?;
+    let dir = std::fs::read_dir(&packages_dir).map_err(|e| {
+        let corrupt = is_integrity_error(&e);
+        let report = miette::Report::msg(e).wrap_err(format!(
+            "Failed to read registry packages directory '{packages_dir}'"
+        ));
+        if corrupt {
+            IndexReadError::Corrupt(report)
+        } else {
+            IndexReadError::Other(report)
+        }
+    })?;
 
     let mut names = Vec::new();
     for entry in dir {
@@ -1836,6 +1850,40 @@ git = "g"
         let out_dir = utf8(&out).join("site");
         crate::commands::registry::run_site(&url, out_dir.as_str()).unwrap();
         assert!(out_dir.join("index.html").is_file());
+    }
+
+    /// BT-5730: a cached index that lost its `packages/` directory (a partial
+    /// clone, say) is re-cloned by a listing too.
+    #[test]
+    fn test_list_all_entries_recovering_recovers_a_missing_packages_dir() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let project_root = utf8(&project);
+        let location = RegistryLocation::Git(url);
+
+        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        std::fs::remove_dir_all(index_root.join("packages")).unwrap();
+
+        let (_, entries) =
+            list_all_entries_recovering(&location, &project_root, index_root).unwrap();
+        assert_eq!(entries.len(), 1);
+    }
+
+    /// BT-5730: only a permission error is kept from recovery.
+    #[test]
+    fn test_is_integrity_error_excludes_only_permission_errors() {
+        use std::io::{Error, ErrorKind};
+        assert!(!is_integrity_error(&Error::from(
+            ErrorKind::PermissionDenied
+        )));
+        for kind in [
+            ErrorKind::InvalidData,
+            ErrorKind::NotFound,
+            ErrorKind::Other,
+        ] {
+            assert!(is_integrity_error(&Error::from(kind)), "{kind:?}");
+        }
     }
 
     /// BT-5730: a local registry's corrupt entry gets the same hint from the

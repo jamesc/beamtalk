@@ -1225,34 +1225,12 @@ fn compile_with_rebar3(
     let resolved_native = lockfile::read_rebar_lock(&rebar_base_dir)?;
     screen_resolved_native_git_urls(&resolved_native, native_deps, allow_insecure)?;
 
-    // BT-5730: rebar3 reuses a dependency's output whenever it is newer
-    // than its source, so remove any output changed since the last build.
-    let rebar_lib_dir = rebar_layout.rebar_lib_dir();
-    crate::commands::build_cache::discard_changed_native_outputs(&rebar_base_dir, &rebar_lib_dir);
-
-    let output = rebar3_command("compile")
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| {
-            format!(
-                "Failed to run rebar3 compile (tried '{}').\nIs Erlang/OTP installed?",
-                rebar3.display()
-            )
-        })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let combined = format!("{stdout}{stderr}");
-        // Surface rebar3 errors with context
-        miette::bail!(
-            "rebar3 compile failed:\n{}\n{}",
-            combined.trim_end(),
-            rebar3_restricted_env_hint()
-        );
-    }
-
-    crate::commands::build_cache::record_native_outputs(&rebar_base_dir, &rebar_lib_dir);
+    run_rebar3_compile(
+        rebar3_command("compile"),
+        &rebar3,
+        &rebar_layout,
+        &resolved_native,
+    )?;
 
     // Collect all ebin directories produced by rebar3
     let ebin_paths = collect_rebar3_ebin_paths(&rebar_layout);
@@ -1265,6 +1243,10 @@ fn compile_with_rebar3(
     // and screen it again rather than assume.
     let resolved_native = lockfile::read_rebar_lock(&rebar_base_dir)?;
     screen_resolved_native_git_urls(&resolved_native, native_deps, allow_insecure)?;
+    crate::commands::build_cache::record_native_outputs(
+        &rebar_base_dir,
+        &native_apps(&rebar_layout, &resolved_native),
+    );
     if !resolved_native.is_empty() {
         let mut lockfile = existing_lock.unwrap_or_default();
         // Replace all native entries with the freshly resolved set
@@ -1407,6 +1389,62 @@ fn prune_stale_native_beams(ebin_dir: &Utf8Path, erl_files: &[Utf8PathBuf]) -> R
         info!(module = %module, "Removed stale native beam (its source is gone)");
     }
     Ok(())
+}
+
+/// Run `rebar3 compile` (`cmd`), first removing any dependency output that
+/// changed since the last build (BT-5730): rebar3 reuses an output whenever
+/// it is newer than its source.
+fn run_rebar3_compile(
+    mut cmd: std::process::Command,
+    rebar3: &Path,
+    layout: &BuildLayout,
+    locked: &[crate::commands::deps::lockfile::NativePackageLock],
+) -> Result<()> {
+    crate::commands::build_cache::discard_changed_native_outputs(
+        &layout.native_dir(),
+        &native_apps(layout, locked),
+    )?;
+
+    let output = cmd.output().into_diagnostic().wrap_err_with(|| {
+        format!(
+            "Failed to run rebar3 compile (tried '{}').\nIs Erlang/OTP installed?",
+            rebar3.display()
+        )
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let combined = format!("{stdout}{stderr}");
+        // Surface rebar3 errors with context
+        miette::bail!(
+            "rebar3 compile failed:\n{}\n{}",
+            combined.trim_end(),
+            rebar3_restricted_env_hint()
+        );
+    }
+    Ok(())
+}
+
+/// The rebar3 apps whose outputs a native build reuses (BT-5730), each with
+/// the locked source it was fetched from.
+fn native_apps(
+    layout: &BuildLayout,
+    locked: &[crate::commands::deps::lockfile::NativePackageLock],
+) -> Vec<crate::commands::build_cache::NativeApp> {
+    collect_rebar3_ebin_paths(layout)
+        .into_iter()
+        .filter_map(|ebin| {
+            let dir = ebin.parent()?.to_path_buf();
+            let name = dir.file_name()?;
+            let source = locked
+                .iter()
+                .find(|pkg| pkg.name == name)
+                .map(|pkg| format!("{:?}", pkg.source))
+                .unwrap_or_default();
+            Some(crate::commands::build_cache::NativeApp { dir, source })
+        })
+        .collect()
 }
 
 /// Collect ebin directories from rebar3's output tree.

@@ -127,27 +127,29 @@ pub(super) fn content_hash_of(path: &Utf8Path) -> Option<String> {
 /// intact. It is a structural check, not a load: a well-formed beam whose
 /// code is wrong still passes, which is why recorded digests come first.
 pub(crate) fn beam_is_well_formed(bytes: &[u8]) -> bool {
-    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize;
+    // u64 throughout: a chunk length near u32::MAX must not overflow on a
+    // 32-bit target.
+    let be32 = |b: &[u8]| u64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let total = bytes.len() as u64;
     if bytes.len() < 12 || &bytes[0..4] != b"FOR1" || &bytes[8..12] != b"BEAM" {
         return false;
     }
-    if be32(&bytes[4..8]) != bytes.len() - 8 {
+    if be32(&bytes[4..8]) != total - 8 {
         return false;
     }
     let (mut has_code, mut has_atoms) = (false, false);
-    let mut pos = 12;
-    while pos < bytes.len() {
-        if bytes.len() - pos < 8 {
+    let mut pos: u64 = 12;
+    while pos < total {
+        if total - pos < 8 {
             return false;
         }
-        let id = &bytes[pos..pos + 4];
-        let len = be32(&bytes[pos + 4..pos + 8]);
-        let padded = len.div_ceil(4) * 4;
-        let Some(end) = (pos + 8).checked_add(padded) else {
-            return false;
-        };
+        // `pos + 8 <= total`, which fits in usize.
+        let at = usize::try_from(pos).unwrap_or(usize::MAX);
+        let id = &bytes[at..at + 4];
+        let len = be32(&bytes[at + 4..at + 8]);
+        let end = pos + 8 + len.div_ceil(4) * 4;
         // The last chunk's padding may be left off.
-        if end > bytes.len() && pos + 8 + len != bytes.len() {
+        if end > total && pos + 8 + len != total {
             return false;
         }
         has_code |= id == b"Code";
