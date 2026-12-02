@@ -92,8 +92,9 @@ tls_preflight_test_() ->
             Good = filename:join(Dir, "good.conf"),
             ok = file:write_file(
                 Good,
-                "[{server, [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},"
-                " {client, [{verify, verify_peer}]}]."
+                "[{server, [{cacertfile, \"ca.pem\"}, {verify, verify_peer},"
+                " {fail_if_no_peer_cert, true}]},"
+                " {client, [{cacertfile, \"ca.pem\"}, {verify, verify_peer}]}]."
             ),
             NoFail = filename:join(Dir, "nofail.conf"),
             ok = file:write_file(
@@ -511,8 +512,9 @@ tls_preflight_epmd_test_() ->
             Good = filename:join(Dir, "good.conf"),
             ok = file:write_file(
                 Good,
-                "[{server, [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},"
-                " {client, [{verify, verify_peer}]}]."
+                "[{server, [{cacertfile, \"ca.pem\"}, {verify, verify_peer},"
+                " {fail_if_no_peer_cert, true}]},"
+                " {client, [{cacertfile, \"ca.pem\"}, {verify, verify_peer}]}]."
             ),
             Env = fun(Iface, Port) ->
                 Map = #{

@@ -1678,18 +1678,20 @@ fn path_without_epmd() -> std::ffi::OsString {
 /// a throwaway CA, server and client certificate from
 /// `public_key:pkix_test_data/1` (no `openssl` needed, so this runs on every
 /// platform): `good.conf` sets everything the opt-in requires; each other file
-/// leaves out one setting. Host-name checking is off (`server_name_indication,
-/// disable`) because the test certificates do not name the test host.
+/// leaves out one setting. Host-name checking stays on (BT-5730 refuses
+/// any `server_name_indication`): each peer certificate carries an
+/// `iPAddress` subjectAltName for `127.0.0.1`, the test's `RELEASE_HOST`.
 fn write_tls_optfiles(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     let eval = r#"[Dir] = init:get_plain_arguments(),
         Cert = [{digest, sha256}, {key, {namedCurve, secp256r1}}],
-        Chain = #{root => Cert, intermediates => [], peer => Cert},
+        San = {'Extension', {2,5,29,17}, false, [{iPAddress, <<127,0,0,1>>}]},
+        Chain = #{root => Cert, intermediates => [], peer => Cert ++ [{extensions, [San]}]},
         #{server_config := S, client_config := C} =
             public_key:pkix_test_data(#{server_chain => Chain, client_chain => Chain}),
         Keep = fun(Opts) -> [O || {K, _} = O <- Opts, lists:member(K, [cert, key, cacerts])] end,
         Srv = Keep(S),
-        Cli = Keep(C) ++ [{server_name_indication, disable}],
+        Cli = Keep(C),
         Write = fun(File, Term) ->
             ok = file:write_file(filename:join(Dir, File), io_lib:format("~p.~n", [Term]))
         end,
@@ -1701,6 +1703,8 @@ fn write_tls_optfiles(dir: &std::path::Path) {
                                         {client, Cli ++ [{verify, verify_peer}]}]),
         Write("no_client_verify.conf", [{server, Srv ++ [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},
                                         {client, Cli}]),
+        Write("no_hostname_check.conf", [{server, Srv ++ [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},
+                                         {client, Cli ++ [{verify, verify_peer}, {server_name_indication, disable}]}]),
         halt()."#;
     let status = beamtalk_workspace::erl_command()
         .args(["-noshell", "-eval", eval, "-extra"])
@@ -1792,6 +1796,10 @@ fn release_launcher_tls_distribution_opt_in_test() {
         (
             "no_client_verify.conf",
             "{verify, verify_peer} to the client list",
+        ),
+        (
+            "no_hostname_check.conf",
+            "remove server_name_indication from the client list",
         ),
     ] {
         let out = launcher_command(&output_dir, name)

@@ -297,8 +297,9 @@ node_sname() {
 # flags in Erlang (`vm_args_dist_flags/1`), so every one the node will see
 # still counts and nothing else in the file does. It refuses (exit 2, each problem and its fix on stderr)
 # unless RELEASE_HOST and RELEASE_DIST_INTERFACE are set and valid and the
-# RELEASE_SSL_DIST_OPTFILE file sets `{verify, verify_peer}` on both sides and
-# `{fail_if_no_peer_cert, true}` on the server side; otherwise it prints the
+# RELEASE_SSL_DIST_OPTFILE file passes `beamtalk_dist_tls:check_optfile/2` (peer
+# verification and a CA on both sides, `{fail_if_no_peer_cert, true}` on the
+# server side, host-name checking on, TLS 1.2+, a private key file); otherwise it prints the
 # values below, one `tls-<key>=<value>` line each. The rules live in Erlang (`beamtalk_dist_tls`,
 # `beamtalk_dist_address`), shared with `launcher.cmd` and with
 # `Node`'s own TLS check, so this script parses nothing itself. epmd then
