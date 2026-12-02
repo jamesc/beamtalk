@@ -2741,8 +2741,12 @@ fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
     let args = hostile_args(marks.path());
 
     for (what, arg) in &args {
-        // `Echo check:` exits 7 unless the argument arrived unchanged.
-        let out = launcher_verb(&output_dir, name, "eval", &format!("Echo check: {arg}"))
+        // `Echo check:` exits 7 unless the argument arrived unchanged. It
+        // reads the expected value with `System getEnv:`, which raises a type
+        // error for a non-ASCII value on Windows; there only `rpc` below
+        // checks the argument (it runs the same capture in launcher.cmd).
+        let selector = if arg.is_ascii() { "check:" } else { "echo:" };
+        let out = launcher_verb(&output_dir, name, "eval", &format!("Echo {selector} {arg}"))
             .env(
                 "RELEASE_NODE",
                 format!("bt5560_eval_{}", std::process::id()),
