@@ -595,3 +595,22 @@ kernel_parameter_first_wins_test_() ->
             peer:stop(Peer)
         end
     end}.
+
+%% BT-5560: launcher.cmd passes the entry as the user's one argument (so
+%% cmd.exe never parses it); launcher.sh passes it already word-split. Both
+%% become the same words, and a word keeps every shell / cmd.exe
+%% metacharacter it had.
+entry_words_splits_the_users_text_like_launcher_sh_test() ->
+    ?assertEqual(
+        ["Echo", "echo:", "x&y|z", "a'b\"c\\d", "%PATH%!PATH!"],
+        beamtalk_release_launcher:entry_words(["Echo echo:  x&y|z\ta'b\"c\\d %PATH%!PATH!"])
+    ),
+    ?assertEqual(
+        ["Echo", "echo:", "x"],
+        beamtalk_release_launcher:entry_words(["Echo", "echo:", "x"])
+    ),
+    ?assertEqual(
+        ["Echo", "echo:", "x"],
+        beamtalk_release_launcher:entry_words([" Echo echo:", "x "])
+    ),
+    ?assertEqual([], beamtalk_release_launcher:entry_words([])).
