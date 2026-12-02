@@ -1136,3 +1136,41 @@ fn build_accepts_value_subclass_of_dependency_native_class_that_redeclares_nativ
         .assert()
         .success();
 }
+
+/// BT-5561 (beamtalk-uat `clean --all removes the whole _build directory,
+/// never source`): after a real build, `clean --all` exits 0 with nothing on
+/// stderr, `_build/` is gone (its lock file included, on Windows too), and
+/// every source file is untouched.
+#[test]
+fn clean_all_after_build_removes_the_whole_build_dir_and_no_source() {
+    let project = cli_common::fixture_project();
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("build")
+        .assert()
+        .success();
+    let build_dir = project.path().join("_build");
+    assert!(build_dir.is_dir(), "build made no _build/");
+    let sources = cli_common::tree_snapshot(project.path(), &["_build"]);
+
+    let out = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["clean", "--all"])
+        .output()
+        .expect("run beamtalk clean --all");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "clean --all failed: {stderr}");
+    assert_eq!(stderr, "", "clean --all wrote to stderr");
+    assert!(
+        !build_dir.exists(),
+        "_build/ should be gone; left: {:?}",
+        cli_common::tree_snapshot(&build_dir, &[])
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        cli_common::tree_snapshot(project.path(), &[]) == sources,
+        "clean --all changed something outside _build/"
+    );
+}

@@ -320,6 +320,34 @@ mod tests {
         waiter.join().unwrap();
     }
 
+    /// BT-5561: with nobody else holding the build lock, `clean --all` removes
+    /// `_build/` entirely, its lock file included, on Windows as on Unix.
+    #[test]
+    fn clean_all_uncontended_removes_the_whole_build_root() {
+        let temp = TempDir::new().unwrap();
+        let layout = layout_in(&temp);
+        touch(&layout.ebin_dir().join("foo.beam"));
+        touch(&layout.dep_ebin_dir("utils").join("utils.beam"));
+        let source = layout.project_root().join("src").join("Main.bt");
+        touch(&source);
+
+        let lock = crate::commands::dir_lock::lock_project_build(layout.project_root()).unwrap();
+        clean_all_holding(&layout, lock, || {}).unwrap();
+
+        let left: Vec<_> = fs::read_dir(layout.build_root())
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok().map(|e| e.file_name()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            !layout.build_root().exists(),
+            "_build/ should be gone, still holds {left:?}"
+        );
+        assert!(source.exists(), "source must survive clean --all");
+    }
+
     #[test]
     fn scope_from_flags_precedence() {
         assert_eq!(CleanScope::from_flags(false, false), CleanScope::Default);
