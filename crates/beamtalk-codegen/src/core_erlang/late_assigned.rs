@@ -18,7 +18,8 @@
 //!
 //! A slot can be *un-assigned* (`self clearField: #f`, ADR 0124 §1/B4), by
 //! this method, by a self-send it makes, or by any code a send may run. So a
-//! statement that may run user code — any send other than a binary operator,
+//! statement that may run user code — any send other than a binary operator
+//! on anything but `self` (a binary selector to `self` is an ordinary method),
 //! a cascade, `super` or a primitive — ends the assigned set: its own reads
 //! are not marked and nothing assigned before it survives it (what it
 //! assigns itself is added afterwards). Reads inside a block literal are never
@@ -50,8 +51,11 @@ fn may_run_user_code(expr: &Expression) -> bool {
     let mut runs = false;
     walk_expression(expr, &mut |e| {
         runs |= match e {
-            Expression::MessageSend { selector, .. } => {
+            Expression::MessageSend {
+                receiver, selector, ..
+            } => {
                 !matches!(selector, MessageSelector::Binary(_))
+                    || receiver.unwrap_parens().is_self()
             }
             Expression::Cascade { .. } | Expression::Super(..) | Expression::Primitive { .. } => {
                 true

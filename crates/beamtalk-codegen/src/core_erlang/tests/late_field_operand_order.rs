@@ -126,6 +126,14 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
     self clearField: #first
     #(self.first, self.second)
 
+  clearedByBinarySelfSend -> List =>
+    self.first := 1
+    self.second := 2
+    self + 1
+    #(self.first, self.second)
+
+  + other => self clearField: #first
+
   clearedBySelfSend -> List =>
     self.first := 1
     self.second := 2
@@ -194,6 +202,7 @@ fn maybe_assigned_and_unassigned_late_reads_keep_the_temp() {
         "readBeforeAssign",
         "clearedBeforeRead",
         "clearedBySelfSend",
+        "clearedByBinarySelfSend",
     ] {
         let f = function_text(&code, sel);
         assert!(
@@ -209,7 +218,11 @@ fn maybe_assigned_and_unassigned_late_reads_keep_the_temp() {
 #[test]
 fn unassignable_slots_and_escaped_blocks_keep_the_guard() {
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
-    for sel in ["clearedBeforeRead", "clearedBySelfSend"] {
+    for sel in [
+        "clearedBeforeRead",
+        "clearedBySelfSend",
+        "clearedByBinarySelfSend",
+    ] {
         let f = function_text(&code, sel);
         assert!(f.contains("'maps':'find'('first'"), "{sel}:\n{f}");
     }
