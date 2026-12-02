@@ -249,8 +249,9 @@ tls_distribution_needs_peer_verification_test_() ->
             end,
             Full = Opt(
                 "full.conf",
-                "[{server, [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},"
-                " {client, [{verify, verify_peer}]}]."
+                "[{server, [{cacertfile, \"ca.pem\"}, {verify, verify_peer},"
+                " {fail_if_no_peer_cert, true}]},"
+                " {client, [{cacertfile, \"ca.pem\"}, {verify, verify_peer}]}]."
             ),
             NoFail = Opt(
                 "nofail.conf",

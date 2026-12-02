@@ -156,22 +156,44 @@ distribution off the host is not offered.
 | `RELEASE_SSL_DIST_OPTFILE` | The `-ssl_dist_optfile` file: this node's certificate, key and CA. |
 
 The launcher checks all of this before it starts any node, and refuses with an
-explanation unless the option file sets `{verify, verify_peer}` on **both** the
-server and client sides and `{fail_if_no_peer_cert, true}` on the server side.
-Without them TLS only encrypts the link: any client is let in. `Node connect:`
-uses the same check before it connects off-host. It also refuses `verify_fun`
-and `partial_chain`, which can accept a peer the CA did not sign.
+explanation unless the option file:
 
-Two things the check cannot see are yours to get right:
+- sets `{verify, verify_peer}` on **both** the server and client sides and
+  `{fail_if_no_peer_cert, true}` on the server side. Without them TLS only
+  encrypts the link: any client is let in;
+- names a CA on both sides (a non-empty `cacertfile` or `cacerts`). With
+  `verify_peer` and no CA every handshake fails, so the launcher says so up
+  front;
+- keeps host-name checking on. When the option file leaves the client's
+  `server_name_indication` unset, OTP's TLS distribution sets it on each
+  connection to the host part of the node it dials (the `RELEASE_HOST` of the
+  other node) and, with `verify_peer`, checks that the peer's certificate names
+  that host. Any `server_name_indication` in the file replaces that per-dial
+  name, so it is refused: `disable` turns the check off, and a fixed name lets
+  any certificate for that one name pass for every node.
+  `customize_hostname_check`, which can loosen the match, is refused too;
+- allows only TLS 1.2 or later. With no `versions` set, OTP's distribution
+  default is TLS 1.2; a `versions` list that includes `tlsv1` or `tlsv1.1` is
+  refused;
+- sets neither `verify_fun` nor `partial_chain`, which can accept a peer the
+  CA did not sign.
+
+On Linux and macOS it also refuses a private key file (`keyfile`, or
+`certfile` when that file holds the key, also inside `certs_keys`) that other
+users can read, or that its group can read unless root owns it (the Debian
+`root:ssl-cert` 0640 layout is fine): `chmod 600` it. `Node connect:` runs the same option checks (not the
+file-mode one) before it connects off-host.
+
+One thing the check cannot see is yours to get right:
 
 - **Trust only your own CA.** Point `cacertfile` at a private CA that signs
   nothing but your nodes. An option file that trusts public CAs (for example
   `{cacerts, public_key:cacerts_get()}`) would let in any holder of a publicly
   issued certificate.
-- **Keep host-name checking on.** By default each node checks that the peer's
-  certificate names the host it dialled. `{server_name_indication, disable}` or
-  a permissive `customize_hostname_check` turns that off, so any certificate
-  from your CA could stand in for any node.
+
+Issue each node a certificate whose subjectAltName is its `RELEASE_HOST` (a DNS
+name, or an IP address entry if `RELEASE_HOST` is an IP address): that is the
+name its peers check.
 
 A two-host recipe, with `web1.example.com` (10.0.0.5) and `web2.example.com`
 (10.0.0.6). Issue each host a certificate for its own name from one private CA,
