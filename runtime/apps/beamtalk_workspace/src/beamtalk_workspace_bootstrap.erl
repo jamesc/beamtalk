@@ -161,9 +161,7 @@ store_bootstrap_class_source(ModuleName, SourcePath) ->
             ClassNames = beamtalk_module_activation:extract_class_names(ModuleName),
             lists:foreach(
                 fun(ClassName) ->
-                    beamtalk_workspace_meta:set_class_source(
-                        atom_to_binary(ClassName, utf8), Source
-                    )
+                    beamtalk_repl_loader_support:store_class_source(ClassName, Source)
                 end,
                 ClassNames
             );

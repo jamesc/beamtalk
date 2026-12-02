@@ -30,19 +30,40 @@ process holding it, so a locked edit can call another locked path. With no
 server running (a unit test that never started the workspace supervisor),
 `with_class/2` just runs the fun.
 
-Two limits. A restart of this server forgets every lock, so an edit that
-starts then may overlap one still in flight (the holder's release just logs).
-And keys are sorted within one `with_classes/2` call only: a holder that
-nests a second call for a class sorting before one it already holds can
-deadlock against another holder doing the reverse. No path nests that way;
-keep it so.
+Every path that installs a class's code or writes its stored source holds
+the lock for that class (BT-5724): method save and remove, REPL class and
+method definitions, `save-class`/new class, file load, reload (`Workspace
+load:`, `reload-file`, `:reload`, flush's reload), protocol install and
+fan-out, and rename/rewrite. The two chokepoints every such path goes
+through, `beamtalk_repl_loader_support:load_binary_scoped/4` and
+`store_class_source/2`, run under `with_available/2`, so even a path that
+forgot its own lock loads and stores one class at a time.
+
+Lock order is canonical and enforced. Keys are taken in sorted order, and a
+process that already holds locks may take more only if every new key sorts
+after every key it holds: `with_classes/2` raises `{class_lock_order, New,
+Held}` otherwise, instead of risking a deadlock against another holder.
+`with_available/2` (the chokepoints) takes only the keys it may take in order
+and runs under the caller's locks for the rest. `with_discovered/2` computes
+a multi-class key set under the lock: it re-runs the discovery once the keys
+are held and widens the set until it is stable (a protocol fan-out's users).
+
+A restart of this server forgets every lock, so an edit that starts then may
+overlap one still in flight (the holder's release just logs).
 """.
 
 -behaviour(gen_server).
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, with_class/2, with_classes/2]).
+-export([
+    start_link/0,
+    with_class/2,
+    with_classes/2,
+    with_available/2,
+    with_discovered/2,
+    held/0
+]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 %% Per class: the holder, its monitor, how many times it re-entered, and
@@ -61,25 +82,59 @@ start_link() ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
 -doc "Run `Fun` holding the edit lock for class `ClassName`.".
--spec with_class(binary() | atom(), fun(() -> T)) -> T.
+-spec with_class(binary() | atom() | string(), fun(() -> T)) -> T.
 with_class(ClassName, Fun) ->
     with_classes([ClassName], Fun).
 
--doc "Run `Fun` holding the edit locks for every class in `ClassNames`.".
--spec with_classes([binary() | atom()], fun(() -> T)) -> T.
+-doc """
+Run `Fun` holding the edit locks for every class in `ClassNames`. Keys the
+caller already holds are kept; the rest are taken in sorted order, and must
+all sort after every key the caller holds, else this raises
+`{class_lock_order, NewKeys, HeldKeys}` (a nested call that could deadlock).
+""".
+-spec with_classes([binary() | atom() | string()], fun(() -> T)) -> T.
 with_classes(ClassNames, Fun) ->
-    Keys = lists:usort([key(N) || N <- ClassNames]),
-    case whereis(?MODULE) of
-        undefined ->
-            Fun();
-        _ ->
-            Taken = acquire_all(Keys, []),
-            try
-                Fun()
-            after
-                lists:foreach(fun release/1, Taken)
-            end
+    Held = held(),
+    ToTake = [K || K <- keys(ClassNames), not lists:member(K, Held)],
+    case in_order(ToTake, Held) of
+        true -> run_holding(ToTake, Fun);
+        false -> erlang:error({class_lock_order, ToTake, Held})
     end.
+
+-doc """
+`with_classes/2` for a chokepoint inside a locked path: take the keys of
+`ClassNames` that may be taken in order, and run under the caller's own locks
+for the rest. With no lock held it takes them all. A multi-class module whose
+other classes sort before the edited one is loaded under that class's lock.
+""".
+-spec with_available([binary() | atom() | string()], fun(() -> T)) -> T.
+with_available(ClassNames, Fun) ->
+    Held = held(),
+    Max = lists:max([<<>> | Held]),
+    run_holding([K || K <- keys(ClassNames), not lists:member(K, Held), K > Max], Fun).
+
+-doc """
+Run `Fun(Keys)` holding the locks for `Keys = Discover()`, where the set
+depends on state the locks protect (a protocol's users). The keys are
+discovered, taken, then discovered again under the lock; if the set grew, the
+locks are released and the wider set is taken, until it is stable. A caller
+that already holds locks cannot release them, so it gets `with_available/2`
+over the discovered set instead.
+""".
+-spec with_discovered(fun(() -> [binary() | atom()]), fun(([binary()]) -> T)) -> T.
+with_discovered(Discover, Fun) ->
+    case held() of
+        [] ->
+            discover_loop(keys(Discover()), Discover, Fun);
+        _ ->
+            Keys = keys(Discover()),
+            with_available(Keys, fun() -> Fun(Keys) end)
+    end.
+
+-doc "The class keys the calling process holds, sorted.".
+-spec held() -> [binary()].
+held() ->
+    lists:sort(maps:keys(held_map())).
 
 %%% gen_server callbacks
 
@@ -132,9 +187,75 @@ handle_info(_Info, Locks) ->
 
 %%% Internal
 
--spec key(binary() | atom()) -> binary().
+-define(HELD_KEY, '$beamtalk_class_locks').
+
+-spec discover_loop([binary()], fun(() -> [binary() | atom()]), fun(([binary()]) -> T)) -> T.
+discover_loop(Keys, Discover, Fun) ->
+    Outcome = with_classes(Keys, fun() ->
+        Now = keys(Discover()),
+        case Now -- Keys of
+            [] -> {done, Fun(Now)};
+            _ -> {retry, lists:umerge(Keys, Now)}
+        end
+    end),
+    case Outcome of
+        {done, Result} -> Result;
+        {retry, Wider} -> discover_loop(Wider, Discover, Fun)
+    end.
+
+%% Take `ToTake` (sorted, none held yet), run `Fun`, release them. With no
+%% server running (a unit test without the workspace supervisor) just run.
+-spec run_holding([binary()], fun(() -> T)) -> T.
+run_holding([], Fun) ->
+    Fun();
+run_holding(ToTake, Fun) ->
+    case whereis(?MODULE) of
+        undefined ->
+            Fun();
+        _ ->
+            Taken = acquire_all(ToTake, []),
+            mark_held(Taken),
+            try
+                Fun()
+            after
+                unmark_held(Taken),
+                lists:foreach(fun release/1, Taken)
+            end
+    end.
+
+-spec in_order([binary()], [binary()]) -> boolean().
+in_order([], _Held) -> true;
+in_order(_ToTake, []) -> true;
+in_order(ToTake, Held) -> lists:min(ToTake) > lists:max(Held).
+
+-spec keys([binary() | atom() | string()]) -> [binary()].
+keys(ClassNames) ->
+    lists:usort([key(N) || N <- ClassNames]).
+
+-spec held_map() -> #{binary() => true}.
+held_map() ->
+    case erlang:get(?HELD_KEY) of
+        undefined -> #{};
+        Map -> Map
+    end.
+
+-spec mark_held([binary()]) -> ok.
+mark_held(Keys) ->
+    erlang:put(?HELD_KEY, maps:merge(held_map(), maps:from_keys(Keys, true))),
+    ok.
+
+-spec unmark_held([binary()]) -> ok.
+unmark_held(Keys) ->
+    case maps:without(Keys, held_map()) of
+        Empty when map_size(Empty) =:= 0 -> erlang:erase(?HELD_KEY);
+        Rest -> erlang:put(?HELD_KEY, Rest)
+    end,
+    ok.
+
+-spec key(binary() | atom() | string()) -> binary().
 key(Name) when is_atom(Name) -> atom_to_binary(Name, utf8);
-key(Name) when is_binary(Name) -> Name.
+key(Name) when is_binary(Name) -> Name;
+key(Name) when is_list(Name) -> unicode:characters_to_binary(Name).
 
 -spec acquire_all([binary()], [binary()]) -> [binary()].
 acquire_all([], Taken) ->

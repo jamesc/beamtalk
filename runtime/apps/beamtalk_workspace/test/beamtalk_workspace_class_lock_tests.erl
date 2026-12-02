@@ -21,7 +21,11 @@ lock_test_() ->
         fun other_classes_do_not_wait/1,
         fun is_reentrant/1,
         fun dead_holder_releases/1,
-        fun raising_fun_releases/1
+        fun raising_fun_releases/1,
+        fun nested_out_of_order_raises/1,
+        fun available_takes_only_in_order_keys/1,
+        fun discovered_widens_until_stable/1,
+        fun held_is_cleared_after/1
     ]}.
 
 start() ->
@@ -98,11 +102,13 @@ is_reentrant(_) ->
         ?assertEqual(
             inner,
             beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() ->
-                beamtalk_workspace_class_lock:with_classes(['Foo', <<"Bar">>], fun() -> inner end)
+                %% `Foo` is held already; `Zed` sorts after it (BT-5724 order).
+                beamtalk_workspace_class_lock:with_classes(['Foo', <<"Zed">>], fun() -> inner end)
             end)
         ),
         %% Fully released: another process gets it at once.
-        ?assertEqual(ok, in_other_process(<<"Foo">>))
+        ?assertEqual(ok, in_other_process(<<"Foo">>)),
+        ?assertEqual(ok, in_other_process(<<"Zed">>))
     end.
 
 dead_holder_releases(_) ->
@@ -165,3 +171,102 @@ in_other_process(Class) ->
         {other, R} -> R
     after 5000 -> timeout
     end.
+
+%%% BT-5724: canonical lock order, chokepoint locks, keys found under the lock.
+
+%% A holder may take more keys only if they all sort after what it holds:
+%% anything else could deadlock against another holder, so it raises.
+nested_out_of_order_raises(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            ?assertEqual(
+                ok,
+                beamtalk_workspace_class_lock:with_classes([<<"M">>, <<"Z">>], fun() -> ok end)
+            ),
+            ?assertError(
+                {class_lock_order, [<<"A">>], [<<"M">>]},
+                beamtalk_workspace_class_lock:with_classes([<<"A">>], fun() -> ok end)
+            )
+        end)
+    end.
+
+%% `with_available/2` takes what it may in order and runs under the caller's
+%% locks for the rest; with nothing held it takes everything.
+available_takes_only_in_order_keys(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_available([<<"B">>, <<"A">>], fun() ->
+            ?assertEqual([<<"A">>, <<"B">>], beamtalk_workspace_class_lock:held())
+        end),
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            beamtalk_workspace_class_lock:with_available([<<"A">>, <<"Z">>], fun() ->
+                ?assertEqual([<<"M">>, <<"Z">>], beamtalk_workspace_class_lock:held())
+            end)
+        end)
+    end.
+
+%% The key set is re-discovered under the lock and widened until stable; the
+%% final set is what `Fun` sees and holds.
+discovered_widens_until_stable(_) ->
+    fun() ->
+        Calls = counters:new(1, []),
+        Discover = fun() ->
+            counters:add(Calls, 1, 1),
+            case counters:get(Calls, 1) of
+                1 -> [<<"P">>];
+                _ -> [<<"P">>, <<"U1">>]
+            end
+        end,
+        Result = beamtalk_workspace_class_lock:with_discovered(Discover, fun(Keys) ->
+            {Keys, beamtalk_workspace_class_lock:held()}
+        end),
+        ?assertEqual({[<<"P">>, <<"U1">>], [<<"P">>, <<"U1">>]}, Result)
+    end.
+
+held_is_cleared_after(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_classes([<<"A">>, <<"B">>], fun() -> ok end),
+        ?assertEqual([], beamtalk_workspace_class_lock:held()),
+        catch beamtalk_workspace_class_lock:with_class(<<"A">>, fun() -> error(boom) end),
+        ?assertEqual([], beamtalk_workspace_class_lock:held())
+    end.
+
+%% BT-5724: a class's module is installed, and its stored source written, only
+%% through the two chokepoints that take its edit lock
+%% (`beamtalk_repl_loader_support:load_binary_scoped/4` and
+%% `store_class_source/2`). A loader that called `code:load_binary/3` or
+%% `beamtalk_workspace_meta:set_class_source/2` itself would bypass the lock.
+install_goes_through_the_locked_chokepoints_test() ->
+    Src = filename:join(code:lib_dir(beamtalk_workspace), "src"),
+    Files = filelib:wildcard(filename:join(Src, "*.erl")),
+    ?assert(length(Files) > 50),
+    SourceWriters = [
+        {filename:basename(F), N}
+     || F <- Files,
+        not lists:member(filename:basename(F), [
+            "beamtalk_repl_loader_support.erl", "beamtalk_workspace_meta.erl"
+        ]),
+        {N, Line} <- code_lines(F),
+        binary:match(Line, <<"beamtalk_workspace_meta:set_class_source(">>) =/= nomatch
+    ],
+    ?assertEqual([], SourceWriters),
+    Loaders = [
+        {filename:basename(F), N}
+     || F <- filelib:wildcard(filename:join(Src, "beamtalk_repl_loader*.erl")),
+        filename:basename(F) =/= "beamtalk_repl_loader_support.erl",
+        {N, Line} <- code_lines(F),
+        binary:match(Line, <<"code:load_binary(">>) =/= nomatch
+    ],
+    ?assertEqual([], Loaders).
+
+%% `{LineNumber, Line}` for every line of `File` that is not a comment.
+code_lines(File) ->
+    {ok, Bin} = file:read_file(File),
+    Lines = binary:split(Bin, <<"\n">>, [global]),
+    [
+        {N, L}
+     || {N, L} <- lists:zip(lists:seq(1, length(Lines)), Lines),
+        not is_comment(string:trim(L, leading))
+    ].
+
+is_comment(<<"%", _/binary>>) -> true;
+is_comment(_) -> false.

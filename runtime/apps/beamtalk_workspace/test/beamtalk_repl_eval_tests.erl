@@ -2281,8 +2281,8 @@ emit_remove_change_entry_delegates() ->
     ?assertMatch({warning, <<"The change is live", _/binary>>}, Result).
 
 %%====================================================================
-%% reload_file/1 (disk-revert reload): the success path,
-%% which also exercises repopulate_class_sources/2 and class_name_binaries/1.
+%% reload_file/1 (disk-revert reload): the success path, which also exercises
+%% class_name_binaries/1. The reload itself records the class source (BT-5724).
 %%====================================================================
 
 reload_file_success() ->
@@ -2291,7 +2291,7 @@ reload_file_success() ->
     Result = beamtalk_repl_eval:reload_file(Path),
     file:delete(Path),
     ?assertMatch({ok, [<<"EvalReloadFileCls">>]}, Result),
-    %% repopulate_class_sources/2 recorded the freshly-read source text.
+    %% The reload recorded the compiled file as the stored source.
     ?assertMatch(
         Src when is_list(Src),
         beamtalk_workspace_meta:get_class_source(<<"EvalReloadFileCls">>)
@@ -2322,42 +2322,6 @@ class_name_binaries_filters_unrecognised_test() ->
             #{name => 'Foo'}, #{}, #{name => <<"Bar">>}
         ])
     ).
-
-%%====================================================================
-%% repopulate_class_sources/2: a read failure is
-%% non-fatal, and a successful read seeds the workspace_meta source cache
-%% for each named class, skipping entries with no recognisable name.
-%%====================================================================
-
-repopulate_class_sources_read_failure_is_noop_test() ->
-    ?assertEqual(
-        ok,
-        beamtalk_repl_eval:repopulate_class_sources(
-            "/nonexistent/bt3337_repopulate.bt", [#{name => 'DoesNotMatter'}]
-        )
-    ).
-
-repopulate_class_sources_success_test() ->
-    %% A standalone workspace_meta instance, mirroring
-    %% handle_method_definition_with_source_compile_fail_test/0 above — this
-    %% test does not run inside the eval_success_test_/0 fixture.
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    {ok, WsPid} = beamtalk_workspace_meta:start_link(#{
-        workspace_id => <<"repopulate_test_ws">>,
-        project_path => undefined,
-        created_at => erlang:system_time(second)
-    }),
-    Path = filename:join(beamtalk_test_fs:base_dir(), "bt3337_repopulate_sources_test.bt"),
-    ok = file:write_file(Path, <<"Actor subclass: RepopulatedCls\n  v => 1\n">>),
-    Result = beamtalk_repl_eval:repopulate_class_sources(
-        Path, [#{name => 'RepopulatedCls'}, #{}]
-    ),
-    file:delete(Path),
-    ?assertEqual(ok, Result),
-    Src = beamtalk_workspace_meta:get_class_source(<<"RepopulatedCls">>),
-    gen_server:stop(WsPid),
-    ?assert(is_list(Src)),
-    ?assertNotEqual(nomatch, string:find(Src, "RepopulatedCls")).
 
 %%====================================================================
 %% announce_binding_changed payload (ADR 0093 §2)

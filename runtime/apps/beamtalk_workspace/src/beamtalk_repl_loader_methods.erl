@@ -672,9 +672,7 @@ reload_class_without_method(ClassNameBin, NewSourceBin) ->
         {ok, ClassNames} ->
             lists:foreach(
                 fun(#{name := Name}) ->
-                    beamtalk_workspace_meta:set_class_source(
-                        beamtalk_repl_loader_support:normalize_class_source_key(Name), NewSourceStr
-                    )
+                    beamtalk_repl_loader_support:store_class_source(Name, NewSourceStr)
                 end,
                 ClassNames
             ),
@@ -744,7 +742,7 @@ load_recompiled_method(
             lists:foreach(
                 fun(#{name := Name}) ->
                     NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-                    beamtalk_workspace_meta:set_class_source(NameBin, CombinedSource)
+                    beamtalk_repl_loader_support:store_class_source(NameBin, CombinedSource)
                 end,
                 Classes
             ),

@@ -80,8 +80,7 @@ module loading to beamtalk_repl_loader.
     resolve_entry/3,
     is_keyword_selector/1,
     class_name_binary/1,
-    class_name_binaries/1,
-    repopulate_class_sources/2
+    class_name_binaries/1
 ]).
 -endif.
 
@@ -688,11 +687,9 @@ source-of-truth). The hot redefinition fires a `ClassLoaded`
 announcement on the `classes` stream, so subscribed surfaces (the cockpit) refresh
 their open windows.
 
-Unlike the bare `reload_class_file/1`, this also repopulates the workspace_meta
-class-source cache from the freshly-read file, mirroring the `Workspace load:`
-post-step (`beamtalk_workspace_interface_primitives:handle_load_after_native/1`),
-so a subsequent `Class >> selector` method patch diffs against the reverted body
-rather than a stale pre-revert snapshot.
+The reload records the reverted file as each class's stored source, under the
+class's edit lock (BT-5724), so a subsequent `Class >> selector` method patch
+diffs against the reverted body rather than a stale pre-revert snapshot.
 
 Returns `{ok, [ClassName :: binary()]}` (the reloaded class names) or
 `{error, Reason}` (a structured reload error: file not found, compile failure,
@@ -711,31 +708,11 @@ reload_file(Path) ->
 do_reload_file(Path) ->
     case beamtalk_repl_loader_reload:reload_class_file(Path) of
         {ok, ClassNames} ->
-            repopulate_class_sources(Path, ClassNames),
+            %% The reload recorded each class's stored source (the file it
+            %% compiled) under the class's edit lock (BT-5724).
             {ok, class_name_binaries(ClassNames)};
         {error, Reason} ->
             {error, Reason}
-    end.
-
-%% Repopulate the workspace_meta class-source cache from the just-read
-%% file, mirroring `handle_load_after_native/1`. A read failure is non-fatal —
-%% the reload itself already succeeded — so the cache is simply left untouched.
--spec repopulate_class_sources(string(), [map()]) -> ok.
-repopulate_class_sources(Path, ClassNames) ->
-    case file:read_file(Path) of
-        {ok, SourceBin} ->
-            SourceStr = binary_to_list(SourceBin),
-            lists:foreach(
-                fun(Entry) ->
-                    case class_name_binary(Entry) of
-                        undefined -> ok;
-                        Bin -> beamtalk_workspace_meta:set_class_source(Bin, SourceStr)
-                    end
-                end,
-                ClassNames
-            );
-        {error, _} ->
-            ok
     end.
 
 -spec class_name_binaries([map()]) -> [binary()].
