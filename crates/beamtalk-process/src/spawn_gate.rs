@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn close_waits_for_a_spawn_in_flight() {
         let gate = std::sync::Arc::new(SpawnGate::new());
-        let permit_gate = gate.clone();
+        let permit_gate = std::sync::Arc::clone(&gate);
         let (held_tx, held_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let holder = std::thread::spawn(move || {
@@ -143,7 +143,7 @@ mod tests {
             release_rx.recv().expect("release");
         });
         held_rx.recv().expect("permit held");
-        let closer_gate = gate.clone();
+        let closer_gate = std::sync::Arc::clone(&gate);
         let closer = std::thread::spawn(move || closer_gate.close());
         // sleep: give `close` time to block on the permit; if it did not
         // wait, it would have finished by now.
