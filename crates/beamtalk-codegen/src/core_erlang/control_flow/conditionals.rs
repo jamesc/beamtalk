@@ -42,6 +42,10 @@
 //! the pure and the mutation builders read that answer from one table,
 //! [`SoloBoolean`] (BT-4189).
 //!
+//! (BT-5590: when the condition is provably Boolean — see
+//! `CoreErlangGenerator::condition_is_provably_boolean` — the `case` has no
+//! `_CondNoMatch` clause: the second clause is the catch-all `<_>`.)
+//!
 //! The trailing wildcard clause is unreachable at runtime — `flag`
 //! is always a genuine boolean here — but is required to make the `case`
 //! *statically* exhaustive to the Core Erlang compiler; see
