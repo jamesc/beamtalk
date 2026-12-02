@@ -200,12 +200,10 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
                 fun() ->
                     case install_reload_result(CompiledResult, Path) of
                         {ok, Installed} = Ok ->
-                            lists:foreach(
-                                fun(#{name := Name}) ->
-                                    beamtalk_repl_loader_support:store_class_source(Name, Source)
-                                end,
-                                Installed
-                            ),
+                            _ = [
+                                beamtalk_repl_loader_support:store_class_source(Name, Source)
+                             || #{name := Name} <- Installed
+                            ],
                             Ok;
                         {error, _} = InstallErr ->
                             InstallErr

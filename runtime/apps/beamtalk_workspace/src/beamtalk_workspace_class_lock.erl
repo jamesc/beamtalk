@@ -43,8 +43,12 @@ Lock order is canonical and enforced. Keys are taken in sorted order, and a
 process that already holds locks may take more only if every new key sorts
 after every key it holds: `with_classes/2` raises `{class_lock_order, New,
 Held}` otherwise, instead of risking a deadlock against another holder.
-`with_available/2` (the chokepoints) takes only the keys it may take in order
-and runs under the caller's locks for the rest. `with_discovered/2` computes
+`with_available/2` (the chokepoints) waits only for keys it may take in order;
+a key that sorts before one the caller holds is taken only if it is free at
+once, and otherwise raises `{class_lock_busy, Key}`, so nothing runs unlocked
+and nothing can deadlock. Entry points lock every class of a shared module up
+front (`beamtalk_repl_loader_support:module_class_keys/1`), so that case is
+left to a class the caller could not know in advance (a rename's new name). `with_discovered/2` computes
 a multi-class key set under the lock: it re-runs the discovery once the keys
 are held and widens the set until it is stable (a protocol fan-out's users).
 
@@ -62,7 +66,8 @@ overlap one still in flight (the holder's release just logs).
     with_classes/2,
     with_available/2,
     with_discovered/2,
-    held/0
+    held/0,
+    key/1
 ]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
@@ -102,16 +107,32 @@ with_classes(ClassNames, Fun) ->
     end.
 
 -doc """
-`with_classes/2` for a chokepoint inside a locked path: take the keys of
-`ClassNames` that may be taken in order, and run under the caller's own locks
-for the rest. With no lock held it takes them all. A multi-class module whose
-other classes sort before the edited one is loaded under that class's lock.
+`with_classes/2` for a chokepoint inside a locked path, which may need a key
+its caller could not take in order. Keys that sort after every held key are
+waited for as usual. A key that sorts before one is taken only if it is free
+at once (waiting could deadlock); if it is not, this raises
+`{class_lock_busy, Key}` before running `Fun`. With no lock held it is
+`with_classes/2`.
 """.
 -spec with_available([binary() | atom() | string()], fun(() -> T)) -> T.
 with_available(ClassNames, Fun) ->
     Held = held(),
     Max = lists:max([<<>> | Held]),
-    run_holding([K || K <- keys(ClassNames), not lists:member(K, Held), K > Max], Fun).
+    Missing = [K || K <- keys(ClassNames), not lists:member(K, Held)],
+    {Early, Late} = lists:partition(fun(K) -> K < Max end, Missing),
+    case whereis(?MODULE) of
+        undefined ->
+            Fun();
+        _ ->
+            Tried = try_acquire_all(Early, []),
+            mark_held(Tried),
+            try
+                run_holding(Late, Fun)
+            after
+                unmark_held(Tried),
+                lists:foreach(fun release/1, Tried)
+            end
+    end.
 
 -doc """
 Run `Fun(Keys)` holding the locks for `Keys = Discover()`, where the set
@@ -153,6 +174,15 @@ handle_call({acquire, Key}, {Pid, _} = From, Locks) ->
             {reply, ok, Locks#{Key := L#lock{depth = D + 1}}};
         {ok, #lock{waiters = W} = L} ->
             {noreply, Locks#{Key := L#lock{waiters = queue:in({From, Pid}, W)}}}
+    end;
+handle_call({try_acquire, Key}, {Pid, _}, Locks) ->
+    case maps:find(Key, Locks) of
+        error ->
+            {reply, ok, Locks#{Key => new_lock(Pid)}};
+        {ok, #lock{holder = Pid, depth = D} = L} ->
+            {reply, ok, Locks#{Key := L#lock{depth = D + 1}}};
+        {ok, _Held} ->
+            {reply, busy, Locks}
     end;
 handle_call({release, Key}, {Pid, _}, Locks) ->
     case maps:find(Key, Locks) of
@@ -252,10 +282,29 @@ unmark_held(Keys) ->
     end,
     ok.
 
+-doc """
+The lock key, and stored-source key, for a class name given as an atom, a
+binary or a string: its UTF-8 binary. The one normaliser
+(`beamtalk_repl_loader_support:normalize_class_source_key/1` delegates here).
+""".
 -spec key(binary() | atom() | string()) -> binary().
 key(Name) when is_atom(Name) -> atom_to_binary(Name, utf8);
 key(Name) when is_binary(Name) -> Name;
 key(Name) when is_list(Name) -> unicode:characters_to_binary(Name).
+
+%% Take each of `Keys` only if it is free now; on the first busy one release
+%% what was taken and raise.
+-spec try_acquire_all([binary()], [binary()]) -> [binary()].
+try_acquire_all([], Taken) ->
+    Taken;
+try_acquire_all([Key | Rest], Taken) ->
+    case gen_server:call(?MODULE, {try_acquire, Key}, infinity) of
+        ok ->
+            try_acquire_all(Rest, [Key | Taken]);
+        busy ->
+            lists:foreach(fun release/1, Taken),
+            erlang:error({class_lock_busy, Key})
+    end.
 
 -spec acquire_all([binary()], [binary()]) -> [binary()].
 acquire_all([], Taken) ->

@@ -190,8 +190,9 @@ nested_out_of_order_raises(_) ->
         end)
     end.
 
-%% `with_available/2` takes what it may in order and runs under the caller's
-%% locks for the rest; with nothing held it takes everything.
+%% `with_available/2` never runs a key unlocked: an in-order key is waited for,
+%% an out-of-order one is taken if free, and raises if another holder has it
+%% (waiting could deadlock).
 available_takes_only_in_order_keys(_) ->
     fun() ->
         beamtalk_workspace_class_lock:with_available([<<"B">>, <<"A">>], fun() ->
@@ -199,9 +200,20 @@ available_takes_only_in_order_keys(_) ->
         end),
         beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
             beamtalk_workspace_class_lock:with_available([<<"A">>, <<"Z">>], fun() ->
-                ?assertEqual([<<"M">>, <<"Z">>], beamtalk_workspace_class_lock:held())
-            end)
-        end)
+                ?assertEqual(
+                    [<<"A">>, <<"M">>, <<"Z">>], beamtalk_workspace_class_lock:held()
+                )
+            end),
+            ?assertEqual([<<"M">>], beamtalk_workspace_class_lock:held())
+        end),
+        Holder = hold(<<"A">>),
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            ?assertError(
+                {class_lock_busy, <<"A">>},
+                beamtalk_workspace_class_lock:with_available([<<"A">>], fun() -> ran end)
+            )
+        end),
+        exit(Holder, kill)
     end.
 
 %% The key set is re-discovered under the lock and widened until stable; the
@@ -226,7 +238,9 @@ held_is_cleared_after(_) ->
     fun() ->
         beamtalk_workspace_class_lock:with_classes([<<"A">>, <<"B">>], fun() -> ok end),
         ?assertEqual([], beamtalk_workspace_class_lock:held()),
-        catch beamtalk_workspace_class_lock:with_class(<<"A">>, fun() -> error(boom) end),
+        ?assertError(
+            boom, beamtalk_workspace_class_lock:with_class(<<"A">>, fun() -> error(boom) end)
+        ),
         ?assertEqual([], beamtalk_workspace_class_lock:held())
     end.
 

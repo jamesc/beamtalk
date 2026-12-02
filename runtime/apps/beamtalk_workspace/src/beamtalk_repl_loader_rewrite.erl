@@ -276,7 +276,11 @@ rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
     %% whole rewrite, never between its read and its install (where it used to
     %% be lost, or fail the batch as a stale snapshot).
     %% (An `undefined` definition site matches no `#{class := _}` and is skipped.)
-    Classes = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
+    %% Each site's class and the other classes of its module, all reloaded.
+    Classes = lists:flatmap(
+        fun beamtalk_repl_loader_support:module_class_keys/1,
+        [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]]
+    ),
     beamtalk_workspace_class_lock:with_classes(Classes, fun() ->
         case validate_and_group_sites(DefinitionSite, ReferenceSites) of
             {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);

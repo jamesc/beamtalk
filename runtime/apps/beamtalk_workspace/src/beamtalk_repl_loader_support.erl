@@ -28,6 +28,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     load_class_binary/4,
     store_class_source/2,
     class_lock_keys/1,
+    module_class_keys/1,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -89,10 +90,41 @@ autoload) is discarded first instead of being blamed on this load's real cause.
 load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
     %% BT-5724: the one place a loader installs a class module, under the
     %% classes' edit locks (see `beamtalk_workspace_class_lock`).
-    beamtalk_workspace_class_lock:with_available(class_lock_keys(Classes), fun() ->
-        ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
-        load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
-    end).
+    try
+        beamtalk_workspace_class_lock:with_available(class_lock_keys(Classes), fun() ->
+            ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
+            load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
+        end)
+    catch
+        error:{class_lock_busy, Key} -> {error, class_busy_error(Key)}
+    end.
+
+%% Another edit holds a class this load also defines, and waiting for it could
+%% deadlock (see `beamtalk_workspace_class_lock:with_available/2`).
+-spec class_busy_error(binary()) -> #beamtalk_error{}.
+class_busy_error(Key) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(load_error, 'Workspace'),
+            iolist_to_binary([<<"Class ">>, Key, <<" is being changed by another edit">>])
+        ),
+        <<"Try again once that edit has finished.">>
+    ).
+
+-doc """
+The lock keys for every class in `ClassName`'s current module, `ClassName`
+included: what an edit of one class must lock up front, since loading the
+module replaces them all (BT-5724). Just `ClassName` when it has no module.
+""".
+-spec module_class_keys(binary() | atom()) -> [binary()].
+module_class_keys(ClassName) ->
+    Key = normalize_class_source_key(ClassName),
+    Others =
+        case ?ENTRIES:class_module(Key) of
+            {ok, Module} -> beamtalk_module_activation:extract_class_names(Module);
+            error -> []
+        end,
+    lists:usort([Key | [normalize_class_source_key(C) || C <- Others]]).
 
 -doc """
 Record `Source` as class `Name`'s stored source (`beamtalk_workspace_meta`), the
@@ -243,9 +275,8 @@ track_module_source(ModuleName, SourcePath, State) ->
     beamtalk_repl_state:set_module_tracker(NewTracker, State).
 
 -spec normalize_class_source_key(atom() | binary() | list()) -> binary().
-normalize_class_source_key(Name) when is_binary(Name) -> Name;
-normalize_class_source_key(Name) when is_atom(Name) -> atom_to_binary(Name, utf8);
-normalize_class_source_key(Name) when is_list(Name) -> list_to_binary(Name).
+normalize_class_source_key(Name) ->
+    beamtalk_workspace_class_lock:key(Name).
 
 %% Resolve a class's package-qualified module name + on-disk source path for a
 %% patch, by reusing the class's CURRENT loaded module (which already carries the

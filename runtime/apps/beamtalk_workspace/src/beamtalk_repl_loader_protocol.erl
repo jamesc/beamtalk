@@ -126,10 +126,12 @@ reload_protocol_fanout(
             %% and reloaded here, and the protocol's own module and source are
             %% replaced. Hold the protocol's and every user's edit lock
             %% throughout, with the users found under the lock, so a concurrent
-            %% method save of a user, another reload of this protocol, or a
-            %% user loaded meanwhile neither loses an update nor races a load.
-            with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun() ->
-                {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
+            %% method save of a user or another reload of this protocol neither
+            %% loses an update nor races a load. (A user's own first load does
+            %% not take the protocol's lock: one compiled against the old
+            %% protocol while this runs can install after it.)
+            with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun(Held) ->
+                {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
                 fanout_users(
                     ProtocolResult,
                     Path,
@@ -145,15 +147,28 @@ reload_protocol_fanout(
 %% Run `Fun` holding the edit locks of protocols `ProtocolKeys` and of every
 %% user of `ProtocolAtoms`, the users found under the lock
 %% (`beamtalk_workspace_class_lock:with_discovered/2`).
--spec with_protocol_and_users([binary()], [atom()], fun(() -> T)) -> T.
+%% Each user is locked with the other classes of its module, which its reload
+%% replaces too. `Fun` gets the keys held.
+-spec with_protocol_and_users([binary()], [atom()], fun(([binary()]) -> T)) -> T.
 with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
     beamtalk_workspace_class_lock:with_discovered(
         fun() ->
             {TargetAtoms, _Skipped} = discover_fanout_targets(ProtocolAtoms),
-            ProtocolKeys ++ TargetAtoms
+            ProtocolKeys ++
+                lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, TargetAtoms)
         end,
-        fun(_Keys) -> Fun() end
+        Fun
     ).
+
+%% The fan-out targets among the users whose locks are held: a user that
+%% appeared after the keys were settled is not reloaded unlocked.
+-spec held_fanout_targets([atom()], [binary()]) -> {[atom()], [binary()]}.
+held_fanout_targets(ProtocolAtoms, Held) ->
+    {TargetAtoms, Skipped} = discover_fanout_targets(ProtocolAtoms),
+    {
+        [T || T <- TargetAtoms, lists:member(beamtalk_workspace_class_lock:key(T), Held)],
+        Skipped
+    }.
 
 %% `with_protocol_and_users/3` for one protocol by name: an edit of its source
 %% (`P >> sel =>`, `P removeSelector:`) reads the source and fans out under
@@ -165,7 +180,7 @@ with_protocol_locked(ProtocolBin, Fun) ->
             {ok, Atom} -> [Atom];
             _ -> []
         end,
-    with_protocol_and_users([ProtocolBin], ProtocolAtoms, Fun).
+    with_protocol_and_users([ProtocolBin], ProtocolAtoms, fun(_Held) -> Fun() end).
 
 -spec fanout_users(
     {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]

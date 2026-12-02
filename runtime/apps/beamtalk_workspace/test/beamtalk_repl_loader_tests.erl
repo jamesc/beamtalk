@@ -1332,14 +1332,15 @@ race(GateMod, GateFun, Key, First, Second) ->
         meck:expect(GateMod, GateFun, gate_fun(GateMod, GateFun)),
         A = spawn(fun() ->
             put(bt5724_gate, Parent),
-            Parent ! {race_result, self(), catch First()}
+            Parent ! {race_result, self(), run_caught(First)}
         end),
         receive
             {gated, A} -> ok
         after 30000 -> error(gate_timeout)
         end,
-        B = spawn(fun() -> Parent ! {race_result, self(), catch Second()} end),
-        wait_done_or_waiting(B, Key, 3000),
+        B = spawn(fun() -> Parent ! {race_result, self(), run_caught(Second)} end),
+        %% Generous: B compiles before it reaches the lock.
+        wait_done_or_waiting(B, Key, 60000),
         A ! go,
         {race_result(A), race_result(B)}
     after
@@ -1368,10 +1369,18 @@ gate() ->
             end
     end.
 
+%% A raise in a race arm comes back as a value, so the test reports it.
+run_caught(Fun) ->
+    try
+        Fun()
+    catch
+        Class:Reason:Stack -> {raised, Class, Reason, Stack}
+    end.
+
 race_result(Pid) ->
     receive
         {race_result, Pid, Result} -> Result
-    after 60000 -> error({race_timeout, Pid})
+    after 120000 -> error({race_timeout, Pid})
     end.
 
 %% Poll until `Pid` has finished or is queued for class `Key`'s lock.
@@ -1626,13 +1635,13 @@ loader_integration_test_() ->
             %% in that window and an update is lost. Explicit timeouts: meck
             %% recompiles the gated module.
             {"file load racing a method save loses neither (BT-5724)",
-                {timeout, 60, fun() -> t_file_load_vs_save_method() end}},
+                {timeout, 180, fun() -> t_file_load_vs_save_method() end}},
             {"reload racing a method save loses neither (BT-5724)",
-                {timeout, 60, fun() -> t_reload_vs_save_method() end}},
+                {timeout, 180, fun() -> t_reload_vs_save_method() end}},
             {"rename/rewrite racing a method save loses neither (BT-5724)",
-                {timeout, 60, fun() -> t_rewrite_vs_save_method() end}},
+                {timeout, 180, fun() -> t_rewrite_vs_save_method() end}},
             {"two protocol reloads leave users matching the protocol (BT-5724)",
-                {timeout, 60, fun() -> t_two_protocol_reloads(Proj) end}},
+                {timeout, 180, fun() -> t_two_protocol_reloads(Proj) end}},
             {"a load that keeps finding old code names the class (BT-5724)",
                 {timeout, 30, fun() -> t_not_purged_names_holders() end}},
             {"revert recovers prior body from disk when prev_source absent", fun() ->

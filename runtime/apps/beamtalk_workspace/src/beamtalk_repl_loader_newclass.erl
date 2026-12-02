@@ -275,6 +275,9 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
                     {error, StructuredError};
+                [] when is_record(LoadReason, beamtalk_error) ->
+                    %% A load error that explains itself (BT-5724).
+                    {error, LoadReason};
                 [] ->
                     {error,
                         new_class_error(
