@@ -15,7 +15,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 
 | Variable | Meaning |
 |---|---|
-| `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. The CLI always sets it on the BEAM nodes it starts, to the absolute root it resolved itself, so a node never resolves its own: on Windows Rust's home is the profile folder and Erlang's is `HOME`, and they differ whenever `HOME` is set (BT-5658). Code running in a workspace therefore sees `BEAMTALK_HOME` set, and any `beamtalk` it starts inherits that root. |
+| `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. The CLI always sets it on the BEAM nodes it starts, to the absolute root it resolved itself, so a node never resolves its own (BT-5658). Without it, both sides use `<home>/.beamtalk`, with `<home>` = `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder (Rust only), on every platform: `beamtalk_env::home_dir` and `beamtalk_platform:home_dir/0`, pinned by `beamtalk_root_dir_conformance.json`. Code running in a workspace therefore sees `BEAMTALK_HOME` set, and any `beamtalk` it starts inherits that root. |
 | `BEAMTALK_WORKSPACE` | Name of an explicit workspace session; highest priority when the CLI picks a workspace (`crates/beamtalk-cli/src/paths.rs`). |
 | `BEAMTALK_WORKSPACE_TIMEOUT` | Overrides the workspace idle timeout, in seconds (`IDLE_TIMEOUT_ENV_VAR`, `crates/beamtalk-workspace/src/lib.rs`). |
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |
@@ -74,7 +74,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `RUST_LOG` | Enables tracing in the CLI when set; default is no logs. |
 | `NO_COLOR` | Disables REPL colour output. |
 | `TERM` | `dumb` disables REPL colour output. |
-| `HOME` | Forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
+| `HOME` | Home directory for `~/.beamtalk` on every platform, Windows included (then `USERPROFILE`). Also forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |

@@ -215,7 +215,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
 /// prefix matching, so a sibling like `/Users/james2/…` never abbreviates
 /// to `~2/…` when `$HOME` is `/Users/james`.
 fn abbreviate_home(path: &std::path::Path) -> String {
-    match dirs::home_dir() {
+    match beamtalk_env::home_dir() {
         Some(home) => match path.strip_prefix(&home) {
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => path.to_string_lossy().into_owned(),
@@ -1055,7 +1055,7 @@ mod tests {
         use std::path::PathBuf;
 
         // `~`-abbreviation applies when under $HOME.
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = beamtalk_env::home_dir() {
             let p: PathBuf = home.join("source/beamtalk-b");
             assert_eq!(
                 display_project_path(&p, 60),
@@ -1072,7 +1072,7 @@ mod tests {
 
         // A sibling directory that merely shares a string prefix with
         // $HOME (`/Users/james2/…` vs `/Users/james`) must NOT abbreviate.
-        if let Some(home) = dirs::home_dir()
+        if let Some(home) = beamtalk_env::home_dir()
             && let Some(home_str) = home.to_str()
         {
             let sibling = PathBuf::from(format!("{home_str}2/some-project"));
