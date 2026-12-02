@@ -163,7 +163,9 @@ jobs:
         # `{'$bt_nlr', ...}` patterns in runtime sources (use the ?IS_NLR guard instead).
         # test-lint-stamp (BT-3926) also no-ops on Windows; the pre-push hook's lint
         # stamps must not depend on the cwd or the GIT_* variables a hook inherits.
-        run: just build clippy fmt-check test-rust-platform lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp
+        # test-install-script runs scripts/ci/test-install.sh; on Windows only its
+        # unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
+        run: just build clippy fmt-check test-rust-platform lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
 
       - name: Surface parity drift check (BT-2082)
         # Verifies REPL ops × CLI × MCP × LSP coverage matches
