@@ -53,18 +53,21 @@ const LOCKED_DIR_ERRORS: [i32; 2] = [32, 5];
 /// `release_dir` holds it just the same). `None` otherwise: the caller
 /// reports `err` as before.
 pub(super) fn explain_move_failure(release_dir: &Utf8Path, err: &std::io::Error) -> Option<String> {
-    if !cfg!(windows)
-        || !err
-            .raw_os_error()
-            .is_some_and(|c| LOCKED_DIR_ERRORS.contains(&c))
-    {
+    if !cfg!(windows) || !is_locked_dir_error(err) {
         return None;
     }
-    let epmds = running_epmds(release_dir);
-    if epmds.is_empty() {
-        return None;
-    }
-    Some(locked_by_epmd_message(release_dir, &epmds))
+    explain_with(release_dir, &running_epmds(release_dir))
+}
+
+/// Whether `err` is one Windows reports for a directory something holds.
+fn is_locked_dir_error(err: &std::io::Error) -> bool {
+    err.raw_os_error()
+        .is_some_and(|c| LOCKED_DIR_ERRORS.contains(&c))
+}
+
+/// The message for `epmds`, or `None` when no epmd is running.
+fn explain_with(release_dir: &Utf8Path, epmds: &[EpmdHolder]) -> Option<String> {
+    (!epmds.is_empty()).then(|| locked_by_epmd_message(release_dir, epmds))
 }
 
 /// The explanation for an output directory that `holders` keep from moving.
@@ -278,16 +281,25 @@ mod tests {
         assert!(!msg.contains("pid 3100"), "{msg}");
     }
 
+    /// Only the errors a held directory causes are explained, and only
+    /// while an epmd runs. (The live process walk is not used here: a CI
+    /// runner may have a host epmd running.)
     #[test]
     fn other_move_errors_are_left_alone() {
-        let err = std::io::Error::from(std::io::ErrorKind::NotFound);
-        assert_eq!(explain_move_failure(Utf8Path::new("deploy"), &err), None);
-        // A locked-directory error with no epmd inside the directory is
-        // reported as before.
-        let dir = tempfile::tempdir().unwrap();
-        let dir = Utf8Path::from_path(dir.path()).unwrap();
         for code in LOCKED_DIR_ERRORS {
-            let err = std::io::Error::from_raw_os_error(code);
+            assert!(is_locked_dir_error(&std::io::Error::from_raw_os_error(
+                code
+            )));
+        }
+        assert!(!is_locked_dir_error(&std::io::Error::from(
+            std::io::ErrorKind::NotFound
+        )));
+        let dir = Utf8Path::new(r"C:\work\deploy");
+        assert_eq!(explain_with(dir, &[]), None);
+        assert!(explain_with(dir, &[holder(EpmdState::Unknown)]).is_some());
+        // Off Windows a rename never fails this way, so nothing is explained.
+        if !cfg!(windows) {
+            let err = std::io::Error::from_raw_os_error(32);
             assert_eq!(explain_move_failure(dir, &err), None);
         }
     }
