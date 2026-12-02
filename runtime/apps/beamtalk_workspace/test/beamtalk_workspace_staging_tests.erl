@@ -7,7 +7,8 @@
 
 -moduledoc """
 BT-5409: a flush interrupted by SIGTERM, or by an orderly stop, must not leave
-its `<file>.bt-staging.<unique>.tmp` in the source tree.
+its `<file>.bt-staging.<unique>.tmp` in the source tree. BT-5648: a project's
+files are staged under its `_build/`, never in the source tree at all.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -106,6 +107,125 @@ orderly_stop_deletes_staged_files_test() ->
         beamtalk_test_fs:rm_rf(Dir)
     end.
 
+%%% BT-5648: a project's files are staged outside its source tree.
+
+%% A flush outlives a client killed mid-call; the client (or `git add -A`) must
+%% not find the staging file in `src/` while the node finishes the commit.
+project_file_is_staged_under_build_test() ->
+    with_project(fun(Root) ->
+        Path = filename:join([Root, "src", "a.bt"]),
+        ok = file:write_file(Path, <<"old">>),
+        {ok, Tmp} = beamtalk_workspace_flush_support:write_tmp(Path, <<"new">>),
+        ?assertEqual(
+            filename:join([Root, "_build", "flush-staging"]), filename:dirname(Tmp)
+        ),
+        ?assertEqual(["a.bt"], file_names(filename:join(Root, "src"))),
+        ?assertEqual([Tmp], beamtalk_workspace_staging:staged()),
+        ok = beamtalk_workspace_staging:commit(Tmp, Path),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
+        ?assertEqual([], beamtalk_workspace_staging:staged()),
+        ?assertEqual([], file_names(filename:join([Root, "_build", "flush-staging"])))
+    end).
+
+%% A nested source directory is staged in the same place, under its basename.
+nested_project_file_is_staged_under_build_test() ->
+    with_project(fun(Root) ->
+        Path = filename:join([Root, "src", "deep", "b.bt"]),
+        ok = filelib:ensure_dir(Path),
+        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"b">>),
+        ?assertEqual(
+            filename:join([Root, "_build", "flush-staging"]), filename:dirname(Tmp)
+        ),
+        ?assertEqual([], file_names(filename:join([Root, "src", "deep"]))),
+        ok = beamtalk_workspace_staging:commit(Tmp, Path),
+        ?assertEqual({ok, <<"b">>}, file:read_file(Path))
+    end).
+
+%% A target outside the project still stages next to itself.
+file_outside_the_project_is_staged_beside_it_test() ->
+    with_project(fun(_Root) ->
+        Other = beamtalk_test_fs:tmp_dir("bt5648_outside"),
+        try
+            Path = filename:join(Other, "c.bt"),
+            {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"c">>),
+            ?assertEqual(Other, filename:dirname(Tmp)),
+            ok = beamtalk_workspace_staging:commit(Tmp, Path),
+            ?assertEqual(["c.bt"], file_names(Other))
+        after
+            beamtalk_test_fs:rm_rf(Other)
+        end
+    end).
+
+%% SIGTERM and an orderly stop still delete a staged file under `_build/`.
+abort_all_deletes_a_file_staged_under_build_test() ->
+    with_project(fun(Root) ->
+        Path = filename:join([Root, "src", "a.bt"]),
+        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"x">>),
+        ?assertEqual([Tmp], beamtalk_workspace_staging:abort_all()),
+        ?assertNot(filelib:is_regular(Tmp))
+    end).
+
+%% The cross-filesystem commit (`exdev`) restages next to the target and
+%% renames from there, leaving neither staging file behind.
+commit_via_sibling_test() ->
+    with_project(fun(Root) ->
+        Path = filename:join([Root, "src", "a.bt"]),
+        ok = file:write_file(Path, <<"old">>),
+        {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"new">>),
+        ?assertEqual(ok, beamtalk_workspace_staging:commit_via_sibling(Tmp, Path)),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path)),
+        ?assertEqual(["a.bt"], file_names(filename:join(Root, "src"))),
+        ok = beamtalk_workspace_staging:discard(Tmp),
+        ?assertEqual([], beamtalk_workspace_staging:staged())
+    end).
+
+%% A staging directory that refuses the write falls back to the target's own
+%% directory instead of failing the flush. Skipped where the write is not
+%% refused (root ignores the mode).
+unwritable_staging_dir_falls_back_beside_the_target_test() ->
+    with_project(fun(Root) ->
+        Staging = filename:join([Root, "_build", "flush-staging"]),
+        ok = file:change_mode(Staging, 8#555),
+        try
+            case file:write_file(filename:join(Staging, "probe"), <<>>) of
+                ok ->
+                    ok;
+                {error, _} ->
+                    Path = filename:join([Root, "src", "a.bt"]),
+                    {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"a">>),
+                    ?assertEqual(filename:join(Root, "src"), filename:dirname(Tmp)),
+                    ok = beamtalk_workspace_staging:commit(Tmp, Path),
+                    ?assertEqual(["a.bt"], file_names(filename:join(Root, "src")))
+            end
+        after
+            file:change_mode(Staging, 8#755)
+        end
+    end).
+
+%% Leftovers of a SIGKILLed node in the staging directory are swept at start
+%% once they are an hour old; a fresh one may be a live flush's and stays.
+start_sweeps_stale_leftovers_of_the_staging_dir_test() ->
+    with_dir(fun(Root) ->
+        Staging = filename:join([Root, "_build", "flush-staging"]),
+        ok = filelib:ensure_path(Staging),
+        Old = beamtalk_workspace_file:temp_path(filename:join(Staging, "a.bt")),
+        Fresh = beamtalk_workspace_file:temp_path(filename:join(Staging, "b.bt")),
+        ok = file:write_file(Old, <<"old">>),
+        ok = file:write_file(Fresh, <<"fresh">>),
+        TwoHoursAgo = calendar:system_time_to_universal_time(
+            erlang:system_time(second) - 7200, second
+        ),
+        ok = file:change_time(Old, TwoHoursAgo, TwoHoursAgo),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
+        unlink(Pid),
+        try
+            ?assertNot(filelib:is_regular(Old)),
+            ?assert(filelib:is_regular(Fresh))
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
 %% The handler sits in front of OTP's own SIGTERM handler, so it runs first.
 sigterm_handler_runs_before_otp_handler_test() ->
     with_server(fun(_Dir) ->
@@ -189,6 +309,19 @@ with_server(Fun) ->
         {ok, Pid} = start_unlinked(),
         try
             Fun(Dir)
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
+%% A server for a project at a fresh `Root` with an empty `src/`.
+with_project(Fun) ->
+    with_dir(fun(Root) ->
+        ok = filelib:ensure_path(filename:join(Root, "src")),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Root)}),
+        unlink(Pid),
+        try
+            Fun(Root)
         after
             beamtalk_test_proc:stop(Pid)
         end

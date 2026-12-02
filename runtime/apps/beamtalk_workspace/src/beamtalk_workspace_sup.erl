@@ -226,10 +226,12 @@ init(Config) ->
 
             %% In-flight flush staging files (BT-5409): starts early so it
             %% stops after the sessions that flush, and deletes any staging
-            %% file still in the source tree on SIGTERM or on stop.
+            %% file still recorded on SIGTERM or on stop. Files of the project
+            %% are staged under its `_build/`, outside the source tree (BT-5648).
             #{
                 id => beamtalk_workspace_staging,
-                start => {beamtalk_workspace_staging, start_link, []},
+                start =>
+                    {beamtalk_workspace_staging, start_link, [#{project_path => ProjectPath}]},
                 restart => permanent,
                 shutdown => 5000,
                 type => worker,

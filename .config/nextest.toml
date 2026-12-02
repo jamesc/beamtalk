@@ -1,7 +1,14 @@
-# Nextest profiles. The default profile is unchanged; `coverage` is selected
+# Nextest profiles. The default profile only bounds one test (below); `coverage` is selected
 # by coverage.yml's coverage-rust leg (NEXTEST_PROFILE, because
 # `cargo llvm-cov` owns the `--profile` flag) and writes a JUnit report whose
 # per-binary times the leg prints in its job summary (BT-5356).
 
 [profile.coverage.junit]
 path = "junit.xml"
+
+# BT-5648: the live-workspace MCP flush test boots a workspace and runs for
+# about two minutes. If it ever hangs, fail it by name after 10 minutes
+# rather than let it use up the platform-check leg's step timeout.
+[[profile.default.overrides]]
+filter = 'test(/bt_5648$/)'
+slow-timeout = { period = "120s", terminate-after = 5 }
