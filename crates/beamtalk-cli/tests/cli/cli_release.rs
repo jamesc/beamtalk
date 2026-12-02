@@ -2569,3 +2569,233 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// BT-5560: `rpc` / `eval` pass shell and cmd.exe metacharacters through
+// ---------------------------------------------------------------------------
+
+/// Add an `Echo` entry class whose `echo:` answers the argument list it was
+/// handed, so `rpc` shows exactly what arrived.
+fn add_echo_class(project: &std::path::Path) {
+    std::fs::write(
+        project.join("src/Echo.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         /// Echoes an rpc argument back (BT-5560).\n\
+         Object subclass: Echo\n\
+         \x20\x20/// The arguments, unchanged.\n\
+         \x20\x20class echo: s => s\n",
+    )
+    .expect("write src/Echo.bt");
+}
+
+/// Quote one argument for a `.cmd` file run by `cmd.exe /d /s /c "<line>"`
+/// the way cross-spawn (and beamtalk-uat's `escapeCmdArgument`) does: quote
+/// it for the program's own argv parser (MSVCRT rules), then `^`-escape
+/// every cmd.exe metacharacter, the quotes included, so the outer cmd.exe
+/// passes it to the launcher unchanged and expands nothing.
+#[cfg(windows)]
+fn escape_cmd_argument(arg: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                quoted.push_str(&"\\".repeat(backslashes));
+                quoted.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    let mut escaped = String::new();
+    for c in quoted.chars() {
+        if "()%!^\"<>&|".contains(c) {
+            escaped.push('^');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// `bin/<name> <verb> <entry>` the way a user on this platform runs it: the
+/// POSIX script directly, or the `.cmd` through `cmd.exe` with the entry
+/// escaped so that the outer cmd.exe hands it to the launcher unchanged
+/// (what is under test is the launcher's own handling of it).
+fn launcher_verb(release_dir: &std::path::Path, name: &str, verb: &str, entry: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let script = release_dir.join("bin").join(format!("{name}.cmd"));
+        let script = script.to_str().expect("UTF-8 release path");
+        assert!(
+            !script.contains(['%', '"']),
+            "cannot quote a launcher path holding % or \": {script}"
+        );
+        let line = format!(
+            "\"{script}\" {} {}",
+            escape_cmd_argument(verb),
+            escape_cmd_argument(entry)
+        );
+        let mut cmd = Command::new("cmd.exe");
+        cmd.raw_arg("/d /s /c").raw_arg(format!("\"{line}\""));
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = launcher_command(release_dir, name);
+        cmd.args([verb, entry]);
+        cmd
+    }
+}
+
+/// Arguments that run a command if a launcher hands them to `sh` or to
+/// cmd.exe unescaped (beamtalk-uat `adversarial/injection.test.ts`'s set,
+/// plus parentheses). None contains whitespace: the launcher splits the entry
+/// on whitespace, so `${IFS}` stands in for a space for sh, and `;` for
+/// cmd.exe. A payload that runs creates an entry under `marks`.
+fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
+    let posix = marks.to_str().expect("UTF-8 temp path").replace('\\', "/");
+    let native = marks.to_str().expect("UTF-8 temp path");
+    assert!(
+        !native.contains(char::is_whitespace),
+        "the marks dir must not hold whitespace: {native}"
+    );
+    let sh = |tag: &str| format!("mkdir${{IFS}}{posix}/{tag}");
+    let cmd = |tag: &str| format!("md;{native}\\{tag}");
+    vec![
+        ("command substitution", format!("$({})", sh("subst"))),
+        ("backticks", format!("`{}`", sh("backtick"))),
+        (
+            "sh ; | &&",
+            format!("x;{}|{}&&{}", sh("semi"), sh("pipe"), sh("and")),
+        ),
+        ("sh redirect", format!("x>{posix}/redirect")),
+        ("quotes and backslash", "a'b\"c\\d".to_string()),
+        ("cmd & |", format!("x&{}|{}", cmd("amp"), cmd("bar"))),
+        ("cmd variables", "%PATH%!PATH!%COMSPEC%".to_string()),
+        (
+            "cmd caret and quotes",
+            format!("^&{}\"&{}&\"", cmd("caret"), cmd("quote")),
+        ),
+        ("cmd redirect", format!("x>{native}\\cmdredirect")),
+        ("parentheses", format!("p(a)r)&{}", cmd("paren"))),
+    ]
+}
+
+/// What a payload left under `marks`, if anything ran.
+fn payloads_that_ran(marks: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(marks)
+        .expect("read marks dir")
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// BT-5560 (beamtalk-uat `launcher rpc and eval pass shell and cmd.exe
+/// metacharacters through verbatim and run nothing`): every hostile argument
+/// reaches the entry method as one unchanged argument, through `eval` and
+/// `rpc`, and none of them runs anything. On Windows this goes through
+/// `bin/<name>.cmd`, whose `%~1` expansion used to let cmd.exe re-parse it.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    make_releasable(project.path());
+    add_echo_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+    let name = "cli_subprocess_fixture";
+    let marks = tempfile::tempdir().expect("marks dir");
+    let args = hostile_args(marks.path());
+
+    for (what, arg) in &args {
+        let out = launcher_verb(&output_dir, name, "eval", &format!("Echo echo: {arg}"))
+            .env(
+                "RELEASE_NODE",
+                format!("bt5560_eval_{}", std::process::id()),
+            )
+            .output()
+            .expect("spawn bin/<name> eval");
+        assert!(
+            out.status.success(),
+            "eval, {what} ({arg}): stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            payloads_that_ran(marks.path()),
+            Vec::<String>::new(),
+            "eval, {what}"
+        );
+    }
+
+    let cookie = format!("bt5560_cookie_{}", std::process::id());
+    let node = format!("bt5560_node_{}", std::process::id());
+    let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
+    let rpc = |entry: &str| {
+        launcher_verb(&output_dir, name, "rpc", entry)
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie)
+            .output()
+            .expect("spawn bin/<name> rpc")
+    };
+    // `ping` answers before the release's own classes are loaded (BT-5406).
+    let ready_deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    loop {
+        let probe = rpc("Echo echo: ready");
+        if probe.status.success() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < ready_deadline,
+            "Echo never became available: stderr={}",
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        // sleep: poll interval while the release loads its own classes
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+
+    for (what, arg) in &args {
+        let out = rpc(&format!("Echo echo: {arg}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "rpc, {what} ({arg}): stdout={stdout} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // BT-5377: the answer is the argument list's print string, `#("…")`.
+        // `escape_string_literal` spells a string's content as `printString`
+        // does for text without control characters (ADR 0138).
+        let want = format!(
+            "#(\"{}\")",
+            beamtalk_core::unparse::escape_string_literal(arg)
+        );
+        assert_eq!(
+            stdout.trim_end(),
+            want,
+            "rpc, {what}: the argument as the node got it"
+        );
+        assert_eq!(
+            payloads_that_ran(marks.path()),
+            Vec::<String>::new(),
+            "rpc, {what}"
+        );
+    }
+
+    stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
+    assert_eq!(payloads_that_ran(marks.path()), Vec::<String>::new());
+}
