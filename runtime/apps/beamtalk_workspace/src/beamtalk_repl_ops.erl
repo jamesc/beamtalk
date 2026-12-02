@@ -176,8 +176,9 @@ request(Op, Params, SessionPid) ->
 `request/3` for a caller holding only `Grant`, a list of access classes
 (`beamtalk_repl_op_table:access_class()`): an op whose class is not in it is
 refused by `check_access/2` before it runs (BT-5727). A dist-attached front that
-serves several users (LiveView) passes the signed-in user's grant, so the
-workspace enforces the class as well as the front.
+serves several users can pass the signed-in user's grant, so the workspace
+enforces the class as well as the front. (LiveView's `BtAttach.Facade` still
+checks the role itself, before any dist call, and calls `request/3`.)
 """.
 -spec request(binary(), map(), pid(), [beamtalk_repl_op_table:access_class()]) -> op_result().
 request(Op, Params, SessionPid, Grant) when
@@ -403,8 +404,10 @@ else a structured `permission_denied` error. An op the table does not name is
 refused as unknown, never read as permitted. Every transport calls it before an
 op runs: the WebSocket handler per connection, `request/4` per call.
 """.
--spec check_access(binary(), [beamtalk_repl_op_table:access_class()]) ->
+-spec check_access(term(), [beamtalk_repl_op_table:access_class()]) ->
     ok | {error, #beamtalk_error{}}.
+check_access(Op, _Grant) when not is_binary(Op) ->
+    unknown_op(Op);
 check_access(Op, Grant) ->
     case beamtalk_repl_op_table:access(Op) of
         {ok, Class} ->
@@ -455,12 +458,19 @@ grant_class(<<"execute">>) -> execute;
 grant_class(<<"admin">>) -> admin;
 grant_class(_) -> error.
 
--spec unknown_op(binary()) -> op_result().
+%% A decoded frame's `op` can be any JSON value, so a non-String op is named
+%% with `~p` rather than crashing the caller.
+-spec unknown_op(term()) -> op_result().
 unknown_op(Op) ->
     Err0 = beamtalk_error:new(unknown_op, 'REPL'),
+    Name =
+        case is_binary(Op) of
+            true -> Op;
+            false -> unicode:characters_to_binary(io_lib:format("~p", [Op]))
+        end,
     Err1 = beamtalk_error:with_message(
         Err0,
-        iolist_to_binary([<<"Unknown operation: ">>, Op])
+        iolist_to_binary([<<"Unknown operation: ">>, Name])
     ),
     {error, Err1}.
 

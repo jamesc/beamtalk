@@ -124,7 +124,7 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
         {ok, [Path]} ->
             case project_bt_path(Path) of
                 {ok, AbsPath} ->
-                    case beamtalk_repl_eval:reload_file(binary_to_list(AbsPath)) of
+                    case beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath)) of
                         {ok, ClassNames} ->
                             {value, #{<<"classes">> => ClassNames}};
                         {error, Reason} ->

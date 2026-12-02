@@ -39,7 +39,9 @@ nothing outside the project is listed, diffed, staged, reverted or committed:
 * `git_diff/1` and `git_revert_file/1` accept only a path `git_status/0`
   reports.
 * `git_commit/1` refuses while the index holds a staged change outside the
-  project, so a commit never carries files the panel did not show.
+  project, so a commit never carries files the panel did not show. The check
+  reads the index before `git commit` runs: a pre-commit hook that stages more
+  files, or a concurrent `git add`, can still widen that commit.
 
 Whole-repository scope is not offered: a workspace edits its own project, and
 the rest of the repository is for the user's own git tools.
@@ -383,7 +385,16 @@ is_one_tracked_file(Selector, Path, Project) ->
 staged_outside(#{prefix := <<>>}) ->
     {ok, []};
 staged_outside(#{prefix := Prefix} = Project) ->
-    Args = [<<"diff">>, <<"--cached">>, <<"--name-only">>, <<"--no-renames">>, <<"-z">>],
+    %% `--no-relative`: a user's `diff.relative=true` would otherwise print only
+    %% the project's paths, relative to the cwd.
+    Args = [
+        <<"diff">>,
+        <<"--cached">>,
+        <<"--name-only">>,
+        <<"--no-renames">>,
+        <<"--no-relative">>,
+        <<"-z">>
+    ],
     case run_git_at(git_commit, Args, Project) of
         {ok, Stdout, 0} ->
             {ok, [P || P <- split_nul(Stdout), project_relative(Prefix, P) =:= error]};
@@ -409,7 +420,10 @@ outside_staged_error(Outside) ->
                 'Git',
                 git_commit,
                 iolist_to_binary([
-                    <<"the index holds staged changes outside the project: ">>,
+                    <<
+                        "the index holds staged changes outside the project (paths relative to "
+                        "the repository root): "
+                    >>,
                     lists:join(<<", ">>, Shown),
                     More
                 ])
@@ -463,14 +477,16 @@ with_project(Selector, Fun) ->
     end.
 
 %% `with_project/2` for an op on one client path: the path must resolve inside
-%% the project root (`beamtalk_repl_paths:resolve/2`) before git runs.
+%% the project root (`beamtalk_repl_paths:resolve_entry/2`: its directory with
+%% symlinks followed, its last component as written, since git never follows a
+%% tracked symlink) before git runs.
 -spec with_project_path(
     atom(), binary(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})
 ) ->
     {ok, T} | {error, #beamtalk_error{}}.
 with_project_path(Selector, Path, Fun) ->
     with_project(Selector, fun(#{dir := Dir} = Project) ->
-        case beamtalk_repl_paths:resolve(Dir, Path) of
+        case beamtalk_repl_paths:resolve_entry(Dir, Path) of
             {ok, _Abs} -> Fun(Project);
             {error, Refusal} -> {error, path_error(Selector, Refusal)}
         end
@@ -543,7 +559,7 @@ cached_repo_prefix(Selector, Dir) ->
 repo_prefix(Selector, Dir) ->
     case run_git_in(Selector, [<<"rev-parse">>, <<"--show-prefix">>], Dir) of
         {ok, Stdout, 0} ->
-            {ok, string:trim(Stdout, trailing, "\r\n")};
+            {ok, strip_line_end(Stdout)};
         {ok, Stdout, Code} ->
             %% finish/4 already maps "not a git repository" to a structured
             %% file_not_found error; for any other non-zero exit fall through
@@ -561,6 +577,13 @@ repo_prefix(Selector, Dir) ->
             end;
         {error, _} = Err ->
             Err
+    end.
+
+%% git ends its output with `\n`, or `\r\n` on some Windows setups.
+-spec strip_line_end(binary()) -> binary().
+strip_line_end(Bin) ->
+    case binary:split(Bin, [<<"\r">>, <<"\n">>]) of
+        [Line | _] -> Line
     end.
 
 -spec run_git_in(atom(), [binary()], binary()) ->

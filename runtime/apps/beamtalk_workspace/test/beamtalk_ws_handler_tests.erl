@@ -882,6 +882,21 @@ read_only_connection_refuses_execute_and_admin_ops_test_() ->
         ]
     ].
 
+%% A decoded frame's `op` can be any JSON value: a non-String op is an unknown
+%% op with a structured reply, never a crash of the connection process.
+non_string_op_is_unknown_not_a_crash_test_() ->
+    [
+        ?_test(begin
+            Json = iolist_to_binary(json:encode(#{<<"op">> => Op, <<"id">> => <<"1">>})),
+            {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
+            ?assert(State#ws_state.authenticated),
+            ?assertNot(lists:keymember(close, 1, Frames)),
+            Text = iolist_to_binary(json:encode(first_text(Frames))),
+            ?assertNotEqual(nomatch, binary:match(Text, <<"Unknown operation">>))
+        end)
+     || Op <- [null, true, 3.5, 1000, #{<<"a">> => 1}, [1, 2]]
+    ].
+
 %% The default grant (no `access` in the auth message) is every class, so an
 %% authenticated connection keeps full access.
 default_grant_is_full_access_test() ->

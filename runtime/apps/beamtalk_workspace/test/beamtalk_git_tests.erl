@@ -576,6 +576,58 @@ symlink_out_of_project_is_refused_test() ->
         end
     end).
 
+%% A tracked symlink in the project is the project's entry even when its target
+%% lies outside: git stores the link, never follows it, so it can be diffed,
+%% staged and reverted. A link in a parent directory still cannot carry a path
+%% out (`symlink_out_of_project_is_refused_test`).
+tracked_symlink_to_outside_target_is_the_projects_entry_test() ->
+    Top = make_temp_repo(),
+    try
+        ProjectDir = filename:join(Top, "sub/proj"),
+        ok = filelib:ensure_path(ProjectDir),
+        ok = filelib:ensure_path(filename:join(Top, "libs/a")),
+        ok = filelib:ensure_path(filename:join(Top, "libs/b")),
+        Link = filename:join(ProjectDir, "vendor"),
+        case file:make_symlink("../../libs/a", Link) of
+            ok ->
+                git_in(Top, ["add", "-A"]),
+                commit(Top),
+                ok = file:delete(Link),
+                ok = file:make_symlink("../../libs/b", Link),
+                with_workspace_meta(list_to_binary(ProjectDir), <<"git_symlink_entry">>, fun() ->
+                    ?assertMatch(
+                        {ok, #{worktree := <<_, _/binary>>}}, beamtalk_git:git_diff(<<"vendor">>)
+                    ),
+                    ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"vendor">>)),
+                    ?assertEqual({ok, nil}, beamtalk_git:git_unstage(<<"vendor">>)),
+                    ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"vendor">>)),
+                    ?assertEqual({ok, "../../libs/a"}, file:read_link(Link))
+                end);
+            {error, _} ->
+                %% No symlink privilege (Windows without developer mode).
+                ok
+        end
+    after
+        beamtalk_test_fs:rm_rf(Top)
+    end.
+
+%% A user's `diff.relative=true` must not hide what is staged outside the
+%% project, nor make the project's own files look outside.
+commit_scope_ignores_diff_relative_config_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        git_in(binary_to_list(Top), ["config", "diff.relative", "true"]),
+        git_in(binary_to_list(Top), ["add", "other/outside.bt"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"src/counter.bt">>)),
+        ?assertMatch(
+            {error, #beamtalk_error{
+                kind = invalid_argument, details = #{paths := [<<"other/outside.bt">>]}
+            }},
+            beamtalk_git:git_commit(<<"project change">>)
+        ),
+        git_in(binary_to_list(Top), ["restore", "--staged", "other/outside.bt"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_commit(<<"project change">>))
+    end).
+
 %% A commit from the workspace never carries a file outside the project: while
 %% one is staged it is refused, and once only project files are staged it runs.
 commit_refuses_changes_staged_outside_project_test() ->

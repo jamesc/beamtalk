@@ -23,7 +23,7 @@ too (BT-5727). Every op that acts on a client-supplied project path resolves it
 here against `project_root/0`.
 """.
 
--export([check_relative/1, check_relative/2, resolve/2, project_root/0]).
+-export([check_relative/1, check_relative/2, resolve/2, resolve_entry/2, project_root/0]).
 
 -define(IS_LETTER(L), ((L >= $a andalso L =< $z) orelse (L >= $A andalso L =< $Z))).
 
@@ -43,7 +43,11 @@ project path, or `{error, not_started}` when the workspace is not running.
 project_root() ->
     case beamtalk_workspace_meta:get_metadata() of
         {ok, #{project_path := Path}} when is_binary(Path), Path =/= <<>> ->
-            {ok, unicode:characters_to_binary(filename:absname(Path))};
+            case unicode:characters_to_binary(filename:absname(Path)) of
+                Root when is_binary(Root) -> {ok, Root};
+                %% Not valid UTF-8: no path can be judged against it.
+                _ -> {error, no_project}
+            end;
         {ok, _} ->
             {error, no_project};
         {error, not_started} ->
@@ -58,10 +62,27 @@ inside `Root` once symlinks are resolved (`beamtalk_workspace_file:path_inside/2
 """.
 -spec resolve(binary(), term()) -> {ok, binary()} | {error, resolve_refusal()}.
 resolve(Root, Path) ->
+    resolve(Root, Path, fun(Abs) -> Abs end).
+
+-doc """
+`resolve/2` for a path a tool acts on as a directory entry, never through it:
+the path's parent must be inside `Root` once symlinks are followed, and the
+last component is taken as written. Git stores a symlink as a link, never
+following it, so a tracked symlink in the project whose target lies outside
+it is still the project's to stage, diff or revert; a link in a parent
+directory still cannot carry the path out.
+""".
+-spec resolve_entry(binary(), term()) -> {ok, binary()} | {error, resolve_refusal()}.
+resolve_entry(Root, Path) ->
+    resolve(Root, Path, fun filename:dirname/1).
+
+-spec resolve(binary(), term(), fun((binary()) -> binary())) ->
+    {ok, binary()} | {error, resolve_refusal()}.
+resolve(Root, Path, Checked) ->
     case check_relative(Path) of
         ok ->
             Abs = filename:join(Root, Path),
-            case beamtalk_workspace_file:path_inside(Root, Abs) of
+            case beamtalk_workspace_file:path_inside(Root, Checked(Abs)) of
                 true -> {ok, Abs};
                 false -> {error, outside}
             end;
