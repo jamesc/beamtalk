@@ -145,6 +145,7 @@ mod gen_server;
 pub(in crate::core_erlang) mod generator;
 mod guard_returns;
 mod intrinsics;
+mod late_assigned;
 mod method_frame;
 pub mod module_shell;
 mod nlr;
