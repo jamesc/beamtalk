@@ -93,6 +93,46 @@ case "${PREFIX}" in
 '*) echo "Error: --prefix may not contain '|' or a newline"; exit 1 ;;
 esac
 
+# ─── Prefix checks ──────────────────────────────────────────────────────
+
+# A path as the user knows it. Under Git Bash/MSYS (Windows) the shell sees
+# /c/Users/..., but the user typed, and their tools print, C:\Users\..., so an
+# error names both (BT-5549).
+display_path() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            if command -v cygpath >/dev/null 2>&1; then
+                native=$(cygpath -w "$1" 2>/dev/null) || native=""
+                if [ -n "${native}" ] && [ "${native}" != "$1" ]; then
+                    printf '%s (%s)' "${native}" "$1"
+                    return
+                fi
+            fi ;;
+    esac
+    printf '%s' "$1"
+}
+
+# Fail before downloading anything when PREFIX cannot be created or written:
+# the nearest existing ancestor must be a writable directory. The error names
+# the prefix and the reason (BT-5318, BT-5549).
+check_prefix_writable() {
+    p="${PREFIX}"
+    while [ ! -e "${p}" ] && [ ! -L "${p}" ]; do
+        parent=$(dirname "${p}")
+        if [ "${parent}" = "${p}" ]; then break; fi
+        p="${parent}"
+    done
+    if [ -e "${p}" ] && [ ! -d "${p}" ]; then
+        reason="$(display_path "${p}") is not a directory"
+    elif [ -d "${p}" ] && [ ! -w "${p}" ]; then
+        reason="$(display_path "${p}") is not writable (permission denied)"
+    else
+        return 0
+    fi
+    echo "Error: cannot create install prefix $(display_path "${PREFIX}"): ${reason}" >&2
+    exit 1
+}
+
 # ─── Detect platform ────────────────────────────────────────────────────
 
 detect_platform() {
@@ -331,12 +371,18 @@ install_beamtalk() {
     done
 
     echo "Installing to ${PREFIX}..."
-    mkdir -p "${PREFIX}"
+    if ! mkdir -p "${PREFIX}"; then
+        echo "Error: cannot create install prefix $(display_path "${PREFIX}")" >&2
+        exit 1
+    fi
 
     # Extract into a fresh staging directory inside PREFIX (same filesystem, so
     # the swaps below are renames), never over the existing install: files a
     # newer release dropped must not linger.
-    STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX")
+    STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX") || {
+        echo "Error: install prefix $(display_path "${PREFIX}") is not writable" >&2
+        exit 1
+    }
     trap 'rm -rf "${TMPDIR}" "${STAGE}"' EXIT
 
     # Archives contain a top-level beamtalk-{version}/ directory.
@@ -592,6 +638,7 @@ main() {
     fi
 
     detect_platform
+    check_prefix_writable
     resolve_version
 
     echo ""
