@@ -381,8 +381,9 @@ fn beam_output_key(source_file: &Utf8Path) -> String {
 
 /// Whether `beam_file` is still the output recorded for `source_file` in the
 /// beam-hash sidecar (BT-5417). With no record (a sidecar written before
-/// outputs were recorded) the file is trusted only if it is a BEAM file at
-/// all, since this build then records its hash as the good one.
+/// outputs were recorded) the file is trusted only if it is a whole,
+/// well-formed BEAM file (BT-5730: not just a valid header), since this build
+/// then records its hash as the good one.
 fn beam_output_is_intact(
     previous_hashes: &HashMap<String, String>,
     source_file: &Utf8Path,
@@ -391,7 +392,7 @@ fn beam_output_is_intact(
     let recorded = previous_hashes.get(&beam_output_key(source_file));
     let current = content_hash_of(beam_file);
     match (recorded, current) {
-        (None, _) => looks_like_beam(beam_file),
+        (None, _) => crate::commands::util::beam_file_is_well_formed(beam_file),
         (Some(recorded), Some(current)) if *recorded == current => true,
         (Some(_), _) => {
             warn!(
@@ -405,16 +406,6 @@ fn beam_output_is_intact(
             false
         }
     }
-}
-
-/// Whether `beam_file` starts with a BEAM container header: `FOR1`, a
-/// 4-byte length, then `BEAM`.
-fn looks_like_beam(beam_file: &Utf8Path) -> bool {
-    use std::io::Read;
-    let mut header = [0u8; 12];
-    fs::File::open(beam_file)
-        .and_then(|mut f| f.read_exact(&mut header))
-        .is_ok_and(|()| header.starts_with(b"FOR1") && &header[8..] == b"BEAM")
 }
 
 /// Record, in `hashes`, the content hash of the `.beam` each source file in

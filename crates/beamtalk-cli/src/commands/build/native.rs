@@ -1225,6 +1225,11 @@ fn compile_with_rebar3(
     let resolved_native = lockfile::read_rebar_lock(&rebar_base_dir)?;
     screen_resolved_native_git_urls(&resolved_native, native_deps, allow_insecure)?;
 
+    // BT-5730: rebar3 reuses a dependency's output whenever it is newer
+    // than its source, so remove any output changed since the last build.
+    let rebar_lib_dir = rebar_layout.rebar_lib_dir();
+    crate::commands::build_cache::discard_changed_native_outputs(&rebar_base_dir, &rebar_lib_dir);
+
     let output = rebar3_command("compile")
         .output()
         .into_diagnostic()
@@ -1246,6 +1251,8 @@ fn compile_with_rebar3(
             rebar3_restricted_env_hint()
         );
     }
+
+    crate::commands::build_cache::record_native_outputs(&rebar_base_dir, &rebar_lib_dir);
 
     // Collect all ebin directories produced by rebar3
     let ebin_paths = collect_rebar3_ebin_paths(&rebar_layout);

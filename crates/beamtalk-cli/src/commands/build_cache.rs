@@ -34,9 +34,7 @@ use std::time::SystemTime;
 use tracing::{debug, info, warn};
 
 use super::build::{FileIndex, Pass1Index, scan_source_file};
-#[cfg(test)]
-use super::util::content_hash_of;
-use super::util::{content_hashes_of, mtime_of};
+use super::util::{beam_file_is_well_formed, content_hash_of, content_hashes_of, mtime_of};
 
 /// Name of the cache file stored inside the build directory.
 const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
@@ -471,6 +469,112 @@ pub(crate) fn save_beam_hash_cache(build_dir: &Utf8Path, hashes: &HashMap<String
     };
 
     save_sidecar(build_dir, cache);
+}
+
+/// Name of the sidecar recording the digest of every file rebar3 left in
+/// its dependencies' `ebin` directories (BT-5730).
+const NATIVE_OUTPUTS_FILENAME: &str = ".beamtalk-native-outputs.json";
+
+/// Format version for the native-outputs sidecar.
+const NATIVE_OUTPUTS_VERSION: u32 = 1;
+
+/// On-disk form of the native-outputs sidecar: output path → content hash.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct NativeOutputDigests {
+    version: u32,
+    hashes: HashMap<String, String>,
+}
+
+impl Sidecar for NativeOutputDigests {
+    const FILENAME: &'static str = NATIVE_OUTPUTS_FILENAME;
+    const LABEL: &'static str = "native-outputs digests";
+    const VERSION: u32 = NATIVE_OUTPUTS_VERSION;
+    const MISS_EFFECT: &'static str = "checking each native beam's structure instead";
+    fn version(&self) -> u32 {
+        self.version
+    }
+    fn entry_count(&self) -> usize {
+        self.hashes.len()
+    }
+    fn rekey(&mut self, f: &dyn Fn(&str) -> Option<String>) {
+        rekey_map(&mut self.hashes, f);
+    }
+}
+
+/// Every regular file in an `ebin` directory of an app under `lib_dir`
+/// (rebar3's `<lib>/<app>/ebin/`): the beams and `.app` files a native build
+/// reuses.
+fn native_output_files(lib_dir: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let mut files = Vec::new();
+    let Ok(apps) = fs::read_dir(lib_dir) else {
+        return files;
+    };
+    for app in apps.flatten() {
+        let Ok(ebin) = Utf8PathBuf::from_path_buf(app.path().join("ebin")) else {
+            continue;
+        };
+        let Ok(entries) = fs::read_dir(&ebin) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_file())
+                && let Ok(path) = Utf8PathBuf::from_path_buf(entry.path())
+            {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// BT-5730: before rebar3 runs, remove each output under `lib_dir` that is no
+/// longer what the last successful native build left there, so rebar3 builds
+/// it again rather than reusing it (rebar3 rebuilds a missing target, but
+/// trusts any target newer than its source). A file with a recorded digest is
+/// checked against it. A file with none (no sidecar yet, or one written by an
+/// older version) gets one verification pass: a `.beam` that is not a
+/// well-formed BEAM file is removed. Returns the files removed.
+pub(crate) fn discard_changed_native_outputs(
+    sidecar_dir: &Utf8Path,
+    lib_dir: &Utf8Path,
+) -> Vec<Utf8PathBuf> {
+    let recorded = load_sidecar::<NativeOutputDigests>(sidecar_dir)
+        .map(|digests| digests.hashes)
+        .unwrap_or_default();
+    let mut removed = Vec::new();
+    for path in native_output_files(lib_dir) {
+        let intact = match recorded.get(path.as_str()) {
+            Some(hash) => content_hash_of(&path).as_ref() == Some(hash),
+            None => path.extension() != Some("beam") || beam_file_is_well_formed(&path),
+        };
+        if intact {
+            continue;
+        }
+        warn!(file = %path, "Native build output changed since it was built; rebuilding it");
+        eprintln!("Rebuilding '{path}': it changed since it was built");
+        match fs::remove_file(&path) {
+            Ok(()) => removed.push(path),
+            Err(e) => warn!(file = %path, error = %e, "Failed to remove changed native output"),
+        }
+    }
+    removed
+}
+
+/// BT-5730: record the digest of every output under `lib_dir`. Call right
+/// after a successful native build, when each one is what that build left.
+pub(crate) fn record_native_outputs(sidecar_dir: &Utf8Path, lib_dir: &Utf8Path) {
+    let hashes = native_output_files(lib_dir)
+        .into_iter()
+        .filter_map(|path| content_hash_of(&path).map(|hash| (path.into_string(), hash)))
+        .collect();
+    save_sidecar(
+        sidecar_dir,
+        NativeOutputDigests {
+            version: NATIVE_OUTPUTS_VERSION,
+            hashes,
+        },
+    );
 }
 
 /// Name of the sidecar file recording, for each source file, the diagnostics
@@ -1263,5 +1367,55 @@ mod incremental_cache_round_trip_tests {
             !third.class_module_index.contains_key("Widget"),
             "deleted file's cached class must disappear"
         );
+    }
+
+    // --- native outputs (BT-5730) ---
+
+    fn native_lib(temp: &TempDir) -> (Utf8PathBuf, Utf8PathBuf, Utf8PathBuf, Utf8PathBuf) {
+        let native = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let lib = native.join("default/lib");
+        let ebin = lib.join("foo/ebin");
+        fs::create_dir_all(&ebin).unwrap();
+        let beam = ebin.join("foo.beam");
+        let app = ebin.join("foo.app");
+        fs::write(&beam, crate::commands::util::tests::minimal_beam()).unwrap();
+        fs::write(&app, "{application, foo, []}.\n").unwrap();
+        (native, lib, beam, app)
+    }
+
+    #[test]
+    fn changed_native_outputs_are_removed_so_rebar3_rebuilds_them() {
+        let temp = TempDir::new().unwrap();
+        let (native, lib, beam, app) = native_lib(&temp);
+        record_native_outputs(&native, &lib);
+        assert!(discard_changed_native_outputs(&native, &lib).is_empty());
+
+        // A well-formed but different beam, and a changed .app.
+        let mut other = crate::commands::util::tests::minimal_beam();
+        let last = other.len() - 1;
+        other[last] = 1;
+        fs::write(&beam, other).unwrap();
+        fs::write(&app, "{application, foo, [garbage").unwrap();
+        let mut removed = discard_changed_native_outputs(&native, &lib);
+        removed.sort();
+        assert_eq!(removed, vec![app.clone(), beam.clone()]);
+        assert!(!beam.exists() && !app.exists());
+    }
+
+    /// With no record (the first build after upgrading), each beam gets one
+    /// structural check: a truncated one with an intact header is removed.
+    #[test]
+    fn unrecorded_native_beams_get_one_verification_pass() {
+        let temp = TempDir::new().unwrap();
+        let (native, lib, beam, app) = native_lib(&temp);
+        assert!(discard_changed_native_outputs(&native, &lib).is_empty());
+
+        let whole = fs::read(&beam).unwrap();
+        fs::write(&beam, &whole[..whole.len() - 4]).unwrap();
+        assert_eq!(
+            discard_changed_native_outputs(&native, &lib),
+            vec![beam.clone()]
+        );
+        assert!(app.exists(), "an unrecorded .app is left to rebar3");
     }
 }
