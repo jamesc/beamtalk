@@ -550,6 +550,12 @@ diff_and_revert_refuse_paths_status_does_not_report_test() ->
         ?assertEqual(
             {ok, <<"modified\n">>},
             file:read_file(filename:join(Top, "sub/proj/src/counter.bt"))
+        ),
+        %% The refusal says why, in the message (not only the generic text).
+        {error, #beamtalk_error{message = Message}} = beamtalk_git:git_diff(<<"src/unchanged.bt">>),
+        ?assertNotEqual(
+            nomatch,
+            binary:match(iolist_to_binary(io_lib:format("~p", [Message])), <<"git-status">>)
         )
     end).
 
@@ -634,9 +640,11 @@ commit_refuses_changes_staged_outside_project_test() ->
     with_subdir_project(fun(Top, _ProjectDir) ->
         git_in(binary_to_list(Top), ["add", "other/outside.bt"]),
         ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"src/counter.bt">>)),
-        ?assertMatch(
-            {error, #beamtalk_error{kind = invalid_argument}},
-            beamtalk_git:git_commit(<<"project change">>)
+        {error, #beamtalk_error{kind = invalid_argument, message = Message}} =
+            beamtalk_git:git_commit(<<"project change">>),
+        ?assertNotEqual(
+            nomatch,
+            binary:match(iolist_to_binary(io_lib:format("~p", [Message])), <<"other/outside.bt">>)
         ),
         git_in(binary_to_list(Top), ["restore", "--staged", "other/outside.bt"]),
         ?assertEqual({ok, nil}, beamtalk_git:git_commit(<<"project change">>)),

@@ -415,10 +415,8 @@ outside_staged_error(Outside) ->
         end,
     beamtalk_error:with_details(
         beamtalk_error:with_hint(
-            beamtalk_error:new(
-                invalid_argument,
-                'Git',
-                git_commit,
+            beamtalk_error:with_message(
+                beamtalk_error:new(invalid_argument, 'Git', git_commit),
                 iolist_to_binary([
                     <<
                         "the index holds staged changes outside the project (paths relative to "
@@ -515,7 +513,10 @@ with_reported_path(Selector, Path, Fun) ->
     #beamtalk_error{}.
 path_error(Selector, Refusal) ->
     beamtalk_error:with_hint(
-        beamtalk_error:new(invalid_argument, 'Git', Selector, path_refusal_text(Refusal)),
+        %% `new/4`'s fourth argument is a hint; the refusal is the message.
+        beamtalk_error:with_message(
+            beamtalk_error:new(invalid_argument, 'Git', Selector), path_refusal_text(Refusal)
+        ),
         <<"Pass a path inside the project, relative to the project root, as git-status reports it.">>
     ).
 
