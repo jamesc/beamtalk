@@ -18,9 +18,19 @@ tested. promote.yml therefore promotes only if every one of these holds:
 * `run_id` is a completed, successful run of uat's gate.yml, on uat's main branch,
   started by a repository_dispatch, for this exact version (the run title is
   `Gate · release · <version>`), and started after the pre-release was created;
+* that run's OWN record of what it tested matches (BT-5713): the `manifest.json`
+  in its `beamtalk-artifact-<run_id>-<attempt>` artifact, which uat's resolve job
+  writes after downloading every asset once and hashing it (beamtalk-uat
+  lib/resolve.ts, schemas/manifest.ts). The newest attempt's artifact is used
+  (a re-run of failed jobs keeps resolve's). Its tag, version, sha, ide_image
+  and {name: sha256} map must equal the payload's exactly, it must come from a
+  payload (not a selector) on the release channel, and nothing in it may be
+  unverified. So the payload is only a pointer to the run: a payload whose
+  hashes differ from what the run tested is refused;
 * if `ide_image` is not null, the `rc-<sha>` image tag resolves to that digest;
-* the pre-release's assets (except `.sha256` sidecars) are exactly the payload's
-  names, and each one, downloaded again and hashed, matches the payload's sha256.
+* the pre-release's assets (except `.sha256` sidecars) are exactly the tested
+  names, and each one, downloaded again and hashed, matches the sha256 the run's
+  manifest records (and so the payload's).
 
 Nothing is read from GITHUB_SHA or from commit statuses.
 
@@ -33,7 +43,9 @@ Subcommands:
   verify --payload F [--waiver]   all the checks above. Writes `refused`, `refusal`
                                   and, when accepted, `tag`, `version`, `sha`,
                                   `ide_image`, `vsix_sha256` and `payload` to
-                                  $GITHUB_OUTPUT. Exit 0 either way; `refused`
+                                  $GITHUB_OUTPUT, plus `gate_attempt` and
+                                  `gate_artifact` (the manifest read) for a
+                                  uat-gate dispatch. Exit 0 either way; `refused`
                                   says which (the workflow fails the job after
                                   recording the refusal).
   waiver-payload --tag T --sha S  print the payload a waiver promotes.
@@ -56,6 +68,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 from datetime import datetime
 
 UAT_REPO = "jamesc/beamtalk-uat"
@@ -65,6 +78,12 @@ TAG_RE = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 VSIX_RE = re.compile(r"^beamtalk-vscode-.*\.vsix$")
+# uat's resolve job uploads `beamtalk-artifact-<run_id>-<attempt>` (beamtalk-uat gate.yml)
+# holding the downloaded assets and manifest.json (schemas/manifest.ts).
+GATE_ARTIFACT_PREFIX = "beamtalk-artifact-"
+GATE_MANIFEST = "manifest.json"
+# Like uat's handshake.ts: more artifacts than this is an error, never "none found".
+MAX_ARTIFACT_PAGES = 10
 LINEAR_TEAM_KEY = "BT"
 
 
@@ -162,6 +181,75 @@ def check_gate_run(run, version, not_before):
     return problems
 
 
+def pick_gate_artifact(artifacts, run_id, attempt):
+    """The resolve artifact of `run_id` the run's latest attempt tested: the newest
+    `beamtalk-artifact-<run_id>-<n>` with n <= `attempt`. Returns (artifact, problems)."""
+    want = re.compile("^" + re.escape(f"{GATE_ARTIFACT_PREFIX}{run_id}-") + r"([1-9][0-9]*)$")
+    best, best_n = None, 0
+    for a in artifacts:
+        m = want.match(a.get("name") or "")
+        if not m:
+            continue
+        run = (a.get("workflow_run") or {}).get("id")
+        if run is not None and run != run_id:
+            continue
+        n = int(m.group(1))
+        if n <= attempt and n > best_n:
+            best, best_n = a, n
+    where = f"uat run {run_id}"
+    if best is None:
+        return None, [f"{where} has no {GATE_ARTIFACT_PREFIX}{run_id}-<attempt> artifact (attempt <= {attempt}): "
+                      "there is no record of what it tested"]
+    if best.get("expired"):
+        return None, [f"{where}'s {best['name']} has expired: its record of what it tested is gone; "
+                      "re-run uat's gate on this candidate"]
+    return best, []
+
+
+def check_gate_manifest(manifest, payload, artifact_name):
+    """Problems when the Gate run's own manifest differs from the payload in any way."""
+    where = f"the uat run's {artifact_name}/{GATE_MANIFEST}"
+    if not isinstance(manifest, dict):
+        return [f"{where} is not a JSON object"]
+    problems = []
+    if manifest.get("schemaVersion") != 1:
+        problems.append(f"{where} has schemaVersion {manifest.get('schemaVersion')!r}, not 1")
+    if manifest.get("source") != "payload":
+        problems.append(f"{where} was resolved from {manifest.get('source')!r}, not a beamtalk-artifact payload")
+    if manifest.get("channel") != "release":
+        problems.append(f"{where} is for channel {manifest.get('channel')!r}, not release")
+    for key in ("tag", "version", "sha"):
+        if manifest.get(key) != payload[key]:
+            problems.append(f"{where} records {key} {manifest.get(key)!r}, not the payload's {payload[key]!r}: "
+                            "the run tested another candidate")
+    image = manifest.get("ide_image")
+    if image != payload["ide_image"]:
+        problems.append(f"{where} records ide_image {image!r}, not the payload's {payload['ide_image']!r}")
+    if manifest.get("unverified") != []:
+        problems.append(f"{where} lists unverified assets {manifest.get('unverified')!r}: "
+                        "the run did not check every asset against a hash")
+    assets = manifest.get("assets")
+    if not isinstance(assets, dict) or not assets:
+        problems.append(f"{where} has no assets map")
+        return problems
+    tested = {}
+    for name, entry in assets.items():
+        digest = entry.get("sha256") if isinstance(entry, dict) else None
+        if not (isinstance(digest, str) and HEX64_RE.match(digest)):
+            problems.append(f"{where}: assets[{name!r}] has no lowercase hex sha256")
+        else:
+            tested[name] = digest
+    for name in sorted(set(payload["assets"]) - set(assets)):
+        problems.append(f"asset {name} is in the payload but the uat run never tested it")
+    for name in sorted(set(assets) - set(payload["assets"])):
+        problems.append(f"asset {name} was tested by the uat run but is not in the payload")
+    for name in sorted(set(tested) & set(payload["assets"])):
+        if tested[name] != payload["assets"][name]:
+            problems.append(f"asset {name}: the uat run tested {tested[name]}, but the payload claims "
+                            f"{payload['assets'][name]}")
+    return problems
+
+
 def check_asset_names(release_assets, expected):
     """Problems when the release's artifacts (not sidecars) differ from `expected`."""
     names = {a["name"] for a in release_assets if not is_sidecar(a["name"])}
@@ -173,8 +261,9 @@ def check_asset_names(release_assets, expected):
     return problems
 
 
-def verify(payload, src, image_repo, waiver=False):
-    """Every problem that refuses promotion; empty means promote."""
+def verify(payload, src, image_repo, waiver=False, record=None):
+    """Every problem that refuses promotion; empty means promote. `record`, if given,
+    receives `gate_attempt` and `gate_artifact` (which manifest was read)."""
     problems = check_shape(payload, image_repo, waiver)
     if problems:
         return problems
@@ -190,8 +279,27 @@ def verify(payload, src, image_repo, waiver=False):
 
     if not waiver:
         # `published_at`, not `created_at`: GitHub dates `created_at` by the commit.
-        problems += check_gate_run(src.gate_run(payload["run_id"]), version,
-                                   release.get("published_at") or release.get("created_at"))
+        run = src.gate_run(payload["run_id"])
+        run_problems = check_gate_run(run, version, release.get("published_at") or release.get("created_at"))
+        problems += run_problems
+        # The run's own record of what it tested (BT-5713). Only for a run that is
+        # otherwise acceptable: no point downloading another workflow's artifacts.
+        if run_problems:
+            return problems
+        attempt = run.get("run_attempt")
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+            return problems + [f"uat run {payload['run_id']} reports no run_attempt ({attempt!r})"]
+        artifact, art_problems = pick_gate_artifact(src.gate_artifacts(payload["run_id"]), payload["run_id"], attempt)
+        problems += art_problems
+        if artifact is None:
+            return problems
+        manifest, why = src.gate_manifest(artifact)
+        if manifest is None:
+            return problems + [f"uat run {payload['run_id']}'s {artifact['name']} has no readable {GATE_MANIFEST}: {why}"]
+        problems += check_gate_manifest(manifest, payload, artifact["name"])
+        if record is not None:
+            record["gate_attempt"] = str(int(artifact["name"].rsplit("-", 1)[1]))
+            record["gate_artifact"] = artifact["name"]
 
     image = payload["ide_image"]
     if image is not None:
@@ -213,6 +321,7 @@ def verify(payload, src, image_repo, waiver=False):
         if is_sidecar(name):
             continue
         got = src.asset_sha256(asset)
+        # The payload's hashes equal the run's manifest here (or this is a waiver).
         if got != payload["assets"][name]:
             problems.append(f"asset {name} hashes to {got}, not the tested {payload['assets'][name]}: it was replaced")
     return problems
@@ -347,6 +456,45 @@ class GitHub:
     def gate_run(self, run_id):
         out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}")
         return json.loads(out) if out else None
+
+    def gate_artifacts(self, run_id):
+        """Every artifact of uat's run, all pages (one page silently missed one in BT-5385)."""
+        artifacts = []
+        for page in range(1, MAX_ARTIFACT_PAGES + 1):
+            out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}/artifacts?per_page=100&page={page}")
+            batch = json.loads(out or "{}").get("artifacts", [])
+            artifacts += batch
+            if len(batch) < 100:
+                return artifacts
+        raise SystemExit(f"error: uat run {run_id} lists more than {MAX_ARTIFACT_PAGES * 100} artifacts; "
+                         "refusing to guess which one it tested")
+
+    def gate_manifest(self, artifact):
+        """(manifest, None) from the artifact's manifest.json, or (None, why). The zip holds
+        every tested asset too, so it goes to a temporary file, not memory."""
+        with tempfile.TemporaryFile() as f:
+            proc = subprocess.run(["gh", "api", f"repos/{UAT_REPO}/actions/artifacts/{artifact['id']}/zip"],
+                                  stdout=f, stderr=subprocess.PIPE)
+            if proc.returncode != 0:
+                return None, f"downloading it failed: {proc.stderr.decode().strip()}"
+            f.seek(0)
+            return read_manifest_zip(f)
+
+
+def read_manifest_zip(fileobj):
+    """(manifest, None) from manifest.json at the root of an artifact zip, or (None, why)."""
+    try:
+        with zipfile.ZipFile(fileobj) as z:
+            try:
+                data = z.read(GATE_MANIFEST)
+            except KeyError:
+                return None, f"the artifact has no {GATE_MANIFEST}"
+    except zipfile.BadZipFile as e:
+        return None, f"the artifact is not a zip ({e})"
+    try:
+        return json.loads(data), None
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        return None, f"{GATE_MANIFEST} is not JSON ({e})"
 
 
 # ─── Linear ─────────────────────────────────────────────────────────────────
@@ -485,13 +633,15 @@ def main(argv=None):
             print(f"{payload['tag']}: every asset still matches the verified payload.")
         return 1 if problems else 0
 
-    problems = verify(payload, src, args.image_repo, waiver=args.waiver)
+    record = {}
+    problems = verify(payload, src, args.image_repo, waiver=args.waiver, record=record)
     outputs = {"refused": "true" if problems else "false", "refusal": json.dumps(problems)}
     if problems:
         for p in problems:
             print(f"::error::{p}")
     else:
         outputs.update(accepted_outputs(payload))
+        outputs.update(record)
         print(f"{payload['tag']} ({payload['sha']}): every check passed.")
     if args.github_output:
         write_outputs(args.github_output, outputs)

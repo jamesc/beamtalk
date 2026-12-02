@@ -19,9 +19,14 @@
 #   * the tag still resolves to `sha`, and its release is still a pre-release;
 #   * `run_id` is a completed, successful gate.yml run on uat's main, started
 #     by a repository_dispatch, for this exact version;
+#   * that run's own record of what it tested, the manifest.json in its
+#     `beamtalk-artifact-<run_id>-<attempt>` artifact (uat's resolve job hashes
+#     every asset it downloads), names this tag, version, sha and image and
+#     exactly the payload's asset hashes (BT-5713). The payload only points at
+#     the run; the run's manifest is what the release is held to;
 #   * `rc-<sha>` resolves to `ide_image` (skipped when it is null);
-#   * every pre-release asset, re-downloaded and re-hashed, matches `assets`,
-#     and there are no others.
+#   * every pre-release asset, re-downloaded and re-hashed, matches the tested
+#     hashes, and there are no others.
 # A refusal fails the run and files a Linear Bug (`file-bug`).
 #
 # Once verified, the promotion:
@@ -113,6 +118,7 @@ jobs:
     permissions:
       contents: read # read the release and download its assets
       packages: read # resolve rc-<sha> on ghcr
+      actions: read # list and download the uat Gate run's artifacts (public repository)
     outputs:
       refused: ${{ steps.verify.outputs.refused }}
       refusal: ${{ steps.verify.outputs.refusal }}
@@ -122,6 +128,7 @@ jobs:
       ide_image: ${{ steps.verify.outputs.ide_image }}
       vsix_sha256: ${{ steps.verify.outputs.vsix_sha256 }}
       payload: ${{ steps.verify.outputs.payload }}
+      gate_attempt: ${{ steps.verify.outputs.gate_attempt }}
     steps:
       # The Environment refuses other branches too; this says why early. A
       # repository_dispatch always runs on the default branch.
@@ -200,24 +207,33 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
+      # What the release-promotion approval is for: the tag, the sha and every
+      # asset hash, all checked against the Gate run's own manifest.
       - name: Summary
         env:
           TAG: ${{ steps.verify.outputs.tag }}
           SHA: ${{ steps.verify.outputs.sha }}
           IDE_IMAGE: ${{ steps.verify.outputs.ide_image }}
+          PAYLOAD: ${{ steps.verify.outputs.payload }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.event.client_payload.run_id }}
+          GATE_ATTEMPT: ${{ steps.verify.outputs.gate_attempt }}
+          GATE_ARTIFACT: ${{ steps.verify.outputs.gate_artifact }}
         run: |
           {
             echo "## Verified \`${TAG}\` at \`${SHA}\`"
             echo ""
             if [ "${EVENT_NAME}" = repository_dispatch ]; then
-              echo "uat Gate run: https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}"
+              echo "uat Gate run: https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID} (attempt ${GATE_ATTEMPT}); every hash below equals that run's \`${GATE_ARTIFACT}/manifest.json\`."
             else
-              echo "**Waiver**: uat's result and run were not checked."
+              echo "**Waiver**: uat's result, run and manifest were not checked."
             fi
             echo ""
             echo "IDE image: \`${IDE_IMAGE:-none}\`"
+            echo ""
+            echo "| Asset | sha256 |"
+            echo "|---|---|"
+            jq -r '.assets | to_entries | sort_by(.key)[] | "| `\(.key)` | `\(.value)` |"' <<<"${PAYLOAD}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ─── A refusal is a Bug ──────────────────────────────────────────────────
@@ -338,6 +354,7 @@ jobs:
           SHA: ${{ needs.verify.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.event.client_payload.run_id }}
+          GATE_ATTEMPT: ${{ needs.verify.outputs.gate_attempt }}
           REASON: ${{ inputs.reason }}
           ACTOR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -353,7 +370,7 @@ jobs:
             echo ""
             echo "---"
             if [ "${EVENT_NAME}" = repository_dispatch ]; then
-              echo "Promoted from \`${SHA}\` after the [beamtalk-uat gate](https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}) passed ([promotion](${RUN_URL}))."
+              echo "Promoted from \`${SHA}\` after the [beamtalk-uat gate](https://github.com/jamesc/beamtalk-uat/actions/runs/${RUN_ID}) (attempt ${GATE_ATTEMPT}) passed on these exact assets ([promotion](${RUN_URL}))."
             else
               echo "**uat waived.** Promoted from \`${SHA}\` by @${ACTOR} without a passing beamtalk-uat gate ([promotion](${RUN_URL}))."
               echo ""
