@@ -246,8 +246,53 @@ fn check_rustc() -> CheckResult {
 const TOOL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Run `cmd` and collect its output, giving up after `timeout`.
-fn run_bounded(mut cmd: Command, _timeout: Duration) -> Option<Output> {
-    cmd.output().ok()
+///
+/// Stdin is closed and `RUSTUP_AUTO_INSTALL=0` is set so a rustup shim with no
+/// installed toolchain fails fast instead of downloading one (BT-5700). On
+/// timeout the child is killed and `None` returned.
+fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<Output> {
+    use std::io::Read;
+    use std::process::Stdio;
+    fn drain<R: Read + Send + 'static>(r: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let mut child = cmd
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    // Drain on threads so a chatty child cannot block on a full pipe.
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Some(Output {
+                    status,
+                    stdout: out.join().ok()?,
+                    stderr: err.join().ok()?,
+                });
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                // Do not join the readers: a grandchild may still hold the pipes.
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 /// Find an executable on PATH, returning its full path as a string.
