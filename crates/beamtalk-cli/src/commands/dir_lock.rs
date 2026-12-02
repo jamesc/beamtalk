@@ -246,6 +246,7 @@ fn open_and_lock(
     const MAX_REPLACED: u32 = 16;
     let mut announce = Some(announce);
     let mut directory_vanished = 0;
+    let mut sharing_waits = 0;
     let mut replaced = 0;
     loop {
         // `clean --all` may have removed `_build/` itself since the last pass.
@@ -272,6 +273,17 @@ fn open_and_lock(
             // `create_dir_all` above and this open: recreate it and retry.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && directory_vanished < 8 => {
                 directory_vanished += 1;
+                continue;
+            }
+            // Windows: `clean --all` holds the lock file open unshared for the
+            // moment it takes to delete it (`remove_unopened_lock_file`), and
+            // the file is then delete-pending until every last handle (even an
+            // access-0 one, such as `canonicalize`'s) closes. Bounded, so a
+            // real permission problem is still reported, after ~5 s.
+            Err(e) if is_transient_lock_open_error(&e) && sharing_waits < 500 => {
+                sharing_waits += 1;
+                // sleep: the deleting handle closes within microseconds
+                std::thread::sleep(std::time::Duration::from_millis(10));
                 continue;
             }
             Err(e) => {
@@ -306,8 +318,9 @@ fn open_and_lock(
         // `clean --all` unlinks the lock file while it holds the lock (Unix
         // only). A waiter that was blocked on the old inode now holds a lock
         // nobody else will ever contend, so it must retry on the file the path
-        // names now. (On Windows `clean --all` keeps the lock file, so the path
-        // cannot change under a holder there.)
+        // names now. (On Windows `clean --all` deletes the lock file only when
+        // no other handle has it open, so the path cannot change under a
+        // holder there.)
         // Bounded: on a filesystem whose path and descriptor stats never
         // agree (some FUSE/overlay mounts), the check cannot succeed, and the
         // lock we hold is then the best there is.
@@ -324,6 +337,59 @@ fn open_and_lock(
             return Ok(file);
         }
     }
+}
+
+/// `ERROR_SHARING_VIOLATION`: another handle has the file open without sharing.
+#[cfg(windows)]
+fn is_sharing_violation(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(32)
+}
+
+/// An open of the lock file that fails only while `clean --all` deletes it
+/// (Windows): a sharing violation (its unshared handle is open), access
+/// denied or `ERROR_DELETE_PENDING` (the file is delete-pending).
+fn is_transient_lock_open_error(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 303))
+}
+
+/// Delete the project build lock file at `path` if, and only if, no other
+/// process uses it (Windows, `clean --all`, BT-5561): open it with no
+/// sharing, which fails while any other handle with data access (a waiter, a
+/// newcomer) has it open, and delete it when that handle closes. While the
+/// handle is open, others' opens fail with a sharing violation, and while the
+/// file is delete-pending with access denied; `open_and_lock` retries both, so
+/// nobody can end up holding a lock on a deleted file. A sharing violation is
+/// retried briefly here too (an antivirus or indexer scan of the new file).
+/// Returns whether the file is gone (a missing file counts).
+#[cfg(windows)]
+pub(crate) fn remove_unopened_lock_file(path: &std::path::Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const ATTEMPTS: u32 = 10;
+    for attempt in 1..=ATTEMPTS {
+        match std::fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(path)
+        {
+            Ok(file) => {
+                drop(file);
+                return true;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(e) if is_sharing_violation(&e) && attempt < ATTEMPTS => {
+                // sleep: a scanner's handle on a just-written file is brief
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => {
+                debug!(error = %e, "keeping the build lock file {}", path.display());
+                return false;
+            }
+        }
+    }
+    false
 }
 
 /// Whether `path` still names the file `locked` was opened from.
@@ -346,6 +412,48 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// BT-5561: the lock file is deleted only when nobody else has it open.
+    #[cfg(windows)]
+    #[test]
+    fn remove_unopened_lock_file_spares_an_open_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PROJECT_BUILD_LOCK_NAME);
+        let held = std::fs::File::create(&path).unwrap();
+        assert!(
+            !remove_unopened_lock_file(&path),
+            "deleted a file another handle has open"
+        );
+        assert!(path.exists());
+        drop(held);
+        assert!(remove_unopened_lock_file(&path));
+        assert!(!path.exists());
+    }
+
+    /// BT-5561: a process that opens the lock file while `clean --all` holds
+    /// it unshared to delete it waits for the delete, then takes a new file.
+    #[cfg(windows)]
+    #[test]
+    fn open_and_lock_waits_out_an_unshared_handle() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PROJECT_BUILD_LOCK_NAME);
+        let unshared = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let closer = std::thread::spawn(move || {
+            // sleep: keep the unshared handle open while open_and_lock tries
+            std::thread::sleep(Duration::from_millis(300));
+            drop(unshared);
+        });
+        let file = open_and_lock(&path, "test", || {}).expect("lock after the handle closes");
+        drop(file);
+        closer.join().unwrap();
+    }
 
     fn root(dir: &tempfile::TempDir) -> camino::Utf8PathBuf {
         camino::Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap()
