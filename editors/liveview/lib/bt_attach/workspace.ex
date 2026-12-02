@@ -73,7 +73,7 @@ defmodule BtAttach.Workspace do
 
   require Logger
 
-  @epmd_port 4369
+  @default_epmd_port 4369
 
   # Every call into the workspace is bounded (BT-5081): `:rpc.call/4` waits
   # forever, so one hung workspace call froze the whole LiveView process.
@@ -2718,12 +2718,33 @@ defmodule BtAttach.Workspace do
     :"bt_attach_#{suffix}_#{os_pid}@localhost"
   end
 
+  @doc """
+  The epmd port this front talks to: `ERL_EPMD_PORT` when it holds a valid
+  non-zero port, else epmd's default 4369 (BT-5652).
+
+  A workspace started under a private epmd (`ERL_EPMD_PORT=<n>`) registers
+  there, so the readiness probe must look at the same port or the front never
+  attaches. Same rule as Rust `beamtalk_workspace::epmd::parse_epmd_port`: a
+  blank, non-numeric, zero or out-of-range value falls back to the default.
+  """
+  def epmd_port, do: parse_epmd_port(System.get_env("ERL_EPMD_PORT"))
+
+  @doc false
+  def parse_epmd_port(value) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {port, ""} when port in 1..65_535 -> port
+      _ -> @default_epmd_port
+    end
+  end
+
+  def parse_epmd_port(_), do: @default_epmd_port
+
   # Raw TCP probe of the local epmd port — cheaper and more reliable than
   # inferring epmd absence from :net_kernel.start/2's opaque error reasons.
   # Exposed (not `defp`) with injectable host/port so tests can point it at a
   # throwaway listener/closed port instead of the real system epmd.
   @doc false
-  def epmd_reachable?(host \\ ~c"localhost", port \\ @epmd_port) do
+  def epmd_reachable?(host \\ ~c"localhost", port \\ epmd_port()) do
     case :gen_tcp.connect(host, port, [:binary, active: false], 500) do
       {:ok, socket} ->
         :gen_tcp.close(socket)
