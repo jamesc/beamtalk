@@ -101,13 +101,17 @@ pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
     cmd.spawn()
 }
 
-/// `cmd.output()` through the process-wide gate: only the spawn is gated,
+/// `cmd.output()` through the process-wide gate. Like `Command::output` it
+/// sets stdin to null and stdout/stderr to piped, replacing any the caller
+/// set. Only the spawn is gated,
 /// the wait for the output is not (a child that is already running is the
 /// kill's to deal with).
 ///
 /// # Errors
 ///
-/// The gate is closed, or the spawn or the read fails.
+/// The gate is closed (an error whose message says the server is shutting
+/// down, so callers that log it can tell shutdown from a broken `erl`), or
+/// the spawn or the read fails.
 pub fn output(cmd: &mut Command) -> io::Result<Output> {
     let child = spawn(
         cmd.stdin(Stdio::null())

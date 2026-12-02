@@ -100,7 +100,8 @@ fn send_navigation_requests(
             stdin,
             &serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
         );
-        let _ = support::reply(rx, id);
+        let reply = support::reply(rx, id);
+        assert!(reply.get("error").is_none(), "{method} failed: {reply}");
     }
 }
 
