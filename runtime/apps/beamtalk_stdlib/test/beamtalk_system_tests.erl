@@ -341,7 +341,7 @@ non_ascii_env_test_() ->
                             nil, peer:call(Peer, beamtalk_system, getEnv, [?NON_ASCII_NAME])
                         )
                     end},
-                    {"setEnv:value: stores what the OS (and a child process) sees", fun() ->
+                    {"setEnv:value: stores the OS-native form in the node's environment", fun() ->
                         true = peer:call(Peer, beamtalk_system, setEnv, [
                             <<"BT_TEST_NA_OS">>, ?NON_ASCII_VALUE
                         ]),
@@ -390,3 +390,10 @@ os_form(Peer, Bin) ->
 %% code points in a Unicode VM, UTF-8 bytes in a Latin-1 one.
 put_os_env(Peer, Name, Value) ->
     true = peer:call(Peer, os, putenv, [binary_to_list(Name), os_form(Peer, Value)]).
+
+non_ascii_env_invalid_utf8_name_does_not_crash_test() ->
+    %% Not valid UTF-8: reaches the OS as raw bytes rather than raising.
+    Name = <<255, 254, "BT_TEST_BAD_UTF8">>,
+    ?assertEqual(true, beamtalk_system:setEnv(Name, <<"v">>)),
+    ?assertEqual({beamtalk_string, <<"v">>}, beamtalk_system:getEnv(Name)),
+    beamtalk_system:unsetEnv(Name).

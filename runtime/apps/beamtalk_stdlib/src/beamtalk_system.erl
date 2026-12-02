@@ -98,19 +98,40 @@ setEnv(NameArg, ValueArg) ->
 -spec env_to_os(binary()) -> string().
 env_to_os(Bin) ->
     case file:native_name_encoding() of
-        utf8 -> unicode:characters_to_list(Bin);
-        latin1 -> binary_to_list(Bin)
+        utf8 ->
+            case unicode:characters_to_list(Bin) of
+                Str when is_list(Str) -> Str;
+                %% Not valid UTF-8: hand the OS the raw bytes, as before.
+                _ -> binary_to_list(Bin)
+            end;
+        latin1 ->
+            binary_to_list(Bin)
     end.
 
 -spec env_from_os(string()) -> binary().
 env_from_os(Str) ->
     case file:native_name_encoding() of
         utf8 ->
-            unicode:characters_to_binary(Str);
+            case unicode:characters_to_binary(Str) of
+                Bin when is_binary(Bin) ->
+                    Bin;
+                %% A value the OS holds that is not a Unicode scalar (a lone
+                %% surrogate): replace those code points with U+FFFD.
+                _ ->
+                    unicode:characters_to_binary([
+                        case C of
+                            _ when C >= 16#D800, C =< 16#DFFF -> 16#FFFD;
+                            _ when C > 16#10FFFF -> 16#FFFD;
+                            _ -> C
+                        end
+                     || C <- Str
+                    ])
+            end;
         latin1 ->
             Bytes = list_to_binary(Str),
             %% A byte-oriented environment is normally UTF-8; if these bytes
-            %% are not (a Latin-1 locale), read them as Latin-1 instead.
+            %% are not (a Latin-1 locale), read them as Latin-1 instead. This is a
+            %% heuristic: Latin-1 text that is also valid UTF-8 reads as UTF-8.
             case unicode:characters_to_binary(Bytes, utf8, utf8) of
                 Utf8 when is_binary(Utf8) -> Utf8;
                 _ -> unicode:characters_to_binary(Bytes, latin1, utf8)
