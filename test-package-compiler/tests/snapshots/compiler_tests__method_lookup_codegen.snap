@@ -68,10 +68,6 @@ call 'beamtalk_method_resolver':'resolve'(_cls@1, 'getValue')
             call 'method_lookup':'lookupVariable:'(Self, DispArg0)
         <_Other> when 'true' ->
             case Selector of
-                <'class'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'clearField:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'delegate'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'displayString'> when 'true' ->
@@ -79,14 +75,6 @@ call 'beamtalk_method_resolver':'resolve'(_cls@1, 'getValue')
                 <'equals:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'error:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:put:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldNames'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'hasField:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'hash'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -108,13 +96,7 @@ call 'beamtalk_method_resolver':'resolve'(_cls@1, 'getValue')
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'notNil'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:withArguments:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'printString'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'respondsTo:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'show:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
