@@ -480,13 +480,15 @@ const NATIVE_OUTPUTS_FILENAME: &str = ".beamtalk-native-outputs.json";
 /// Format version for the native-outputs sidecar.
 const NATIVE_OUTPUTS_VERSION: u32 = 1;
 
-/// On-disk form of the native-outputs sidecar.
+/// On-disk form of the native-outputs sidecar. Keys are names, not paths
+/// (`<app>/<file>` and `<app>`), so they mean the same thing however the
+/// project root was spelled and on every platform.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct NativeOutputDigests {
     version: u32,
-    /// Output file path → content hash.
+    /// `<app>/<output file name>` → content hash.
     hashes: HashMap<String, String>,
-    /// App directory → the locked source its outputs were built from.
+    /// App name → the locked source its outputs were built from.
     sources: HashMap<String, String>,
 }
 
@@ -501,10 +503,8 @@ impl Sidecar for NativeOutputDigests {
     fn entry_count(&self) -> usize {
         self.hashes.len()
     }
-    fn rekey(&mut self, f: &dyn Fn(&str) -> Option<String>) {
-        rekey_map(&mut self.hashes, f);
-        rekey_map(&mut self.sources, f);
-    }
+    /// The keys are names, not paths: nothing to re-spell.
+    fn rekey(&mut self, _f: &dyn Fn(&str) -> Option<String>) {}
 }
 
 /// One rebar3 app whose outputs a native build reuses (BT-5730).
@@ -517,6 +517,29 @@ pub(crate) struct NativeApp {
     /// changes, the checkout was replaced, so the recorded digests no longer
     /// describe it.
     pub(crate) source: String,
+}
+
+impl NativeApp {
+    /// The app's name: its directory's name under rebar3's lib dir.
+    fn name(&self) -> &str {
+        self.dir.file_name().unwrap_or_default()
+    }
+
+    /// The sidecar key for `output`, one of this app's outputs.
+    fn output_key(&self, output: &Utf8Path) -> String {
+        format!("{}/{}", self.name(), output.file_name().unwrap_or_default())
+    }
+}
+
+/// Whether `path` is a plain BEAM container the structural check applies
+/// to. A dependency built with `+compressed` ships gzip-wrapped beams, which
+/// only their recorded digest can vouch for.
+fn checkable_beam(path: &Utf8Path) -> bool {
+    use std::io::Read as _;
+    let mut magic = [0u8; 4];
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .map_or(true, |()| &magic == b"FOR1")
 }
 
 /// The regular files in `app`'s `ebin/`.
@@ -589,11 +612,19 @@ pub(crate) fn discard_changed_native_outputs(
     let recorded = load_sidecar::<NativeOutputDigests>(sidecar_dir).unwrap_or_default();
     let mut removed = Vec::new();
     for app in apps {
-        let same_source = recorded.sources.get(app.dir.as_str()) == Some(&app.source);
+        let same_source = recorded.sources.get(app.name()) == Some(&app.source);
         for path in app_output_files(app) {
-            let intact = match recorded.hashes.get(path.as_str()).filter(|_| same_source) {
+            let intact = match recorded
+                .hashes
+                .get(&app.output_key(&path))
+                .filter(|_| same_source)
+            {
                 Some(hash) => content_hash_of(&path).as_ref() == Some(hash),
-                None => path.extension() != Some("beam") || beam_file_is_well_formed(&path),
+                None => {
+                    path.extension() != Some("beam")
+                        || !checkable_beam(&path)
+                        || beam_file_is_well_formed(&path)
+                }
             };
             if intact {
                 continue;
@@ -629,12 +660,15 @@ pub(crate) fn discard_changed_native_outputs(
 pub(crate) fn record_native_outputs(sidecar_dir: &Utf8Path, apps: &[NativeApp]) {
     let hashes = apps
         .iter()
-        .flat_map(app_output_files)
-        .filter_map(|path| content_hash_of(&path).map(|hash| (path.into_string(), hash)))
+        .flat_map(|app| {
+            app_output_files(app)
+                .into_iter()
+                .filter_map(|path| content_hash_of(&path).map(|hash| (app.output_key(&path), hash)))
+        })
         .collect();
     let sources = apps
         .iter()
-        .map(|app| (app.dir.to_string(), app.source.clone()))
+        .map(|app| (app.name().to_string(), app.source.clone()))
         .collect();
     save_sidecar(
         sidecar_dir,
@@ -1481,9 +1515,13 @@ mod incremental_cache_round_trip_tests {
         // A well-formed but different beam, and a changed .app.
         fs::write(&beam, other_beam()).unwrap();
         fs::write(&app, "{application, foo, [garbage").unwrap();
-        let mut removed = discard_changed_native_outputs(&native, &apps).unwrap();
+        let mut removed: Vec<_> = discard_changed_native_outputs(&native, &apps)
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string())
+            .collect();
         removed.sort();
-        assert_eq!(removed, vec![app.clone(), beam.clone()]);
+        assert_eq!(removed, vec!["foo.app", "foo.beam"]);
         assert!(!beam.exists() && !app.exists());
     }
 
@@ -1501,11 +1539,25 @@ mod incremental_cache_round_trip_tests {
 
         let whole = fs::read(&beam).unwrap();
         fs::write(&beam, &whole[..whole.len() - 4]).unwrap();
-        assert_eq!(
-            discard_changed_native_outputs(&native, &apps).unwrap(),
-            vec![beam.clone()]
-        );
+        let removed = discard_changed_native_outputs(&native, &apps).unwrap();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].file_name(), Some("foo.beam"));
         assert!(app.exists(), "an unrecorded .app is left to rebar3");
+    }
+
+    /// A gzip-compressed beam (`+compressed`) is not a plain container: with
+    /// no record it is left to its digest, not failed by the structural check.
+    #[test]
+    fn an_unrecorded_compressed_beam_is_not_removed() {
+        let temp = TempDir::new().unwrap();
+        let (native, apps, beam, _app) = native_lib(&temp);
+        fs::write(&beam, [0x1f, 0x8b, 0x08, 0x00, 0x00]).unwrap();
+        assert!(
+            discard_changed_native_outputs(&native, &apps)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(beam.exists());
     }
 
     /// A dependency moved to another version replaces its checkout: its new
