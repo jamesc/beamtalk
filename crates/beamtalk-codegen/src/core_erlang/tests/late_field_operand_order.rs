@@ -157,12 +157,6 @@ const ASSIGNED_SRC: &str = "typed Actor subclass: LateAssigned
     self.second := 2
     #(self.first, self.second)
 
-  reassignedFromParam: p :: Object -> List =>
-    self.first := 1
-    self.first := p
-    self.second := 2
-    #(self.first, self.second)
-
   clearedBySelfSend -> List =>
     self.first := 1
     self.second := 2
@@ -272,24 +266,14 @@ fn atomic_operands_of_a_single_send_stay_stable() {
     assert!(!f.contains("'maps':'find'('first'"), "{f}");
 }
 
-/// BT-5352: a guarded read also raises on `nil`, and a declared parameter type
-/// is not checked at run time, so a value that may be `nil` is not an
-/// assignment the analysis can lean on: the read keeps its guard (and temp).
+/// Presence, not value, is assignment (ADR 0124 §2): assigning a parameter
+/// that may be `nil` still makes the slot present, so the reads stay bare.
 #[test]
-fn a_possibly_nil_assignment_keeps_the_guard() {
+fn an_assignment_of_any_value_makes_the_slot_present() {
     let code = codegen_named(ASSIGNED_SRC, "late_assigned");
     let f = function_text(&code, "assignedFromParam:");
     assert!(
-        f.contains("'maps':'find'('first'"),
+        !f.contains("'maps':'find'('first'"),
         "assignedFromParam:\n{f}"
-    );
-    assert!(
-        !f.contains("'maps':'find'('second'"),
-        "second is a literal:\n{f}"
-    );
-    let f = function_text(&code, "reassignedFromParam:");
-    assert!(
-        f.contains("'maps':'find'('first'"),
-        "reassignedFromParam:\n{f}"
     );
 }

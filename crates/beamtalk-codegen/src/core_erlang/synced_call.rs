@@ -610,20 +610,6 @@ impl CoreErlangGenerator {
             .is_no_user_code(class_name.as_str(), selector.name().as_str())
     }
 
-    /// BT-5352: whether `value` is certainly not `nil`: a type the compiler
-    /// derived itself (a literal, a constructor), never a declared annotation
-    /// (not checked at run time), whose class is not `UndefinedObject`.
-    pub(in crate::core_erlang) fn is_provably_non_nil(&self, value: &Expression) -> bool {
-        use beamtalk_core::semantic_analysis::{InferredType, TypeProvenance};
-        self.type_map
-            .get(value.span())
-            .and_then(InferredType::instance_class)
-            .is_some_and(|(class_name, provenance)| {
-                matches!(provenance, TypeProvenance::Inferred(_))
-                    && class_name.as_str() != "UndefinedObject"
-            })
-    }
-
     /// BT-4633: whether the send `receiver selector arguments` runs none of
     /// its operands, so a `^` in one of its block literals can never throw
     /// from it: the shared table classifies it [`SendUserCode::Never`]

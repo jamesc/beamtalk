@@ -129,11 +129,10 @@ impl<'a> MethodFrame<'a> {
             &mut generator.current_literal_comments,
             method.literal_comments.clone(),
         );
-        let assigned_reads = super::late_assigned::definitely_assigned_reads(
-            &method.body,
-            &|receiver, selector| generator.is_no_user_code_send(receiver, selector),
-            &|value| generator.is_provably_non_nil(value),
-        );
+        let assigned_reads =
+            super::late_assigned::definitely_assigned_reads(&method.body, &|receiver, selector| {
+                generator.is_no_user_code_send(receiver, selector)
+            });
         let prev_assigned_reads =
             std::mem::replace(&mut generator.definitely_assigned_reads, assigned_reads);
         let guard_method = super::guard_returns::MethodKey::of(method);
