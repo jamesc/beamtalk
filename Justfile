@@ -1138,13 +1138,15 @@ test-uat-dispatch-payload:
 
 # Test (BT-5087): scripts/install.sh needs a verified checksum unless
 # --insecure-skip-checksum, replaces rather than overlays, and --uninstall works.
+# On Windows (Git Bash, BT-5549) only the unwritable-prefix cases run: the
+# fixture-release cases need a tar.gz target.
 [unix]
 test-install-script:
     @bash scripts/ci/test-install.sh
 
 [windows]
 test-install-script:
-    @echo "test-install-script: skipped on Windows (covered by Linux CI)"
+    bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
