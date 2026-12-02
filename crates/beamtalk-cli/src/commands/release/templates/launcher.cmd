@@ -634,37 +634,112 @@ call :cleanup_cookie
 exit /b !RC!
 
 :eval
+:rpc
 call :check_otp_window
 if errorlevel 1 exit /b 1
-if "%~1"=="" goto :usage
-set "ENTRY=%~1"
-for /f "tokens=1,2,*" %%A in ("%ENTRY%") do (
-    set "CLASS=%%A"
-    set "SELECTOR=%%B"
-    set "ENTRY_REST=%%C"
+rem The entry ("ClassName selector [args...]") is the user's text and must
+rem reach erl unchanged (BT-5560). Any `%1`/`%~1`/`%*` on a line cmd.exe
+rem parses is re-scanned for `& | < > ^ ( )`, and a quote inside the
+rem argument flips cmd.exe's quoting, so the text could split into commands,
+rem redirect, or lose characters. Instead the raw argument text is echoed by
+rem a REM line (cmd.exe parses nothing after REM) into a file and read back
+rem with FOR /F, with delayed expansion off so `!` survives, and from then on
+rem is only used as `!ENTRY!`: delayed expansion runs after cmd.exe's
+rem parsing, so the value is never parsed. erl gets it as it was given,
+rem quoting included, and splits it into argv by the usual rules;
+rem beamtalk_release_launcher then word-splits each piece, as launcher.sh
+rem does. The file lives in a directory made with `mkdir` (see
+rem check_otp_window for why).
+set "ENTRY_DIR="
+for /l %%N in (1,1,50) do if not defined ENTRY_DIR (
+    set "ENTRY_TRY=%TEMP%\beamtalk_entry_!RANDOM!!RANDOM!!RANDOM!"
+    mkdir "!ENTRY_TRY!" >nul 2>&1 && set "ENTRY_DIR=!ENTRY_TRY!"
 )
-if not defined CLASS goto :usage
-if not defined SELECTOR goto :usage
+if not defined ENTRY_DIR (
+    echo error: cannot create a temporary directory under %%TEMP%% 1>&2
+    exit /b 1
+)
+rem The FOR variables are `#` and `$`, not letters: cmd.exe substitutes an
+rem active FOR variable inside the expanded `%*` too, so `%Y-%m-%d` would lose
+rem its `%Y` to a `%%Y`. The markers are `@`, not a FOR variable, so an
+rem argument ending in `%` cannot form one with them. The file is written and
+rem read in UTF-8 (`chcp 65001`), so no character is lost to the console code
+rem page; the code page is restored before erl runs.
+setlocal DisableDelayedExpansion
+set "ENTRY_CP="
+for /f "tokens=2 delims=:." %%C in ('chcp') do set /a "ENTRY_CP=%%C" >nul 2>&1
+chcp 65001 >nul
+setlocal
+set "prompt=$_"
+for %%# in (1) do (
+    echo on
+    for %%$ in (1) do rem * @%*@
+    @echo off
+) >"%ENTRY_DIR%\entry.txt"
+endlocal
+set "ENTRY="
+set "ENTRY_LINES=0"
+for /f "usebackq delims=" %%L in ("%ENTRY_DIR%\entry.txt") do (
+    set "ENTRY=%%L"
+    set /a ENTRY_LINES+=1
+)
+if defined ENTRY_CP chcp %ENTRY_CP% >nul
+del "%ENTRY_DIR%\entry.txt" >nul 2>&1
+rmdir "%ENTRY_DIR%" >nul 2>&1
+setlocal EnableDelayedExpansion
+if not defined ENTRY goto :usage
+rem A line feed in the argument would split the echoed line; refuse it
+rem rather than run part of it.
+if not "!ENTRY_LINES!"=="1" goto :usage
+rem The echoed line is `rem * @<verb> <entry>@`, maybe with trailing spaces.
+set "ENTRY=!ENTRY:*@=!"
+:entry_trim_tail
+if not defined ENTRY goto :usage
+if "!ENTRY:~-1!"==" " (
+    set "ENTRY=!ENTRY:~0,-1!"
+    goto :entry_trim_tail
+)
+if "!ENTRY:~-1!"=="@" set "ENTRY=!ENTRY:~0,-1!"
+call :entry_trim_head
+if not defined ENTRY goto :usage
+rem Drop the verb (`eval` or `rpc`, maybe quoted); VERB already holds it.
+set "ENTRY_N=3"
+if /I "%VERB%"=="eval" set "ENTRY_N=4"
+set "ENTRY_C=!ENTRY:~0,1!"
+set "ENTRY_C=!ENTRY_C:"=Q!"
+if "!ENTRY_C!"=="Q" set /a ENTRY_N+=2
+for %%N in (!ENTRY_N!) do set "ENTRY=!ENTRY:~%%N!"
+call :entry_trim_head
+if not defined ENTRY goto :usage
+rem "ClassName selector [args...]" is at least two words; refuse one before
+rem starting anything (as launcher.sh does).
+set "ENTRY_W=!ENTRY: =!"
+set "ENTRY_W=!ENTRY_W:%TAB%=!"
+if "!ENTRY_W!"=="!ENTRY!" goto :usage
+if /I "%VERB%"=="rpc" goto :rpc_entry
 call :lib_pa_args
 call :minimal_boot_args
 "%ERL%" -noshell %BOOT_ARGS% %PA_ARGS% ^
     -config "%CONFIG_DIR%\sys" -beamtalk_workspace console false ^
     -eval "beamtalk_release_launcher:eval_main()." ^
-    -extra "%CLASS%" "%SELECTOR%" %ENTRY_REST%
-exit /b %errorlevel%
+    -extra !ENTRY!
+exit /b !errorlevel!
 
-:rpc
-call :check_otp_window
-if errorlevel 1 exit /b 1
-if "%~1"=="" goto :usage
-set "ENTRY=%~1"
-for /f "tokens=1,2,*" %%A in ("%ENTRY%") do (
-    set "CLASS=%%A"
-    set "SELECTOR=%%B"
-    set "ENTRY_REST=%%C"
-)
-if not defined CLASS goto :usage
-if not defined SELECTOR goto :usage
+:entry_trim_head
+if not defined ENTRY exit /b 0
+rem What cmd.exe takes as an argument separator: space, tab, `,`, `;`, `=`.
+set "ENTRY_C=!ENTRY:~0,1!"
+if "!ENTRY_C!"==" " goto :entry_trim_head_drop
+if "!ENTRY_C!"=="!TAB!" goto :entry_trim_head_drop
+if "!ENTRY_C!"=="," goto :entry_trim_head_drop
+if "!ENTRY_C!"==";" goto :entry_trim_head_drop
+if "!ENTRY_C!"=="=" goto :entry_trim_head_drop
+exit /b 0
+:entry_trim_head_drop
+set "ENTRY=!ENTRY:~1!"
+goto :entry_trim_head
+
+:rpc_entry
 call :select_distribution
 if errorlevel 1 exit /b !errorlevel!
 call :lib_pa_args
@@ -688,7 +763,7 @@ call :client_epmd_args
 "%ERL%" -noshell %DIST_ARGS%!EPMD_ARGS! %BOOT_ARGS% %PA_ARGS% ^
     -eval "__RESTORE_HOME_EVAL__." ^
     -eval "beamtalk_release_launcher:rpc_client_main()." ^
-    -extra "%NODE%" "%CLASS%" "%SELECTOR%" %ENTRY_REST%
+    -extra "%NODE%" !ENTRY!
 set "RC=!errorlevel!"
 call :cleanup_cookie
 exit /b !RC!

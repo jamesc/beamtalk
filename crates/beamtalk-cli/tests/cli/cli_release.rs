@@ -2585,7 +2585,14 @@ fn add_echo_class(project: &std::path::Path) {
          /// Echoes an rpc argument back (BT-5560).\n\
          Object subclass: Echo\n\
          \x20\x20/// The arguments, unchanged.\n\
-         \x20\x20class echo: s => s\n",
+         \x20\x20class echo: s => s\n\
+         \n\
+         \x20\x20/// Exit 7 unless the one argument is $BT5560_EXPECT (compared as print\n\
+         \x20\x20/// strings: an entry argument is a plain binary, a String is tagged).\n\
+         \x20\x20class check: s =>\n\
+         \x20\x20\x20\x20((s size =:= 1)\n\
+         \x20\x20\x20\x20\x20\x20and: [s first printString =:= (System getEnv: \"BT5560_EXPECT\") printString])\n\
+         \x20\x20\x20\x20\x20\x20\x20\x20ifFalse: [Program exit: 7]\n",
     )
     .expect("write src/Echo.bt");
 }
@@ -2671,7 +2678,7 @@ fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
     );
     let sh = |tag: &str| format!("mkdir${{IFS}}{posix}/{tag}");
     let cmd = |tag: &str| format!("md;{native}\\{tag}");
-    vec![
+    let mut args = vec![
         ("command substitution", format!("$({})", sh("subst"))),
         ("backticks", format!("`{}`", sh("backtick"))),
         (
@@ -2688,7 +2695,17 @@ fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
         ),
         ("cmd redirect", format!("x>{native}\\cmdredirect")),
         ("parentheses", format!("p(a)r)&{}", cmd("paren"))),
-    ]
+        // cmd.exe substitutes active FOR variables inside expanded text.
+        ("percent sequences", "%Y-%m-%d_%Z%~dpY".to_string()),
+        ("trailing percent", "x%".to_string()),
+    ];
+    // launcher.cmd round-trips the entry through a file in UTF-8, whatever
+    // the console code page. (On POSIX, erl decodes argv by the locale, which
+    // the test environment does not set to UTF-8.)
+    if cfg!(windows) {
+        args.push(("non-ASCII", "日本語-é-€".to_string()));
+    }
+    args
 }
 
 /// What a payload left under `marks`, if anything ran.
@@ -2701,8 +2718,9 @@ fn payloads_that_ran(marks: &std::path::Path) -> Vec<String> {
 
 /// BT-5560 (beamtalk-uat `launcher rpc and eval pass shell and cmd.exe
 /// metacharacters through verbatim and run nothing`): every hostile argument
-/// reaches the entry method as one unchanged argument, through `eval` and
-/// `rpc`, and none of them runs anything. On Windows this goes through
+/// reaches the entry method as one unchanged argument, through `eval`
+/// (`Echo check:` compares it) and `rpc` (`Echo echo:` answers it), and none
+/// of them runs anything. On Windows this goes through
 /// `bin/<name>.cmd`, whose `%~1` expansion used to let cmd.exe re-parse it.
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -2723,16 +2741,19 @@ fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
     let args = hostile_args(marks.path());
 
     for (what, arg) in &args {
-        let out = launcher_verb(&output_dir, name, "eval", &format!("Echo echo: {arg}"))
+        // `Echo check:` exits 7 unless the argument arrived unchanged.
+        let out = launcher_verb(&output_dir, name, "eval", &format!("Echo check: {arg}"))
             .env(
                 "RELEASE_NODE",
                 format!("bt5560_eval_{}", std::process::id()),
             )
+            .env("BT5560_EXPECT", arg)
             .output()
             .expect("spawn bin/<name> eval");
         assert!(
             out.status.success(),
-            "eval, {what} ({arg}): stdout={} stderr={}",
+            "eval, {what} ({arg}): {}; stdout={} stderr={}",
+            out.status,
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );

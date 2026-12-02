@@ -84,6 +84,7 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
     render_result/1,
     boot_complete/0,
     rpc_client_main/0,
+    entry_words/1,
     ping_client_main/0,
     stop_client_main/0,
     tls_preflight_main/0,
@@ -99,9 +100,10 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 -doc """
 `bin/<name> eval "Class selector [args…]"`'s Erlang-side entry point.
 
-Expects `init:get_plain_arguments/0` to be `[ClassStr, SelectorStr | Args]`
-(the launcher script word-splits the quoted `"Class selector [args]"` and
-passes the pieces after `-extra`). The release's workspace boots with
+Expects `init:get_plain_arguments/0` to be the entry `"Class selector
+[args]"`, as words (launcher.sh word-splits it) or as the user's text
+(launcher.cmd, BT-5560), after `-extra`; `entry_words/1` makes both
+`[ClassStr, SelectorStr | Args]`. The release's workspace boots with
 `node_owning = true` (a capability, BT-3634), so `Program exit: N` stops this
 throwaway VM gracefully with status `N` (`beamtalk_script_harness:stop_node/1`,
 the same contract the escript boot module uses). Starts the runtime closure
@@ -112,7 +114,7 @@ eval_main() ->
     %% eval VM has no sys.config logger redirect; route to stderr before any log call.
     _ = logger:update_handler_config(default, config, #{type => standard_error}),
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
-    case init:get_plain_arguments() of
+    case entry_words(init:get_plain_arguments()) of
         [ClassStr, SelectorStr | RestArgs] ->
             application:set_env(
                 beamtalk_runtime, program_name, <<"eval">>
@@ -196,6 +198,16 @@ activate_all_loaded_app_modules() ->
     Modules = beamtalk_module_activation:collect_loaded_app_modules(),
     {ok, _Errors} = beamtalk_module_activation:activate_modules(Modules, #{}),
     ok.
+
+-doc """
+The `"Class selector [args…]"` entry as words: every plain argument split on
+whitespace, as `launcher.sh` splits its one entry argument. `launcher.sh`
+passes the words already split (a no-op here); `launcher.cmd` passes the
+user's argument text whole, so cmd.exe never parses it (BT-5560).
+""".
+-spec entry_words([string()]) -> [string()].
+entry_words(Args) ->
+    lists:append([string:lexemes(A, [$\s, $\t, $\n, $\r, "\r\n"]) || A <- Args]).
 
 -spec do_eval_main(string(), string(), [string()]) -> no_return().
 do_eval_main(ClassStr, SelectorStr, RestArgs) ->
@@ -387,15 +399,16 @@ await_boot_complete(WaitMs) ->
 
 -doc """
 `bin/<name> rpc "Class selector [args…]"`'s thin-client entry point. Expects
-`init:get_plain_arguments/0` to be `[NodeStr, ClassStr, SelectorStr | Args]`
-(the launcher script resolves the target node name and word-splits the quoted
-entry). Runs in a hidden, loopback-only node the launcher already started
+`init:get_plain_arguments/0` to be `[NodeStr | Entry]`, `Entry` being the
+entry as words (launcher.sh word-splits it) or as the user's text
+(launcher.cmd, BT-5560); `entry_words/1` makes both `[ClassStr, SelectorStr |
+Args]`. Runs in a hidden, loopback-only node the launcher already started
 with `-sname`/`-hidden`/the release cookie; this function only resolves the
 target and calls `rpc_entry/3` on it.
 """.
 -spec rpc_client_main() -> no_return().
 rpc_client_main() ->
-    case init:get_plain_arguments() of
+    case rpc_client_words(init:get_plain_arguments()) of
         [NodeStr, ClassStr, SelectorStr | RestArgs] ->
             Node = list_to_atom(NodeStr),
             ClassBin = unicode:characters_to_binary(ClassStr),
@@ -445,6 +458,11 @@ rpc_client_main() ->
             ),
             erlang:halt(2)
     end.
+
+-doc "`rpc`'s plain arguments: the node name, then the entry's words (`entry_words/1`).".
+-spec rpc_client_words([string()]) -> [string()].
+rpc_client_words([NodeStr | Entry]) -> [NodeStr | entry_words(Entry)];
+rpc_client_words([]) -> [].
 
 %%% ============================================================================
 %%% ping / stop — liveness and graceful shutdown over distribution
