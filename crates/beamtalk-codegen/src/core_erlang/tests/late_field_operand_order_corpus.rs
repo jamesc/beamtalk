@@ -17,7 +17,8 @@
 //! debug verifier (`operand_order_check`'s `RacingOperands`, the `ThreadedIr`
 //! checks). BT-5352 adds a prior-assignment axis (nothing, `self.first :=`,
 //! both fields assigned before the expression): a read the method definitely
-//! assigned loses its guard and its temp, one it did not keeps both. With `Fault::LateFieldReadsStable` (the pre-fix rule) every list,
+//! assigned loses its guard in a send-free `root` cell, one it did not keeps
+//! it (the temp is pinned by `late_field_operand_order.rs`). With `Fault::LateFieldReadsStable` (the pre-fix rule) every list,
 //! map, send and self-send cell holding two `late` reads outside a
 //! cell-reading scope is reported, so the grid fails on the bug.
 
@@ -163,12 +164,11 @@ fn late_reads_are_guarded_exactly_when_unassigned() {
         let src = format!("{HEADER}\n{method}");
         let code = super::codegen_named(&src, "late_grid");
         for field in ["first", "second"] {
-            // The expression line, past the method header and prior statements.
+            // The expression is the method's last line; prior lines only assign.
             let read_in_body = method
                 .lines()
-                .skip(1)
-                .filter(|l| !l.trim_start().contains(":= ") || !l.trim_start().starts_with("self."))
-                .any(|l| l.contains(&format!("self.{field}")));
+                .last()
+                .is_some_and(|l| l.contains(&format!("self.{field}")));
             if !read_in_body {
                 continue;
             }
@@ -188,5 +188,5 @@ fn late_reads_are_guarded_exactly_when_unassigned() {
             checked += 1;
         }
     }
-    assert!(checked > 300, "too few checks: {checked}");
+    assert!(checked > 200, "too few checks: {checked}");
 }
