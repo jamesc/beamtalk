@@ -336,6 +336,8 @@ jobs:
       vsix_sha256: ${{ needs.verify.outputs.vsix_sha256 }}
       environment: release-promotion
     # No secrets passed: the publish job reads VSCE_PAT from the Environment.
+    # Skipped (green) while the owner switch VSCODE_MARKETPLACE is off or
+    # unset (BT-5740); notify-uat accepts that.
 
   publish-ide-image:
     needs: [verify, publish-liveview-ide, publish-desktop]
@@ -431,7 +433,7 @@ jobs:
     needs: [verify, make-latest, publish-vscode, publish-ide-image]
     if: >-
       ${{ !cancelled() && needs.make-latest.result == 'success'
-      && needs.publish-vscode.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.publish-vscode.result)
       && contains(fromJSON('["success","skipped"]'), needs.publish-ide-image.result) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

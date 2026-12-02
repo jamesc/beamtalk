@@ -1021,6 +1021,7 @@ lint-repo: \
     test-sign-macos-nested-binaries \
     test-uat-dispatch-payload \
     test-vs-elixir-nightly \
+    test-vscode-marketplace \
     test-workflow-paths
 
 # Lint (BT-5089): every `just <recipe>` and repo path named in the contributor docs
@@ -1120,6 +1121,16 @@ test-publish-guard:
 [windows]
 test-publish-guard:
     @echo "test-publish-guard: skipped on Windows (covered by Linux CI)"
+
+# Test (BT-5740): vscode-marketplace.sh parses the VSCODE_MARKETPLACE owner switch
+# exactly, and the workflows honour `off` on the legacy and promote paths.
+[unix]
+test-vscode-marketplace:
+    @bash scripts/ci/test-vscode-marketplace.sh
+
+[windows]
+test-vscode-marketplace:
+    @echo "test-vscode-marketplace: skipped on Windows (covered by Linux CI)"
 
 # Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
 # tag, rc image or uat run do not match what uat tested, or whose result is not
