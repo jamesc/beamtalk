@@ -179,19 +179,7 @@ impl IsolatedEnv {
             ("TMPDIR", tmp.into()),
             ("ERL_EPMD_PORT", epmd_port.to_string().into()),
         ];
-        // A mise-managed `erl` shim keeps its installs under the real HOME;
-        // point mise at them so the isolated HOME does not hide the toolchain.
-        if let Some(real_home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-            for (var, rel) in [
-                ("MISE_DATA_DIR", ".local/share/mise"),
-                ("MISE_CONFIG_DIR", ".config/mise"),
-                ("MISE_CACHE_DIR", ".cache/mise"),
-            ] {
-                if std::env::var_os(var).is_none() {
-                    vars.push((var, real_home.join(rel).into()));
-                }
-            }
-        }
+        vars.extend(cli_common::mise_dirs_of_real_home());
         Self { vars, epmd_port }
     }
 
