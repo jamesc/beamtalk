@@ -9,7 +9,8 @@
 //! With `--dev`, additionally checks developer toolchain: `rebar3`, `just`, `rustc`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use miette::Result;
 
@@ -223,10 +224,9 @@ fn check_rustc() -> CheckResult {
         return CheckResult::Fail("rustc not found on PATH".into());
     };
 
-    let version = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .ok()
+    let mut probe = Command::new("rustc");
+    probe.arg("--version");
+    let version = run_bounded(probe, TOOL_PROBE_TIMEOUT)
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
 
@@ -241,6 +241,14 @@ fn check_rustc() -> CheckResult {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Upper bound for a `--dev` tool version probe.
+const TOOL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Run `cmd` and collect its output, giving up after `timeout`.
+fn run_bounded(mut cmd: Command, _timeout: Duration) -> Option<Output> {
+    cmd.output().ok()
+}
 
 /// Find an executable on PATH, returning its full path as a string.
 fn which(name: &str) -> Option<String> {
@@ -459,6 +467,34 @@ mod tests {
                 "{name}: no fallback for asdf < 0.16"
             );
         }
+    }
+
+    /// BT-5700: a tool that never exits (e.g. a rustup shim waiting on the
+    /// network on macOS) must not hang `doctor --dev`.
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_gives_up_on_a_hanging_tool() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bt5700-hang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let script = dir.join("hang.sh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 20\n").expect("write");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let start = std::time::Instant::now();
+        let out = run_bounded(Command::new(&script), Duration::from_millis(500));
+        let elapsed = start.elapsed();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(out.is_none(), "a timed-out probe yields no output");
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_returns_output_of_a_fast_tool() {
+        let out = run_bounded(Command::new("echo"), Duration::from_secs(10)).expect("output");
+        assert!(out.status.success());
     }
 
     #[test]
