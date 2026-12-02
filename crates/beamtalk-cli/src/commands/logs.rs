@@ -303,7 +303,10 @@ fn follow_loop(
 ) -> std::result::Result<(), LogsError> {
     // Print the last few existing lines first, as `tail -f` does. Seeking
     // straight to the end printed nothing on a quiet workspace (BT-5734).
-    let existing = fs::read_to_string(path).into_diagnostic()?;
+    // Read bytes and convert lossily: a log with invalid UTF-8 must not make
+    // `--follow` fail where it used to just seek.
+    let existing_bytes = fs::read(path).into_diagnostic()?;
+    let existing = String::from_utf8_lossy(&existing_bytes);
     let backlog: Vec<&str> = existing
         .lines()
         .filter(|l| min_level.is_none_or(|min| matches_level(l, min, format)))
@@ -318,7 +321,7 @@ fn follow_loop(
 
     // Stream only content appended after the backlog snapshot.
     reader
-        .seek(SeekFrom::Start(existing.len() as u64))
+        .seek(SeekFrom::Start(existing_bytes.len() as u64))
         .into_diagnostic()?;
 
     let mut line = String::new();
@@ -485,7 +488,8 @@ mod tests {
         let path = std::env::temp_dir().join(format!("bt5734-follow-{}.log", std::process::id()));
         let mut content = String::new();
         for i in 0..15 {
-            content.push_str(&format!("{{\"level\":\"info\",\"msg\":\"old{i}\"}}\n"));
+            use std::fmt::Write as _;
+            writeln!(content, "{{\"level\":\"info\",\"msg\":\"old{i}\"}}").unwrap();
         }
         std::fs::write(&path, content).expect("write log");
 
@@ -522,6 +526,34 @@ mod tests {
             "{out:?}"
         );
         assert!(out[10].contains("new"), "{out:?}");
+    }
+
+    #[test]
+    fn follow_tolerates_invalid_utf8_in_existing_log() {
+        let path = std::env::temp_dir().join(format!("bt5734-utf8-{}.log", std::process::id()));
+        std::fs::write(
+            &path,
+            b"{\"level\":\"info\",\"msg\":\"ok\"}\n\xff\xfe bad\n",
+        )
+        .expect("write");
+        let mut out: Vec<String> = Vec::new();
+        let mut polls = 0;
+        let res = follow_loop(
+            &path,
+            None,
+            None,
+            &mut |l| {
+                out.push(l.to_string());
+                Ok(())
+            },
+            &mut || {
+                polls += 1;
+                polls < 2
+            },
+        );
+        let _ = std::fs::remove_file(&path);
+        res.expect("follow_loop must not fail on invalid UTF-8");
+        assert_eq!(out.len(), 2, "{out:?}");
     }
 
     // --- file_inode / path_inode (Unix) ---
