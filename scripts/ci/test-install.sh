@@ -69,8 +69,12 @@ expect_prefix_refused() { # name, prefix, reason-regex
 echo 'not a directory' > "$T/a-file"
 expect_prefix_refused "a --prefix below a regular file names the prefix, the problem, and downloads nothing" \
     "$T/a-file/bt" 'cannot create.*not a directory'
-# chmod models a read-only directory only for a non-root user on a POSIX host.
+# chmod models a read-only directory only for a non-root user on a POSIX host,
+# and only there is `ln -s` a real symbolic link.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
+    ln -s "$T/nowhere" "$T/dangling"
+    expect_prefix_refused "a --prefix below a broken symbolic link names the prefix and the link" \
+        "$T/dangling/bt" 'cannot create.*broken symbolic link'
     if [ "$(id -u)" != 0 ]; then
         mkdir -p "$T/locked" && chmod 555 "$T/locked"
         expect_prefix_refused "a --prefix in a read-only directory names the prefix and says it is not writable" \

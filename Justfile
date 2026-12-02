@@ -1147,7 +1147,7 @@ test-install-script:
 
 [windows]
 test-install-script:
-    $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'; if (-not (Test-Path $bash)) { $bash = 'bash' }; & $bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
+    $git = Get-Command git -ErrorAction SilentlyContinue; $bash = if ($git) { Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe' } else { '' }; if (-not $bash -or -not (Test-Path $bash)) { $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe' }; if (-not (Test-Path $bash)) { Write-Error "test-install-script: Git Bash not found (looked beside git.exe and in $env:ProgramFiles\Git)"; exit 1 }; & $bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).

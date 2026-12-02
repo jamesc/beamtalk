@@ -112,7 +112,8 @@ display_path() {
     printf '%s' "$1"
 }
 
-# Fail before downloading anything when PREFIX cannot be created or written:
+# Fail before detecting the platform or downloading anything when PREFIX
+# cannot be created or written:
 # the nearest existing ancestor must be a writable directory. The error names
 # the prefix and the reason (BT-5318, BT-5549).
 check_prefix_writable() {
@@ -122,14 +123,16 @@ check_prefix_writable() {
         if [ "${parent}" = "${p}" ]; then break; fi
         p="${parent}"
     done
-    if [ -e "${p}" ] && [ ! -d "${p}" ]; then
+    if [ -L "${p}" ] && [ ! -e "${p}" ]; then
+        reason="$(display_path "${p}") is a broken symbolic link"
+    elif [ -e "${p}" ] && [ ! -d "${p}" ]; then
         reason="$(display_path "${p}") is not a directory"
     elif [ -d "${p}" ] && [ ! -w "${p}" ]; then
         reason="$(display_path "${p}") is not writable (permission denied)"
     else
         return 0
     fi
-    echo "Error: cannot create install prefix $(display_path "${PREFIX}"): ${reason}" >&2
+    echo "Error: cannot create install prefix $(display_path "${PREFIX}"): ${reason}"
     exit 1
 }
 
@@ -372,7 +375,7 @@ install_beamtalk() {
 
     echo "Installing to ${PREFIX}..."
     if ! mkdir -p "${PREFIX}"; then
-        echo "Error: cannot create install prefix $(display_path "${PREFIX}")" >&2
+        echo "Error: cannot create install prefix $(display_path "${PREFIX}")"
         exit 1
     fi
 
@@ -380,7 +383,7 @@ install_beamtalk() {
     # the swaps below are renames), never over the existing install: files a
     # newer release dropped must not linger.
     STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX") || {
-        echo "Error: install prefix $(display_path "${PREFIX}") is not writable" >&2
+        echo "Error: install prefix $(display_path "${PREFIX}") is not writable"
         exit 1
     }
     trap 'rm -rf "${TMPDIR}" "${STAGE}"' EXIT
@@ -637,8 +640,10 @@ main() {
         return
     fi
 
-    detect_platform
+    # Before anything else: the check is local and names the prefix even
+    # where the platform turns out to be unsupported.
     check_prefix_writable
+    detect_platform
     resolve_version
 
     echo ""
