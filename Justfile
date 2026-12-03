@@ -2461,6 +2461,22 @@ test-runtime: build-stdlib
     @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @echo "✅ Runtime tests complete"
 
+# The EUnit modules for path confinement and git ops on the project root
+# (BT-5727): canonical paths, case folding, symlinks and line endings are
+# platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
+# and Windows, where the full `test-runtime` runs only nightly (BT-5746).
+# Run the path-confinement and git EUnit modules
+[unix]
+[working-directory: 'runtime']
+test-runtime-paths: build-stdlib
+    BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false \
+        --module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests
+
+[windows]
+[working-directory: 'runtime']
+test-runtime-paths: build-stdlib
+    @$env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; rebar3 eunit '--cover=false' '--module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests'; exit $LASTEXITCODE
+
 # EUnit test-isolation check (BT-4934): catches test modules that rely on state
 # another module left behind. MODE is one of:
 #   alone    each module in its own fresh node, JOBS nodes at a time (default 4)
