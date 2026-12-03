@@ -14,6 +14,7 @@ the `-z` NUL-delimited parsing must handle without whitespace splitting.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/file.hrl").
 
 %%% ============================================================================
 %%% Status classification (XY → {index, worktree})
@@ -536,6 +537,20 @@ diff_stage_revert_in_subdir_project_test() ->
         )
     end).
 
+%% A revert writes the file as git checks it out, under the repository's own
+%% line-ending policy: with core.autocrlf=true (Git for Windows' default) a file
+%% committed with LF comes back with CRLF, on every platform (BT-5746).
+revert_follows_the_repos_line_ending_policy_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        git_in(binary_to_list(Top), ["config", "core.autocrlf", "true"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"src/counter.bt">>)),
+        ?assertEqual(
+            {ok, <<"original\r\n">>},
+            file:read_file(filename:join(Top, "sub/proj/src/counter.bt"))
+        ),
+        ?assertEqual({ok, [<<"other/outside.bt">>]}, changed_paths(Top))
+    end).
+
 %% The repository-relative spelling of a project file, and any file outside the
 %% project, are not paths status reports: diff and revert refuse them.
 diff_and_revert_refuse_paths_status_does_not_report_test() ->
@@ -584,37 +599,102 @@ symlink_out_of_project_is_refused_test() ->
 
 %% A tracked symlink in the project is the project's entry even when its target
 %% lies outside: git stores the link, never follows it, so it can be diffed,
-%% staged and reverted. A link in a parent directory still cannot carry a path
-%% out (`symlink_out_of_project_is_refused_test`).
+%% staged and reverted, and nothing outside is touched. A link in a parent
+%% directory still cannot carry a path out (`symlink_out_of_project_is_refused_test`).
 tracked_symlink_to_outside_target_is_the_projects_entry_test() ->
+    case symlink_probe() of
+        symlinks_supported ->
+            with_tracked_symlink(true, fun(_Top, Link) ->
+                ?assertMatch({ok, #file_info{type = symlink}}, file:read_link_info(Link)),
+                case os:type() of
+                    {win32, _} ->
+                        %% Windows' read_link/1 answers the resolved target,
+                        %% never the stored text; git's clean status (checked
+                        %% by with_tracked_symlink/2) says the text is HEAD's.
+                        ok;
+                    _ ->
+                        ?assertEqual({ok, "../../libs/a"}, file:read_link(Link))
+                end
+            end);
+        symlinks_unsupported ->
+            %% No symlink privilege (Windows without developer mode): git
+            %% cannot write a link here, and Git for Windows runs with
+            %% core.symlinks=false, so the entry is the plain file holding
+            %% the link text.
+            with_tracked_symlink(false, fun plain_file_link_entry/2)
+    end.
+
+%% With `core.symlinks=false` (Git for Windows' default) git keeps the entry a
+%% link in the index and writes it as a plain file holding the link text. It is
+%% still the project's entry, and a revert restores HEAD's text.
+tracked_symlink_as_plain_file_is_the_projects_entry_test() ->
+    with_tracked_symlink(false, fun plain_file_link_entry/2).
+
+plain_file_link_entry(_Top, Link) ->
+    ?assertMatch({ok, #file_info{type = regular}}, file:read_link_info(Link)),
+    ?assertEqual({ok, <<"../../libs/a">>}, file:read_file(Link)).
+
+%% Commit `sub/proj/vendor` as a link to `../../libs/a`, point the working-tree
+%% entry at `../../libs/b`, run diff, stage, unstage and revert on it from the
+%% project `sub/proj`, check git reports it clean and `libs/` untouched, then
+%% run Check(Top, Link). Git writes both links itself, so their text is the
+%% same on every platform (`file:make_symlink/2` on Windows resolves a relative
+%% target against the cwd, BT-5746).
+with_tracked_symlink(Symlinks, Check) ->
     Top = make_temp_repo(),
     try
+        git_in(Top, ["config", "core.symlinks", atom_to_list(Symlinks)]),
         ProjectDir = filename:join(Top, "sub/proj"),
         ok = filelib:ensure_path(ProjectDir),
         ok = filelib:ensure_path(filename:join(Top, "libs/a")),
         ok = filelib:ensure_path(filename:join(Top, "libs/b")),
-        Link = filename:join(ProjectDir, "vendor"),
-        case file:make_symlink("../../libs/a", Link) of
-            ok ->
-                git_in(Top, ["add", "-A"]),
-                commit(Top),
-                ok = file:delete(Link),
-                ok = file:make_symlink("../../libs/b", Link),
-                with_workspace_meta(list_to_binary(ProjectDir), <<"git_symlink_entry">>, fun() ->
-                    ?assertMatch(
-                        {ok, #{worktree := <<_, _/binary>>}}, beamtalk_git:git_diff(<<"vendor">>)
-                    ),
-                    ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"vendor">>)),
-                    ?assertEqual({ok, nil}, beamtalk_git:git_unstage(<<"vendor">>)),
-                    ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"vendor">>)),
-                    ?assertEqual({ok, "../../libs/a"}, file:read_link(Link))
-                end);
-            {error, _} ->
-                %% No symlink privilege (Windows without developer mode).
-                ok
-        end
+        checkout_link(Top, "sub/proj/vendor", "../../libs/a"),
+        commit(Top),
+        checkout_link(Top, "sub/proj/vendor", "../../libs/b"),
+        git_in(Top, ["reset", "-q", "--", "sub/proj/vendor"]),
+        ?assertEqual({ok, [<<"sub/proj/vendor">>]}, changed_paths(list_to_binary(Top))),
+        with_workspace_meta(list_to_binary(ProjectDir), <<"git_symlink_entry">>, fun() ->
+            ?assertMatch(
+                {ok, #{worktree := <<_, _/binary>>}}, beamtalk_git:git_diff(<<"vendor">>)
+            ),
+            ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"vendor">>)),
+            ?assertEqual({ok, nil}, beamtalk_git:git_unstage(<<"vendor">>)),
+            ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"vendor">>))
+        end),
+        ?assertEqual({ok, []}, changed_paths(list_to_binary(Top))),
+        ?assertEqual({ok, []}, staged_paths(list_to_binary(Top))),
+        ?assertEqual({ok, []}, file:list_dir(filename:join(Top, "libs/a"))),
+        ?assertEqual({ok, []}, file:list_dir(filename:join(Top, "libs/b"))),
+        Check(Top, filename:join(ProjectDir, "vendor"))
     after
         beamtalk_test_fs:rm_rf(Top)
+    end.
+
+%% Put a symlink to Target at Rel in the index and have git write it to the
+%% working tree (setup-side; a plain file holding Target under core.symlinks=false).
+checkout_link(Top, Rel, Target) ->
+    TextFile = filename:join(make_temp_dir(), "link"),
+    ok = file:write_file(TextFile, Target),
+    {ok, Sha, 0} = beamtalk_git:run_git_in(
+        git_status,
+        [<<"hash-object">>, <<"-w">>, <<"--no-filters">>, list_to_binary(TextFile)],
+        list_to_binary(Top)
+    ),
+    beamtalk_test_fs:rm_rf(filename:dirname(TextFile)),
+    CacheInfo = "120000," ++ string:trim(binary_to_list(Sha)) ++ "," ++ Rel,
+    git_in(Top, ["update-index", "--add", "--cacheinfo", CacheInfo]),
+    git_in(Top, ["checkout-index", "-f", "--", Rel]).
+
+%% `symlinks_unsupported` when this platform cannot create a symlink.
+symlink_probe() ->
+    Dir = make_temp_dir(),
+    try
+        case file:make_symlink(Dir, filename:join(Dir, "probe-link")) of
+            ok -> symlinks_supported;
+            {error, _} -> symlinks_unsupported
+        end
+    after
+        beamtalk_test_fs:rm_rf(Dir)
     end.
 
 %% A user's `diff.relative=true` must not hide what is staged outside the
@@ -977,6 +1057,11 @@ make_temp_repo() ->
     git_in(Dir, ["config", "user.email", "test@example.com"]),
     git_in(Dir, ["config", "user.name", "Test"]),
     git_in(Dir, ["config", "commit.gpgsign", "false"]),
+    %% Git for Windows' system config sets core.autocrlf=true, which checks text
+    %% out with CRLF; pin LF so every platform writes the bytes a test committed
+    %% (BT-5746). `revert_follows_the_repos_line_ending_policy_test` covers
+    %% autocrlf=true.
+    git_in(Dir, ["config", "core.autocrlf", "false"]),
     Dir.
 
 commit(Dir) ->

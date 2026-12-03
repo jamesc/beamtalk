@@ -167,6 +167,14 @@ jobs:
         # unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
         run: just build clippy fmt-check test-rust-platform lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
 
+      - name: Path-confinement and git EUnit tests (BT-5746)
+        # The full test-runtime runs on macOS/Windows only nightly. These modules
+        # pin the project-root confinement (BT-5727), whose canonical-path, case,
+        # symlink and line-ending behaviour differs per OS, so a PR changing it
+        # meets Windows before it merges when it carries `ci:all-platforms`.
+        timeout-minutes: 15
+        run: just test-runtime-paths
+
       - name: Surface parity drift check (BT-2082)
         # Verifies REPL ops × CLI × MCP × LSP coverage matches
         # docs/development/surface-parity.md. Fails fast on inventory drift.
