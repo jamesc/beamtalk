@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- **Fix: a damaged reused build output or registry cache is rebuilt or re-cloned (BT-5730, #5984).** Before `rebar3 compile`, a native dependency's `ebin/` file that no longer matches the digest recorded after the last good build is removed so rebar3 rebuilds it (a truncated dependency `.beam` used to survive and fail to load with `badfile`). A Beamtalk `.beam` with no recorded digest is trusted only if it is a whole, well-formed BEAM container. Every registry cache read (`deps`, `registry site`, `publish`) recovers from a corrupt entry by re-cloning; a permission error is reported as is.
+
+- **Fix: `workspace logs --follow` prints the last 10 existing lines before streaming, like `tail -f` (BT-5734, #5983).** A quiet workspace used to print nothing.
+
+- **Fix: every class install path takes the class edit lock (BT-5724, #5985).** File load, REPL class definitions, `save-class`, new class, reload (`Workspace load:`, `reload-file`, `:reload`, `:sync`, flush), protocol load and fan-out, protocol provision, and rename/move/rewrite now serialise per class, so a save that lands during a reload is no longer overwritten. A persistent `not_purged` after a racing load is reported as a `load_error` naming the class, module and processes still running the old code.
+
+- **Changed: git and reload ops are confined to the project root, and access classes are enforced on every transport (BT-5727, #5981).** For a project in a subdirectory of a larger repository, `git-status` and `git-log` are limited to the project, client paths are relative to the project root and checked symlink-aware, `git-diff` and `git-revert-file` accept only a path `git-status` reports, and `git-commit` is refused while a change outside the project is staged. `reload-file` resolves against the project root, not the node's cwd. The WebSocket `auth` message may narrow the grant with `"access": [...]`, and the check runs on every op. See `docs/repl-protocol.md`.
+
+- **Changed: the LiveView front reads the workspace cookie from a file (BT-5730, #5982).** `BT_WORKSPACE_COOKIE_FILE` names the file (`bin/server <id>` and the desktop broker point it at the workspace's private `cookie`); `BT_WORKSPACE_COOKIE` is still accepted but moved out of the OS environment at startup. An unusable cookie file fails the attach and `/readiness` reports `cookie_unreadable`. See `docs/development/environment-variables.md`.
+
+- **Fix: LiveView attach honours `ERL_EPMD_PORT` (BT-5652, #5974).** The readiness probe checked port 4369 only, so it reported `epmd_absent` under a private epmd.
+
+- **Fix: `beamtalk doctor --dev` cannot hang (BT-5700, #5979).** The `rustc --version` probe is bounded by a timeout.
+
+- **Changed: stricter TLS distribution check (BT-5730, #5980).** `RELEASE_DISTRIBUTION=tls` and `Node connect:` now require a CA on each side, refuse a client `server_name_indication` or `customize_hostname_check` override, allow only `tlsv1.2` and `tlsv1.3` in `versions`, and (launcher preflight, Unix) refuse a private key file readable by other users. The launcher reports every problem in one run. See `docs/development/deploying.md`.
+
+- **Fix: `System getEnv:` and `getEnv:default:` round-trip non-ASCII values (BT-5737, #5975).** A value above U+00FF raised a type error (seen on Windows), and names and values reached the OS as UTF-8 bytes read as Latin-1.
+
+- **Fix: Windows (BT-5560, BT-5561, BT-5549, #5973, #5972, #5971).** The release `bin/<name>.cmd` passes `rpc` and `eval` arguments containing `& | < > " ; !` through verbatim. `clean --all` removes the whole `_build/` when no other process holds its lock. `install.sh` checks `--prefix` is writable before downloading and names it in native and Git Bash form.
+
+- **Fix: `beamtalk-lsp` leaves no late BEAM behind on exit (BT-5629, #5970).** A spawn gate is closed before the exit kill, so a probe thread that is slow to start its next `erl` cannot outlive the server.
+
+- **Internal: release publishing (BT-5714, BT-5713, BT-5740, BT-5742, #5968, #5969, #5978, #5986).** `RELEASE_PUBLISH_MODE` fails closed (legacy is an explicit opt-in), `promote` checks the release against the uat Gate run's own manifest, the VS Code Marketplace publish has an owner switch (`VSCODE_MARKETPLACE`), and the rolling release is published when `GITHUB_TOKEN` cannot move the tag. See `docs/development/releasing.md`.
+
 - **Changed: on Windows the CLI honours `HOME` for `~/.beamtalk`.** The CLI, MCP and LSP now resolve the home directory the same way as the runtime on every platform: `HOME`, then `USERPROFILE`, then the OS profile folder. Before, the Windows CLI used the profile folder and ignored `HOME`, so under Git Bash or an isolated `HOME` its workspace registry, `list`, `prune` and `logs` used a different `.beamtalk` from the one you pointed it at. If you set `HOME` on Windows, workspaces started by an older CLI stay under `%USERPROFILE%\.beamtalk`: stop them first, or set `BEAMTALK_HOME` to that folder to keep it. An empty `HOME` now falls back to `USERPROFILE` in the runtime too.
 
 - **Fix: a warning for a nested map-pattern key no closed shape names (BT-5361, #5960).** A map pattern nested in a tuple, list or `Result` position now warns "can never match" for a key the closed shape does not name, as a top-level map pattern already did. Open shapes and valid keys stay silent.
