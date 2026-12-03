@@ -6,6 +6,7 @@
 -moduledoc "Unit tests for beamtalk_repl_loader module".
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %%====================================================================
 %% Helpers
@@ -1296,6 +1297,209 @@ t_not_purged_names_holders() ->
         )
     ).
 
+%%% ---------------------------------------------------------------------------
+%%% BT-5743: removeFromSystem, a user's first load, a module gaining a class
+%%% ---------------------------------------------------------------------------
+
+%% `removeFromSystem` of a class while a method save of it is parked inside
+%% its locked load. Without the lock the removal ran in that window, then the
+%% save loaded the class back and re-stored its source. Serialised, the save
+%% finishes first and the removal then removes the class and its source.
+t_remove_from_system_vs_save_method() ->
+    {_Path, State} = load_race_class("RemoveRace"),
+    ok = beamtalk_workspace_callback:install(beamtalk_workspace_callback_impl),
+    try
+        {Saved, Removed} = race(
+            beamtalk_repl_loader_support,
+            load_binary_scoped,
+            <<"RemoveRace">>,
+            fun() -> save_race_method(<<"RemoveRace">>, State) end,
+            fun() -> beamtalk_behaviour_intrinsics:classRemoveFromSystemByName('RemoveRace') end
+        ),
+        ?assertMatch({ok, _, _, _, _}, Saved),
+        ?assertEqual(nil, Removed),
+        ?assertEqual(undefined, beamtalk_class_registry:whereis_class('RemoveRace')),
+        ?assertEqual(undefined, beamtalk_workspace_meta:get_class_source(<<"RemoveRace">>))
+    after
+        beamtalk_workspace_callback:uninstall()
+    end.
+
+%% A user's first load compiles against protocol v0 and is parked after its
+%% module loads but before its class registers (as a user of the protocol);
+%% meanwhile the protocol is reloaded as v1. That reload's fan-out cannot see
+%% the user, so without the re-check the user kept v0's provisions after the
+%% protocol moved on to v1.
+t_first_load_vs_protocol_reload(Proj) ->
+    N = beamtalk_test_unique:id(),
+    ProtoName = "Bt5743Proto" ++ N,
+    UserName = "Bt5743ProtoUser" ++ N,
+    Proto = fun(Text) ->
+        list_to_binary(
+            "Protocol define: " ++ ProtoName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
+        )
+    end,
+    ProtoPath = write_bt(Proj, ProtoName ++ ".bt", Proto("v0")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(ProtoPath, State0),
+    UserPath = write_bt(
+        Proj,
+        UserName ++ ".bt",
+        list_to_binary("Value subclass: " ++ UserName ++ "\n  uses: " ++ ProtoName ++ "\n")
+    ),
+    {Loaded, Reloaded} = race(
+        beamtalk_repl_loader_activate,
+        activate_module,
+        list_to_binary(UserName),
+        fun() -> beamtalk_repl_loader:handle_load(UserPath, State1) end,
+        fun() ->
+            ok = file:write_file(ProtoPath, Proto("v1")),
+            beamtalk_repl_loader_reload:reload_class_file(ProtoPath)
+        end
+    ),
+    ?assertMatch({ok, _, _}, Loaded),
+    ?assertMatch({ok, _}, Reloaded),
+    UserGreet = stored_method_source(list_to_atom(UserName), greet),
+    ?assertNotEqual(nomatch, binary:match(UserGreet, <<"v1">>)).
+
+%% The review's trigger: protocol P v0 is loaded, and user U (`uses: P`,
+%% `uses: Q`) is compiling when P is reloaded as v1, which provides `greet` as
+%% Q already does: a clash, so U cannot be recompiled against v1. The reload
+%% found no users and succeeded. U's load has already committed by its
+%% re-check, so it must stay a successful load, with the module it loaded
+%% tracked in the returned REPL state, not turn into an error that drops it.
+t_first_load_recheck_clash_keeps_load(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt5743ClashP" ++ N,
+    QName = "Bt5743ClashQ" ++ N,
+    UName = "Bt5743ClashUser" ++ N,
+    Protocol = fun(Name, Body) ->
+        list_to_binary("Protocol define: " ++ Name ++ "\n" ++ Body)
+    end,
+    PPath = write_bt(Proj, PName ++ ".bt", Protocol(PName, "  hello -> String => \"v0\"\n")),
+    QPath = write_bt(Proj, QName ++ ".bt", Protocol(QName, "  greet -> String => \"q\"\n")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(QPath, State1),
+    UPath = write_bt(
+        Proj,
+        UName ++ ".bt",
+        list_to_binary(
+            "Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n  uses: " ++ QName ++ "\n"
+        )
+    ),
+    {Loaded, Reloaded} = race(
+        beamtalk_repl_loader_activate,
+        activate_module,
+        list_to_binary(UName),
+        fun() -> beamtalk_repl_loader:handle_load(UPath, State2) end,
+        fun() ->
+            ok = file:write_file(
+                PPath,
+                Protocol(PName, "  hello -> String => \"v1\"\n  greet -> String => \"p\"\n")
+            ),
+            beamtalk_repl_loader_reload:reload_class_file(PPath)
+        end
+    ),
+    ?assertMatch({ok, _}, Reloaded),
+    ?assertMatch({ok, [#{name := _}], _}, Loaded),
+    {ok, _, LoadedState} = Loaded,
+    UAtom = list_to_atom(UName),
+    {ok, UModule} = beamtalk_repl_loader_changelog_entries:class_module(list_to_binary(UName)),
+    ?assert(lists:member(UModule, beamtalk_repl_state:get_loaded_modules(LoadedState))),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class(UAtom))),
+    %% It kept the provisions it loaded with.
+    ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, hello), <<"v0">>)).
+
+%% `removeFromSystem` from a process that already holds a class lock sorting
+%% after the class's own, while another edit holds the class: waiting could
+%% deadlock, so it is refused, as a structured error rather than a raw
+%% `{class_lock_busy, _}`, and the class is left in place.
+t_remove_from_system_busy_is_structured() ->
+    {_Path, _State} = load_race_class("BusyRemove"),
+    ok = beamtalk_workspace_callback:install(beamtalk_workspace_callback_impl),
+    Holder = hold_class_lock(<<"BusyRemove">>),
+    try
+        beamtalk_workspace_class_lock:with_class(<<"ZzzBusyRemoveCaller">>, fun() ->
+            ?assertBtError(
+                load_error,
+                beamtalk_behaviour_intrinsics:classRemoveFromSystemByName('BusyRemove')
+            )
+        end),
+        ?assert(is_pid(beamtalk_class_registry:whereis_class('BusyRemove')))
+    after
+        Holder ! release,
+        beamtalk_workspace_callback:uninstall()
+    end.
+
+%% A REPL-defined module can gain a class between an edit's first read of its
+%% module's classes and taking their locks. The edit must then wait for the
+%% new class's lock too, not run with it held elsewhere (and later fail its
+%% source write with `class_lock_busy`). Here the module "gains" a class only
+%% as `module_class_keys/1` sees it after its first call, and another process
+%% holds that class's lock: without the re-check the save ran straight
+%% through.
+t_module_gains_class_before_lock() ->
+    {_Path, State} = load_race_class("GainRace"),
+    {ok, Module} = beamtalk_repl_loader_changelog_entries:class_module(<<"GainRace">>),
+    Gained = 'GainRaceGained',
+    Calls = counters:new(1, []),
+    ok = meck:new(beamtalk_module_activation, [passthrough, no_link]),
+    Holder = hold_class_lock(<<"GainRaceGained">>),
+    try
+        meck:expect(beamtalk_module_activation, extract_class_names, fun(M) ->
+            Names = meck:passthrough([M]),
+            case
+                M =:= Module andalso called_from(beamtalk_repl_loader_support, module_class_keys)
+            of
+                true ->
+                    counters:add(Calls, 1, 1),
+                    case counters:get(Calls, 1) of
+                        1 -> Names;
+                        _ -> Names ++ [Gained]
+                    end;
+                false ->
+                    Names
+            end
+        end),
+        Parent = self(),
+        Saver = spawn(fun() ->
+            Parent !
+                {saved, self(), run_caught(fun() -> save_race_method(<<"GainRace">>, State) end)}
+        end),
+        wait_done_or_waiting(Saver, <<"GainRaceGained">>, 60000),
+        ?assert(is_process_alive(Saver)),
+        Holder ! release,
+        receive
+            {saved, Saver, Saved} -> ?assertMatch({ok, _, _, _, _}, Saved)
+        after 60000 -> error(save_timeout)
+        end,
+        assert_has_method('GainRace', <<"GainRace">>, saved)
+    after
+        Holder ! release,
+        meck:unload(beamtalk_module_activation)
+    end.
+
+%% A process holding class `Key`'s edit lock until sent `release`.
+hold_class_lock(Key) ->
+    Parent = self(),
+    Pid = spawn(fun() ->
+        beamtalk_workspace_class_lock:with_class(Key, fun() ->
+            Parent ! {holding, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {holding, Pid} -> Pid
+    after 10000 -> error(hold_timeout)
+    end.
+
+%% Whether the current call stack passes through `Mod:Fun`.
+called_from(Mod, Fun) ->
+    {current_stacktrace, Stack} = erlang:process_info(self(), current_stacktrace),
+    lists:any(fun({M, F, _, _}) -> M =:= Mod andalso F =:= Fun end, Stack).
+
 %% Load `Name` (an actor with one method, `base`) from `src/<Name>.bt`.
 load_race_class(Name) ->
     Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", race_source(Name, <<>>)),
@@ -1335,7 +1539,9 @@ race(GateMod, GateFun, Key, First, Second) ->
             Parent ! {race_result, self(), run_caught(First)}
         end),
         receive
-            {gated, A} -> ok
+            {gated, A} -> ok;
+            %% `First` never reached the gate: report what it returned.
+            {race_result, A, Early} -> error({first_finished_ungated, Early})
         after 30000 -> error(gate_timeout)
         end,
         B = spawn(fun() -> Parent ! {race_result, self(), run_caught(Second)} end),
@@ -1351,6 +1557,11 @@ gate_fun(beamtalk_repl_loader_support, load_binary_scoped) ->
     fun(M, P, B, C) ->
         gate(),
         meck:passthrough([M, P, B, C])
+    end;
+gate_fun(beamtalk_repl_loader_activate, activate_module) ->
+    fun(M, C, P, N) ->
+        gate(),
+        meck:passthrough([M, C, P, N])
     end;
 gate_fun(beamtalk_repl_loader_reload, install_reload_result) ->
     fun(R, P) ->
@@ -1644,6 +1855,17 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_two_protocol_reloads(Proj) end}},
             {"a load that keeps finding old code names the class (BT-5724)",
                 {timeout, 30, fun() -> t_not_purged_names_holders() end}},
+            %% BT-5743: the paths BT-5724 left outside the lock.
+            {"removeFromSystem racing a method save leaves the class removed (BT-5743)",
+                {timeout, 180, fun() -> t_remove_from_system_vs_save_method() end}},
+            {"a user's first load racing a protocol reload gets the new provisions (BT-5743)",
+                {timeout, 180, fun() -> t_first_load_vs_protocol_reload(Proj) end}},
+            {"a first load whose recheck clashes with the reloaded protocol stays loaded (BT-5743)",
+                {timeout, 180, fun() -> t_first_load_recheck_clash_keeps_load(Proj) end}},
+            {"removeFromSystem that cannot take a busy lock in order raises a structured error (BT-5743)",
+                {timeout, 60, fun() -> t_remove_from_system_busy_is_structured() end}},
+            {"an edit waits for a class its module gained before it took the lock (BT-5743)",
+                {timeout, 180, fun() -> t_module_gains_class_before_lock() end}},
             {"revert recovers prior body from disk when prev_source absent", fun() ->
                 t_revert_recovers_prev_from_disk(Proj)
             end},

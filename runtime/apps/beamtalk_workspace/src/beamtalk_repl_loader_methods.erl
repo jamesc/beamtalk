@@ -152,8 +152,8 @@ install_class_method(
     %% BT-5415: the read of the stored source, the compile and the load are
     %% one critical section per class, so concurrent saves neither race the
     %% module load (`not_purged`) nor drop each other's method.
-    beamtalk_workspace_class_lock:with_classes(
-        beamtalk_repl_loader_support:module_class_keys(ClassNameBin), fun() ->
+    beamtalk_repl_loader_support:with_module_classes_locked(
+        [ClassNameBin], fun() ->
             case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
                 undefined ->
                     ErrorMsg =
@@ -563,8 +563,8 @@ remove_method(ClassNameBin, Selector, Side) ->
             );
         false ->
             %% BT-5415: one edit of this class at a time (see install_class_method/9).
-            beamtalk_workspace_class_lock:with_classes(
-                beamtalk_repl_loader_support:module_class_keys(ClassNameBin), fun() ->
+            beamtalk_repl_loader_support:with_module_classes_locked(
+                [ClassNameBin], fun() ->
                     remove_class_method(ClassNameBin, SelectorBin, Side)
                 end
             )
