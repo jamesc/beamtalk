@@ -31,6 +31,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     class_lock_keys/1,
     module_class_keys/1,
     with_module_classes_locked/2,
+    class_busy_error/1,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -101,8 +102,11 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
         error:{class_lock_busy, Key} -> {error, class_busy_error(Key)}
     end.
 
-%% Another edit holds a class this load also defines, and waiting for it could
-%% deadlock (see `beamtalk_workspace_class_lock:with_available/2`).
+-doc """
+The error for an edit that needs class `Key`'s lock while another edit holds
+it, and waiting for it could deadlock (see
+`beamtalk_workspace_class_lock:with_available/2`).
+""".
 -spec class_busy_error(binary()) -> #beamtalk_error{}.
 class_busy_error(Key) ->
     beamtalk_error:with_hint(
@@ -368,7 +372,7 @@ with_ambient_protocol_sources(Indexes) ->
 -doc """
 `with_ambient_protocol_sources/1` with the protocol sources given: the
 snapshot a class load re-checks after it installs
-(`beamtalk_repl_loader_protocol:recheck_users/4`, BT-5743), so the compile
+(`beamtalk_repl_loader_protocol:recheck_users/3`, BT-5743), so the compile
 reads exactly the sources the re-check compares against.
 """.
 -spec with_ambient_protocol_sources(map(), #{binary() => string()}) -> map().

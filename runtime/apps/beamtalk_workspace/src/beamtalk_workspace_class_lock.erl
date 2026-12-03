@@ -57,7 +57,7 @@ stable (a protocol fan-out's users, a module's classes).
 callback (`beamtalk_workspace_callback:with_class_edit_lock/2`, BT-5743), and
 a class load that `uses:` a protocol re-checks the protocol's source under
 the protocol's lock after it installs
-(`beamtalk_repl_loader_protocol:recheck_users/4`).
+(`beamtalk_repl_loader_protocol:recheck_users/3`).
 
 A restart of this server forgets every lock, so an edit that starts then may
 overlap one still in flight (the holder's release just logs).

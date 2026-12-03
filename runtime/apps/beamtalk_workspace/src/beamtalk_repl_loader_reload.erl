@@ -214,7 +214,7 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             %% BT-5743: a protocol reload may have run since the compile read
             %% `Snapshot` (`Workspace load:` of a new user).
             beamtalk_repl_loader_protocol:recheck_users(
-                InstallResult, ClassNames, Snapshot, fun(Error) -> {error, Error} end
+                InstallResult, ClassNames, Snapshot
             );
         {error, _} = Err ->
             Err

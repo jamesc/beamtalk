@@ -31,7 +31,7 @@ single-site class paths share; the loader modules call into this module from
     patch_protocol_provision/6,
     remove_protocol_provision/3,
     protocol_snapshot/0,
-    recheck_users/4
+    recheck_users/3
 ]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -132,7 +132,7 @@ reload_protocol_fanout(
             %% loses an update nor races a load. (A user's own first load,
             %% compiled against the old protocol while this runs, re-checks
             %% the protocol's source under its lock after it installs:
-            %% `recheck_users/4`, BT-5743.)
+            %% `recheck_users/3`, BT-5743.)
             with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun(Held) ->
                 {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
                 fanout_users(
@@ -150,7 +150,7 @@ reload_protocol_fanout(
 -doc """
 The protocol sources a class load compiles against: pass it to the compile
 (`beamtalk_repl_loader_support:with_ambient_protocol_sources/2`) and, once the
-load has installed, to `recheck_users/4`.
+load has installed, to `recheck_users/3`.
 """.
 -spec protocol_snapshot() -> #{binary() => string()}.
 protocol_snapshot() ->
@@ -159,9 +159,8 @@ protocol_snapshot() ->
 -doc """
 Bring a class load up to date with a reload of a protocol it `uses:` that
 ran while it compiled (BT-5743). `Result` is the load's result, `Classes` its
-installed classes, `Snapshot` the protocol sources it compiled against
-(`protocol_snapshot/0`), and `OnError` turns a failed recompile into the
-load's own error shape.
+installed classes, and `Snapshot` the protocol sources it compiled against
+(`protocol_snapshot/0`).
 
 A load compiles first and takes its classes' locks only to install. A
 protocol reload in between found no such user to recompile (a class becomes
@@ -174,19 +173,26 @@ so under these locks it has either finished, and the source differs from
 If a used protocol's source changed, every class here that uses a protocol is
 recompiled from its stored source against the current protocol sources and
 installed, as the reload's fan-out would have done. That keeps any edit made
-to the class since this load installed it. Answers `Result`, or `OnError(Error)`
-if that recompile fails. A failed load, or classes that use no protocol,
-answer `Result` unchanged.
+to the class since this load installed it.
+
+Always answers `Result`, the load's own result and REPL state: the load has
+committed by now (its classes are installed and registered, their sources
+stored), so a failure here cannot turn it into an error. If the recompile
+fails (the reloaded protocol clashes with the class, say), the classes keep
+the provisions they loaded with and the failure is logged as a warning, as a
+protocol reload's fan-out does for a user it leaves on its old code
+(`warn_skipped_fanout_users/2`). Reloading the class, or the protocol, after
+resolving the clash brings them back in step.
 """.
--spec recheck_users(R, [map()], #{binary() => string()}, fun((term()) -> R)) -> R.
-recheck_users(Result, Classes, Snapshot, OnError) when element(1, Result) =:= ok ->
+-spec recheck_users(R, [map()], #{binary() => string()}) -> R.
+recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
     ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(Classes),
     case used_protocols(ClassAtoms) of
         [] ->
             Result;
         _ ->
             try
-                recheck_users_locked(Result, Classes, ClassAtoms, Snapshot, OnError)
+                recheck_users_locked(Result, Classes, ClassAtoms, Snapshot)
             catch
                 %% A caller already holding class locks (a reload inside a
                 %% method removal) gets `with_available/2`, which will not
@@ -196,12 +202,11 @@ recheck_users(Result, Classes, Snapshot, OnError) when element(1, Result) =:= ok
                 error:{class_lock_busy, _} -> Result
             end
     end;
-recheck_users(Result, _Classes, _Snapshot, _OnError) ->
+recheck_users(Result, _Classes, _Snapshot) ->
     Result.
 
--spec recheck_users_locked(R, [map()], [atom()], #{binary() => string()}, fun((term()) -> R)) ->
-    R.
-recheck_users_locked(Result, Classes, ClassAtoms, Snapshot, OnError) ->
+-spec recheck_users_locked(R, [map()], [atom()], #{binary() => string()}) -> R.
+recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
     beamtalk_workspace_class_lock:with_discovered(
         fun() ->
             beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
@@ -223,9 +228,22 @@ recheck_users_locked(Result, Classes, ClassAtoms, Snapshot, OnError) ->
                      || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []
                     ],
                     case recompile_users(Users, Changed, Current) of
-                        ok -> Result;
-                        {error, Error} -> OnError(Error)
-                    end
+                        ok ->
+                            ok;
+                        {error, Error} ->
+                            ?LOG_WARNING(
+                                "Class load: ~p kept the provisions of ~p it loaded with; "
+                                "recompiling against the reloaded protocol failed",
+                                [Users, Changed],
+                                #{
+                                    domain => [beamtalk, runtime],
+                                    users => Users,
+                                    protocols => Changed,
+                                    error => Error
+                                }
+                            )
+                    end,
+                    Result
             end
         end
     ).

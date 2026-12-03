@@ -77,8 +77,7 @@ handle_load(Path, State) ->
                                     Binary, ClassNames, ModuleName, Source, Path, State
                                 ),
                                 ClassNames,
-                                Snapshot,
-                                fun(Error) -> {error, Error, State} end
+                                Snapshot
                             );
                         {error, Reason} ->
                             {error, Reason, State}
@@ -120,8 +119,7 @@ handle_load(Path, State, PrebuiltIndexes) ->
                                     Binary, ClassNames, ModuleName, Source, Path, State
                                 ),
                                 ClassNames,
-                                Snapshot,
-                                fun(Error) -> {error, Error, State} end
+                                Snapshot
                             );
                         {error, Reason} ->
                             {error, Reason, State}
@@ -147,8 +145,7 @@ handle_load_source(SourceBin, Label, State) ->
             beamtalk_repl_loader_protocol:recheck_users(
                 load_compiled_module(Binary, ClassNames, ModuleName, Source, undefined, State),
                 ClassNames,
-                Snapshot,
-                fun(Error) -> {error, Error, State} end
+                Snapshot
             );
         {error, Reason} ->
             {error, Reason, State}
