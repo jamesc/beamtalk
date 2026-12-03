@@ -707,7 +707,14 @@ fn is_protected_output(release_dir: &Utf8Path, project_root: &Utf8Path) -> bool 
         release_dir,
         project_root,
         std::env::current_dir().ok().as_deref(),
-        dirs::home_dir().as_deref(),
+        // Both homes: the one the rest of the CLI uses (`HOME` first, on
+        // Windows too, BT-5674) and the OS profile (`dirs::home_dir`, which
+        // ignores `HOME` on Windows). They differ on Windows whenever `HOME`
+        // is set elsewhere, and neither may be named.
+        &[beamtalk_env::home_dir(), dirs::home_dir()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -715,7 +722,7 @@ fn is_protected_output_with(
     release_dir: &Utf8Path,
     project_root: &Utf8Path,
     cwd: Option<&std::path::Path>,
-    home: Option<&std::path::Path>,
+    homes: &[std::path::PathBuf],
 ) -> bool {
     let Some(target) = canonicalize_lenient(release_dir.as_std_path()) else {
         return true; // unresolvable: refuse rather than guess
@@ -732,7 +739,7 @@ fn is_protected_output_with(
     }
     let mut roots = vec![project_root.as_std_path().to_path_buf()];
     roots.extend(cwd.map(std::path::Path::to_path_buf));
-    roots.extend(home.map(std::path::Path::to_path_buf));
+    roots.extend(homes.iter().cloned());
     roots
         .iter()
         .filter_map(|root| canonicalize_lenient(root))
@@ -2453,12 +2460,12 @@ mod tests {
         fs::create_dir_all(project.join("src").as_std_path()).unwrap();
         std::os::unix::fs::symlink("src", project.join("srclink").as_std_path()).unwrap();
         let sneaky = project.join("nope/../srclink/rel");
-        assert!(is_protected_output_with(&sneaky, &project, None, None));
+        assert!(is_protected_output_with(&sneaky, &project, None, &[]));
         assert!(!is_protected_output_with(
             &project.join("nope/../dist"),
             &project,
             None,
-            None
+            &[]
         ));
     }
 
@@ -2528,7 +2535,12 @@ mod tests {
         }
         let cwd = elsewhere.as_std_path();
         let check = |dir: &Utf8Path| {
-            is_protected_output_with(dir, &project, Some(cwd), Some(home.as_std_path()))
+            is_protected_output_with(
+                dir,
+                &project,
+                Some(cwd),
+                &[home.clone().into_std_path_buf()],
+            )
         };
         assert!(check(&home), "home directory");
         assert!(check(&home.join("work")), "ancestor of the project");
@@ -2542,6 +2554,28 @@ mod tests {
             check(Utf8Path::new(std::path::MAIN_SEPARATOR_STR)),
             "filesystem root"
         );
+        assert!(!check(&project.join("dist")));
+    }
+
+    /// On Windows `HOME` and the OS profile can differ (BT-5674): both are
+    /// protected, and neither one's protection depends on the other.
+    #[test]
+    fn is_protected_output_refuses_every_home() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let env_home = root.join("env-home");
+        let profile = root.join("profile");
+        let project = root.join("work/proj");
+        for d in [&env_home, &profile, &project.join("dist")] {
+            fs::create_dir_all(d.as_std_path()).unwrap();
+        }
+        let homes = [
+            env_home.clone().into_std_path_buf(),
+            profile.clone().into_std_path_buf(),
+        ];
+        let check = |dir: &Utf8Path| is_protected_output_with(dir, &project, None, &homes);
+        assert!(check(&env_home), "HOME");
+        assert!(check(&profile), "the OS profile");
         assert!(!check(&project.join("dist")));
     }
 }
