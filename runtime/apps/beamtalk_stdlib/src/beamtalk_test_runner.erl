@@ -758,21 +758,40 @@ class_source_matches(ClassName, FilePath) ->
 -doc """
 Check whether Stored (absolute) ends with Suffix (relative or absolute).
 
-Both inputs are normalised to forward slashes before comparison, so that
-Windows-style stored paths (backslash separators from canonicalize) and
-Unix-style suffix arguments both work correctly. Exact match, or the stored
-path ends with "/Suffix" (path-boundary safe).
+Both inputs are normalised before comparison: separators to forward slashes,
+so that Windows-style stored paths (backslash separators from canonicalize)
+and Unix-style suffix arguments both work correctly, and a leading drive
+letter to lower case, because `load-project` records `c:/...` (win32
+`filename:absname/1` lower-cases it) while a native caller such as the MCP
+`test` tool sends `C:\...` (BT-5664). Exact match, or the stored path ends
+with "/Suffix" (path-boundary safe).
 """.
 -spec path_suffix_match(binary(), binary()) -> boolean().
 path_suffix_match(Stored, Suffix) when is_binary(Stored), is_binary(Suffix) ->
-    StoredStr = normalize_separators(binary_to_list(Stored)),
-    SuffixStr = normalize_separators(binary_to_list(Suffix)),
+    StoredStr = normalize_path(binary_to_list(Stored)),
+    SuffixStr = normalize_path(binary_to_list(Suffix)),
     SL = length(StoredStr),
     SuffL = length(SuffixStr),
     StoredStr =:= SuffixStr orelse
         (SL > SuffL andalso
             lists:suffix(SuffixStr, StoredStr) andalso
             lists:nth(SL - SuffL, StoredStr) =:= $/).
+
+-doc """
+Normalise separators (see `normalize_separators/1`) and, on Windows only,
+lower-case a leading drive letter (`C:/` -> `c:/`, the spelling win32
+`filename` functions produce). Elsewhere `C:` is an ordinary directory name,
+distinct from `c:`.
+""".
+-spec normalize_path(string()) -> string().
+normalize_path(S) ->
+    fold_drive_letter(os:type(), normalize_separators(S)).
+
+-spec fold_drive_letter({atom(), atom()}, string()) -> string().
+fold_drive_letter({win32, _}, [D, $:, $/ | Rest]) when D >= $A, D =< $Z ->
+    [D + ($a - $A), $:, $/ | Rest];
+fold_drive_letter(_OsType, S) ->
+    S.
 
 -doc """
 Normalise path separators to forward slash.

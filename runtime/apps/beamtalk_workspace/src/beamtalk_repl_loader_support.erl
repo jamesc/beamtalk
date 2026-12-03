@@ -22,6 +22,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/2,
     track_protocol_source/3,
     with_ambient_protocol_sources/1,
+    with_ambient_protocol_sources/2,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -29,6 +30,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     store_class_source/2,
     class_lock_keys/1,
     module_class_keys/1,
+    with_module_classes_locked/2,
+    class_busy_error/1,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -99,8 +102,11 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
         error:{class_lock_busy, Key} -> {error, class_busy_error(Key)}
     end.
 
-%% Another edit holds a class this load also defines, and waiting for it could
-%% deadlock (see `beamtalk_workspace_class_lock:with_available/2`).
+-doc """
+The error for an edit that needs class `Key`'s lock while another edit holds
+it, and waiting for it could deadlock (see
+`beamtalk_workspace_class_lock:with_available/2`).
+""".
 -spec class_busy_error(binary()) -> #beamtalk_error{}.
 class_busy_error(Key) ->
     beamtalk_error:with_hint(
@@ -125,6 +131,25 @@ module_class_keys(ClassName) ->
             error -> []
         end,
     lists:usort([Key | [normalize_class_source_key(C) || C <- Others]]).
+
+-doc """
+Run `Fun` holding the edit locks of every class in `ClassNames` and of the
+other classes of their modules (`module_class_keys/1`), what an edit of those
+classes must hold, since loading a module replaces every class in it.
+
+The module's class set is read again under the lock and the lock widened
+until the set is stable (`beamtalk_workspace_class_lock:with_discovered/2`,
+BT-5743): a REPL-defined module can gain a class between the first read and
+taking the lock, and the edit then waits for that class instead of storing
+its source unlocked or failing with `class_lock_busy` once its module is
+installed.
+""".
+-spec with_module_classes_locked([binary() | atom()], fun(() -> T)) -> T.
+with_module_classes_locked(ClassNames, Fun) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() -> lists:flatmap(fun module_class_keys/1, ClassNames) end,
+        fun(_Keys) -> Fun() end
+    ).
 
 -doc """
 Record `Source` as class `Name`'s stored source (`beamtalk_workspace_meta`), the
@@ -342,9 +367,19 @@ cannot substitute for this.
 """.
 -spec with_ambient_protocol_sources(map()) -> map().
 with_ambient_protocol_sources(Indexes) ->
+    with_ambient_protocol_sources(Indexes, beamtalk_workspace_meta:all_protocol_sources()).
+
+-doc """
+`with_ambient_protocol_sources/1` with the protocol sources given: the
+snapshot a class load re-checks after it installs
+(`beamtalk_repl_loader_protocol:recheck_users/3`, BT-5743), so the compile
+reads exactly the sources the re-check compares against.
+""".
+-spec with_ambient_protocol_sources(map(), #{binary() => string()}) -> map().
+with_ambient_protocol_sources(Indexes, ProtocolSources) ->
     maps:merge(
         #{
-            protocol_sources => beamtalk_workspace_meta:all_protocol_sources(),
+            protocol_sources => ProtocolSources,
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
             protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()

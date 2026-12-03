@@ -37,6 +37,7 @@ mod cli_native_deps;
 mod cli_new;
 mod cli_otp_matrix;
 mod cli_release;
+mod cli_repl_piped;
 mod cli_run;
 mod cli_test;
 mod cli_test_metamorphic;

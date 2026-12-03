@@ -480,11 +480,15 @@ pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect()
 }
 
-/// Stops the fixture project's workspace on drop, so a failed assertion in
-/// the test body doesn't leak a detached BEAM node between test runs.
+/// Stops the fixture project's workspace (or the named one) on drop, so a
+/// failed assertion in the test body doesn't leak a detached BEAM node
+/// between test runs.
 #[allow(dead_code)] // some test binaries don't call every helper
 pub struct WorkspaceStopGuard {
     pub project_dir: PathBuf,
+    /// A named workspace (`workspace create <name>`); `None` for the
+    /// project's own.
+    pub name: Option<String>,
 }
 
 impl Drop for WorkspaceStopGuard {
@@ -492,6 +496,7 @@ impl Drop for WorkspaceStopGuard {
         let _ = beamtalk()
             .current_dir(&self.project_dir)
             .args(["workspace", "stop"])
+            .args(self.name.as_deref())
             .timeout(std::time::Duration::from_mins(1))
             .output();
     }
