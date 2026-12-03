@@ -103,9 +103,10 @@ fn release_output_busy_dir_is_refused_with_an_unwrapped_reason_test() {
 /// BT-5494 (uat `adversarial/path-traversal.test.ts::release --output refuses
 /// ~, /, the project root and src/`): each protected `--output`, with and
 /// without `--force-output`, exits 1 saying `refusing to use it` in one
-/// piece, and leaves the directory untouched. `~` is a temp `HOME` (unix
-/// only: `dirs::home_dir` ignores `HOME` on Windows); `/` is never run
-/// here — the unit tests of `is_protected_output_with` cover it.
+/// piece, and leaves the directory untouched. `~` is a temp `HOME`, on
+/// Windows too (BT-5674: the CLI resolves home as `beamtalk_env::home_dir`,
+/// `HOME` first); `/` is never run here — the unit tests of
+/// `is_protected_output_with` cover it.
 #[test]
 fn release_output_protected_dirs_are_refused_and_untouched_test() {
     let (tmp, project) = long_path_releasable_project();
@@ -115,18 +116,15 @@ fn release_output_protected_dirs_are_refused_and_untouched_test() {
     let home_before = cli_common::tree_snapshot(&home, &[]);
     let sources_before = cli_common::tree_snapshot(&project, &["_build"]);
 
-    let mut targets: Vec<std::path::PathBuf> = vec![
+    let targets: Vec<std::path::PathBuf> = vec![
+        home.clone(),
         project.clone(),
         ".".into(),
         "src".into(),
         project.join("src"),
     ];
-    if cfg!(unix) {
-        targets.insert(0, home.clone());
-    }
-    // Unix only (see above). A version-manager shim for `erl` (mise, asdf)
-    // reads its config from HOME, so resolve the real OTP `bin/` first and
-    // put it on PATH.
+    // A version-manager shim for `erl` (mise, asdf) reads its config from
+    // HOME, so on unix resolve the real OTP `bin/` first and put it on PATH.
     let fake_home_env: Vec<(&str, std::ffi::OsString)> = if cfg!(unix) {
         let otp_root = beamtalk_workspace::erl_command()
             .args([
@@ -145,7 +143,7 @@ fn release_output_protected_dirs_are_refused_and_untouched_test() {
         .unwrap();
         vec![("HOME", home.clone().into_os_string()), ("PATH", path)]
     } else {
-        Vec::new()
+        vec![("HOME", home.clone().into_os_string())]
     };
     for target in &targets {
         for force in [&[][..], &["--force-output"][..]] {
