@@ -92,7 +92,10 @@ pub fn run(dry_run: bool) -> Result<()> {
         registry::is_local_registry(&location),
     )?;
     let index_root = registry::ensure_index(&location, &project_root, true)?;
-    let existing_entry = registry::read_entry(&index_root, name)?;
+    // A corrupt cached entry is re-cloned like any other registry read
+    // (BT-5730); the entry is then written into the fresh clone.
+    let (index_root, existing_entry) =
+        registry::read_entry_recovering(&location, &project_root, index_root, name)?;
     let version_recorded = existing_entry
         .as_ref()
         .is_some_and(|entry| entry.find_version(version).is_some());
@@ -332,7 +335,7 @@ fn get_git_identity(project_root: &Utf8Path) -> Result<(String, String)> {
 /// Only meaningful for a git-backed index: `RegistryLocation::LocalDir`
 /// registries aren't necessarily git checkouts at all (a CI fixture, a
 /// hand-maintained directory), so "committed" has no meaning there and
-/// filesystem presence — what [`registry::read_entry`] already reports — is
+/// filesystem presence — what [`registry::read_entry_recovering`] already reports — is
 /// authoritative, the same as it is for normal dependency resolution
 /// (`resolve_release`/`resolve_latest_release`) against such a registry.
 ///

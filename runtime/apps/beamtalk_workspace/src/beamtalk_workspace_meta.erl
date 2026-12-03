@@ -50,9 +50,10 @@ and can be queried by other components (e.g., idle monitor).
 -export([get_package_name/0]).
 %% ADR 0082 Phase 4: workspace-scoped boolean settings (autoflush).
 -export([get_setting/2, set_setting/2]).
-%% per-project-path cache of the git repository toplevel, so beamtalk_git
-%% resolves `git rev-parse --show-toplevel` at most once per project path.
--export([get_git_toplevel/1, set_git_toplevel/2]).
+%% per-project-path cache of the project's path below its git repository
+%% toplevel, so beamtalk_git resolves `git rev-parse --show-prefix` at most once
+%% per project path (BT-5727).
+-export([get_git_prefix/1, set_git_prefix/2]).
 % Alias for get_metadata/0
 -export([get/0]).
 
@@ -77,8 +78,8 @@ and can be queried by other components (e.g., idle monitor).
 -define(WORKSPACE_META_TABLE, beamtalk_workspace_registry).
 % Debounce disk writes to every 2 seconds
 -define(PERSIST_DELAY_MS, 2000).
-%% ETS row key for the cached git repo toplevel. Stored as its own
-%% small row (`{?GIT_TOPLEVEL_KEY, ProjectPath, Toplevel}`) so the git hot path
+%% ETS row key for the cached git repo prefix. Stored as its own
+%% small row (`{?GIT_PREFIX_KEY, ProjectPath, Prefix}`) so the git hot path
 %% reads only this tuple via `ets:lookup/2` without a gen_server round-trip.
 %% this used to sit alongside a `{metadata, #state{}}` row that
 %% mirrored the *entire* gen_server state (including class_sources and
@@ -86,7 +87,7 @@ and can be queried by other components (e.g., idle monitor).
 %% since nothing in-tree ever read it (every public getter already goes
 %% through `gen_server:call`). That row is gone; this is now the table's only
 %% content.
--define(GIT_TOPLEVEL_KEY, git_toplevel).
+-define(GIT_PREFIX_KEY, git_prefix).
 
 -record(state, {
     workspace_id :: binary(),
@@ -479,39 +480,39 @@ set_setting(Key, Value) when is_atom(Key) ->
     end.
 
 -doc """
-Read the cached git repository toplevel for `ProjectPath`.
+Read the cached git repository prefix (the project's path below the toplevel) for `ProjectPath`.
 
-Returns `{ok, Toplevel}` only when a toplevel was previously cached for *exactly*
+Returns `{ok, Prefix}` only when a prefix was previously cached for *exactly*
 this project path; otherwise `miss` (never resolved, the project path changed
 since caching, or the server is not running). Reads straight from ETS so the git
 hot path (`git_status` on every panel refresh) pays no gen_server round-trip.
 """.
--spec get_git_toplevel(binary()) -> {ok, binary()} | miss.
-get_git_toplevel(ProjectPath) when is_binary(ProjectPath) ->
+-spec get_git_prefix(binary()) -> {ok, binary()} | miss.
+get_git_prefix(ProjectPath) when is_binary(ProjectPath) ->
     case ets:whereis(?WORKSPACE_META_TABLE) of
         undefined ->
             miss;
         _ ->
-            case ets:lookup(?WORKSPACE_META_TABLE, ?GIT_TOPLEVEL_KEY) of
-                [{?GIT_TOPLEVEL_KEY, ProjectPath, Toplevel}] ->
-                    {ok, Toplevel};
+            case ets:lookup(?WORKSPACE_META_TABLE, ?GIT_PREFIX_KEY) of
+                [{?GIT_PREFIX_KEY, ProjectPath, Prefix}] ->
+                    {ok, Prefix};
                 _ ->
                     miss
             end
     end.
 
 -doc """
-Cache the resolved git repository toplevel for `ProjectPath`.
+Cache the resolved git repository prefix (the project's path below the toplevel) for `ProjectPath`.
 
-Stores a single `{ProjectPath, Toplevel}` entry; a later lookup for a different
+Stores a single `{ProjectPath, Prefix}` entry; a later lookup for a different
 project path misses and forces re-resolution, so the cache self-invalidates when
 the workspace switches projects. Best-effort (a cast): a no-op when the server
 is not running.
 """.
--spec set_git_toplevel(binary(), binary()) -> ok.
-set_git_toplevel(ProjectPath, Toplevel) when is_binary(ProjectPath), is_binary(Toplevel) ->
+-spec set_git_prefix(binary(), binary()) -> ok.
+set_git_prefix(ProjectPath, Prefix) when is_binary(ProjectPath), is_binary(Prefix) ->
     try
-        gen_server:cast(?MODULE, {set_git_toplevel, ProjectPath, Toplevel})
+        gen_server:cast(?MODULE, {set_git_prefix, ProjectPath, Prefix})
     catch
         exit:{noproc, _} ->
             ok
@@ -849,6 +850,14 @@ init(InitialMetadata) ->
     %% Load persisted metadata if exists
     State2 = load_metadata_from_disk(State),
 
+    %% BT-5422: write the file once now, not only on the first debounced
+    %% change. This server starts before the REPL listener, so a CLI that
+    %% returns after the listener's health check (`workspace create
+    %% --background`, `run .`) leaves a metadata.json that already names the
+    %% node; `bin/server <id>` reads `node_name` from it straight away.
+    %% A no-op in run/release mode (metadata_path = undefined).
+    persist_metadata_to_disk(State2),
+
     %% ADR 0150: workspace_meta learns about spawned actors from the
     %% `ActorSpawned` announcement (the former `actor_spawned_hook` is gone).
     %% Tolerant of an absent bus: the facade skips it.
@@ -956,14 +965,14 @@ handle_cast({remove_file_mtime, FilePath}, State) ->
     Mtimes = State#state.file_mtimes,
     State2 = State#state{file_mtimes = maps:remove(FilePath, Mtimes)},
     {noreply, State2};
-handle_cast({set_git_toplevel, ProjectPath, Toplevel}, State) ->
-    %% cache the resolved toplevel in its own ETS row (single entry,
+handle_cast({set_git_prefix, ProjectPath, Prefix}, State) ->
+    %% cache the resolved prefix in its own ETS row (single entry,
     %% overwritten on project switch). Derived state — not persisted to disk, and
     %% it dies with the table when the server stops, so it is never restored stale
     %% across restarts (or across machines, where the path would not exist).
     case ets:whereis(?WORKSPACE_META_TABLE) of
         undefined -> ok;
-        _ -> ets:insert(?WORKSPACE_META_TABLE, {?GIT_TOPLEVEL_KEY, ProjectPath, Toplevel})
+        _ -> ets:insert(?WORKSPACE_META_TABLE, {?GIT_PREFIX_KEY, ProjectPath, Prefix})
     end,
     {noreply, State};
 handle_cast(_Msg, State) ->

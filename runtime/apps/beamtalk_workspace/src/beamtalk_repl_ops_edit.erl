@@ -43,8 +43,9 @@ handle(Op, Params, Msg, SessionPid) ->
 -doc """
 Term-returning handler for the editing ops.
 
-* `save-method` (`class`, `selector`, `source`; optional `author`,
-  `author_kind` = `human` | `agent`) → `{value, #{<<"class">> => _,
+* `save-method` (`class`, `selector`, `source`; optional `side` =
+  `instance` (the default) | `class`, `author`, `author_kind` = `human` |
+  `agent`) → `{value, #{<<"class">> => _,
   <<"selector">> => _}}`, plus `<<"warnings">>` (a list of Strings) when the
   ChangeLog entry could not be recorded, so `flush` will not write it. The
   patch is durable: installed in memory and logged
@@ -68,7 +69,12 @@ handle_term(<<"save-method">>, Params, _Msg, _SessionPid) ->
         ])
     of
         {ok, [Class, Selector, Source]} ->
-            save_method(Class, Selector, Source, Params);
+            case save_side(beamtalk_repl_params:side(Params)) of
+                {ok, Side} ->
+                    save_method(Class, Selector, Source, Side, Params);
+                {error, _} = Err ->
+                    Err
+            end;
         {missing, Key} ->
             missing_param(<<"save-method">>, Key)
     end;
@@ -97,7 +103,7 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
         ])
     of
         {ok, [Class, Selector]} ->
-            case revert_side(maps:get(<<"side">>, Params, undefined)) of
+            case revert_side(beamtalk_repl_params:side(Params)) of
                 {ok, Side} ->
                     case
                         beamtalk_workspace_interface_primitives:revert_method(Class, Selector, Side)
@@ -116,9 +122,9 @@ handle_term(<<"revert-method">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
     case fields([{<<"path">>, beamtalk_repl_params:nonempty_binary(Params, <<"path">>)}]) of
         {ok, [Path]} ->
-            case project_relative_bt_path(Path) of
-                ok ->
-                    case beamtalk_repl_eval:reload_file(binary_to_list(Path)) of
+            case project_bt_path(Path) of
+                {ok, AbsPath} ->
+                    case beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath)) of
                         {ok, ClassNames} ->
                             {value, #{<<"classes">> => ClassNames}};
                         {error, Reason} ->
@@ -136,12 +142,13 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
 %% `side` is absent (side-agnostic: the highest-seq entry wins) or exactly
 %% `instance` / `class`. Anything else is refused rather than silently widened
 %% to side-agnostic, which could revert the other side's patch.
--spec revert_side(term()) -> {ok, binary() | undefined} | {error, #beamtalk_error{}}.
-revert_side(undefined) ->
+-spec revert_side({ok, instance | class | undefined} | {error, term()}) ->
+    {ok, binary() | undefined} | {error, #beamtalk_error{}}.
+revert_side({ok, undefined}) ->
     {ok, undefined};
-revert_side(Side) when Side =:= <<"instance">>; Side =:= <<"class">> ->
-    {ok, Side};
-revert_side(_Other) ->
+revert_side({ok, Side}) ->
+    {ok, atom_to_binary(Side)};
+revert_side({error, _Other}) ->
     {error,
         beamtalk_repl_errors:make(
             invalid_argument,
@@ -150,28 +157,60 @@ revert_side(_Other) ->
             <<"Omit side to revert the newest entry for the selector.">>
         )}.
 
+%% `save-method`'s side: absent is the instance side (the historical default);
+%% `class` installs a class-side method (BT-5421). Anything else is refused
+%% rather than guessed, which would install the method on the wrong side.
+-spec save_side({ok, instance | class | undefined} | {error, term()}) ->
+    {ok, instance | class} | {error, #beamtalk_error{}}.
+save_side({ok, undefined}) ->
+    {ok, instance};
+save_side({ok, Side}) ->
+    {ok, Side};
+save_side({error, _Other}) ->
+    {error,
+        beamtalk_repl_errors:make(
+            invalid_argument,
+            'Workspace',
+            <<"save-method: side must be \"instance\" or \"class\"">>,
+            <<"Omit side to save an instance-side method.">>
+        )}.
+
 %% `reload-file` takes the project-relative `.bt` path a git operation just
-%% restored: the shared path policy (`beamtalk_repl_paths`), `.bt` only.
--spec project_relative_bt_path(binary()) -> ok | {error, #beamtalk_error{}}.
-project_relative_bt_path(Path) ->
-    case
-        beamtalk_repl_paths:check_relative(Path) =:= ok andalso
-            filename:extension(Path) =:= <<".bt">>
-    of
-        true ->
-            ok;
-        false ->
+%% restored (the form `git-status` reports), resolved against the project root,
+%% never the node's cwd, by the shared path policy (`beamtalk_repl_paths`,
+%% BT-5727): inside the root once symlinks are followed, `.bt` only.
+-spec project_bt_path(binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
+project_bt_path(Path) ->
+    case beamtalk_repl_paths:project_root() of
+        {ok, Root} ->
+            case
+                filename:extension(Path) =:= <<".bt">> andalso
+                    beamtalk_repl_paths:resolve(Root, Path)
+            of
+                {ok, AbsPath} ->
+                    {ok, AbsPath};
+                _ ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            invalid_argument,
+                            'Workspace',
+                            <<"reload-file requires a .bt path inside the project">>,
+                            <<"Pass a path relative to the project root, such as src/Counter.bt, without '..'.">>
+                        )}
+            end;
+        {error, _} ->
             {error,
                 beamtalk_repl_errors:make(
-                    invalid_argument,
+                    file_not_found,
                     'Workspace',
-                    <<"reload-file requires a project-relative .bt path">>,
-                    <<"Pass a path such as src/Counter.bt, without '..'.">>
+                    <<"reload-file needs a workspace with a project root">>,
+                    <<"Open a project directory to reload its files.">>
                 )}
     end.
 
--spec save_method(binary(), binary(), binary(), map()) -> beamtalk_repl_ops:op_result().
-save_method(Class, Selector, Source, Params) ->
+-spec save_method(binary(), binary(), binary(), instance | class, map()) ->
+    beamtalk_repl_ops:op_result().
+save_method(Class, Selector, Source, Side, Params) ->
     case author(<<"save-method">>, Params) of
         {ok, {Author, AuthorKind}} ->
             %% A failed ChangeLog append for a patch that is already live is queued
@@ -179,7 +218,7 @@ save_method(Class, Selector, Source, Params) ->
             %% `save-class` does, so the caller learns `flush` will not write it.
             {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
                 beamtalk_repl_eval:compile_method(
-                    Class, Selector, Source, durable, Author, AuthorKind
+                    Class, Selector, Source, durable, Author, AuthorKind, Side
                 )
             end),
             case Result of

@@ -60,11 +60,15 @@ defmodule BtAttach.BeamtalkHome do
   end
 
   @doc """
-  Resolve the attach settings for workspace `id`: `{:ok, node_name, cookie}`,
-  or `{:error, message}` when the workspace is not there / unreadable.
+  Resolve the attach settings for workspace `id`: `{:ok, node_name,
+  cookie_file}`, or `{:error, message}` when the workspace is not there /
+  unreadable.
 
-  `node_name` comes from `metadata.json` parsed as JSON (not a regex), the
-  cookie from the sibling `cookie` file.
+  `node_name` comes from `metadata.json` parsed as JSON (not a regex).
+  `cookie_file` is the path of the sibling `cookie` file, checked to be
+  readable and non-empty. The front reads the cookie from that file itself
+  (`BT_WORKSPACE_COOKIE_FILE`), so the secret never travels in an environment
+  variable every child process would inherit (BT-5730).
   """
   @spec workspace_env(String.t(), env()) :: {:ok, String.t(), String.t()} | {:error, String.t()}
   def workspace_env(id, env \\ System.get_env()) when is_binary(id) do
@@ -74,8 +78,10 @@ defmodule BtAttach.BeamtalkHome do
          true <-
            (File.regular?(meta) and File.regular?(cookie_file)) || {:error, no_workspace(id)},
          {:ok, node} <- read_node_name(meta),
-         {:ok, cookie} <- File.read(cookie_file) do
-      {:ok, node, String.trim_trailing(cookie, "\n")}
+         {:ok, cookie} <- File.read(cookie_file),
+         true <- String.trim(cookie) != "" || {:error, "The cookie file #{cookie_file} is empty."} do
+      # Absolute: bin/server changes directory before the front reads it.
+      {:ok, node, Path.expand(cookie_file)}
     else
       {:error, reason} when is_binary(reason) -> {:error, reason}
       {:error, reason} -> {:error, "Could not read workspace '#{id}': #{inspect(reason)}"}
@@ -84,13 +90,14 @@ defmodule BtAttach.BeamtalkHome do
 
   @doc false
   # Entry point for `bin/server <id>` (via `bin/bt_attach eval`): prints the node
-  # name then the cookie on two lines, or the error on stderr and exits 1. The
-  # id arrives in `BT_WORKSPACE_ID_ARG`, never interpolated into the eval string.
+  # name then the cookie file's path on two lines, or the error on stderr and
+  # exits 1. The id arrives in `BT_WORKSPACE_ID_ARG`, never interpolated into
+  # the eval string.
   def print_workspace_env do
     case workspace_env(System.get_env("BT_WORKSPACE_ID_ARG", "")) do
-      {:ok, node, cookie} ->
+      {:ok, node, cookie_file} ->
         IO.puts(node)
-        IO.puts(cookie)
+        IO.puts(cookie_file)
 
       {:error, message} ->
         IO.puts(:stderr, "❌ " <> message)

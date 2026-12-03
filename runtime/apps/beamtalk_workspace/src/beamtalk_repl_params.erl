@@ -34,7 +34,8 @@ format a remote pid in the form this node parses (BT-5205).
     nonempty_or_undefined/1,
     existing_atom_param/2,
     actor_pid/1,
-    process_pid/2
+    process_pid/2,
+    side/1
 ]).
 
 %% Exported for white-box tests only (no production caller).
@@ -64,6 +65,21 @@ nonempty_binary(Params, Key) ->
     case maps:get(Key, Params, undefined) of
         Bin when is_binary(Bin), byte_size(Bin) > 0 -> {ok, Bin};
         _ -> error
+    end.
+
+-doc """
+The `side` param of a method op: `{ok, instance | class}`, `{ok, undefined}`
+when absent, or `{error, Value}` for anything else (the op decides whether
+absence is allowed and words its own error). The one reader of `side` for
+`save-method`, `revert-method` and the browse ops (BT-5421).
+""".
+-spec side(map()) -> {ok, instance | class | undefined} | {error, term()}.
+side(Params) ->
+    case maps:get(<<"side">>, Params, undefined) of
+        undefined -> {ok, undefined};
+        <<"instance">> -> {ok, instance};
+        <<"class">> -> {ok, class};
+        Other -> {error, Other}
     end.
 
 -doc """

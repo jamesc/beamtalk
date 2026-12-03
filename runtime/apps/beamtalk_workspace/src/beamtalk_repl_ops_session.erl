@@ -74,6 +74,10 @@ handle_term(<<"close">>, _Params, Msg, SessionPid) ->
         end,
     {status, ok};
 handle_term(<<"health">>, _Params, _Msg, _SessionPid) ->
+    %% BT-5507: a healthy answer means the startup lines are in workspace.log;
+    %% `workspace create --background` returns on it and `workspace logs`
+    %% reads the file straight after.
+    ok = beamtalk_workspace_sup:sync_file_logger(),
     {ok, Nonce} = beamtalk_repl_server:get_nonce(),
     WorkspaceId =
         case beamtalk_workspace_meta:get_metadata() of

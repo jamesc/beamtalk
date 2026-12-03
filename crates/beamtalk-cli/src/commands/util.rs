@@ -116,6 +116,55 @@ pub(super) fn content_hash_of(path: &Utf8Path) -> Option<String> {
     Some(sha256_hex(&bytes))
 }
 
+/// Whether `bytes` is a whole, well-formed BEAM file (BT-5730): an IFF
+/// container (`FOR1`, a 4-byte big-endian length that covers exactly the
+/// rest of the file, then `BEAM`) whose chunks (4-byte id, 4-byte length,
+/// data padded to 4 bytes) tile the body exactly, and which has the chunks a
+/// loader needs (`Code`, and `AtU8` or `Atom`).
+///
+/// Used where a build would trust an output it has no recorded digest for: a
+/// truncated or overwritten beam fails it even when its first 12 bytes are
+/// intact. It is a structural check, not a load: a well-formed beam whose
+/// code is wrong still passes, which is why recorded digests come first.
+pub(crate) fn beam_is_well_formed(bytes: &[u8]) -> bool {
+    // u64 throughout: a chunk length near u32::MAX must not overflow on a
+    // 32-bit target.
+    let be32 = |b: &[u8]| u64::from(u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let total = bytes.len() as u64;
+    if bytes.len() < 12 || &bytes[0..4] != b"FOR1" || &bytes[8..12] != b"BEAM" {
+        return false;
+    }
+    if be32(&bytes[4..8]) != total - 8 {
+        return false;
+    }
+    let (mut has_code, mut has_atoms) = (false, false);
+    let mut pos: u64 = 12;
+    while pos < total {
+        if total - pos < 8 {
+            return false;
+        }
+        // `pos + 8 <= total`, which fits in usize.
+        let at = usize::try_from(pos).unwrap_or(usize::MAX);
+        let id = &bytes[at..at + 4];
+        let len = be32(&bytes[at + 4..at + 8]);
+        let end = pos + 8 + len.div_ceil(4) * 4;
+        // The last chunk's padding may be left off.
+        if end > total && pos + 8 + len != total {
+            return false;
+        }
+        has_code |= id == b"Code";
+        has_atoms |= id == b"AtU8" || id == b"Atom";
+        pos = end;
+    }
+    has_code && has_atoms
+}
+
+/// [`beam_is_well_formed`] for the file at `path`; `false` if it cannot be
+/// read.
+pub(crate) fn beam_file_is_well_formed(path: &Utf8Path) -> bool {
+    fs::read(path).is_ok_and(|bytes| beam_is_well_formed(&bytes))
+}
+
 // `beamtalk_package::content_hash::sha256_hex` is the shared leaf
 // [`content_hash_of`] and [`protocol_content_hash`] both hash through (the FFI
 // stub-tier fingerprint in `beamtalk_package::ffi_type_registry` uses it too).
@@ -659,10 +708,77 @@ pub(crate) fn sigint_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::fs;
+
+    // --- beam_is_well_formed (BT-5730) ---
+
+    /// The smallest container [`beam_is_well_formed`] accepts: an `AtU8`
+    /// chunk (5 bytes, so padded) and a `Code` chunk.
+    pub(crate) fn minimal_beam() -> Vec<u8> {
+        let mut body = b"BEAM".to_vec();
+        for (id, data) in [(b"AtU8", &b"\0\0\0\x01m"[..]), (b"Code", &[0u8; 8][..])] {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+            body.extend_from_slice(data);
+            body.resize(body.len().div_ceil(4) * 4, 0);
+        }
+        let mut beam = b"FOR1".to_vec();
+        beam.extend_from_slice(&u32::try_from(body.len()).unwrap().to_be_bytes());
+        beam.extend_from_slice(&body);
+        beam
+    }
+
+    #[test]
+    fn beam_is_well_formed_accepts_a_whole_container() {
+        assert!(beam_is_well_formed(&minimal_beam()));
+    }
+
+    #[test]
+    fn beam_is_well_formed_rejects_truncation_and_damage() {
+        let beam = minimal_beam();
+        // Truncated anywhere, header intact.
+        for cut in 12..beam.len() {
+            assert!(!beam_is_well_formed(&beam[..cut]), "cut at {cut}");
+        }
+        // Extended past the length the header records.
+        let mut longer = beam.clone();
+        longer.extend_from_slice(&[0; 4]);
+        assert!(!beam_is_well_formed(&longer));
+        // A chunk length that runs past the end.
+        let mut overrun = beam.clone();
+        overrun[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(!beam_is_well_formed(&overrun));
+        // No Code chunk.
+        let mut no_code = beam.clone();
+        let code = no_code.windows(4).position(|w| w == b"Code").unwrap();
+        no_code[code..code + 4].copy_from_slice(b"Junk");
+        assert!(!beam_is_well_formed(&no_code));
+        assert!(!beam_is_well_formed(b"garbage"));
+    }
+
+    /// A real beam from the installed OTP passes, and fails once truncated.
+    #[test]
+    fn beam_is_well_formed_accepts_a_real_otp_beam() {
+        let Ok(out) = beamtalk_workspace::erl_command()
+            .args([
+                "-noshell",
+                "-eval",
+                "io:format(\"~s\", [code:which(lists)]), halt().",
+            ])
+            .output()
+        else {
+            return;
+        };
+        let path = String::from_utf8_lossy(&out.stdout).into_owned();
+        let Ok(bytes) = fs::read(&path) else {
+            return;
+        };
+        assert!(beam_is_well_formed(&bytes), "{path}");
+        assert!(!beam_is_well_formed(&bytes[..bytes.len() - 100]));
+    }
 
     // --- write_atomic_file (BT-5017) ---
 

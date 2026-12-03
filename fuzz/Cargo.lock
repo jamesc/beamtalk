@@ -98,6 +98,7 @@ version = "0.6.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-cerl-doc",
+ "beamtalk-process",
  "camino",
  "dirs",
  "ecow",
@@ -119,6 +120,14 @@ dependencies = [
  "beamtalk-codegen",
  "beamtalk-core",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "beamtalk-process"
+version = "0.6.0"
+dependencies = [
+ "libc",
+ "windows-sys",
 ]
 
 [[package]]

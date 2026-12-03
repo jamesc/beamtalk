@@ -76,8 +76,17 @@ struct Args {
 }
 
 /// Entry point: parse CLI args, connect to the REPL, and start the MCP server.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // BT-5376: before the runtime's threads exist and before `--start` spawns
+    // `beamtalk repl` — on Windows that child (and the workspace node it
+    // detaches) would otherwise inherit copies of our stdio, i.e. the MCP
+    // client's pipes, and hold them open after us.
+    beamtalk_process::std_handles::disinherit_startup_handles();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
     // Log to stderr (stdout is the MCP stdio transport).
@@ -215,21 +224,26 @@ async fn resolve_port_and_cookie(
         .into())
 }
 
+/// The `beamtalk` that `--start` runs: the one beside this executable (the
+/// same install) when there is one, else `beamtalk` from PATH (BT-5411).
+fn beamtalk_launcher() -> std::path::PathBuf {
+    beamtalk_env::sibling_binary("beamtalk").unwrap_or_else(|| "beamtalk".into())
+}
+
 /// Start a beamtalk workspace for the current directory by running `beamtalk repl`.
 ///
 /// Shells out to `beamtalk repl --port 0 --idle-timeout N` with stdin closed so the
 /// process exits once the workspace node is up. The node continues running
 /// detached. The assigned port is read by **streaming** `beamtalk repl` stdout
 /// line-by-line until the port line appears, rather than waiting for the pipe to
-/// reach EOF. This is essential on Windows: the detached BEAM
-/// grandchild node inherits `beamtalk repl`'s stdout pipe handle (Rust spawns
-/// children with `bInheritHandles = TRUE` and Windows has no `CLOEXEC`), so the
-/// write end stays open after `beamtalk repl` itself exits. An EOF-based read
-/// (`.output()`) therefore blocks forever even though the workspace is fully up,
-/// which is what stalled `beamtalk-mcp --start` and timed out the MCP
-/// `initialize` handshake. Reading only until the port line decouples us from
-/// the leaked pipe; a bounded timeout makes a genuinely stuck boot fail loudly
-/// instead of hanging. The cookie is then read from workspace storage.
+/// reach EOF. On Windows, Rust spawns children with `bInheritHandles = TRUE`
+/// and there is no `CLOEXEC`, so a detached BEAM grandchild could inherit
+/// `beamtalk repl`'s stdout pipe handle and keep its write end open after
+/// `beamtalk repl` exits. Both binaries now clear the inherit flag on their
+/// own stdio first thing in `main` (`beamtalk_process::std_handles`, BT-5376),
+/// but reading only until the port line keeps this independent of that, and a
+/// bounded timeout makes a genuinely stuck boot fail loudly instead of
+/// hanging. The cookie is then read from workspace storage.
 async fn start_workspace(
     workspace_id: Option<&str>,
 ) -> Result<(u16, String, Option<String>), Box<dyn std::error::Error>> {
@@ -248,7 +262,11 @@ async fn start_workspace(
     // server's own stderr log) rather than piped: a piped stderr would face the
     // same Windows grandchild-handle-inheritance leak as stdout, and draining it
     // would be one more thing that can block boot.
-    let mut child = tokio::process::Command::new("beamtalk")
+    // The `beamtalk` of this install, beside this binary, not whichever comes
+    // first on PATH: another install there would start a workspace of another
+    // version (BT-5411). PATH is only the fallback for a lone `beamtalk-mcp`.
+    let beamtalk = beamtalk_launcher();
+    let mut child = tokio::process::Command::new(&beamtalk)
         .args([
             "repl",
             "--port",
@@ -262,11 +280,11 @@ async fn start_workspace(
         .spawn()
         .map_err(|e| -> Box<dyn std::error::Error> {
             if e.kind() == std::io::ErrorKind::NotFound {
-                "beamtalk not found on PATH — install beamtalk or start the workspace manually \
-                 with 'beamtalk repl'"
+                "beamtalk not found next to beamtalk-mcp or on PATH — install beamtalk or start \
+                 the workspace manually with 'beamtalk repl'"
                     .into()
             } else {
-                format!("Failed to run beamtalk: {e}").into()
+                format!("Failed to run {}: {e}", beamtalk.display()).into()
             }
         })?;
 

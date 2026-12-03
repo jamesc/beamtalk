@@ -271,10 +271,19 @@ freshly (re-)registered for a same-name class-group.
 rewrite_sites(undefined, []) ->
     {error, no_sites};
 rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
-    case validate_and_group_sites(DefinitionSite, ReferenceSites) of
-        {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
-        {error, _} = Err -> Err
-    end.
+    %% BT-5724: every site's class is locked from the source snapshot to the
+    %% last install, so a method save of one of them runs before or after the
+    %% whole rewrite, never between its read and its install (where it used to
+    %% be lost, or fail the batch as a stale snapshot).
+    %% (An `undefined` definition site matches no `#{class := _}` and is skipped.)
+    %% Each site's class and the other classes of its module, all reloaded.
+    Classes = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
+    beamtalk_repl_loader_support:with_module_classes_locked(Classes, fun() ->
+        case validate_and_group_sites(DefinitionSite, ReferenceSites) of
+            {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
+            {error, _} = Err -> Err
+        end
+    end).
 
 -doc """
 Run `rewrite_sites/2`'s own validation pass (grouping + the non-mutating
@@ -622,9 +631,7 @@ install_rewrite_group(Group, Compiled, Rest, DefinitionSite, InstalledRev) ->
             NewSourceStr = unicode:characters_to_list(NewSource),
             lists:foreach(
                 fun(#{name := Name}) ->
-                    beamtalk_workspace_meta:set_class_source(
-                        beamtalk_repl_loader_support:normalize_class_source_key(Name), NewSourceStr
-                    )
+                    beamtalk_repl_loader_support:store_class_source(Name, NewSourceStr)
                 end,
                 ClassNames
             ),

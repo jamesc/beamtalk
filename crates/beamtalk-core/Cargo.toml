@@ -15,6 +15,9 @@ keywords = ["compiler", "beam", "smalltalk", "erlang"]
 categories = ["compilers", "development-tools"]
 
 [dependencies]
+# why: BT-5629 — spawn sites that run on LSP background threads start their
+# child through `spawn_gate`, so shutdown's kill is final
+beamtalk-process.workspace = true
 ecow.workspace = true
 camino.workspace = true
 thiserror.workspace = true

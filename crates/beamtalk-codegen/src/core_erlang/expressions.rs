@@ -777,7 +777,10 @@ impl CoreErlangGenerator {
         // diagnostic in the fall-through below.
         if receiver.is_self() {
             let class_name = self.class_name();
-            let is_late = self.is_late_state_field(&class_name, field.name.as_str());
+            // BT-5352: a `late` read the method definitely assigned earlier
+            // cannot raise, so it is read bare like an eager field.
+            let is_late = self.is_late_state_field(&class_name, field.name.as_str())
+                && !self.definitely_assigned_reads.contains(&field.span);
             // BT-4121: inside a stateless loop that brackets its guarded
             // operators, the entry `State` is stale for the slow paths'
             // writes — read the live cell instead. (Never in hybrid

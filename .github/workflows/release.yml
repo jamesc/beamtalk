@@ -9,7 +9,8 @@
 #   1. `prepare` creates the GitHub release for the tag as a PRE-RELEASE (never
 #      latest), or reuses the one already there.
 #   2. Every target is built and attached to that pre-release: the four
-#      platform bundles with their `.sha256` files, the `.vsix`
+#      platform bundles with their `.sha256` files, `install.sh` with its
+#      `.sha256` (BT-5375), the `.vsix`
 #      (release-vscode.yml), the LiveView IDE archives (liveview-release.yml)
 #      and the desktop installers (desktop-release.yml).
 #   3. The IDE image is pushed as ghcr.io/<owner>/beamtalk-ide:rc-<sha>
@@ -25,12 +26,15 @@
 # scripts/ci/publish-guard.sh refuses any caller but promote.yml once the
 # repository variable RELEASE_PUBLISH_MODE is `promote`.
 #
-# While RELEASE_PUBLISH_MODE is unset (= `legacy`), promote.yml does nothing
-# and the `interim-*` jobs keep the old behaviour on a tag push: they publish
-# every channel and mark the release latest, as publishing the release by hand
-# used to. The owner sets RELEASE_PUBLISH_MODE=promote once the
-# `release-promotion` Environment exists (docs/development/releasing.md §
-# Promotion), which skips them.
+# scripts/ci/publish-mode.sh is the one parser of the variable (exact match,
+# fail closed, BT-5714): on a tag push the `publish-mode` job runs it, and the
+# `interim-*` jobs read its output, never the variable. Only an explicit
+# `legacy` keeps the old behaviour (promote.yml does nothing, and the
+# `interim-*` jobs publish every channel and mark the release latest without
+# the uat gate, as publishing the release by hand used to). Unset, empty or any
+# other value fails `publish-mode` and publishes nothing. The owner sets
+# RELEASE_PUBLISH_MODE=promote once the `release-promotion` Environment exists
+# (docs/development/releasing.md § Promotion).
 #
 # workflow_dispatch is a DRY RUN of the tag flow for a TEST tag (one not
 # starting with `v`, so it never starts the real flow and never collides with a
@@ -171,6 +175,32 @@ jobs:
               --notes "Release candidate built from ${SHA}. It stays a pre-release until the beamtalk-uat gate passes and it is promoted (ADR 0154 § 10). See CHANGELOG.md for what changed."
             echo "Created pre-release ${TAG}."
           fi
+
+  # ─── Installer (BT-5375) ──────────────────────────────────────────────
+  # The tagged commit's own install.sh and its checksum, so a candidate can be
+  # installed with the installer that ships with it (beamtalk-uat J1).
+  installer:
+    needs: prepare
+    permissions:
+      contents: write # gh release upload
+    # Pinned, not floating: ADR 0154 § 3.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Stage and attach install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          scripts/ci/stage-installer.sh dist-installer
+          gh release upload "${TAG}" dist-installer/install.sh dist-installer/install.sh.sha256 --clobber
 
   # ─── Full distribution (Linux x86_64) ─────────────────────────────────
   linux-x86_64:
@@ -533,9 +563,9 @@ jobs:
   # accepts `beamtalk-artifact` (BT-5303), and ADR 0154 § 3 drops the old type
   # with this switch.
   notify-uat:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
+    needs: [prepare, installer, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
     if: >-
-      ${{ !cancelled() && needs.prepare.result == 'success'
+      ${{ !cancelled() && needs.prepare.result == 'success' && needs.installer.result == 'success'
       && needs.linux-x86_64.result == 'success' && needs.macos-x86_64.result == 'success'
       && needs.macos-arm64.result == 'success' && needs.windows-x86_64.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
@@ -585,19 +615,43 @@ jobs:
           event-type: beamtalk-artifact
           client-payload: ${{ steps.uat.outputs.payload }}
 
-  # ═══ Interim publish, until RELEASE_PUBLISH_MODE=promote ════════════════
-  # The old behaviour, behind RELEASE_PUBLISH_MODE: on a tag push, while the
-  # variable is not `promote`, publish every channel and mark the release
-  # latest, as publishing the release by hand used to. Never on a dry run, and
-  # only once all four platform bundles are attached: no channel goes out for a
-  # release users cannot install.
-  # promote.yml (BT-5315) makes the same calls after verifying uat's verdict;
-  # it does nothing until the owner sets RELEASE_PUBLISH_MODE=promote, which
-  # skips these. Remove them once that has happened.
+  # ═══ Interim publish, only when RELEASE_PUBLISH_MODE=legacy ═════════════
+  # The old behaviour, behind RELEASE_PUBLISH_MODE: on a tag push, only when
+  # the variable is exactly `legacy` (an explicit opt-in), publish every
+  # channel and mark the release latest without the uat gate, as publishing the
+  # release by hand used to. Never on a dry run, and only once all four
+  # platform bundles are attached: no channel goes out for a release users
+  # cannot install.
+  # promote.yml (BT-5315) makes the same calls after verifying uat's verdict
+  # when the variable is `promote`. Remove these once that has happened.
+
+  # The one place release.yml reads the variable. An unset, empty or unknown
+  # value fails this job (and so the release run) with an error naming the
+  # accepted values; every interim job needs its `mode` output to be `legacy`.
+  # It runs on a dry run too, so a bad value shows up before a real tag.
+  publish-mode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/publish-mode.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read RELEASE_PUBLISH_MODE
+        id: mode
+        env:
+          RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
+        run: scripts/ci/publish-mode.sh
 
   interim-publish-vscode:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
+    needs: [prepare, publish-mode, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension]
+    if: ${{ github.event_name == 'push' && needs.publish-mode.outputs.mode == 'legacy' }}
     # write, not read: GitHub checks a called workflow's job permissions
     # statically, including its (skipped here) attach job.
     permissions:
@@ -610,8 +664,8 @@ jobs:
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
 
   interim-publish-ide-image:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, ide-image]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
+    needs: [prepare, publish-mode, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, ide-image]
+    if: ${{ github.event_name == 'push' && needs.publish-mode.outputs.mode == 'legacy' }}
     permissions:
       contents: read
       packages: write # retag <version> and latest
@@ -622,8 +676,8 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
 
   interim-publish-liveview-ide:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, liveview-ide]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
+    needs: [prepare, publish-mode, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, liveview-ide]
+    if: ${{ github.event_name == 'push' && needs.publish-mode.outputs.mode == 'legacy' }}
     # write, not read: GitHub checks a called workflow's job permissions
     # statically, including its (skipped here) attach job.
     permissions:
@@ -634,8 +688,8 @@ jobs:
       tag: ${{ needs.prepare.outputs.tag }}
 
   interim-publish-desktop:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, desktop-app]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
+    needs: [prepare, publish-mode, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, desktop-app]
+    if: ${{ github.event_name == 'push' && needs.publish-mode.outputs.mode == 'legacy' }}
     # write, not read: GitHub checks a called workflow's job permissions
     # statically, including its (skipped here) attach job.
     permissions:
@@ -651,10 +705,11 @@ jobs:
   # does not wait on the interim publishes: a Marketplace or ghcr problem must
   # not keep the toolchain from installers.
   interim-make-latest:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
+    needs: [prepare, publish-mode, installer, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote'
-      && needs.prepare.result == 'success'
+      ${{ !cancelled() && github.event_name == 'push'
+      && needs.publish-mode.result == 'success' && needs.publish-mode.outputs.mode == 'legacy'
+      && needs.prepare.result == 'success' && needs.installer.result == 'success'
       && needs.linux-x86_64.result == 'success' && needs.macos-x86_64.result == 'success'
       && needs.macos-arm64.result == 'success' && needs.windows-x86_64.result == 'success'
       && needs.vscode-extension.result == 'success' && needs.liveview-ide.result == 'success'
@@ -670,7 +725,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          echo "::notice::RELEASE_PUBLISH_MODE is not 'promote', so ${TAG} is promoted without the uat gate (interim: promote.yml takes over once it is 'promote')."
+          echo "::notice::RELEASE_PUBLISH_MODE is 'legacy' (explicit opt-in), so ${TAG} is promoted without the uat gate (promote.yml takes over once it is 'promote')."
           gh release edit "${TAG}" --prerelease=false --latest
 
   # ═══ Dry-run cleanup ════════════════════════════════════════════════════

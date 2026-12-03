@@ -318,7 +318,7 @@ fn scan_liveview(text: &str) -> Vec<Sent> {
             } else {
                 // Variable params map: the literal and `maybe_put_param`
                 // additions sit in the lines just above the call.
-                let window = lines_before(at, 8);
+                let window = lines_before(at, 10);
                 let mut k = elixir_map_keys(window);
                 k.extend(elixir_added_keys(window));
                 k

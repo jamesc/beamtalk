@@ -10,7 +10,8 @@ How the version flows at build time:
 - **Erlang:** `.app.src` files use `{vsn, {cmd, "escript ../../../scripts/version.escript"}}`.
 - **LiveView IDE (Elixir):** `editors/liveview/mix.exs` reads `VERSION` at compile time, so the `bt_attach` release/Docker tag tracks the toolchain version (BT-2514). It ships on its own release lane (BT-2512), not the core bundle.
 - **Build identity (BT-4812):** the same `build.rs` also emits `BEAMTALK_BUILD_ID`, the display string behind `--version`, the REPL banner, and the LSP/MCP server info. A tagged release prints `0.4.0`; edge and nightly builds print `0.4.0-edge+<sha> (<date>)` / `0.4.0-nightly+<sha> (<date>)` (`edge.yml` and `nightly.yml` set `BEAMTALK_BUILD_CHANNEL`); a local checkout prints `0.4.0-dev+<sha> (<date>)`, with `.dirty` after the sha when tracked files have uncommitted changes; a build with no git metadata prints the plain version. `BEAMTALK_BUILD_COMMIT` supplies the commit when there is no `.git`. It is display-only: compare `BEAMTALK_VERSION`, never `BEAMTALK_BUILD_ID`.
-- **Dev builds** (not on a git tag): version becomes `0.3.0-dev+<short sha>`.
+- **Edge / nightly builds** (`BEAMTALK_BUILD_CHANNEL` set, tagged or not): version becomes `0.3.0-edge+<short sha>` / `0.3.0-nightly+<short sha>`, in both `BEAMTALK_VERSION` and the Erlang app `vsn`, so a release built by that toolchain reports the same string as `beamtalk --version` in its provenance, `Beamtalk releaseInfo`, `Beamtalk version` and `bin/<name> version` (BT-5378). `beamtalk_build::compose_version` is the rule; `version.escript` applies it too, and a test runs the escript to keep them equal.
+- **Dev builds** (not on a git tag, no channel): version becomes `0.3.0-dev+<short sha>`.
 - **Release builds** (on a git tag): version is the clean `0.3.0`.
 
 The **Rust toolchain** is pinned in `rust-toolchain.toml`; update it there when upgrading Rust.
@@ -28,15 +29,15 @@ The **Rust toolchain** is pinned in `rust-toolchain.toml`; update it there when 
 A `v*` tag push runs `release.yml`, which **builds and attaches** but does not publish:
 
 1. `prepare` creates the GitHub release for the tag as a **pre-release** (never `latest`). An existing pre-release is reused.
-2. Every target is built from the tagged commit and attached to it: the four platform bundles and their `.sha256` files, the `.vsix` (`release-vscode.yml`), the LiveView IDE archives (`liveview-release.yml`) and the desktop installers (`desktop-release.yml`).
+2. Every target is built from the tagged commit and attached to it: the four platform bundles and their `.sha256` files, `install.sh` and `install.sh.sha256` (the tagged commit's installer, staged by `scripts/ci/stage-installer.sh`, the same step `edge.yml` and `nightly.yml` use; beamtalk-uat J1 fetches it from the release under test), the `.vsix` (`release-vscode.yml`), the LiveView IDE archives (`liveview-release.yml`) and the desktop installers (`desktop-release.yml`).
 3. The IDE image is pushed as `ghcr.io/jamesc/beamtalk-ide:rc-<full sha>` (`liveview-docker.yml`). Its digest is recorded in the job summary and sent as `ide_image`.
-4. `notify-uat` dispatches the payload below to beamtalk-uat.
+4. `notify-uat` (which waits for the `installer` job) dispatches the payload below to beamtalk-uat.
 
 Each channel workflow has two entry points, as inputs:
 
 | Workflow | Build-and-attach (tag flow) | Publish (promotion) |
 |----------|-----------------------------|---------------------|
-| `release-vscode.yml` | `attach_to_release` + `tag` | `publish` + `tag`: publishes the `.vsix` attached to the release to the Marketplace, without rebuilding |
+| `release-vscode.yml` | `attach_to_release` + `tag` | `publish` + `tag`: publishes the `.vsix` attached to the release to the Marketplace (only when `VSCODE_MARKETPLACE=on`), without rebuilding |
 | `liveview-release.yml` | `attach` + `tag` | `publish` + `tag`: re-hashes the attached `beamtalk-ide-*` archives against their sidecars |
 | `liveview-docker.yml` | `push_rc` (output `image`, pinned by digest) | `publish` + `image` + `version`: retags that digest as `<version>` and `latest`, without rebuilding |
 | `desktop-release.yml` | `attach` + `tag` | `publish` + `tag`: re-hashes the attached `beamtalk-desktop-*` installers against their sidecars |
@@ -51,12 +52,16 @@ The archives and installers have no channel of their own: users get them when th
 
 The previous night's IDE archives are removed when `publish-nightly` replaces the release, so for the minutes until `liveview-ide` finishes (or for good, if it fails) the release has none. A failed leg leaves a partial set, which the payload shows by its missing `beamtalk-ide-nightly-*` names.
 
+**Moving the rolling tag when workflows changed (BT-5742).** `scripts/ci/publish-rolling-release.sh` (used by `nightly.yml` and `edge.yml`) moves the `nightly`/`edge` tag with `PATCH git/refs/tags/<tag>`. The job's `GITHUB_TOKEN` cannot do that when the move brings in changes under `.github/workflows/`: that needs a `workflows` permission, which `GITHUB_TOKEN` never has and `permissions:` cannot grant. The call fails with `Resource not accessible by integration` (nightly run 46975686341, after #5969 and #5971). So the script falls back to deleting the tag and creating it afresh at the new commit, but only when the `PATCH` was refused with that message **and** the compare API shows files under `.github/workflows/` changed between the old tag and the new commit (any other refusal, such as a missing `contents: write`, keeps its own error and deletes nothing). Between the delete and the create the tag is absent and a published release can show as a draft, so `gh release edit --draft=false --prerelease` runs straight after the create: a short window in which `install.sh --nightly` can get a 404. If the create fails the old tag is put back and the release republished, and the job stays red; if the old sha cannot be read, nothing is deleted. Every other `PATCH` failure still stops with its own error. No new secret or App token is involved. **Assumption not yet seen on a real run:** that GitHub accepts creating a ref at a commit range that `PATCH` refused. If it does not, each such run goes red with the old tag restored, and the remaining options are a GitHub App token with `workflows` permission (a new long-lived secret, an owner decision) or publishing without moving a tag. Tests: `scripts/ci/test-publish-rolling-release.sh`.
+
 Edge carries no IDE archives.
 
-**Who may publish.** Every publish half first runs `scripts/ci/publish-guard.sh`, which reads the repository variable `RELEASE_PUBLISH_MODE`:
+**Who may publish.** Every publish half first runs `scripts/ci/publish-guard.sh`. Whether a release waits for the uat gate is set by the repository variable `RELEASE_PUBLISH_MODE`, which `scripts/ci/publish-mode.sh` parses for the guard, for `release.yml`'s `publish-mode` job and for `promote.yml`'s `publish-mode` job; no workflow compares the variable itself. It must be set to exactly one of two values:
 
-- unset or `legacy`: any caller may publish. On a tag push, once the four platform bundles are attached, `release.yml`'s `interim-*` jobs publish every channel, and once every lane is attached too they mark the release latest. `promote.yml` does nothing. This keeps the pre-BT-5313 behaviour until the owner switches over.
 - `promote`: only the `promote.yml` workflow on `main` may publish, and the `interim-*` jobs are skipped. `promote.yml` runs the publish halves and marks the release latest after uat passes (see [Promotion](#promotion-adr-0154--10-step-4)). The owner sets this once the `release-promotion` Environment is set up.
+- `legacy`: an **explicit opt-in to publishing without the uat gate**. Any caller may publish. On a tag push, once the four platform bundles are attached, `release.yml`'s `interim-*` jobs publish every channel, and once every lane is attached too they mark the release latest. `promote.yml` does nothing. This keeps the pre-BT-5313 behaviour; set it only on purpose.
+
+**The mode fails closed** (BT-5714). Unset, empty, or any other value (`Promote`, `promote ` with a trailing space, `legcy`) is an error that names the accepted values: on a tag push `release.yml`'s `publish-mode` job fails and the `interim-*` jobs do not run, `promote.yml` fails before `verify`, and every publish half (including the rolling `nightly` IDE archives) is refused. The candidate is still built and attached to its pre-release, and uat is still dispatched, but nothing is published until the owner sets the variable. The comparison is exact and case-sensitive. Check the live value with `gh variable get RELEASE_PUBLISH_MODE --repo jamesc/beamtalk`. To recover a release stopped this way, set the variable and then re-run the failed jobs: for `legacy`, of the tag's `release.yml` run (`publish-mode`, then the `interim-*` jobs); for `promote`, of the `Promote` run uat's `uat-gate` dispatch started (or wait for that dispatch if uat has not answered yet). A failed Promote `publish-mode` on a `uat-gate` dispatch also files a Linear Bug. Tests: `scripts/ci/test-publish-guard.sh`, which also fails if a workflow compares `vars.RELEASE_PUBLISH_MODE` anywhere but in a step's `env`.
 
 **Dry run.** `release.yml`'s `workflow_dispatch` takes a test `tag` (refused if it starts with `v`, so a dry run never touches a real candidate) and runs the tag flow for that tag's commit, but never publishes, never moves `latest` and never dispatches uat; it still builds the uat payload and shows it in the job summary. The image is pushed as `dryrun-<sha>`, never `rc-<sha>`. To test the workflow, dispatch it on your branch with a new test tag that does not start with `v`, e.g. `0.0.0-test.1`: the tag does not need to exist (it is created at the dispatched commit, and a tag not starting with `v` never starts the real flow). With `discard: true`, it afterwards records the pre-release's assets in the summary, then deletes the pre-release, the tag and the `dryrun-<sha>` image (best effort: it needs admin on the package).
 
@@ -70,14 +75,15 @@ The whole flow, once `RELEASE_PUBLISH_MODE` is `promote`:
    - `result` is `success`;
    - the tag still resolves to `sha`, and its release is still a published pre-release;
    - `run_id` is a completed, successful run of uat's `gate.yml` on uat's `main`, started by a `repository_dispatch`, titled `Gate · release · <version>` (so it gated this version), and started after the pre-release was created;
+   - that run's **own record of what it tested** matches (BT-5713). uat's `resolve` job downloads every asset once, hashes it and uploads the `beamtalk-artifact-<run_id>-<attempt>` artifact with a `manifest.json` (beamtalk-uat `lib/resolve.ts`, `schemas/manifest.ts`). The verifier downloads that artifact for the newest attempt no later than the run's latest one (a re-run of failed jobs keeps resolve's artifact; a full re-run makes a new one) and requires its `tag`, `version`, `sha`, `ide_image` and `{name: sha256}` map to equal the payload's exactly, `source: payload`, `channel: release` and no `unverified` assets. The payload is only a pointer to the run: a `uat-gate` whose hashes differ from what the run tested, for example after assets were replaced with `--clobber` and a new dispatch sent, is refused. The artifact is kept 7 days; after that a candidate needs a fresh Gate run. It is read with the repository secret `UAT_ACTIONS_READ_TOKEN` (a fine-grained token with **Actions: Read** on jamesc/beamtalk-uat) when that is set, else with `github.token`, which may not be allowed to download another repository's artifacts; a refused download refuses the promotion. The job summary shows the passing attempt and the artifact read, and lists the tag, sha and every asset hash the `release-promotion` approval is for;
    - `rc-<sha>` on ghcr resolves to `ide_image` (skipped when `ide_image` is `null`; the image is then not published either);
-   - every pre-release asset except the `.sha256` sidecars, re-downloaded and re-hashed, matches `assets`, and the set of names is the same: nothing added, nothing missing.
+   - every pre-release asset except the `.sha256` sidecars, re-downloaded and re-hashed, matches the tested hashes, and the set of names is the same: nothing added, nothing missing.
 
    A refusal fails the run and files a priority-2 Linear **Bug** in team BT, or comments on the open one for that tag. A non-`success` result is refused like the rest. uat triages its own reds, so that Bug is the record that the candidate did not go out.
 4. **Publish.** Once verified:
    - `liveview-release.yml` and `desktop-release.yml` re-check the IDE archives and installers against their sidecars.
    - Three jobs then wait for one approval of the `release-promotion` Environment:
-     - `release-vscode.yml` publishes the attached `.vsix` to the Marketplace, refusing if its sha256 is not the tested one.
+     - `release-vscode.yml` publishes the attached `.vsix` to the Marketplace, refusing if its sha256 is not the tested one. Skipped, with a notice, unless `VSCODE_MARKETPLACE=on`.
      - `liveview-docker.yml` retags the tested image digest as `<version>` and `latest`.
      - `make-latest` re-checks every asset's digest against the payload, records the promotion in the release notes and marks the release latest (no longer a pre-release).
 
@@ -94,6 +100,20 @@ The whole flow, once `RELEASE_PUBLISH_MODE` is `promote`:
 
 A refused waiver files no Bug: the person who started it is watching the run.
 
+### The Marketplace switch (`VSCODE_MARKETPLACE`)
+
+The project has no Marketplace token yet and does not publish to the VS Code Marketplace (BT-5740). The repository variable `VSCODE_MARKETPLACE` is the owner's switch, read only by `scripts/ci/vscode-marketplace.sh` (exact, lower case):
+
+| Value | Effect |
+|---|---|
+| `off`, or unset | The Marketplace publish job is skipped, with `::notice::Marketplace publish is off (VSCODE_MARKETPLACE=off); the .vsix is attached to the release`. No `VSCE_PAT` is needed and the `release-promotion` approval is not asked for it. |
+| `on` | The publish runs. A missing `VSCE_PAT` fails the run loudly. |
+| anything else (`On`, `true`, `off `) | The switch job fails, with an error that names `on` and `off`, and the Marketplace publish does not run. The rest of the run is unaffected: in `promote.yml` the other publish jobs still proceed, and the red `publish-vscode` job (and so no `notify-uat`) is the signal. |
+
+**Unset means `off`**, because publishing to an external store should be opt-in, and the cost of a wrong default is asymmetric: an unset variable that publishes would push a release to a public store, while one that skips only delays it. (`RELEASE_PUBLISH_MODE` fails closed on unset because it chooses which workflow may publish at all; here the safe action is simply not to publish.)
+
+Set it as a **repository** variable (not an Environment variable: the switch job has no Environment, so an Environment-scoped value is not seen and reads as unset). **Upgrade note:** an owner who already publishes in `legacy` mode must set `VSCODE_MARKETPLACE=on` or the Marketplace publish stops. The `.vsix` is built and attached to every GitHub release in both modes. The switch applies on both paths: `legacy` (`release.yml`'s `interim-publish-vscode`) and `promote` (`promote.yml`'s `publish-vscode`), which share the one job in `release-vscode.yml`. With the switch off, `publish-vscode` is skipped and `notify-uat` still runs. Tests: `scripts/ci/test-vscode-marketplace.sh` (`just test-vscode-marketplace`), which also fails if a workflow compares `vars.VSCODE_MARKETPLACE` anywhere but in a step's `env`.
+
 ### Owner setup: the `release-promotion` Environment
 
 These steps need repository admin. Do them in one sitting, with no `v*` tag pushed in between: once `VSCE_PAT` leaves the repository secrets, the interim Marketplace publish cannot run.
@@ -108,13 +128,15 @@ These steps need repository admin. Do them in one sitting, with no `v*` tag push
    ```
 2. **Deployment branches:** "Selected branches and tags" with exactly one rule, the branch `main`. No tag rules. Only `promote.yml` references the Environment, and `scripts/ci/publish-guard.sh` refuses any other caller in `promote` mode.
 3. **Required reviewers:** yourself. Leave "Prevent self-review" off so you can approve your own release. Keep the reviewer for the first three promotions. After that, removing it is your call; the Environment's branch rule and secrets stay either way.
-4. **Move the Marketplace token:** add `VSCE_PAT` as an Environment secret (`gh secret set VSCE_PAT --env release-promotion --repo jamesc/beamtalk`), then delete the repository secret (`gh secret delete VSCE_PAT --repo jamesc/beamtalk`). The publish job in `release-vscode.yml` reads it from the Environment when promote.yml passes `environment: release-promotion`. An LSP-only Marketplace publish (`release-vscode.yml` by hand) is refused in `promote` mode anyway.
+4. **Move the Marketplace token (only when the Marketplace is on):** skip this while `VSCODE_MARKETPLACE` is off or unset, as it is today: there is no token to move. When you start publishing, add `VSCE_PAT` as an Environment secret (`gh secret set VSCE_PAT --env release-promotion --repo jamesc/beamtalk`), then delete the repository secret (`gh secret delete VSCE_PAT --repo jamesc/beamtalk`). The publish job in `release-vscode.yml` reads it from the Environment when promote.yml passes `environment: release-promotion`. An LSP-only Marketplace publish (`release-vscode.yml` by hand) is refused in `promote` mode anyway. Then turn the switch on (step 9).
 5. **ghcr:** there is no ghcr secret to move. The `<version>`/`latest` retag uses `GITHUB_TOKEN` with `packages: write`, which cannot live in an Environment, so the retag job runs inside `release-promotion`. That gives it the approval and the `main` rule.
 
    **Residual risk:** this is not credential isolation. `release.yml` keeps `packages: write` on the same `beamtalk-ide` package for the `rc-<sha>` push and the dry-run cleanup, so a run with that grant could technically move `:latest` without the Environment. The interim retag job, which is skipped in `promote` mode, still declares the grant until BT-5394 removes the `interim-*` jobs. Full isolation needs a separate rc package, read-only Actions access on `beamtalk-ide`, and a retag PAT held only in the Environment. That is an owner decision, tracked as BT-5393.
 6. **Keep as repository secrets:** `UAT_DISPATCH_TOKEN` (`release.yml` sends `beamtalk-artifact` with it, `promote.yml` sends `beamtalk-promoted`) and `LINEAR_API_KEY` (the refusal Bug). The Apple signing secrets also stay: they are build secrets, not publish ones.
-7. **uat side:** beamtalk-uat's `BEAMTALK_STATUS_TOKEN` must have Contents: Read and write on jamesc/beamtalk, which `POST /dispatches` needs to send `uat-gate`.
-8. **Switch over last:** `gh variable set RELEASE_PUBLISH_MODE --body promote --repo jamesc/beamtalk` (a variable, not a secret). From the next tag on, the `interim-*` jobs are skipped and only `promote.yml` publishes.
+7. **Gate artifacts:** create a fine-grained token with **Actions: Read** on jamesc/beamtalk-uat only, and save it as the repository secret `UAT_ACTIONS_READ_TOKEN` (`gh secret set UAT_ACTIONS_READ_TOKEN --repo jamesc/beamtalk`). `promote.yml` reads the Gate run and its resolve manifest with it (BT-5713).
+8. **uat side:** beamtalk-uat's `BEAMTALK_STATUS_TOKEN` must have Contents: Read and write on jamesc/beamtalk, which `POST /dispatches` needs to send `uat-gate`.
+9. **When you start publishing to the Marketplace:** add `VSCE_PAT` as a `release-promotion` Environment secret (step 4) and set `gh variable set VSCODE_MARKETPLACE --body on --repo jamesc/beamtalk`. Until then nothing is needed: unset is `off`.
+10. **Switch over last:** `gh variable set RELEASE_PUBLISH_MODE --body promote --repo jamesc/beamtalk` (a variable, not a secret). From the next tag on, the `interim-*` jobs are skipped and only `promote.yml` publishes. Until then the variable must say `legacy` explicitly: an unset variable publishes nothing (see **The mode fails closed** above).
 
 To check before a real release: push a tag and watch for the `uat-gate` dispatch and the Promote run. The first three promotions stop for your approval, so nothing publishes unreviewed.
 
@@ -140,10 +162,10 @@ To check before a real release: push a tag and watch for the `uat-gate` dispatch
 | `tag` | `edge`, `nightly`, or the release tag |
 | `sha` | the commit the artifacts were built from (`GITHUB_SHA`; for a release, the tagged commit `prepare` resolves) |
 | `otp` | `min-major` / `max-major` read from `otp-support.toml` |
-| `assets` | asset name → sha256 for every asset on the release except `.sha256` sidecars; for a tag this includes the LiveView IDE archives, the desktop installers and the `.vsix` |
+| `assets` | asset name → sha256 for every asset on the release except `.sha256` sidecars; `install.sh` is in the map on every channel; for a tag this includes the LiveView IDE archives, the desktop installers and the `.vsix` |
 | `ide_image` | tags only: the `rc-<sha>` IDE image pinned by digest (`IDE_IMAGE`); absent if that image was not pushed |
 
-- **Timing.** `edge` and `nightly` dispatch after the rolling release is updated, and only from `main`. `release` dispatches from `notify-uat` on the tag push (not on `release: published`), after the VS Code, LiveView IDE, IDE image and desktop lanes, so the asset map is complete. It is gated on the four platform builds only: a failed lane contributes no assets but does not stop the dispatch. Each dispatch is its own job (`notify-uat`) so it can be re-run without rebuilding.
+- **Timing.** `edge` and `nightly` dispatch after the rolling release is updated, and only from `main`. `release` dispatches from `notify-uat` on the tag push (not on `release: published`), after the VS Code, LiveView IDE, IDE image and desktop lanes, so the asset map is complete. It is gated on the four platform builds and the `installer` job (`install.sh` is an asset J1 needs): a failed IDE, desktop or `.vsix` lane contributes no assets but does not stop the dispatch, a failed `installer` does. Each dispatch is its own job (`notify-uat`) so it can be re-run without rebuilding.
 - **Runner images.** `release.yml`, `edge.yml`, `nightly.yml`, `liveview-release.yml`, `desktop-release.yml`, `release-vscode.yml` and `liveview-docker.yml` pin `ubuntu-24.04` and `macos-15` (not `*-latest`), because uat tests each target on the image that built it. Bumping an image is a reviewed change on both sides.
 - **Legacy event.** `release.yml` no longer sends `beamtalk-release`, and beamtalk-uat's `gate.yml` now accepts only `beamtalk-artifact`: BT-5335 (beamtalk-uat#34) removed the legacy path. The release result comes back as the `uat-gate` dispatch from uat's `handshake.yml` once the Gate run concludes (see [Promotion](#promotion-adr-0154--10-step-4)).
-- The payload is tested by `scripts/ci/test-uat-dispatch-payload.sh`, the publish guard and asset check by `scripts/ci/test-publish-guard.sh`, and promotion's verifier by `scripts/ci/test_promote_verify.py` (`just test-promote-verify`).
+- The payload is tested by `scripts/ci/test-uat-dispatch-payload.sh`, the publish mode, the publish guard and asset check by `scripts/ci/test-publish-guard.sh`, and the Marketplace switch by `scripts/ci/test-vscode-marketplace.sh`, and promotion's verifier by `scripts/ci/test_promote_verify.py` (`just test-promote-verify`).

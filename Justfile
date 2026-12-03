@@ -361,8 +361,9 @@ web-setup:
     @echo "   install the esbuild + tailwind binaries (downloaded on first use)."
 
 # Run the LiveView IDE against a running workspace (Attach topology).
-# Discovers the workspace's node name + cookie via the CLI, exports
-# BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE, then starts Phoenix on :4000.
+# Discovers the workspace's node name + cookie file via the CLI, exports
+# BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE_FILE (a path, never the cookie:
+# BT-5730), then starts Phoenix on :4000.
 #   just web <workspace-name>
 [unix]
 web name:
@@ -385,7 +386,8 @@ web name:
       exit 1
     fi
     export BT_WORKSPACE_NODE="${node}"
-    export BT_WORKSPACE_COOKIE="$(cat "${cookie_file}")"
+    export BT_WORKSPACE_COOKIE_FILE="${cookie_file}"
+    unset BT_WORKSPACE_COOKIE
     export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
     echo "🌐 LiveView IDE → ${node}  (http://localhost:4000)"
     cd editors/liveview
@@ -393,7 +395,7 @@ web name:
 
 # Run the LiveView IDE as a NON-LOCALHOST authenticated front (ADR 0091).
 # Like `web`, but starts the server in prod mode behind OIDC + HTTPS, with the
-# dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (env), never
+# dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (a file), never
 # exposed to a browser. Distribution stays internal (co-located/loopback by
 # default; see docs/deployment/remote-liveview-ide.md for the private-interface
 # option). Prereqs (fail fast if missing):
@@ -419,11 +421,13 @@ web-remote name:
       echo "❌ Workspace cookie not found at ${cookie_file}" >&2
       exit 1
     fi
-    # The cookie is an infra secret shared between the two trusted hosts — it is
-    # set in the server's env and used ONLY for the Phoenix↔workspace dist link;
+    # The cookie is an infra secret shared between the two trusted hosts — the
+    # server reads it from the file (never from its env, which its children
+    # would inherit) and uses it ONLY for the Phoenix↔workspace dist link;
     # it is never placed in a page, assign, or URL (browser ↔ Phoenix is HTTPS).
     export BT_WORKSPACE_NODE="${node}"
-    export BT_WORKSPACE_COOKIE="$(cat "${cookie_file}")"
+    export BT_WORKSPACE_COOKIE_FILE="${cookie_file}"
+    unset BT_WORKSPACE_COOKIE
     export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
     export PHX_SERVER=true
     export MIX_ENV=prod
@@ -498,7 +502,7 @@ dist-liveview:
     mix phx.digest.clean --all
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Output "✅ LiveView IDE release ready in dist-liveview/"
-    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
+    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
     Write-Output "   (no bin\server equivalent — beamtalk-desktop-broker's Windows spawn path sets these directly, BT-2988)"
 
 # Usage: just dist-desktop-platform appimage,deb
@@ -1021,6 +1025,7 @@ lint-repo: \
     test-sign-macos-nested-binaries \
     test-uat-dispatch-payload \
     test-vs-elixir-nightly \
+    test-vscode-marketplace \
     test-workflow-paths
 
 # Lint (BT-5089): every `just <recipe>` and repo path named in the contributor docs
@@ -1066,7 +1071,7 @@ test-cache-keys:
 # and only approves and auto-merges patch/minor dependabot PRs.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1121,6 +1126,16 @@ test-publish-guard:
 test-publish-guard:
     @echo "test-publish-guard: skipped on Windows (covered by Linux CI)"
 
+# Test (BT-5740): vscode-marketplace.sh parses the VSCODE_MARKETPLACE owner switch
+# exactly, and the workflows honour `off` on the legacy and promote paths.
+[unix]
+test-vscode-marketplace:
+    @bash scripts/ci/test-vscode-marketplace.sh
+
+[windows]
+test-vscode-marketplace:
+    @echo "test-vscode-marketplace: skipped on Windows (covered by Linux CI)"
+
 # Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
 # tag, rc image or uat run do not match what uat tested, or whose result is not
 # success, against a fake GitHub.
@@ -1138,13 +1153,16 @@ test-uat-dispatch-payload:
 
 # Test (BT-5087): scripts/install.sh needs a verified checksum unless
 # --insecure-skip-checksum, replaces rather than overlays, and --uninstall works.
+# On Windows (Git Bash, named explicitly so a WSL `bash.exe` on PATH is never
+# picked, BT-5549) only the unwritable-prefix cases run: the fixture-release
+# cases need a tar.gz target.
 [unix]
 test-install-script:
     @bash scripts/ci/test-install.sh
 
 [windows]
 test-install-script:
-    @echo "test-install-script: skipped on Windows (covered by Linux CI)"
+    $git = Get-Command git -ErrorAction SilentlyContinue; $bash = if ($git) { Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe' } else { '' }; if (-not $bash -or -not (Test-Path $bash)) { $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe' }; if (-not (Test-Path $bash)) { Write-Error "test-install-script: Git Bash not found (looked beside git.exe and in $env:ProgramFiles\Git)"; exit 1 }; & $bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
@@ -2442,6 +2460,22 @@ test-runtime: build-stdlib
     @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @echo "✅ Runtime tests complete"
+
+# The EUnit modules for path confinement and git ops on the project root
+# (BT-5727): canonical paths, case folding, symlinks and line endings are
+# platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
+# and Windows, where the full `test-runtime` runs only nightly (BT-5746).
+# Run the path-confinement and git EUnit modules
+[unix]
+[working-directory: 'runtime']
+test-runtime-paths: build-stdlib
+    BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false \
+        --module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests
+
+[windows]
+[working-directory: 'runtime']
+test-runtime-paths: build-stdlib
+    @$env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; rebar3 eunit '--cover=false' '--module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests'; exit $LASTEXITCODE
 
 # EUnit test-isolation check (BT-4934): catches test modules that rely on state
 # another module left behind. MODE is one of:

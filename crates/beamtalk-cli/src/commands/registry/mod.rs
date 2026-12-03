@@ -11,7 +11,7 @@
 //! existing `beamtalk doc --site` generator
 //! (`crate::commands::doc::{renderer,layout,assets,site}`): hand-rolled
 //! HTML/CSS, no templating crate, same file-split convention. Reuses that
-//! module's index-parsing (`RegistryEntry`, `read_entry`, `list_all_entries`,
+//! module's index-parsing (`RegistryEntry`, `list_all_entries_recovering`,
 //! …) rather than re-implementing the `packages/<name>.toml` format.
 
 mod assets;
@@ -48,10 +48,6 @@ use renderer::{write_detail_page, write_index_page};
 pub fn run_site(index: &str, output_dir: &str) -> Result<()> {
     info!("Generating registry site");
     let output_path = Utf8PathBuf::from(output_dir);
-    fs::create_dir_all(&output_path)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to create output directory '{output_path}'"))?;
-
     // `registry site` runs outside any Beamtalk project, so there is no
     // project root to resolve a relative `--index` directory against —
     // the process's current directory stands in for it, matching how a
@@ -64,7 +60,13 @@ pub fn run_site(index: &str, output_dir: &str) -> Result<()> {
 
     let location = registry::classify_location(&cwd, index);
     let index_root = registry::ensure_index(&location, &cwd, false)?;
-    let entries = registry::list_all_entries(&index_root)?;
+    let (_, entries) = registry::list_all_entries_recovering(&location, &cwd, index_root)?;
+
+    // Validate the index before touching the file system: a failed command
+    // must not leave an empty output directory behind (BT-5400).
+    fs::create_dir_all(&output_path)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to create output directory '{output_path}'"))?;
 
     write_css(&output_path)?;
     write_index_page(&output_path, &entries)?;

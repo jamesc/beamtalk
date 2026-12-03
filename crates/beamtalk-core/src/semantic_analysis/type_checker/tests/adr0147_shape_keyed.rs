@@ -171,6 +171,35 @@ fn map_patterns_type_their_variables() {
     );
 }
 
+/// BT-5361: a map pattern nested in a tuple/list/`Result` position warns like a
+/// top-level one when no closed shape at that position names its key.
+#[test]
+fn nested_map_pattern_keys_warn() {
+    expects(
+        "  m: o :: Tuple(Symbol, #{#a => Integer}) => \
+           o match: [{#ok, #{#z => v}} -> v; _ -> 0]",
+        "`#z` is not a key of",
+    );
+    expects(
+        "  m: o :: List(#{#a => Integer}) => o match: [#(#{#z => v}) -> v; _ -> 0]",
+        "`#z` is not a key of",
+    );
+    // A destructure walks the same positions.
+    expects(
+        "  m: o :: Tuple(Symbol, #{#a => Integer}) => {_, #{#z => v}} := o. v",
+        "`#z` is not a key of",
+    );
+    silent(
+        "  m: o :: Tuple(Symbol, #{#a => Integer}) => \
+           o match: [{#ok, #{#a => v}} -> self takeInteger: v; _ -> 0]",
+    );
+    // An open shape may carry any key.
+    silent(
+        "  m: o :: Tuple(Symbol, #{#a => Integer, ...}) => \
+           o match: [{#ok, #{#z => v}} -> v; _ -> 0]",
+    );
+}
+
 #[test]
 fn union_receivers() {
     // Union of each member's result.

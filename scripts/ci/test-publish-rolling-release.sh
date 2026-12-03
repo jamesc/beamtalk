@@ -32,8 +32,21 @@ echo "$*" >> "$FAKE_LOG"
 case "$1 $2" in
   "api repos/o/r/git/ref/tags/edge")
     # FAKE_REF_ERR: the existence check fails with this message.
-    if [[ -n "${FAKE_REF_ERR:-}" ]]; then echo "gh: ${FAKE_REF_ERR}" >&2; exit 1; fi ;;
+    if [[ -n "${FAKE_REF_ERR:-}" ]]; then echo "gh: ${FAKE_REF_ERR}" >&2; exit 1; fi
+    # --jq .object.sha: the sha the tag points at now (recreate_tag keeps it).
+    if [[ "$*" == *--jq* ]]; then echo "${FAKE_OLD_SHA:-}"; fi ;;
+  "api repos/o/r/compare/"*)
+    # FAKE_COMPARE_COUNT: workflow files changed between the old and new sha.
+    echo "${FAKE_COMPARE_COUNT-1}" ;;
   "api -X")
+    # FAKE_DELETE_ERR / FAKE_POST_ERR_SHA: DELETE of the ref fails; POST fails
+    # only when it creates the ref at that sha (so a restore at another sha works).
+    if [[ "$*" == *"-X DELETE"* && -n "${FAKE_DELETE_ERR:-}" ]]; then
+      echo "gh: ${FAKE_DELETE_ERR}" >&2; exit 1
+    fi
+    if [[ "$*" == *"-X POST"* && -n "${FAKE_POST_ERR_SHA:-}" && "$*" == *"sha=${FAKE_POST_ERR_SHA}"* ]]; then
+      echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1
+    fi
     # FAKE_PATCH_ERR: PATCH of the tag ref fails with this message.
     if [[ "$*" == *"-X PATCH"* && -n "${FAKE_PATCH_ERR:-}" ]]; then
       echo "gh: ${FAKE_PATCH_ERR}" >&2; exit 1
@@ -96,12 +109,38 @@ check "missing ref: no PATCH" '! grep -q "^api -X PATCH" "$T/log"'
 FAKE_RELEASE_EXISTS=1 FAKE_REF_ERR="Resource not accessible by integration (HTTP 403)" run
 check "ref check failure: script fails" '[ "$RC" -ne 0 ]'
 check "ref check failure: no POST fall-through" '! grep -q "^api -X POST" "$T/log"'
-FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="Resource not accessible by integration (HTTP 403)" run
+FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="Server Error (HTTP 500)" run
 check "other PATCH failure: script fails" '[ "$RC" -ne 0 ]'
-check "other PATCH failure: no POST fall-through" '! grep -q "^api -X POST" "$T/log"'
+check "other PATCH failure: no delete or POST fall-through" '! grep -qE "^api -X (POST|DELETE)" "$T/log"'
 check "other PATCH failure: release notes not edited" '! grep -q "^release edit" "$T/log"'
-ERR_OUT="$(FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="Resource not accessible by integration (HTTP 403)" PATH="$T/bin:$PATH" FAKE_LOG="$T/log2" GITHUB_REPOSITORY=o/r bash "$SCRIPT" edge abc "t" "$T/notes.md" "$T/assets/new.tar.gz" 2>&1 || true)"
-check "other PATCH failure: own error reported" '[[ "$ERR_OUT" == *"Resource not accessible"* ]]'
+ERR_OUT="$(FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="Server Error (HTTP 500)" PATH="$T/bin:$PATH" FAKE_LOG="$T/log2" GITHUB_REPOSITORY=o/r bash "$SCRIPT" edge abc "t" "$T/notes.md" "$T/assets/new.tar.gz" 2>&1 || true)"
+check "other PATCH failure: own error reported" '[[ "$ERR_OUT" == *"Server Error"* ]]'
+
+# BT-5742: GITHUB_TOKEN may not update a ref when workflow files changed since
+# the last publish ("Resource not accessible by integration"). Only that
+# refusal falls back to delete + create; the release is then still refreshed.
+DENIED="Resource not accessible by integration (HTTP 403)"
+FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA=old999 run
+check "refused PATCH: recreated, script succeeds" '[ "$RC" -eq 0 ]'
+check "refused PATCH: tag deleted then created at the new sha" \
+  '[ "$(line_of "api -X PATCH")" -lt "$(line_of "api -X DELETE repos/o/r/git/refs/tags/edge")" ] && [ "$(line_of "api -X DELETE")" -lt "$(line_of "api -X POST repos/o/r/git/refs -f ref=refs/tags/edge -f sha=abc123")" ]'
+check "refused PATCH: published (not draft) right after the create, before assets are touched again" \
+  '[ "$(line_of "sha=abc123")" -lt "$(line_of "release edit edge --draft=false --prerelease")" ]'
+check "refused PATCH: release notes refreshed after" 'grep -q "^release edit edge --title" "$T/log"'
+check "refused PATCH: release itself never deleted" '! grep -q "^release delete " "$T/log"'
+FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA=old999 FAKE_POST_ERR_SHA=abc123 run
+check "refused PATCH, create fails: script fails" '[ "$RC" -ne 0 ]'
+check "refused PATCH, create fails: old tag put back" 'grep -q "^api -X POST repos/o/r/git/refs -f ref=refs/tags/edge -f sha=old999" "$T/log"'
+check "refused PATCH, create fails: release left published after the restore" \
+  '[ "$(line_of "sha=old999")" -lt "$(line_of "release edit edge --draft=false")" ] && [ "$(grep -c "^release edit" "$T/log")" -eq 1 ]'
+FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA=old999 FAKE_DELETE_ERR="$DENIED" run
+check "refused PATCH, delete fails: script fails without a POST" '[ "$RC" -ne 0 ] && ! grep -q "^api -X POST" "$T/log"'
+
+# Not a workflow move, or the old sha is unknown: no delete, the PATCH error stands.
+FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA=old999 FAKE_COMPARE_COUNT=0 run
+check "refused PATCH, no workflow change: fails without delete" '[ "$RC" -ne 0 ] && ! grep -qE "^api -X (DELETE|POST)" "$T/log"'
+FAKE_RELEASE_EXISTS=1 FAKE_PATCH_ERR="$DENIED" FAKE_OLD_SHA='' run
+check "refused PATCH, old sha unknown: fails without delete" '[ "$RC" -ne 0 ] && ! grep -qE "^api -X (DELETE|POST)" "$T/log"'
 
 # No release yet: tag placed, then the release created from it.
 FAKE_RELEASE_EXISTS=0 run

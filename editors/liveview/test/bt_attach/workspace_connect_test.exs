@@ -43,6 +43,19 @@ defmodule BtAttach.WorkspaceConnectTest do
     # moduledoc. The no-arg form tolerates an already-gone mock; the 1-arg
     # form raises {not_mocked, _} on it.
     on_exit(fn -> :meck.unload() end)
+    # BT-5730: these tests drive the cookie through BT_WORKSPACE_COOKIE, so
+    # clear the file setting (which wins) and the cookie the app adopted at
+    # boot, and put both back afterwards.
+    adopted = Workspace.adopted_cookie()
+    cookie_file = System.get_env("BT_WORKSPACE_COOKIE_FILE")
+    Workspace.restore_adopted_cookie(nil)
+    System.delete_env("BT_WORKSPACE_COOKIE_FILE")
+
+    on_exit(fn ->
+      Workspace.restore_adopted_cookie(adopted)
+      if cookie_file, do: System.put_env("BT_WORKSPACE_COOKIE_FILE", cookie_file)
+    end)
+
     :ok
   end
 
@@ -94,6 +107,34 @@ defmodule BtAttach.WorkspaceConnectTest do
 
       assert Workspace.connect() ==
                {:error, {:connect_failed, Workspace.node_name(), :ignored}}
+    end
+  end
+
+  describe "connect/0 — BT_WORKSPACE_COOKIE_FILE cannot be used (BT-5730)" do
+    test "a missing file fails the connect, and readiness says why" do
+      missing = Path.join(System.tmp_dir!(), "bt5730-none-#{System.unique_integer([:positive])}")
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", missing)
+      on_exit(fn -> System.delete_env("BT_WORKSPACE_COOKIE_FILE") end)
+
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(Node, :connect, fn _node -> flunk("must not connect without the cookie") end)
+
+      assert Workspace.connect() == {:error, {:cookie_unreadable, missing, :enoent}}
+      assert Workspace.readiness() == {:error, :cookie_unreadable}
+    end
+
+    test "an empty file fails the connect" do
+      path = Path.join(System.tmp_dir!(), "bt5730-empty-#{System.unique_integer([:positive])}")
+      File.write!(path, "\n")
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", path)
+
+      on_exit(fn ->
+        System.delete_env("BT_WORKSPACE_COOKIE_FILE")
+        File.rm(path)
+      end)
+
+      :meck.expect(Node, :alive?, fn -> true end)
+      assert Workspace.connect() == {:error, {:cookie_unreadable, path, :empty}}
     end
   end
 
@@ -245,11 +286,14 @@ defmodule BtAttach.WorkspaceConnectTest do
 
       on_exit(fn -> :meck.unload() end)
 
-      # Fake a reachable local epmd on the real port only — every other
-      # host/port (e.g. workspace_test.exs's own throwaway-listener tests, had
-      # they run concurrently) passes through to the real :gen_tcp.
+      # Fake a reachable local epmd on the real port only (4369, or whatever
+      # ERL_EPMD_PORT names, BT-5652) — every other host/port (e.g.
+      # workspace_test.exs's own throwaway-listener tests, had they run
+      # concurrently) passes through to the real :gen_tcp.
+      epmd_port = Workspace.epmd_port()
+
       :meck.expect(:gen_tcp, :connect, fn
-        _host, 4369, _opts, _timeout -> {:ok, :fake_epmd_socket}
+        _host, ^epmd_port, _opts, _timeout -> {:ok, :fake_epmd_socket}
         host, port, opts, timeout -> :meck.passthrough([host, port, opts, timeout])
       end)
 

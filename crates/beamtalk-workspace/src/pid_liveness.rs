@@ -13,7 +13,12 @@
 /// Check whether a process is alive by PID.
 ///
 /// On Unix: uses `kill(pid, 0)` — signal 0 tests process existence without
-/// sending a signal.
+/// sending a signal. On Linux a zombie (exited, not yet reaped by its
+/// parent) also counts as dead: it runs no code and holds no sockets or
+/// epmd registration. A detached BEAM node is re-parented to PID 1, and in
+/// a container whose PID 1 does not reap orphans a killed or stopped node
+/// stays a zombie for good, which made a crashed workspace look alive
+/// (BT-5401) and `workspace stop` wait out its timeout (BT-5398).
 /// On Windows: uses `OpenProcess` + `GetExitCodeProcess` to check for
 /// `STILL_ACTIVE`.
 /// On other platforms: returns `false` unconditionally (safe default).
@@ -27,7 +32,7 @@ pub fn is_process_alive(pid: u32) -> bool {
         // SAFETY: kill(2) with signal 0 is a standard existence check.
         let ret = unsafe { libc::kill(pid_i, 0) };
         if ret == 0 {
-            return true;
+            return !is_zombie(pid);
         }
         // EPERM means the process exists but we lack permission to signal it —
         // it is still alive.
@@ -61,6 +66,27 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
 }
 
+/// Whether `pid` is a zombie or dead task (`/proc/<pid>/stat` state `Z` or
+/// `X`). Always `false` off Linux, or when the state cannot be read.
+#[cfg(unix)]
+fn is_zombie(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                let state = beamtalk_process::proc_stat::field(&stat, 3)?;
+                Some(state == "Z" || state == "X")
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Read the process start time for the given PID.
 ///
 /// Returns `None` if the process doesn't exist, the start time can't be read,
@@ -85,12 +111,8 @@ pub fn proc_start_time(pid: u32) -> Option<u64> {
     {
         let stat_path = format!("/proc/{pid}/stat");
         let content = std::fs::read_to_string(stat_path).ok()?;
-        // Fields are space-separated, but comm (field 2) may contain spaces/parens.
-        // Find the LAST ')' to handle pathological comm names.
-        let after_comm = content.rsplit_once(')')?.1;
-        // Fields after comm: state(3), ppid(4), ... starttime is field 22 (1-indexed),
-        // which is the 20th field after comm (fields 3..22 = 20 fields).
-        let starttime_str = after_comm.split_whitespace().nth(19)?;
+        // starttime is field 22 (1-indexed, per proc(5)).
+        let starttime_str = beamtalk_process::proc_stat::field(&content, 22)?;
         starttime_str.parse::<u64>().ok()
     }
 
@@ -219,8 +241,9 @@ pub fn still_same_process(pid: u32, expected_start_time: Option<u64>) -> bool {
 /// Terminate a process by PID. The one implementation behind
 /// `beamtalk workspace stop --force` and the desktop broker's orphan reaper.
 ///
-/// - **Unix:** with `grace = None`, `SIGKILL` at once (if `is_target()` holds).
-///   With `Some(grace)`, `SIGTERM`, wait up to `grace` for it to exit (the
+/// - **Unix:** nothing is signalled unless `is_target()` holds. With
+///   `grace = None`, `SIGKILL` at once. With `Some(grace)`, `SIGTERM`, wait
+///   up to `grace` for it to exit (the
 ///   shared `beamtalk_process::escalate` policy, BT-5195), then `SIGKILL` if
 ///   the process is still alive and `is_target()` still holds (the `SIGTERM`
 ///   result is ignored; a failure of the final kill is what is reported).
@@ -261,6 +284,14 @@ pub fn kill_process(
                 format!("PID {pid} too large for platform"),
             )
         })?;
+        // Identity check before any signal: a recycled PID must receive
+        // neither the SIGTERM nor the SIGKILL. (Checking only before the
+        // SIGKILL let the grace path SIGTERM an unrelated process; a test
+        // hid it because the signalled child, left unreaped, still looked
+        // alive until zombies counted as dead.)
+        if !is_target() {
+            return Ok(());
+        }
         if let Some(grace) = grace {
             let outcome = beamtalk_process::escalate::terminate_and_wait(
                 grace,
@@ -364,6 +395,22 @@ mod tests {
         // u32::MAX cannot be converted to i32, so the early `return false` on the
         // i32::try_from branch fires before any syscall.
         assert!(!is_process_alive(u32::MAX));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreaped_exited_child_is_not_alive() {
+        // BT-5401/BT-5398: an exited process its parent has not reaped is a
+        // zombie, and `kill(pid, 0)` still succeeds for it.
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !is_zombie(pid) {
+            assert!(std::time::Instant::now() < deadline, "child never exited");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!is_process_alive(pid), "a zombie must not count as alive");
+        child.wait().unwrap();
     }
 
     #[test]

@@ -1,0 +1,19 @@
+{
+  "description": "Which epmd port a client talks to, given the ERL_EPMD_PORT value (BT-5652). A valid non-zero port (1-65535, surrounding whitespace ignored) is used; unset, blank, zero, out-of-range or non-numeric falls back to epmd's default 4369. Rust beamtalk_workspace::epmd::parse_epmd_port and Elixir BtAttach.Workspace.parse_epmd_port/1 both read this file.",
+  "default_port": 4369,
+  "cases": [
+    { "name": "unset", "value": null, "port": 4369 },
+    { "name": "empty", "value": "", "port": 4369 },
+    { "name": "blank", "value": "   ", "port": 4369 },
+    { "name": "private port", "value": "28943", "port": 28943 },
+    { "name": "surrounding whitespace", "value": " 28943 ", "port": 28943 },
+    { "name": "lowest port", "value": "1", "port": 1 },
+    { "name": "highest port", "value": "65535", "port": 65535 },
+    { "name": "zero", "value": "0", "port": 4369 },
+    { "name": "one past the highest", "value": "65536", "port": 4369 },
+    { "name": "far out of range", "value": "70000", "port": 4369 },
+    { "name": "negative", "value": "-1", "port": 4369 },
+    { "name": "non-numeric", "value": "nope", "port": 4369 },
+    { "name": "trailing junk", "value": "12x", "port": 4369 }
+  ]
+}

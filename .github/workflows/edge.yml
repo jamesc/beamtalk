@@ -229,9 +229,7 @@ jobs:
           # Publish the installer from this commit next to the tarballs, with a
           # checksum, so scripts/refresh-edge.sh can verify it before running
           # it (BT-4833).
-          mkdir -p dist-installer
-          cp scripts/install.sh dist-installer/install.sh
-          (cd dist-installer && sha256sum install.sh > install.sh.sha256)
+          scripts/ci/stage-installer.sh dist-installer
 
           cat > edge-notes.md <<NOTES
           Rolling per-merge build from \`main\` at ${DATE}.

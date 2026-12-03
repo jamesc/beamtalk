@@ -266,6 +266,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
             scripts/ci/verify-release-assets.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false

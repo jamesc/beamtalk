@@ -19,14 +19,32 @@ Runs on the workspace node (where the `.bt` working tree lives). The git
 working tree is resolved from `beamtalk_workspace_meta:get_metadata/0` →
 `project_path`.
 
-Every git command runs with cwd = the *git repository toplevel* (resolved from
-`project_path` via `git rev-parse --show-toplevel`), not the workspace project
-directory. `git status --porcelain` reports paths relative to the toplevel, and
-`git restore`/`git add` resolve pathspecs relative to cwd; pinning both the
-listing and the mutating ops to the toplevel keeps the paths the Changes pane
-surfaces identical to the pathspecs revert/stage/unstage receive. This matters
-when the project root is a *subdirectory* of the repo; when the
-project root *is* the repo root the two coincide.
+== Scope: the project, not the repository (BT-5727) ==
+
+Every git command runs with cwd = the workspace *project root*, and every path
+in and out of this module is relative to it. When the project is a
+subdirectory of a larger repository (a monorepo, or a package beside others),
+nothing outside the project is listed, diffed, staged, reverted or committed:
+
+* `git_status/0` and `git_log/1` are limited to the project (`-- .`), and
+  status paths, which git prints relative to the repository toplevel, are
+  stripped of the project's prefix (`git rev-parse --show-prefix`, cached in
+  `beamtalk_workspace_meta`).
+* A path argument is resolved against the project root by
+  `beamtalk_repl_paths:resolve/2`: relative, no `..`, and still inside the root
+  once symlinks are followed (`beamtalk_workspace_file:path_inside/2`, which
+  ignores case on a case-insensitive file system). It reaches git as a literal
+  pathspec relative to the project root, and git itself refuses a pathspec
+  beyond a symbolic link.
+* `git_diff/1` and `git_revert_file/1` accept only a path `git_status/0`
+  reports.
+* `git_commit/1` refuses while the index holds a staged change outside the
+  project, so a commit never carries files the panel did not show. The check
+  reads the index before `git commit` runs: a pre-commit hook that stages more
+  files, or a concurrent `git add`, can still widen that commit.
+
+Whole-repository scope is not offered: a workspace edits its own project, and
+the rest of the repository is for the user's own git tools.
 
 == Operations ==
 
@@ -74,7 +92,8 @@ never crashed.
     %% they drive a real git repo without the workspace_meta
     %% gen_server, exercising cwd/pathspec consistency end to end.
     run_git_in/3,
-    repo_toplevel/2
+    repo_prefix/2,
+    project_relative/2
 ]).
 -endif.
 
@@ -107,14 +126,78 @@ spaces or unicode are handled without whitespace splitting.
 """.
 -spec git_status() -> {ok, map()} | {error, #beamtalk_error{}}.
 git_status() ->
-    case run_git(git_status, [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>]) of
+    with_project(git_status, fun(Project) -> project_status(git_status, Project) end).
+
+%% Status of the project's files only, paths relative to the project root. When
+%% the whole project directory is untracked, git lists it as one `<prefix>`
+%% entry, which names no file inside the project, so status is asked again with
+%% every untracked file listed.
+-spec project_status(atom(), project()) -> {ok, map()} | {error, #beamtalk_error{}}.
+project_status(Selector, #{prefix := Prefix} = Project) ->
+    case status_in(Selector, Project, []) of
+        {ok, #{files := Files} = Status} when Prefix =/= <<>> ->
+            case lists:any(fun(#{path := P}) -> P =:= Prefix end, Files) of
+                true ->
+                    strip_status(
+                        status_in(Selector, Project, [<<"--untracked-files=all">>]), Prefix
+                    );
+                false ->
+                    {ok, strip_status(Status, Prefix)}
+            end;
+        Other ->
+            Other
+    end.
+
+-spec status_in(atom(), project(), [binary()]) -> {ok, map()} | {error, #beamtalk_error{}}.
+status_in(Selector, #{prefix := Prefix} = Project, Extra) ->
+    Args =
+        [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>] ++ Extra ++
+            project_pathspec(Prefix),
+    case run_git_at(Selector, Args, Project) of
         {ok, Stdout, 0} ->
             {ok, parse_status(Stdout)};
         {ok, Stdout, Code} ->
-            {error, exit_error(git_status, Code, with_stderr(<<"git status failed">>, Stdout))};
+            {error, exit_error(Selector, Code, with_stderr(<<"git status failed">>, Stdout))};
         {error, _} = Err ->
             Err
     end.
+
+%% Status paths come back relative to the repository toplevel: keep the
+%% project's, relative to the project root.
+-spec strip_status
+    (map(), binary()) -> map();
+    ({ok, map()} | {error, #beamtalk_error{}}, binary()) ->
+        {ok, map()} | {error, #beamtalk_error{}}.
+strip_status({ok, Status}, Prefix) ->
+    {ok, strip_status(Status, Prefix)};
+strip_status({error, _} = Err, _Prefix) ->
+    Err;
+strip_status(#{files := Files} = Status, Prefix) ->
+    Status#{
+        files => [
+            File#{path => Rel}
+         || #{path := P} = File <- Files, {ok, Rel} <- [project_relative(Prefix, P)]
+        ]
+    }.
+
+%% `Path` (relative to the repository toplevel) relative to the project root,
+%% or `error` when it is not below the project.
+-spec project_relative(binary(), binary()) -> {ok, binary()} | error.
+project_relative(<<>>, Path) ->
+    {ok, Path};
+project_relative(Prefix, Path) ->
+    Size = byte_size(Prefix),
+    case Path of
+        <<Prefix:Size/binary, Rel/binary>> when Rel =/= <<>> -> {ok, Rel};
+        _ -> error
+    end.
+
+%% `-- .` limits a command to the project directory (the cwd). At the
+%% repository root it would change nothing but `git log`'s history
+%% simplification, so it is left off there.
+-spec project_pathspec(binary()) -> [binary()].
+project_pathspec(<<>>) -> [];
+project_pathspec(_Prefix) -> [<<"--">>, <<".">>].
 
 -doc """
 Unified diff for a single path: working-tree-vs-HEAD and staged-vs-HEAD.
@@ -124,9 +207,15 @@ through verbatim. An empty binary means no change on that side.
 """.
 -spec git_diff(binary()) -> {ok, map()} | {error, #beamtalk_error{}}.
 git_diff(Path) when is_binary(Path) ->
-    case run_git(git_diff, [<<"diff">>, <<"--">>, Path]) of
+    with_reported_path(git_diff, Path, fun(Project) -> diff(Project, Path) end);
+git_diff(_Path) ->
+    {error, arg_error(git_diff, <<"path must be a String">>)}.
+
+-spec diff(project(), binary()) -> {ok, map()} | {error, #beamtalk_error{}}.
+diff(Project, Path) ->
+    case run_git_at(git_diff, [<<"diff">>, <<"--">>, Path], Project) of
         {ok, WorktreeDiff, 0} ->
-            case run_git(git_diff, [<<"diff">>, <<"--staged">>, <<"--">>, Path]) of
+            case run_git_at(git_diff, [<<"diff">>, <<"--staged">>, <<"--">>, Path], Project) of
                 {ok, StagedDiff, 0} ->
                     {ok, #{worktree => WorktreeDiff, staged => StagedDiff}};
                 {ok, StagedOut, Code} ->
@@ -141,9 +230,7 @@ git_diff(Path) when is_binary(Path) ->
             {error, exit_error(git_diff, Code, with_stderr(<<"git diff failed">>, WorktreeOut))};
         {error, _} = Err ->
             Err
-    end;
-git_diff(_Path) ->
-    {error, arg_error(git_diff, <<"path must be a String">>)}.
+    end.
 
 -doc """
 The most recent `Count` commits.
@@ -158,15 +245,17 @@ git_log(Count) when is_integer(Count), Count > 0 ->
     %% contains a literal US byte, the trailing fields rejoin unambiguously into
     %% the subject (parse_log_record reassembles everything past the 4th field).
     Format = <<"--format=%H", ?FS, "%h", ?FS, "%an", ?FS, "%aI", ?FS, "%s", ?RS>>,
-    Args = [<<"log">>, <<"-n">>, integer_to_binary(Count), Format],
-    case run_git(git_log, Args) of
-        {ok, Stdout, 0} ->
-            {ok, parse_log(Stdout)};
-        {ok, Stdout, Code} ->
-            {error, exit_error(git_log, Code, with_stderr(<<"git log failed">>, Stdout))};
-        {error, _} = Err ->
-            Err
-    end;
+    with_project(git_log, fun(#{prefix := Prefix} = Project) ->
+        Args = [<<"log">>, <<"-n">>, integer_to_binary(Count), Format | project_pathspec(Prefix)],
+        case run_git_at(git_log, Args, Project) of
+            {ok, Stdout, 0} ->
+                {ok, parse_log(Stdout)};
+            {ok, Stdout, Code} ->
+                {error, exit_error(git_log, Code, with_stderr(<<"git log failed">>, Stdout))};
+            {error, _} = Err ->
+                Err
+        end
+    end);
 git_log(_Count) ->
     {error, arg_error(git_log, <<"count must be a positive Integer">>)}.
 
@@ -177,18 +266,23 @@ git_log(_Count) ->
 -doc "Stage a single path (`git add -- <path>`). Returns `{ok, nil}`.".
 -spec git_stage(binary()) -> {ok, nil} | {error, #beamtalk_error{}}.
 git_stage(Path) when is_binary(Path) ->
-    mutate(git_stage, [<<"add">>, <<"--">>, Path], <<"git add failed">>);
+    with_project_path(git_stage, Path, fun(Project) ->
+        mutate(git_stage, [<<"add">>, <<"--">>, Path], <<"git add failed">>, Project)
+    end);
 git_stage(_Path) ->
     {error, arg_error(git_stage, <<"path must be a String">>)}.
 
 -doc "Unstage a single path (`git restore --staged -- <path>`). Returns `{ok, nil}`.".
 -spec git_unstage(binary()) -> {ok, nil} | {error, #beamtalk_error{}}.
 git_unstage(Path) when is_binary(Path) ->
-    mutate(
-        git_unstage,
-        [<<"restore">>, <<"--staged">>, <<"--">>, Path],
-        <<"git restore --staged failed">>
-    );
+    with_project_path(git_unstage, Path, fun(Project) ->
+        mutate(
+            git_unstage,
+            [<<"restore">>, <<"--staged">>, <<"--">>, Path],
+            <<"git restore --staged failed">>,
+            Project
+        )
+    end);
 git_unstage(_Path) ->
     {error, arg_error(git_unstage, <<"path must be a String">>)}.
 
@@ -206,7 +300,21 @@ git_commit(Message) when is_binary(Message) ->
         <<>> ->
             {error, arg_error(git_commit, <<"commit message must not be empty">>)};
         _ ->
-            mutate(git_commit, [<<"commit">>, <<"-m">>, Message], <<"git commit failed">>)
+            with_project(git_commit, fun(Project) ->
+                case staged_outside(Project) of
+                    {ok, []} ->
+                        mutate(
+                            git_commit,
+                            [<<"commit">>, <<"-m">>, Message],
+                            <<"git commit failed">>,
+                            Project
+                        );
+                    {ok, Outside} ->
+                        {error, outside_staged_error(Outside)};
+                    {error, _} = Err ->
+                        Err
+                end
+            end)
     end;
 git_commit(_Message) ->
     {error, arg_error(git_commit, <<"commit message must be a String">>)}.
@@ -224,17 +332,25 @@ The human counterpart to the agent ChangeLog `revert:`. Returns `{ok, nil}`.
 git_revert_file(Path) when is_binary(Path) ->
     %% `git restore -- <dir>` discards every change under the directory; this op
     %% reverts one file (BT-5205).
-    case is_one_tracked_file(git_revert_file, Path) of
-        {ok, true} ->
-            mutate(git_revert_file, [<<"restore">>, <<"--">>, Path], <<"git restore failed">>);
-        {ok, false} ->
-            {error,
-                arg_error(
-                    git_revert_file, <<"path is not one tracked file; revert one file at a time">>
-                )};
-        {error, _} = Err ->
-            Err
-    end;
+    with_reported_path(git_revert_file, Path, fun(Project) ->
+        case is_one_tracked_file(git_revert_file, Path, Project) of
+            {ok, true} ->
+                mutate(
+                    git_revert_file,
+                    [<<"restore">>, <<"--">>, Path],
+                    <<"git restore failed">>,
+                    Project
+                );
+            {ok, false} ->
+                {error,
+                    arg_error(
+                        git_revert_file,
+                        <<"path is not one tracked file; revert one file at a time">>
+                    )};
+            {error, _} = Err ->
+                Err
+        end
+    end);
 git_revert_file(_Path) ->
     {error, arg_error(git_revert_file, <<"path must be a String">>)}.
 
@@ -245,9 +361,11 @@ git_revert_file(_Path) ->
 %% present or deleted. A conflicted file is listed once per stage, so the
 %% entries are de-duplicated. Nothing is listed for an untracked path; that is
 %% not a file to revert either, so `git restore` is never run on it.
--spec is_one_tracked_file(atom(), binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
-is_one_tracked_file(Selector, Path) ->
-    case run_git(Selector, [<<"ls-files">>, <<"-z">>, <<"--">>, Path]) of
+%% `git ls-files` prints paths relative to the cwd, the project root.
+-spec is_one_tracked_file(atom(), binary(), project()) ->
+    {ok, boolean()} | {error, #beamtalk_error{}}.
+is_one_tracked_file(Selector, Path, Project) ->
+    case run_git_at(Selector, [<<"ls-files">>, <<"-z">>, <<"--">>, Path], Project) of
         {ok, Stdout, 0} ->
             {ok, lists:usort(binary:split(Stdout, <<0>>, [global, trim_all])) =:= [Path]};
         {ok, Stdout, Code} ->
@@ -260,9 +378,75 @@ is_one_tracked_file(Selector, Path) ->
 %%% Mutating helper
 %%% ============================================================================
 
--spec mutate(atom(), [binary()], binary()) -> {ok, nil} | {error, #beamtalk_error{}}.
-mutate(Selector, Args, FailMsg) ->
-    case run_git(Selector, Args) of
+%% Repository-relative paths of every change staged outside the project (none
+%% when the project is the repository root). `--no-renames` lists both sides of
+%% a rename, so a file moved into the project from outside counts as outside.
+-spec staged_outside(project()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+staged_outside(#{prefix := <<>>}) ->
+    {ok, []};
+staged_outside(#{prefix := Prefix} = Project) ->
+    %% `diff.relative=false`: a user's `diff.relative=true` would otherwise
+    %% print only the project's paths, relative to the cwd. Set with `-c`
+    %% rather than `--no-relative`, which needs git 2.28 or later.
+    Args = [
+        <<"-c">>,
+        <<"diff.relative=false">>,
+        <<"diff">>,
+        <<"--cached">>,
+        <<"--name-only">>,
+        <<"--no-renames">>,
+        <<"-z">>
+    ],
+    case run_git_at(git_commit, Args, Project) of
+        {ok, Stdout, 0} ->
+            {ok, [P || P <- split_nul(Stdout), project_relative(Prefix, P) =:= error]};
+        {ok, Stdout, Code} ->
+            {error,
+                exit_error(git_commit, Code, with_stderr(<<"git diff --cached failed">>, Stdout))};
+        {error, _} = Err ->
+            Err
+    end.
+
+-spec outside_staged_error([binary()]) -> #beamtalk_error{}.
+outside_staged_error(Outside0) ->
+    %% A path is bytes and need not be UTF-8; the error's text must be.
+    Outside = [printable(P) || P <- Outside0],
+    Shown = lists:sublist(Outside, 5),
+    More =
+        case length(Outside) > length(Shown) of
+            true -> <<", ...">>;
+            false -> <<>>
+        end,
+    beamtalk_error:with_details(
+        beamtalk_error:with_hint(
+            beamtalk_error:with_message(
+                beamtalk_error:new(invalid_argument, 'Git', git_commit),
+                iolist_to_binary([
+                    <<
+                        "the index holds staged changes outside the project (paths relative to "
+                        "the repository root): "
+                    >>,
+                    lists:join(<<", ">>, Shown),
+                    More
+                ])
+            ),
+            <<"Unstage them, or commit them with git outside the workspace.">>
+        ),
+        #{paths => Outside}
+    ).
+
+%% `Bin` as valid UTF-8 text: unchanged when it already is, else read as
+%% Latin-1 (every byte sequence is), as `git-diff` does with its text.
+-spec printable(binary()) -> binary().
+printable(Bin) ->
+    case unicode:characters_to_binary(Bin) of
+        Text when is_binary(Text) -> Text;
+        _ -> unicode:characters_to_binary(Bin, latin1)
+    end.
+
+-spec mutate(atom(), [binary()], binary(), project()) -> {ok, nil} | {error, #beamtalk_error{}}.
+mutate(Selector, Args, FailMsg, Project) ->
+    case run_git_at(Selector, Args, Project) of
         {ok, _Stdout, 0} ->
             {ok, nil};
         {ok, Stdout, Code} ->
@@ -275,78 +459,121 @@ mutate(Selector, Args, FailMsg) ->
 %%% Subprocess execution (ADR 0051 — reuses the beamtalk_exec port)
 %%% ============================================================================
 
-%% Run `git` with the given argument list at the git repository toplevel,
-%% blocking until the child exits. Returns the combined stdout (verbatim
-%% bytes — NULs and newlines preserved) plus the exit code, or a structured
-%% error when the project path is missing, `git` is absent, or the call times
-%% out. stderr is captured and folded into error messages.
+%% Run `git` with the given argument list in the project root, blocking until
+%% the child exits. Returns the combined stdout (verbatim bytes — NULs and
+%% newlines preserved) plus the exit code, or a structured error when the
+%% project path is missing, `git` is absent, or the call times out. stderr is
+%% captured and folded into error messages.
 %%
-%% Every git command runs with cwd = the repository toplevel (resolved via
-%% `git rev-parse --show-toplevel` from the workspace project dir), not the
-%% project subdir. `git status --porcelain` reports paths relative to the repo
-%% toplevel, and `git restore`/`git add` resolve pathspecs relative to cwd; by
-%% pinning cwd to the toplevel for *both* the status (listing) and the mutating
-%% ops, the paths surfaced by the Changes pane match the pathspecs handed to
-%% revert/stage/unstage. When the project root *is* the repo root the two
-%% coincide; when it is a subdirectory (e.g. `examples/getting-started` inside
-%% the `beamtalk` repo) this prevents the path from being re-prefixed and
-%% matching nothing.
-%%
-%% The toplevel is static for a given project path, so it is resolved once and
-%% cached in beamtalk_workspace_meta (keyed by project path), removing the
-%% per-op `rev-parse` spawn on the hot read path. The cache
-%% self-invalidates when the project path changes (the keyed lookup misses).
--spec run_git(atom(), [binary()]) ->
-    {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
-run_git(Selector, Args) ->
+%% Every command runs with cwd = the project root, so a pathspec names a file
+%% relative to it and `-- .` limits a command to it (BT-5727). Paths git prints
+%% relative to the repository toplevel (`status --porcelain`, `diff
+%% --name-only`) are mapped back with the cached prefix.
+
+%% The project root (absolute, the cwd of every git command) and its path
+%% below the repository toplevel (`<<>>` at the root, else `<<"a/b/">>`).
+-type project() :: #{dir := binary(), prefix := binary()}.
+
+-spec with_project(atom(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})) ->
+    {ok, T} | {error, #beamtalk_error{}}.
+with_project(Selector, Fun) ->
     case project_dir() of
         {ok, Dir} ->
-            case cached_repo_toplevel(Selector, Dir) of
-                {ok, Toplevel} ->
-                    run_git_in(Selector, Args, Toplevel);
-                {error, _} = Err ->
-                    Err
+            case cached_repo_prefix(Selector, Dir) of
+                {ok, Prefix} -> Fun(#{dir => Dir, prefix => Prefix});
+                {error, _} = Err -> Err
             end;
         {error, _} = Err ->
             Err
     end.
 
-%% Resolve the repo toplevel for the project dir, consulting the per-project-path
-%% cache in beamtalk_workspace_meta first. On a cache miss the toplevel
-%% is resolved via `git rev-parse --show-toplevel` (one subprocess) and the
-%% successful result is cached for subsequent ops. Error results (not a git
-%% repository, git absent) are deliberately left uncached so they are re-detected
-%% cheaply and a later `git init` is picked up without a stale negative entry.
--spec cached_repo_toplevel(atom(), binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
-cached_repo_toplevel(Selector, Dir) ->
-    case beamtalk_workspace_meta:get_git_toplevel(Dir) of
-        {ok, Toplevel} ->
-            {ok, Toplevel};
+%% `with_project/2` for an op on one client path: the path must resolve inside
+%% the project root (`beamtalk_repl_paths:resolve_entry/2`: its directory with
+%% symlinks followed, its last component as written, since git never follows a
+%% tracked symlink) before git runs.
+-spec with_project_path(
+    atom(), binary(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})
+) ->
+    {ok, T} | {error, #beamtalk_error{}}.
+with_project_path(Selector, Path, Fun) ->
+    with_project(Selector, fun(#{dir := Dir} = Project) ->
+        case beamtalk_repl_paths:resolve_entry(Dir, Path) of
+            {ok, _Abs} -> Fun(Project);
+            {error, Refusal} -> {error, path_error(Selector, Refusal)}
+        end
+    end).
+
+%% `with_project_path/3` for an op that may only touch a changed file: the path
+%% must be one `git_status/0` reports.
+-spec with_reported_path(
+    atom(), binary(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})
+) ->
+    {ok, T} | {error, #beamtalk_error{}}.
+with_reported_path(Selector, Path, Fun) ->
+    with_project_path(Selector, Path, fun(Project) ->
+        case project_status(Selector, Project) of
+            {ok, #{files := Files}} ->
+                case lists:any(fun(#{path := P}) -> P =:= Path end, Files) of
+                    true -> Fun(Project);
+                    false -> {error, path_error(Selector, not_reported)}
+                end;
+            {error, _} = Err ->
+                Err
+        end
+    end).
+
+-spec path_error(atom(), beamtalk_repl_paths:resolve_refusal() | not_reported) ->
+    #beamtalk_error{}.
+path_error(Selector, Refusal) ->
+    beamtalk_error:with_hint(
+        %% `new/4`'s fourth argument is a hint; the refusal is the message.
+        beamtalk_error:with_message(
+            beamtalk_error:new(invalid_argument, 'Git', Selector), path_refusal_text(Refusal)
+        ),
+        <<"Pass a path inside the project, relative to the project root, as git-status reports it.">>
+    ).
+
+-spec path_refusal_text(beamtalk_repl_paths:resolve_refusal() | not_reported) -> binary().
+path_refusal_text(not_reported) -> <<"path is not a changed file git-status reports">>;
+path_refusal_text(outside) -> <<"path resolves outside the project root">>;
+path_refusal_text(not_a_string) -> <<"path must be a String">>;
+path_refusal_text(empty) -> <<"path must not be empty">>;
+path_refusal_text(nul) -> <<"path must not contain a NUL byte">>;
+path_refusal_text(absolute) -> <<"path must be relative to the project root">>;
+path_refusal_text(parent_segment) -> <<"path must not contain '..'">>;
+path_refusal_text(whole_tree) -> <<"path must name a file, not the whole tree">>.
+
+-spec run_git_at(atom(), [binary()], project()) ->
+    {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
+run_git_at(Selector, Args, #{dir := Dir}) ->
+    run_git_in(Selector, Args, Dir).
+
+%% The prefix is static for a given project path, so it is resolved once and
+%% cached in beamtalk_workspace_meta (keyed by project path). Error results
+%% (not a git repository, git absent) are left uncached so a later `git init`
+%% is picked up.
+-spec cached_repo_prefix(atom(), binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
+cached_repo_prefix(Selector, Dir) ->
+    case beamtalk_workspace_meta:get_git_prefix(Dir) of
+        {ok, Prefix} ->
+            {ok, Prefix};
         miss ->
-            case repo_toplevel(Selector, Dir) of
-                {ok, Toplevel} = Ok ->
-                    beamtalk_workspace_meta:set_git_toplevel(Dir, Toplevel),
+            case repo_prefix(Selector, Dir) of
+                {ok, Prefix} = Ok ->
+                    beamtalk_workspace_meta:set_git_prefix(Dir, Prefix),
                     Ok;
                 {error, _} = Err ->
                     Err
             end
     end.
 
-%% Resolve the git repository toplevel for the workspace project directory.
-%%
-%% Runs `git rev-parse --show-toplevel` with cwd = the project dir. On success
-%% returns the absolute toplevel path (trailing newline stripped). On a non-zero
-%% exit (not a git repository) the structured not-a-repo error is surfaced so
-%% the caller degrades gracefully. If git emits no toplevel (empty stdout) we
-%% fall back to the project dir so behaviour is never worse than before.
--spec repo_toplevel(atom(), binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
-repo_toplevel(Selector, Dir) ->
-    case run_git_in(Selector, [<<"rev-parse">>, <<"--show-toplevel">>], Dir) of
+%% The project directory's path below the repository toplevel, as git spells
+%% the paths it prints: `<<>>` at the root, else with a trailing `/`.
+-spec repo_prefix(atom(), binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
+repo_prefix(Selector, Dir) ->
+    case run_git_in(Selector, [<<"rev-parse">>, <<"--show-prefix">>], Dir) of
         {ok, Stdout, 0} ->
-            case string:trim(Stdout) of
-                <<>> -> {ok, Dir};
-                Toplevel -> {ok, Toplevel}
-            end;
+            {ok, strip_line_end(Stdout)};
         {ok, Stdout, Code} ->
             %% finish/4 already maps "not a git repository" to a structured
             %% file_not_found error; for any other non-zero exit fall through
@@ -359,11 +586,18 @@ repo_toplevel(Selector, Dir) ->
                         exit_error(
                             Selector,
                             Code,
-                            with_stderr(<<"git rev-parse --show-toplevel failed">>, Stdout)
+                            with_stderr(<<"git rev-parse --show-prefix failed">>, Stdout)
                         )}
             end;
         {error, _} = Err ->
             Err
+    end.
+
+%% git ends its output with `\n`, or `\r\n` on some Windows setups.
+-spec strip_line_end(binary()) -> binary().
+strip_line_end(Bin) ->
+    case binary:split(Bin, [<<"\r">>, <<"\n">>]) of
+        [Line | _] -> Line
     end.
 
 -spec run_git_in(atom(), [binary()], binary()) ->
@@ -666,10 +900,10 @@ parse_log_record(Record) ->
 
 -spec project_dir() -> {ok, binary()} | {error, #beamtalk_error{}}.
 project_dir() ->
-    case beamtalk_workspace_meta:get_metadata() of
-        {ok, #{project_path := Path}} when is_binary(Path), Path =/= <<>> ->
-            {ok, Path};
-        {ok, _} ->
+    case beamtalk_repl_paths:project_root() of
+        {ok, Root} ->
+            {ok, Root};
+        {error, no_project} ->
             {error,
                 beamtalk_error:with_hint(
                     beamtalk_error:new(

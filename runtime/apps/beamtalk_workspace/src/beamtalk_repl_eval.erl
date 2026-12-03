@@ -21,6 +21,7 @@ module loading to beamtalk_repl_loader.
     do_eval_trace/2,
     do_dispatch/5,
     dispatch_sync/3,
+    dispatch_sync/4,
     validate_run_entry/3,
     do_show_codegen/2
 ]).
@@ -61,6 +62,7 @@ module loading to beamtalk_repl_loader.
 %% Exported for testing (only in test builds)
 -ifdef(TEST).
 -export([
+    apply_output_limit/3,
     with_changelog_warnings/1,
     announce_binding_changed/2,
     maybe_await_future/1,
@@ -75,11 +77,10 @@ module loading to beamtalk_repl_loader.
     maybe_help_for_alias/2,
     format_alias_help/2,
     wrap_load_err/3,
-    resolve_entry/2,
+    resolve_entry/3,
     is_keyword_selector/1,
     class_name_binary/1,
-    class_name_binaries/1,
-    repopulate_class_sources/2
+    class_name_binaries/1
 ]).
 -endif.
 
@@ -356,9 +357,9 @@ do_dispatch(ClassNameBin, SelectorBin, Argv, Subscriber, State) ->
 %% includes the class-side facades `Beamtalk`, `Workspace` and `Transcript`
 %% (ADR 0129): there are no singleton instances to resolve.
 -type entry_receiver() :: {class, pid()}.
--spec resolve_entry(binary(), binary()) ->
+-spec resolve_entry(binary(), binary(), beamtalk_repl_errors:class_not_found_context()) ->
     {ok, entry_receiver(), atom()} | {error, #beamtalk_error{}}.
-resolve_entry(ClassNameBin, SelectorBin) ->
+resolve_entry(ClassNameBin, SelectorBin, Context) ->
     case resolve_entry_receiver(ClassNameBin) of
         {ok, Receiver} ->
             case beamtalk_repl_errors:safe_to_existing_atom(SelectorBin) of
@@ -368,7 +369,7 @@ resolve_entry(ClassNameBin, SelectorBin) ->
                     {error, dispatch_dnu_error(ClassNameBin, SelectorBin)}
             end;
         error ->
-            {error, beamtalk_repl_errors:class_not_found(ClassNameBin, connect)}
+            {error, beamtalk_repl_errors:class_not_found(ClassNameBin, Context)}
     end.
 
 -spec resolve_entry_receiver(binary()) -> {ok, entry_receiver()} | error.
@@ -404,7 +405,7 @@ directly by `beamtalk_release_launcher`'s `eval`/`rpc` launcher verbs
 (BT-3573), which have no subscriber to stream to: `eval` runs in a throwaway
 VM and inherits the VM's own stdout, and `rpc`'s caller only wants the final
 result. One function, two callers — never a parallel dispatcher. Resolves
-`ClassNameBin`/`SelectorBin` via the same `resolve_entry/2` +
+`ClassNameBin`/`SelectorBin` via the same `resolve_entry/3` +
 `is_keyword_selector/1` this module already uses, and maps `Program exit: N`
 (`throw({beamtalk_script_exit, N})`) to `{script_exit, N}` rather than letting
 it propagate — so a caller on the *dispatching* side (the `eval` VM, the
@@ -414,7 +415,20 @@ caller) always gets back data, never an exception.
 -spec dispatch_sync(binary(), binary(), [binary()]) ->
     {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
 dispatch_sync(ClassNameBin, SelectorBin, Argv) ->
-    case resolve_entry(ClassNameBin, SelectorBin) of
+    dispatch_sync(ClassNameBin, SelectorBin, Argv, connect).
+
+-doc """
+`dispatch_sync/3` with the `class_not_found` hint context named by the caller:
+`connect` for the WebSocket `run-entry` op, `release` for the release
+launcher's `eval`/`rpc` verbs (BT-5408), whose hint must not point at a REPL
+or `--connect` that do not exist for a release.
+""".
+-spec dispatch_sync(
+    binary(), binary(), [binary()], beamtalk_repl_errors:class_not_found_context()
+) ->
+    {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
+dispatch_sync(ClassNameBin, SelectorBin, Argv, Context) ->
+    case resolve_entry(ClassNameBin, SelectorBin, Context) of
         {ok, Receiver, Selector} ->
             DispatchArgs =
                 case is_keyword_selector(SelectorBin) of
@@ -620,17 +634,21 @@ do_eval_trace_expression(Expression, State) ->
                             cleanup_module(ModuleName)
                         end,
                     Output = beamtalk_io_capture:stop(CaptureRef),
-                    case EvalResult of
-                        {ok, Steps2, FinalState2} ->
-                            {ok, Steps2, Output, Warnings, FinalState2};
-                        {script_exit, ExitCode, ScState} ->
-                            {script_exit, ExitCode, Output, Warnings, ScState};
-                        {error, ErrorReason, ErrorState} ->
-                            WrappedReason = beamtalk_repl_errors:ensure_structured_error(
-                                ErrorReason
-                            ),
-                            {error, WrappedReason, Output, Warnings, ErrorState}
-                    end;
+                    apply_output_limit(
+                        case EvalResult of
+                            {ok, Steps2, FinalState2} ->
+                                {ok, Steps2, Output, Warnings, FinalState2};
+                            {script_exit, ExitCode, ScState} ->
+                                {script_exit, ExitCode, Output, Warnings, ScState};
+                            {error, ErrorReason, ErrorState} ->
+                                WrappedReason = beamtalk_repl_errors:ensure_structured_error(
+                                    ErrorReason
+                                ),
+                                {error, WrappedReason, Output, Warnings, ErrorState}
+                        end,
+                        Bindings,
+                        NewState
+                    );
                 {error, Reason} ->
                     wrap_load_err(Reason, Warnings, NewState)
             end;
@@ -669,11 +687,9 @@ source-of-truth). The hot redefinition fires a `ClassLoaded`
 announcement on the `classes` stream, so subscribed surfaces (the cockpit) refresh
 their open windows.
 
-Unlike the bare `reload_class_file/1`, this also repopulates the workspace_meta
-class-source cache from the freshly-read file, mirroring the `Workspace load:`
-post-step (`beamtalk_workspace_interface_primitives:handle_load_after_native/1`),
-so a subsequent `Class >> selector` method patch diffs against the reverted body
-rather than a stale pre-revert snapshot.
+The reload records the reverted file as each class's stored source, under the
+class's edit lock (BT-5724), so a subsequent `Class >> selector` method patch
+diffs against the reverted body rather than a stale pre-revert snapshot.
 
 Returns `{ok, [ClassName :: binary()]}` (the reloaded class names) or
 `{error, Reason}` (a structured reload error: file not found, compile failure,
@@ -692,31 +708,11 @@ reload_file(Path) ->
 do_reload_file(Path) ->
     case beamtalk_repl_loader_reload:reload_class_file(Path) of
         {ok, ClassNames} ->
-            repopulate_class_sources(Path, ClassNames),
+            %% The reload recorded each class's stored source (the file it
+            %% compiled) under the class's edit lock (BT-5724).
             {ok, class_name_binaries(ClassNames)};
         {error, Reason} ->
             {error, Reason}
-    end.
-
-%% Repopulate the workspace_meta class-source cache from the just-read
-%% file, mirroring `handle_load_after_native/1`. A read failure is non-fatal —
-%% the reload itself already succeeded — so the cache is simply left untouched.
--spec repopulate_class_sources(string(), [map()]) -> ok.
-repopulate_class_sources(Path, ClassNames) ->
-    case file:read_file(Path) of
-        {ok, SourceBin} ->
-            SourceStr = binary_to_list(SourceBin),
-            lists:foreach(
-                fun(Entry) ->
-                    case class_name_binary(Entry) of
-                        undefined -> ok;
-                        Bin -> beamtalk_workspace_meta:set_class_source(Bin, SourceStr)
-                    end
-                end,
-                ClassNames
-            );
-        {error, _} ->
-            ok
     end.
 
 -spec class_name_binaries([map()]) -> [binary()].
@@ -1363,7 +1359,7 @@ eval_loaded_module(
             cleanup_module(ModuleName)
         end,
     Output = beamtalk_io_capture:stop(CaptureRef),
-    inject_output(EvalResult, Output, Warnings).
+    apply_output_limit(inject_output(EvalResult, Output, Warnings), Bindings, State).
 
 -doc "Execute module and process the result (assignment/future handling).".
 -spec execute_and_process(
@@ -1595,6 +1591,32 @@ inject_output({error, Reason, State}, Output, Warnings) ->
 %% output captured before the exit signal fired.
 inject_output({script_exit, Code, State}, Output, Warnings) ->
     {script_exit, Code, Output, Warnings, State}.
+
+-doc """
+BT-5418: an evaluation whose output went past the workspace limit answers the
+output-limit error, with the output kept up to the limit, whatever it would
+have answered: user code may have caught the error the limit raised and
+carried on. Its state is that of any failed evaluation: the evaluation's input
+`Bindings` with the error in `_error`, on `State`; whatever it assigned is
+dropped. Anything else is returned as it is. Runs in the evaluation worker,
+which holds the budget.
+""".
+-spec apply_output_limit(Result, map(), beamtalk_repl_state:state()) -> Result when
+    Result :: tuple().
+apply_output_limit({Kind, _Value, Output, Warnings, _State} = Result, Bindings, State) when
+    Kind =:= ok; Kind =:= error
+->
+    case beamtalk_eval_limits:output_exceeded() of
+        {true, LimitMb} ->
+            Err = beamtalk_eval_limits:output_limit_error(LimitMb),
+            ExObj = beamtalk_exception_handler:wrap(Err),
+            ErrState = beamtalk_repl_state:set_bindings(Bindings#{'_error' => ExObj}, State),
+            {error, Err, Output, Warnings, ErrState};
+        false ->
+            Result
+    end;
+apply_output_limit(Result, _Bindings, _State) ->
+    Result.
 
 -doc "Wrap a compile error as a structured #beamtalk_error{} result tuple.".
 -spec wrap_compile_err(term(), beamtalk_repl_state:state()) ->

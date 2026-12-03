@@ -29,7 +29,9 @@ single-site class paths share; the loader modules call into this module from
     reload_protocol_fanout/4,
     is_protocol_name/1,
     patch_protocol_provision/6,
-    remove_protocol_provision/3
+    remove_protocol_provision/3,
+    protocol_snapshot/0,
+    recheck_users/3
 ]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -122,35 +124,227 @@ reload_protocol_fanout(
             {error, stdlib_protocol_reload_read_only_error(ProtocolInfo)};
         false ->
             ProtocolAtoms = protocol_atoms_from_info(ProtocolInfo),
-            {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
-            %% This reload's own protocol(s) map to their fresh (not-yet-
-            %% installed) `Source` — merged OVER the ambient, possibly-stale
-            %% `all_protocol_sources/0` snapshot (still tracking the OLD
-            %% source for this same name until stage 2 installs the new
-            %% one) so a fan-out user using more than one protocol still
-            %% resolves every OTHER one it needs, not just the one being
-            %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
-            ProtocolSources = maps:merge(
-                beamtalk_workspace_meta:all_protocol_sources(),
-                build_protocol_sources_map(ProtocolAtoms, Source)
-            ),
-            %% BT-4828: this reload's protocol(s) live at `Path`; every other
-            %% tracked protocol keeps the path it was loaded from.
-            ProtocolSourcePaths = maps:merge(
-                beamtalk_workspace_meta:all_protocol_source_paths(),
-                maps:from_list([
-                    {atom_to_binary(ProtocolAtom, utf8), Path}
-                 || ProtocolAtom <- ProtocolAtoms
-                ])
-            ),
-            FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
-            warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
-            case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of
-                {ok, CompiledUsers} ->
-                    install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers);
-                {error, Failures} ->
-                    {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
+            %% BT-5415, BT-5724: each user's stored source is read, recompiled
+            %% and reloaded here, and the protocol's own module and source are
+            %% replaced. Hold the protocol's and every user's edit lock
+            %% throughout, with the users found under the lock, so a concurrent
+            %% method save of a user or another reload of this protocol neither
+            %% loses an update nor races a load. (A user's own first load,
+            %% compiled against the old protocol while this runs, re-checks
+            %% the protocol's source under its lock after it installs:
+            %% `recheck_users/3`, BT-5743.)
+            with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun(Held) ->
+                {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
+                fanout_users(
+                    ProtocolResult,
+                    Path,
+                    Source,
+                    BatchOpts,
+                    ProtocolAtoms,
+                    TargetAtoms,
+                    SkippedNameBins
+                )
+            end)
+    end.
+
+-doc """
+The protocol sources a class load compiles against: pass it to the compile
+(`beamtalk_repl_loader_support:with_ambient_protocol_sources/2`) and, once the
+load has installed, to `recheck_users/3`.
+""".
+-spec protocol_snapshot() -> #{binary() => string()}.
+protocol_snapshot() ->
+    beamtalk_workspace_meta:all_protocol_sources().
+
+-doc """
+Bring a class load up to date with a reload of a protocol it `uses:` that
+ran while it compiled (BT-5743). `Result` is the load's result, `Classes` its
+installed classes, and `Snapshot` the protocol sources it compiled against
+(`protocol_snapshot/0`).
+
+A load compiles first and takes its classes' locks only to install. A
+protocol reload in between found no such user to recompile (a class becomes
+a user only when it registers, at install), so the class could keep the old
+provisions. So once the classes are registered, this takes their locks and
+the locks of every protocol they use (`with_discovered/2`). A protocol reload
+holds its protocol's lock from finding its users to recording its new source,
+so under these locks it has either finished, and the source differs from
+`Snapshot`, or not started, and will find and recompile these classes itself.
+If a used protocol's source changed, every class here that uses a protocol is
+recompiled from its stored source against the current protocol sources and
+installed, as the reload's fan-out would have done. That keeps any edit made
+to the class since this load installed it.
+
+Always answers `Result`, the load's own result and REPL state: the load has
+committed by now (its classes are installed and registered, their sources
+stored), so a failure here cannot turn it into an error. If the recompile
+fails (the reloaded protocol clashes with the class, say), the classes keep
+the provisions they loaded with and the failure is logged as a warning, as a
+protocol reload's fan-out does for a user it leaves on its old code
+(`warn_skipped_fanout_users/2`). Reloading the class, or the protocol, after
+resolving the clash brings them back in step.
+""".
+-spec recheck_users(R, [map()], #{binary() => string()}) -> R.
+recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
+    ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(Classes),
+    case used_protocols(ClassAtoms) of
+        [] ->
+            Result;
+        _ ->
+            try
+                recheck_users_locked(Result, Classes, ClassAtoms, Snapshot)
+            catch
+                %% A caller already holding class locks (a reload inside a
+                %% method removal) gets `with_available/2`, which will not
+                %% wait for a protocol lock it cannot take in order. Its
+                %% classes were loaded, and so registered as users, before
+                %% that edit began, so a protocol reload finds them anyway.
+                error:{class_lock_busy, _} -> Result
             end
+    end;
+recheck_users(Result, _Classes, _Snapshot) ->
+    Result.
+
+-spec recheck_users_locked(R, [map()], [atom()], #{binary() => string()}) -> R.
+recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() ->
+            beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
+        end,
+        fun(_Held) ->
+            Current = protocol_snapshot(),
+            Changed = [
+                P
+             || P <- used_protocols(ClassAtoms),
+                maps:get(atom_to_binary(P, utf8), Snapshot, undefined) =/=
+                    maps:get(atom_to_binary(P, utf8), Current, undefined)
+            ],
+            case Changed of
+                [] ->
+                    Result;
+                _ ->
+                    Users = [
+                        C
+                     || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []
+                    ],
+                    case recompile_users(Users, Changed, Current) of
+                        ok ->
+                            ok;
+                        {error, Error} ->
+                            ?LOG_WARNING(
+                                "Class load: ~p kept the provisions of ~p it loaded with; "
+                                "recompiling against the reloaded protocol failed",
+                                [Users, Changed],
+                                #{
+                                    domain => [beamtalk, runtime],
+                                    users => Users,
+                                    protocols => Changed,
+                                    error => Error
+                                }
+                            )
+                    end,
+                    Result
+            end
+        end
+    ).
+
+%% The protocols any of `ClassAtoms` uses, sorted.
+-spec used_protocols([atom()]) -> [atom()].
+used_protocols(ClassAtoms) ->
+    lists:usort(lists:flatmap(fun beamtalk_protocol_registry:used_protocols/1, ClassAtoms)).
+
+%% Recompile `Users` from their stored sources against `ProtocolSources` and
+%% install them: the fan-out's two stages for users of `ProtocolAtoms`.
+%% A user with no stored source keeps its code, as in the fan-out.
+-spec recompile_users([atom()], [atom()], #{binary() => string()}) ->
+    ok | {error, #beamtalk_error{}}.
+recompile_users(Users, ProtocolAtoms, ProtocolSources) ->
+    {Targets, Skipped} = partition_by_stored_source(Users),
+    warn_skipped_fanout_users(ProtocolAtoms, Skipped),
+    Opts = #{protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()},
+    case compile_fanout_users(Targets, ProtocolSources, Opts) of
+        {ok, Compiled} ->
+            case install_fanout_users(Compiled, []) of
+                {ok, _} ->
+                    ok;
+                {error, Who, Reason, _InstalledRev} ->
+                    {error, protocol_reload_install_failed_error(Who, Reason)}
+            end;
+        {error, Failures} ->
+            {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
+    end.
+
+%% Run `Fun` holding the edit locks of protocols `ProtocolKeys` and of every
+%% user of `ProtocolAtoms`, the users found under the lock
+%% (`beamtalk_workspace_class_lock:with_discovered/2`).
+%% Each user is locked with the other classes of its module, which its reload
+%% replaces too. `Fun` gets the keys held.
+-spec with_protocol_and_users([binary()], [atom()], fun(([binary()]) -> T)) -> T.
+with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() ->
+            {TargetAtoms, _Skipped} = discover_fanout_targets(ProtocolAtoms),
+            ProtocolKeys ++
+                lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, TargetAtoms)
+        end,
+        Fun
+    ).
+
+%% The fan-out targets among the users whose locks are held: a user that
+%% appeared after the keys were settled is not reloaded unlocked.
+-spec held_fanout_targets([atom()], [binary()]) -> {[atom()], [binary()]}.
+held_fanout_targets(ProtocolAtoms, Held) ->
+    {TargetAtoms, Skipped} = discover_fanout_targets(ProtocolAtoms),
+    {
+        [T || T <- TargetAtoms, lists:member(beamtalk_workspace_class_lock:key(T), Held)],
+        Skipped
+    }.
+
+%% `with_protocol_and_users/3` for one protocol by name: an edit of its source
+%% (`P >> sel =>`, `P removeSelector:`) reads the source and fans out under
+%% the same locks.
+-spec with_protocol_locked(binary(), fun(() -> T)) -> T.
+with_protocol_locked(ProtocolBin, Fun) ->
+    ProtocolAtoms =
+        case beamtalk_repl_errors:safe_to_existing_atom(ProtocolBin) of
+            {ok, Atom} -> [Atom];
+            _ -> []
+        end,
+    with_protocol_and_users([ProtocolBin], ProtocolAtoms, fun(_Held) -> Fun() end).
+
+-spec fanout_users(
+    {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]
+) -> {ok, [map()]} | {error, #beamtalk_error{}}.
+fanout_users(
+    ProtocolResult, Path, Source, BatchOpts, ProtocolAtoms, TargetAtoms, SkippedNameBins
+) ->
+    %% This reload's own protocol(s) map to their fresh (not-yet-
+    %% installed) `Source` — merged OVER the ambient, possibly-stale
+    %% `all_protocol_sources/0` snapshot (still tracking the OLD
+    %% source for this same name until stage 2 installs the new
+    %% one) so a fan-out user using more than one protocol still
+    %% resolves every OTHER one it needs, not just the one being
+    %% reloaded — see `with_ambient_protocol_sources/1`'s doc.
+    ProtocolSources = maps:merge(
+        beamtalk_workspace_meta:all_protocol_sources(),
+        build_protocol_sources_map(ProtocolAtoms, Source)
+    ),
+    %% BT-4828: this reload's protocol(s) live at `Path`; every other
+    %% tracked protocol keeps the path it was loaded from.
+    ProtocolSourcePaths = maps:merge(
+        beamtalk_workspace_meta:all_protocol_source_paths(),
+        maps:from_list([
+            {atom_to_binary(ProtocolAtom, utf8), Path}
+         || ProtocolAtom <- ProtocolAtoms
+        ])
+    ),
+    FanoutOpts = BatchOpts#{protocol_source_paths => ProtocolSourcePaths},
+    warn_skipped_fanout_users(ProtocolAtoms, SkippedNameBins),
+    case compile_fanout_users(TargetAtoms, ProtocolSources, FanoutOpts) of
+        {ok, CompiledUsers} ->
+            install_protocol_fanout(ProtocolResult, Path, Source, CompiledUsers);
+        {error, Failures} ->
+            {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
     end.
 
 %% This file's own protocol names, as existing atoms — `compile_reload_source/4`
@@ -176,9 +370,14 @@ protocol_atoms_from_info(#{protocols := ProtocolNameBins}) ->
 %% and gives a deterministic (alphabetical) install order.
 -spec discover_fanout_targets([atom()]) -> {[atom()], [binary()]}.
 discover_fanout_targets(ProtocolAtoms) ->
-    UserAtoms = lists:usort(
-        lists:flatmap(fun beamtalk_protocol_registry:users_of/1, ProtocolAtoms)
-    ),
+    partition_by_stored_source(
+        lists:usort(lists:flatmap(fun beamtalk_protocol_registry:users_of/1, ProtocolAtoms))
+    ).
+
+%% `UserAtoms` split into those with a `beamtalk_workspace_meta` tracked
+%% source (recompilable) and the names of those without, order kept.
+-spec partition_by_stored_source([atom()]) -> {[atom()], [binary()]}.
+partition_by_stored_source(UserAtoms) ->
     {TargetsRev, SkippedRev} = lists:foldl(
         fun(ClassAtom, {TargetsAcc, SkippedAcc}) ->
             ClassNameBin = beamtalk_repl_loader_support:normalize_class_source_key(ClassAtom),
@@ -651,6 +850,13 @@ patch_protocol_provision_headed(ProtocolBin, SelectorBin, MethodSource, Opts, Wa
 
 -spec patch_protocol_provision_edit(binary(), binary(), binary(), map()) -> ok | {error, term()}.
 patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodSource, Opts) ->
+    with_protocol_locked(ProtocolBin, fun() ->
+        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opts)
+    end).
+
+-spec patch_protocol_provision_edit_locked(binary(), binary(), binary(), map()) ->
+    ok | {error, term()}.
+patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opts) ->
     case maps:get(is_class_method, Opts, false) of
         true ->
             {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
@@ -693,6 +899,12 @@ Only the instance side exists for provisions.
 remove_protocol_provision(ProtocolBin, SelectorBin, class) ->
     {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
 remove_protocol_provision(ProtocolBin, SelectorBin, instance) ->
+    with_protocol_locked(ProtocolBin, fun() ->
+        remove_protocol_provision_locked(ProtocolBin, SelectorBin)
+    end).
+
+-spec remove_protocol_provision_locked(binary(), binary()) -> {ok, binary()} | {error, term()}.
+remove_protocol_provision_locked(ProtocolBin, SelectorBin) ->
     case protocol_edit_target(ProtocolBin, SelectorBin, <<"remove">>) of
         {error, _} = Err ->
             Err;

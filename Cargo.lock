@@ -278,6 +278,7 @@ dependencies = [
  "beamtalk-build",
  "beamtalk-cerl-doc",
  "beamtalk-codegen",
+ "beamtalk-process",
  "beamtalk-workspace",
  "camino",
  "criterion",
@@ -329,6 +330,7 @@ name = "beamtalk-env"
 version = "0.6.0"
 dependencies = [
  "dirs",
+ "tempfile",
 ]
 
 [[package]]
@@ -392,6 +394,7 @@ dependencies = [
  "beamtalk-env",
  "beamtalk-language-service",
  "beamtalk-package",
+ "beamtalk-process",
  "beamtalk-project",
  "beamtalk-repl-protocol",
  "beamtalk-workspace",
@@ -417,9 +420,11 @@ name = "beamtalk-mcp"
 version = "0.6.0"
 dependencies = [
  "beamtalk-core",
+ "beamtalk-env",
  "beamtalk-examples",
  "beamtalk-language-service",
  "beamtalk-package",
+ "beamtalk-process",
  "beamtalk-project",
  "beamtalk-repl-protocol",
  "beamtalk-workspace",
@@ -477,6 +482,8 @@ dependencies = [
 name = "beamtalk-process"
 version = "0.6.0"
 dependencies = [
+ "libc",
+ "tempfile",
  "windows-sys",
 ]
 

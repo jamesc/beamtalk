@@ -24,7 +24,10 @@ fifo_lock_test_() ->
         fun raising_critical_section_releases/0,
         fun bounded_wait_times_out_and_leaves_the_queue/0,
         fun timed_out_waiter_does_not_strand_the_next/0,
-        fun recursive_lock_raises/0
+        fun recursive_lock_raises/0,
+        fun late_inserter_waits_for_the_holder/0,
+        fun late_inserter_waits_for_a_holder_that_dies/0,
+        fun concurrent_callers_never_overlap/0
     ]}.
 
 %% If the table disappears (its owner died with no heir) while a caller
@@ -175,7 +178,115 @@ timed_out_waiter_does_not_strand_the_next() ->
     ?awaitMessage({long, L}, 2000),
     ?assertEqual({ok, long}, L).
 
+%% BT-5745: a caller that takes its sequence number, then is descheduled
+%% before queueing, arrives with a smaller number than a caller that queued
+%% and took the lock in the meantime. It must still wait for that holder, not
+%% become a second one. The hook parks the early caller at exactly that point,
+%% so the interleaving is replayed, not hoped for.
+late_inserter_waits_for_the_holder() ->
+    Key = key(),
+    Test = self(),
+    Early = park_after_seq(Key, fun() ->
+        Test ! {early_in, self()},
+        ok
+    end),
+    Late = hold(Key),
+    Early ! go,
+    await_in_lock_or_waiting(Early),
+    ?assertNot(has_message({early_in, Early})),
+    %% It queued ahead of the holder (smaller number) but did not get in.
+    ?assertEqual([Early, Late], beamtalk_fifo_lock:queue(Key)),
+    Late ! release,
+    ?awaitMessage({early_in, Early}, 2000),
+    ?awaitMessage({early_done, Early, {ok, ok}}, 2000),
+    beamtalk_test_wait:until(fun() -> beamtalk_fifo_lock:queue(Key) =:= [] end).
+
+%% The same interleaving, but the holder dies inside its critical section:
+%% the parked caller takes the lock once the dead holder is cleared.
+late_inserter_waits_for_a_holder_that_dies() ->
+    Key = key(),
+    Test = self(),
+    Early = park_after_seq(Key, fun() ->
+        Test ! {early_in, self()},
+        ok
+    end),
+    Late = hold(Key),
+    unlink(Late),
+    Early ! go,
+    await_in_lock_or_waiting(Early),
+    ?assertNot(has_message({early_in, Early})),
+    exit(Late, kill),
+    ?awaitMessage({early_in, Early}, 2000),
+    ?awaitMessage({early_done, Early, {ok, ok}}, 2000),
+    beamtalk_test_wait:until(fun() -> beamtalk_fifo_lock:queue(Key) =:= [] end).
+
+%% Many callers at once: never two inside the critical section together.
+concurrent_callers_never_overlap() ->
+    Key = key(),
+    Test = self(),
+    Inside = counters:new(1, [atomics]),
+    Overlaps = counters:new(1, [atomics]),
+    Callers = 20,
+    Rounds = 25,
+    Pids = [
+        spawn_link(fun() ->
+            [
+                {ok, ok} = beamtalk_fifo_lock:with_lock(Key, 10000, fun() ->
+                    counters:add(Inside, 1, 1),
+                    case counters:get(Inside, 1) of
+                        1 -> ok;
+                        _ -> counters:add(Overlaps, 1, 1)
+                    end,
+                    erlang:yield(),
+                    counters:sub(Inside, 1, 1)
+                end)
+             || _ <- lists:seq(1, Rounds)
+            ],
+            Test ! {stress_done, self()}
+        end)
+     || _ <- lists:seq(1, Callers)
+    ],
+    [?awaitMessage({stress_done, P}, 20000) || P <- Pids],
+    ?assertEqual(0, counters:get(Overlaps, 1)),
+    ?assertEqual([], beamtalk_fifo_lock:queue(Key)).
+
 %%% Helpers
+
+%% Spawn a caller of `with_lock(Key, ..., Fun)` that parks after taking its
+%% sequence number until sent `go`. Returns once it is parked. It reports
+%% `{early_done, Pid, Result}` when `with_lock/3` returns.
+park_after_seq(Key, Fun) ->
+    Test = self(),
+    Pid = spawn_link(fun() ->
+        put(beamtalk_fifo_lock_after_seq, fun(_) ->
+            Test ! {seq_taken, self()},
+            receive
+                go -> ok
+            end
+        end),
+        R = beamtalk_fifo_lock:with_lock(Key, 5000, Fun),
+        Test ! {early_done, self(), R}
+    end),
+    ?awaitMessage({seq_taken, Pid}, 2000),
+    Pid.
+
+%% Wait until `Pid` has either run its critical section (it sent a message
+%% here) or is blocked waiting for the lock. No sleeps: the outcome is decided
+%% by state, not by how long we wait.
+await_in_lock_or_waiting(Pid) ->
+    beamtalk_test_wait:until(fun() ->
+        has_message({early_in, Pid}) orelse waiting_for_lock(Pid)
+    end).
+
+waiting_for_lock(Pid) ->
+    case erlang:process_info(Pid, [status, current_function]) of
+        [{status, waiting}, {current_function, {beamtalk_fifo_lock, wait, 3}}] -> true;
+        _ -> false
+    end.
+
+has_message(Msg) ->
+    {messages, Ms} = erlang:process_info(self(), messages),
+    lists:member(Msg, Ms).
 
 key() ->
     {?MODULE, make_ref()}.

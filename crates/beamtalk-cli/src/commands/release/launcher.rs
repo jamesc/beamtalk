@@ -915,13 +915,69 @@ mod tests {
             "launcher.cmd must guard the same verbs as launcher.sh: {cmd}"
         );
         assert_eq!(
-            cmd.matches("set \"DIST_ARGS=!DIST_ARGS!!EPMD_ARGS!\"")
+            cmd.matches("\"%ERL%\" -noshell %DIST_ARGS%!EPMD_ARGS! ")
                 .count(),
             4,
             "{cmd}"
         );
         assert!(cmd.contains("-start_epmd false"), "{cmd}");
         assert!(cmd.contains("-names"), "{cmd}");
+    }
+
+    /// BT-5381: `launcher.cmd` has erl start epmd from outside the release
+    /// directory (`-epmd "<program>"`): the host's epmd.exe on PATH unless it
+    /// belongs to a beamtalk release, else a per-user copy of the bundled
+    /// one. `foreground` and every client verb pass it. Text inspection only;
+    /// the Windows leg of
+    /// `cli_release::release_output_in_place_after_stop_test` runs it.
+    #[test]
+    fn launcher_cmd_starts_epmd_outside_the_release_dir() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path()).unwrap();
+        assert!(
+            cmd.contains(
+                r#"set "EPMD_ARGS= -epmd "\"!EPMD_CMD!\" /d /c start \"\" /d \"!EPMD_CWD!\" /b \"!EPMD_EXE!\" -daemon"""#
+            ),
+            "{cmd}"
+        );
+        assert!(
+            cmd.contains(r#"if exist "%%~dpE..\..\.beamtalk-release" set "EPMD_EXE=""#),
+            "a PATH epmd inside a beamtalk release is refused: {cmd}"
+        );
+        assert!(
+            cmd.contains(r#"set "EPMD_DIR=!EPMD_BASE!\beamtalk\epmd\erts-%ERTS_VSN%""#),
+            "{cmd}"
+        );
+        assert!(cmd.contains(r#"set "EPMD_BASE=%LOCALAPPDATA%""#), "{cmd}");
+        // Both the host-ERTS and the bundled branch filter what they find.
+        assert_eq!(
+            cmd.matches("call :epmd_drop_if_in_release").count(),
+            3,
+            "{cmd}"
+        );
+        // The copy goes through a directory this launcher made, and a failed
+        // copy is reported rather than silently falling back.
+        assert!(
+            cmd.contains(r#"mkdir "!EPMD_TRY!" >nul 2>&1 && set "EPMD_TMP_DIR=!EPMD_TRY!""#),
+            "{cmd}"
+        );
+        assert!(
+            cmd.contains("warning: could not copy epmd.exe out of the release"),
+            "{cmd}"
+        );
+        // epmd's working directory is its own, never %ROOT%.
+        assert!(
+            cmd.contains(r#"for %%I in ("!EPMD_EXE!") do set "EPMD_CWD=%%~dpI.""#),
+            "{cmd}"
+        );
+        // Nothing starts an epmd by hand: erl runs the command it is given.
+        assert!(!cmd.contains("-daemon <nul"), "{cmd}");
+        assert!(cmd.contains(r#"-sname "%THIS_NODE%"!EPMD_ARGS!"#), "{cmd}");
+        assert!(
+            cmd.contains(r#"-ssl_dist_optfile "!TLS_OPTFILE!"!EPMD_ARGS!"#),
+            "{cmd}"
+        );
+        assert_eq!(cmd.matches("call :epmd_args").count(), 2, "{cmd}");
     }
 
     /// BT-5233: for interface `0.0.0.0`/`::` the check prints `tls-epmd=all`

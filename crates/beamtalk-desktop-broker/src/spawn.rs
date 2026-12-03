@@ -11,8 +11,10 @@
 //! no longer chooses the port itself (BT-4398).
 //!
 //! `bin/server <id>` (`editors/liveview/rel/overlays/bin/server`) already
-//! re-resolves `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE` from
-//! `~/.beamtalk/workspaces/<id>/metadata.json` + the sibling `cookie` file
+//! re-resolves `BT_WORKSPACE_NODE` from
+//! `~/.beamtalk/workspaces/<id>/metadata.json` and points
+//! `BT_WORKSPACE_COOKIE_FILE` at the sibling `cookie` file (BT-5730: a path,
+//! never the cookie, so no child of the front inherits the secret)
 //! and generates its own ephemeral `SECRET_KEY_BASE` when given a workspace
 //! id — the ADR's "Local-only posture" section calls that ephemeral-per-boot
 //! key *deliberate* (no durable session worth preserving on the
@@ -23,9 +25,9 @@
 //!
 //! **Deliberately not setting a cookie env var on Unix**, even though the
 //! workspace's cookie is what makes the attach secure: the spike found that
-//! `bin/server <id>` **unconditionally** re-resolves `BT_WORKSPACE_COOKIE`
-//! from the on-disk `cookie` file whenever given the workspace-id positional
-//! argument, silently overwriting any env override — so a broker-set cookie
+//! `bin/server <id>` **unconditionally** points the front at the on-disk
+//! `cookie` file whenever given the workspace-id positional argument,
+//! overriding any env setting — so a broker-set cookie
 //! env in this call shape would be a dead write, not a security gap. (The
 //! spike's negative-path tests for a corrupted cookie instead invoke
 //! `bin/server` with **no** positional argument — a diagnostic invocation
@@ -39,8 +41,9 @@
 //! - resolves `BT_WORKSPACE_NODE` from `metadata.json`
 //!   ([`crate::discovery::read_node_name`], the same real-JSON-parser path
 //!   [`crate::discovery::discover_workspaces`] uses — not a shell `sed`)
-//! - resolves `BT_WORKSPACE_COOKIE` from the sibling `cookie` file
-//!   ([`beamtalk_workspace::read_cookie_file`])
+//! - checks the sibling `cookie` file is there and non-empty
+//!   ([`beamtalk_workspace::read_cookie_file`]) and passes its path as
+//!   `BT_WORKSPACE_COOKIE_FILE`, never the cookie itself (BT-5730)
 //! - generates an ephemeral per-boot `SECRET_KEY_BASE` itself (same
 //!   "deliberately ephemeral" rationale as `bin/server`'s — ADR 0097
 //!   "Local-only posture")
@@ -140,7 +143,7 @@ pub struct SpawnConfig {
     pub launcher: PathBuf,
     /// Workspace id to attach to: a positional arg to `bin/server` on Unix
     /// (which does its own env resolution from it), or on Windows the key
-    /// this module resolves `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE` by
+    /// this module resolves `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE_FILE` by
     /// (not passed as an argv there — `bin\bt_attach.bat` takes the release's
     /// own `start` command instead). Either way it also seeds
     /// `BT_ATTACH_NODE_SUFFIX`.
@@ -177,7 +180,7 @@ impl SpawnConfig {
 /// (for deterministic logging/tests — `Command::envs` doesn't care about
 /// order). `port_file` is where the front reports the port it bound (see
 /// [`crate::port`]). On Windows, [`build_launch_command`] sets five more
-/// (`BT_WORKSPACE_NODE`, `BT_WORKSPACE_COOKIE`, `SECRET_KEY_BASE`,
+/// (`BT_WORKSPACE_NODE`, `BT_WORKSPACE_COOKIE_FILE`, `SECRET_KEY_BASE`,
 /// `PHX_SERVER`, `RELEASE_TMP`) that don't go through this function — it
 /// does not report the full env set there, only the cross-platform baseline.
 ///
@@ -627,7 +630,7 @@ fn check_launcher_platform(launcher: &std::path::Path) -> Result<()> {
 /// Windows counterpart of the Unix `build_launch_command` above —
 /// see this module's doc comment for the full rationale. `bin/server` does
 /// not exist on Windows, so this function does what it would have: resolve
-/// `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE` from the on-disk workspace
+/// `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE_FILE` from the on-disk workspace
 /// directory, generate an ephemeral `SECRET_KEY_BASE`, set `PHX_SERVER`, and
 /// `cd` to the release root — then invoke the release's own
 /// `bin\bt_attach.bat start` directly rather than passing `workspace_id` as
@@ -648,8 +651,16 @@ fn check_launcher_platform(launcher: &std::path::Path) -> Result<()> {
 fn build_launch_command(config: &SpawnConfig, port_file: &Path) -> Result<Command> {
     check_launcher_platform(&config.launcher)?;
     let node_name = crate::discovery::read_node_name(&config.workspace_id)?;
-    let cookie = beamtalk_workspace::read_cookie_file(&config.workspace_id)?
+    // The front reads the cookie from the workspace's own (private) `cookie`
+    // file, so the secret is never in the front's environment, where every
+    // process it starts would inherit it (BT-5730). Read it here only to
+    // fail fast on a missing or empty file.
+    beamtalk_workspace::read_cookie_file(&config.workspace_id)?
         .ok_or_else(|| BrokerError::MissingCookie(config.workspace_id.clone()))?;
+    // Absolute: the command runs from the release root (below), and a
+    // relative BEAMTALK_HOME would otherwise resolve against it.
+    let cookie_file =
+        std::path::absolute(beamtalk_workspace::cookie_file_path(&config.workspace_id)?)?;
 
     let mut cmd = Command::new(&config.launcher);
     cmd.arg("start");
@@ -657,7 +668,9 @@ fn build_launch_command(config: &SpawnConfig, port_file: &Path) -> Result<Comman
         cmd.env(key, value);
     }
     cmd.env("BT_WORKSPACE_NODE", node_name);
-    cmd.env("BT_WORKSPACE_COOKIE", cookie);
+    cmd.env("BT_WORKSPACE_COOKIE_FILE", cookie_file);
+    // An inherited legacy value would otherwise ride along to the front.
+    cmd.env_remove("BT_WORKSPACE_COOKIE");
     cmd.env("SECRET_KEY_BASE", generate_secret_key_base());
     cmd.env("PHX_SERVER", "true");
 
@@ -1220,9 +1233,24 @@ mod tests {
             envs.get("BT_WORKSPACE_NODE").map(String::as_str),
             Some("bt_attach_win_launch_ok_1@localhost")
         );
+        // BT-5730: a path to the workspace's private cookie file, never the
+        // cookie itself, which every child of the front would inherit.
+        let cookie_file = envs
+            .get("BT_WORKSPACE_COOKIE_FILE")
+            .expect("must name the workspace's cookie file");
         assert_eq!(
-            envs.get("BT_WORKSPACE_COOKIE").map(String::as_str),
-            Some("testcookie123")
+            std::fs::read_to_string(cookie_file).unwrap().trim(),
+            "testcookie123"
+        );
+        // An inherited legacy value is removed, not merely left unset here.
+        assert!(
+            cmd.get_envs()
+                .any(|(k, v)| k == std::ffi::OsStr::new("BT_WORKSPACE_COOKIE") && v.is_none()),
+            "the broker must remove an inherited BT_WORKSPACE_COOKIE"
+        );
+        assert!(
+            !envs.values().any(|v| v.contains("testcookie123")),
+            "no environment value may carry the cookie"
         );
         assert_eq!(envs.get("PHX_SERVER").map(String::as_str), Some("true"));
         assert!(
@@ -1334,7 +1362,7 @@ mod tests {
 
     /// `bin/server`'s Unix arm and
     /// `build_launch_command`'s Windows arm are two independent
-    /// implementations of "resolve `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE`,
+    /// implementations of "resolve `BT_WORKSPACE_NODE`/`BT_WORKSPACE_COOKIE_FILE`,
     /// generate `SECRET_KEY_BASE` if needed, set `PHX_SERVER`" — nothing
     /// previously compared them. This closes the specific gap that mattered
     /// most in practice: it reads `bin/server`'s actual source (not a
@@ -1394,14 +1422,14 @@ mod tests {
         // here).
         let contract_vars = [
             "BT_WORKSPACE_NODE",
-            "BT_WORKSPACE_COOKIE",
+            "BT_WORKSPACE_COOKIE_FILE",
             "SECRET_KEY_BASE",
             "PHX_SERVER",
         ];
         for var in contract_vars {
             // A real shell assignment ("VAR=..."), not just the var name
             // appearing somewhere (e.g. bin/server's own header-comment
-            // prose mentions BT_WORKSPACE_NODE/BT_WORKSPACE_COOKIE narratively
+            // prose mentions BT_WORKSPACE_NODE/BT_WORKSPACE_COOKIE_FILE narratively
             // without an "=" — a bare `.contains(var)` would still pass even
             // if the actual assignment lines below the comment were deleted).
             let assignment = format!("{var}=");
@@ -2030,45 +2058,11 @@ mod tests {
     /// membership some other way (job membership, below).
     #[cfg(windows)]
     fn find_child_pids(parent_pid: u32) -> Vec<u32> {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
-        };
-
-        // SAFETY: Windows API call with documented parameters — a snapshot
-        // of all processes (0 as th32ProcessID, per the API contract) is
-        // requested, and the returned handle is checked before further use.
-        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-        if snapshot == INVALID_HANDLE_VALUE {
-            return Vec::new();
-        }
-
-        let mut entry = PROCESSENTRY32W {
-            dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>())
-                .expect("struct size fits in u32"),
-            ..Default::default()
-        };
-        let mut found = Vec::new();
-        // SAFETY: `snapshot` is the just-created, still-owned handle above;
-        // `entry` is a validly-initialized, correctly-sized buffer for this
-        // call (`dwSize` set per the API's documented requirement).
-        if unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0 {
-            loop {
-                if entry.th32ParentProcessID == parent_pid {
-                    found.push(entry.th32ProcessID);
-                }
-                // SAFETY: same snapshot/entry as above, called in a loop
-                // until it reports no more entries.
-                if unsafe { Process32NextW(snapshot, &raw mut entry) } == 0 {
-                    break;
-                }
-            }
-        }
-        // SAFETY: `snapshot` is a valid handle owned by this function, not
-        // used again after this point.
-        unsafe { CloseHandle(snapshot) };
-        found
+        beamtalk_process::winproc::processes()
+            .into_iter()
+            .filter(|p| p.parent_pid == parent_pid)
+            .map(|p| p.pid)
+            .collect()
     }
 
     /// How long the process-tree-kill test below waits for `ping.exe` to

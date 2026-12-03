@@ -838,6 +838,78 @@ identify_with_short_challenge_is_rejected_test() ->
     ?assertMatch([{text, _}, {close, 1008, _}], Frames).
 
 %%% ===========================================================================
+%%% Access grant (BT-5727): the `auth` message may narrow the classes a
+%%% connection may use, and every op is checked against them.
+%%% ===========================================================================
+
+%% A malformed `access` list is refused at auth, never widened to full access.
+auth_invalid_access_grant_rejected_test_() ->
+    [
+        ?_test(begin
+            {Frames, State} = beamtalk_ws_handler:websocket_handle(
+                {text, auth_json(#{<<"access">> => Access})}, unauth_state()
+            ),
+            ?assertEqual(false, State#ws_state.authenticated),
+            ?assertEqual(<<"auth_error">>, maps:get(<<"type">>, first_text(Frames))),
+            ?assert(lists:keymember(close, 1, Frames))
+        end)
+     || Access <- [[], [<<"root">>], <<"read">>, [<<"read">>, 1], null]
+    ].
+
+%% A read-only connection is refused every execute and admin op, those the
+%% handler serves itself (eval, stdin, run-entry) and those it routes, with a
+%% structured error; the connection stays open.
+read_only_connection_refuses_execute_and_admin_ops_test_() ->
+    State = (authed_state())#ws_state{grant = [read]},
+    [
+        ?_test(begin
+            Json = op_json(Op, Params),
+            {Frames, State1} = beamtalk_ws_handler:websocket_handle({text, Json}, State),
+            ?assertEqual(undefined, State1#ws_state.pending_eval),
+            ?assertNot(lists:keymember(close, 1, Frames)),
+            Text = iolist_to_binary(json:encode(first_text(Frames))),
+            ?assertNotEqual(nomatch, binary:match(Text, <<"access">>)),
+            ?assertNotEqual(nomatch, binary:match(Text, Op))
+        end)
+     || {Op, Params} <- [
+            {<<"eval">>, #{<<"code">> => <<"1 + 1">>}},
+            {<<"stdin">>, #{<<"value">> => <<"x">>}},
+            {<<"run-entry">>, #{<<"class">> => <<"C">>, <<"selector">> => <<"run">>}},
+            {<<"git-commit">>, #{<<"message">> => <<"m">>}},
+            {<<"git-revert-file">>, #{<<"path">> => <<"a.bt">>}},
+            {<<"save-class">>, #{<<"source">> => <<"x">>, <<"path">> => <<"a.bt">>}},
+            {<<"kill">>, #{<<"pid">> => <<"<0.1.0>">>}}
+        ]
+    ].
+
+%% A decoded frame's `op` can be any JSON value: a non-String op is an unknown
+%% op with a structured reply, never a crash of the connection process.
+non_string_op_is_unknown_not_a_crash_test_() ->
+    [
+        ?_test(begin
+            Json = iolist_to_binary(json:encode(#{<<"op">> => Op, <<"id">> => <<"1">>})),
+            {Frames, State} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
+            ?assert(State#ws_state.authenticated),
+            ?assertNot(lists:keymember(close, 1, Frames)),
+            Text = iolist_to_binary(json:encode(first_text(Frames))),
+            ?assertNotEqual(nomatch, binary:match(Text, <<"Unknown operation">>))
+        end)
+     || Op <- [null, true, 3.5, 1000, #{<<"a">> => 1}, [1, 2]]
+    ].
+
+%% The default grant (no `access` in the auth message) is every class, so an
+%% authenticated connection keeps full access.
+default_grant_is_full_access_test() ->
+    ?assertEqual([read, execute, admin], (authed_state())#ws_state.grant),
+    ?assertEqual(
+        {ok, [admin, execute, read]},
+        beamtalk_repl_ops:parse_grant(
+            [<<"read">>, <<"execute">>, <<"admin">>]
+        )
+    ),
+    ?assertEqual({ok, [read, execute, admin]}, beamtalk_repl_ops:parse_grant(undefined)).
+
+%%% ===========================================================================
 %%% websocket_handle/2 — non-text frames + post-auth dispatch
 %%% ===========================================================================
 

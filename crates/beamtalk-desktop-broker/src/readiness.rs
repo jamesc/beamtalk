@@ -75,6 +75,9 @@ pub enum FailureReason {
     /// epmd has no record of the target node, or it died between connect and
     /// the version RPC.
     DeadWorkspace,
+    /// The front cannot read the workspace's cookie file, or it is empty
+    /// (BT-5730). Nothing was sent to the workspace.
+    CookieUnreadable,
     /// The workspace is running but older than this app's front: it has no
     /// operation layer to call (BT-5206). Restarting it from a matching install
     /// fixes it; retrying does not.
@@ -101,6 +104,7 @@ impl From<&str> for FailureReason {
             "epmd_absent" => Self::EpmdAbsent,
             "bad_cookie" => Self::BadCookie,
             "dead_workspace" => Self::DeadWorkspace,
+            "cookie_unreadable" => Self::CookieUnreadable,
             "workspace_too_old" => Self::WorkspaceTooOld,
             other => Self::Unknown(other.to_string()),
         }
@@ -116,6 +120,9 @@ impl FailureReason {
             Self::EpmdAbsent => "this app could not register with the local epmd".to_string(),
             Self::BadCookie => "the workspace rejected this app's cookie".to_string(),
             Self::DeadWorkspace => "the workspace node is not running".to_string(),
+            Self::CookieUnreadable => {
+                "this app could not read the workspace's cookie file".to_string()
+            }
             Self::WorkspaceTooOld => "the workspace is older than this app and does not serve \
                  the operations it needs; stop it (`beamtalk workspace list`, then \
                  `beamtalk workspace stop <id>`) and start it again from a matching \
@@ -642,6 +649,10 @@ mod tests {
             FailureReason::EpmdAbsent
         );
         assert_eq!(FailureReason::from("bad_cookie"), FailureReason::BadCookie);
+        assert_eq!(
+            FailureReason::from("cookie_unreadable"),
+            FailureReason::CookieUnreadable
+        );
         assert_eq!(
             FailureReason::from("workspace_too_old"),
             FailureReason::WorkspaceTooOld

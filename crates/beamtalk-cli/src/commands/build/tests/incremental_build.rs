@@ -73,6 +73,9 @@ fn seed_beam_hash(build_dir: &Utf8Path, file: &Utf8Path) {
     let hash = content_hash_of(file).expect("test file must be readable");
     let mut hashes = super::super::super::build_cache::load_beam_hash_cache(build_dir);
     hashes.insert(file.as_str().to_string(), hash);
+    // A real build also records the hash of the `.beam` it wrote (BT-5417).
+    let pairs = make_pairs(&[file.to_path_buf()], build_dir);
+    super::super::changes::record_beam_output_hashes(build_dir, &pairs, &mut hashes);
     super::super::super::build_cache::save_beam_hash_cache(build_dir, &hashes);
 }
 
@@ -183,6 +186,126 @@ fn test_detect_changes_up_to_date() {
     assert_eq!(result.unchanged_files.len(), 1);
 }
 
+/// BT-5417: a `.beam` overwritten after the build that wrote it (a disk
+/// error, a killed copy) must be rebuilt, though its source is unchanged.
+/// Before the fix change detection looked only at sources, and kept it.
+#[test]
+fn test_detect_changes_rebuilds_a_corrupted_beam() {
+    let temp = TempDir::new().unwrap();
+    let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let src_dir = project.join("src");
+    let build_dir = project.join("build");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&build_dir).unwrap();
+
+    let source_file = src_dir.join("counter.bt");
+    write_test_file(&source_file, "counter := [0].");
+    let beam = build_dir.join("bt@counter.beam");
+    write_test_file(&beam, "FOR1 the real beam");
+    let source_files = vec![source_file.clone()];
+    let pairs = make_pairs(&source_files, &build_dir);
+
+    // A successful build: the source hashes plus each output's hash, saved
+    // the way `finish_pass2` saves them.
+    let first = detect_changes(
+        &source_files,
+        &build_dir,
+        &pairs,
+        false,
+        &HashMap::new(),
+        &BuildGraphEdges::default(),
+    );
+    let mut hashes = first.source_hashes;
+    super::super::changes::record_beam_output_hashes(&build_dir, &pairs, &mut hashes);
+    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &hashes);
+
+    let again = detect_changes(
+        &source_files,
+        &build_dir,
+        &pairs,
+        false,
+        &HashMap::new(),
+        &BuildGraphEdges::default(),
+    );
+    assert!(
+        again.changed_files.is_empty(),
+        "an intact build is unchanged"
+    );
+
+    // The same garbage the uat test writes.
+    fs::write(&beam, [0xab_u8; 512]).unwrap();
+    let after = detect_changes(
+        &source_files,
+        &build_dir,
+        &pairs,
+        false,
+        &HashMap::new(),
+        &BuildGraphEdges::default(),
+    );
+    assert_eq!(
+        after.changed_files,
+        vec![source_file],
+        "a corrupted .beam must be rebuilt"
+    );
+    assert!(after.unchanged_files.is_empty());
+}
+
+/// BT-5417: a sidecar from before outputs were recorded has no hash for the
+/// `.beam`. A file that is not a BEAM at all is rebuilt then, not recorded as
+/// the good output; a real BEAM file is trusted and recorded. BT-5730: a
+/// truncated beam whose 12-byte header is intact is rebuilt too.
+#[test]
+fn test_detect_changes_unrecorded_beam_is_trusted_only_if_it_is_a_beam() {
+    let temp = TempDir::new().unwrap();
+    let project = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let src_dir = project.join("src");
+    let build_dir = project.join("build");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::create_dir_all(&build_dir).unwrap();
+    let source_file = src_dir.join("counter.bt");
+    write_test_file(&source_file, "counter := [0].");
+    let beam = build_dir.join("bt@counter.beam");
+    let source_files = vec![source_file.clone()];
+    let pairs = make_pairs(&source_files, &build_dir);
+    // The old sidecar: the source hash only.
+    let mut hashes = super::super::super::build_cache::load_beam_hash_cache(&build_dir);
+    hashes.insert(
+        source_file.as_str().to_string(),
+        content_hash_of(&source_file).unwrap(),
+    );
+    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &hashes);
+    let detect = || {
+        detect_changes(
+            &source_files,
+            &build_dir,
+            &pairs,
+            false,
+            &HashMap::new(),
+            &BuildGraphEdges::default(),
+        )
+    };
+
+    fs::write(&beam, [0xab_u8; 512]).unwrap();
+    assert_eq!(
+        detect().changed_files,
+        vec![source_file.clone()],
+        "garbage is rebuilt"
+    );
+
+    let real = crate::commands::util::tests::minimal_beam();
+    let mut truncated = real[..real.len() - 8].to_vec();
+    truncated.extend_from_slice(&[0; 4]);
+    fs::write(&beam, &truncated).unwrap();
+    assert_eq!(
+        detect().changed_files,
+        vec![source_file.clone()],
+        "a truncated beam with an intact header is rebuilt"
+    );
+
+    fs::write(&beam, real).unwrap();
+    assert!(detect().changed_files.is_empty(), "a BEAM file is trusted");
+}
+
 /// ADR 0127 §10a / BT-3591: a class's `uses:` line makes its file's cache
 /// key depend on the protocol's content too — editing a protocol (its
 /// content hash changing) must rebuild its users even when their own source
@@ -232,7 +355,7 @@ fn test_detect_changes_protocol_hash_change_forces_rebuild_of_user() {
             ..BuildGraphEdges::default()
         },
     );
-    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &first.source_hashes);
+    save_as_build(&build_dir, &pairs, &first.source_hashes);
 
     // Second build: the user's source is byte-identical, but `Greetable`
     // now hashes differently (as if its file had just been edited) — the
@@ -264,7 +387,7 @@ fn test_detect_changes_protocol_hash_change_forces_rebuild_of_user() {
     // the last (v2) build. Guards against the combined-key mechanism
     // never converging (e.g. an unstable hash order) once a protocol's
     // hash stops changing.
-    super::super::super::build_cache::save_beam_hash_cache(&build_dir, &second.source_hashes);
+    save_as_build(&build_dir, &pairs, &second.source_hashes);
     let third = detect_changes(
         &source_files,
         &build_dir,
@@ -315,7 +438,7 @@ fn test_detect_changes_rebuilds_when_stub_inputs_change() {
                 ..BuildGraphEdges::default()
             },
         );
-        super::super::super::build_cache::save_beam_hash_cache(&build_dir, &changes.source_hashes);
+        save_as_build(&build_dir, &pairs, &changes.source_hashes);
         changes
     };
 
@@ -488,7 +611,7 @@ fn test_detect_changes_qualified_uses_follows_the_named_packages_protocol() {
                 ..BuildGraphEdges::default()
             },
         );
-        super::super::super::build_cache::save_beam_hash_cache(&build_dir, &changes.source_hashes);
+        save_as_build(&build_dir, &pairs, &changes.source_hashes);
         changes
     };
 
@@ -877,7 +1000,7 @@ fn detect_and_record(project: &Utf8Path) -> (Vec<String>, Vec<String>) {
     for (_, module, _) in &pairs {
         write_test_file(&env.build_dir.join(format!("{module}.beam")), "BEAM");
     }
-    super::super::super::build_cache::save_beam_hash_cache(&env.build_dir, &changes.source_hashes);
+    save_as_build(&env.build_dir, &pairs, &changes.source_hashes);
     let names = |files: &[Utf8PathBuf]| {
         let mut v: Vec<String> = files
             .iter()
@@ -950,6 +1073,50 @@ fn test_incremental_rebuilds_unchanged_caller_when_provision_renamed() {
         changed.is_empty(),
         "must settle once surfaces stop changing: {changed:?}"
     );
+}
+
+/// BT-5391 (uat J3): `beamtalk build` names the project `.` and `beamtalk run .`
+/// names it by its absolute path, so the same file is `./src/a.bt` to one and
+/// `/…/src/a.bt` to the other. The incremental caches must key both to one
+/// entry: alternating the two spellings compiles nothing once either built.
+#[test]
+#[serial_test::serial(cwd)]
+fn test_relative_and_absolute_project_paths_share_the_build_cache() {
+    let temp = TempDir::new().unwrap();
+    let project = Utf8PathBuf::from_path_buf(temp.path().canonicalize().unwrap()).unwrap();
+    let src = project.join("src");
+    fs::create_dir_all(&src).unwrap();
+    write_test_file(
+        &project.join("beamtalk.toml"),
+        "[package]\nname = \"test_pkg\"\nversion = \"0.1.0\"\n",
+    );
+    write_test_file(&src.join("a.bt"), "Object subclass: A\n  x => 1\n");
+    write_test_file(&src.join("b.bt"), "Object subclass: B\n  y => A new x\n");
+
+    beamtalk_workspace::test_cwd::with_cwd(&project, || {
+        // `beamtalk build`
+        let (changed, _) = detect_and_record(Utf8Path::new("."));
+        assert_eq!(changed, ["a.bt", "b.bt"]);
+        // `beamtalk run .`
+        let (changed, unchanged) = detect_and_record(&project);
+        assert!(
+            changed.is_empty(),
+            "an absolute spelling must reuse the relative build: {changed:?}"
+        );
+        assert_eq!(unchanged, ["a.bt", "b.bt"]);
+        // `beamtalk build` again
+        let (changed, _) = detect_and_record(Utf8Path::new("."));
+        assert!(
+            changed.is_empty(),
+            "a relative spelling must reuse the absolute build: {changed:?}"
+        );
+        // A real edit is still seen through either spelling.
+        write_test_file(&src.join("a.bt"), "Object subclass: A\n  x => 2\n");
+        let (changed, _) = detect_and_record(&project);
+        assert_eq!(changed, ["a.bt"]);
+        let (changed, _) = detect_and_record(Utf8Path::new("."));
+        assert!(changed.is_empty(), "{changed:?}");
+    });
 }
 
 /// BT-5074: `clean_stale_bt_artifacts` (used for dependency ebins) removes

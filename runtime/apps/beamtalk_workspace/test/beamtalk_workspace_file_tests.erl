@@ -108,12 +108,13 @@ windows_case_cases(RootLink, Root) ->
             []
     end.
 
-%% BT-5122: the components `path_inside/2` compares. Windows folds case;
-%% other systems keep each component as written.
-comparable_parts_test_() ->
-    Parts = fun beamtalk_workspace_file:comparable_parts/2,
-    Win = {win32, nt},
-    Unix = {unix, linux},
+%% BT-5122: the components `path_inside/2` compares. A case-insensitive file
+%% system (always Windows) folds case; otherwise each component is kept as
+%% written.
+fold_parts_test_() ->
+    Parts = fun beamtalk_workspace_file:fold_parts/2,
+    Win = true,
+    Unix = false,
     [
         ?_assertEqual(Parts("c:/users/proj", Win), Parts("C:/Users/PROJ", Win)),
         ?_assertEqual(Parts("c:/users/runneradmin", Win), Parts("C:/Users/RunnerAdmin", Win)),
@@ -525,3 +526,32 @@ set_age(File, Seconds) ->
 tmp_files(Dir) ->
     {ok, Names} = file:list_dir(Dir),
     lists:sort([N || N <- Names, lists:suffix(".tmp", N)]).
+
+%% BT-5727: the case probe. A directory whose case-swapped name is another
+%% directory, or absent, is on a case-sensitive file system; a name with no
+%% cased letter cannot be probed and reads as case-sensitive.
+case_insensitive_fs_probe_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt5727_case"),
+    Lower = filename:join(Dir, "proj"),
+    Digits = filename:join(Dir, "123"),
+    ok = filelib:ensure_path(Lower),
+    ok = filelib:ensure_path(Digits),
+    try
+        ?assertNot(beamtalk_workspace_file:case_insensitive_fs(Digits)),
+        Upper = filename:join(Dir, "PROJ"),
+        case filelib:is_dir(Upper) of
+            true ->
+                %% A case-insensitive volume (macOS, Windows): the probe sees it,
+                %% and a path spelled in another case is inside.
+                ?assert(beamtalk_workspace_file:case_insensitive_fs(Lower)),
+                ?assert(beamtalk_workspace_file:path_inside(Lower, filename:join(Upper, "a.bt")));
+            false ->
+                ?assertNot(beamtalk_workspace_file:case_insensitive_fs(Lower)),
+                %% A sibling differing only in case is another directory.
+                ok = filelib:ensure_path(Upper),
+                ?assertNot(beamtalk_workspace_file:case_insensitive_fs(Lower)),
+                ?assertNot(beamtalk_workspace_file:path_inside(Lower, filename:join(Upper, "a.bt")))
+        end
+    after
+        _ = file:del_dir_r(Dir)
+    end.

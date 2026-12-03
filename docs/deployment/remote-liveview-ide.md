@@ -42,7 +42,7 @@ Three ways to get it, from most turnkey to most hands-on:
    # Remote workspace / explicit config: provision everything via env
    PHX_SERVER=true SECRET_KEY_BASE="$(openssl rand -base64 48)" \
    PHX_HOST=ide.example.com \
-   BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE=... \
+   BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=/run/secrets/bt_cookie \
      bin/bt_attach start          # OIDC env per step 1 below
    ```
 
@@ -151,9 +151,14 @@ platform does not depend on any of these.
 ## 3. Cookie provisioning (infrastructure secret)
 
 The dist cookie is shared between the two **trusted hosts**, not a user
-credential. It is read from `~/.beamtalk/workspaces/{id}/cookie` (mode 0600) and
-provisioned to Phoenix via env — `BT_WORKSPACE_NODE` and `BT_WORKSPACE_COOKIE` —
-through your secret-management path. **It is never sent to a browser** (browser ↔
+credential. It lives in `~/.beamtalk/workspaces/{id}/cookie` (mode 0600). Phoenix
+gets the node name in `BT_WORKSPACE_NODE` and the **path** of a file holding the
+cookie in `BT_WORKSPACE_COOKIE_FILE` (the workspace's own file, or a secret your
+secret-management path mounts). Pass a path, not the cookie: an environment
+variable is inherited by every process Phoenix starts. `BT_WORKSPACE_COOKIE`
+(the cookie itself) is still accepted; Phoenix moves it out of its environment
+when the application starts, but processes started before that (the release
+scripts, the VM's own helpers) still see it, so prefer the file. **It is never sent to a browser** (browser ↔
 Phoenix is HTTPS only; the cookie is used solely for the Phoenix ↔ workspace dist
 link).
 
@@ -165,7 +170,7 @@ export PHX_HOST=ide.example.com          # behind your TLS terminator
 just web-remote ws                       # discovers node+cookie, starts prod Phoenix
 ```
 
-`just web-remote` discovers the node + cookie, exports them as the infra secret,
+`just web-remote` discovers the node + cookie file, exports their names,
 and starts Phoenix in prod mode (server on `:8443` by default; put a TLS
 terminator in front, or add `https:` to the endpoint). OIDC must be configured
 (step 1) or boot fails closed.
@@ -182,19 +187,31 @@ docker run --network host \
   -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
   -e PHX_HOST=ide.example.com \
   -e BT_WORKSPACE_NODE="beamtalk_workspace_ws@localhost" \
-  -e BT_WORKSPACE_COOKIE="$(cat ~/.beamtalk/workspaces/ws/cookie)" \
+  -v /srv/beamtalk-ide/bt_cookie:/run/secrets/bt_cookie:ro \
+  -e BT_WORKSPACE_COOKIE_FILE=/run/secrets/bt_cookie \
   -e BT_OIDC_ISSUER=https://idp.example.com \
   -e BT_OIDC_CLIENT_ID=beamtalk-ide \
   -e BT_OIDC_CLIENT_SECRET="$BT_OIDC_CLIENT_SECRET" \
   ghcr.io/jamesc/beamtalk-ide:0.6.0
 ```
 
+The container runs as uid 1000, and the workspace's own cookie file is
+private to your user (mode 0600), so mount a copy that uid can read, for
+example:
+
+```sh
+sudo install -D -m 0400 -o 1000 ~/.beamtalk/workspaces/ws/cookie /srv/beamtalk-ide/bt_cookie
+```
+
+Re-copy it when the cookie changes. A Docker or Kubernetes secret with the
+same owner works too.
+
 `--network host` co-locates the container with the workspace so the Phoenix ↔
 workspace **Erlang distribution link stays on loopback** (ADR 0091 Decision 5);
 the only network-facing service is Phoenix's HTTP(S) port. Do **not** publish
 epmd/dist ports — keep distribution off untrusted networks (co-located or a
-private interface). The cookie is an infrastructure secret passed via env; it is
-never sent to a browser. Boot fails closed if OIDC is requested but
+private interface). The cookie is an infrastructure secret mounted as a file; it
+is never sent to a browser. Boot fails closed if OIDC is requested but
 misconfigured. The image sets `BT_ATTACH_BIND_IP=::` (all interfaces), so it
 **requires OIDC configuration to start**; for a loopback-only trial pass
 `-e BT_ATTACH_BIND_IP=127.0.0.1`.
@@ -203,7 +220,7 @@ misconfigured. The image sets `BT_ATTACH_BIND_IP=::` (all interfaces), so it
 
 Rotate with `beamtalk workspace rotate-cookie` (future CLI work, ADR 0020),
 coordinated with a Phoenix reconnect: dist connections are long-lived, so
-rotation needs a brief reconnect window (re-provision `BT_WORKSPACE_COOKIE` and
+rotation needs a brief reconnect window (re-provision the cookie file and
 restart/reconnect Phoenix), not a live re-key.
 
 > **Caveat (ADR 0058):** rotating the cookie does **not** evict code already
@@ -217,5 +234,5 @@ restart/reconnect Phoenix), not a live re-key.
 - [ ] OIDC `[oidc]` + `[oidc.roles]` configured; secret from env/file, not inline.
 - [ ] Workspace + Phoenix co-located (or dist bound to a private iface, never `0.0.0.0`).
 - [ ] No promiscuous-epmd warning at workspace launch.
-- [ ] `BT_WORKSPACE_COOKIE` delivered via secret management; never in a browser surface.
+- [ ] The cookie delivered as a file (`BT_WORKSPACE_COOKIE_FILE`) via secret management; never in a browser surface or an environment variable.
 - [ ] Observer handed out for read-only audiences; Owner treated as shell access.

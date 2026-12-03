@@ -118,34 +118,25 @@ fn if_false_pure_answers_receiver_on_true_branch() {
 
 #[test]
 fn if_true_if_false_pure_inlines_both_branches() {
-    // The issue's repro shape: `(x =:= 1) ifTrue: [1] ifFalse: [2]`.
+    // The issue's repro shape: `(x =:= 1) ifTrue: [1] ifFalse: [2]`. `=:=` is a
+    // bare BIF, provably Boolean (BT-5590): two arms, no dispatch clause.
     let src = "typed Value subclass: ProbeTyped\n  c: x :: Integer -> Integer =>\n    (x =:= 1) ifTrue: [1] ifFalse: [2]\n";
     let code = codegen_named(src, "bt@probe_if_true_if_false_pure");
     let scope = case_scope(&code);
 
     assert_eq!(
-        arm_between(scope, "<'true'> when 'true' ->", "<'false'>"),
+        arm_between(scope, "<'true'> when 'true' ->", "<_> when"),
         "1",
         "true arm must inline the block body. Got:\n{code}"
     );
     assert_eq!(
-        arm_between(scope, "<'false'> when 'true' ->", "<_CondNoMatch"),
+        arm_between(scope, "<_> when 'true' ->", "end"),
         "2",
         "false arm must inline the block body. Got:\n{code}"
     );
     assert!(
-        !boolean_arms(scope).contains("beamtalk_message_dispatch':'send'"),
-        "Boolean arms must hold no dynamic send. Got:\n{code}"
-    );
-    // The fallback sends with both closures (scoped to the send call
-    // itself: the module holds other `fun`s past the case).
-    let send_start = scope.find("beamtalk_message_dispatch':'send'(").unwrap();
-    let send_end = scope[send_start..].find("])").unwrap() + send_start;
-    let fallback = &scope[send_start..send_end];
-    assert_eq!(
-        fallback.matches("fun (").count(),
-        2,
-        "fallback must allocate both closures. Got:\n{code}"
+        !code.contains("CondNoMatch") && !code.contains("beamtalk_message_dispatch':'send'"),
+        "a provably-Boolean condition has no dispatch clause (BT-5590). Got:\n{code}"
     );
     assert_compiles_through_erlc("bt@probe_if_true_if_false_pure", &code);
 }
@@ -1028,4 +1019,89 @@ fn list_op_predicate_with_failing_branch_compiles() {
             assert_compiles_through_erlc(&module, &code);
         }
     }
+}
+
+// BT-5590: a provably-Boolean condition emits only the two Boolean arms. A
+// third non-Boolean dispatch clause is unreachable, and `sys_core_fold`
+// warns about it on every compile.
+
+#[test]
+fn provably_boolean_condition_has_no_dispatch_clause() {
+    // A bare BIF comparison (number literal on the left, number literal on
+    // the right), a structural comparison and a Boolean literal.
+    for (name, cond) in [
+        ("lit_lt", "1 < 2"),
+        ("eq", "flag == 1"),
+        ("lit_true", "true"),
+        ("is_nil", "flag isNil"),
+    ] {
+        let src = format!(
+            "Value subclass: Probe\n  check: flag =>\n    {cond} ifTrue: [10] ifFalse: [20]\n"
+        );
+        let module = format!("bt@probe_bt5590_{name}");
+        let code = codegen_named(&src, &module);
+        let scope = case_scope(&code);
+        assert!(
+            !scope.contains("CondNoMatch") && !code.contains("beamtalk_message_dispatch':'send'"),
+            "`{cond}` is provably Boolean: no dispatch clause. Got:\n{code}"
+        );
+        assert_compiles_through_erlc(&module, &code);
+    }
+}
+
+#[test]
+fn provably_boolean_solo_and_mutation_paths_have_no_dispatch_clause() {
+    // Solo pure path, and the actor mutation paths (solo + two-branch).
+    let src = "Actor subclass: Probe\n  state: n :: Integer = 0\n  \
+               solo => 1 < 2 ifTrue: [self.n := 1]\n  \
+               both => 1 < 2 ifTrue: [self.n := 1] ifFalse: [self.n := 2]\n  \
+               pure: x => 1 < 2 ifTrue: [x]\n";
+    let code = codegen_named(src, "bt@probe_bt5590_paths");
+    assert!(
+        !code.contains("CondNoMatch"),
+        "no dispatch clause on any path. Got:\n{code}"
+    );
+    assert_compiles_through_erlc("bt@probe_bt5590_paths", &code);
+}
+
+#[test]
+fn provably_boolean_value_type_local_write_has_no_dispatch_clause() {
+    let src = "Value subclass: Probe\n  check =>\n    n := 0.\n    1 < 2 ifTrue: [n := 1] ifFalse: [n := 2].\n    n\n";
+    let code = codegen_named(src, "bt@probe_bt5590_vt");
+    assert!(
+        !code.contains("CondNoMatch"),
+        "no dispatch clause. Got:\n{code}"
+    );
+    assert_compiles_through_erlc("bt@probe_bt5590_vt", &code);
+}
+
+#[test]
+fn unproven_condition_keeps_its_runtime_check() {
+    // An untyped receiver and a comparison whose right operand is not proven
+    // numeric can answer a non-Boolean (user `<` / reflected hook): the
+    // dispatch clause stays.
+    for (name, cond) in [("flag", "flag"), ("cmp", "1 < flag")] {
+        let src = format!(
+            "Value subclass: Probe\n  check: flag =>\n    {cond} ifTrue: [10] ifFalse: [20]\n"
+        );
+        let module = format!("bt@probe_bt5590_keep_{name}");
+        let code = codegen_named(&src, &module);
+        assert!(
+            code.contains("CondNoMatch"),
+            "`{cond}` is not provably Boolean: keep the clause. Got:\n{code}"
+        );
+        assert_compiles_through_erlc(&module, &code);
+    }
+}
+
+#[test]
+fn super_nil_test_keeps_its_runtime_check() {
+    // `super isNil` is a real send to the superclass method, which may answer
+    // a non-Boolean: only an inlined nil test is provably Boolean.
+    let src = "Object subclass: Probe\n  isNil => super isNil ifTrue: [10] ifFalse: [20]\n";
+    let code = codegen_named(src, "bt@probe_bt5590_super_nil");
+    assert!(
+        code.contains("CondNoMatch"),
+        "`super isNil` is not provably Boolean: keep the clause. Got:\n{code}"
+    );
 }

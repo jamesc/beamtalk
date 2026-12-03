@@ -29,6 +29,26 @@ TestCase subclass: SystemTest
     @expect type
     self should: [System unsetEnv: 42] raise: #type_error
 
+  tearDown =>
+    System unsetEnv: "BT_TEST_NON_ASCII_VALUE"
+    System unsetEnv: "BT_TEST_NON_ASCII_日本"
+
+  testNonAsciiEnvValue =>
+    // BT-5737: a value above U+00FF used to raise a type error from getEnv:
+    // on Windows.
+    self assert: (System setEnv: "BT_TEST_NON_ASCII_VALUE" value: "日本語-é-€") equals: true
+    self assert: (System getEnv: "BT_TEST_NON_ASCII_VALUE") equals: "日本語-é-€"
+
+  testNonAsciiEnvValueWithDefault =>
+    System setEnv: "BT_TEST_NON_ASCII_VALUE" value: "日本語-é-€"
+    self assert: (System getEnv: "BT_TEST_NON_ASCII_VALUE" default: "fallback") equals: "日本語-é-€"
+
+  testNonAsciiEnvNameRoundTrip =>
+    self assert: (System setEnv: "BT_TEST_NON_ASCII_日本" value: "ünï-€") equals: true
+    self assert: (System getEnv: "BT_TEST_NON_ASCII_日本") equals: "ünï-€"
+    self assert: (System unsetEnv: "BT_TEST_NON_ASCII_日本") equals: true
+    self assert: (System getEnv: "BT_TEST_NON_ASCII_日本") equals: nil
+
   testSystemEnvironmentAndPlatform =>
     self assert: ((System getEnv: "PATH") class =:= String)
     // Reading a non-existent env var returns nil
