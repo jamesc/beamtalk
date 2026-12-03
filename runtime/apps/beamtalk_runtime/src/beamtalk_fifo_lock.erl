@@ -89,7 +89,8 @@ process.
 -doc """
 Run `Fun` while holding the node-local lock `Key`.
 
-Callers are served in arrival order. Returns `{ok, Fun()}`, or
+Callers are served in queue order (see the moduledoc for the one case where
+a caller enters ahead of a smaller sequence number). Returns `{ok, Fun()}`, or
 `{error, timeout}` when the lock could not be taken within `TimeoutMs`
 (`Fun` is then not run), or `{error, lost}` when the lock table disappeared
 while waiting. The lock is released when `Fun` returns or raises; if the
@@ -167,7 +168,11 @@ configured_timeout(Name, Default) ->
         _ -> Default
     end.
 
--doc "The pids queued on `Key`, holder first (for diagnostics and tests).".
+-doc """
+The pids queued on `Key` in sequence order (for diagnostics and tests). The
+holder is normally first; a caller that queued after the holder entered but
+with a smaller sequence number (see the moduledoc) sits ahead of it.
+""".
 -spec queue(term()) -> [pid()].
 queue(Key) ->
     ensure_table(),
@@ -240,18 +245,24 @@ turn({{Key, _}, _, _} = Entry) ->
     end.
 
 -spec claim(entry()) -> acquired | lost | {behind, entry()}.
-claim({{Key, _}, _, _} = Entry) ->
-    try ets:insert_new(?TABLE, {holder_slot(Key), Entry}) of
+claim(Entry) ->
+    try
+        claim_or_find_holder(Entry)
+    catch
+        error:badarg -> lost
+    end.
+
+-spec claim_or_find_holder(entry()) -> acquired | {behind, entry()}.
+claim_or_find_holder({{Key, _}, _, _} = Entry) ->
+    case ets:insert_new(?TABLE, {holder_slot(Key), Entry}) of
         true ->
             acquired;
         false ->
             case ets:lookup(?TABLE, holder_slot(Key)) of
                 [{_, Holder}] -> {behind, Holder};
                 %% Released between the two calls: try again.
-                [] -> claim(Entry)
+                [] -> claim_or_find_holder(Entry)
             end
-    catch
-        error:badarg -> lost
     end.
 
 %% The key's holder row is `{{Key, holder}, Entry}`. It sorts after every
@@ -306,17 +317,23 @@ delete_object(Object) ->
 %% there is none, or `lost` when the table itself is gone.
 -spec head(term()) -> entry() | none | lost.
 head(Key) ->
-    try ets:next(?TABLE, {Key, 0}) of
+    try
+        head_row(Key)
+    catch
+        error:badarg -> lost
+    end.
+
+-spec head_row(term()) -> entry() | none.
+head_row(Key) ->
+    case ets:next(?TABLE, {Key, 0}) of
         {Key, Seq} = Slot when is_integer(Seq) ->
             case ets:lookup(?TABLE, Slot) of
                 [Entry] -> Entry;
                 %% Deleted between `next` and `lookup`: look again.
-                [] -> head(Key)
+                [] -> head_row(Key)
             end;
         _ ->
             none
-    catch
-        error:badarg -> lost
     end.
 
 %% Monitor the head's process, keeping the existing monitor when the head has
