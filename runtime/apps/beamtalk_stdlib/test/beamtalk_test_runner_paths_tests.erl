@@ -12,7 +12,7 @@ spell the same Windows path differently (BT-5664).
 
 `load-project` records `filename:join(filename:absname(Dir), ...)`, which on
 win32 lower-cases the drive letter (`c:/...`), while the MCP `test` tool sends
-the Rust-canonical spelling (`C:\\...`). Run in the Windows platform check
+the Rust-canonical spelling (`C:\...`). Run in the Windows platform check
 (`just test-runtime-paths`).
 """.
 -include_lib("eunit/include/eunit.hrl").
