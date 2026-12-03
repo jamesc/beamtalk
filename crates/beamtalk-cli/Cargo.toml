@@ -56,6 +56,7 @@ clap.workspace = true
 camino.workspace = true
 miette.workspace = true
 thiserror.workspace = true
+dirs.workspace = true
 terminal_size.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -89,9 +90,6 @@ similar.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
-# why: cli_workspace_home.rs locates the OS profile's ~/.beamtalk, which
-# HOME does not redirect on Windows; the CLI itself uses beamtalk_env::home_dir.
-dirs.workspace = true
 serial_test.workspace = true
 criterion.workspace = true
 # why: subprocess testing for the `beamtalk` CLI binary (BT-2084)

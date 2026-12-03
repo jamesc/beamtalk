@@ -123,28 +123,24 @@ fn release_output_protected_dirs_are_refused_and_untouched_test() {
         "src".into(),
         project.join("src"),
     ];
-    // A version-manager shim for `erl` (mise, asdf) reads its config from
-    // HOME, so on unix resolve the real OTP `bin/` first and put it on PATH.
-    let fake_home_env: Vec<(&str, std::ffi::OsString)> = if cfg!(unix) {
-        let otp_root = beamtalk_workspace::erl_command()
-            .args([
-                "-noshell",
-                "-eval",
-                "io:format(\"~s\", [code:root_dir()]), halt().",
-            ])
-            .output()
-            .expect("run erl");
-        let otp_bin =
-            std::path::PathBuf::from(String::from_utf8(otp_root.stdout).unwrap()).join("bin");
-        let path = std::env::join_paths(
-            std::iter::once(otp_bin)
-                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-        )
-        .unwrap();
-        vec![("HOME", home.clone().into_os_string()), ("PATH", path)]
-    } else {
-        vec![("HOME", home.clone().into_os_string())]
-    };
+    // A version-manager shim for `erl` (mise, asdf, scoop) can read its
+    // config from HOME, so resolve the real OTP `bin/` first and put it on
+    // PATH, on every platform.
+    let otp_root = beamtalk_workspace::erl_command()
+        .args([
+            "-noshell",
+            "-eval",
+            "io:format(\"~s\", [code:root_dir()]), halt().",
+        ])
+        .output()
+        .expect("run erl");
+    let otp_bin = std::path::PathBuf::from(String::from_utf8(otp_root.stdout).unwrap()).join("bin");
+    let path = std::env::join_paths(
+        std::iter::once(otp_bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let fake_home_env: Vec<(&str, std::ffi::OsString)> =
+        vec![("HOME", home.clone().into_os_string()), ("PATH", path)];
     for target in &targets {
         for force in [&[][..], &["--force-output"][..]] {
             let out = cli_common::beamtalk()
