@@ -395,7 +395,7 @@ beamtalk repl --node mynode  # Use a specific node name
 On startup, the REPL prints the version and a help hint:
 
 ```
-Beamtalk v0.6.0
+Beamtalk v0.7.0
 Type :help for available commands, :exit to quit.
 
 >
@@ -816,7 +816,7 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 
 ```beamtalk
 > Beamtalk version
-0.6.0
+0.7.0
 
 > Beamtalk allClasses
 #(Integer, String, Array, ...)
