@@ -707,7 +707,10 @@ fn is_protected_output(release_dir: &Utf8Path, project_root: &Utf8Path) -> bool 
         release_dir,
         project_root,
         std::env::current_dir().ok().as_deref(),
-        dirs::home_dir().as_deref(),
+        // The home directory as the rest of the CLI resolves it (`HOME`
+        // first, on Windows too), not `dirs::home_dir`, which ignores `HOME`
+        // on Windows (BT-5674).
+        beamtalk_env::home_dir().as_deref(),
     )
 }
 
