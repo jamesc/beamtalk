@@ -202,6 +202,11 @@ folds_case(RealRoot, _OsType) ->
 %% file system: the same directory is found under its last component's
 %% case-swapped spelling. A name with no cased letter cannot be probed and is
 %% read as case-sensitive, which can only make `path_inside/2` stricter.
+%%
+%% "The same directory" is the same inode where the file system has one. Windows
+%% reports inode 0 for every file (BT-5746), so there both spellings resolving is
+%% the same directory unless the parent lists each spelling as an entry of its
+%% own, which only a case-sensitive directory can hold.
 -spec case_insensitive_fs(file:filename()) -> boolean().
 case_insensitive_fs(Dir) ->
     Base = unicode:characters_to_list(filename:basename(Dir)),
@@ -210,15 +215,26 @@ case_insensitive_fs(Dir) ->
         true ->
             false;
         false ->
-            Other = filename:join(filename:dirname(Dir), Swapped),
+            Parent = filename:dirname(Dir),
+            Other = filename:join(Parent, Swapped),
             case {file:read_file_info(Dir), file:read_file_info(Other)} of
+                {{ok, #file_info{inode = 0}}, {ok, #file_info{inode = 0}}} ->
+                    not lists_both(Parent, Base, Swapped);
                 {{ok, A}, {ok, B}} ->
                     A#file_info.inode =:= B#file_info.inode andalso
-                        A#file_info.major_device =:= B#file_info.major_device andalso
-                        A#file_info.inode =/= 0;
+                        A#file_info.major_device =:= B#file_info.major_device;
                 _ ->
                     false
             end
+    end.
+
+%% Whether `Parent` lists both `Name` and `Swapped` as entries of their own. An
+%% unreadable parent answers true, so the probe reads as case-sensitive.
+-spec lists_both(file:filename(), string(), string()) -> boolean().
+lists_both(Parent, Name, Swapped) ->
+    case file:list_dir(Parent) of
+        {ok, Names} -> lists:member(Name, Names) andalso lists:member(Swapped, Names);
+        {error, _} -> true
     end.
 
 -spec swap_case(char()) -> char().

@@ -171,7 +171,7 @@ jobs:
         # The full test-runtime runs on macOS/Windows only nightly. These modules
         # pin the project-root confinement (BT-5727), whose canonical-path, case,
         # symlink and line-ending behaviour differs per OS, so a PR changing it
-        # meets Windows before it merges.
+        # meets Windows before it merges when it carries `ci:all-platforms`.
         timeout-minutes: 15
         run: just test-runtime-paths
 
