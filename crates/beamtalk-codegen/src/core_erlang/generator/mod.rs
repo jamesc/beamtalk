@@ -410,6 +410,11 @@ pub struct CoreErlangGenerator {
     /// Selector name of the method currently being compiled.
     /// Used by Logger intrinsics to inject `beamtalk_selector` metadata.
     pub(in crate::core_erlang) current_method_selector: Option<String>,
+    /// BT-5352: `field` spans of the `self.f` reads in the current method
+    /// body that an earlier top-level `self.f := …` definitely assigned
+    /// (`late_assigned`). Set by `MethodFrame::enter`; empty outside a method.
+    pub(in crate::core_erlang) definitely_assigned_reads:
+        std::collections::HashSet<beamtalk_core::source_analysis::Span>,
     /// ADR 0065: Whether the current class is a Server subclass.
     /// When true, `generate_handle_info` dispatches to `handleInfo:` with
     /// crash-on-error semantics (ADR 0134) instead of the default ignore-all stub.
@@ -722,6 +727,7 @@ impl CoreErlangGenerator {
                 .is_ok_and(|v| v == "1"),
             warn_stateacc: std::env::var("BEAMTALK_WARN_STATEACC").is_ok_and(|v| v == "1"),
             current_method_selector: None,
+            definitely_assigned_reads: std::collections::HashSet::new(),
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),
             supervisor_classes: std::collections::HashSet::new(),

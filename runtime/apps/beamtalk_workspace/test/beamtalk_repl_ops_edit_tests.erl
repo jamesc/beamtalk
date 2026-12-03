@@ -21,6 +21,8 @@ here, once, for every surface that calls the op.
 edit_ops_test_() ->
     {setup, fun setup/0, fun cleanup/1, [
         {"save-method installs a method the live image runs", fun save_method_installs/0},
+        {"save-method with side class patches the class-side method", fun save_method_class_side/0},
+        {"save-method rejects an unrecognised side", fun save_method_bad_side/0},
         {"save-method takes quotes, braces and backslashes as a value",
             fun save_method_special_characters/0},
         {"save-method stamps the ChangeLog entry with the given author",
@@ -45,7 +47,9 @@ edit_ops_test_() ->
             fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
         {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
-        {"reload-file of a missing file is a structured error", fun reload_file_missing/0}
+        {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
+        {"reload-file refuses a symlink out of the project",
+            fun reload_file_refuses_symlink_out_of_project/0}
     ]}.
 
 setup() ->
@@ -97,6 +101,12 @@ current_v(Name) ->
     {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new(undefined, 0)),
     Value.
 
+%% The value `Name motto` (a class-side send) answers right now.
+class_motto(Name) ->
+    Code = binary_to_list(iolist_to_binary([Name, " motto"])),
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new(undefined, 0)),
+    Value.
+
 %%% Tests
 
 save_method_installs() ->
@@ -111,6 +121,53 @@ save_method_installs() ->
         })
     ),
     ?assertEqual(2, current_v(<<"EditOpsInstall">>)).
+
+%% BT-5421: the IDE saves a class-side method as its full definition with
+%% `side => class`. It used to compile onto the instance side, leaving the
+%% class-side method unchanged.
+save_method_class_side() ->
+    Name = <<"EditOpsClassSide">>,
+    Source = <<"Value subclass: EditOpsClassSide\n  class motto => 1">>,
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(Source), beamtalk_repl_state:new(undefined, 0)
+    ),
+    ok = beamtalk_workspace_meta:set_class_source(Name, Source),
+    ?assertEqual(1, class_motto(Name)),
+    ?assertEqual(
+        {value, #{<<"class">> => Name, <<"selector">> => <<"motto">>}},
+        request(<<"save-method">>, #{
+            <<"class">> => Name,
+            <<"selector">> => <<"motto">>,
+            <<"source">> => <<"class motto => 2">>,
+            <<"side">> => <<"class">>
+        })
+    ),
+    ?assertEqual(2, class_motto(Name)),
+    %% Without the side, a `class` header is refused rather than installed on
+    %% the instance side.
+    ?assertMatch(
+        {error, #beamtalk_error{}},
+        request(<<"save-method">>, #{
+            <<"class">> => Name,
+            <<"selector">> => <<"motto">>,
+            <<"source">> => <<"class motto => 3">>
+        })
+    ),
+    ?assertEqual(2, class_motto(Name)).
+
+save_method_bad_side() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"save-method">>, #{
+                <<"class">> => <<"C">>,
+                <<"selector">> => <<"v">>,
+                <<"source">> => <<"1">>,
+                <<"side">> => Side
+            })
+        )
+     || Side <- [<<"Class">>, <<>>, <<"meta">>]
+    ].
 
 save_method_special_characters() ->
     %% The body rides as a value, so nothing in it needs escaping: a quote, a
@@ -303,17 +360,49 @@ save_class_bad_path() ->
     }),
     ?assertMatch({error, #beamtalk_error{}}, Result).
 
+%% BT-5727: the path is relative to the project root, the form git-status
+%% reports, never to the node's cwd (the project here is a temp directory the
+%% node does not run in).
 reload_file_reloads() ->
-    File = "edit_ops_reload_tmp.bt",
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    {ok, Cwd} = file:get_cwd(),
+    ?assertNotEqual(filename:absname(Project), list_to_binary(Cwd)),
+    File = filename:join([Project, "src", "edit_ops_reload_tmp.bt"]),
+    ok = filelib:ensure_dir(File),
     ok = file:write_file(File, <<"Value subclass: EditOpsReloaded\n  v => 11\n">>),
     try
         ?assertEqual(
             {value, #{<<"classes">> => [<<"EditOpsReloaded">>]}},
-            request(<<"reload-file">>, #{<<"path">> => list_to_binary(File)})
+            request(<<"reload-file">>, #{<<"path">> => <<"src/edit_ops_reload_tmp.bt">>})
         ),
         ?assertEqual(11, current_v(<<"EditOpsReloaded">>))
     after
         _ = file:delete(File)
+    end.
+
+%% BT-5727: a symlink inside the project that leads outside it cannot carry a
+%% reload out of the project.
+reload_file_refuses_symlink_out_of_project() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    Outside = beamtalk_test_fs:tmp_dir("bt5727_reload_outside"),
+    ok = file:write_file(
+        filename:join(Outside, "Escaped.bt"), <<"Value subclass: EditOpsEscaped\n  v => 1\n">>
+    ),
+    Link = filename:join(Project, "escape"),
+    try
+        case file:make_symlink(Outside, Link) of
+            ok ->
+                ?assertMatch(
+                    {error, #beamtalk_error{kind = invalid_argument}},
+                    request(<<"reload-file">>, #{<<"path">> => <<"escape/Escaped.bt">>})
+                );
+            {error, _} ->
+                %% No symlink privilege (Windows without developer mode).
+                ok
+        end
+    after
+        _ = file:delete(Link),
+        _ = file:del_dir_r(Outside)
     end.
 
 reload_file_missing() ->

@@ -15,7 +15,7 @@ defmodule BtAttachWeb.WorkspaceChangesSideTest do
 
   Driven through the full LiveView stack against the stubbed workspace
   client (`StubWorkspaceClient.seed_change_row/1`, BT-3195) — a same-selector
-  instance-side/class-side pair can't be expressed via `save_method/3`'s
+  instance-side/class-side pair can't be expressed via `save_method/4`'s
   `{class, selector}`-keyed write path, which structurally holds only one
   entry per selector, regardless of side.
   """

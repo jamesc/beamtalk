@@ -20,9 +20,26 @@ the release launcher also refuses a second one), and:
 * the server side sets `{fail_if_no_peer_cert, true}`, so a client with no
   certificate is refused rather than let in unverified;
 * the client side sets `{verify, verify_peer}`;
-* neither side sets `verify_fun` or `partial_chain`: either can accept a peer
-  the CA did not sign, so a node that wants them is outside what this check
-  can vouch for.
+* each side names a CA to verify against (a non-empty `cacertfile` or
+  `cacerts`): with `verify_peer` and no CA the node would only fail at its
+  first handshake;
+* the client side leaves `server_name_indication` unset. OTP's
+  `inet_tls_dist` then sets it, per connection, to the host part of the node
+  it dials, and with `verify_peer` checks that name against the peer's
+  certificate. Any value in the options replaces that per-dial name:
+  `disable` turns the check off, and a fixed name makes every peer pass with
+  any certificate for that one name, so both are refused;
+* any `versions` either side sets is TLS 1.2 or later (with none set, OTP's
+  distribution default is `['tlsv1.2']`);
+* neither side sets `verify_fun`, `partial_chain` or
+  `customize_hostname_check`: each can accept a peer the CA did not sign or a
+  certificate for another host, so a node that wants them is outside what
+  this check can vouch for.
+
+`check_optfile/2` also refuses, on Unix, a private key file (`keyfile`, or
+`certfile` when it holds the key, at the top level or in `certs_keys`) that
+other users can read, or that its group can read unless root owns it (the
+`root:ssl-cert` 0640 layout).
 
 The settings come from where OTP's `inet_tls_dist` reads them: the
 `-ssl_dist_optfile` file (`[{server, Opts}, {client, Opts}]`) and the
@@ -51,7 +68,12 @@ Both use `peer_verification/2`.
     server_verify_peer
     | server_fail_if_no_peer_cert
     | client_verify_peer
-    | {forbidden, side(), verify_fun | partial_chain}.
+    | {ca_missing, side()}
+    | hostname_check_overridden
+    | {tls_version, side(), [term(), ...]}
+    | {forbidden, side(), verify_fun | partial_chain | customize_hostname_check}
+    | {key_readable_by_others, side(), file:filename_all()}.
+
 -type reason() ::
     {optfile_missing, file:filename_all()}
     | {optfile_unreadable, file:filename_all(), term()}
@@ -60,6 +82,8 @@ Both use `peer_verification/2`.
     | ssl_unavailable.
 -export_type([reason/0]).
 
+-include_lib("kernel/include/file.hrl").
+
 %% Each required setting: its name, the side, the ssl option and the value.
 -define(REQUIRED, [
     {server_verify_peer, server, verify, verify_peer},
@@ -67,8 +91,12 @@ Both use `peer_verification/2`.
     {client_verify_peer, client, verify, verify_peer}
 ]).
 
-%% Options that can accept a peer the CA did not sign.
--define(FORBIDDEN, [verify_fun, partial_chain]).
+%% Options that can accept a peer the CA did not sign, or a certificate that
+%% names another host.
+-define(FORBIDDEN, [verify_fun, partial_chain, customize_hostname_check]).
+
+%% The TLS versions distribution may negotiate (OTP spells them as atoms).
+-define(ALLOWED_VERSIONS, ['tlsv1.2', 'tlsv1.3']).
 
 -doc """
 Whether this node runs TLS distribution with peer verification (see the
@@ -97,8 +125,9 @@ verified(ProtoDists, DistOptWords, FileOpts) ->
 
 -doc """
 `ok` if the `-ssl_dist_opt` words and the optfile's options together set all
-three peer-verification settings and neither side sets an option that can
-override them; else every problem found.
+three peer-verification settings and a CA on each side, keep host-name
+checking on, allow only TLS 1.2 or later, and neither side sets an option that
+can override them; else every problem found.
 """.
 -spec peer_verification([string()], [{side(), list()}]) ->
     ok | {error, {peer_verification, [problem(), ...]}}.
@@ -108,11 +137,24 @@ peer_verification(DistOptWords, FileOpts) ->
         Name
      || {Name, Side, Key, Want} <- ?REQUIRED, not settled(Side, Key, Want, Pairs, FileOpts)
     ],
+    NoCa = [{ca_missing, Side} || Side <- [server, client], not has_ca(Side, Pairs, FileOpts)],
+    %% `-ssl_dist_opt` has no `client_server_name_indication`, so only the file
+    %% can replace OTP's per-dial name.
+    NoHostname = [
+        hostname_check_overridden
+     || file_values(client, server_name_indication, FileOpts) =/= []
+    ],
+    OldVersions = [
+        {tls_version, Side, Old}
+     || Side <- [server, client],
+        Old <- [old_versions(Side, Pairs, FileOpts)],
+        Old =/= []
+    ],
     Forbidden = [
         {forbidden, Side, Key}
      || Side <- [server, client], Key <- ?FORBIDDEN, sets(Side, Key, Pairs, FileOpts)
     ],
-    case Missing ++ Forbidden of
+    case Missing ++ NoCa ++ NoHostname ++ OldVersions ++ Forbidden of
         [] -> ok;
         Problems -> {error, {peer_verification, Problems}}
     end.
@@ -155,17 +197,26 @@ read_optfile(Path) ->
 -doc """
 `ok` if the optfile at `Path` exists, parses, and passes
 `peer_verification/2` both by itself and together with the `-ssl_dist_opt`
-words the node will also get. The words can only fail it, never complete it:
-the launcher's client nodes (`stop`, `ping`, `rpc`, `remote_console`) start
-without `vm.args`, so the file alone must make them verify their peer.
+words the node will also get, and (on Unix) no private key file it names is
+readable by its group or other users. The words can only fail it, never
+complete it: the launcher's client nodes (`stop`, `ping`, `rpc`,
+`remote_console`) start without `vm.args`, so the file alone must make them
+verify their peer.
 """.
 -spec check_optfile(file:filename_all(), [string()]) -> ok | {error, reason()}.
 check_optfile(Path, DistOptWords) ->
     case read_optfile(Path) of
         {ok, Opts} ->
-            case peer_verification([], Opts) of
-                ok -> peer_verification(DistOptWords, Opts);
-                {error, _} = Error -> Error
+            %% Every problem in one report: the file alone, then with the
+            %% words, then the key files' modes.
+            Problems = dedup(
+                problems(peer_verification([], Opts)) ++
+                    problems(peer_verification(DistOptWords, Opts)) ++
+                    key_files_exposed(DistOptWords, Opts)
+            ),
+            case Problems of
+                [] -> ok;
+                _ -> {error, {peer_verification, Problems}}
             end;
         {error, _} = Error ->
             Error
@@ -196,7 +247,7 @@ format_error(ssl_unavailable) ->
 format_error({peer_verification, Problems}) ->
     [
         "the TLS distribution options (the option file and any -ssl_dist_opt flags) "
-        "do not make both sides verify their peer: ",
+        "are not safe for distribution: ",
         lists:join("; ", [problem_fix(P) || P <- Problems])
     ].
 
@@ -236,10 +287,134 @@ problem_fix(server_fail_if_no_peer_cert) ->
     "add {fail_if_no_peer_cert, true} to the server list";
 problem_fix(client_verify_peer) ->
     "add {verify, verify_peer} to the client list";
+problem_fix({ca_missing, Side}) ->
+    io_lib:format(
+        "add {cacertfile, \"<your private CA>.pem\"} to the ~ts list "
+        "(without a CA it cannot verify its peer)",
+        [Side]
+    );
+problem_fix(hostname_check_overridden) ->
+    "remove server_name_indication from the client list "
+    "(OTP checks that the peer's certificate names the host it dials only when it is unset; "
+    "issue each node a certificate for its RELEASE_HOST instead)";
+problem_fix({tls_version, Side, Old}) ->
+    io_lib:format(
+        "remove ~ts from versions in the ~ts list (distribution needs TLS 1.2 or later)",
+        [lists:join(", ", [io_lib:format("~0tp", [V]) || V <- Old]), Side]
+    );
+problem_fix({forbidden, Side, customize_hostname_check}) ->
+    io_lib:format(
+        "remove customize_hostname_check from the ~ts list "
+        "(it can accept a certificate that names another host)",
+        [Side]
+    );
 problem_fix({forbidden, Side, Key}) ->
     io_lib:format("remove ~ts from the ~ts list (it can accept an unverified peer)", [
         Key, Side
-    ]).
+    ]);
+problem_fix({key_readable_by_others, Side, Path}) ->
+    io_lib:format(
+        "the ~ts key file '~ts' can be read by other users (or by its group, and root "
+        "does not own it); restrict it to its owner (chmod 600)",
+        [Side, Path]
+    ).
+
+%% The versions either source sets on `Side` that are older than TLS 1.2 (or
+%% not a version OTP names), each once.
+old_versions(Side, Pairs, FileOpts) ->
+    FromWords = [list_to_atom(V) || V <- word_values(Side, versions, Pairs)],
+    FromFile = lists:append([
+        Vs
+     || Vs0 <- file_values(Side, versions, FileOpts),
+        Vs <- [
+            case is_list(Vs0) of
+                true -> Vs0;
+                false -> [Vs0]
+            end
+        ]
+    ]),
+    lists:usort([V || V <- FromWords ++ FromFile, not lists:member(V, ?ALLOWED_VERSIONS)]).
+
+%% On Unix, the key files a side reads (`keyfile`, else `certfile`, which
+%% then holds the key; an in-memory `key` reads no file; the same for each
+%% map in `certs_keys`) that are exposed (see `exposed/1`). A file that
+%% cannot be stat'ed is left to the node's own TLS setup, which reports it.
+key_files_exposed(DistOptWords, FileOpts) ->
+    case os:type() of
+        {unix, _} ->
+            Pairs = word_pairs(DistOptWords),
+            [
+                {key_readable_by_others, Side, Path}
+             || Side <- [server, client],
+                Path <- key_paths(Side, Pairs, FileOpts),
+                exposed(Path)
+            ];
+        _ ->
+            []
+    end.
+
+key_paths(Side, Pairs, FileOpts) ->
+    Values = fun(Key) -> word_values(Side, Key, Pairs) ++ file_values(Side, Key, FileOpts) end,
+    TopLevel = key_path(Values(keyfile), Values(key), Values(certfile)),
+    FromMaps = lists:append([
+        key_path(
+            map_values(keyfile, Map), map_values(key, Map), map_values(certfile, Map)
+        )
+     || CertsKeys <- file_values(Side, certs_keys, FileOpts),
+        is_list(CertsKeys),
+        Map <- CertsKeys,
+        is_map(Map)
+    ]),
+    lists:usort([P || P <- TopLevel ++ FromMaps, is_list(P) orelse is_binary(P)]).
+
+%% The file holding the key: `keyfile`, else `certfile` unless the key is
+%% given in memory.
+key_path([], [], CertFiles) -> CertFiles;
+key_path(KeyFiles, _Keys, _CertFiles) -> KeyFiles.
+
+map_values(Key, Map) ->
+    case maps:find(Key, Map) of
+        {ok, V} -> [V];
+        error -> []
+    end.
+
+%% Readable by other users, or by its group unless root owns it: a 0640
+%% `root:ssl-cert` key shared with the node's user through that group is the
+%% usual Debian layout, and only root can change who is in the group.
+exposed(Path) ->
+    case file:read_file_info(Path) of
+        {ok, #file_info{mode = Mode, uid = Uid}} ->
+            Mode band 8#004 =/= 0 orelse (Mode band 8#040 =/= 0 andalso Uid =/= 0);
+        {error, _} ->
+            false
+    end.
+
+%% `List` without repeats, first occurrence kept.
+dedup(List) ->
+    lists:reverse(
+        lists:foldl(
+            fun(X, Acc) ->
+                case lists:member(X, Acc) of
+                    true -> Acc;
+                    false -> [X | Acc]
+                end
+            end,
+            [],
+            List
+        )
+    ).
+
+problems(ok) -> [];
+problems({error, {peer_verification, Problems}}) -> Problems.
+
+%% A side names a CA: a non-empty `cacertfile` or `cacerts`.
+has_ca(Side, Pairs, FileOpts) ->
+    Values = fun(Key) -> word_values(Side, Key, Pairs) ++ file_values(Side, Key, FileOpts) end,
+    lists:any(fun non_empty/1, Values(cacertfile) ++ Values(cacerts)).
+
+non_empty([_ | _]) -> true;
+non_empty(<<_, _/binary>>) -> true;
+non_empty(_) -> false.
 
 %% Every place that sets `Key` on `Side` must set `Want`, and at least one must.
 settled(Side, Key, Want, Pairs, FileOpts) ->

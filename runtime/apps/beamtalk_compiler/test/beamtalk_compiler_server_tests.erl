@@ -24,7 +24,9 @@ compile_core_erlang_test_() ->
         #{
             valid => test_server_mod,
             unbound_var => bt_server_unbound_var,
-            warn => bt_server_warn_test
+            warn => bt_server_warn_test,
+            %% A live compile logs its warnings (BT-5420).
+            warnings => log
         }
     ).
 

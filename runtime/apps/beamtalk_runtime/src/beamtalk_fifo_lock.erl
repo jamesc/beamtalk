@@ -15,16 +15,24 @@ release) and waits forever behind a holder whose critical section hangs.
 
 ## Mechanism
 
-No server process: a public `ordered_set` ETS table holds one row per caller,
-`{{Key, Seq}, Pid, Ref}`, where `Seq` is a monotonic unique integer taken on
-arrival. The row with the smallest `Seq` for a key is the holder; the rest
-queue behind it in arrival order.
+No server process: a public `ordered_set` ETS table holds one queue row per
+caller, `{{Key, Seq}, Pid, Ref}`, where `Seq` is a monotonic unique integer
+taken on arrival, and at most one holder row per key, `{{Key, holder}, Row}`.
+Callers queue in `Seq` order; the head of the queue enters by creating the
+holder row with `ets:insert_new/2`.
 
-  * **Acquire** inserts the caller's row, then waits until it is the head.
-  * **Release** deletes the holder's row and sends `{Ref, lock_released}` to
-    the new head, which wakes at once (no back-off).
-  * **Holder death**: every waiter monitors the current head. A `'DOWN'`
-    deletes exactly that row (`ets:delete_object/2`, so a row the holder
+  * **Acquire** inserts the caller's queue row, waits until it is the head,
+    then claims the holder row.
+  * **Mutual exclusion** rests on that one atomic `insert_new`, not on the
+    queue order (BT-5745). Taking `Seq` and inserting the queue row are two
+    steps, so a caller descheduled between them can queue ahead of a later
+    arrival that has already entered. It is then the head, but finds the
+    holder row taken and waits on the holder, as any waiter does.
+  * **Release** deletes the holder's two rows and sends `{Ref, lock_released}`
+    to the new head, which wakes at once (no back-off).
+  * **Holder death**: every waiter monitors the row it waits behind (the
+    head, or the holder when it is the head itself). A `'DOWN'` deletes
+    exactly that caller's rows (`ets:delete_object/2`, so a row the holder
     already released is untouched) and the queue moves on.
   * **Bounded wait**: a waiter that reaches its deadline removes its own row,
     passes the turn on to whoever is now the head (it may have become the
@@ -65,6 +73,15 @@ process.
 -define(TABLE, beamtalk_fifo_locks).
 -define(POLL_MS, 200).
 
+%% BT-5745: EUnit parks a caller between taking its sequence number and
+%% queueing, to replay the interleaving that once admitted two holders.
+%% Compiled out of production builds.
+-ifdef(TEST).
+-define(AFTER_SEQ_HOOK(Key), after_seq_hook(Key)).
+-else.
+-define(AFTER_SEQ_HOOK(Key), ok).
+-endif.
+
 -type entry() :: {{term(), integer()}, pid(), reference()}.
 -type deadline() :: integer() | infinity.
 -type watch() :: {entry(), reference()} | undefined.
@@ -72,7 +89,8 @@ process.
 -doc """
 Run `Fun` while holding the node-local lock `Key`.
 
-Callers are served in arrival order. Returns `{ok, Fun()}`, or
+Callers are served in queue order (see the moduledoc for the one case where
+a caller enters ahead of a smaller sequence number). Returns `{ok, Fun()}`, or
 `{error, timeout}` when the lock could not be taken within `TimeoutMs`
 (`Fun` is then not run), or `{error, lost}` when the lock table disappeared
 while waiting. The lock is released when `Fun` returns or raises; if the
@@ -150,7 +168,11 @@ configured_timeout(Name, Default) ->
         _ -> Default
     end.
 
--doc "The pids queued on `Key`, holder first (for diagnostics and tests).".
+-doc """
+The pids queued on `Key` in sequence order (for diagnostics and tests). The
+holder is normally first; a caller that queued after the holder entered but
+with a smaller sequence number (see the moduledoc) sits ahead of it.
+""".
 -spec queue(term()) -> [pid()].
 queue(Key) ->
     ensure_table(),
@@ -168,6 +190,7 @@ acquire(Key, TimeoutMs) ->
         _ -> erlang:error({recursive_lock, Key})
     end,
     Entry = {{Key, erlang:unique_integer([monotonic, positive])}, self(), make_ref()},
+    ?AFTER_SEQ_HOOK(Key),
     true = ets:insert(?TABLE, Entry),
     Deadline =
         case TimeoutMs of
@@ -177,20 +200,20 @@ acquire(Key, TimeoutMs) ->
     wait(Entry, undefined, Deadline).
 
 -spec wait(entry(), watch(), deadline()) -> {ok, entry()} | {error, timeout | lost}.
-wait({{Key, _}, _, Ref} = Entry, Watch0, Deadline) ->
-    case head(Key) of
-        Entry ->
+wait({_, _, Ref} = Entry, Watch0, Deadline) ->
+    case turn(Entry) of
+        acquired ->
             unwatch(Watch0),
             flush(Ref),
             {ok, Entry};
-        Gone when Gone =:= none; Gone =:= lost ->
+        lost ->
             %% Our own row is gone with the table. Re-queueing could run us
             %% alongside a holder whose row went with it: give up instead.
             unwatch(Watch0),
             flush(Ref),
             {error, lost};
-        Head ->
-            {Watched, MRef} = Watch = watch(Head, Watch0),
+        {behind, Blocker} ->
+            {Watched, MRef} = Watch = watch(Blocker, Watch0),
             receive
                 {Ref, lock_released} ->
                     wait(Entry, Watch, Deadline);
@@ -208,6 +231,46 @@ wait({{Key, _}, _, Ref} = Entry, Watch0, Deadline) ->
                 end
             end
     end.
+
+%% Whether `Entry` may enter now. Only the head of the queue may try, and it
+%% enters only by creating the key's single holder row (BT-5745): a caller
+%% whose smaller sequence number reached the table after a later arrival took
+%% the lock is the head, but finds the holder row taken and waits for it.
+-spec turn(entry()) -> acquired | lost | {behind, entry()}.
+turn({{Key, _}, _, _} = Entry) ->
+    case head(Key) of
+        Entry -> claim(Entry);
+        Gone when Gone =:= none; Gone =:= lost -> lost;
+        Head -> {behind, Head}
+    end.
+
+-spec claim(entry()) -> acquired | lost | {behind, entry()}.
+claim(Entry) ->
+    try
+        claim_or_find_holder(Entry)
+    catch
+        error:badarg -> lost
+    end.
+
+-spec claim_or_find_holder(entry()) -> acquired | {behind, entry()}.
+claim_or_find_holder({{Key, _}, _, _} = Entry) ->
+    case ets:insert_new(?TABLE, {holder_slot(Key), Entry}) of
+        true ->
+            acquired;
+        false ->
+            case ets:lookup(?TABLE, holder_slot(Key)) of
+                [{_, Holder}] -> {behind, Holder};
+                %% Released between the two calls: try again.
+                [] -> claim_or_find_holder(Entry)
+            end
+    end.
+
+%% The key's holder row is `{{Key, holder}, Entry}`. It sorts after every
+%% `{Key, Seq}` queue row (integers sort before atoms), and its arity keeps it
+%% out of the three-element queue-row patterns.
+-spec holder_slot(term()) -> {term(), holder}.
+holder_slot(Key) ->
+    {Key, holder}.
 
 %% Leave the queue at the deadline. If we became the head after the last
 %% check, pass the turn on so the next waiter is not left behind a gap.
@@ -234,31 +297,43 @@ notify_head(Key) ->
             ok
     end.
 
-%% Delete exactly this row; a missing table is not an error here (release
-%% runs in an `after`, where a `badarg` would replace the caller's result).
+%% Delete exactly this caller's queue row and, if it holds the lock, its
+%% holder row; a missing table is not an error here (release runs in an
+%% `after`, where a `badarg` would replace the caller's result).
 -spec delete_row(entry()) -> ok.
-delete_row(Entry) ->
-    try ets:delete_object(?TABLE, Entry) of
+delete_row({{Key, _}, _, _} = Entry) ->
+    ok = delete_object({holder_slot(Key), Entry}),
+    delete_object(Entry).
+
+-spec delete_object(tuple()) -> ok.
+delete_object(Object) ->
+    try ets:delete_object(?TABLE, Object) of
         true -> ok
     catch
         error:badarg -> ok
     end.
 
-%% The row with the smallest sequence number for `Key`, `none` when there is
-%% none, or `lost` when the table itself is gone.
+%% The queue row with the smallest sequence number for `Key`, `none` when
+%% there is none, or `lost` when the table itself is gone.
 -spec head(term()) -> entry() | none | lost.
 head(Key) ->
-    try ets:next(?TABLE, {Key, 0}) of
-        {Key, _} = Slot ->
+    try
+        head_row(Key)
+    catch
+        error:badarg -> lost
+    end.
+
+-spec head_row(term()) -> entry() | none.
+head_row(Key) ->
+    case ets:next(?TABLE, {Key, 0}) of
+        {Key, Seq} = Slot when is_integer(Seq) ->
             case ets:lookup(?TABLE, Slot) of
                 [Entry] -> Entry;
                 %% Deleted between `next` and `lookup`: look again.
-                [] -> head(Key)
+                [] -> head_row(Key)
             end;
         _ ->
             none
-    catch
-        error:badarg -> lost
     end.
 
 %% Monitor the head's process, keeping the existing monitor when the head has
@@ -321,3 +396,17 @@ ensure_table() ->
         _ ->
             ok
     end.
+
+-ifdef(TEST).
+%% Runs the caller's `beamtalk_fifo_lock_after_seq` process-dictionary fun,
+%% if any (BT-5745 tests).
+-spec after_seq_hook(term()) -> ok.
+after_seq_hook(Key) ->
+    case get(beamtalk_fifo_lock_after_seq) of
+        Fun when is_function(Fun, 1) ->
+            _ = Fun(Key),
+            ok;
+        _ ->
+            ok
+    end.
+-endif.

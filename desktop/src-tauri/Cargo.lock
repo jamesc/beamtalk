@@ -332,6 +332,7 @@ dependencies = [
 name = "beamtalk-process"
 version = "0.6.0"
 dependencies = [
+ "libc",
  "windows-sys 0.61.2",
 ]
 

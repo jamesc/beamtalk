@@ -94,7 +94,7 @@ jobs:
       - name: Build assets
         run: mix assets.build
 
-      # Workspace-attach tests are skipped automatically (no BT_WORKSPACE_COOKIE).
+      # Workspace-attach tests are skipped automatically (no BT_WORKSPACE_COOKIE_FILE).
       # --cover instruments via OTP's built-in :cover (same tool family as the
       # Erlang runtime's rebar3 cover) and enforces the threshold set in
       # mix.exs test_coverage (BT-3288) — a real CI gate, not just a report.

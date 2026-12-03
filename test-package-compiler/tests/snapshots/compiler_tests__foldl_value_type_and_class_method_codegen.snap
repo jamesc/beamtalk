@@ -20,10 +20,10 @@ module 'foldl_value_type_and_class_method' ['new'/0, 'new'/1, 'sumDo:'/2, 'total
 
 'sumDo:'/2 = fun (Self, _coll@1) ->
     let Sum@ = 0 in
-let _temp@3 = _coll@1 in let _temp@4 = case call 'erlang':'is_list'(_temp@3) of <'true'> when 'true' -> _temp@3 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@3) end in let _temp@5 = fun (Each@, _AccSt@2) -> let Sum@ = _AccSt@2 in let _Sum@15 = let _BinLeft@6 = Sum@ in let _BinRight@7 = Each@ in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@6, _BinRight@7) of <_BinCoerceTry@8> -> _BinCoerceTry@8 catch <_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11> -> case {_BinCoerceType@9, _BinCoerceError@10} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@7) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@7, 'plusFromNumber:', [_BinLeft@6], '+') <_BinCoerceNoMatch@13> when 'true' -> call 'erlang':'error'({'case_clause', _BinCoerceNoMatch@13}) end <_BinCoerceOther@12> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) end <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '+', [_BinRight@7]) <_BinOpNoMatch@14> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@14}) end in _Sum@15 in let _FoldResult@16 = call 'lists':'foldl'(_temp@5, Sum@, _temp@4) in let Sum@ = _FoldResult@16 in     Sum@
+let _temp@3 = _coll@1 in let _temp@4 = case call 'erlang':'is_list'(_temp@3) of <'true'> when 'true' -> _temp@3 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@3) end in let _temp@5 = fun (Each@, _AccSt@2) -> let Sum@ = _AccSt@2 in let _Sum@13 = let _BinLeft@6 = Sum@ in let _BinRight@7 = Each@ in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@6, _BinRight@7) of <_BinCoerceTry@8> -> _BinCoerceTry@8 catch <_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11> -> case {_BinCoerceType@9, _BinCoerceError@10} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@7) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@7, 'plusFromNumber:', [_BinLeft@6], '+') end <_BinCoerceOther@12> when 'true' -> primop 'raw_raise'(_BinCoerceType@9, _BinCoerceError@10, _BinCoerceStack@11) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '+', [_BinRight@7]) end in _Sum@13 in let _FoldResult@14 = call 'lists':'foldl'(_temp@5, Sum@, _temp@4) in let Sum@ = _FoldResult@14 in     Sum@
 
-'totalInject:'/2 = fun (Self, _coll@17) ->
-let _temp@18 = _coll@17 in let _temp@19 = case call 'erlang':'is_list'(_temp@18) of <'true'> when 'true' -> _temp@18 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@18) end in let _temp@20 = 0 in let _temp@21 = fun (Each@, Acc@) -> let _BinLeft@22 = Acc@ in let _BinRight@23 = Each@ in case call 'erlang':'is_number'(_BinLeft@22) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@22, _BinRight@23) of <_BinCoerceTry@24> -> _BinCoerceTry@24 catch <_BinCoerceType@25, _BinCoerceError@26, _BinCoerceStack@27> -> case {_BinCoerceType@25, _BinCoerceError@26} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@23) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@25, _BinCoerceError@26, _BinCoerceStack@27) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@23, 'plusFromNumber:', [_BinLeft@22], '+') <_BinCoerceNoMatch@29> when 'true' -> call 'erlang':'error'({'case_clause', _BinCoerceNoMatch@29}) end <_BinCoerceOther@28> when 'true' -> primop 'raw_raise'(_BinCoerceType@25, _BinCoerceError@26, _BinCoerceStack@27) end <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@22, '+', [_BinRight@23]) <_BinOpNoMatch@30> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@30}) end in call 'lists':'foldl'(_temp@21, _temp@20, _temp@19)
+'totalInject:'/2 = fun (Self, _coll@15) ->
+let _temp@16 = _coll@15 in let _temp@17 = case call 'erlang':'is_list'(_temp@16) of <'true'> when 'true' -> _temp@16 <'false'> when 'true' -> call 'beamtalk_collection':'to_list'(_temp@16) end in let _temp@18 = 0 in let _temp@19 = fun (Each@, Acc@) -> let _BinLeft@20 = Acc@ in let _BinRight@21 = Each@ in case call 'erlang':'is_number'(_BinLeft@20) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@20, _BinRight@21) of <_BinCoerceTry@22> -> _BinCoerceTry@22 catch <_BinCoerceType@23, _BinCoerceError@24, _BinCoerceStack@25> -> case {_BinCoerceType@23, _BinCoerceError@24} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@21) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@23, _BinCoerceError@24, _BinCoerceStack@25) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@21, 'plusFromNumber:', [_BinLeft@20], '+') end <_BinCoerceOther@26> when 'true' -> primop 'raw_raise'(_BinCoerceType@23, _BinCoerceError@24, _BinCoerceStack@25) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@20, '+', [_BinRight@21]) end in call 'lists':'foldl'(_temp@19, _temp@18, _temp@17)
 
 'dispatch'/3 = fun (Selector, Args, Self) ->
     case Selector of
@@ -72,10 +72,6 @@ let _temp@18 = _coll@17 in let _temp@19 = case call 'erlang':'is_list'(_temp@18)
             call 'foldl_value_type_and_class_method':'totalInject:'(Self, DispArg0)
         <_Other> when 'true' ->
             case Selector of
-                <'class'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'clearField:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'delegate'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'displayString'> when 'true' ->
@@ -83,14 +79,6 @@ let _temp@18 = _coll@17 in let _temp@19 = case call 'erlang':'is_list'(_temp@18)
                 <'equals:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'error:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:put:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldNames'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'hasField:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'hash'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -112,13 +100,7 @@ let _temp@18 = _coll@17 in let _temp@19 = case call 'erlang':'is_list'(_temp@18)
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'notNil'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:withArguments:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'printString'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'respondsTo:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'show:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)

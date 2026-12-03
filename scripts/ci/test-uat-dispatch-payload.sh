@@ -21,6 +21,9 @@ if [ "\$1" = api ]; then
       printf 'beamtalk-edge-linux-x86_64.tar.gz\tsha256:${H1}\n'
       printf 'beamtalk-edge-linux-x86_64.tar.gz.sha256\tsha256:${H1}\n'
       printf 'beamtalk-vscode-0.6.0.vsix\t\n'
+      # BT-5375: install.sh is an asset on every channel; its sidecar is skipped.
+      printf 'install.sh\tsha256:${H1}\n'
+      printf 'install.sh.sha256\tsha256:${H1}\n'
       # The nightly IDE archives (BT-5325): listed like any asset, sidecars skipped.
       printf 'beamtalk-ide-nightly-linux-x86_64.tar.gz\tsha256:${H1}\n'
       printf 'beamtalk-ide-nightly-linux-x86_64.tar.gz.sha256\tsha256:${H1}\n' ;;
@@ -40,7 +43,7 @@ vsix_hash="$(printf 'vsix-bytes' | sha256sum | cut -d' ' -f1)"
 expected="$(jq -cn --arg a "${H1}" --arg v "${vsix_hash}" \
   '{channel:"edge",version:"0.6.0-edge+abc",tag:"edge",sha:"deadbeef",
     otp:{"min-major":28,"max-major":29},
-    assets:{"beamtalk-edge-linux-x86_64.tar.gz":$a,"beamtalk-vscode-0.6.0.vsix":$v,
+    assets:{"beamtalk-edge-linux-x86_64.tar.gz":$a,"beamtalk-vscode-0.6.0.vsix":$v,"install.sh":$a,
             "beamtalk-ide-nightly-linux-x86_64.tar.gz":$a}}')"
 if [ "${out}" != "${expected}" ]; then
     echo "FAIL: payload mismatch" >&2
@@ -54,7 +57,7 @@ out="$(PATH="${tmp}/bin:${PATH}" GITHUB_REPOSITORY=o/r OTP_SUPPORT_TOML="${tmp}/
     "${here}/uat-dispatch-payload.sh" release 0.6.0 v0.6.0 deadbeef)"
 [ "$(jq -r .ide_image <<<"${out}")" = "${img}" ] \
     || { echo "FAIL: ide_image missing: ${out}" >&2; exit 1; }
-[ "$(jq -r '.assets | length' <<<"${out}")" = 3 ] \
+[ "$(jq -r '.assets | length' <<<"${out}")" = 4 ] \
     || { echo "FAIL: assets changed with IDE_IMAGE: ${out}" >&2; exit 1; }
 for bad in "ghcr.io/jamesc/beamtalk-ide:rc-deadbeef" "ghcr.io/jamesc/other@sha256:${H1}" \
            "ghcr.io/jamesc/beamtalk-ide@sha256:abc"; do

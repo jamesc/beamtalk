@@ -9,7 +9,8 @@
 //! With `--dev`, additionally checks developer toolchain: `rebar3`, `just`, `rustc`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use miette::Result;
 
@@ -223,10 +224,9 @@ fn check_rustc() -> CheckResult {
         return CheckResult::Fail("rustc not found on PATH".into());
     };
 
-    let version = Command::new("rustc")
-        .arg("--version")
-        .output()
-        .ok()
+    let mut probe = Command::new("rustc");
+    probe.arg("--version");
+    let version = run_bounded(probe, TOOL_PROBE_TIMEOUT)
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
 
@@ -241,6 +241,59 @@ fn check_rustc() -> CheckResult {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/// Upper bound for a `--dev` tool version probe.
+const TOOL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Run `cmd` and collect its output, giving up after `timeout`.
+///
+/// Stdin is closed and `RUSTUP_AUTO_INSTALL=0` is set so a rustup shim with no
+/// installed toolchain fails fast instead of downloading one (BT-5700). On
+/// timeout the child is killed and `None` returned.
+fn run_bounded(mut cmd: Command, timeout: Duration) -> Option<Output> {
+    use std::io::Read;
+    use std::process::Stdio;
+    fn drain<R: Read + Send + 'static>(r: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let mut child = cmd
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    // Drain on threads so a chatty child cannot block on a full pipe.
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return Some(Output {
+                    status,
+                    stdout: out.join().ok()?,
+                    stderr: err.join().ok()?,
+                });
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                // Do not join the readers: a grandchild may still hold the pipes.
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
 
 /// Find an executable on PATH, returning its full path as a string.
 fn which(name: &str) -> Option<String> {
@@ -294,37 +347,200 @@ fn count_beam_files(dir: &Path) -> usize {
     })
 }
 
-/// Print platform-specific installation instructions, naming the declared
-/// support window (`otp-support.toml`, ADR 0125 §3.1) and recommending its
-/// newest major.
-fn print_install_instructions() {
-    let window = beamtalk_cli::otp_support::window();
+/// Target platform for the install hint (a parameter so tests can cover all).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HintOs {
+    MacOs,
+    Linux,
+    Windows,
+    Other,
+}
+
+impl HintOs {
+    fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(target_os = "linux") {
+            Self::Linux
+        } else if cfg!(target_os = "windows") {
+            Self::Windows
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// The asdf steps that leave a supported `erl` on PATH from that install:
+/// install, *select* the version (`asdf set`, asdf >= 0.16), and put the
+/// shims directory on PATH. Without the last two, asdf provides no `erl`.
+fn asdf_steps(major: u32) -> Vec<String> {
+    vec![
+        "  asdf plugin add erlang".to_string(),
+        format!("  asdf install erlang {major}.0"),
+        format!(
+            "  asdf set -u erlang {major}.0       # select it (asdf >= 0.16; older: asdf global)"
+        ),
+        "  export PATH=\"${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH\"   # add to your shell profile"
+            .to_string(),
+    ]
+}
+
+/// Platform-specific installation instructions, naming the declared support
+/// window (`otp-support.toml`, ADR 0125 §3.1) and recommending its newest
+/// major.
+fn install_instructions(
+    os: HintOs,
+    window: beamtalk_cli::otp_support::OtpSupportWindow,
+) -> Vec<String> {
     let recommended = window.max_major;
-    println!();
-    println!(
-        "Install Erlang/OTP {} (recommended: {recommended}):",
-        window.display_range()
-    );
-    if cfg!(target_os = "macos") {
-        println!("  brew install erlang               # Homebrew");
-        println!("  asdf install erlang {recommended}.0   # asdf version manager");
-    } else if cfg!(target_os = "linux") {
-        println!(
-            "  sudo apt install erlang           # Debian/Ubuntu (check version is {})",
+    let mut lines = vec![
+        String::new(),
+        format!(
+            "Install Erlang/OTP {} (recommended: {recommended}):",
             window.display_range()
-        );
-        println!("  asdf install erlang {recommended}.0   # asdf version manager");
-    } else if cfg!(target_os = "windows") {
-        println!("  Download from https://www.erlang.org/downloads");
-        println!("  Or use: choco install erlang");
-    } else {
-        println!("  See https://www.erlang.org/downloads");
+        ),
+    ];
+    match os {
+        HintOs::MacOs => {
+            lines.push(
+                "  brew install erlang               # Homebrew (links erl onto PATH)".to_string(),
+            );
+            lines.push(
+                "  # A versioned formula (erlang@N) is keg-only and does not link erl; if you use one, add"
+                    .to_string(),
+            );
+            lines.push(format!(
+                "  #   export PATH=\"$(brew --prefix erlang@{})/bin:$PATH\"",
+                window.min_major
+            ));
+            lines.push("  # Or with asdf:".to_string());
+            lines.extend(asdf_steps(recommended));
+        }
+        HintOs::Linux => {
+            lines.push(format!(
+                "  Debian/Ubuntu: the distro `erlang` package is too old (need {}); use asdf or the",
+                window.display_range()
+            ));
+            lines.push(
+                "  Erlang Solutions / RabbitMQ repos: https://www.erlang.org/downloads".to_string(),
+            );
+            lines.extend(asdf_steps(recommended));
+        }
+        HintOs::Windows => {
+            lines.push("  Download from https://www.erlang.org/downloads".to_string());
+            lines.push("  Or use: choco install erlang".to_string());
+        }
+        HintOs::Other => lines.push("  See https://www.erlang.org/downloads".to_string()),
+    }
+    lines
+}
+
+fn print_install_instructions() {
+    for line in install_instructions(HintOs::current(), beamtalk_cli::otp_support::window()) {
+        println!("{line}");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5513: every asdf hint selects the version and puts the shims on
+    /// PATH — installing alone leaves no working `erl`.
+    #[test]
+    fn asdf_hints_select_version_and_put_shims_on_path() {
+        let w = beamtalk_cli::otp_support::window();
+        for os in [HintOs::MacOs, HintOs::Linux] {
+            let text = install_instructions(os, w).join("\n");
+            assert!(text.contains("asdf install erlang"), "{os:?}: {text}");
+            assert!(
+                text.contains(&format!("asdf set -u erlang {}.0", w.max_major)),
+                "{os:?} must select the installed version: {text}"
+            );
+            assert!(
+                text.contains("/shims:$PATH"),
+                "{os:?} must put the asdf shims on PATH: {text}"
+            );
+        }
+    }
+
+    /// BT-5513: Homebrew's `erlang@N` is keg-only, so the macOS hint must say
+    /// to put its keg on PATH (or use the unversioned formula).
+    #[test]
+    fn macos_hint_covers_keg_only_versioned_formula() {
+        let w = beamtalk_cli::otp_support::window();
+        let text = install_instructions(HintOs::MacOs, w).join("\n");
+        assert!(text.contains("brew install erlang "), "{text}");
+        assert!(
+            text.contains(&format!("$(brew --prefix erlang@{})/bin", w.min_major)),
+            "{text}"
+        );
+    }
+
+    /// BT-5513: README and the installation guide give the same steps the
+    /// doctor hint does (select the version, shims on PATH, keg-only brew).
+    #[test]
+    fn docs_install_steps_match_doctor_hint() {
+        const README: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"));
+        const GUIDE: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/beamtalk-installation.md"
+        ));
+        let w = beamtalk_cli::otp_support::window();
+        // Every asdf command line the hint prints (comment stripped) must be
+        // in both docs, as must the keg-only brew PATH line.
+        let mut expected: Vec<String> = asdf_steps(w.max_major)
+            .iter()
+            .map(|l| {
+                l.split("   #")
+                    .next()
+                    .unwrap()
+                    .split("  #")
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .to_string()
+            })
+            .collect();
+        expected.push(format!("$(brew --prefix erlang@{})/bin", w.min_major));
+        for (name, doc) in [("README.md", README), ("beamtalk-installation.md", GUIDE)] {
+            for want in &expected {
+                assert!(doc.contains(want.as_str()), "{name} is missing `{want}`");
+            }
+            assert!(
+                doc.contains("asdf global erlang"),
+                "{name}: no fallback for asdf < 0.16"
+            );
+        }
+    }
+
+    /// BT-5700: a tool that never exits (e.g. a rustup shim waiting on the
+    /// network on macOS) must not hang `doctor --dev`.
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_gives_up_on_a_hanging_tool() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bt5700-hang-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let script = dir.join("hang.sh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 20\n").expect("write");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let start = std::time::Instant::now();
+        let out = run_bounded(Command::new(&script), Duration::from_millis(500));
+        let elapsed = start.elapsed();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(out.is_none(), "a timed-out probe yields no output");
+        assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_bounded_returns_output_of_a_fast_tool() {
+        let out = run_bounded(Command::new("echo"), Duration::from_secs(10)).expect("output");
+        assert!(out.status.success());
+    }
 
     #[test]
     fn count_beam_files_nonexistent_dir() {

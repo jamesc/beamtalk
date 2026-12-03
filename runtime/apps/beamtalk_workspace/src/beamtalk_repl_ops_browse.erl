@@ -1055,14 +1055,14 @@ validate_class_side_selector(Params) ->
 
 -spec validate_side(map()) -> {ok, boolean()} | {error, binary()}.
 validate_side(Params) ->
-    case maps:get(<<"side">>, Params, undefined) of
-        <<"instance">> ->
+    case beamtalk_repl_params:side(Params) of
+        {ok, instance} ->
             {ok, false};
-        <<"class">> ->
+        {ok, class} ->
             {ok, true};
-        undefined ->
+        {ok, undefined} ->
             {error, <<"`side` is required (one of instance/class)">>};
-        Other when is_binary(Other) ->
+        {error, Other} when is_binary(Other) ->
             {error,
                 iolist_to_binary([
                     <<"`side` must be `instance` or `class`, got `">>, Other, <<"`">>

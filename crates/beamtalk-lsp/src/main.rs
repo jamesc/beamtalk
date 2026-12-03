@@ -14,6 +14,9 @@ mod server;
 /// WebSocket client to a running workspace (ADR 0082 Phase 3).
 mod runtime;
 
+/// Exit the process on the LSP `exit` notification (BT-5413).
+mod exit_watch;
+
 use clap::{ArgAction, Parser};
 use tower_lsp::{ClientSocket, LspService, Server};
 use tracing_subscriber::{self, EnvFilter};
@@ -40,17 +43,111 @@ struct Cli {
 /// Entry point for the beamtalk language server.
 ///
 /// Initialises tracing, creates the LSP service, and serves over stdin/stdout.
+///
+/// The process ends on the `exit` notification, with code 0 after a
+/// successful `shutdown` and 1 without one (LSP 3.17), even while the client
+/// keeps stdin open (BT-5413); or with code 0 when stdin closes. On `exit` it keeps
+/// serving for [`EXIT_GRACE`] so replies already in flight (a `shutdown`
+/// reply the client did not wait for) reach stdout, then calls
+/// [`std::process::exit`] rather than returning: the runtime's shutdown
+/// would wait on `tokio::io::stdin`'s blocking read, which never returns
+/// while the client holds the pipe open.
+///
+/// No process the server started outlives it (BT-5641): every exit path
+/// (`exit`, stdin closing, SIGTERM/SIGINT/SIGHUP) kills and reaps the `erl`
+/// probes and build-worker nodes still running, and on Windows a
+/// kill-on-close job covers any other way out. `std::process::exit` runs no
+/// `Drop`, so the spawn sites' own `kill_on_drop`/`wait` cannot do it, and
+/// macOS has no parent-death signal.
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
     init_tracing(cli.verbose);
+    if let Err(e) = beamtalk_process::descendants::contain() {
+        tracing::warn!("could not tie child processes to the server's lifetime: {e}");
+    }
 
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
     let (service, socket) = build_service();
-    Server::new(stdin, stdout, socket).serve(service).await;
+    let (service, mut exit_rx, status) = exit_watch::ExitWatch::new(service);
+    let serve = Server::new(stdin, stdout, socket).serve(service);
+    tokio::pin!(serve);
+    let code = tokio::select! {
+        () = &mut serve => {
+            // stdin closed. If `exit` came in on the same read, honour its code.
+            exit_rx.try_recv().ok().map(|()| status.code())
+        }
+        Ok(()) = &mut exit_rx => {
+            let _ = tokio::time::timeout(EXIT_GRACE, &mut serve).await;
+            Some(status.code())
+        }
+        code = termination_signal() => Some(code),
+    };
+    beamtalk_process::descendants::kill_and_reap(REAP_WITHIN);
+    // Exit here on every path, stdin closing included: returning would drop
+    // the runtime, which waits for every `spawn_blocking` task to finish.
+    std::process::exit(code.unwrap_or(0));
 }
+
+/// How long to wait for killed child processes to be reaped before exiting.
+const REAP_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Resolves with the shell exit code (128 + signal) once SIGTERM, SIGINT or
+/// SIGHUP arrives, so the server reaps its children rather than dying with
+/// them still running. A signal the server was started ignoring (`nohup`,
+/// an editor shielding it from Ctrl-C) stays ignored. Never resolves where
+/// no handler is installed, or on Windows (the job from `contain` covers it
+/// there).
+async fn termination_signal() -> i32 {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let kinds = [
+            (SignalKind::terminate(), libc_signal::SIGTERM),
+            (SignalKind::interrupt(), libc_signal::SIGINT),
+            (SignalKind::hangup(), libc_signal::SIGHUP),
+        ];
+        let mut streams = Vec::new();
+        for (kind, number) in kinds {
+            if beamtalk_process::descendants::signal_ignored(number) {
+                continue;
+            }
+            match signal(kind) {
+                Ok(stream) => streams.push((stream, number)),
+                Err(e) => tracing::warn!("cannot handle signal {number}: {e}"),
+            }
+        }
+        if streams.is_empty() {
+            return std::future::pending().await;
+        }
+        let waits = streams.iter_mut().map(|(stream, number)| {
+            let number = *number;
+            Box::pin(async move {
+                stream.recv().await;
+                number
+            })
+        });
+        let (number, _, _) = futures_util::future::select_all(waits).await;
+        128 + number
+    }
+    #[cfg(not(unix))]
+    std::future::pending().await
+}
+
+/// The POSIX signal numbers [`termination_signal`] reports (fixed on every
+/// Unix), so the binary needs no `libc` dependency for three constants.
+#[cfg(unix)]
+mod libc_signal {
+    pub(super) const SIGHUP: i32 = 1;
+    pub(super) const SIGINT: i32 = 2;
+    pub(super) const SIGTERM: i32 = 15;
+}
+
+/// How long the server keeps serving after `exit` before the process ends,
+/// so replies already in flight are written.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Build the LSP service plus its client socket, registering every custom
 /// (non-standard-LSP) method the Beamtalk server answers.

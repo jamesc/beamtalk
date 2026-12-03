@@ -178,8 +178,9 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     %% already carries this merge for the reload-fanout's own recompile of a
     %% protocol's users (see that arity's doc); this reuses it for every
     %% caller instead of only that one.
+    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts)
+        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts), Snapshot
     ),
     case
         compile_reload_source(Source, Path, ModuleNameOverride, ExpectedClassName, PrebuiltIndexes)
@@ -188,8 +189,33 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             beamtalk_repl_loader_protocol:reload_protocol_fanout(
                 ProtocolResult, Path, Source, BatchOpts
             );
-        {ok, _Tag, _, _, _} = CompiledResult ->
-            install_reload_result(CompiledResult, Path);
+        {ok, _Tag, _, ClassNames, _} = CompiledResult ->
+            %% BT-5724: install the module and record `Source` as each class's
+            %% stored source together, under the classes' edit locks, so the
+            %% image and the source a later method save merges into always
+            %% agree, and a concurrent save runs wholly before or after this.
+            %% (`with_available`: `remove_method/3` reaches here holding its
+            %% class's lock.)
+            InstallResult = beamtalk_workspace_class_lock:with_available(
+                beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+                fun() ->
+                    case install_reload_result(CompiledResult, Path) of
+                        {ok, Installed} = Ok ->
+                            _ = [
+                                beamtalk_repl_loader_support:store_class_source(Name, Source)
+                             || #{name := Name} <- Installed
+                            ],
+                            Ok;
+                        {error, _} = InstallErr ->
+                            InstallErr
+                    end
+                end
+            ),
+            %% BT-5743: a protocol reload may have run since the compile read
+            %% `Snapshot` (`Workspace load:` of a new user).
+            beamtalk_repl_loader_protocol:recheck_users(
+                InstallResult, ClassNames, Snapshot
+            );
         {error, _} = Err ->
             Err
     end.

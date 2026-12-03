@@ -24,12 +24,14 @@ pub enum WorkspaceCommand {
         #[arg(long, default_value = "text")]
         format: crate::commands::OutputFormat,
 
-        /// Only show workspaces with this status (`running` or `stopped`)
-        #[arg(long)]
-        status: Option<String>,
+        /// Only show workspaces with this status (`running`, `stopped`, `stale` or
+        /// `unresponsive`)
+        #[arg(long, value_enum, ignore_case = true)]
+        status: Option<super::lifecycle::WorkspaceStatus>,
 
         /// Only show workspaces whose project path or ID contains this substring
-        /// (case-insensitive)
+        /// (case-insensitive). A relative path such as `.` is resolved to the
+        /// directory it names
         #[arg(long)]
         project: Option<String>,
     },
@@ -92,8 +94,8 @@ pub enum WorkspaceCommand {
         follow: bool,
 
         /// Filter by minimum severity level (debug, info, notice, warning, error)
-        #[arg(long)]
-        level: Option<String>,
+        #[arg(long, value_parser = logs::parse_level_arg)]
+        level: Option<crate::commands::logs::LogLevel>,
 
         /// Format of the log file, used for level filtering
         #[arg(long, value_enum, ignore_case = true)]
@@ -134,18 +136,20 @@ pub enum WorkspaceCommand {
         confirm_network: bool,
     },
 
-    /// Delete on-disk state for stopped workspaces
+    /// Delete on-disk state for stopped and stale workspaces
     ///
     /// `stop` leaves the workspace directory behind, so stopped entries
-    /// accumulate in `workspace list`. Prune removes them. Running
-    /// workspaces and releases are never touched.
+    /// accumulate in `workspace list`, as do stale ones (their node exited
+    /// without `stop`). Prune removes them. Running workspaces and releases
+    /// are never touched.
     Prune {
         /// Show what would be removed without deleting anything
         #[arg(long)]
         dry_run: bool,
 
         /// Only prune workspaces whose project path or ID contains this
-        /// substring (case-insensitive)
+        /// substring (case-insensitive). A relative path such as `.` is
+        /// resolved to the directory it names
         #[arg(long)]
         project: Option<String>,
     },
@@ -160,7 +164,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             project,
         } => run_list(
             format == crate::commands::OutputFormat::Json,
-            status.as_deref(),
+            status,
             project.as_deref(),
         ),
         WorkspaceCommand::Stop { name, force } => stop_workspace(name.as_deref(), force),
@@ -179,7 +183,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             level,
             log_format,
             path,
-        } => logs::run(name.as_deref(), follow, level.as_deref(), log_format, path),
+        } => logs::run(name.as_deref(), follow, level, log_format, path),
         WorkspaceCommand::Create {
             name,
             background,
@@ -211,7 +215,7 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
 /// prefix matching, so a sibling like `/Users/james2/…` never abbreviates
 /// to `~2/…` when `$HOME` is `/Users/james`.
 fn abbreviate_home(path: &std::path::Path) -> String {
-    match dirs::home_dir() {
+    match beamtalk_env::home_dir() {
         Some(home) => match path.strip_prefix(&home) {
             Ok(rest) => format!("~/{}", rest.display()),
             Err(_) => path.to_string_lossy().into_owned(),
@@ -239,22 +243,6 @@ fn display_project_path(path: &std::path::Path, max_width: usize) -> String {
     }
 }
 
-/// Parse the `--status` filter for `workspace list`.
-fn parse_list_status_filter(
-    status_filter: Option<&str>,
-) -> Result<Option<super::lifecycle::WorkspaceStatus>> {
-    use super::lifecycle::WorkspaceStatus;
-
-    match status_filter {
-        None => Ok(None),
-        Some(s) if s.eq_ignore_ascii_case("running") => Ok(Some(WorkspaceStatus::Running)),
-        Some(s) if s.eq_ignore_ascii_case("stopped") => Ok(Some(WorkspaceStatus::Stopped)),
-        Some(s) => Err(miette::miette!(
-            "Invalid --status '{s}': expected 'running' or 'stopped'"
-        )),
-    }
-}
-
 /// Apply the `--status`/`--project` filters to a workspace listing.
 ///
 /// The project filter is a case-insensitive substring matched against the
@@ -264,14 +252,14 @@ fn apply_list_filters(
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
     project_filter: Option<&str>,
 ) -> Vec<super::lifecycle::WorkspaceSummary> {
-    let project_needle = project_filter.map(str::to_lowercase);
+    let project_filter = project_filter.map(super::lifecycle::ProjectFilter::parse);
     workspaces
         .into_iter()
         .filter(|ws| status_filter.is_none_or(|wanted| ws.status == wanted))
         .filter(|ws| {
-            project_needle
-                .as_deref()
-                .is_none_or(|needle| ws.matches_project_filter(needle))
+            project_filter
+                .as_ref()
+                .is_none_or(|filter| ws.matches_project_filter(filter))
         })
         .collect()
 }
@@ -333,6 +321,7 @@ fn build_list_rows(
 /// Print the `workspace list` table and summary line.
 fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
     use super::lifecycle::WorkspaceStatus;
+    use std::fmt::Write as _;
 
     // The KIND column carries no information when every visible row is the
     // same kind (the common case: all dev workspaces), so hide it then and
@@ -413,26 +402,51 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
         .iter()
         .filter(|r| r.status == WorkspaceStatus::Running)
         .count();
-    let stopped = rows.len() - running;
+    let stale = rows
+        .iter()
+        .filter(|r| r.status == WorkspaceStatus::Stale)
+        .count();
+    let unresponsive = rows
+        .iter()
+        .filter(|r| r.status == WorkspaceStatus::Unresponsive)
+        .count();
+    let stopped = rows.len() - running - stale - unresponsive;
+    // Mention stale/unresponsive workspaces only when there are some, so the
+    // common line is unchanged.
+    let mut counts = format!("{running} running, {stopped} stopped");
+    if stale > 0 {
+        let _ = write!(counts, ", {stale} stale");
+    }
+    if unresponsive > 0 {
+        let _ = write!(counts, ", {unresponsive} unresponsive");
+    }
     if rows.len() == total {
-        println!("\n{total} workspace(s) total ({running} running, {stopped} stopped)");
+        println!("\n{total} workspace(s) total ({counts})");
     } else {
         println!(
-            "\n{} workspace(s) shown ({running} running, {stopped} stopped) — filtered from {total} total",
+            "\n{} workspace(s) shown ({counts}) — filtered from {total} total",
             rows.len(),
+        );
+    }
+    if stale > 0 {
+        println!(
+            "Stale workspaces' nodes exited without `workspace stop`; `beamtalk workspace prune` removes them."
         );
     }
 }
 
 /// List all workspaces with formatted output.
 ///
-/// `status_filter` accepts `"running"`/`"stopped"` (case-insensitive);
+/// `status_filter` is validated by clap (`running`/`stopped`/`stale`/`unresponsive`,
+/// case-insensitive);
 /// `project_filter` is a case-insensitive substring matched against the
 /// project path or workspace ID. Both filters also apply to `--format json` output
 /// so scripts can use them too.
-fn run_list(json: bool, status_filter: Option<&str>, project_filter: Option<&str>) -> Result<()> {
-    let status_filter = parse_list_status_filter(status_filter)?;
-
+fn run_list(
+    json: bool,
+    status_filter: Option<super::lifecycle::WorkspaceStatus>,
+    project_filter: Option<&str>,
+) -> Result<()> {
     let workspaces = list_workspaces()?;
     let total = workspaces.len();
     let workspaces = apply_list_filters(workspaces, status_filter, project_filter);
@@ -520,6 +534,17 @@ fn run_status(name: Option<&str>) -> Result<()> {
     println!("Workspace: {}", detail.workspace_id);
     println!("Project:   {}", detail.project_path.display());
     println!("Status:    {}", detail.status);
+    match detail.status {
+        super::lifecycle::WorkspaceStatus::Stale => println!(
+            "           (its node exited without `workspace stop`; \
+             `beamtalk workspace prune` removes it)"
+        ),
+        super::lifecycle::WorkspaceStatus::Unresponsive => println!(
+            "           (its node is alive but not answering; \
+             `beamtalk workspace stop --force` kills it)"
+        ),
+        _ => {}
+    }
 
     if let Some(ref node_name) = detail.node_name {
         println!("Node:      {node_name}");
@@ -628,6 +653,7 @@ fn run_create_background(
         otp_app_name: None,
         root_package: root_package.as_deref(),
         hex_dep_names: &[], // No hex deps for standalone workspace CLI
+        caller_env: false,
     };
 
     let (node_info, _is_new, workspace_id) =
@@ -666,6 +692,7 @@ fn run_create_background(
 /// no new coverage.
 #[cfg(test)]
 mod tests {
+    use super::super::lifecycle::WorkspaceStatus as ListStatus;
     use super::*;
     use crate::commands::test_support::{BeamtalkHomeOverride, WorkspaceFixture};
     use crate::commands::workspace::workspace_exists;
@@ -708,11 +735,11 @@ mod tests {
         run_list(false, None, None).expect("table output should succeed");
         run_list(true, None, None).expect("json output should succeed");
         // Filters that match / don't match the seeded workspace.
-        run_list(false, Some("stopped"), None).expect("status filter should succeed");
+        run_list(false, Some(ListStatus::Stopped), None).expect("status filter should succeed");
         run_list(false, None, Some(&name)).expect("project filter should succeed");
         run_list(false, None, Some("no-such-project-xyz"))
             .expect("non-matching filter should succeed with empty table");
-        run_list(true, Some("running"), None).expect("json with filter should succeed");
+        run_list(true, Some(ListStatus::Running), None).expect("json with filter should succeed");
     }
 
     /// The KIND column only renders when workspace and release rows are
@@ -812,14 +839,213 @@ mod tests {
         );
     }
 
+    /// BT-5401: a workspace whose node died without `workspace stop` (its
+    /// `node.info` is left, nothing listens, the PID is gone) is `stale` in
+    /// `list` and `status`, every time it is asked (the first probe used to
+    /// delete `node.info` and report `stopped`), and `prune` removes it.
     #[test]
-    fn run_list_rejects_invalid_status_filter() {
+    fn killed_workspace_is_stale_until_pruned() {
+        use super::super::lifecycle::{WorkspaceStatus, list_workspaces, workspace_status};
+        use super::super::storage::{NodeInfo, save_node_info};
+
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let _home = BeamtalkHomeOverride::new(tmp.path());
 
-        assert!(run_list(false, Some("bogus"), None).is_err());
-        // Case-insensitive acceptance is checked by success, not output text.
-        run_list(false, Some("RUNNING"), None).expect("status should be case-insensitive");
+        let stopped = format!("stale-stopped-{}", std::process::id());
+        run_create(&stopped).expect("seed stopped workspace");
+        let stale = format!("stale-killed-{}", std::process::id());
+        run_create(&stale).expect("seed stale workspace");
+
+        // A process that has exited, identified by its start time so a
+        // reused PID cannot pass for it.
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sleep" })
+            .args(if cfg!(windows) {
+                &["/C", "pause"][..]
+            } else {
+                &["30"][..]
+            })
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn child");
+        let dead_pid = child.id();
+        let start_time = beamtalk_workspace::pid_liveness::proc_start_time(dead_pid);
+        child.kill().expect("kill child");
+        child.wait().expect("reap child");
+        // A port nothing listens on (BT-4058).
+        let port = crate::commands::test_support::closed_port();
+        save_node_info(
+            &stale,
+            &NodeInfo {
+                node_name: format!("{stale}@localhost"),
+                port,
+                pid: dead_pid,
+                start_time,
+                nonce: None,
+                bind_addr: None,
+            },
+        )
+        .expect("seed node.info of the killed node");
+
+        let status_of = |id: &str| {
+            list_workspaces()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.workspace_id == id)
+                .map(|w| w.status)
+        };
+        assert_eq!(status_of(&stopped), Some(WorkspaceStatus::Stopped));
+        assert_eq!(status_of(&stale), Some(WorkspaceStatus::Stale));
+        assert_eq!(
+            status_of(&stale),
+            Some(WorkspaceStatus::Stale),
+            "listing must not turn a crash into `stopped`"
+        );
+        assert_eq!(
+            workspace_status(Some(&stale)).unwrap().status,
+            WorkspaceStatus::Stale
+        );
+        assert_eq!(WorkspaceStatus::Stale.to_string(), "stale");
+        run_list(false, Some(WorkspaceStatus::Stale), None).expect("--status stale filters");
+        // `--status` is a clap value enum: the new values parse, any case.
+        assert_eq!(
+            <WorkspaceStatus as clap::ValueEnum>::from_str("STALE", true),
+            Ok(WorkspaceStatus::Stale)
+        );
+        assert_eq!(
+            <WorkspaceStatus as clap::ValueEnum>::from_str("unresponsive", true),
+            Ok(WorkspaceStatus::Unresponsive)
+        );
+        run_list(false, None, None).expect("table with a stale row prints");
+
+        run_prune(false, Some("stale-killed")).expect("prune");
+        assert!(
+            !workspace_exists(&stale).unwrap(),
+            "prune removes a stale workspace"
+        );
+        assert!(
+            workspace_exists(&stopped).unwrap(),
+            "scoped prune leaves the other"
+        );
+    }
+
+    /// BT-5401 review: a node whose process is alive but whose port does not
+    /// answer is `unresponsive`, not `stale`. Prune spares it (its directory
+    /// is in use), plain `stop` explains, and `stop --force` kills it.
+    #[cfg(unix)]
+    #[test]
+    fn hung_workspace_is_unresponsive_and_survives_prune() {
+        use super::super::lifecycle::{WorkspaceStatus, workspace_status};
+        use super::super::shutdown::stop_workspace;
+        use super::super::storage::{NodeInfo, get_node_info, save_node_info};
+
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let _home = BeamtalkHomeOverride::new(tmp.path());
+        let hung = format!("hung-{}", std::process::id());
+        run_create(&hung).expect("seed workspace");
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn stand-in node");
+        let pid = child.id();
+        save_node_info(
+            &hung,
+            &NodeInfo {
+                node_name: format!("{hung}@localhost"),
+                port: crate::commands::test_support::closed_port(),
+                pid,
+                start_time: beamtalk_workspace::pid_liveness::proc_start_time(pid),
+                nonce: None,
+                bind_addr: None,
+            },
+        )
+        .expect("seed node.info");
+
+        assert_eq!(
+            workspace_status(Some(&hung)).unwrap().status,
+            WorkspaceStatus::Unresponsive
+        );
+        run_prune(false, Some("hung-")).expect("prune");
+        assert!(
+            workspace_exists(&hung).unwrap(),
+            "prune spares a hung node's workspace"
+        );
+
+        let err = stop_workspace(Some(&hung), false).unwrap_err().to_string();
+        assert!(err.contains("not responding"), "got: {err}");
+        stop_workspace(Some(&hung), true).expect("stop --force kills a hung node");
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "the hung process was killed"
+        );
+        assert!(
+            get_node_info(&hung).unwrap().is_none(),
+            "node.info cleaned up"
+        );
+        let _ = child.wait();
+    }
+
+    /// BT-5423: `--project .` names the current directory's project, like
+    /// `--project "$PWD"`; stored project paths are canonical and absolute,
+    /// so the relative `.` never matched as a substring.
+    #[test]
+    fn project_filter_dot_matches_the_current_directory_project() {
+        use super::super::lifecycle::{
+            ProjectFilter, WorkspaceKind, WorkspaceStatus, WorkspaceSummary,
+        };
+
+        let cwd = beamtalk_core::paths::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let here = WorkspaceSummary {
+            workspace_id: "here".to_string(),
+            project_path: Some(cwd.clone()),
+            kind: WorkspaceKind::Workspace,
+            status: WorkspaceStatus::Running,
+            port: Some(1),
+            pid: Some(1),
+            created_at: Some(0),
+        };
+        let elsewhere = WorkspaceSummary {
+            workspace_id: "elsewhere".to_string(),
+            project_path: Some(std::path::PathBuf::from("/no/such/beamtalk/project")),
+            ..here.clone()
+        };
+
+        // A sibling whose path has the cwd's path as a string prefix
+        // (`/u/app` vs `/u/app2`) is a different project.
+        let mut sibling_path = cwd.clone().into_os_string();
+        sibling_path.push("2");
+        let sibling = WorkspaceSummary {
+            workspace_id: "sibling".to_string(),
+            project_path: Some(std::path::PathBuf::from(sibling_path)),
+            ..here.clone()
+        };
+
+        let shown = apply_list_filters(
+            vec![here.clone(), elsewhere.clone(), sibling],
+            None,
+            Some("."),
+        );
+        let ids: Vec<_> = shown.iter().map(|w| w.workspace_id.as_str()).collect();
+        assert_eq!(ids, ["here"], "--project . selects the cwd's project only");
+
+        let by_pwd = apply_list_filters(vec![here, elsewhere], None, Some(cwd.to_str().unwrap()));
+        assert_eq!(
+            by_pwd.len(),
+            1,
+            "--project \"$PWD\" agrees with --project ."
+        );
+
+        assert_eq!(ProjectFilter::parse("."), ProjectFilter::Dir(cwd));
+        // A bare word stays a plain case-insensitive substring.
+        assert_eq!(
+            ProjectFilter::parse("MyApp"),
+            ProjectFilter::Substring("myapp".to_string())
+        );
+        // A path that does not exist stays as typed.
+        assert_eq!(
+            ProjectFilter::parse("./no-such-dir-xyz"),
+            ProjectFilter::Substring("./no-such-dir-xyz".to_string())
+        );
     }
 
     /// Sibling checkouts must stay distinguishable: the table keeps the
@@ -829,7 +1055,7 @@ mod tests {
         use std::path::PathBuf;
 
         // `~`-abbreviation applies when under $HOME.
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = beamtalk_env::home_dir() {
             let p: PathBuf = home.join("source/beamtalk-b");
             assert_eq!(
                 display_project_path(&p, 60),
@@ -846,7 +1072,7 @@ mod tests {
 
         // A sibling directory that merely shares a string prefix with
         // $HOME (`/Users/james2/…` vs `/Users/james`) must NOT abbreviate.
-        if let Some(home) = dirs::home_dir()
+        if let Some(home) = beamtalk_env::home_dir()
             && let Some(home_str) = home.to_str()
         {
             let sibling = PathBuf::from(format!("{home_str}2/some-project"));

@@ -405,23 +405,32 @@ impl Backend {
         // `kill_on_drop` makes the timeout actually stop `erl`: dropping the
         // timed-out future kills the child instead of leaving a blocked
         // thread and a running process behind (BT-5029).
-        let result = match tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tokio::process::Command::new("erl")
-                .args([
-                    "-noshell",
-                    "-eval",
-                    "io:format(\"~s\", [code:lib_dir()]), halt().",
-                ])
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        {
-            Ok(Ok(output)) if output.status.success() => {
-                String::from_utf8(output.stdout).ok().map(PathBuf::from)
-            }
-            _ => None,
+        let mut cmd = tokio::process::Command::new("erl");
+        cmd.args([
+            "-noshell",
+            "-eval",
+            "io:format(\"~s\", [code:lib_dir()]), halt().",
+        ])
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        // Through the spawn gate: nothing starts once the server is shutting
+        // down, so shutdown's kill of the tree is final (BT-5629).
+        let spawned = beamtalk_process::spawn_gate::enter().and_then(|_permit| cmd.spawn());
+        let result = match spawned {
+            Ok(child) => match tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                child.wait_with_output(),
+            )
+            .await
+            {
+                Ok(Ok(output)) if output.status.success() => {
+                    String::from_utf8(output.stdout).ok().map(PathBuf::from)
+                }
+                _ => None,
+            },
+            Err(_) => None,
         };
 
         if let Some(ref dir) = result {

@@ -51,8 +51,6 @@ use std::time::Duration;
 
 use miette::{IntoDiagnostic, Result, miette};
 use rustyline::error::ReadlineError;
-use rustyline::history::FileHistory;
-use rustyline::{CompletionType, Config, Editor};
 use tracing::warn;
 
 pub(crate) use beamtalk_repl_protocol::ReplResponse;
@@ -78,6 +76,8 @@ pub(crate) mod display;
 mod handlers;
 use handlers::{CommandResult, handle_repl_command};
 pub(crate) mod helper;
+mod input;
+use input::LineSource;
 pub(crate) mod process;
 
 pub mod bind;
@@ -185,17 +185,6 @@ pub(crate) fn should_stop_workspace(
     is_new_workspace: bool,
 ) -> bool {
     ephemeral && !beam_guard_present && is_new_workspace
-}
-
-/// Decide whether to enter the interactive (rustyline) REPL loop.
-///
-/// Only when stdin is an interactive terminal. For any non-TTY stdin (a pipe, a
-/// file redirect, or the null device) the workspace node is already started and
-/// its port printed, so there is nothing for an interactive loop to do — and
-/// entering it hangs on Windows, where rustyline does not return EOF for a
-/// redirected stdin handle the way it does on Unix.
-pub(crate) fn should_enter_interactive_repl(stdin_is_terminal: bool) -> bool {
-    stdin_is_terminal
 }
 
 /// Start the interactive REPL session.
@@ -337,6 +326,7 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            caller_env: false,
         };
 
         // `_cookie_home` holds the node's private cookie directory until this
@@ -409,6 +399,7 @@ pub fn run(
             otp_app_name: otp_app_name.as_deref(),
             root_package: root_package.as_deref(),
             hex_dep_names: &hex_dep_names,
+            caller_env: false,
         };
 
         let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
@@ -513,34 +504,13 @@ pub fn run(
 
     println!();
 
-    // Enter the shared interactive REPL loop (also used by `beamtalk workspace
-    // attach`) only when stdin is an interactive terminal. For ANY non-TTY stdin
-    // — a pipe, a file redirect, or the null device — we skip it: by this point
-    // the detached workspace node is already up and its port has been printed,
-    // so a non-interactive invocation (e.g. `beamtalk-mcp --start`, which runs
-    // `beamtalk repl --port 0` with stdin redirected from null) has nothing more
-    // to do here. Non-interactive use is served by the port-based protocol and
-    // `beamtalk run`/`exec`, not by piping source into the REPL's stdin.
-    //
-    // This also avoids a Windows-only hang. On Unix, rustyline returns
-    // EOF for a redirected/null stdin, so entering the loop would immediately
-    // hit EOF and exit — skipping it here for a piped `echo expr | beamtalk
-    // repl` is an intentional, undocumented-path shortcut with no
-    // user-visible difference. On Windows rustyline does NOT return EOF for
-    // a redirected stdin handle, so `repl_loop` would block forever:
-    // `beamtalk repl` would never exit and the parent `beamtalk-mcp
-    // --start` (which waits on it) would block until its MCP `initialize` timed out.
-    // Gating on a TTY makes the command exit promptly on every platform; the
-    // interactive TTY path is unchanged.
-    let repl_res =
-        if should_enter_interactive_repl(std::io::IsTerminal::is_terminal(&std::io::stdin())) {
-            repl_loop(&mut client, &connect_host, connect_port, &cookie)
-        } else {
-            tracing::debug!(
-                "stdin is not a terminal — workspace is started; skipping interactive REPL loop"
-            );
-            Ok(())
-        };
+    // Enter the shared REPL loop (also used by `beamtalk workspace attach`).
+    // A terminal gets rustyline; any other stdin a plain line reader, so piped
+    // input is evaluated and the loop ends at end of input on every platform
+    // (BT-5562). A null stdin (`beamtalk-mcp --start` runs `beamtalk repl
+    // --port 0` with one) is at end of input at once: the detached workspace
+    // is already up and its port printed, so the command returns promptly.
+    let repl_res = repl_loop(&mut client, &connect_host, connect_port, &cookie);
 
     // BEAM child is cleaned up automatically by BeamChildGuard::drop()
 
@@ -582,23 +552,6 @@ mod ephemeral_tests {
     #[test]
     fn not_stop_when_ephemeral_but_attached_to_existing_workspace() {
         assert!(!should_stop_workspace(true, false, false));
-    }
-}
-
-#[cfg(test)]
-mod interactive_repl_tests {
-    use super::should_enter_interactive_repl;
-
-    #[test]
-    fn enters_loop_on_a_tty() {
-        assert!(should_enter_interactive_repl(true));
-    }
-
-    #[test]
-    fn skips_loop_when_stdin_not_a_terminal() {
-        // This guard: a pipe / redirect / null stdin must NOT enter the
-        // interactive loop (it hangs on Windows). The workspace is already up.
-        assert!(!should_enter_interactive_repl(false));
     }
 }
 
@@ -677,7 +630,7 @@ fn display_flush_response(response: &ReplResponse, raw_mfa: bool) {
 /// Returns `true` if the REPL loop should break (fatal communication error).
 fn eval_with_reconnect(
     client: &mut ReplClient,
-    rl: &Editor<ReplHelper, FileHistory>,
+    input: &LineSource,
     accumulated: &str,
     interrupted: &Arc<AtomicBool>,
 ) -> bool {
@@ -690,7 +643,7 @@ fn eval_with_reconnect(
         Err(e) => {
             eprintln!("Communication error: {e}");
             eprintln!("Attempting to reconnect to REPL backend...");
-            attempt_reconnect_and_retry(client, rl, accumulated, interrupted)
+            attempt_reconnect_and_retry(client, input, accumulated, interrupted)
         }
     }
 }
@@ -700,7 +653,7 @@ fn eval_with_reconnect(
 /// Returns `true` if the REPL loop should break (fatal error).
 fn attempt_reconnect_and_retry(
     client: &mut ReplClient,
-    rl: &Editor<ReplHelper, FileHistory>,
+    input: &LineSource,
     accumulated: &str,
     interrupted: &Arc<AtomicBool>,
 ) -> bool {
@@ -717,9 +670,7 @@ fn attempt_reconnect_and_retry(
                 }
             }
             // Keep the completion helper's session ID in sync
-            if let Some(h) = rl.helper() {
-                h.update_session_id(client.session_id());
-            }
+            input.update_session_id(client.session_id());
             // Reset interrupt flag for the retry attempt
             interrupted.store(false, Ordering::SeqCst);
             match client.eval_interruptible(accumulated, interrupted) {
@@ -791,28 +742,35 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     }
 }
 
+/// `Goodbye!` on leaving the loop, unless stdout is already closed (a parent
+/// that read what it needed and went, such as `beamtalk-mcp --start`):
+/// `println!` would panic there.
+fn say_goodbye() {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "Goodbye!");
+}
+
 /// Shared REPL loop used by both `beamtalk repl` and `beamtalk workspace attach`.
 ///
-/// Sets up rustyline with tab completion and history, registers the SIGINT
-/// handler, then enters the read-eval-print loop. Returns when the user
-/// types `:exit` / `:quit`, presses Ctrl-D, or a communication error occurs.
+/// Reads lines from a [`LineSource`] (rustyline with tab completion and
+/// history on a terminal, a plain line reader for piped stdin), registers the
+/// SIGINT handler, then enters the read-eval-print loop. Returns when the user
+/// types `:exit` / `:quit`, presses Ctrl-D (end of input), or a communication
+/// error occurs.
 pub(crate) fn repl_loop(
     client: &mut ReplClient,
     host: &str,
     port: u16,
     cookie: &str,
 ) -> Result<()> {
-    // Set up rustyline editor with tab completion and syntax highlighting
-    let config = Config::builder()
-        .completion_type(CompletionType::List)
-        .build();
-    let helper = ReplHelper::new(host, port, cookie, client.session_id());
-    let mut rl: Editor<ReplHelper, FileHistory> = Editor::with_config(config).into_diagnostic()?;
-    rl.set_helper(Some(helper));
-
-    // Load history
-    let history_file = history_path()?;
-    let _ = rl.load_history(&history_file);
+    let mut input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        LineSource::editor(
+            ReplHelper::new(host, port, cookie, client.session_id()),
+            history_path()?,
+        )?
+    } else {
+        LineSource::piped()
+    };
 
     // Register SIGINT handler for interrupt during eval.
     // Uses signal-hook to non-destructively register alongside rustyline's handler.
@@ -822,7 +780,7 @@ pub(crate) fn repl_loop(
     let mut line_buffer: Vec<String> = Vec::new();
     loop {
         let prompt = if line_buffer.is_empty() { "> " } else { "..> " };
-        let readline = rl.readline(prompt);
+        let readline = input.readline(prompt);
 
         // Handle readline errors (Ctrl+C, Ctrl+D, I/O errors)
         let line = match readline {
@@ -839,8 +797,15 @@ pub(crate) fn repl_loop(
                 continue;
             }
             Err(ReadlineError::Eof) => {
+                // Piped input that ends inside a multi-line entry (a class
+                // definition with no blank line after it) is still evaluated.
+                // On a terminal, Ctrl-D mid-entry abandons it, as before.
+                if input.is_piped() && !line_buffer.is_empty() {
+                    let accumulated = line_buffer.join("\n");
+                    let _ = eval_with_reconnect(client, &input, &accumulated, &interrupted);
+                }
                 client.close_session();
-                println!("Goodbye!");
+                say_goodbye();
                 break;
             }
             Err(e) => {
@@ -864,8 +829,8 @@ pub(crate) fn repl_loop(
         if line.is_empty() && !line_buffer.is_empty() {
             let accumulated = line_buffer.join("\n");
             if needs_blank_line_to_complete(&accumulated) {
-                let _ = rl.add_history_entry(&accumulated);
-                if eval_with_reconnect(client, &rl, &accumulated, &interrupted) {
+                input.add_history_entry(&accumulated);
+                if eval_with_reconnect(client, &input, &accumulated, &interrupted) {
                     break;
                 }
                 line_buffer.clear();
@@ -880,14 +845,14 @@ pub(crate) fn repl_loop(
             // is deferred until input is complete (avoids duplicates
             // for multi-line expressions).
             if line.starts_with(':') {
-                let _ = rl.add_history_entry(line);
+                input.add_history_entry(line);
             }
 
             match handle_repl_command(line, client) {
                 CommandResult::Handled => continue,
                 CommandResult::Exit => {
                     client.close_session();
-                    println!("Goodbye!");
+                    say_goodbye();
                     break;
                 }
                 CommandResult::NotACommand => {}
@@ -903,17 +868,17 @@ pub(crate) fn repl_loop(
         }
 
         // Input is complete -- add to history as single entry and evaluate
-        let _ = rl.add_history_entry(&accumulated);
+        input.add_history_entry(&accumulated);
 
         // Evaluate expression (interruptible via Ctrl-C)
-        if eval_with_reconnect(client, &rl, &accumulated, &interrupted) {
+        if eval_with_reconnect(client, &input, &accumulated, &interrupted) {
             break;
         }
         line_buffer.clear();
     }
 
     // Save history
-    let _ = rl.save_history(&history_file);
+    input.save_history();
 
     Ok(())
 }

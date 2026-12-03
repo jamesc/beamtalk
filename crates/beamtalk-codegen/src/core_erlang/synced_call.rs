@@ -590,7 +590,11 @@ impl CoreErlangGenerator {
     /// that is a primitive the stdlib marked `no_user_code`. `build-stdlib` rejects
     /// the mark unless the declaring class is `sealed` (no override can run user
     /// code) and every parameter is a primitive value type.
-    fn is_no_user_code_send(&self, receiver: &Expression, selector: &MessageSelector) -> bool {
+    pub(in crate::core_erlang) fn is_no_user_code_send(
+        &self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+    ) -> bool {
         use beamtalk_core::semantic_analysis::InferredType;
         // Only a type the compiler derived (a literal, a constructor): a declared
         // annotation is not checked at run time, so the value may be any class.

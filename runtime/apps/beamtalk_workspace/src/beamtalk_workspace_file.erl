@@ -46,6 +46,7 @@ A leaf module: it calls only OTP.
     relative_parts/2,
     temp_path/1,
     write_temp/2, write_temp/3,
+    write_temp_to/4,
     ensure_private_dir/1,
     staging_dir/1,
     is_staging_dir_name/1,
@@ -56,7 +57,7 @@ A leaf module: it calls only OTP.
 ]).
 
 -ifdef(TEST).
--export([comparable_parts/2]).
+-export([fold_parts/2, case_insensitive_fs/1]).
 -endif.
 
 %% How old a `temp_path/1` leftover must be before a sweep deletes it. A live
@@ -87,11 +88,14 @@ does not exist yet is taken as written, so a file about to be created is
 judged by its real parent. On Windows components compare
 case-insensitively, as the file system does: a link target comes back in
 the system's own spelling (`c:/Users/...`), which need not match the case a
-caller used (BT-5122). 8.3 short names (`RUNNER~1`) are not expanded, so a
+caller used (BT-5122). Elsewhere they compare case-insensitively only when the
+root's own file system is case-insensitive (the macOS default, or a casefolded
+Linux directory), which is probed by looking the root up under a case-swapped
+name (BT-5727). 8.3 short names (`RUNNER~1`) are not expanded, so a
 root written with one does not contain a path reached through a link, which
 Windows reports with the long name.
 """.
--spec path_inside(file:filename(), file:filename()) -> boolean().
+-spec path_inside(file:filename_all(), file:filename_all()) -> boolean().
 path_inside(Root, Path) ->
     case {to_list(Root), to_list(Path)} of
         {{ok, R}, {ok, P}} ->
@@ -99,9 +103,11 @@ path_inside(Root, Path) ->
                 true ->
                     false;
                 false ->
+                    RealRoot = real_path(R),
+                    Fold = folds_case(RealRoot, os:type()),
                     lists:prefix(
-                        comparable_parts(real_path(R), os:type()),
-                        comparable_parts(real_path(P), os:type())
+                        fold_parts(RealRoot, Fold),
+                        fold_parts(real_path(P), Fold)
                     )
             end;
         _ ->
@@ -129,12 +135,12 @@ relative_parts(Root, Path) ->
             end
     end.
 
--spec has_dotdot(file:filename()) -> boolean().
+-spec has_dotdot(file:filename_all()) -> boolean().
 has_dotdot(Path) ->
     Parts = filename:split(Path),
     lists:member("..", Parts) orelse lists:member(<<"..">>, Parts).
 
--spec to_list(file:filename()) -> {ok, string()} | error.
+-spec to_list(file:filename_all()) -> {ok, string()} | error.
 to_list(Path) ->
     case unicode:characters_to_list(Path) of
         L when is_list(L) -> {ok, L};
@@ -173,16 +179,77 @@ real_path([C | Rest], Acc, Hops) ->
             real_path(Rest, Cur, Hops)
     end.
 
-%% `Path`'s components in the form `path_inside/2` compares (BT-5122).
-%% Windows file systems are case-insensitive, and `file:read_link_all/1`
-%% reports a link target in the system's own spelling (`c:/Users/...`), so
-%% there each component is case-folded. Elsewhere case is significant and
-%% the components are kept as they are.
--spec comparable_parts(file:filename(), {atom(), atom()}) -> [file:filename()].
-comparable_parts(Path, {win32, _}) ->
+%% `Path`'s components in the form `path_inside/2` compares (BT-5122). On a
+%% case-insensitive file system (Windows, where `file:read_link_all/1` also
+%% reports a link target in the system's own spelling, `c:/Users/...`; or a
+%% case-insensitive volume elsewhere, BT-5727) each component is case-folded.
+%% Otherwise case is significant and the components are kept as they are.
+-spec fold_parts(file:filename(), boolean()) -> [file:filename()].
+fold_parts(Path, true) ->
     [string:casefold(C) || C <- filename:split(Path)];
-comparable_parts(Path, _OsType) ->
+fold_parts(Path, false) ->
     filename:split(Path).
+
+%% Whether components under `RealRoot` compare case-insensitively: always on
+%% Windows; elsewhere when the root's file system ignores case (BT-5727).
+-spec folds_case(file:filename(), {atom(), atom()}) -> boolean().
+folds_case(_RealRoot, {win32, _}) ->
+    true;
+folds_case(RealRoot, _OsType) ->
+    case_insensitive_fs(RealRoot).
+
+%% True when `Dir` (an existing, symlink-free path) sits on a case-insensitive
+%% file system: the same directory is found under its last component's
+%% case-swapped spelling. A name with no cased letter cannot be probed and is
+%% read as case-sensitive, which can only make `path_inside/2` stricter.
+%%
+%% "The same directory" is the same inode where the file system has one. Windows
+%% reports inode 0 for every file (BT-5746), so there both spellings resolving is
+%% the same directory unless the parent lists each spelling as an entry of its
+%% own, which only a case-sensitive directory can hold.
+-spec case_insensitive_fs(file:filename()) -> boolean().
+case_insensitive_fs(Dir) ->
+    Base = unicode:characters_to_list(filename:basename(Dir)),
+    Swapped = [swap_case(C) || C <- Base],
+    case Swapped =:= Base of
+        true ->
+            false;
+        false ->
+            Parent = filename:dirname(Dir),
+            Other = filename:join(Parent, Swapped),
+            case {file:read_file_info(Dir), file:read_file_info(Other)} of
+                {{ok, #file_info{inode = 0}}, {ok, #file_info{inode = 0}}} ->
+                    not lists_both(Parent, Base, Swapped);
+                {{ok, A}, {ok, B}} ->
+                    A#file_info.inode =:= B#file_info.inode andalso
+                        A#file_info.major_device =:= B#file_info.major_device;
+                _ ->
+                    false
+            end
+    end.
+
+%% Whether `Parent` lists both `Name` and `Swapped` as entries of their own. An
+%% unreadable parent answers true, so the probe reads as case-sensitive.
+-spec lists_both(file:filename(), string(), string()) -> boolean().
+lists_both(Parent, Name, Swapped) ->
+    case file:list_dir(Parent) of
+        {ok, Names} -> lists:member(Name, Names) andalso lists:member(Swapped, Names);
+        {error, _} -> true
+    end.
+
+-spec swap_case(char()) -> char().
+swap_case(C) ->
+    case string:uppercase([C]) of
+        [C] ->
+            case string:lowercase([C]) of
+                [L] -> L;
+                _ -> C
+            end;
+        [U] ->
+            U;
+        _ ->
+            C
+    end.
 
 -doc """
 A fresh temp path next to `Path`: `<Path>.bt-staging.<unique>.tmp`. Unique per
@@ -234,7 +301,16 @@ one, so staging a user's source file never changes its permissions.
 -spec write_temp(string(), iodata(), #{private => boolean()}) ->
     {ok, string()} | {error, {write, term()}}.
 write_temp(Path, Data, Opts) ->
-    Tmp = temp_path(Path),
+    write_temp_to(temp_path(Path), Path, Data, Opts).
+
+-doc """
+`write_temp/3` into a `temp_path/1` name the caller already chose, for a
+caller that must record the name before the file exists
+(`beamtalk_workspace_staging:stage/2`).
+""".
+-spec write_temp_to(string(), string(), iodata(), #{private => boolean()}) ->
+    {ok, string()} | {error, {write, term()}}.
+write_temp_to(Tmp, Path, Data, Opts) ->
     Private = maps:get(private, Opts, false),
     case write_synced(Tmp, Data, Private) of
         ok ->

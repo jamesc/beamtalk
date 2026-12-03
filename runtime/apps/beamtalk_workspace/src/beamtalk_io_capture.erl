@@ -23,7 +23,7 @@ Extracted from beamtalk_repl_eval.erl.
 %% Exported for testing
 -ifdef(TEST).
 -export([
-    io_capture_loop/2,
+    io_capture_loop/3,
     io_passthrough_loop/1,
     reset_captured_group_leaders/2,
     is_stdin_request/1,
@@ -54,7 +54,25 @@ When Subscriber is a pid, each IO chunk is forwarded as {eval_out, Chunk}.
 -spec start(pid() | undefined) -> {pid(), pid()}.
 start(Subscriber) ->
     OldGL = group_leader(),
-    CapturePid = spawn(fun() -> io_capture_loop(<<>>, Subscriber) end),
+    %% BT-5418: the caller's evaluation output limit, if it has one.
+    Owner = self(),
+    Bytes = beamtalk_eval_limits:output_limit_bytes(),
+    CapturePid = spawn(fun() ->
+        %% An owner killed mid-eval (its heap limit, an interrupt) never calls
+        %% stop/1: the monitor lets the capture hand its children back to the
+        %% original group leader and not wait forever.
+        Ref = erlang:monitor(process, Owner),
+        Limit = #{
+            owner => Owner,
+            ref => Ref,
+            old_gl => OldGL,
+            bytes => Bytes,
+            owner_bytes => 0,
+            dropped => false,
+            over => false
+        },
+        io_capture_loop(<<>>, Subscriber, Limit)
+    end),
     group_leader(CapturePid, self()),
     {CapturePid, OldGL}.
 
@@ -77,7 +95,14 @@ stop({CapturePid, OldGL}) ->
         true ->
             CapturePid ! {get_captured, self(), OldGL},
             receive
-                {captured_output, Output} -> Output
+                {captured_output, Output, Overflowed} ->
+                    %% BT-5418: output past the limit was refused; the
+                    %% evaluation's result becomes the output-limit error.
+                    case Overflowed of
+                        true -> beamtalk_eval_limits:mark_output_exceeded();
+                        false -> ok
+                    end,
+                    Output
             after ?IO_CAPTURE_TIMEOUT ->
                 ?LOG_WARNING("IO capture output retrieval timed out", #{
                     domain => [beamtalk, runtime]
@@ -98,9 +123,17 @@ sending {need_input, CapturePid, Prompt} to Subscriber and waiting for
 {stdin_input, Data} response.
 After capture stops, proxies IO to the original group_leader so that
 processes spawned during eval still have a working IO path.
+
+`Limit` holds the captured output to a size (BT-5418). Output past it is not
+kept. A write past it from the evaluation worker (the owner) is refused with an
+I/O error, so a loop that floods stdout stops, and the overflow is reported to
+the worker when it collects the output (`stop/1`). A write past it from a
+process the evaluation started is dropped, and neither that process nor the
+evaluation fails for it. If the owner dies without collecting the output, the
+processes still writing here are handed back to the original group leader.
 """.
--spec io_capture_loop(binary(), pid() | undefined) -> ok.
-io_capture_loop(Buffer, Subscriber) ->
+-spec io_capture_loop(binary(), pid() | undefined, output_limit()) -> ok.
+io_capture_loop(Buffer, Subscriber, Limit) ->
     receive
         {io_request, From, ReplyAs, Request} ->
             case is_stdin_request(Request) of
@@ -108,28 +141,115 @@ io_capture_loop(Buffer, Subscriber) ->
                     %% Handle stdin request
                     Reply = handle_stdin_request(Subscriber, Prompt),
                     From ! {io_reply, ReplyAs, Reply},
-                    io_capture_loop(Buffer, Subscriber);
+                    io_capture_loop(Buffer, Subscriber, Limit);
                 false ->
                     {Reply, NewBuffer} = handle_io_request(Request, Buffer),
-                    From ! {io_reply, ReplyAs, Reply},
-                    %% Forward new chunk to subscriber if present
-                    case is_pid(Subscriber) andalso byte_size(NewBuffer) > byte_size(Buffer) of
-                        true ->
-                            Chunk = binary:part(
-                                NewBuffer,
-                                byte_size(Buffer),
-                                byte_size(NewBuffer) - byte_size(Buffer)
-                            ),
-                            Subscriber ! {eval_out, Chunk};
-                        false ->
-                            ok
-                    end,
-                    io_capture_loop(NewBuffer, Subscriber)
+                    Added = byte_size(NewBuffer) - byte_size(Buffer),
+                    case charge(From, Added, byte_size(Buffer), Limit) of
+                        {keep, Limit1} ->
+                            From ! {io_reply, ReplyAs, Reply},
+                            forward_chunk(Subscriber, Buffer, NewBuffer),
+                            io_capture_loop(NewBuffer, Subscriber, Limit1);
+                        {drop, Limit1} ->
+                            From ! {io_reply, ReplyAs, Reply},
+                            stream_note_once(Subscriber, Limit, Limit1),
+                            io_capture_loop(Buffer, Subscriber, Limit1);
+                        over ->
+                            From ! {io_reply, ReplyAs, {error, eval_output_limit}},
+                            io_capture_loop(Buffer, Subscriber, Limit#{over => true})
+                    end
             end;
         {get_captured, Pid, OldGL} ->
-            Pid ! {captured_output, Buffer},
+            demonitor_owner(Limit),
+            Pid ! {captured_output, kept_output(Buffer, Limit), maps:get(over, Limit)},
+            io_passthrough_loop(OldGL);
+        {'DOWN', Ref, process, _Owner, _Reason} when Ref =:= map_get(ref, Limit) ->
+            OldGL = map_get(old_gl, Limit),
+            reset_captured_group_leaders(self(), OldGL),
             io_passthrough_loop(OldGL)
     end.
+
+-type output_limit() :: #{
+    owner := pid() | undefined,
+    bytes := pos_integer() | unlimited,
+    owner_bytes := non_neg_integer(),
+    dropped := boolean(),
+    over := boolean(),
+    ref := reference(),
+    old_gl := pid()
+}.
+
+%% What to do with a write of `Added` bytes from `From`, with `Held` bytes
+%% kept so far. At most the limit is ever kept, whoever wrote it. Only the
+%% evaluation's own writes (the owner's) count towards its limit: the owner's
+%% write past it is refused (`over`), and so is every owner write after that,
+%% so none of the evaluation's own later writes are kept after a refused one
+%% (a child's may still fit). A write that is accepted but does not
+%% fit in what is kept (a child's, or the owner's once children filled the
+%% buffer) is dropped, and the output is marked truncated.
+-spec charge(pid(), non_neg_integer(), non_neg_integer(), output_limit()) ->
+    {keep | drop, output_limit()} | over.
+charge(_From, _Added, _Held, #{bytes := unlimited} = Limit) ->
+    {keep, Limit};
+charge(Owner, Added, _Held, #{owner := Owner, over := true}) when Added > 0 ->
+    over;
+charge(Owner, Added, Held, #{owner := Owner, bytes := Bytes, owner_bytes := Own} = Limit) when
+    Own + Added =< Bytes
+->
+    keep_if_room(Added, Held, Limit#{owner_bytes => Own + Added});
+charge(Owner, _Added, _Held, #{owner := Owner}) ->
+    over;
+charge(_Child, Added, Held, Limit) ->
+    keep_if_room(Added, Held, Limit).
+
+-spec keep_if_room(non_neg_integer(), non_neg_integer(), output_limit()) ->
+    {keep | drop, output_limit()}.
+keep_if_room(Added, Held, #{bytes := Bytes} = Limit) when Held + Added =< Bytes ->
+    {keep, Limit};
+keep_if_room(_Added, _Held, Limit) ->
+    {drop, Limit#{dropped => true}}.
+
+%% The output to hand back: what was kept, with a note when writes the
+%% evaluation was not failed for were dropped (an over-limit evaluation's
+%% error already says its output was truncated).
+-spec kept_output(binary(), output_limit()) -> binary().
+kept_output(Buffer, #{dropped := true, over := false} = Limit) ->
+    <<Buffer/binary, (truncation_note(Limit))/binary>>;
+kept_output(Buffer, _Limit) ->
+    Buffer.
+
+-spec truncation_note(output_limit()) -> binary().
+truncation_note(#{bytes := Bytes}) ->
+    Mb = Bytes div beamtalk_eval_limits:mb_to_bytes(1),
+    iolist_to_binary(
+        io_lib:format("~n[output truncated: the evaluation output limit (~B MB) was reached]~n", [
+            Mb
+        ])
+    ).
+
+%% Stream the truncation note the first time output is dropped: a streaming
+%% client (the REPL) prints chunks and never sees the final buffer.
+-spec stream_note_once(pid() | undefined, output_limit(), output_limit()) -> ok.
+stream_note_once(Subscriber, #{dropped := false}, #{dropped := true} = Limit1) ->
+    forward_chunk(Subscriber, <<>>, truncation_note(Limit1));
+stream_note_once(_Subscriber, _Limit, _Limit1) ->
+    ok.
+
+-spec demonitor_owner(output_limit()) -> ok.
+demonitor_owner(#{ref := Ref}) ->
+    erlang:demonitor(Ref, [flush]),
+    ok.
+
+%% Forward the chunk `NewBuffer` added to `Buffer` to a streaming subscriber.
+-spec forward_chunk(pid() | undefined, binary(), binary()) -> ok.
+forward_chunk(Subscriber, Buffer, NewBuffer) when
+    is_pid(Subscriber), byte_size(NewBuffer) > byte_size(Buffer)
+->
+    Chunk = binary:part(NewBuffer, byte_size(Buffer), byte_size(NewBuffer) - byte_size(Buffer)),
+    Subscriber ! {eval_out, Chunk},
+    ok;
+forward_chunk(_Subscriber, _Buffer, _NewBuffer) ->
+    ok.
 
 -doc """
 After capture, forward all IO to the original group_leader.

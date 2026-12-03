@@ -22,6 +22,52 @@ rpc_entry_unknown_class_returns_class_not_found_error_test() ->
     ),
     ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result).
 
+%% BT-5408: the hint for a genuinely unknown class in a release must not
+%% send the operator to a REPL / `beamtalk run .` / `--connect`.
+rpc_entry_unknown_class_hint_is_release_specific_test() ->
+    {error, Err} = beamtalk_release_launcher:rpc_entry(
+        <<"ThisClassDoesNotExist">>, <<"run">>, []
+    ),
+    {beamtalk_string, Hint} = Err#beamtalk_error.hint,
+    lists:foreach(
+        fun(Banned) -> ?assertEqual(nomatch, binary:match(Hint, Banned)) end,
+        [<<"repl">>, <<"--connect">>, <<"beamtalk run">>, <<"workspace">>]
+    ).
+
+%% BT-5377: `rpc` prints a Beamtalk value as its print string, a plain Erlang
+%% term (`releaseInfo`'s map) in Erlang term format.
+render_result_string_is_its_print_string_test() ->
+    ?assertEqual(
+        <<"\"0.6.0-edge+abc1234\"">>,
+        beamtalk_release_launcher:render_result({beamtalk_string, <<"0.6.0-edge+abc1234">>})
+    ).
+
+render_result_plain_erlang_term_keeps_term_format_test() ->
+    Info = #{release => <<"orders">>, release_version => <<"1.4.0">>},
+    ?assertEqual(
+        unicode:characters_to_binary(io_lib:format("~tp", [Info])),
+        beamtalk_release_launcher:render_result(Info)
+    ),
+    ?assertEqual(<<"42">>, beamtalk_release_launcher:render_result(42)).
+
+render_result_never_shows_internal_tuples_test() ->
+    Nested = [{beamtalk_string, <<"a">>}, #{k => {beamtalk_string, <<"b">>}}],
+    Text = beamtalk_release_launcher:render_result(Nested),
+    ?assertEqual(nomatch, binary:match(Text, <<"beamtalk_string">>)),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"\"a\"">>)).
+
+render_result_symbol_and_list_are_print_strings_test() ->
+    ?assertEqual(<<"#active">>, beamtalk_release_launcher:render_result(active)),
+    ?assertEqual(<<"nil">>, beamtalk_release_launcher:render_result(nil)),
+    %% A printable integer List must not read as the String "hi".
+    ?assertEqual(<<"#(104, 105)">>, beamtalk_release_launcher:render_result([104, 105])).
+
+%% BT-5406: `ping` gates on this; a fully-booted node (the eunit VM is one)
+%% reports ready.
+boot_complete_true_on_a_started_node_test() ->
+    ?assertMatch({_, started}, init:get_status()),
+    ?assert(beamtalk_release_launcher:boot_complete()).
+
 rpc_entry_invalid_selector_returns_invalid_argument_error_test() ->
     Result = beamtalk_release_launcher:rpc_entry(
         <<"Counter">>, <<"move:to:">>, []
@@ -46,8 +92,9 @@ tls_preflight_test_() ->
             Good = filename:join(Dir, "good.conf"),
             ok = file:write_file(
                 Good,
-                "[{server, [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},"
-                " {client, [{verify, verify_peer}]}]."
+                "[{server, [{cacertfile, \"ca.pem\"}, {verify, verify_peer},"
+                " {fail_if_no_peer_cert, true}]},"
+                " {client, [{cacertfile, \"ca.pem\"}, {verify, verify_peer}]}]."
             ),
             NoFail = filename:join(Dir, "nofail.conf"),
             ok = file:write_file(
@@ -465,8 +512,9 @@ tls_preflight_epmd_test_() ->
             Good = filename:join(Dir, "good.conf"),
             ok = file:write_file(
                 Good,
-                "[{server, [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},"
-                " {client, [{verify, verify_peer}]}]."
+                "[{server, [{cacertfile, \"ca.pem\"}, {verify, verify_peer},"
+                " {fail_if_no_peer_cert, true}]},"
+                " {client, [{cacertfile, \"ca.pem\"}, {verify, verify_peer}]}]."
             ),
             Env = fun(Iface, Port) ->
                 Map = #{
@@ -549,3 +597,22 @@ kernel_parameter_first_wins_test_() ->
             peer:stop(Peer)
         end
     end}.
+
+%% BT-5560: launcher.cmd passes the entry as the user's one argument (so
+%% cmd.exe never parses it); launcher.sh passes it already word-split. Both
+%% become the same words, and a word keeps every shell / cmd.exe
+%% metacharacter it had.
+entry_words_splits_the_users_text_like_launcher_sh_test() ->
+    ?assertEqual(
+        ["Echo", "echo:", "x&y|z", "a'b\"c\\d", "%PATH%!PATH!"],
+        beamtalk_release_launcher:entry_words(["Echo echo:  x&y|z\ta'b\"c\\d %PATH%!PATH!"])
+    ),
+    ?assertEqual(
+        ["Echo", "echo:", "x"],
+        beamtalk_release_launcher:entry_words(["Echo", "echo:", "x"])
+    ),
+    ?assertEqual(
+        ["Echo", "echo:", "x"],
+        beamtalk_release_launcher:entry_words([" Echo echo:", "x "])
+    ),
+    ?assertEqual([], beamtalk_release_launcher:entry_words([])).

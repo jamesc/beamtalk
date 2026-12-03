@@ -13,7 +13,7 @@
 # `bin\bt_attach.bat` (the release's own generated entry point) instead;
 # `beamtalk-desktop-broker`'s Windows spawn path
 # (`crates/beamtalk-desktop-broker/src/spawn.rs`) sets every env var
-# `bin/server` would have (`BT_WORKSPACE_NODE`, `BT_WORKSPACE_COOKIE`,
+# `bin/server` would have (`BT_WORKSPACE_NODE`, `BT_WORKSPACE_COOKIE_FILE`,
 # `SECRET_KEY_BASE`, `PHX_SERVER`) itself before invoking it directly. This
 # job runs every step under `shell: bash` (Git Bash, preinstalled on
 # GitHub-hosted Windows runners) rather than the platform default (`pwsh` on
@@ -489,6 +489,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
             scripts/ci/verify-release-assets.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false

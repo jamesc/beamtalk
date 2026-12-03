@@ -70,6 +70,7 @@ supervisor is even asked to start — see that module's doc.
 
 -export([start_link/1]).
 -export([init/1]).
+-export([sync_file_logger/0]).
 
 %% Exported for white-box tests only (BT-3680 directory-site agreement test).
 -ifdef(TEST).
@@ -221,6 +222,31 @@ init(Config) ->
                 shutdown => 5000,
                 type => worker,
                 modules => [beamtalk_workspace_capability_guard]
+            },
+
+            %% In-flight flush staging files (BT-5409): starts early so it
+            %% stops after the sessions that flush, and deletes any staging
+            %% file still recorded on SIGTERM or on stop. Files of the project
+            %% are staged under its `_build/`, outside the source tree (BT-5648).
+            #{
+                id => beamtalk_workspace_staging,
+                start =>
+                    {beamtalk_workspace_staging, start_link, [#{project_path => ProjectPath}]},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_workspace_staging]
+            },
+
+            %% Per-class edit lock (BT-5415): method saves, removals and
+            %% protocol fan-outs of one class run one at a time.
+            #{
+                id => beamtalk_workspace_class_lock,
+                start => {beamtalk_workspace_class_lock, start_link, []},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_workspace_class_lock]
             },
 
             %% Workspace metadata (must start first among the stores - others may query it)
@@ -661,6 +687,38 @@ do_setup_file_logger(WorkspaceId) ->
                     ),
                     ok
             end
+    end.
+
+-doc """
+Write out everything the workspace file logger has buffered, and wait until
+it is on disk.
+
+The `logger_std_h` handler opens `workspace.log` with `delayed_write`, so
+lines sit in memory until the handler has been idle for a while or the
+write delay passes. The `health` op calls this so that once a client sees
+a healthy workspace (`beamtalk workspace create --background` returns on
+it), every line logged before then, including the startup lines, is in the
+file (BT-5507). A node with no file logger (`BEAMTALK_NO_FILE_LOG=1`, run
+or release mode) has nothing to sync. Never raises: a sync that cannot be
+done is logged (or skipped) and the caller carries on.
+""".
+-spec sync_file_logger() -> ok.
+sync_file_logger() ->
+    try logger_std_h:filesync(beamtalk_file_log) of
+        ok ->
+            ok;
+        {error, Reason} ->
+            ?LOG_WARNING(
+                "Failed to sync workspace file logger",
+                #{reason => Reason, domain => [beamtalk, runtime]}
+            ),
+            ok
+    catch
+        %% No file logger on this node (`noproc`), or it went away mid-call
+        %% (removed or restarted during shutdown): nothing to sync, and the
+        %% `health` op must still answer.
+        exit:_ ->
+            ok
     end.
 
 %%% WebSocket Log Handler

@@ -93,6 +93,73 @@ case "${PREFIX}" in
 '*) echo "Error: --prefix may not contain '|' or a newline"; exit 1 ;;
 esac
 
+# ─── Prefix checks ──────────────────────────────────────────────────────
+
+# A path as the user knows it. Under Git Bash/MSYS (Windows) the shell sees
+# /c/Users/..., but the user typed, and their tools print, C:\Users\..., so an
+# error names both (BT-5549).
+display_path() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            if command -v cygpath >/dev/null 2>&1; then
+                native=$(native_path "$1") || native=""
+                if [ -n "${native}" ] && [ "${native}" != "$1" ]; then
+                    printf '%s (%s)' "${native}" "$1"
+                    return
+                fi
+            fi ;;
+    esac
+    printf '%s' "$1"
+}
+
+# `cygpath -w` of a path, or, when cygpath cannot convert it (a path below a
+# regular file: ENOTDIR), of its parent with the last component appended.
+# So a prefix that cannot be created is still named in full (BT-5751).
+# Backslashes are read as separators, so `C:\a-file\bt` splits like
+# `C:/a-file/bt`. Call it only in a command substitution: it sets globals.
+native_path() {
+    if _np_n=$(cygpath -w "$1" 2>/dev/null) && [ -n "${_np_n}" ]; then
+        printf '%s' "${_np_n}"
+        return 0
+    fi
+    _np_path=$(printf '%s' "$1" | tr '\\' '/')
+    _np_parent=$(dirname "${_np_path}")
+    [ "${_np_parent}" != "${_np_path}" ] && [ "${_np_parent}" != "." ] || return 1
+    _np_n=$(native_path "${_np_parent}") || return 1
+    case "${_np_n}" in
+        *\\) printf '%s%s' "${_np_n}" "$(basename "${_np_path}")" ;;
+        *) printf '%s\\%s' "${_np_n}" "$(basename "${_np_path}")" ;;
+    esac
+}
+
+# Fail before detecting the platform or downloading anything when PREFIX
+# cannot be created or written:
+# the nearest existing ancestor must be a writable directory. The error names
+# the prefix and the reason (BT-5318, BT-5549).
+check_prefix_writable() {
+    p="${PREFIX}"
+    # A prefix typed the Windows way (C:\...) walks up like C:/... .
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) p=$(printf '%s' "${p}" | tr '\\' '/') ;;
+    esac
+    while [ ! -e "${p}" ] && [ ! -L "${p}" ]; do
+        parent=$(dirname "${p}")
+        if [ "${parent}" = "${p}" ]; then break; fi
+        p="${parent}"
+    done
+    if [ -L "${p}" ] && [ ! -e "${p}" ]; then
+        reason="$(display_path "${p}") is a broken symbolic link"
+    elif [ -e "${p}" ] && [ ! -d "${p}" ]; then
+        reason="$(display_path "${p}") is not a directory"
+    elif [ -d "${p}" ] && [ ! -w "${p}" ]; then
+        reason="$(display_path "${p}") is not writable (permission denied)"
+    else
+        return 0
+    fi
+    echo "Error: cannot create install prefix $(display_path "${PREFIX}"): ${reason}"
+    exit 1
+}
+
 # ─── Detect platform ────────────────────────────────────────────────────
 
 detect_platform() {
@@ -331,12 +398,18 @@ install_beamtalk() {
     done
 
     echo "Installing to ${PREFIX}..."
-    mkdir -p "${PREFIX}"
+    if ! mkdir -p "${PREFIX}"; then
+        echo "Error: cannot create install prefix $(display_path "${PREFIX}")"
+        exit 1
+    fi
 
     # Extract into a fresh staging directory inside PREFIX (same filesystem, so
     # the swaps below are renames), never over the existing install: files a
     # newer release dropped must not linger.
-    STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX")
+    STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX") || {
+        echo "Error: install prefix $(display_path "${PREFIX}") is not writable"
+        exit 1
+    }
     trap 'rm -rf "${TMPDIR}" "${STAGE}"' EXIT
 
     # Archives contain a top-level beamtalk-{version}/ directory.
@@ -591,6 +664,9 @@ main() {
         return
     fi
 
+    # Before anything else: the check is local and names the prefix even
+    # where the platform turns out to be unsupported.
+    check_prefix_writable
     detect_platform
     resolve_version
 
