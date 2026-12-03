@@ -165,30 +165,37 @@ fn resolve_log_path(workspace_id: Option<&str>) -> Result<PathBuf> {
     Ok(ws_dir.join("workspace.log"))
 }
 
+/// The last `n` lines of `text` that pass the level filter (all lines when
+/// `min_level` is `None`). Shared by the plain and `--follow` views so the
+/// two cannot disagree about filtering or truncation.
+fn last_matching_lines(
+    text: &str,
+    n: usize,
+    min_level: Option<LogLevel>,
+    format: Option<LogFormat>,
+) -> Vec<&str> {
+    let filtered: Vec<&str> = text
+        .lines()
+        .filter(|l| min_level.is_none_or(|min| matches_level(l, min, format)))
+        .collect();
+    let start = filtered.len().saturating_sub(n);
+    filtered[start..].to_vec()
+}
+
 /// Show the last `n` lines of the log file, optionally filtered by level.
+///
+/// Bytes are converted lossily so a log containing invalid UTF-8 still shows.
 fn show_last_lines(
     path: &PathBuf,
     n: usize,
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
 ) -> std::result::Result<(), LogsError> {
-    let content = fs::read_to_string(path).into_diagnostic()?;
-    let lines: Vec<&str> = content.lines().collect();
-
-    let filtered: Vec<&str> = if let Some(min) = min_level {
-        lines
-            .into_iter()
-            .filter(|line| matches_level(line, min, format))
-            .collect()
-    } else {
-        lines
-    };
-
-    let start = filtered.len().saturating_sub(n);
-    for line in &filtered[start..] {
+    let bytes = fs::read(path).into_diagnostic()?;
+    let content = String::from_utf8_lossy(&bytes);
+    for line in last_matching_lines(&content, n, min_level, format) {
         emit_line(line)?;
     }
-
     Ok(())
 }
 
@@ -286,17 +293,70 @@ fn tail_follow(
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
 ) -> std::result::Result<(), LogsError> {
-    let file = File::open(path).into_diagnostic()?;
-    let mut reader = BufReader::new(file);
-    let mut current_inode = file_inode(reader.get_ref());
+    follow_loop(path, min_level, format, &mut |l| emit_line(l), &mut || true)
+}
 
-    // Seek to end — we only want new content
-    reader.seek(SeekFrom::End(0)).into_diagnostic()?;
+/// Number of existing lines `--follow` prints before streaming (like `tail -f`).
+const FOLLOW_BACKLOG_LINES: usize = 10;
+
+/// How much of the end of the log `--follow` reads to find its backlog. Bounded
+/// so a multi-GB log costs the same as a small one.
+const FOLLOW_TAIL_WINDOW_BYTES: u64 = 1024 * 1024;
+
+/// Core of [`tail_follow`]: `emit` receives each line; the loop ends when
+/// `keep_going` returns false (always true in production).
+fn follow_loop(
+    path: &PathBuf,
+    min_level: Option<LogLevel>,
+    format: Option<LogFormat>,
+    emit: &mut dyn FnMut(&str) -> std::result::Result<(), LogsError>,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> std::result::Result<(), LogsError> {
+    use std::io::Read;
+
+    // One handle for the backlog, the inode and the stream, so a rotation
+    // between two opens cannot make us seek a new file to an old offset.
+    let mut file = File::open(path).into_diagnostic()?;
+    let current_inode_start = file_inode(&file);
+    let len = file.metadata().into_diagnostic()?.len();
+
+    // Print the last few existing lines first, as `tail -f` does. Seeking
+    // straight to the end printed nothing on a quiet workspace (BT-5734).
+    let window_start = len.saturating_sub(FOLLOW_TAIL_WINDOW_BYTES);
+    file.seek(SeekFrom::Start(window_start)).into_diagnostic()?;
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(len - window_start)
+        .read_to_end(&mut bytes)
+        .into_diagnostic()?;
+
+    // Only complete lines are the backlog: drop a window-cut first line and an
+    // unterminated trailing fragment (the stream below re-reads the fragment
+    // once its newline arrives, so it is not printed twice or split).
+    let end_of_complete = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let mut complete = &bytes[..end_of_complete];
+    if window_start > 0 {
+        let skip = complete
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(complete.len(), |i| i + 1);
+        complete = &complete[skip..];
+    }
+    let text = String::from_utf8_lossy(complete);
+    for l in last_matching_lines(&text, FOLLOW_BACKLOG_LINES, min_level, format) {
+        emit(l)?;
+    }
+    let stream_from = window_start + end_of_complete as u64;
+    file.seek(SeekFrom::Start(stream_from)).into_diagnostic()?;
+
+    let mut reader = BufReader::new(file);
+    let mut current_inode = current_inode_start;
 
     let mut line = String::new();
     let mut stale_polls: u32 = 0;
-    loop {
-        line.clear();
+    // `read_line` appends, so an unterminated fragment stays in `line` until
+    // its newline arrives and is then emitted as one record.
+    while keep_going() {
         match reader.read_line(&mut line) {
             Ok(0) => {
                 // No new data — check for rotation every ~1s (5 polls)
@@ -308,12 +368,16 @@ fn tail_follow(
                         // File was rotated — drain remaining lines from old file,
                         // then reopen the new file from the start
                         loop {
-                            line.clear();
                             match reader.read_line(&mut line) {
                                 Ok(0) | Err(_) => break,
-                                Ok(_) => print_if_matches(&line, min_level, format)?,
+                                Ok(_) => {
+                                    print_if_matches(&line, min_level, format, emit)?;
+                                    line.clear();
+                                }
                             }
                         }
+                        // A fragment the old file never completed is dropped.
+                        line.clear();
                         let new_file = File::open(path).into_diagnostic()?;
                         current_inode = file_inode(&new_file);
                         reader = BufReader::new(new_file);
@@ -324,13 +388,17 @@ fn tail_follow(
             }
             Ok(_) => {
                 stale_polls = 0;
-                print_if_matches(&line, min_level, format)?;
+                if line.ends_with('\n') {
+                    print_if_matches(&line, min_level, format, emit)?;
+                    line.clear();
+                }
             }
             Err(e) => {
                 return Err(miette!("Error reading log file: {e}").into());
             }
         }
     }
+    Ok(())
 }
 
 /// Print a log line if it passes the level filter.
@@ -338,11 +406,12 @@ fn print_if_matches(
     line: &str,
     min_level: Option<LogLevel>,
     format: Option<LogFormat>,
+    emit: &mut dyn FnMut(&str) -> std::result::Result<(), LogsError>,
 ) -> std::result::Result<(), LogsError> {
     let trimmed = line.trim_end_matches('\n').trim_end_matches('\r');
     match min_level {
         Some(min) if !matches_level(trimmed, min, format) => Ok(()),
-        _ => emit_line(trimmed),
+        _ => emit(trimmed),
     }
 }
 
@@ -445,6 +514,139 @@ mod tests {
         show_last_lines(&path, 1000, None, None).expect("show_last_lines");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// BT-5734: `--follow` on a workspace that logs nothing new must still
+    /// print the existing log (the uat contract: "prints the log and stays
+    /// open"), then keep streaming appended lines.
+    #[test]
+    fn follow_prints_existing_tail_then_appended_lines() {
+        let path = std::env::temp_dir().join(format!("bt5734-follow-{}.log", std::process::id()));
+        let mut content = String::new();
+        for i in 0..15 {
+            use std::fmt::Write as _;
+            writeln!(content, "{{\"level\":\"info\",\"msg\":\"old{i}\"}}").unwrap();
+        }
+        std::fs::write(&path, content).expect("write log");
+
+        let mut out: Vec<String> = Vec::new();
+        let mut polls = 0;
+        let appender = path.clone();
+        follow_loop(
+            &path,
+            None,
+            None,
+            &mut |l| {
+                out.push(l.to_string());
+                Ok(())
+            },
+            &mut || {
+                polls += 1;
+                if polls == 2 {
+                    use std::io::Write;
+                    let mut f = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&appender)
+                        .unwrap();
+                    writeln!(f, "{{\"level\":\"info\",\"msg\":\"new\"}}").unwrap();
+                }
+                polls < 4
+            },
+        )
+        .expect("follow_loop");
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(out.len(), 11, "last 10 existing + 1 appended: {out:?}");
+        assert!(
+            out[0].contains("old5") && out[9].contains("old14"),
+            "{out:?}"
+        );
+        assert!(out[10].contains("new"), "{out:?}");
+    }
+
+    #[test]
+    fn follow_tolerates_invalid_utf8_in_existing_log() {
+        let path = std::env::temp_dir().join(format!("bt5734-utf8-{}.log", std::process::id()));
+        std::fs::write(
+            &path,
+            b"{\"level\":\"info\",\"msg\":\"ok\"}\n\xff\xfe bad\n",
+        )
+        .expect("write");
+        let mut out: Vec<String> = Vec::new();
+        let mut polls = 0;
+        let res = follow_loop(
+            &path,
+            None,
+            None,
+            &mut |l| {
+                out.push(l.to_string());
+                Ok(())
+            },
+            &mut || {
+                polls += 1;
+                polls < 2
+            },
+        );
+        let _ = std::fs::remove_file(&path);
+        res.expect("follow_loop must not fail on invalid UTF-8");
+        assert_eq!(out.len(), 2, "{out:?}");
+    }
+
+    fn run_follow(path: &PathBuf, polls_max: u32) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut polls = 0;
+        follow_loop(
+            path,
+            None,
+            None,
+            &mut |l| {
+                out.push(l.to_string());
+                Ok(())
+            },
+            &mut || {
+                polls += 1;
+                polls < polls_max
+            },
+        )
+        .expect("follow_loop");
+        out
+    }
+
+    /// A half-written last line is not printed as a record, and is emitted
+    /// whole once its newline arrives (never split in two).
+    #[test]
+    fn follow_does_not_print_a_half_written_last_line() {
+        let path = std::env::temp_dir().join(format!("bt5734-partial-{}.log", std::process::id()));
+        std::fs::write(
+            &path,
+            b"{\"level\":\"info\",\"msg\":\"a\"}\n{\"level\":\"info\",\"msg\":\"par",
+        )
+        .expect("write");
+        let out = run_follow(&path, 2);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(out[0].contains("\"a\""), "{out:?}");
+    }
+
+    /// The backlog comes from a bounded tail window, not the whole file.
+    #[test]
+    fn follow_backlog_reads_only_a_bounded_tail_window() {
+        let path = std::env::temp_dir().join(format!("bt5734-window-{}.log", std::process::id()));
+        let filler = "x".repeat(1000);
+        let mut content = String::new();
+        for i in 0..3000 {
+            use std::fmt::Write as _;
+            writeln!(content, "{{\"level\":\"info\",\"msg\":\"{i}{filler}\"}}").unwrap();
+        }
+        std::fs::write(&path, &content).expect("write");
+        assert!(content.len() as u64 > FOLLOW_TAIL_WINDOW_BYTES);
+        let out = run_follow(&path, 2);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(out.len(), FOLLOW_BACKLOG_LINES, "{}", out.len());
+        assert!(
+            out.last().unwrap().contains("2999"),
+            "last backlog line is the file's last"
+        );
     }
 
     // --- file_inode / path_inode (Unix) ---
