@@ -309,6 +309,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
     // unique workspace ID, so parallel runs don't collide).
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     cli_common::beamtalk()
         .current_dir(project.path())
@@ -404,6 +405,7 @@ fn run_service_mode_returns_to_a_caller_that_reads_its_output_bt_5376() {
     let project = application_fixture_project();
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     let mut cmd = cli_common::beamtalk_run_std();
     cmd.current_dir(project.path()).arg(".");
@@ -433,6 +435,7 @@ fn run_service_mode_status_lines_go_to_stderr_not_stdout() {
     // failed assertion doesn't leak a BEAM node between test runs.
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
 
     cli_common::beamtalk_run()
@@ -743,6 +746,7 @@ fn run_connected_matches_script_mode_for_bare_reasons_bt_4850() {
     write_bare_reason_fixture(project.path());
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     cli_common::beamtalk()
         .current_dir(project.path())
@@ -787,6 +791,7 @@ fn run_connected_lists_the_raise_site_frames_bt_4835() {
     );
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     cli_common::beamtalk()
         .current_dir(project.path())

@@ -28,8 +28,10 @@ pub(super) enum LineSource {
         rl: Box<Editor<ReplHelper, FileHistory>>,
         history_file: PathBuf,
     },
-    /// Any non-terminal stdin.
-    Piped(PipedLines<std::io::StdinLock<'static>>),
+    /// Any non-terminal stdin. Stdin is locked only while a line is read, so
+    /// a confirmation prompt or the server's request for input can read it
+    /// too.
+    Piped(PipedLines),
 }
 
 impl LineSource {
@@ -51,7 +53,12 @@ impl LineSource {
 
     /// A plain reader of stdin, for any non-terminal stdin.
     pub(super) fn piped() -> Self {
-        Self::Piped(PipedLines::new(std::io::stdin().lock()))
+        Self::Piped(PipedLines::default())
+    }
+
+    /// Whether this reads a non-terminal stdin.
+    pub(super) fn is_piped(&self) -> bool {
+        matches!(self, Self::Piped(_))
     }
 
     /// The next line, after showing `prompt`. `Err(ReadlineError::Eof)` at
@@ -59,7 +66,9 @@ impl LineSource {
     pub(super) fn readline(&mut self, prompt: &str) -> Result<String, ReadlineError> {
         match self {
             Self::Editor { rl, .. } => rl.readline(prompt),
-            Self::Piped(lines) => lines.readline(prompt, &mut std::io::stdout()),
+            Self::Piped(lines) => {
+                lines.readline(&mut std::io::stdin().lock(), prompt, &mut std::io::stdout())
+            }
         }
     }
 
@@ -90,29 +99,33 @@ impl LineSource {
 /// Lines of a non-terminal input. A line ends at `\n`, `\r\n` or a lone `\r`
 /// (what a terminal's Enter sends, and what a driver typing into a pipe
 /// sends), or at end of input.
-pub(super) struct PipedLines<R> {
-    reader: R,
+///
+/// A `\r` ends its line at once: the REPL never waits for the next byte to
+/// see whether it is the `\n` of a `\r\n` (a driver that typed `1 + 1\r` is
+/// waiting for the answer). A `\n` that turns out to follow it is dropped at
+/// the start of the next line.
+#[derive(Default)]
+pub(super) struct PipedLines {
+    after_cr: bool,
 }
 
-impl<R: BufRead> PipedLines<R> {
-    pub(super) fn new(reader: R) -> Self {
-        Self { reader }
-    }
-
+impl PipedLines {
     /// Write `prompt` to `out` (flushed, so a driver waiting for it sees it
-    /// before the REPL blocks on input), then read one line without its
-    /// terminator. `Err(ReadlineError::Eof)` when the input is exhausted.
+    /// before the REPL blocks on input), then read one line of `reader`
+    /// without its terminator. `Err(ReadlineError::Eof)` when the input is
+    /// exhausted. A prompt that cannot be written (stdout closed, as when
+    /// `beamtalk-mcp --start` has read the port and gone) is not an error.
     pub(super) fn readline(
         &mut self,
+        reader: &mut impl BufRead,
         prompt: &str,
         out: &mut impl Write,
     ) -> Result<String, ReadlineError> {
-        write!(out, "{prompt}")?;
-        out.flush()?;
+        let _ = write!(out, "{prompt}").and_then(|()| out.flush());
         let mut line = Vec::new();
         let mut saw_any = false;
         loop {
-            let buf = match self.reader.fill_buf() {
+            let buf = match reader.fill_buf() {
                 Ok(buf) => buf,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e.into()),
@@ -120,40 +133,25 @@ impl<R: BufRead> PipedLines<R> {
             if buf.is_empty() {
                 break; // end of input
             }
+            if std::mem::take(&mut self.after_cr) && buf[0] == b'\n' {
+                reader.consume(1);
+                continue;
+            }
             saw_any = true;
             if let Some(i) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
-                let was_cr = buf[i] == b'\r';
+                self.after_cr = buf[i] == b'\r';
                 line.extend_from_slice(&buf[..i]);
-                self.reader.consume(i + 1);
-                if was_cr {
-                    self.skip_lf_after_cr()?;
-                }
+                reader.consume(i + 1);
                 return Ok(String::from_utf8_lossy(&line).into_owned());
             }
             line.extend_from_slice(buf);
             let n = buf.len();
-            self.reader.consume(n);
+            reader.consume(n);
         }
         if saw_any {
             Ok(String::from_utf8_lossy(&line).into_owned())
         } else {
             Err(ReadlineError::Eof)
-        }
-    }
-
-    /// After a `\r`, a following `\n` belongs to the same line end.
-    fn skip_lf_after_cr(&mut self) -> std::io::Result<()> {
-        loop {
-            match self.reader.fill_buf() {
-                Ok(buf) => {
-                    if buf.first() == Some(&b'\n') {
-                        self.reader.consume(1);
-                    }
-                    return Ok(());
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
         }
     }
 }
@@ -162,12 +160,12 @@ impl<R: BufRead> PipedLines<R> {
 mod tests {
     use super::*;
 
-    fn lines(input: &[u8]) -> (Vec<String>, String) {
-        let mut src = PipedLines::new(input);
+    fn lines(mut input: &[u8]) -> (Vec<String>, String) {
+        let mut src = PipedLines::default();
         let mut out = Vec::new();
         let mut got = Vec::new();
         loop {
-            match src.readline("> ", &mut out) {
+            match src.readline(&mut input, "> ", &mut out) {
                 Ok(l) => got.push(l),
                 Err(ReadlineError::Eof) => break,
                 Err(e) => panic!("unexpected error: {e}"),
@@ -197,6 +195,42 @@ mod tests {
         let (got, out) = lines(b"");
         assert!(got.is_empty());
         assert_eq!(out, "> ");
+    }
+
+    /// A `\r` returns its line without waiting for another byte: the reader
+    /// below fails if it is asked for more than the first line.
+    #[test]
+    fn a_lone_cr_does_not_wait_for_the_next_byte() {
+        struct OneLineThenBlock(Option<&'static [u8]>);
+        impl std::io::Read for OneLineThenBlock {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                unreachable!("BufRead only")
+            }
+        }
+        impl BufRead for OneLineThenBlock {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                self.0
+                    .ok_or_else(|| panic!("asked for input after the \\r: it would block"))
+            }
+            fn consume(&mut self, n: usize) {
+                let rest = &self.0.unwrap()[n..];
+                self.0 = (!rest.is_empty()).then_some(rest);
+            }
+        }
+        let mut src = PipedLines::default();
+        let mut reader = OneLineThenBlock(Some(b"1 + 1\r"));
+        let line = src.readline(&mut reader, "> ", &mut Vec::new()).unwrap();
+        assert_eq!(line, "1 + 1");
+    }
+
+    #[test]
+    fn a_crlf_split_across_reads_is_one_line_end() {
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut first: &[u8] = b"a\r";
+        assert_eq!(src.readline(&mut first, "> ", &mut out).unwrap(), "a");
+        let mut second: &[u8] = b"\nb\n";
+        assert_eq!(src.readline(&mut second, "> ", &mut out).unwrap(), "b");
     }
 
     #[test]

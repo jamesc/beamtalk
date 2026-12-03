@@ -204,6 +204,7 @@ fn mcp_start_answers_and_releases_a_piped_client_bt_5376() {
     let project = cli_common::fixture_project();
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     let mut mcp = McpClient::start(project.path());
 
@@ -242,6 +243,7 @@ fn mcp_start_runs_its_own_installs_beamtalk_not_paths_bt_5411() {
     let project = cli_common::fixture_project();
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     let decoy_dir = tempfile::tempdir().expect("tempdir");
     let marker = decoy_dir.path().join("decoy-ran");
@@ -344,6 +346,7 @@ fn mcp_client_killed_during_flush_leaves_no_staging_file_in_src_bt_5648() {
     let project = cli_common::fixture_project();
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     let src = project.path().join("src");
     let file = src.join("big.bt");

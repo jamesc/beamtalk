@@ -74,9 +74,9 @@ fn repl_foreground_evaluates_piped_input_bt_5562() {
 fn workspace_attach_evaluates_piped_input_bt_5702() {
     let project = cli_common::fixture_project();
     let name = format!("bt5702-{}", std::process::id());
-    let _stop = StopNamed {
-        project: project.path().to_path_buf(),
-        name: name.clone(),
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: Some(name.clone()),
     };
     let created = cli_common::beamtalk()
         .current_dir(project.path())
@@ -97,20 +97,4 @@ fn workspace_attach_evaluates_piped_input_bt_5702() {
         .output()
         .expect("run beamtalk workspace attach");
     assert_evaluated_piped_input("workspace attach", &out);
-}
-
-/// Stops the named workspace a test created, pass or fail.
-struct StopNamed {
-    project: std::path::PathBuf,
-    name: String,
-}
-
-impl Drop for StopNamed {
-    fn drop(&mut self) {
-        let _ = cli_common::beamtalk()
-            .current_dir(&self.project)
-            .args(["workspace", "stop", &self.name])
-            .timeout(std::time::Duration::from_mins(1))
-            .output();
-    }
 }

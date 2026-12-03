@@ -742,6 +742,14 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     }
 }
 
+/// `Goodbye!` on leaving the loop, unless stdout is already closed (a parent
+/// that read what it needed and went, such as `beamtalk-mcp --start`):
+/// `println!` would panic there.
+fn say_goodbye() {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "Goodbye!");
+}
+
 /// Shared REPL loop used by both `beamtalk repl` and `beamtalk workspace attach`.
 ///
 /// Reads lines from a [`LineSource`] (rustyline with tab completion and
@@ -789,8 +797,15 @@ pub(crate) fn repl_loop(
                 continue;
             }
             Err(ReadlineError::Eof) => {
+                // Piped input that ends inside a multi-line entry (a class
+                // definition with no blank line after it) is still evaluated.
+                // On a terminal, Ctrl-D mid-entry abandons it, as before.
+                if input.is_piped() && !line_buffer.is_empty() {
+                    let accumulated = line_buffer.join("\n");
+                    let _ = eval_with_reconnect(client, &input, &accumulated, &interrupted);
+                }
                 client.close_session();
-                println!("Goodbye!");
+                say_goodbye();
                 break;
             }
             Err(e) => {
@@ -837,7 +852,7 @@ pub(crate) fn repl_loop(
                 CommandResult::Handled => continue,
                 CommandResult::Exit => {
                     client.close_session();
-                    println!("Goodbye!");
+                    say_goodbye();
                     break;
                 }
                 CommandResult::NotACommand => {}
