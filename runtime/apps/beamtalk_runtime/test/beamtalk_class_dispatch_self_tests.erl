@@ -51,20 +51,15 @@ unwrap_outcome_test_() ->
             ?assertBtError(does_not_understand, 'BT5430Class', chain(testNoSuchExport))
         end},
         {"a TestCase run selector self-sent from a class method is refused", fun() ->
-            Error =
-                try
-                    chain('TestCase', runAll),
-                    no_error
-                catch
-                    error:#{error := #beamtalk_error{} = E} -> E
+            ?assertBtErrorWith(
+                does_not_understand,
+                'BT5430Class',
+                runAll,
+                fun(Error) ->
+                    ?assertNotEqual(nomatch, binary:match(hint_text(Error), <<"deadlock">>))
                 end,
-            ?assertMatch(
-                #beamtalk_error{
-                    kind = does_not_understand, class = 'BT5430Class', selector = runAll
-                },
-                Error
-            ),
-            ?assertNotEqual(nomatch, binary:match(hint_text(Error), <<"deadlock">>))
+                chain('TestCase', runAll)
+            )
         end}
     ].
 
@@ -73,23 +68,19 @@ fallthrough_dnu_test_() ->
     [
         {"a class-self send with no pid raises a hinted does_not_understand", fun() ->
             NoPid = ClassSelf#beamtalk_object{pid = undefined},
-            Error =
-                try
-                    beamtalk_class_dispatch_self:class_self_protocol_fallthrough(
-                        'BT5430Class', bt5430Missing, [], NoPid
-                    ),
-                    no_error
-                catch
-                    error:#{error := #beamtalk_error{} = E} -> E
+            ?assertBtErrorWith(
+                does_not_understand,
+                'BT5430Class',
+                bt5430Missing,
+                fun(Error) ->
+                    ?assertNotEqual(
+                        nomatch,
+                        binary:match(hint_text(Error), <<"no class method 'bt5430Missing'">>)
+                    )
                 end,
-            ?assertMatch(
-                #beamtalk_error{
-                    kind = does_not_understand, class = 'BT5430Class', selector = bt5430Missing
-                },
-                Error
-            ),
-            ?assertNotEqual(
-                nomatch, binary:match(hint_text(Error), <<"no class method 'bt5430Missing'">>)
+                beamtalk_class_dispatch_self:class_self_protocol_fallthrough(
+                    'BT5430Class', bt5430Missing, [], NoPid
+                )
             )
         end},
         {"a class-side super send never consults doesNotUnderstand:args: (Forward = false)",
