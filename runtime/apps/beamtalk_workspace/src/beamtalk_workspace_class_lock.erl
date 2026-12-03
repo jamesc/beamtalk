@@ -47,10 +47,17 @@ Held}` otherwise, instead of risking a deadlock against another holder.
 a key that sorts before one the caller holds is taken only if it is free at
 once, and otherwise raises `{class_lock_busy, Key}`, so nothing runs unlocked
 and nothing can deadlock. Entry points lock every class of a shared module up
-front (`beamtalk_repl_loader_support:module_class_keys/1`), so that case is
-left to a class the caller could not know in advance (a rename's new name). `with_discovered/2` computes
-a multi-class key set under the lock: it re-runs the discovery once the keys
-are held and widens the set until it is stable (a protocol fan-out's users).
+front (`beamtalk_repl_loader_support:with_module_classes_locked/2`), so that
+case is left to a class the caller could not know in advance (a rename's new
+name). `with_discovered/2` computes a multi-class key set under the lock: it
+re-runs the discovery once the keys are held and widens the set until it is
+stable (a protocol fan-out's users, a module's classes).
+
+`removeFromSystem` takes the same lock through the runtime's workspace
+callback (`beamtalk_workspace_callback:with_class_edit_lock/2`, BT-5743), and
+a class load that `uses:` a protocol re-checks the protocol's source under
+the protocol's lock after it installs
+(`beamtalk_repl_loader_support:recheck_protocol_uses/3`).
 
 A restart of this server forgets every lock, so an edit that starts then may
 overlap one still in flight (the holder's release just logs).

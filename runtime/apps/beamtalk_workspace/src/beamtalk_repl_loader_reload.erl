@@ -178,6 +178,7 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     %% already carries this merge for the reload-fanout's own recompile of a
     %% protocol's users (see that arity's doc); this reuses it for every
     %% caller instead of only that one.
+    Snapshot = beamtalk_repl_loader_support:protocol_snapshot(),
     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
         maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts)
     ),
@@ -195,7 +196,7 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             %% agree, and a concurrent save runs wholly before or after this.
             %% (`with_available`: `remove_method/3` reaches here holding its
             %% class's lock.)
-            beamtalk_workspace_class_lock:with_available(
+            InstallResult = beamtalk_workspace_class_lock:with_available(
                 beamtalk_repl_loader_support:class_lock_keys(ClassNames),
                 fun() ->
                     case install_reload_result(CompiledResult, Path) of
@@ -208,6 +209,18 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
                         {error, _} = InstallErr ->
                             InstallErr
                     end
+                end
+            ),
+            %% BT-5743: a protocol reload may have run since the compile read
+            %% the protocol sources (`Workspace load:` of a new user).
+            beamtalk_repl_loader_support:recheck_protocol_uses(
+                InstallResult,
+                ClassNames,
+                Snapshot,
+                fun() ->
+                    reload_compile_and_load(
+                        Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
+                    )
                 end
             );
         {error, _} = Err ->

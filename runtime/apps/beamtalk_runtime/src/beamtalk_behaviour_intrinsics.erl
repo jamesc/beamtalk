@@ -1416,6 +1416,16 @@ classRemoveFromSystemByName(ClassName) ->
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
+    %% BT-5743: the whole removal, through dropping the stored source, holds
+    %% the class's workspace edit lock, so a method save or load of it runs
+    %% wholly before (and is removed) or after (and finds no class), never
+    %% re-installing the class after it was removed.
+    beamtalk_workspace_callback:with_class_edit_lock(ClassName, fun() ->
+        remove_from_system_locked(ClassName)
+    end).
+
+-spec remove_from_system_locked(atom()) -> 'nil'.
+remove_from_system_locked(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),

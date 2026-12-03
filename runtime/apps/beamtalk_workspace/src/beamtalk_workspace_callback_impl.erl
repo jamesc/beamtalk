@@ -29,7 +29,8 @@ removal) forward there.
     emit_rewrite_change_entry/2,
     capture_class_removal_snapshot/1,
     emit_remove_class_change_entry/4,
-    report_late_hot_reload_failure/3
+    report_late_hot_reload_failure/3,
+    with_class_edit_lock/2
 ]).
 
 -include("beamtalk_repl_loader.hrl").
@@ -100,3 +101,15 @@ report_late_hot_reload_failure(ModuleName, Pid, {error, {left_suspended, _}} = F
     beamtalk_repl_loader_activate:report_late_suspended(ModuleName, Pid, Failure);
 report_late_hot_reload_failure(_ModuleName, _Pid, _Failure) ->
     ok.
+
+-spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
+with_class_edit_lock(ClassName, Fun) ->
+    beamtalk_repl_loader_support:with_module_classes_locked([ClassName], fun() ->
+        Result = Fun(),
+        %% The runtime drops a removed class's stored source with a cast to
+        %% `beamtalk_workspace_meta`. A call from this same process is served
+        %% after that cast, so the drop has landed before the lock is released
+        %% and the next edit of the class reads the source as gone.
+        _ = beamtalk_workspace_meta:get_class_source(beamtalk_workspace_class_lock:key(ClassName)),
+        Result
+    end).

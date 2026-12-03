@@ -127,9 +127,10 @@ reload_protocol_fanout(
             %% replaced. Hold the protocol's and every user's edit lock
             %% throughout, with the users found under the lock, so a concurrent
             %% method save of a user or another reload of this protocol neither
-            %% loses an update nor races a load. (A user's own first load does
-            %% not take the protocol's lock: one compiled against the old
-            %% protocol while this runs can install after it.)
+            %% loses an update nor races a load. (A user's own first load,
+            %% compiled against the old protocol while this runs, re-checks
+            %% the protocol's source under its lock after it installs:
+            %% `beamtalk_repl_loader_support:recheck_protocol_uses/4`, BT-5743.)
             with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun(Held) ->
                 {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
                 fanout_users(

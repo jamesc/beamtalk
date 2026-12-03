@@ -29,6 +29,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     store_class_source/2,
     class_lock_keys/1,
     module_class_keys/1,
+    with_module_classes_locked/2,
+    protocol_snapshot/0,
+    recheck_protocol_uses/4,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -125,6 +128,97 @@ module_class_keys(ClassName) ->
             error -> []
         end,
     lists:usort([Key | [normalize_class_source_key(C) || C <- Others]]).
+
+-doc """
+Run `Fun` holding the edit locks of every class in `ClassNames` and of the
+other classes of their modules (`module_class_keys/1`), what an edit of those
+classes must hold, since loading a module replaces every class in it.
+
+The module's class set is read again under the lock and the lock widened
+until the set is stable (`beamtalk_workspace_class_lock:with_discovered/2`,
+BT-5743): a REPL-defined module can gain a class between the first read and
+taking the lock, and the edit then waits for that class instead of storing
+its source unlocked or failing with `class_lock_busy` once its module is
+installed.
+""".
+-spec with_module_classes_locked([binary() | atom()], fun(() -> T)) -> T.
+with_module_classes_locked(ClassNames, Fun) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() -> lists:flatmap(fun module_class_keys/1, ClassNames) end,
+        fun(_Keys) -> Fun() end
+    ).
+
+-doc """
+The protocol sources a class compile is about to read, taken before the
+compile for `recheck_protocol_uses/4`.
+""".
+-spec protocol_snapshot() -> #{binary() => string()}.
+protocol_snapshot() ->
+    beamtalk_workspace_meta:all_protocol_sources().
+
+-doc """
+Make a class load agree with a concurrent reload of a protocol it `uses:`
+(BT-5743), given the load's `Result`, its `Classes`, the `Snapshot` of
+protocol sources taken before its compile, and `Redo`, which runs the whole
+load again.
+
+A load compiles against the protocol sources of the moment and only then
+takes its classes' locks. A protocol reload that ran in between found no such
+user to recompile (a first load registers as a user only when it installs),
+so the class could keep the old provisions. So once the classes are installed
+and registered as users, this takes their locks and the locks of every
+protocol they use (`with_discovered/2`). A protocol reload holds its
+protocol's lock from finding its users to recording the new source, so under
+these locks it has either finished, and its source differs from `Snapshot`,
+or not started, and will find these classes and recompile them itself. If any
+used protocol's source differs from `Snapshot`, `Redo` reloads the classes
+against the current source and its result is returned; otherwise `Result`.
+`Redo` runs under the locks, so its own re-check finds nothing changed.
+
+A failed load, or classes that use no protocol, return `Result` unchanged.
+""".
+-spec recheck_protocol_uses(R, [map()], #{binary() => string()}, fun(() -> R)) -> R.
+recheck_protocol_uses(Result, Classes, Snapshot, Redo) when element(1, Result) =:= ok ->
+    ClassAtoms = class_name_atoms(Classes),
+    UsedProtocols = fun() ->
+        lists:usort(lists:flatmap(fun beamtalk_protocol_registry:used_protocols/1, ClassAtoms))
+    end,
+    case UsedProtocols() of
+        [] ->
+            Result;
+        _ ->
+            try
+                recheck_locked(Result, Classes, Snapshot, Redo, UsedProtocols)
+            catch
+                %% A caller already holding class locks (a reload inside a
+                %% method removal) gets `with_available/2`, which will not
+                %% wait for a protocol lock it cannot take in order. Its
+                %% classes were loaded, and so registered as users, before
+                %% this edit began, so a protocol reload finds them anyway.
+                error:{class_lock_busy, _} -> Result
+            end
+    end;
+recheck_protocol_uses(Result, _Classes, _Snapshot, _Redo) ->
+    Result.
+
+-spec recheck_locked(R, [map()], #{binary() => string()}, fun(() -> R), fun(() -> [atom()])) -> R.
+recheck_locked(Result, Classes, Snapshot, Redo, UsedProtocols) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() -> class_lock_keys(Classes) ++ UsedProtocols() end,
+        fun(_Held) ->
+            Current = protocol_snapshot(),
+            Changed = [
+                P
+             || P <- UsedProtocols(),
+                maps:get(atom_to_binary(P, utf8), Snapshot, undefined) =/=
+                    maps:get(atom_to_binary(P, utf8), Current, undefined)
+            ],
+            case Changed of
+                [] -> Result;
+                _ -> Redo()
+            end
+        end
+    ).
 
 -doc """
 Record `Source` as class `Name`'s stored source (`beamtalk_workspace_meta`), the
