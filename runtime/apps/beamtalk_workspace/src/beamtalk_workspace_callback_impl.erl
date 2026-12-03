@@ -123,7 +123,7 @@ with_class_edit_lock(ClassName, Fun) ->
             catch
                 exit:Reason ->
                     ?LOG_WARNING("Class edit lock: could not confirm the stored-source update", #{
-                        class => ClassName, reason => Reason
+                        domain => [beamtalk, runtime], class => ClassName, reason => Reason
                     })
             end,
             Result
