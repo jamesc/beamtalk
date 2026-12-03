@@ -33,6 +33,7 @@ removal) forward there.
     with_class_edit_lock/2
 ]).
 
+-include_lib("kernel/include/logger.hrl").
 -include("beamtalk_repl_loader.hrl").
 
 -spec reload_class_file(string(), atom()) -> {ok, [map()]} | {error, term()}.
@@ -109,7 +110,15 @@ with_class_edit_lock(ClassName, Fun) ->
         %% The runtime drops a removed class's stored source with a cast to
         %% `beamtalk_workspace_meta`. A call from this same process is served
         %% after that cast, so the drop has landed before the lock is released
-        %% and the next edit of the class reads the source as gone.
-        _ = beamtalk_workspace_meta:get_class_source(beamtalk_workspace_class_lock:key(ClassName)),
+        %% and the next edit of the class reads the source as gone. It only
+        %% orders the drop: a slow server must not fail the edit that ran.
+        try
+            beamtalk_workspace_meta:get_class_source(beamtalk_workspace_class_lock:key(ClassName))
+        catch
+            exit:Reason ->
+                ?LOG_WARNING("Class edit lock: could not confirm the stored-source update", #{
+                    class => ClassName, reason => Reason
+                })
+        end,
         Result
     end).

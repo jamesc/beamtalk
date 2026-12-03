@@ -58,9 +58,9 @@ handle_load(Path, State) ->
                     %% ADR 0127 §10a / BT-3593: ambient `protocol_sources`
                     %% context — see `with_ambient_protocol_sources/1`'s doc
                     %% for why a same-file-only `uses:` isn't enough here.
-                    Snapshot = beamtalk_repl_loader_support:protocol_snapshot(),
+                    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
                     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                        beamtalk_repl_compiler:build_class_indexes()
+                        beamtalk_repl_compiler:build_class_indexes(), Snapshot
                     ),
                     case compile_file_named(Source, Path, StdlibMode, PrebuiltIndexes) of
                         %% Protocol definition from file compilation.
@@ -71,14 +71,14 @@ handle_load(Path, State) ->
                             install_protocol_source(ProtocolInfo, Source, Path, State);
                         {ok, Binary, ClassNames, ModuleName} ->
                             %% BT-5743: a protocol reload may have run since
-                            %% the compile read the protocol sources.
-                            beamtalk_repl_loader_support:recheck_protocol_uses(
+                            %% the compile read `Snapshot`.
+                            beamtalk_repl_loader_protocol:recheck_users(
                                 load_compiled_module(
                                     Binary, ClassNames, ModuleName, Source, Path, State
                                 ),
                                 ClassNames,
                                 Snapshot,
-                                fun() -> handle_load(Path, State) end
+                                fun(Error) -> {error, Error, State} end
                             );
                         {error, Reason} ->
                             {error, Reason, State}
@@ -105,24 +105,23 @@ handle_load(Path, State, PrebuiltIndexes) ->
                 {ok, SourceBin} ->
                     Source = binary_to_list(SourceBin),
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
-                    Snapshot = beamtalk_repl_loader_support:protocol_snapshot(),
+                    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
                     FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                        PrebuiltIndexes
+                        PrebuiltIndexes, Snapshot
                     ),
                     case compile_file_named(Source, Path, StdlibMode, FullIndexes) of
                         %% Protocol definition — must match before generic 4-tuple.
                         {ok, protocol_definition, ProtocolInfo, _Warnings} ->
                             install_protocol_source(ProtocolInfo, Source, Path, State);
                         {ok, Binary, ClassNames, ModuleName} ->
-                            %% BT-5743: see handle_load/2. The redo builds
-                            %% fresh indexes rather than reuse the batch's.
-                            beamtalk_repl_loader_support:recheck_protocol_uses(
+                            %% BT-5743: see handle_load/2.
+                            beamtalk_repl_loader_protocol:recheck_users(
                                 load_compiled_module(
                                     Binary, ClassNames, ModuleName, Source, Path, State
                                 ),
                                 ClassNames,
                                 Snapshot,
-                                fun() -> handle_load(Path, State) end
+                                fun(Error) -> {error, Error, State} end
                             );
                         {error, Reason} ->
                             {error, Reason, State}
@@ -135,9 +134,9 @@ handle_load(Path, State, PrebuiltIndexes) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load_source(SourceBin, Label, State) ->
     Source = binary_to_list(SourceBin),
-    Snapshot = beamtalk_repl_loader_support:protocol_snapshot(),
+    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        beamtalk_repl_compiler:build_class_indexes()
+        beamtalk_repl_compiler:build_class_indexes(), Snapshot
     ),
     case beamtalk_repl_compiler:compile_file(Source, Label, false, undefined, PrebuiltIndexes) of
         %% Protocol definition — must match before generic 4-tuple.
@@ -145,11 +144,11 @@ handle_load_source(SourceBin, Label, State) ->
             install_protocol_source(ProtocolInfo, Source, undefined, State);
         {ok, Binary, ClassNames, ModuleName} ->
             %% BT-5743: see handle_load/2.
-            beamtalk_repl_loader_support:recheck_protocol_uses(
+            beamtalk_repl_loader_protocol:recheck_users(
                 load_compiled_module(Binary, ClassNames, ModuleName, Source, undefined, State),
                 ClassNames,
                 Snapshot,
-                fun() -> handle_load_source(SourceBin, Label, State) end
+                fun(Error) -> {error, Error, State} end
             );
         {error, Reason} ->
             {error, Reason, State}

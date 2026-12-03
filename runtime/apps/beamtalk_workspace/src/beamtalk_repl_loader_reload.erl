@@ -178,9 +178,9 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     %% already carries this merge for the reload-fanout's own recompile of a
     %% protocol's users (see that arity's doc); this reuses it for every
     %% caller instead of only that one.
-    Snapshot = beamtalk_repl_loader_support:protocol_snapshot(),
+    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts)
+        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts), Snapshot
     ),
     case
         compile_reload_source(Source, Path, ModuleNameOverride, ExpectedClassName, PrebuiltIndexes)
@@ -212,16 +212,9 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
                 end
             ),
             %% BT-5743: a protocol reload may have run since the compile read
-            %% the protocol sources (`Workspace load:` of a new user).
-            beamtalk_repl_loader_support:recheck_protocol_uses(
-                InstallResult,
-                ClassNames,
-                Snapshot,
-                fun() ->
-                    reload_compile_and_load(
-                        Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
-                    )
-                end
+            %% `Snapshot` (`Workspace load:` of a new user).
+            beamtalk_repl_loader_protocol:recheck_users(
+                InstallResult, ClassNames, Snapshot, fun(Error) -> {error, Error} end
             );
         {error, _} = Err ->
             Err
