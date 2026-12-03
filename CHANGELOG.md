@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-03
+
+### Highlights
+
+0.7.0 removes class-side state, tightens ordering and extension rules, and hardens Windows, the workspace and the release pipeline. The headline changes:
+
+- **Class-side state is gone (ADR 0153).** `classState:`, class-side `self.x`, `classVarNames` and `ClassBuilder classVars:` are removed. A class method runs in the caller unless its selector is process-bound. `PersistentTerm` is the stdlib helper for values that are expensive to build.
+- **Stricter rules.** Cross-file `>>` extension methods are removed (ADR 0152), block comments (`/* */`) are removed, and a number or a `String`/`Symbol` is no longer ordered against another kind (ADR 0116 addendum).
+- **Richer patterns and type checks.** List patterns (`#(h | t)`), optional map keys (`?key => v`), nested type patterns, a check of every `^` return path, and enforced `\` / `&` parameter types and type-parameter bounds.
+- **Clusters over TLS (ADR 0126).** Release nodes can cluster across hosts over TLS distribution with peer verification; the launcher and `Node connect:` check the setup (CA on each side, no hostname-check override, TLS 1.2 or 1.3 only).
+- **Safer workspace and LiveView.** Git and reload operations are confined to the project root, access classes are enforced on every transport, the LiveView front reads the workspace cookie from a file, and class installs and `save_method` take a per-class lock so concurrent edits no longer lose methods.
+- **Windows.** The CLI honours `HOME`. A detached workspace node no longer holds a piping caller's stdout and stderr, the node reports its port under any `HOME`, and `beamtalk release --output` can replace a stopped release because epmd starts outside it. `rpc` and `eval` arguments with `& | < > " ; !` pass through verbatim, `clean --all` removes `_build/`, and `install.sh` checks `--prefix` before downloading.
+- **Tooling.** `--format json` for `beamtalk test`, `build`, `deps list` and `check`; per-evaluation heap and output limits in the workspace; `beamtalk agents refresh` / `check`; `beamtalk-lsp` and `beamtalk-mcp` fixes, including no leaked BEAM processes when the LSP exits; a release's `rpc` prints Beamtalk values as the REPL does, and edge and nightly builds report their real version.
+- **Release pipeline.** Publishing fails closed, promotion is bound to the tested bytes, the VS Code Marketplace publish has an owner switch (`VSCODE_MARKETPLACE`), and the rolling `nightly`/`edge` tag moves even when workflows changed.
+
+### Breaking changes
+
+Each entry under "All changes" carries the detail, the migration and the BT/ADR references. Search for these prefixes: `Breaking`, `Breaking (native API)`, `Removed`, `Behaviour change`, `Changed`. The main ones:
+
+- Class-side state: `classState:`, `late classState:`, class-side `self.x`, `performLocally:withArguments:`, `classVarNames`, `ClassBuilder classVars:` and the class-variable runtime modules are removed (ADR 0153).
+- Cross-file `>>` extension methods are removed (ADR 0152). Block comments are removed. Protocol `extending:` is removed.
+- A number is not ordered against a non-number, and a `String` or `Symbol` is not ordered against another kind; `Collection` `max` / `min` honour comparison hooks.
+- Class methods that are ADR 0084 runtime funs run in the caller.
+- `-proto_dist inet_tls` alone no longer counts as TLS distribution, and `RELEASE_DISTRIBUTION=tls` is stricter.
+- Wire ops: `clone` is removed. Git, reload and access-class checks now apply on every transport.
+- The `PersistentTerm` / `JsonMappable` changes (BT-5191), and the removed `beamtalk fmt --check` stub and `beamtalk test --full-traces` alias.
+- On Windows the CLI uses `HOME` for `~/.beamtalk`; stop workspaces started by an older CLI first, or set `BEAMTALK_HOME`.
+
+### All changes
+
+
 - **Fix: a damaged reused build output or registry cache is rebuilt or re-cloned (BT-5730, #5984).** Before `rebar3 compile`, a native dependency's `ebin/` file that no longer matches the digest recorded after the last good build is removed so rebar3 rebuilds it (a truncated dependency `.beam` used to survive and fail to load with `badfile`). A Beamtalk `.beam` with no recorded digest is trusted only if it is a whole, well-formed BEAM container. Every registry cache read (`deps`, `registry site`, `publish`) recovers from a corrupt entry by re-cloning; a permission error is reported as is.
 
 - **Fix: `workspace logs --follow` prints the last 10 existing lines before streaming, like `tail -f` (BT-5734, #5983).** A quiet workspace used to print nothing.
