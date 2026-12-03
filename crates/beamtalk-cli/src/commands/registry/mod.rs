@@ -11,7 +11,7 @@
 //! existing `beamtalk doc --site` generator
 //! (`crate::commands::doc::{renderer,layout,assets,site}`): hand-rolled
 //! HTML/CSS, no templating crate, same file-split convention. Reuses that
-//! module's index-parsing (`RegistryEntry`, `read_entry`, `list_all_entries`,
+//! module's index-parsing (`RegistryEntry`, `list_all_entries_recovering`,
 //! …) rather than re-implementing the `packages/<name>.toml` format.
 
 mod assets;
@@ -60,7 +60,7 @@ pub fn run_site(index: &str, output_dir: &str) -> Result<()> {
 
     let location = registry::classify_location(&cwd, index);
     let index_root = registry::ensure_index(&location, &cwd, false)?;
-    let entries = registry::list_all_entries(&index_root)?;
+    let (_, entries) = registry::list_all_entries_recovering(&location, &cwd, index_root)?;
 
     // Validate the index before touching the file system: a failed command
     // must not leave an empty output directory behind (BT-5400).

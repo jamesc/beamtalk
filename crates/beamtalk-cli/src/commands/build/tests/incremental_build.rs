@@ -252,7 +252,8 @@ fn test_detect_changes_rebuilds_a_corrupted_beam() {
 
 /// BT-5417: a sidecar from before outputs were recorded has no hash for the
 /// `.beam`. A file that is not a BEAM at all is rebuilt then, not recorded as
-/// the good output; a real BEAM file is trusted and recorded.
+/// the good output; a real BEAM file is trusted and recorded. BT-5730: a
+/// truncated beam whose 12-byte header is intact is rebuilt too.
 #[test]
 fn test_detect_changes_unrecorded_beam_is_trusted_only_if_it_is_a_beam() {
     let temp = TempDir::new().unwrap();
@@ -291,8 +292,16 @@ fn test_detect_changes_unrecorded_beam_is_trusted_only_if_it_is_a_beam() {
         "garbage is rebuilt"
     );
 
-    let mut real = b"FOR1\0\0\0\x10BEAM".to_vec();
-    real.extend_from_slice(&[0; 16]);
+    let real = crate::commands::util::tests::minimal_beam();
+    let mut truncated = real[..real.len() - 8].to_vec();
+    truncated.extend_from_slice(&[0; 4]);
+    fs::write(&beam, &truncated).unwrap();
+    assert_eq!(
+        detect().changed_files,
+        vec![source_file.clone()],
+        "a truncated beam with an intact header is rebuilt"
+    );
+
     fs::write(&beam, real).unwrap();
     assert!(detect().changed_files.is_empty(), "a BEAM file is trusted");
 }
