@@ -53,13 +53,24 @@ chmod +x "$T/fakebin/curl"
 # release below, which needs a supported tar.gz target. The check happens
 # before any download, so the fake curl serves nothing here.
 # A path as the user typed it: Git Bash sees /c/..., the user C:\... .
-native_path() {
-    if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+# `cygpath -w` converts an existing directory; a prefix below a regular file
+# is spelled from its existing parent plus the rest (BT-5751), never left
+# empty: an empty expected name would match any output.
+native_path() { # existing-dir, rest-or-empty
+    if command -v cygpath >/dev/null 2>&1; then
+        n=$(cygpath -w "$1") || n=""
+        [ -n "$n" ] || { echo "native_path: cygpath -w '$1' failed" >&2; return 1; }
+        if [ -n "$2" ]; then printf '%s\\%s' "$n" "$2"; else printf '%s' "$n"; fi
+    elif [ -n "$2" ]; then
+        printf '%s/%s' "$1" "$2"
+    else
+        printf '%s' "$1"
+    fi
 }
-expect_prefix_refused() { # name, prefix, reason-regex
+expect_prefix_refused() { # name, prefix, reason-regex, the prefix as the user spells it
     PATH="$T/fakebin:$PATH" FAKE_RELEASE_DIR="$T/none" FAKE_CURL_LOG="$T/curl.log" \
         sh "$SCRIPT" --version 9.9.9 --prefix "$2" >"$T/out" 2>&1; rc=$?
-    [ $rc -ne 0 ] && grep -qF -- "$(native_path "$2")" "$T/out" \
+    [ $rc -ne 0 ] && [ -n "$4" ] && grep -qF -- "cannot create install prefix $4" "$T/out" \
         && grep -qiE "$3" "$T/out" && [ ! -e "$2/bin" ] && [ ! -s "$T/curl.log" ]
     status=$?
     [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
@@ -68,17 +79,17 @@ expect_prefix_refused() { # name, prefix, reason-regex
 }
 echo 'not a directory' > "$T/a-file"
 expect_prefix_refused "a --prefix below a regular file names the prefix, the problem, and downloads nothing" \
-    "$T/a-file/bt" 'cannot create.*not a directory'
+    "$T/a-file/bt" 'cannot create.*not a directory' "$(native_path "$T/a-file" bt)"
 # chmod models a read-only directory only for a non-root user on a POSIX host,
 # and only there is `ln -s` a real symbolic link.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
     ln -s "$T/nowhere" "$T/dangling"
     expect_prefix_refused "a --prefix below a broken symbolic link names the prefix and the link" \
-        "$T/dangling/bt" 'cannot create.*broken symbolic link'
+        "$T/dangling/bt" 'cannot create.*broken symbolic link' "$T/dangling/bt"
     if [ "$(id -u)" != 0 ]; then
         mkdir -p "$T/locked" && chmod 555 "$T/locked"
         expect_prefix_refused "a --prefix in a read-only directory names the prefix and says it is not writable" \
-            "$T/locked/bt" 'cannot create.*not writable'
+            "$T/locked/bt" 'cannot create.*not writable' "$T/locked/bt"
         chmod 755 "$T/locked"
     fi ;;
 esac
