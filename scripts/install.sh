@@ -102,7 +102,7 @@ display_path() {
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*)
             if command -v cygpath >/dev/null 2>&1; then
-                native=$(cygpath -w "$1" 2>/dev/null) || native=""
+                native=$(native_path "$1") || native=""
                 if [ -n "${native}" ] && [ "${native}" != "$1" ]; then
                     printf '%s (%s)' "${native}" "$1"
                     return
@@ -110,6 +110,23 @@ display_path() {
             fi ;;
     esac
     printf '%s' "$1"
+}
+
+# `cygpath -w` of a path, or, when cygpath cannot convert it (a path below a
+# regular file: ENOTDIR), of its parent with the last component appended.
+# So a prefix that cannot be created is still named in full (BT-5751).
+native_path() {
+    if n=$(cygpath -w "$1" 2>/dev/null) && [ -n "${n}" ]; then
+        printf '%s' "${n}"
+        return 0
+    fi
+    parent=$(dirname "$1")
+    [ "${parent}" != "$1" ] || return 1
+    n=$(native_path "${parent}") || return 1
+    case "${n}" in
+        *\\) printf '%s%s' "${n}" "$(basename "$1")" ;;
+        *) printf '%s\\%s' "${n}" "$(basename "$1")" ;;
+    esac
 }
 
 # Fail before detecting the platform or downloading anything when PREFIX
