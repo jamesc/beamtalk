@@ -245,6 +245,10 @@ ensure_structured_error({file_not_found, Path}) ->
     make(file_not_found, 'File', iolist_to_binary([<<"File not found: ">>, format_name(Path)]));
 ensure_structured_error({read_error, Reason}) ->
     make(io_error, 'File', iolist_to_binary([<<"Failed to read file: ">>, format_name(Reason)]));
+ensure_structured_error({load_error, #beamtalk_error{} = Error}) ->
+    %% A load that already explains itself (BT-5724: a `not_purged` load names
+    %% the class and the processes holding its old code).
+    Error;
 ensure_structured_error({load_error, Reason}) ->
     make(
         io_error,

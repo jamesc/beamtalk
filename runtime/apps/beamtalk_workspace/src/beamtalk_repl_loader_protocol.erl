@@ -122,12 +122,16 @@ reload_protocol_fanout(
             {error, stdlib_protocol_reload_read_only_error(ProtocolInfo)};
         false ->
             ProtocolAtoms = protocol_atoms_from_info(ProtocolInfo),
-            {TargetAtoms, SkippedNameBins} = discover_fanout_targets(ProtocolAtoms),
-            %% BT-5415: each user's stored source is read, recompiled and
-            %% reloaded here; hold every user's edit lock throughout, so a
-            %% concurrent method save of a user neither loses its method nor
-            %% races the reload.
-            beamtalk_workspace_class_lock:with_classes(TargetAtoms, fun() ->
+            %% BT-5415, BT-5724: each user's stored source is read, recompiled
+            %% and reloaded here, and the protocol's own module and source are
+            %% replaced. Hold the protocol's and every user's edit lock
+            %% throughout, with the users found under the lock, so a concurrent
+            %% method save of a user or another reload of this protocol neither
+            %% loses an update nor races a load. (A user's own first load does
+            %% not take the protocol's lock: one compiled against the old
+            %% protocol while this runs can install after it.)
+            with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun(Held) ->
+                {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
                 fanout_users(
                     ProtocolResult,
                     Path,
@@ -139,6 +143,44 @@ reload_protocol_fanout(
                 )
             end)
     end.
+
+%% Run `Fun` holding the edit locks of protocols `ProtocolKeys` and of every
+%% user of `ProtocolAtoms`, the users found under the lock
+%% (`beamtalk_workspace_class_lock:with_discovered/2`).
+%% Each user is locked with the other classes of its module, which its reload
+%% replaces too. `Fun` gets the keys held.
+-spec with_protocol_and_users([binary()], [atom()], fun(([binary()]) -> T)) -> T.
+with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() ->
+            {TargetAtoms, _Skipped} = discover_fanout_targets(ProtocolAtoms),
+            ProtocolKeys ++
+                lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, TargetAtoms)
+        end,
+        Fun
+    ).
+
+%% The fan-out targets among the users whose locks are held: a user that
+%% appeared after the keys were settled is not reloaded unlocked.
+-spec held_fanout_targets([atom()], [binary()]) -> {[atom()], [binary()]}.
+held_fanout_targets(ProtocolAtoms, Held) ->
+    {TargetAtoms, Skipped} = discover_fanout_targets(ProtocolAtoms),
+    {
+        [T || T <- TargetAtoms, lists:member(beamtalk_workspace_class_lock:key(T), Held)],
+        Skipped
+    }.
+
+%% `with_protocol_and_users/3` for one protocol by name: an edit of its source
+%% (`P >> sel =>`, `P removeSelector:`) reads the source and fans out under
+%% the same locks.
+-spec with_protocol_locked(binary(), fun(() -> T)) -> T.
+with_protocol_locked(ProtocolBin, Fun) ->
+    ProtocolAtoms =
+        case beamtalk_repl_errors:safe_to_existing_atom(ProtocolBin) of
+            {ok, Atom} -> [Atom];
+            _ -> []
+        end,
+    with_protocol_and_users([ProtocolBin], ProtocolAtoms, fun(_Held) -> Fun() end).
 
 -spec fanout_users(
     {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]
@@ -673,6 +715,13 @@ patch_protocol_provision_headed(ProtocolBin, SelectorBin, MethodSource, Opts, Wa
 
 -spec patch_protocol_provision_edit(binary(), binary(), binary(), map()) -> ok | {error, term()}.
 patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodSource, Opts) ->
+    with_protocol_locked(ProtocolBin, fun() ->
+        patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opts)
+    end).
+
+-spec patch_protocol_provision_edit_locked(binary(), binary(), binary(), map()) ->
+    ok | {error, term()}.
+patch_protocol_provision_edit_locked(ProtocolBin, SelectorBin, MethodSource, Opts) ->
     case maps:get(is_class_method, Opts, false) of
         true ->
             {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
@@ -715,6 +764,12 @@ Only the instance side exists for provisions.
 remove_protocol_provision(ProtocolBin, SelectorBin, class) ->
     {error, protocol_class_side_provision_error(ProtocolBin, SelectorBin)};
 remove_protocol_provision(ProtocolBin, SelectorBin, instance) ->
+    with_protocol_locked(ProtocolBin, fun() ->
+        remove_protocol_provision_locked(ProtocolBin, SelectorBin)
+    end).
+
+-spec remove_protocol_provision_locked(binary(), binary()) -> {ok, binary()} | {error, term()}.
+remove_protocol_provision_locked(ProtocolBin, SelectorBin) ->
     case protocol_edit_target(ProtocolBin, SelectorBin, <<"remove">>) of
         {error, _} = Err ->
             Err;

@@ -188,8 +188,28 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             beamtalk_repl_loader_protocol:reload_protocol_fanout(
                 ProtocolResult, Path, Source, BatchOpts
             );
-        {ok, _Tag, _, _, _} = CompiledResult ->
-            install_reload_result(CompiledResult, Path);
+        {ok, _Tag, _, ClassNames, _} = CompiledResult ->
+            %% BT-5724: install the module and record `Source` as each class's
+            %% stored source together, under the classes' edit locks, so the
+            %% image and the source a later method save merges into always
+            %% agree, and a concurrent save runs wholly before or after this.
+            %% (`with_available`: `remove_method/3` reaches here holding its
+            %% class's lock.)
+            beamtalk_workspace_class_lock:with_available(
+                beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+                fun() ->
+                    case install_reload_result(CompiledResult, Path) of
+                        {ok, Installed} = Ok ->
+                            _ = [
+                                beamtalk_repl_loader_support:store_class_source(Name, Source)
+                             || #{name := Name} <- Installed
+                            ],
+                            Ok;
+                        {error, _} = InstallErr ->
+                            InstallErr
+                    end
+                end
+            );
         {error, _} = Err ->
             Err
     end.

@@ -152,28 +152,30 @@ install_class_method(
     %% BT-5415: the read of the stored source, the compile and the load are
     %% one critical section per class, so concurrent saves neither race the
     %% module load (`not_purged`) nor drop each other's method.
-    beamtalk_workspace_class_lock:with_class(ClassNameBin, fun() ->
-        case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
-            undefined ->
-                ErrorMsg =
-                    <<"Class source not available for ", ClassNameBin/binary,
-                        " (source not recorded or workspace metadata unavailable)">>,
-                {error, {compile_error, ErrorMsg}, <<>>, Warnings, State};
-            ClassSource ->
-                install_method_with_source(
-                    ClassNameBin,
-                    SelectorBin,
-                    MethodSource,
-                    ClassSource,
-                    Intent,
-                    Author,
-                    AuthorKind,
-                    Warnings,
-                    State,
-                    IsClassMethod
-                )
+    beamtalk_workspace_class_lock:with_classes(
+        beamtalk_repl_loader_support:module_class_keys(ClassNameBin), fun() ->
+            case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
+                undefined ->
+                    ErrorMsg =
+                        <<"Class source not available for ", ClassNameBin/binary,
+                            " (source not recorded or workspace metadata unavailable)">>,
+                    {error, {compile_error, ErrorMsg}, <<>>, Warnings, State};
+                ClassSource ->
+                    install_method_with_source(
+                        ClassNameBin,
+                        SelectorBin,
+                        MethodSource,
+                        ClassSource,
+                        Intent,
+                        Author,
+                        AuthorKind,
+                        Warnings,
+                        State,
+                        IsClassMethod
+                    )
+            end
         end
-    end).
+    ).
 
 -spec install_method_with_source(
     binary(),
@@ -561,9 +563,11 @@ remove_method(ClassNameBin, Selector, Side) ->
             );
         false ->
             %% BT-5415: one edit of this class at a time (see install_class_method/9).
-            beamtalk_workspace_class_lock:with_class(ClassNameBin, fun() ->
-                remove_class_method(ClassNameBin, SelectorBin, Side)
-            end)
+            beamtalk_workspace_class_lock:with_classes(
+                beamtalk_repl_loader_support:module_class_keys(ClassNameBin), fun() ->
+                    remove_class_method(ClassNameBin, SelectorBin, Side)
+                end
+            )
     end.
 
 -spec remove_class_method(binary(), binary(), instance | class) ->
@@ -672,9 +676,7 @@ reload_class_without_method(ClassNameBin, NewSourceBin) ->
         {ok, ClassNames} ->
             lists:foreach(
                 fun(#{name := Name}) ->
-                    beamtalk_workspace_meta:set_class_source(
-                        beamtalk_repl_loader_support:normalize_class_source_key(Name), NewSourceStr
-                    )
+                    beamtalk_repl_loader_support:store_class_source(Name, NewSourceStr)
                 end,
                 ClassNames
             ),
@@ -744,7 +746,7 @@ load_recompiled_method(
             lists:foreach(
                 fun(#{name := Name}) ->
                     NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-                    beamtalk_workspace_meta:set_class_source(NameBin, CombinedSource)
+                    beamtalk_repl_loader_support:store_class_source(NameBin, CombinedSource)
                 end,
                 Classes
             ),
