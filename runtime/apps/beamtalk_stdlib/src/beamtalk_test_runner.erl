@@ -778,15 +778,20 @@ path_suffix_match(Stored, Suffix) when is_binary(Stored), is_binary(Suffix) ->
             lists:nth(SL - SuffL, StoredStr) =:= $/).
 
 -doc """
-Normalise separators (see `normalize_separators/1`) and lower-case a leading
-drive letter (`C:/` -> `c:/`, the spelling win32 `filename` functions produce).
+Normalise separators (see `normalize_separators/1`) and, on Windows only,
+lower-case a leading drive letter (`C:/` -> `c:/`, the spelling win32
+`filename` functions produce). Elsewhere `C:` is an ordinary directory name,
+distinct from `c:`.
 """.
 -spec normalize_path(string()) -> string().
 normalize_path(S) ->
-    case normalize_separators(S) of
-        [D, $:, $/ | Rest] when D >= $A, D =< $Z -> [D + ($a - $A), $:, $/ | Rest];
-        Normalized -> Normalized
-    end.
+    fold_drive_letter(os:type(), normalize_separators(S)).
+
+-spec fold_drive_letter({atom(), atom()}, string()) -> string().
+fold_drive_letter({win32, _}, [D, $:, $/ | Rest]) when D >= $A, D =< $Z ->
+    [D + ($a - $A), $:, $/ | Rest];
+fold_drive_letter(_OsType, S) ->
+    S.
 
 -doc """
 Normalise path separators to forward slash.

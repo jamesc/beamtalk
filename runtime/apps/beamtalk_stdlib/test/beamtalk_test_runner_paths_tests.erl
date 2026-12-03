@@ -18,18 +18,18 @@ the Rust-canonical spelling (`C:\...`). Run in the Windows platform check
 -include_lib("eunit/include/eunit.hrl").
 
 drive_letter_case_differs_test() ->
-    ?assert(
-        beamtalk_test_runner:path_suffix_match(
-            <<"c:/Users/project/test/foo_test.bt">>,
-            <<"C:\\Users\\project\\test\\foo_test.bt">>
-        )
-    ),
-    ?assert(
-        beamtalk_test_runner:path_suffix_match(
-            <<"C:\\Users\\project\\test\\foo_test.bt">>,
-            <<"c:/Users/project/test/foo_test.bt">>
-        )
-    ).
+    Match = fun(Stored, Suffix) -> beamtalk_test_runner:path_suffix_match(Stored, Suffix) end,
+    Lower = <<"c:/Users/project/test/foo_test.bt">>,
+    Upper = <<"C:\\Users\\project\\test\\foo_test.bt">>,
+    case os:type() of
+        {win32, _} ->
+            ?assert(Match(Lower, Upper)),
+            ?assert(Match(Upper, Lower));
+        _ ->
+            %% Off Windows, `C:` and `c:` are two directory names.
+            ?assertNot(Match(Lower, Upper)),
+            ?assertNot(Match(Upper, Lower))
+    end.
 
 different_drive_still_differs_test() ->
     ?assertNot(
@@ -47,9 +47,10 @@ relative_suffix_unaffected_test() ->
         )
     ).
 
-%% The two spellings as the workspace and the MCP server really produce them
-%% on this host: load-project's `filename:join(filename:absname(Root), ...)`
-%% against the native absolute path (on Windows, `C:\...` with backslashes).
+%% load-project's real spelling on this host (`filename:absname/1`) against a
+%% synthesised native one: an upper-case drive letter and backslashes, the
+%% shape of the Rust-canonical path the MCP `test` tool sends. Only Windows
+%% spells the two differently; elsewhere they are the same string.
 load_project_spelling_matches_native_spelling_test() ->
     {ok, Cwd} = file:get_cwd(),
     Native = native_spelling(filename:join(Cwd, "test/foo_test.bt")),
