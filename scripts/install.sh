@@ -115,17 +115,20 @@ display_path() {
 # `cygpath -w` of a path, or, when cygpath cannot convert it (a path below a
 # regular file: ENOTDIR), of its parent with the last component appended.
 # So a prefix that cannot be created is still named in full (BT-5751).
+# Backslashes are read as separators, so `C:\a-file\bt` splits like
+# `C:/a-file/bt`. Call it only in a command substitution: it sets globals.
 native_path() {
-    if n=$(cygpath -w "$1" 2>/dev/null) && [ -n "${n}" ]; then
-        printf '%s' "${n}"
+    if _np_n=$(cygpath -w "$1" 2>/dev/null) && [ -n "${_np_n}" ]; then
+        printf '%s' "${_np_n}"
         return 0
     fi
-    parent=$(dirname "$1")
-    [ "${parent}" != "$1" ] || return 1
-    n=$(native_path "${parent}") || return 1
-    case "${n}" in
-        *\\) printf '%s%s' "${n}" "$(basename "$1")" ;;
-        *) printf '%s\\%s' "${n}" "$(basename "$1")" ;;
+    _np_path=$(printf '%s' "$1" | tr '\\' '/')
+    _np_parent=$(dirname "${_np_path}")
+    [ "${_np_parent}" != "${_np_path}" ] && [ "${_np_parent}" != "." ] || return 1
+    _np_n=$(native_path "${_np_parent}") || return 1
+    case "${_np_n}" in
+        *\\) printf '%s%s' "${_np_n}" "$(basename "${_np_path}")" ;;
+        *) printf '%s\\%s' "${_np_n}" "$(basename "${_np_path}")" ;;
     esac
 }
 
@@ -135,6 +138,10 @@ native_path() {
 # the prefix and the reason (BT-5318, BT-5549).
 check_prefix_writable() {
     p="${PREFIX}"
+    # A prefix typed the Windows way (C:\...) walks up like C:/... .
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) p=$(printf '%s' "${p}" | tr '\\' '/') ;;
+    esac
     while [ ! -e "${p}" ] && [ ! -L "${p}" ]; do
         parent=$(dirname "${p}")
         if [ "${parent}" = "${p}" ]; then break; fi

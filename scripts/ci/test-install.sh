@@ -53,13 +53,13 @@ chmod +x "$T/fakebin/curl"
 # release below, which needs a supported tar.gz target. The check happens
 # before any download, so the fake curl serves nothing here.
 # A path as the user typed it: Git Bash sees /c/..., the user C:\... .
-# `cygpath -w` converts an existing directory; a prefix below a regular file
-# is spelled from its existing parent plus the rest (BT-5751), never left
-# empty: an empty expected name would match any output.
-native_path() { # existing-dir, rest-or-empty
+# The expected name is built here from a directory known to exist plus the
+# rest, not by the installer's own fallback (BT-5751): an independent oracle.
+# Never empty: an empty expected name would match any output.
+expected_native() { # existing-dir, rest-or-empty
     if command -v cygpath >/dev/null 2>&1; then
         n=$(cygpath -w "$1") || n=""
-        [ -n "$n" ] || { echo "native_path: cygpath -w '$1' failed" >&2; return 1; }
+        [ -n "$n" ] || { echo "expected_native: cygpath -w '$1' failed" >&2; return 1; }
         if [ -n "$2" ]; then printf '%s\\%s' "$n" "$2"; else printf '%s' "$n"; fi
     elif [ -n "$2" ]; then
         printf '%s/%s' "$1" "$2"
@@ -70,7 +70,10 @@ native_path() { # existing-dir, rest-or-empty
 expect_prefix_refused() { # name, prefix, reason-regex, the prefix as the user spells it
     PATH="$T/fakebin:$PATH" FAKE_RELEASE_DIR="$T/none" FAKE_CURL_LOG="$T/curl.log" \
         sh "$SCRIPT" --version 9.9.9 --prefix "$2" >"$T/out" 2>&1; rc=$?
-    [ $rc -ne 0 ] && [ -n "$4" ] && grep -qF -- "cannot create install prefix $4" "$T/out" \
+    # The whole name: followed by " (" (its Git Bash form) or ":" (the reason).
+    [ $rc -ne 0 ] && [ -n "$4" ] \
+        && { grep -qF -- "cannot create install prefix $4 (" "$T/out" \
+            || grep -qF -- "cannot create install prefix $4:" "$T/out"; } \
         && grep -qiE "$3" "$T/out" && [ ! -e "$2/bin" ] && [ ! -s "$T/curl.log" ]
     status=$?
     [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
@@ -79,7 +82,13 @@ expect_prefix_refused() { # name, prefix, reason-regex, the prefix as the user s
 }
 echo 'not a directory' > "$T/a-file"
 expect_prefix_refused "a --prefix below a regular file names the prefix, the problem, and downloads nothing" \
-    "$T/a-file/bt" 'cannot create.*not a directory' "$(native_path "$T/a-file" bt)"
+    "$T/a-file/bt" 'cannot create.*not a directory' "$(expected_native "$T/a-file" bt)"
+# The same prefix typed the Windows way, with backslashes.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
+    expect_prefix_refused "a backslash --prefix below a regular file is named in native form" \
+        "$(expected_native "$T/a-file" bt)" 'cannot create.*not a directory' \
+        "$(expected_native "$T/a-file" bt)" ;;
+esac
 # chmod models a read-only directory only for a non-root user on a POSIX host,
 # and only there is `ln -s` a real symbolic link.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
