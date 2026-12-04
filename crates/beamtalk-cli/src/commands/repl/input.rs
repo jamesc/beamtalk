@@ -115,6 +115,11 @@ impl PipedLines {
     /// without its terminator. `Err(ReadlineError::Eof)` when the input is
     /// exhausted. A prompt that cannot be written (stdout closed, as when
     /// `beamtalk-mcp --start` has read the port and gone) is not an error.
+    ///
+    /// Once the line, end of input or a read error has come, the prompt's
+    /// line is ended with a newline, as a terminal's echo of Enter would end it.
+    /// Nothing echoes piped input, so without it the answer would be printed
+    /// on the prompt's line (`> 2`) rather than on a line of its own (BT-5753).
     pub(super) fn readline(
         &mut self,
         reader: &mut impl BufRead,
@@ -122,6 +127,13 @@ impl PipedLines {
         out: &mut impl Write,
     ) -> Result<String, ReadlineError> {
         let _ = write!(out, "{prompt}").and_then(|()| out.flush());
+        let read = self.read_line(reader);
+        let _ = writeln!(out).and_then(|()| out.flush());
+        read
+    }
+
+    /// One line of `reader` without its terminator; see [`Self::readline`].
+    fn read_line(&mut self, reader: &mut impl BufRead) -> Result<String, ReadlineError> {
         let mut line = Vec::new();
         let mut saw_any = false;
         loop {
@@ -186,15 +198,50 @@ mod tests {
     fn a_cr_terminated_line_then_eof() {
         let (got, out) = lines(b"1 + 1\r");
         assert_eq!(got, ["1 + 1"]);
-        // A prompt before the line, and another before end of input.
-        assert_eq!(out, "> > ");
+        // A prompt before the line, and another before end of input, each
+        // ended once its input was read, so the answer gets a line of its
+        // own (BT-5753).
+        assert_eq!(out, "> \n> \n");
+    }
+
+    /// Every prompt, the `..> ` continuation one included, is ended once its
+    /// line has been read, so what is printed next starts a line (BT-5753).
+    #[test]
+    fn each_prompt_is_ended_once_its_line_is_read() {
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut input: &[u8] = b"a\nb\n";
+        src.readline(&mut input, "> ", &mut out).unwrap();
+        out.extend_from_slice(b"value-a\n");
+        src.readline(&mut input, "..> ", &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "> \nvalue-a\n..> \n");
+    }
+
+    /// A read error still ends the prompt's line, so the error message that
+    /// follows does not join it.
+    #[test]
+    fn a_read_error_ends_the_prompt_line() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("broken pipe"))
+            }
+        }
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut reader = std::io::BufReader::new(Broken);
+        assert!(matches!(
+            src.readline(&mut reader, "> ", &mut out),
+            Err(ReadlineError::Io(_))
+        ));
+        assert_eq!(String::from_utf8(out).unwrap(), "> \n");
     }
 
     #[test]
     fn empty_input_is_eof_after_one_prompt() {
         let (got, out) = lines(b"");
         assert!(got.is_empty());
-        assert_eq!(out, "> ");
+        assert_eq!(out, "> \n");
     }
 
     /// A `\r` returns its line without waiting for another byte: the reader
