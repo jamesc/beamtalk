@@ -128,8 +128,12 @@ pub(super) fn read_answer(prompt: &str) -> std::io::Result<Option<String>> {
         let mut out = std::io::stdout();
         let _ = write!(out, "{prompt}").and_then(|()| out.flush());
         let mut line = String::new();
-        if std::io::stdin().lock().read_line(&mut line)? == 0 {
-            return Ok(None);
+        let read = std::io::stdin().lock().read_line(&mut line);
+        if !matches!(read, Ok(n) if n > 0) {
+            // Ctrl-D or a read error: nothing echoed an Enter, so end the
+            // prompt's line here.
+            let _ = writeln!(out).and_then(|()| out.flush());
+            return read.map(|_| None);
         }
         let end = line.trim_end_matches(['\n', '\r']).len();
         line.truncate(end);
@@ -167,6 +171,8 @@ impl PipedLines {
     /// line is ended with a newline, as a terminal's echo of Enter would end it.
     /// Nothing echoes piped input, so without it the answer would be printed
     /// on the prompt's line (`> 2`) rather than on a line of its own (BT-5753).
+    /// An empty prompt (the server's request for input often has none) or one
+    /// that already ends its line leaves no line open, so nothing is added.
     fn readline(
         &mut self,
         reader: &mut impl BufRead,
@@ -175,7 +181,9 @@ impl PipedLines {
     ) -> Result<String, ReadlineError> {
         let _ = write!(out, "{prompt}").and_then(|()| out.flush());
         let read = self.read_line(reader);
-        let _ = writeln!(out).and_then(|()| out.flush());
+        if !prompt.is_empty() && !prompt.ends_with('\n') {
+            let _ = writeln!(out).and_then(|()| out.flush());
+        }
         read
     }
 
@@ -282,6 +290,19 @@ mod tests {
             Err(ReadlineError::Io(_))
         ));
         assert_eq!(String::from_utf8(out).unwrap(), "> \n");
+    }
+
+    /// A prompt that leaves no line open, such as the empty prompt of
+    /// `Console readLine`, gets no newline after its answer: it would print
+    /// as a blank line (BT-5764).
+    #[test]
+    fn a_prompt_with_no_open_line_is_not_ended() {
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut input: &[u8] = b"a\nb\n";
+        src.readline(&mut input, "", &mut out).unwrap();
+        src.readline(&mut input, "Name?\n", &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "Name?\n");
     }
 
     #[test]

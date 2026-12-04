@@ -138,11 +138,19 @@ fn run_piped_repl(input: String) -> std::process::Output {
 )]
 fn piped_confirmation_answer_is_one_line_bt_5764() {
     for (name, end) in LINE_ENDS {
-        let out = run_piped_repl(format!(":remove-class Greeter{end}y{end}Greeter{end}"));
+        let out = run_piped_repl(format!(
+            "Greeter new hello{end}:remove-class Greeter{end}y{end}Greeter{end}"
+        ));
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let both = format!("--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}");
         assert_eq!(out.status.code(), Some(0), "Enter as {name}: exit\n{both}");
+        // Greeter was loaded before the removal, so `not found` below
+        // comes from the removal, not from a class that never loaded.
+        assert!(
+            stdout.lines().any(|l| l.trim() == "\"hello\""),
+            "Enter as {name}: Greeter was not loaded before the removal\n{both}"
+        );
         assert!(
             !stdout.contains("Aborted"),
             "Enter as {name}: `y` did not confirm the removal\n{both}"
