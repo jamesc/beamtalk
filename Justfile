@@ -32,6 +32,13 @@ export ERL_EPMD_ADDRESS := env_var_or_default("ERL_EPMD_ADDRESS", "127.0.0.1")
 # Set to 0 to run without it.
 export BEAMTALK_CHECK_NLR_COMMIT := env_var_or_default("BEAMTALK_CHECK_NLR_COMMIT", "1")
 
+# BT-5729: the EUnit recipes give the two-node tests a private epmd, never the
+# host's shared one on 4369 (`erl` maps ERL_EPMD_PORT to `-epmd_port`, and the
+# harness starts its `epmd -daemon` on that port; see
+# beamtalk_dist_test_helper:ensure_distribution/0, which refuses 4369). An
+# ERL_EPMD_PORT already set wins; BEAMTALK_TEST_EPMD_PORT picks another default.
+test_epmd_port := env_var_or_default("BEAMTALK_TEST_EPMD_PORT", "4373")
+
 # Default recipe (list all tasks)
 default:
     @just --list
@@ -2433,6 +2440,7 @@ gen-op-table-fixture: build-erlang
 test-runtime: build-stdlib
     #!/usr/bin/env bash
     set -eo pipefail
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     echo "🧪 Running Erlang runtime unit tests..."
     if OUTPUT=$(BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false 2>&1); then
         echo "$OUTPUT" | tail -2
@@ -2457,7 +2465,7 @@ test-runtime: build-stdlib
 [working-directory: 'runtime']
 test-runtime: build-stdlib
     @echo "🧪 Running Erlang runtime unit tests..."
-    @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
+    @if (-not $env:ERL_EPMD_PORT) { $env:ERL_EPMD_PORT = "{{test_epmd_port}}" }; $ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @echo "✅ Runtime tests complete"
 
@@ -2492,7 +2500,7 @@ test-runtime-paths: build-stdlib
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib
-    escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
+    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
 
 # Every isolation mode in turn (alone, reverse, random); exits non-zero if any fails.
 [unix]
@@ -2500,6 +2508,7 @@ test-isolation MODE="alone" *ARGS: build-stdlib
 test-isolation-all *ARGS: build-stdlib
     #!/usr/bin/env bash
     set -uo pipefail
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     rc=0
     for mode in alone reverse random; do
         escript ../scripts/ci/eunit-isolation.escript "$mode" {{ARGS}} || rc=1
@@ -2702,6 +2711,7 @@ coverage-runtime: coverage-build
     #!/usr/bin/env bash
     set -euo pipefail
     cd runtime
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     echo "📊 Generating Erlang runtime coverage..."
     # Run 1: runtime + workspace + compiler tests (the generated `eunit_tests` set).
     # bt@*.beam files are findable via apps/beamtalk_stdlib/ebin/ (project app ebin

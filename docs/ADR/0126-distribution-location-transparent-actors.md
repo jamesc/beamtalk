@@ -807,10 +807,19 @@ reached" is never reported as "dead" or "alive":
   hands back its future at once. On a remote supervisor handle both failures
   raise the `node_down` every other handle call raises (`details` `reason`
   `#noconnection` or `#timeout`). On a node-qualified `{registered, Name,
-  Node}` ref whose node cannot be reached, `isAlive` raises `node_down`
-  instead of answering `false`.
+  Node}` ref whose node cannot answer, `isAlive` raises the same error a
+  remote pid's would (`node_down` or `timeout`) instead of answering `false`.
+- **One classification (BT-5729).** The lookup a `{registered, Name, Node}`
+  ref makes on `Node` maps its failure with the same rule as a remote pid's
+  `isAlive` (`beamtalk_pid:remote_failure_error/4`): a lost connection is
+  `node_down` and no answer in time is `timeout`. So the class does not
+  depend on the selector, on sync versus async, or on whether dispatch
+  events are on (which make a direct send resolve the name first).
 - `kill` answers `ok` only once a `'DOWN'` says the actor is gone; a
-  `noconnection` `'DOWN'` (the kill signal was lost) raises `node_down`.
+  `noconnection` `'DOWN'` (the kill signal was lost) raises `node_down`, and
+  no `'DOWN'` within 5000 ms raises `timeout`. Sent async to a remote actor,
+  `kill` and the stops below wait from a separate process, as `isAlive`
+  does, so the sender is never blocked on the remote wait (BT-5729).
 - `stop`, `stopWith:` and `stopWith:timeout:` raise (or, sent async, reject
   with) `node_down` when the node is unreachable and `timeout` when the actor
   has not finished stopping in time; any other failed stop stays

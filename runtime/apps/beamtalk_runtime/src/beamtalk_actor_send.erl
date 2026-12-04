@@ -77,6 +77,17 @@ them, so the send path costs the same number of calls as before the split.
         (S =:= 'onExit:' andalso length(A) =:= 1))
 ).
 
+%% BT-5729: the lifecycle selectors an async send to an actor on another node
+%% settles from a helper process (`settle_off_sender/5`), because each one
+%% waits on that node: `isAlive` for its answer, `kill` for the `'DOWN'`, and
+%% the stops for the actor to finish stopping. Matched with exact arity, as
+%% in `IS_LOCAL_LIFECYCLE`.
+-define(IS_REMOTE_WAITING_LIFECYCLE(S, A),
+    ((A =:= [] andalso (S =:= isAlive orelse S =:= kill orelse S =:= stop)) orelse
+        (S =:= 'stopWith:' andalso length(A) =:= 1) orelse
+        (S =:= 'stopWith:timeout:' andalso length(A) =:= 2))
+).
+
 -spec local_lifecycle(pid(), atom(), list()) -> {value, term()} | {error, #beamtalk_error{}}.
 
 local_lifecycle(ActorPid, isAlive, []) ->
@@ -165,14 +176,16 @@ start_exit_watcher(ActorPid, Block) ->
 %% ADR 0079 / ADR 0126: name-resolving proxy fan-out. Name-only selectors
 %% answer from the proxy itself; other selectors resolve the name to the
 %% currently-registered pid and re-enter the pid-based clauses below.
-async_send_impl({registered, _Name, Node} = Ref, isAlive, [], FuturePid, ClassHint) when
-    Node =/= node()
+async_send_impl({registered, _Name, Node} = Ref, Selector, Args, FuturePid, ClassHint) when
+    Node =/= node(), ?IS_REMOTE_WAITING_LIFECYCLE(Selector, Args)
 ->
-    %% A node-qualified ref's isAlive resolves the name on `Node`: off the
-    %% sender, as for a remote pid (BT-5192).
-    ask_alive_async(FuturePid, class_label(ClassHint), Node, fun() ->
-        case proxy_route(Ref, isAlive, []) of
-            {answer, Alive} -> {ok, Alive};
+    %% A node-qualified ref resolves the name on `Node`, and the selector then
+    %% waits on that node: both off the sender, as for a remote pid (BT-5192,
+    %% BT-5729).
+    settle_off_sender(FuturePid, class_label(ClassHint), Selector, Node, fun() ->
+        case proxy_route(Ref, Selector, Args) of
+            {answer, Value} -> {ok, Value};
+            {pid, Pid} -> remote_lifecycle(Pid, Selector, Args, ClassHint);
             {error, _} = Error -> Error
         end
     end);
@@ -187,14 +200,17 @@ async_send_impl(Ref, Selector, Args, FuturePid, ClassHint) when ?IS_PROXY_REF(Re
             beamtalk_future:reject(FuturePid, Error),
             ok
     end;
-async_send_impl(ActorPid, isAlive, [], FuturePid, ClassHint) when
-    is_pid(ActorPid), node(ActorPid) =/= node()
+async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) when
+    is_pid(ActorPid), node(ActorPid) =/= node(), ?IS_REMOTE_WAITING_LIFECYCLE(Selector, Args)
 ->
-    %% BT-5192: a remote isAlive asks the actor's node (up to the remote-call
-    %% timeout), off the sender; see ask_alive_async/4.
-    Class = class_label(ClassHint),
-    ask_alive_async(FuturePid, Class, node(ActorPid), fun() ->
-        beamtalk_pid:ask_alive(ActorPid, Class, isAlive)
+    %% BT-5192 / BT-5729: a remote isAlive asks the actor's node, a remote kill
+    %% waits for its 'DOWN' and a remote stop for the actor to stop (each up to
+    %% its timeout, `infinity` for `stopWith:timeout:`), so each is settled off
+    %% the sender; see settle_off_sender/5. A local actor's kill and stop stay
+    %% in the caller: a local stop of `self` must be deferred from the
+    %% caller's own dispatch (`beamtalk_actor:stop_actor/3`).
+    settle_off_sender(FuturePid, class_label(ClassHint), Selector, node(ActorPid), fun() ->
+        remote_lifecycle(ActorPid, Selector, Args, ClassHint)
     end);
 async_send_impl(ActorPid, Selector, Args, FuturePid, _ClassHint) when
     ?IS_LOCAL_LIFECYCLE(Selector, Args)
@@ -286,28 +302,53 @@ async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) ->
     end),
     ok.
 
-%% Settle `FuturePid` with `Ask()`'s `{ok, Alive}` / `{error, Error}` from a
-%% separate process, so an async `isAlive` that has to ask another node hands
-%% back its future at once instead of blocking the sender on the round trip
-%% (bounded by the remote-call timeout; the future's orphan cap is far longer).
-%% The future is settled on every path, including a raise.
--spec ask_alive_async(
-    pid(), atom(), node(), fun(() -> {ok, boolean()} | {error, #beamtalk_error{}})
+%% Settle `FuturePid` with `Run()`'s `{ok, Value}` / `{error, Error}` from a
+%% separate process, so an async lifecycle send that waits on another node
+%% (`IS_REMOTE_WAITING_LIFECYCLE`) hands back its future at once instead of
+%% blocking the sender (BT-5192, BT-5729). The future is settled on every
+%% path, including a raise.
+-spec settle_off_sender(
+    pid(), atom(), atom(), node(), fun(() -> {ok, term()} | {error, #beamtalk_error{}})
 ) -> ok.
-ask_alive_async(FuturePid, Class, Node, Ask) ->
+settle_off_sender(FuturePid, Class, Selector, Node, Run) ->
     _ = spawn(fun() ->
-        try Ask() of
-            {ok, Alive} -> beamtalk_future:resolve(FuturePid, Alive);
+        logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
+        try Run() of
+            {ok, Value} -> beamtalk_future:resolve(FuturePid, Value);
             {error, Error} -> beamtalk_future:reject(FuturePid, Error)
         catch
             ErrClass:Reason ->
                 beamtalk_future:reject(
                     FuturePid,
-                    beamtalk_pid:unexpected_answer_error(Class, isAlive, Node, {ErrClass, Reason})
+                    beamtalk_pid:unexpected_answer_error(Class, Selector, Node, {ErrClass, Reason})
                 )
         end
     end),
     ok.
+
+%% The outcome of a lifecycle selector that waits on a remote actor's node
+%% (`IS_REMOTE_WAITING_LIFECYCLE`), run by `settle_off_sender/5`. Each answer
+%% is the one the sync path gives for the same send.
+-spec remote_lifecycle(pid(), atom(), list(), atom() | undefined) ->
+    {ok, term()} | {error, #beamtalk_error{}}.
+remote_lifecycle(ActorPid, isAlive, [], ClassHint) ->
+    beamtalk_pid:ask_alive(ActorPid, class_label(ClassHint), isAlive);
+remote_lifecycle(ActorPid, kill, [], _ClassHint) ->
+    case kill_and_wait(ActorPid) of
+        ok -> {ok, ok};
+        {error, _} = Error -> Error
+    end;
+remote_lifecycle(ActorPid, stop, [], _ClassHint) ->
+    beamtalk_actor:stop_outcome(ActorPid, normal, ?STOP_TIMEOUT, stop);
+remote_lifecycle(ActorPid, 'stopWith:', [Reason], _ClassHint) ->
+    beamtalk_actor:stop_outcome(ActorPid, Reason, ?STOP_TIMEOUT, 'stopWith:');
+remote_lifecycle(ActorPid, 'stopWith:timeout:', [Reason, Timeout], _ClassHint) ->
+    case beamtalk_actor:is_stop_timeout(Timeout) of
+        true ->
+            beamtalk_actor:stop_outcome(ActorPid, Reason, Timeout, 'stopWith:timeout:');
+        false ->
+            {error, beamtalk_actor:stop_timeout_type_error('stopWith:timeout:')}
+    end.
 
 %% The class an error names for a send whose class hint may be absent.
 -spec class_label(atom() | undefined) -> atom().
@@ -981,34 +1022,40 @@ ADR 0126 §3: resolve a `{registered, Name, Node}` proxy's live pid.
 two-tuple `{registered, Name}` clauses already use — a node-qualified ref
 that happens to name the caller's own node (e.g. `named:on:` targeting the
 caller's node) needs no network hop. Otherwise resolves via `erpc:call/5`,
-which also surfaces a genuinely unreachable `Node` as `node_down` rather
-than letting the caller misreport it as `no_such_process` (the name may well
-be registered there — the node just cannot be asked).
+so a `Node` that cannot answer is `{failed, Failure}` rather than being
+misreported as `no_such_process` (the name may well be registered there — the
+node just cannot be asked).
+
+BT-5729: the failure is kept as `beamtalk_call_failure:erpc/5` classified it
+(`{node_down, Node}`, `timeout` or `{other, Reason}`), and mapped to its error
+by `beamtalk_pid:remote_failure_error/4`, the mapping a remote pid's
+`isAlive` uses. A node gone silent is therefore `timeout` here as it is for a
+direct send to `{Name, Node}` (`sync_call_registered/5`), so turning dispatch
+events on (which makes that send resolve first) does not change the class.
 """.
--spec resolve_remote_registered(atom(), node()) -> pid() | undefined | node_down.
+-spec resolve_remote_registered(atom(), node()) ->
+    pid() | undefined | {failed, beamtalk_call_failure:erpc_error()}.
 resolve_remote_registered(Name, Node) when Node =:= node() ->
     erlang:whereis(Name);
 resolve_remote_registered(Name, Node) ->
-    %% Every erpc-level failure (an unusual reason, or the remote
-    %% erlang:whereis/1 itself somehow raising) collapses to the same
-    %% node_down sentinel: this is a best-effort existence check, so "could
-    %% not determine" and "node unreachable" are the same actionable fact.
     case beamtalk_call_failure:erpc(Node, erlang, whereis, [Name], ?BT_REMOTE_CALL_TIMEOUT) of
         {ok, Pid} when is_pid(Pid) -> Pid;
         {ok, undefined} -> undefined;
         %% BT-5192: a name registered to a port names no actor.
         {ok, _NotAPid} -> undefined;
-        {error, _} -> node_down
+        {error, Failure} -> {failed, Failure}
     end.
 
 -doc """
 BT-4676: the one resolver for name-resolving proxy refs (ADR 0079, 0126).
 Answers the live pid, `undefined` when the name is not registered, or
-`{node_down, Node}` when a node-qualified ref cannot be resolved because
-`Node` is unreachable. Used by every send path (`async_send/4`, `cast_send/3`,
+`{unreachable, Node, Failure}` when a node-qualified ref cannot be resolved
+because `Node` did not answer (`Failure` as `beamtalk_call_failure:erpc/5`
+classified it; `remote_lookup_error/3` builds its error). Used by every send path (`async_send/4`, `cast_send/3`,
 `sync_send/3,4`) so the three ref shapes are handled in exactly one place.
 """.
--spec resolve_proxy(proxy_ref()) -> {ok, pid()} | undefined | {node_down, node()}.
+-spec resolve_proxy(proxy_ref()) ->
+    {ok, pid()} | undefined | {unreachable, node(), beamtalk_call_failure:erpc_error()}.
 resolve_proxy({registered, Name}) ->
     wrap_resolved(erlang:whereis(Name), undefined);
 resolve_proxy({registered, Name, Node}) ->
@@ -1016,12 +1063,21 @@ resolve_proxy({registered, Name, Node}) ->
 resolve_proxy({global, Name}) ->
     wrap_resolved(global:whereis_name(Name), undefined).
 
--spec wrap_resolved(pid() | undefined | node_down, node() | undefined) ->
-    {ok, pid()} | undefined | {node_down, node()}.
+-spec wrap_resolved(
+    pid() | undefined | {failed, beamtalk_call_failure:erpc_error()}, node() | undefined
+) ->
+    {ok, pid()} | undefined | {unreachable, node(), beamtalk_call_failure:erpc_error()}.
 
 wrap_resolved(Pid, _Node) when is_pid(Pid) -> {ok, Pid};
 wrap_resolved(undefined, _Node) -> undefined;
-wrap_resolved(node_down, Node) -> {node_down, Node}.
+wrap_resolved({failed, Failure}, Node) -> {unreachable, Node, Failure}.
+
+%% The error for a `{registered, Name, Node}` ref whose `Node` did not answer
+%% the lookup (BT-5729): one mapping for every selector.
+-spec remote_lookup_error(node(), beamtalk_call_failure:erpc_error(), atom()) ->
+    #beamtalk_error{}.
+remote_lookup_error(Node, Failure, Selector) ->
+    beamtalk_pid:remote_failure_error(unknown, Selector, Node, Failure).
 
 -doc """
 BT-4676: route a send through a proxy ref. Name-only selectors (`isAlive`,
@@ -1032,12 +1088,13 @@ how to deliver the outcome (resolve/reject a future, or raise).
 -spec proxy_route(proxy_ref(), atom(), list()) ->
     {answer, term()} | {pid, pid()} | {error, #beamtalk_error{}}.
 proxy_route(Ref, isAlive, []) ->
-    %% BT-5192: an unreachable node cannot tell whether the name is registered,
-    %% so it is `node_down`, never `false`, as for a remote pid's isAlive.
+    %% BT-5192: a node that cannot answer cannot tell whether the name is
+    %% registered, so it is an error (`node_down` or `timeout`), never
+    %% `false`, as for a remote pid's isAlive.
     case resolve_proxy(Ref) of
         {ok, _Pid} -> {answer, true};
         undefined -> {answer, false};
-        {node_down, Node} -> {error, node_down_error_record(Node, isAlive)}
+        {unreachable, Node, Failure} -> {error, remote_lookup_error(Node, Failure, isAlive)}
     end;
 proxy_route(_Ref, isRegistered, []) ->
     {answer, true};
@@ -1064,7 +1121,7 @@ resolve_or_error(Ref, Selector) ->
     case resolve_proxy(Ref) of
         {ok, Pid} -> {ok, Pid};
         undefined -> {error, no_such_process_error(Ref, Selector)};
-        {node_down, Node} -> {error, node_down_error_record(Node, Selector)}
+        {unreachable, Node, Failure} -> {error, remote_lookup_error(Node, Failure, Selector)}
     end.
 
 -doc """

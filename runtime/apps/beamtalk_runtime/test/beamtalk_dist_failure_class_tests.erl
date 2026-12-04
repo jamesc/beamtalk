@@ -1,0 +1,253 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_dist_failure_class_tests).
+
+%%% **DDD Context:** Actor System Context
+
+-moduledoc """
+BT-5729: one error class for a remote failure, whatever the selector, the
+send path or tracing (ADR 0126 §7.1).
+
+A table of sends to an actor on a peer node, by remote pid and by
+`{registered, Name, Node}` ref: `isAlive`, `kill`, `stop`, `monitor`, a sync
+send and an async send, each sync and async where both exist. Every row runs
+under each failure condition, with dispatch events off and on (`Tracing
+enable` turns them on, and a direct registered send then resolves first):
+
+- the peer is **silent** (its OS process is stopped with `SIGSTOP`, so the
+  connection stays up and nothing answers) → `timeout`;
+- the peer is **partitioned** (`beamtalk_dist_test_helper:partition/1`) →
+  `node_down`.
+
+Each condition's rows run in parallel, so the silent rows cost one remote
+timeout, not one each. A second test checks that async `kill` and `stop` to
+a silent node hand back their future at once rather than blocking the
+sender until the remote wait runs out.
+
+`monitor` on a remote pid makes no remote call (the `'DOWN'` carries
+`noconnection`), so it has no row; on a ref it resolves the name first.
+`SIGSTOP` needs a Unix host; these tests are skipped on Windows.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include("beamtalk.hrl").
+
+setup() ->
+    {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt5729_failure_class"),
+    {ok, _Started} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    OsPid = rpc:call(PeerNode, os, getpid, []),
+    {Peer, PeerNode, OsPid}.
+
+cleanup({Peer, PeerNode, OsPid}) ->
+    %% A failed test can leave the peer stopped or partitioned; never leak it.
+    resume(OsPid),
+    _ = beamtalk_telemetry:disable_dispatch_events(),
+    try
+        beamtalk_dist_test_helper:heal(Peer, PeerNode)
+    catch
+        _:_ -> ok
+    end,
+    beamtalk_dist_test_helper:stop_peer(Peer).
+
+failure_class_test_() ->
+    case os:type() of
+        {win32, _} ->
+            [];
+        _ ->
+            {timeout, 300,
+                {setup, fun setup/0, fun cleanup/1, fun({Peer, PeerNode, OsPid}) ->
+                    [
+                        {timeout, 120,
+                            {"a silent node is timeout for every selector and path", fun() ->
+                                silent_node_is_timeout(PeerNode, OsPid)
+                            end}},
+                        {timeout, 120,
+                            {"a partitioned node is node_down for every selector and path",
+                                fun() ->
+                                    partitioned_node_is_node_down(Peer, PeerNode)
+                                end}},
+                        {timeout, 60,
+                            {"async kill and stop to a silent node do not block the sender",
+                                fun() ->
+                                    async_kill_and_stop_do_not_block(PeerNode, OsPid)
+                                end}}
+                    ]
+                end}}
+    end.
+
+%%====================================================================
+%% The table
+%%====================================================================
+
+%% Every row: {Label, Send}. `Send` gets the target (a remote pid or a
+%% `{registered, Name, Node}` ref) and answers its result or raises.
+rows() ->
+    [
+        {"sync isAlive", fun(T) -> beamtalk_actor:sync_send(T, isAlive, []) end},
+        {"async isAlive", fun(T) -> async(T, isAlive, []) end},
+        {"sync kill", fun(T) -> beamtalk_actor:sync_send(T, kill, []) end},
+        {"async kill", fun(T) -> async(T, kill, []) end},
+        {"sync stop", fun(T) -> beamtalk_actor:sync_send(T, stop, []) end},
+        {"async stop", fun(T) -> async(T, stop, []) end},
+        {"sync stopWith:", fun(T) -> beamtalk_actor:sync_send(T, 'stopWith:', [normal]) end},
+        {"async stopWith:timeout:", fun(T) ->
+            async(T, 'stopWith:timeout:', [normal, 5000])
+        end},
+        {"sync send", fun(T) -> beamtalk_actor:sync_send(T, getValue, []) end},
+        {"sync send with timeout", fun(T) ->
+            beamtalk_actor:sync_send(T, getValue, [], 5000)
+        end}
+    ].
+
+%% Rows that only a ref has: on a pid, `monitor` makes no remote call, and an
+%% async send is refused before anything is sent (`unsupported_operation`).
+ref_only_rows() ->
+    [
+        {"sync monitor", fun(T) -> beamtalk_actor:sync_send(T, monitor, []) end},
+        {"async monitor", fun(T) -> async(T, monitor, []) end},
+        {"async send", fun(T) -> async(T, getValue, []) end}
+    ].
+
+async(Target, Selector, Args) ->
+    Future = beamtalk_future:new(),
+    ok = beamtalk_actor:async_send(Target, Selector, Args, Future),
+    beamtalk_future:await(Future, 30000).
+
+%% One fresh, named actor on the peer per row and target, so a kill or stop
+%% that lands after the condition clears cannot affect another row.
+cases(PeerNode) ->
+    Rows =
+        [{L, pid, S} || {L, S} <- rows()] ++
+            [{L, ref, S} || {L, S} <- rows() ++ ref_only_rows()],
+    [
+        {Mode, Label, Kind, target(Kind, PeerNode), Send}
+     || Mode <- [off, on], {Label, Kind, Send} <- Rows
+    ].
+
+target(Kind, PeerNode) ->
+    Name = beamtalk_test_unique:atom("bt5729_row"),
+    {ok, Pid} = rpc:call(PeerNode, test_counter, start, [0]),
+    true = rpc:call(PeerNode, erlang, register, [Name, Pid]),
+    case Kind of
+        pid -> Pid;
+        ref -> {registered, Name, PeerNode}
+    end.
+
+%% Run every case with dispatch events as its mode says: first all `off`
+%% rows in parallel, then all `on` rows. Answers [{Mode, Label, Kind, Class}].
+run_cases(Cases) ->
+    lists:append([run_mode(M, [C || {CM, _, _, _, _} = C <- Cases, CM =:= M]) || M <- [off, on]]).
+
+run_mode(Mode, Cases) ->
+    ok =
+        case Mode of
+            off -> beamtalk_telemetry:disable_dispatch_events();
+            on -> beamtalk_telemetry:enable_dispatch_events()
+        end,
+    try
+        Self = self(),
+        Refs = [
+            begin
+                Ref = make_ref(),
+                _ = spawn(fun() -> Self ! {Ref, outcome(fun() -> Send(Target) end)} end),
+                {Ref, {Mode, Label, Kind}}
+            end
+         || {_, Label, Kind, Target, Send} <- Cases
+        ],
+        [
+            receive
+                {Ref, Class} -> {M, L, K, Class}
+            after 60000 -> {M, L, K, no_answer}
+            end
+         || {Ref, {M, L, K}} <- Refs
+        ]
+    after
+        ok = beamtalk_telemetry:disable_dispatch_events()
+    end.
+
+%% The error class a send raised (sync) or its future was rejected with
+%% (async), or `{answered, Value}`.
+outcome(Fun) ->
+    try Fun() of
+        Value -> {answered, Value}
+    catch
+        error:#beamtalk_error{kind = Kind} -> Kind;
+        error:#{error := #beamtalk_error{kind = Kind}} -> Kind;
+        throw:{future_rejected, #beamtalk_error{kind = Kind}} -> Kind;
+        Class:Reason -> {raised, Class, Reason}
+    end.
+
+assert_all(Expected, Results) ->
+    Wrong = [R || {_, _, _, Class} = R <- Results, Class =/= Expected],
+    ?assertEqual([], Wrong).
+
+%%====================================================================
+%% Conditions
+%%====================================================================
+
+silent_node_is_timeout(PeerNode, OsPid) ->
+    Cases = cases(PeerNode),
+    silence(OsPid),
+    Results =
+        try
+            run_cases(Cases)
+        after
+            resume(OsPid)
+        end,
+    assert_all(timeout, Results).
+
+partitioned_node_is_node_down(Peer, PeerNode) ->
+    Cases = cases(PeerNode),
+    ok = beamtalk_dist_test_helper:partition(PeerNode),
+    Results =
+        try
+            run_cases(Cases)
+        after
+            ok = beamtalk_dist_test_helper:heal(Peer, PeerNode)
+        end,
+    assert_all(node_down, Results).
+
+%% An async kill or stop to a silent node waits on that node for up to its
+%% timeout (5 s); the sender gets its future back at once, and the future is
+%% rejected with `timeout` once the wait runs out.
+async_kill_and_stop_do_not_block(PeerNode, OsPid) ->
+    Sends = [
+        {Kind, Selector, Args}
+     || Kind <- [pid, ref],
+        {Selector, Args} <- [
+            {kill, []}, {stop, []}, {'stopWith:', [normal]}, {'stopWith:timeout:', [normal, 5000]}
+        ]
+    ],
+    Targets = [{target(Kind, PeerNode), Selector, Args} || {Kind, Selector, Args} <- Sends],
+    silence(OsPid),
+    try
+        Futures = [
+            begin
+                Future = beamtalk_future:new(),
+                Start = erlang:monotonic_time(millisecond),
+                ok = beamtalk_actor:async_send(Target, Selector, Args, Future),
+                Elapsed = erlang:monotonic_time(millisecond) - Start,
+                ?assert(Elapsed < 1000, {Target, Selector, blocked_ms, Elapsed}),
+                {Target, Selector, Future}
+            end
+         || {Target, Selector, Args} <- Targets
+        ],
+        Classes = [
+            {T, S, outcome(fun() -> beamtalk_future:await(F, 30000) end)}
+         || {T, S, F} <- Futures
+        ],
+        ?assertEqual([], [C || {_, _, Class} = C <- Classes, Class =/= timeout])
+    after
+        resume(OsPid)
+    end.
+
+%% Stop the peer's OS process: the connection stays up and nothing answers,
+%% as across a partition the net tick has not noticed yet.
+silence(OsPid) ->
+    _ = os:cmd("kill -STOP " ++ OsPid),
+    ok.
+
+resume(OsPid) ->
+    _ = os:cmd("kill -CONT " ++ OsPid),
+    ok.

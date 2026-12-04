@@ -58,6 +58,7 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     stop_peer/1,
     partition/1,
     heal/2,
+    epmd_port/0,
     unreachable_pid/1
 ]).
 
@@ -98,16 +99,24 @@ peer_cookie() ->
 
 -doc """
 Make this (test) node distributed if it isn't already. Starts epmd first
-(idempotent: `epmd -daemon` against an epmd that is already listening on
-4369 just logs and exits 0), then `net_kernel:start/1` with a unique short
-name so repeated `just test` runs and parallel CI jobs on the same host
-never collide on a stale node name. No-op (returns the existing node name)
-if this node is already distributed.
+(idempotent: `epmd -daemon` against an epmd already listening on the port
+just logs and exits 0), then `net_kernel:start/1` with a unique short name
+so repeated `just test` runs and parallel CI jobs on the same host never
+collide on a stale node name. No-op (returns the existing node name) if this
+node is already distributed.
+
+BT-5729: the test node and its peers use a private epmd, never the host's
+shared one on 4369 (`epmd_port/0`), so a test run neither depends on nor
+registers names in the epmd every other Erlang node on the host uses. The
+port comes from this node's `-epmd_port` argument, which `erl` sets from
+`ERL_EPMD_PORT` (`just test-runtime` and the other EUnit recipes set it); a
+node started without one fails here with `{shared_epmd_port, Hint}`.
 """.
 -spec ensure_distribution() -> node().
 ensure_distribution() ->
     case node() of
         'nonode@nohost' ->
+            _ = epmd_port(),
             ensure_epmd(),
             Name = unique_node_name("beamtalk_dist_test"),
             case net_kernel:start([Name, shortnames]) of
@@ -240,7 +249,15 @@ start_peer(NamePrefix, Opts) ->
     true = erlang:set_cookie(list_to_atom(atom_to_list(PeerName) ++ "@" ++ Host), PeerCookie),
     %% Warning level so an ERTS dist-rejection warning on the peer shows (BT-3937).
     CookieArgs = [
-        "-setcookie", atom_to_list(PeerCookie), "-kernel", "logger_level", "warning"
+        "-setcookie",
+        atom_to_list(PeerCookie),
+        "-kernel",
+        "logger_level",
+        "warning",
+        %% BT-5729: the peer registers with, and looks nodes up in, this
+        %% node's private epmd.
+        "-epmd_port",
+        integer_to_list(epmd_port())
     ],
     ExtraArgs = maps:get(extra_args, Opts, []),
     PeerOpts0 = #{
@@ -417,8 +434,32 @@ itself never *introduces* one.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
-    _ = os:cmd("ERL_EPMD_ADDRESS=127.0.0.1 epmd -daemon"),
+    _ = os:cmd("ERL_EPMD_ADDRESS=127.0.0.1 epmd -daemon -port " ++ integer_to_list(epmd_port())),
     ok.
+
+-doc """
+The private epmd port this test node uses (BT-5729): its `-epmd_port`
+argument (`erl` sets it from `ERL_EPMD_PORT`). Fails with
+`{shared_epmd_port, Hint}` when the node has none, or names the shared 4369:
+a two-node test must not register in, or depend on, the host's shared epmd.
+""".
+-spec epmd_port() -> pos_integer().
+epmd_port() ->
+    Port =
+        case init:get_argument(epmd_port) of
+            {ok, [[PortStr | _] | _]} -> list_to_integer(PortStr);
+            error -> 4369
+        end,
+    case Port of
+        4369 ->
+            error(
+                {shared_epmd_port,
+                    "two-node tests need a private epmd: set ERL_EPMD_PORT to a free port "
+                    "other than 4369 (just test-runtime does)"}
+            );
+        _ ->
+            Port
+    end.
 
 -doc """
 Partition this node from `PeerNode` (BT-5192): the peer keeps running, but
