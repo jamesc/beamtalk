@@ -41,9 +41,10 @@ fn assert_evaluated_piped_input(what: &str, out: &std::process::Output) {
             panic!("{what}: `1 + 1` was not answered with 2 on its own line\n{both}")
         });
     let lines: Vec<&str> = stdout.lines().collect();
+    // The prompt the input answered, ended on its own line just before it.
     assert!(
-        lines[..value_at].iter().any(|l| l.contains("> ")),
-        "{what}: no prompt before the value\n{both}"
+        value_at > 0 && lines[value_at - 1].trim_end() == ">",
+        "{what}: the line before the value is not the bare `> ` prompt\n{both}"
     );
     let after_value = lines[value_at + 1..].join("\n");
     assert!(
