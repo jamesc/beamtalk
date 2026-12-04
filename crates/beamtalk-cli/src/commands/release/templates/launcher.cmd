@@ -111,7 +111,14 @@ if "!RELEASE_COOKIE:~0,1!"=="-" goto :cookie_dash
 if "!RELEASE_COOKIE:~0,1!"=="+" goto :cookie_dash
 rem `set /p "=..."` (export_cookie) cannot write a value starting with `=`.
 if "!RELEASE_COOKIE:~0,1!"=="=" goto :cookie_equals
+rem BT-5744: OTP's `auth` turns the cookie file into an atom, which holds at
+rem most 255 characters; a longer cookie crashes the node at boot (and the
+rem crash report prints it). A 256th character means it is too long.
+if not "!RELEASE_COOKIE:~255,1!"=="" goto :cookie_long
 goto :cookie_ok
+:cookie_long
+echo error: RELEASE_COOKIE must be at most 255 characters 1>&2
+exit /b 2
 :cookie_dash
 echo error: RELEASE_COOKIE must not start with '-' or '+' 1>&2
 exit /b 2

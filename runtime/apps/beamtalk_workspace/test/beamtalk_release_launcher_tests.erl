@@ -34,6 +34,31 @@ rpc_entry_unknown_class_hint_is_release_specific_test() ->
         [<<"repl">>, <<"--connect">>, <<"beamtalk run">>, <<"workspace">>]
     ).
 
+%% BT-5744: `ping` against a node on an older release, which has no
+%% `boot_complete/0` (the call is `undef` there), reports it running and exits
+%% 0: it answered distribution and has no readiness check to wait for.
+ping_readiness_older_release_without_boot_complete_is_running_test() ->
+    Undef =
+        {badrpc,
+            {'EXIT',
+                {undef, [{beamtalk_release_launcher, boot_complete, [], []}]}}},
+    {Code, Device, Message} = beamtalk_release_launcher:ping_readiness("orders@localhost", Undef),
+    ?assertEqual({0, standard_io}, {Code, Device}),
+    Text = unicode:characters_to_binary(Message),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"is running (pong)">>)),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"older release">>)).
+
+ping_readiness_reports_ready_starting_and_unreachable_test() ->
+    ?assertMatch({0, standard_io, _}, beamtalk_release_launcher:ping_readiness("n@h", true)),
+    ?assertMatch({1, standard_error, _}, beamtalk_release_launcher:ping_readiness("n@h", false)),
+    %% The node went away between the ping and the readiness call.
+    {1, standard_error, Gone} =
+        beamtalk_release_launcher:ping_readiness("n@h", {badrpc, nodedown}),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(unicode:characters_to_binary(Gone), <<"boot status is unavailable">>)
+    ).
+
 %% BT-5377: `rpc` prints a Beamtalk value as its print string, a plain Erlang
 %% term (`releaseInfo`'s map) in Erlang term format.
 render_result_string_is_its_print_string_test() ->

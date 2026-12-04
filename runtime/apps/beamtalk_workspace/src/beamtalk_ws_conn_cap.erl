@@ -15,13 +15,24 @@ WebSockets at all. This module counts them itself, in two budgets:
 
 * **pre-auth** (`ws_max_preauth_connections`, default 32): sockets that have
   not authenticated yet. When it is full, a new socket evicts the *oldest*
-  unauthenticated one instead of being refused, so idle unauthenticated
-  sockets cannot lock a real client out: an attacker would have to open them
-  faster than the client's one-round-trip auth completes. The evicted handler
-  gets `{beamtalk_ws_conn_cap, evicted}` and closes.
+  unauthenticated one instead of being refused. The evicted handler gets
+  `{beamtalk_ws_conn_cap, evicted}` and closes when it next reads its mailbox.
 * **authenticated** (`ws_max_connections`, default 256): a socket moves here
   on successful auth (`promote/0`). Authenticated sockets are never evicted;
   over this cap the socket is refused.
+
+Eviction only takes a pre-auth *slot*; it never refuses a correct auth
+(BT-5744). A handler processes its frames and the eviction notice in arrival
+order, so an auth frame it has already received is checked before the notice
+is read, and `promote/0` admits it even if its pre-auth row was taken in the
+meantime (the authenticated budget is the only limit it is held to); the late
+notice is then ignored. What eviction does bound is a socket that has sent
+nothing yet: a flood of more than `ws_max_preauth_connections` new sockets
+inside one client's round trip still closes that client before its auth
+frame arrives. Idle unauthenticated sockets therefore cannot lock out a client
+that opens its connection and authenticates; only a sustained flood faster
+than that round trip can, which is what the budget trades for not refusing
+new sockets outright.
 
 The handler takes a pre-auth slot in `websocket_init/1` and gives back
 whatever it holds in `terminate/3` (both run in the process that owns the
@@ -123,10 +134,12 @@ acquire() ->
 -doc """
 Move the calling process from the pre-auth budget to the authenticated one,
 after a successful auth. `{error, at_capacity}` when the authenticated budget
-is full; `{error, evicted}` when the slot was taken by an eviction first.
-Either way the caller keeps nothing it must release beyond `release/0`.
+is full; the caller then keeps nothing it must release beyond `release/0`.
+A caller whose pre-auth slot was taken by an eviction while its auth was in
+flight is still admitted (BT-5744): the evictor keeps the pre-auth count, and
+the caller gets an authenticated row of its own.
 """.
--spec promote() -> ok | {error, at_capacity | evicted}.
+-spec promote() -> ok | {error, at_capacity}.
 promote() ->
     case ets:whereis(?TABLE) of
         undefined ->
@@ -136,7 +149,10 @@ promote() ->
                 {error, at_capacity} ->
                     {error, at_capacity};
                 ok ->
-                    %% Only a pre-auth row moves; an evictor may have taken it.
+                    %% Only a pre-auth row moves. An evictor may have taken it
+                    %% (and its count) while this auth was in flight: the
+                    %% socket authenticated all the same, so it gets a fresh
+                    %% authenticated row for the count just reserved.
                     Self = self(),
                     case
                         ets:select_replace(?TABLE, [
@@ -147,8 +163,10 @@ promote() ->
                             _ = ets:update_counter(?TABLE, {count, pre_auth}, -1),
                             ok;
                         0 ->
-                            _ = ets:update_counter(?TABLE, {count, authenticated}, -1),
-                            {error, evicted}
+                            true = ets:insert(
+                                ?TABLE, {Self, authenticated, erlang:monotonic_time()}
+                            ),
+                            ok
                     end
             end
     end.

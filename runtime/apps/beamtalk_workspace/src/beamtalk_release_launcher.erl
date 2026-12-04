@@ -86,6 +86,7 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
     rpc_client_main/0,
     entry_words/1,
     ping_client_main/0,
+    ping_readiness/2,
     stop_client_main/0,
     tls_preflight_main/0,
     tls_preflight/2,
@@ -473,6 +474,8 @@ rpc_client_words([]) -> [].
 `init:get_plain_arguments/0` to be `[NodeStr]`. Exit code reflects the
 result — `0` for `pong`, `1` for `pang` (ADR 0125 §1.7), and also `1` while the
 node answers distribution but has not finished booting (`boot_complete/0`).
+A node on an older release without `boot_complete/0` is reported running
+(`ping_readiness/2`).
 """.
 -spec ping_client_main() -> no_return().
 ping_client_main() ->
@@ -484,28 +487,10 @@ ping_client_main() ->
                     %% Distribution answers well before the release has
                     %% booted; only report `pong` once its classes are
                     %% registered (BT-5406).
-                    case rpc:call(Node, ?MODULE, boot_complete, [], ?PING_READY_TIMEOUT_MS) of
-                        true ->
-                            io:format("~s is running (pong)~n", [NodeStr]),
-                            erlang:halt(0);
-                        false ->
-                            io:format(
-                                standard_error,
-                                "~s is starting (not ready yet; its applications are still booting)~n",
-                                [NodeStr]
-                            ),
-                            erlang:halt(1);
-                        Other ->
-                            %% e.g. `{badrpc, _}`: the node went away between
-                            %% the two calls, or answered without a readiness
-                            %% check. Say so rather than calling it "starting".
-                            io:format(
-                                standard_error,
-                                "~s answered but its boot status is unavailable: ~tp~n",
-                                [NodeStr, Other]
-                            ),
-                            erlang:halt(1)
-                    end;
+                    Ready = rpc:call(Node, ?MODULE, boot_complete, [], ?PING_READY_TIMEOUT_MS),
+                    {Code, Device, Message} = ping_readiness(NodeStr, Ready),
+                    io:put_chars(Device, Message),
+                    erlang:halt(Code);
                 pang ->
                     io:format(standard_error, "~s is not running (pang)~n", [NodeStr]),
                     erlang:halt(1)
@@ -513,6 +498,35 @@ ping_client_main() ->
         _ ->
             erlang:halt(2)
     end.
+
+-doc """
+What `ping` reports for `NodeStr`, a node that answered distribution, given
+its answer to `boot_complete/0`: `{ExitCode, Device, Message}`.
+""".
+-spec ping_readiness(string(), term()) ->
+    {0 | 1, standard_io | standard_error, unicode:chardata()}.
+ping_readiness(NodeStr, true) ->
+    {0, standard_io, io_lib:format("~s is running (pong)~n", [NodeStr])};
+ping_readiness(NodeStr, false) ->
+    {1, standard_error,
+        io_lib:format(
+            "~s is starting (not ready yet; its applications are still booting)~n", [NodeStr]
+        )};
+ping_readiness(NodeStr, {badrpc, {'EXIT', {undef, [{?MODULE, boot_complete, [], _} | _]}}}) ->
+    %% BT-5744: a node on an older release, from before `boot_complete/0`
+    %% (BT-5406). It answered distribution and has no readiness check to wait
+    %% for, so it is running.
+    {0, standard_io,
+        io_lib:format(
+            "~s is running (pong; an older release that does not report boot status)~n",
+            [NodeStr]
+        )};
+ping_readiness(NodeStr, Other) ->
+    %% e.g. `{badrpc, _}`: the node went away between the two calls, or
+    %% answered without a readiness check. Say so rather than calling it
+    %% "starting".
+    {1, standard_error,
+        io_lib:format("~s answered but its boot status is unavailable: ~tp~n", [NodeStr, Other])}.
 
 -doc """
 `bin/<name> stop`'s Erlang-side entry point. Expects

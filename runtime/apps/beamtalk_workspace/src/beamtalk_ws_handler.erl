@@ -765,7 +765,9 @@ handle_auth_message(Decoded, State) ->
 -doc """
 Take an authenticated connection slot, then start or resume the session
 (BT-5185). The slot comes first, so a socket refused at the authenticated cap
-(or evicted from the pre-auth budget meanwhile) never starts a session.
+never starts a session. A socket evicted from the pre-auth budget while this
+auth was in flight is still admitted (BT-5744); the eviction notice that
+follows finds it authenticated and is ignored.
 """.
 -spec admit_and_start(binary() | undefined, map(), #ws_state{}) -> {list(), #ws_state{}}.
 admit_and_start(ResumeId, Meta, State) ->
@@ -778,10 +780,7 @@ admit_and_start(ResumeId, Meta, State) ->
                 limit => beamtalk_ws_conn_cap:limit(),
                 domain => [beamtalk, runtime]
             }),
-            {[{close, 1013, <<"Too many connections">>}], State};
-        {error, evicted} ->
-            %% Evicted from the pre-auth budget while this auth was in flight.
-            {[{close, 1013, <<"Too many unauthenticated connections">>}], State}
+            {[{close, 1013, <<"Too many connections">>}], State}
     end.
 
 -doc """
