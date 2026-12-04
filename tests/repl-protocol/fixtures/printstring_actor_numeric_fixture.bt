@@ -5,4 +5,5 @@
 // falls back to Actor(Class, pid).
 
 Actor subclass: NumericLabelActor
+
   printString => 42
