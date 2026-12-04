@@ -105,3 +105,75 @@ fn workspace_attach_evaluates_piped_input_bt_5702() {
         .expect("run beamtalk workspace attach");
     assert_evaluated_piped_input("workspace attach", &out);
 }
+
+/// The index of the line of `text` that is exactly `value`, as uat looks for
+/// a REPL's answer (`/^value\r?$/m`): a value printed on the prompt's line
+/// (`> 2`) does not count (BT-5752).
+fn own_line(text: &str, value: &str) -> Option<usize> {
+    text.lines()
+        .position(|l| l.strip_suffix('\r').unwrap_or(l) == value)
+}
+
+/// uat J10 `repl --workspace attaches and evaluates` and `a second shell:
+/// workspace attach sees the same bindings` (BT-5752): each value is on a line
+/// of its own, a `Workspace bind:as:` binding is seen from the second shell,
+/// and the first shell's `:=` binding is not.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn repl_workspace_then_attach_share_workspace_bindings_bt_5752() {
+    let project = cli_common::fixture_project();
+    let name = format!("bt5752-{}", std::process::id());
+    let _stop = cli_common::WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: Some(name.clone()),
+    };
+    let created = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["workspace", "create", &name, "--background"])
+        .timeout(std::time::Duration::from_mins(3))
+        .output()
+        .expect("run beamtalk workspace create");
+    assert!(
+        created.status.success(),
+        "workspace create failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let session = |args: &[&str], keys: &str| {
+        let out = cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(args)
+            .write_stdin(keys)
+            .timeout(std::time::Duration::from_mins(2))
+            .output()
+            .expect("run a piped REPL session");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let both = format!(
+            "--- stdout ---\n{stdout}\n--- stderr ---\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(0), "{args:?} must exit 0\n{both}");
+        (stdout, both)
+    };
+
+    let (first, both) = session(
+        &["repl", "--workspace", &name],
+        "j10local := 424200 + 42\rWorkspace bind: j10local as: #j10shared\rj10local\r",
+    );
+    assert!(
+        own_line(&first, "424242").is_some(),
+        "repl --workspace: 424242 is not on its own line\n{both}"
+    );
+
+    let (second, both) = session(&["workspace", "attach", &name], "j10shared + 1\rj10local\r");
+    assert!(
+        own_line(&second, "424243").is_some(),
+        "workspace attach: the workspace binding is not seen (424243 on its own line)\n{both}"
+    );
+    assert!(
+        own_line(&second, "424242").is_none(),
+        "workspace attach: the first shell's := binding leaked\n{both}"
+    );
+}
