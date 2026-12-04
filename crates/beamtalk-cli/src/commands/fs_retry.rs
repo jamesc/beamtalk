@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 /// How long [`rename_retrying`] keeps retrying a transient failure. Long
 /// enough for an antivirus scan of a freshly cloned registry index; short
-/// enough that a real permission problem is still reported promptly.
+/// enough that a real permission problem (which Windows also reports as
+/// `ERROR_ACCESS_DENIED`, indistinguishable from an open handle) is still
+/// reported well inside a client's start-up timeout.
 const RETRY_FOR: Duration = Duration::from_secs(10);
 
 /// The pause between attempts.
@@ -44,9 +46,25 @@ pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     retry_transient(RETRY_FOR, || std::fs::rename(from, to))
 }
 
+/// [`std::fs::remove_dir_all`], retried like [`rename_retrying`]. A retry
+/// carries on from what the last attempt already removed.
+///
+/// # Errors
+///
+/// The last removal error, as for [`rename_retrying`] (a missing directory
+/// is `NotFound`, at once).
+pub(crate) fn remove_dir_all_retrying(dir: &Path) -> std::io::Result<()> {
+    retry_transient(RETRY_FOR, || std::fs::remove_dir_all(dir))
+}
+
 /// Run `op` until it succeeds, fails with a non-transient error, or `budget`
-/// has passed.
-fn retry_transient<T>(
+/// has passed: the one retry loop for [transient Windows
+/// errors](is_transient_windows_error).
+///
+/// # Errors
+///
+/// `op`'s last error.
+pub(crate) fn retry_transient<T>(
     budget: Duration,
     mut op: impl FnMut() -> std::io::Result<T>,
 ) -> std::io::Result<T> {

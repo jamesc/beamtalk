@@ -74,7 +74,7 @@ use std::fmt::Write as _;
 use std::process::Command;
 use tracing::{debug, info, warn};
 
-use crate::commands::fs_retry::rename_retrying;
+use crate::commands::fs_retry::{remove_dir_all_retrying, rename_retrying};
 use crate::diagnostic::with_help;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest::RegistryConfig;
@@ -683,12 +683,14 @@ fn recover_orphaned_index(index_dir: &Utf8Path) {
 /// either directory (BT-5651): on Windows a concurrent beamtalk reading the
 /// index outside the cache lock, or an antivirus scanning the fresh clone,
 /// makes the rename fail at once with "Access is denied" until it closes.
+/// Clearing `index.previous` waits the same way: a leftover one would make
+/// the next swap's move-aside fail (a rename onto an existing directory).
 fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
     let rename =
         |from: &Utf8Path, to: &Utf8Path| rename_retrying(from.as_std_path(), to.as_std_path());
     if index_dir.exists() {
         let previous = index_dir.with_extension("previous");
-        let _ = std::fs::remove_dir_all(&previous);
+        let _ = remove_dir_all_retrying(previous.as_std_path());
         rename(index_dir, &previous)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
@@ -700,7 +702,7 @@ fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
             let _ = rename(&previous, index_dir);
             return result;
         }
-        let _ = std::fs::remove_dir_all(&previous);
+        let _ = remove_dir_all_retrying(previous.as_std_path());
         return Ok(());
     }
 
