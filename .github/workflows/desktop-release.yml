@@ -74,13 +74,13 @@
 #                     latest. Publishing them is the last check before that,
 #                     re-hashing every attached `beamtalk-desktop-*` installer
 #                     against its sidecar (scripts/ci/verify-release-assets.sh).
-#                     Callable only from promote.yml once RELEASE_PUBLISH_MODE=
-#                     promote (scripts/ci/publish-guard.sh). A future store
+#                     Callable only from promote.yml, and only while
+#                     RELEASE_PUBLISH_MODE=promote (scripts/ci/publish-guard.sh). A future store
 #                     upload (e.g. a signed update feed) belongs in this half.
 #
 # Trigger modes (mirrors liveview-release.yml):
 #   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
-#   - workflow_call: release.yml (build-and-attach; interim publish) and
+#   - workflow_call: release.yml (build-and-attach) and
 #     promote.yml (publish, BT-5315).
 #
 # Related: liveview-release.yml (the bt_attach release this lane bundles),
