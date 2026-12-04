@@ -20,8 +20,9 @@
 #   * `run_id` is a completed, successful gate.yml run on uat's main, started
 #     by a repository_dispatch, for this exact version;
 #   * that run's own record of what it tested, the manifest.json in its
-#     `beamtalk-artifact-<run_id>-<attempt>` artifact (uat's resolve job hashes
-#     every asset it downloads), names this tag, version, sha and image and
+#     `beamtalk-manifest-<run_id>-<attempt>` artifact (or, for a run from before
+#     beamtalk-uat #109, its `beamtalk-artifact-<run_id>-<attempt>` bundle; uat's
+#     resolve job hashes every asset it downloads), names this tag, version, sha and image and
 #     exactly the payload's asset hashes (BT-5713). The payload only points at
 #     the run; the run's manifest is what the release is held to;
 #   * `rc-<sha>` resolves to `ide_image` (skipped when it is null);
@@ -124,8 +125,8 @@ jobs:
   verify:
     needs: publish-mode
     runs-on: ubuntu-24.04
-    # The Gate run's resolve artifact holds every tested asset, so its manifest
-    # costs one more download of the release's bytes on top of the re-hash.
+    # The Gate run's manifest is a few KB (beamtalk-manifest-*); only a run from
+    # before beamtalk-uat #109 costs a download of its whole resolve bundle.
     timeout-minutes: 45
     permissions:
       contents: read # read the release and download its assets

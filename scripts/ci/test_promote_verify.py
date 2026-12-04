@@ -13,9 +13,11 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 import promote_verify as pv
 
@@ -442,6 +444,150 @@ class VerifyTest(unittest.TestCase):
         self.verify()
         self.assertEqual(self.gh.manifest_reads, [])
 
+    # ── the manifest-only artifact (BT-5759, beamtalk-uat #109) ──
+
+    def add_manifest_artifact(self, attempt=1, manifest=None, aid=None):
+        aid = aid or 910 + attempt
+        name = f"beamtalk-manifest-{RUN_ID}-{attempt}"
+        self.gh.artifacts[RUN_ID].append({"id": aid, "name": name, "expired": False, "workflow_run": {"id": RUN_ID}})
+        self.gh.manifests[aid] = good_manifest() if manifest is None else manifest
+        return name
+
+    def test_manifest_artifact_is_preferred_over_the_bundle(self):
+        # The bundle's manifest is made stale to prove it is not what was read.
+        name = self.add_manifest_artifact()
+        self.gh.manifests[900] = {"schemaVersion": 1}
+        record = {}
+        self.assertEqual(self.verify(record=record), [])
+        self.assertEqual(self.gh.manifest_reads, [name], "only the small artifact is downloaded")
+        self.assertEqual(record, {"gate_attempt": "1", "gate_artifact": name})
+
+    def test_manifest_artifact_is_held_to_the_payload(self):
+        bad = good_manifest()
+        bad["assets"]["install.sh"]["sha256"] = "0" * 64
+        name = self.add_manifest_artifact(manifest=bad)
+        self.assertRefused(f"asset install.sh: the uat run tested {'0' * 64}")
+        self.assertEqual(self.gh.manifest_reads, [name])
+
+    def test_bundle_is_read_when_there_is_no_manifest_artifact(self):
+        # A gate run from before uat #109: the bundle's manifest.json, as before.
+        record = {}
+        self.assertEqual(self.verify(record=record), [])
+        self.assertEqual(self.gh.manifest_reads, [f"beamtalk-artifact-{RUN_ID}-1"])
+        self.assertEqual(record["gate_artifact"], f"beamtalk-artifact-{RUN_ID}-1")
+        # With neither, the refusal names both artifacts it looked for.
+        self.gh.artifacts[RUN_ID] = []
+        self.assertRefused(f"has no beamtalk-manifest-{RUN_ID}-<attempt> or beamtalk-artifact-{RUN_ID}-<attempt> artifact")
+
+    def test_manifest_artifact_download_failure_refuses_without_fallback(self):
+        name = self.add_manifest_artifact()
+        self.gh.manifests[911] = (None, "reading it failed with HTTP 503: GitHub failed on its side")
+        self.assertRefused(f"{name} has no readable manifest.json: reading it failed with HTTP 503")
+        self.assertEqual(self.gh.manifest_reads, [name], "the bundle is not a fallback for a manifest that exists")
+
+    def test_unparseable_manifest_artifact_refuses_without_fallback(self):
+        name = self.add_manifest_artifact()
+        self.gh.manifests[911] = (None, "manifest.json is not JSON")
+        self.assertRefused(f"{name} has no readable manifest.json: manifest.json is not JSON")
+        self.assertEqual(self.gh.manifest_reads, [name])
+
+    def test_expired_manifest_artifact_refuses_without_fallback(self):
+        name = self.add_manifest_artifact()
+        self.gh.artifacts[RUN_ID][-1]["expired"] = True
+        self.assertRefused(f"{name} has expired")
+        self.assertEqual(self.gh.manifest_reads, [])
+
+    def test_manifest_artifact_of_the_newest_attempt_is_used(self):
+        self.gh.runs[RUN_ID]["run_attempt"] = 2
+        stale = good_manifest()
+        stale["assets"]["install.sh"]["sha256"] = "0" * 64
+        self.add_manifest_artifact(1, manifest=stale)
+        self.gh.artifacts[RUN_ID].append(
+            {"id": 902, "name": f"beamtalk-artifact-{RUN_ID}-2", "expired": False, "workflow_run": {"id": RUN_ID}})
+        self.gh.manifests[902] = stale
+        name = self.add_manifest_artifact(2)
+        self.assertEqual(self.verify(), [])
+        self.assertEqual(self.gh.manifest_reads, [name])
+
+    def test_older_manifest_artifact_never_stands_in_for_a_newer_attempt(self):
+        # Attempt 2 resolved again but left no manifest artifact: its bundle is read,
+        # not attempt 1's manifest artifact.
+        self.gh.runs[RUN_ID]["run_attempt"] = 2
+        stale = good_manifest()
+        stale["assets"]["install.sh"]["sha256"] = "0" * 64
+        self.add_manifest_artifact(1, manifest=stale)
+        self.gh.artifacts[RUN_ID].append(
+            {"id": 902, "name": f"beamtalk-artifact-{RUN_ID}-2", "expired": False, "workflow_run": {"id": RUN_ID}})
+        self.gh.manifests[902] = good_manifest()
+        self.assertEqual(self.verify(), [])
+        self.assertEqual(self.gh.manifest_reads, [f"beamtalk-artifact-{RUN_ID}-2"])
+
+    def test_manifest_artifact_of_another_run_is_ignored(self):
+        self.gh.artifacts[RUN_ID].append({"id": 920, "name": f"beamtalk-manifest-{RUN_ID + 1}-1", "expired": False,
+                                          "workflow_run": {"id": RUN_ID}})
+        self.gh.manifests[920] = {"schemaVersion": 1}
+        self.assertEqual(self.verify(), [])
+        self.assertEqual(self.gh.manifest_reads, [f"beamtalk-artifact-{RUN_ID}-1"])
+
+    # ── a failed `gh api` read is a refusal with a reason (BT-5758, BT-5759) ──
+
+    def live(self, failures, uat_token="bad-token"):
+        """A real GitHub source whose `gh` fails, for each path fragment in `failures`,
+        with that stderr. Its uat reads stand in for the fake's."""
+        def run(cmd, **kw):
+            path = next(a for a in cmd[2:] if a.startswith("repos/"))
+            for fragment, stderr in failures.items():
+                if fragment in path:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=stderr if kw.get("text") else stderr.encode())
+            raise AssertionError(f"unexpected gh call {cmd}")
+        patcher = mock.patch.object(pv.subprocess, "run", run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return pv.GitHub(REPO, IMAGE_REPO, uat_token)
+
+    def test_unauthorized_gate_run_read_is_a_refusal_with_a_reason(self):
+        g = self.live({"actions/runs/": "gh: Bad credentials (HTTP 401)"})
+        self.gh.gate_run = g.gate_run
+        problems = self.assertRefused(f"reading uat run {RUN_ID} (gh api repos/jamesc/beamtalk-uat/actions/runs/{RUN_ID}) "
+                                      "failed with HTTP 401: UAT_ACTIONS_READ_TOKEN is bad")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertEqual(self.gh.downloads, [])
+
+    def test_forbidden_gate_run_read_without_a_uat_token_says_it_is_unset(self):
+        g = self.live({"actions/runs/": "gh: Resource not accessible by integration (HTTP 403)"}, uat_token=None)
+        self.gh.gate_run = g.gate_run
+        self.assertRefused("failed with HTTP 403: UAT_ACTIONS_READ_TOKEN is not set")
+
+    def test_gate_run_404_is_a_refusal_naming_the_token(self):
+        g = self.live({"actions/runs/": "gh: Not Found (HTTP 404)"})
+        self.gh.gate_run = g.gate_run
+        self.assertRefused("failed with HTTP 404: it does not exist, or the token cannot see it "
+                           "(UAT_ACTIONS_READ_TOKEN needs Actions: Read on jamesc/beamtalk-uat)")
+
+    def test_artifact_listing_503_is_a_refusal(self):
+        g = self.live({"/artifacts": "gh: HTTP 503"})
+        self.gh.gate_artifacts = g.gate_artifacts
+        self.assertRefused(f"reading uat run {RUN_ID}'s artifact list")
+        self.assertRefused("failed with HTTP 503: GitHub failed on its side")
+
+    def test_manifest_artifact_zip_failure_names_the_status_and_artifact(self):
+        name = self.add_manifest_artifact()
+        g = self.live({"/zip": "gh: Server Error: Egress is over the account limit (HTTP 503)"})
+        self.gh.gate_manifest = g.gate_manifest
+        self.assertRefused(f"{name} has no readable manifest.json: reading {name} "
+                           "(gh api repos/jamesc/beamtalk-uat/actions/artifacts/911/zip) failed with HTTP 503")
+
+    def test_manifest_artifact_zip_401_names_the_token(self):
+        self.add_manifest_artifact()
+        g = self.live({"/zip": "gh: Bad credentials (HTTP 401)"})
+        self.gh.gate_manifest = g.gate_manifest
+        self.assertRefused("failed with HTTP 401: UAT_ACTIONS_READ_TOKEN is bad")
+
+    def test_release_asset_download_failure_is_a_refusal(self):
+        g = self.live({"releases/assets/": "gh: Forbidden (HTTP 403)"})
+        self.gh.asset_sha256 = g.asset_sha256
+        self.assertRefused("failed with HTTP 403: GH_TOKEN (github.token) is bad or lacks permission")
+
     def test_waiver_reads_no_manifest(self):
         payload = pv.waiver_payload("v0.6.0", SHA, self.gh, IMAGE_REPO)
         self.assertEqual(pv.verify(payload, self.gh, IMAGE_REPO, waiver=True), [])
@@ -540,6 +686,32 @@ class OutputsTest(unittest.TestCase):
         self.assertIn("gate_attempt<<", text)
         self.assertIn(f"\nbeamtalk-artifact-{RUN_ID}-1\n", text)
 
+    def test_cli_records_a_401_as_the_refusal(self):
+        # BT-5758: a 401 on the gate run killed the verifier before it wrote `refusal`.
+        def run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="gh: Bad credentials (HTTP 401)")
+
+        real = pv.GitHub
+
+        def source(repo, image_repo, uat_token=None):
+            fake, live = FakeGitHub(), real(repo, image_repo, uat_token)
+            fake.gate_run = live.gate_run
+            return fake
+        with tempfile.TemporaryDirectory() as d:
+            pfile, out = os.path.join(d, "p.json"), os.path.join(d, "out")
+            with open(pfile, "w") as f:
+                json.dump(good_payload(), f)
+            with mock.patch.object(pv, "GitHub", source), mock.patch.object(pv.subprocess, "run", run), \
+                    mock.patch.dict(os.environ, {"UAT_ACTIONS_READ_TOKEN": "bad"}):
+                rc = pv.main(["verify", "--repo", REPO, "--image-repo", IMAGE_REPO, "--payload", pfile, "--github-output", out])
+            with open(out) as f:
+                text = f.read()
+        self.assertEqual(rc, 0)
+        self.assertIn("refused<<", text)
+        refusal = text.split("refusal<<", 1)[1].split("\n")[1]
+        self.assertIn("HTTP 401", refusal)
+        self.assertIn("UAT_ACTIONS_READ_TOKEN is bad", refusal)
+
     def test_accepted_outputs(self):
         out = pv.accepted_outputs(good_payload())
         self.assertEqual(out["vsix_sha256"], sha256(b"vsix"))
@@ -585,17 +757,39 @@ class ReadManifestZipTest(unittest.TestCase):
         self.assertIn("not a zip", why)
 
 
+class DescribeGhFailureTest(unittest.TestCase):
+    def test_status_is_parsed_from_gh_stderr(self):
+        self.assertEqual(pv.gh_http_status("gh: Not Found (HTTP 404)"), 404)
+        self.assertEqual(pv.gh_http_status("gh: HTTP 503"), 503)
+        self.assertIsNone(pv.gh_http_status("dial tcp: connection refused"))
+
+    def test_no_status_still_names_what_was_read(self):
+        why = pv.describe_gh_failure("uat run 1", "repos/x", "dial tcp: connection refused", uat=True)
+        self.assertIn("reading uat run 1 (gh api repos/x) failed with no HTTP status", why)
+        self.assertIn("connection refused", why)
+
+    def test_other_404s_are_still_none(self):
+        # A missing tag or release means something; only uat's reads refuse on 404.
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        with mock.patch.object(pv.subprocess, "run",
+                               lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "gh: Not Found (HTTP 404)")):
+            self.assertIsNone(g.release("v0.6.0"))
+            with self.assertRaises(pv.GhApiError) as e:
+                g.gate_run(1)
+        self.assertEqual(e.exception.status, 404)
+
+
 class GitHubArtifactsTest(unittest.TestCase):
     def test_every_page_is_read(self):
         g = pv.GitHub(REPO, IMAGE_REPO)
         pages = {1: [{"name": f"a{i}"} for i in range(100)], 2: [{"name": "beamtalk-artifact-1-1"}]}
-        g._api = lambda path, *extra, env=None: json.dumps({"artifacts": pages.get(int(path.rsplit("=", 1)[1]), [])})
+        g._api = lambda path, *extra, env=None, **kw: json.dumps({"artifacts": pages.get(int(path.rsplit("=", 1)[1]), [])})
         self.assertEqual(len(g.gate_artifacts(1)), 101)
 
     def test_too_many_pages_is_an_error(self):
         g = pv.GitHub(REPO, IMAGE_REPO)
-        g._api = lambda path, *extra, env=None: json.dumps({"artifacts": [{"name": "x"}] * 100})
-        with self.assertRaises(SystemExit):
+        g._api = lambda path, *extra, env=None, **kw: json.dumps({"artifacts": [{"name": "x"}] * 100})
+        with self.assertRaises(pv.SourceError):
             g.gate_artifacts(1)
 
 
@@ -603,16 +797,16 @@ class GitHubPagingTest(unittest.TestCase):
     def test_release_assets_read_every_page(self):
         g = pv.GitHub(REPO, IMAGE_REPO)
         pages = {1: [{"name": f"a{i}"} for i in range(100)], 2: [{"name": "z"}]}
-        g._api = lambda path, *extra, env=None: json.dumps(pages.get(int(path.rsplit("=", 1)[1]), []))
+        g._api = lambda path, *extra, env=None, **kw: json.dumps(pages.get(int(path.rsplit("=", 1)[1]), []))
         self.assertEqual(len(g.release_assets(7)), 101)
 
     def test_uat_calls_use_the_uat_token(self):
         g = pv.GitHub(REPO, IMAGE_REPO, "uat-read")
         seen = []
-        g._api = lambda path, *extra, env=None: seen.append((path, (env or {}).get("GH_TOKEN"))) or json.dumps({"artifacts": []})
+        g._api = lambda path, *extra, env=None, **kw: seen.append((path, (env or {}).get("GH_TOKEN"))) or json.dumps({"artifacts": []})
         g.gate_artifacts(1)
         g.gate_run(1)
-        g._api = lambda path, *extra, env=None: seen.append((path, (env or {}).get("GH_TOKEN"))) or "[]"
+        g._api = lambda path, *extra, env=None, **kw: seen.append((path, (env or {}).get("GH_TOKEN"))) or "[]"
         g.release_assets(7)
         self.assertEqual([t for _, t in seen], ["uat-read", "uat-read", None])
 
@@ -622,7 +816,7 @@ class GitHubTagTest(unittest.TestCase):
 
     def gh(self, answers):
         g = pv.GitHub(REPO, IMAGE_REPO)
-        g._api = lambda path, *extra, env=None: answers.get(path)
+        g._api = lambda path, *extra, env=None, **kw: answers.get(path)
         return g
 
     def test_lightweight_tag(self):
