@@ -394,10 +394,14 @@ actor_label_with_fallback(#beamtalk_object{pid = Pid} = Obj, _Class) when is_pid
             try
                 beamtalk_runtime_api:message_send(Obj, 'printString', [], ?ACTOR_PRINT_TIMEOUT_MS)
             of
+                {beamtalk_string, Bin} when is_binary(Bin) ->
+                    %% BT-5649: since BT-4170 `printString` answers a tagged
+                    %% String — unwrap it, as the tagged-map path does.
+                    beamtalk_transcript_stream:ensure_utf8(Bin);
                 Result when is_binary(Result) ->
                     Result;
                 _ ->
-                    %% Non-binary override result — fall back to the canonical label.
+                    %% Non-String override result — fall back to the canonical label.
                     beamtalk_runtime_api:process_label(Obj)
             catch
                 _:_ ->
