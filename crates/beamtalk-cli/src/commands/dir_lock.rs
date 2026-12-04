@@ -349,7 +349,7 @@ fn is_sharing_violation(e: &std::io::Error) -> bool {
 /// (Windows): a sharing violation (its unshared handle is open), access
 /// denied or `ERROR_DELETE_PENDING` (the file is delete-pending).
 fn is_transient_lock_open_error(e: &std::io::Error) -> bool {
-    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 303))
+    crate::commands::fs_retry::is_transient_windows_error(e)
 }
 
 /// Delete the project build lock file at `path` if, and only if, no other

@@ -74,6 +74,7 @@ use std::fmt::Write as _;
 use std::process::Command;
 use tracing::{debug, info, warn};
 
+use crate::commands::fs_retry::rename_retrying;
 use crate::diagnostic::with_help;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest::RegistryConfig;
@@ -670,33 +671,40 @@ fn recover_orphaned_index(index_dir: &Utf8Path) {
     let previous = index_dir.with_extension("previous");
     if previous.join("packages").is_dir() {
         debug!(%previous, %index_dir, "Restoring registry index left by an interrupted swap");
-        if let Err(e) = std::fs::rename(&previous, index_dir) {
+        if let Err(e) = rename_retrying(previous.as_std_path(), index_dir.as_std_path()) {
             debug!(%e, "Failed to restore orphaned registry index — will re-clone");
         }
     }
 }
 
 /// Replace `index_dir` with the freshly cloned `staging_dir`.
+///
+/// Every rename here rides out a handle another process still has open in
+/// either directory (BT-5651): on Windows a concurrent beamtalk reading the
+/// index outside the cache lock, or an antivirus scanning the fresh clone,
+/// makes the rename fail at once with "Access is denied" until it closes.
 fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+    let rename =
+        |from: &Utf8Path, to: &Utf8Path| rename_retrying(from.as_std_path(), to.as_std_path());
     if index_dir.exists() {
         let previous = index_dir.with_extension("previous");
         let _ = std::fs::remove_dir_all(&previous);
-        std::fs::rename(index_dir, &previous)
+        rename(index_dir, &previous)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
-        let result = std::fs::rename(staging_dir, index_dir)
+        let result = rename(staging_dir, index_dir)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"));
         if result.is_err() {
             // Put the working index back rather than leaving nothing behind.
-            let _ = std::fs::rename(&previous, index_dir);
+            let _ = rename(&previous, index_dir);
             return result;
         }
         let _ = std::fs::remove_dir_all(&previous);
         return Ok(());
     }
 
-    std::fs::rename(staging_dir, index_dir)
+    rename(staging_dir, index_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"))
 }
