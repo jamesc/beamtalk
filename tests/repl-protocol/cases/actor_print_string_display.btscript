@@ -1,0 +1,50 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5649: the REPL shows an actor's own printString override. An actor
+// without an override still shows Actor(Class, pid), and dead actors fall
+// back to Actor(Class, pid) without messaging the process.
+//
+// E2E because the display path (beamtalk_repl_json:term_to_json/1) sends
+// printString to the live actor process and renders the reply; BUnit
+// compares values, not REPL display.
+
+// @load tests/repl-protocol/fixtures/printstring_actor_fixture.bt
+// @load tests/repl-protocol/fixtures/counter.bt
+
+// ---------------------------------------------------------------------------
+// Override is honoured, and reflects live state
+// ---------------------------------------------------------------------------
+
+t := LabelledTicker spawn
+// => Ticker#1
+
+t bump
+// => 2
+
+t
+// => Ticker#2
+
+// The override answers a String, so asking for it explicitly shows it quoted.
+t printString
+// => "Ticker#2"
+
+// ---------------------------------------------------------------------------
+// No override: canonical Actor(Class, pid) label
+// ---------------------------------------------------------------------------
+
+c := Counter spawn
+// => Actor(Counter, _)
+
+// ---------------------------------------------------------------------------
+// Dead actor: falls back to Actor(Class, pid), even with an override
+// ---------------------------------------------------------------------------
+
+t stop
+// => ok
+
+t
+// => Actor(LabelledTicker, _)
+
+c stop
+// => ok
