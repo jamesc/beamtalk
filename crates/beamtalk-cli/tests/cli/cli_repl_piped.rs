@@ -31,15 +31,21 @@ fn assert_evaluated_piped_input(what: &str, out: &std::process::Output) {
         stdout.contains("Connected to REPL backend"),
         "{what}: no connection banner\n{both}"
     );
-    let first = stdout
-        .find("> ")
-        .unwrap_or_else(|| panic!("{what}: no prompt before the input\n{both}"));
-    let rest = &stdout[first + 2..];
-    let value = rest
+    // The value on a line of its own anywhere in the output, as uat checks
+    // it (`/^\s*2\s*$/m` over the whole output): not `> 2` on the prompt's
+    // line (BT-5753).
+    let value_at = stdout
         .lines()
         .position(|l| l.trim() == "2")
-        .unwrap_or_else(|| panic!("{what}: `1 + 1` was not answered with 2\n{both}"));
-    let after_value: String = rest.lines().skip(value + 1).collect::<Vec<_>>().join("\n");
+        .unwrap_or_else(|| {
+            panic!("{what}: `1 + 1` was not answered with 2 on its own line\n{both}")
+        });
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(
+        lines[..value_at].iter().any(|l| l.contains("> ")),
+        "{what}: no prompt before the value\n{both}"
+    );
+    let after_value = lines[value_at + 1..].join("\n");
     assert!(
         after_value.contains("> "),
         "{what}: no prompt after the value\n{both}"

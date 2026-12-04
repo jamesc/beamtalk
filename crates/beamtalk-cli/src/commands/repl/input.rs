@@ -115,6 +115,11 @@ impl PipedLines {
     /// without its terminator. `Err(ReadlineError::Eof)` when the input is
     /// exhausted. A prompt that cannot be written (stdout closed, as when
     /// `beamtalk-mcp --start` has read the port and gone) is not an error.
+    ///
+    /// Once the line (or end of input) has been read, the prompt's line is
+    /// ended with a newline, as a terminal's echo of Enter would end it.
+    /// Nothing echoes piped input, so without it the answer would be printed
+    /// on the prompt's line (`> 2`) rather than on a line of its own (BT-5753).
     pub(super) fn readline(
         &mut self,
         reader: &mut impl BufRead,
@@ -122,6 +127,15 @@ impl PipedLines {
         out: &mut impl Write,
     ) -> Result<String, ReadlineError> {
         let _ = write!(out, "{prompt}").and_then(|()| out.flush());
+        let read = self.read_line(reader);
+        if !matches!(read, Err(ReadlineError::Io(_))) {
+            let _ = writeln!(out).and_then(|()| out.flush());
+        }
+        read
+    }
+
+    /// One line of `reader` without its terminator; see [`Self::readline`].
+    fn read_line(&mut self, reader: &mut impl BufRead) -> Result<String, ReadlineError> {
         let mut line = Vec::new();
         let mut saw_any = false;
         loop {
@@ -186,15 +200,17 @@ mod tests {
     fn a_cr_terminated_line_then_eof() {
         let (got, out) = lines(b"1 + 1\r");
         assert_eq!(got, ["1 + 1"]);
-        // A prompt before the line, and another before end of input.
-        assert_eq!(out, "> > ");
+        // A prompt before the line, and another before end of input, each
+        // ended once its input was read, so the answer gets a line of its
+        // own (BT-5753).
+        assert_eq!(out, "> \n> \n");
     }
 
     #[test]
     fn empty_input_is_eof_after_one_prompt() {
         let (got, out) = lines(b"");
         assert!(got.is_empty());
-        assert_eq!(out, "> ");
+        assert_eq!(out, "> \n");
     }
 
     /// A `\r` returns its line without waiting for another byte: the reader
