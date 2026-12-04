@@ -18,11 +18,14 @@ The **Rust toolchain** is pinned in `rust-toolchain.toml`; update it there when 
 
 ## Cutting a release
 
-1. Update `VERSION` with the new version number.
+1. Set `VERSION` to the version being released. After a minor release `main` already carries the next minor version (step 6), so for that release this is usually a no-op; a patch release sets it.
 2. Update `Cargo.toml` workspace `version` to match (required by Cargo). Then refresh the committed lockfiles that pin the workspace crate versions: run `cargo update --workspace` in the repo root and `cargo update --workspace --manifest-path fuzz/Cargo.toml`, and commit `Cargo.lock` and `fuzz/Cargo.lock` (and `desktop/src-tauri/Cargo.lock` if it pins them). CI's `cargo tree --locked` checks fail on a stale lockfile (BT-5114).
 3. Update `CHANGELOG.md` — add a new section following the existing format (Language, Standard Library, Runtime, Tooling, Internal subsections as needed).
 4. Update version references in docs: `README.md`, `docs/beamtalk-tooling.md`, `docs/beamtalk-language-features.md`, `docs/repl-protocol.md`, `docs/beamtalk-ddd-model.md`.
 5. Tag the release commit and push the tag: `git tag v<version> && git push origin v<version>`. Do not create the GitHub release by hand: the tag push does it (see below).
+6. **After the release is promoted, bump `main` to the next development version.** Open a PR that sets `VERSION` to the next minor version (e.g. `0.7.0` → `0.8.0`), sets the `Cargo.toml` workspace `version` to match, and refreshes the same lockfiles as step 2. Leave the user-facing doc references (step 4) alone: they describe the released version and move when that next version is released. Add an empty `## Unreleased` section at the top of `CHANGELOG.md` if the release did not leave one.
+
+   Why: edge and nightly builds report `<VERSION>-edge+<sha>` / `<VERSION>-nightly+<sha>`, and in semver a pre-release sorts *before* its release, so while `VERSION` still names the released version every edge/nightly build sorts below that release (`0.7.0-nightly+<sha>` < `0.7.0`). Anything that orders versions then gets it wrong. beamtalk-uat's J8 upgrade journey picks "the previous release" by semver, so it picked v0.6.0 instead of v0.7.0 until `main` moved to 0.8.0 (BT-5667). No check enforces this step; nothing compares `VERSION` with the latest tag or the docs, so a dev version ahead of the latest tag is expected.
 
 ## Release candidates: build-and-attach, then publish (ADR 0154 § 10)
 
