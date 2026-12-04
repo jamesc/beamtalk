@@ -34,6 +34,14 @@ This downloads the latest release for your platform, extracts it to
 `~/.beamtalk`, and prints the line to add `~/.beamtalk/bin` to your shell profile
 if it is not already on your `PATH` (it does not edit the profile itself).
 
+The installer finds the latest release from the redirect of
+`https://github.com/jamesc/beamtalk/releases/latest`, which is not subject to
+the GitHub API's rate limit, so it works behind a shared IP (CI runners,
+corporate NAT, cloud shells). Only if that redirect cannot be read does it ask
+the GitHub API, which allows 60 unauthenticated requests per hour per IP; set
+`GITHUB_TOKEN` (or `GH_TOKEN`) to authenticate that fallback, or pass
+`--version`.
+
 To install a specific version or custom location:
 
 ```

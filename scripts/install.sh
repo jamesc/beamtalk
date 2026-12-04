@@ -19,9 +19,11 @@
 #   BEAMTALK_NIGHTLY   - set to 1 for nightly build
 #   BEAMTALK_EDGE      - set to 1 for the edge build
 #   BEAMTALK_PREFIX    - install prefix (default: ~/.beamtalk)
-#   GITHUB_TOKEN       - optional; authenticates the "latest release" lookup
-#                        (GH_TOKEN also works). Nightly and edge need no
-#                        API call.
+#   GITHUB_TOKEN       - optional; authenticates the GitHub API fallback of the
+#                        "latest release" lookup (GH_TOKEN also works). The
+#                        lookup first reads the redirect of
+#                        github.com/<repo>/releases/latest, which needs no
+#                        API call; nightly and edge need none either.
 
 set -eu
 
@@ -79,7 +81,7 @@ while [ $# -gt 0 ]; do
             echo "  BEAMTALK_NIGHTLY    Set to 1 for nightly build"
             echo "  BEAMTALK_EDGE       Set to 1 for edge build"
             echo "  BEAMTALK_PREFIX     Same as --prefix"
-            echo "  GITHUB_TOKEN        Optional; authenticates the latest-release lookup"
+            echo "  GITHUB_TOKEN        Optional; authenticates the latest-release API fallback"
             exit 0
             ;;
         *)  echo "Unknown option: $1"; exit 1 ;;
@@ -244,6 +246,17 @@ resolve_version() {
     fi
 
     echo "Fetching latest release..."
+    # BT-5761: read the tag from the redirect of the web URL
+    # .../releases/latest -> .../releases/tag/vX.Y.Z. It is not under the
+    # GitHub API's rate limit for unauthenticated calls (60 requests/hour per
+    # IP), which a shared IP (CI runners, corporate NAT, cloud shells) uses up.
+    TAG=$(latest_tag_from_redirect)
+    if [ -n "${TAG}" ]; then
+        VERSION="${TAG#v}"
+        return
+    fi
+
+    # Fallback: the GitHub API.
     RELEASE_URL="${GITHUB_API}/repos/${REPO}/releases/latest"
     # Authenticate when a token is available (GitHub Actions sets
     # GITHUB_TOKEN; `gh` users have GH_TOKEN): 1,000+ requests/hour instead of
@@ -283,6 +296,44 @@ resolve_version() {
     fi
 
     VERSION="${TAG#v}"
+}
+
+# Prints the tag that ${GITHUB_RELEASES}/latest redirects to, or nothing when
+# the redirect cannot be read or does not name a vX.Y.Z tag (e.g. no release
+# yet, where GitHub redirects to the releases list). The tag is spliced into
+# download URLs and file names, so it must match ^v[0-9]+\.[0-9]+\.[0-9]+$.
+latest_tag_from_redirect() {
+    LATEST_URL="${GITHUB_RELEASES}/latest"
+    LOCATION=""
+    if command -v curl >/dev/null 2>&1; then
+        # No -L: %{redirect_url} is the Location the first response names.
+        LOCATION=$(curl -sS --proto '=https' --proto-redir '=https' --retry 3 \
+            -o /dev/null -w '%{redirect_url}' "${LATEST_URL}" 2>/dev/null) || LOCATION=""
+    elif command -v wget >/dev/null 2>&1; then
+        # Runs in a command substitution, so it cannot report a wget without
+        # --https-only itself: it prints nothing and the API fallback's
+        # require_https_only_wget says what is missing.
+        wget --help 2>&1 | grep -q -- '--https-only' || return 0
+        # -S prints the response headers; --max-redirect=0 stops at the 302
+        # (wget then exits non-zero, so its status is not checked).
+        LOCATION=$(wget --https-only --max-redirect=0 -S -O /dev/null "${LATEST_URL}" 2>&1 \
+            | sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | head -1) || LOCATION=""
+    fi
+    LOCATION=$(printf '%s' "${LOCATION}" | tr -d '\r')
+    case "${LOCATION}" in
+        "${GITHUB_RELEASES}/tag/"*) ;;
+        *) return 0 ;;
+    esac
+    LATEST_TAG="${LOCATION#"${GITHUB_RELEASES}/tag/"}"
+    # ^v[0-9]+\.[0-9]+\.[0-9]+$: a leading v, then digits and dots only, no
+    # empty component, and exactly two dots.
+    case "${LATEST_TAG}" in v*) ;; *) return 0 ;; esac
+    LATEST_NUM="${LATEST_TAG#v}"
+    case "${LATEST_NUM}" in
+        ''|*[!0-9.]*|.*|*.|*..*) return 0 ;;
+    esac
+    [ "$(printf '%s' "${LATEST_NUM}" | tr -cd '.')" = ".." ] || return 0
+    printf '%s\n' "${LATEST_TAG}"
 }
 
 # ─── Download and verify ────────────────────────────────────────────────
