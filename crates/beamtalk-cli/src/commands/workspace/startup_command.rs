@@ -182,7 +182,8 @@ pub(super) fn build_detached_node_command(
         // the forked child must not do.
         let highest_fd = highest_open_fd();
         // SAFETY: setsid(), umask() and fcntl() are async-signal-safe per
-        // POSIX. They are safe to call in pre_exec (between fork and exec).
+        // POSIX, and getrlimit() is a plain system call that does not
+        // allocate. They are safe to call in pre_exec (between fork and exec).
         unsafe {
             cmd.pre_exec(move || {
                 // Restrictive umask: workspace files are owner-only (0077)
@@ -215,43 +216,57 @@ pub(super) fn build_detached_node_command(
     cmd
 }
 
-/// The highest file descriptor open in this process, as an upper bound for
-/// [`mark_inherited_fds_cloexec`].
+/// Descriptor numbers [`mark_inherited_fds_cloexec`] checks at least, in
+/// the child, whatever the parent saw: up to the descriptor limit, capped.
+#[cfg(unix)]
+const FD_SCAN_CAP: libc::c_int = 65_536;
+
+/// The highest file descriptor open in this process when the command is
+/// built, so an inherited descriptor above [`FD_SCAN_CAP`] is still marked.
 ///
 /// Reads the live descriptor table (`/proc/self/fd` on Linux, `/dev/fd`
-/// elsewhere; on macOS `/dev/fd` is the live fdescfs). A listing that shows
-/// nothing above stderr is not trusted, since a static devfs `/dev/fd` lists
-/// only 0-2; then the descriptor-table limit, capped, is used instead.
-/// Taken when the command is built, just before it is spawned: a descriptor
-/// std opens in between is already close-on-exec.
+/// elsewhere; on macOS `/dev/fd` is the live fdescfs). Returns 2 when the
+/// listing cannot be read or shows nothing above stderr (a static devfs
+/// `/dev/fd` lists only 0-2); the child's own limit-based bound covers that.
 #[cfg(unix)]
 fn highest_open_fd() -> libc::c_int {
-    const FALLBACK_CAP: libc::c_int = 65_536;
     let dir = if cfg!(target_os = "linux") {
         "/proc/self/fd"
     } else {
         "/dev/fd"
     };
-    let listed = std::fs::read_dir(dir).ok().and_then(|entries| {
-        entries
-            .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
-            .max()
-    });
-    // Reading the directory itself opens a descriptor above stderr, so a
-    // live listing always tops out above 2.
-    if let Some(highest) = listed.filter(|&n| n > 2) {
-        return highest;
-    }
-    // SAFETY: sysconf has no preconditions.
-    let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
-    libc::c_int::try_from(limit)
+    std::fs::read_dir(dir)
         .ok()
-        .filter(|&n| n > 0)
-        .map_or(FALLBACK_CAP, |n| n.min(FALLBACK_CAP))
+        .and_then(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
+                .max()
+        })
+        .unwrap_or(2)
 }
 
-/// Mark every descriptor from 3 to `highest_fd` close-on-exec, so the
-/// detached node starts with only stdin, stdout and stderr (BT-5739).
+/// The soft `RLIMIT_NOFILE`, capped at [`FD_SCAN_CAP`]: no descriptor can be
+/// opened at or above the soft limit, so this bounds any descriptor another
+/// thread opened after [`highest_open_fd`] ran. Called in the forked child:
+/// `getrlimit` is a plain system call and does not allocate.
+#[cfg(unix)]
+fn fd_limit_in_child() -> libc::c_int {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only to `lim`, which is a valid rlimit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+        return FD_SCAN_CAP;
+    }
+    libc::c_int::try_from(lim.rlim_cur).map_or(FD_SCAN_CAP, |n| n.min(FD_SCAN_CAP))
+}
+
+/// Mark every descriptor from 3 up close-on-exec, so the detached node starts
+/// with only stdin, stdout and stderr (BT-5739). The bound is the larger of
+/// `highest_fd` (what the parent saw open) and [`fd_limit_in_child`], taken
+/// in the child after the fork, so a pipe another thread opened in between,
+/// not yet close-on-exec, is covered too.
 ///
 /// A descriptor this CLI inherited without `FD_CLOEXEC` would otherwise stay
 /// open in the node for its whole life. The case that hung macOS CI: the
@@ -263,11 +278,12 @@ fn highest_open_fd() -> libc::c_int {
 ///
 /// Marks the descriptors rather than closing them: std's exec-error pipe
 /// (already close-on-exec) must stay usable if the exec fails. Runs in the
-/// forked child, so it calls only `fcntl`, which is async-signal-safe; on a
+/// forked child, so it calls only `getrlimit` and `fcntl`, neither of which
+/// allocates or takes a lock; on a
 /// descriptor that is not open `fcntl` fails with `EBADF`, which is ignored.
 #[cfg(unix)]
 fn mark_inherited_fds_cloexec(highest_fd: libc::c_int) {
-    for fd in 3..=highest_fd {
+    for fd in 3..=highest_fd.max(fd_limit_in_child() - 1) {
         // SAFETY: fcntl on any integer is defined; an unopened fd is EBADF.
         unsafe {
             let flags = libc::fcntl(fd, libc::F_GETFD);
