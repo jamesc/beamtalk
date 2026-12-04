@@ -28,7 +28,8 @@
 # Trigger modes (mirrors release-vscode.yml):
 #   - workflow_call: release.yml (build-and-attach) and
 #     promote.yml (publish, BT-5315).
-#   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
+#   - workflow_dispatch: manual build (artifacts only unless `attach`); a manual
+#     `publish` is refused by publish-guard.sh (only promote.yml may publish).
 #
 # Nightly (BT-5325): nightly.yml calls the build-and-attach half with
 # `tag: nightly`, `version: nightly` and `rolling: true`. The rolling `nightly`

@@ -23,8 +23,9 @@
 # release latest belong to promote.yml, which runs when uat's `uat-gate`
 # dispatch says the gate passed and it has verified that claim (BT-5315).
 # Each channel workflow exposes its publish half as a `publish` input;
-# scripts/ci/publish-guard.sh refuses any caller but promote.yml (and refuses
-# everything unless RELEASE_PUBLISH_MODE is exactly `promote`). release.yml
+# scripts/ci/publish-guard.sh refuses any caller but promote.yml (and
+# nightly.yml for the rolling `nightly` IDE archives), and refuses everything
+# unless RELEASE_PUBLISH_MODE is exactly `promote`. release.yml
 # has no publish path of its own: the `interim-*` jobs that published on the
 # tag push without the uat gate (RELEASE_PUBLISH_MODE=legacy) were removed once
 # v0.7.0 had been promoted end to end (BT-5394), and so was the `legacy` mode.

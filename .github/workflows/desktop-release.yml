@@ -79,7 +79,8 @@
 #                     upload (e.g. a signed update feed) belongs in this half.
 #
 # Trigger modes (mirrors liveview-release.yml):
-#   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
+#   - workflow_dispatch: manual build (artifacts only unless `attach`); a manual
+#     `publish` is refused by publish-guard.sh (only promote.yml may publish).
 #   - workflow_call: release.yml (build-and-attach) and
 #     promote.yml (publish, BT-5315).
 #

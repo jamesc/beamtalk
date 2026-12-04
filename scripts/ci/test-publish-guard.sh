@@ -156,12 +156,12 @@ problems = []
 seen = set()
 for path in sorted(wf.glob("*.y*ml")):
     doc = yaml.safe_load(path.read_text()) or {}
-    perms = doc.get("permissions")
-    if isinstance(perms, dict) and perms.get("packages") == "write":
-        problems.append(f"{path.name}: workflow-level packages: write")
+    def grants_packages(perms):
+        return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
+    if grants_packages(doc.get("permissions")):
+        problems.append(f"{path.name}: workflow-level packages: write (or write-all)")
     for job_id, job in (doc.get("jobs") or {}).items():
-        jp = job.get("permissions")
-        if isinstance(jp, dict) and jp.get("packages") == "write":
+        if grants_packages(job.get("permissions")):
             seen.add((path.name, job_id))
             if (path.name, job_id) not in PACKAGES_WRITE:
                 problems.append(f"{path.name}: job {job_id} grants packages: write")
@@ -174,9 +174,15 @@ for job_id, job in rel["jobs"].items():
         problems.append(f"release.yml: job {job_id} still exists (ungated publish path, BT-5394)")
     if (job.get("with") or {}).get("publish"):
         problems.append(f"release.yml: job {job_id} calls {job.get('uses')} with publish: true")
+    if job.get("permissions") == "write-all":
+        problems.append(f"release.yml: job {job_id} grants write-all")
     for step in job.get("steps") or []:
-        if re.search(r"--latest(?!=false)", str(step.get("run", ""))):
-            problems.append(f"release.yml: job {job_id} marks a release latest")
+        # Leaving pre-release (`--prerelease=false`, `prerelease: false`) or
+        # `make_latest` makes a release latest as surely as `--latest`.
+        body = str(step.get("run", "")) + " " + str(step.get("with", ""))
+        if (re.search(r"--latest(?!=false)", body) or re.search(r"--prerelease=false", body)
+                or "make_latest" in body or re.search(r"'prerelease':\s*False", body)):
+            problems.append(f"release.yml: job {job_id} marks a release latest or non-prerelease")
 text = (wf / "release.yml").read_text()
 if "RELEASE_PUBLISH_MODE" in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")):
     problems.append("release.yml: still reads RELEASE_PUBLISH_MODE")

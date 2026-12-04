@@ -48,7 +48,7 @@ The archives and installers have no channel of their own: users get them when th
 
 - runs after `publish-nightly`, because that job's replace-in-place cleanup drops assets the core build does not ship;
 - is not a dependency of `publish-nightly`, so an IDE build failure never holds back the core bundle. It shows as its own failed job, and `notify-uat` still dispatches, listing whichever IDE archives were attached;
-- the `nightly` release has no promotion step, so attaching there is publishing: the build job runs `scripts/ci/publish-guard.sh ... rolling` before it builds or uploads. `rolling` lets `nightly.yml` on `main` through in `promote` mode as well as `promote.yml`; any other caller is refused.
+- the `nightly` release has no promotion step, so attaching there is publishing: the build job runs `scripts/ci/publish-guard.sh ... rolling` before it builds or uploads. `rolling` lets `nightly.yml` on `main` through as well as `promote.yml` (still only while `RELEASE_PUBLISH_MODE` is `promote`); any other caller is refused.
 
 The previous night's IDE archives are removed when `publish-nightly` replaces the release, so for the minutes until `liveview-ide` finishes (or for good, if it fails) the release has none. A failed leg leaves a partial set, which the payload shows by its missing `beamtalk-ide-nightly-*` names.
 

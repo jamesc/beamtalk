@@ -12,7 +12,8 @@
 #   publish           (`publish`) push a .vsix to the VS Code Marketplace. With
 #                     `tag` it publishes the .vsix ATTACHED to that release (the
 #                     tested bytes) and does not rebuild; without `tag` it
-#                     packages a fresh one (an independent, LSP-only release).
+#                     would package a fresh one, but promote.yml always passes
+#                     `tag`, so that branch is unreachable today.
 #                     Callable only from promote.yml, and only while
 #                     RELEASE_PUBLISH_MODE=promote (scripts/ci/publish-guard.sh;
 #                     release.yml no longer publishes, BT-5394). A publish without the
@@ -35,8 +36,9 @@
 #   - workflow_call: release.yml (build-and-attach) and
 #     promote.yml (publish, with `vsix_sha256` and `environment:
 #     release-promotion`, BT-5315)
-#   - workflow_dispatch: manual build, attach or publish (e.g. an LSP-only
-#     bugfix without a full compiler release)
+#   - workflow_dispatch: manual build or attach. A manual publish is refused
+#     by publish-guard.sh (only promote.yml may publish); an LSP-only bugfix
+#     ships through a release tag and promote.yml.
 #
 # Inside a called workflow `github.event_name` is the CALLER's event, so no
 # condition here may test for 'workflow_call' (BT-5094). What runs is decided by
