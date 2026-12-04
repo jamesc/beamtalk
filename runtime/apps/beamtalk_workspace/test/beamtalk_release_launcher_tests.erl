@@ -39,9 +39,7 @@ rpc_entry_unknown_class_hint_is_release_specific_test() ->
 %% 0: it answered distribution and has no readiness check to wait for.
 ping_readiness_older_release_without_boot_complete_is_running_test() ->
     Undef =
-        {badrpc,
-            {'EXIT',
-                {undef, [{beamtalk_release_launcher, boot_complete, [], []}]}}},
+        {badrpc, {'EXIT', {undef, [{beamtalk_release_launcher, boot_complete, [], []}]}}},
     {Code, Device, Message} = beamtalk_release_launcher:ping_readiness("orders@localhost", Undef),
     ?assertEqual({0, standard_io}, {Code, Device}),
     Text = unicode:characters_to_binary(Message),

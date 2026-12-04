@@ -839,8 +839,14 @@ mod tests {
         let fake = temp.path().join("fakebin");
         std::fs::create_dir_all(&fake).unwrap();
         // The fake erl records its pid, then becomes a long `sleep` (same pid).
+        // `export_cookie`'s host-ERTS root probe answers at once instead.
         let erl = fake.join("erl");
-        std::fs::write(&erl, "#!/bin/sh\necho $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n").unwrap();
+        std::fs::write(
+            &erl,
+            "#!/bin/sh\ncase \"$*\" in *erl-root*) exit 0 ;; esac\n\
+             echo $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
         let epmd = fake.join("epmd");
         std::fs::write(&epmd, "#!/bin/sh\nexit 1\n").unwrap();
@@ -861,7 +867,9 @@ mod tests {
 
         for (signal, code) in [("INT", 130), ("TERM", 143)] {
             for cookie in [None, Some("s3cr3t-cookie")] {
-                let pid_file = temp.path().join(format!("erl-{signal}-{}.pid", cookie.is_some()));
+                let pid_file = temp
+                    .path()
+                    .join(format!("erl-{signal}-{}.pid", cookie.is_some()));
                 let mut cmd = std::process::Command::new("sh");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")

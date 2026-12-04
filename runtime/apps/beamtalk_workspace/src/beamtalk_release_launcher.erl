@@ -518,7 +518,7 @@ ping_readiness(NodeStr, {badrpc, {'EXIT', {undef, [{?MODULE, boot_complete, [], 
     %% for, so it is running.
     {0, standard_io,
         io_lib:format(
-            "~s is running (pong; an older release that does not report boot status)~n",
+            "~s is running (pong); an older release that does not report boot status~n",
             [NodeStr]
         )};
 ping_readiness(NodeStr, Other) ->
