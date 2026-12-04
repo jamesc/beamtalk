@@ -19,10 +19,13 @@ tested. promote.yml therefore promotes only if every one of these holds:
   started by a repository_dispatch, for this exact version (the run title is
   `Gate · release · <version>`), and started after the pre-release was created;
 * that run's OWN record of what it tested matches (BT-5713): the `manifest.json`
-  in its `beamtalk-artifact-<run_id>-<attempt>` artifact, which uat's resolve job
-  writes after downloading every asset once and hashing it (beamtalk-uat
-  lib/resolve.ts, schemas/manifest.ts). The newest attempt's artifact is used
-  (a re-run of failed jobs keeps resolve's). Its tag, version, sha, ide_image
+  uat's resolve job writes after downloading every asset once and hashing it
+  (beamtalk-uat lib/resolve.ts, schemas/manifest.ts). It is read from the
+  manifest-only `beamtalk-manifest-<run_id>-<attempt>` artifact (BT-5759), or,
+  only when the run has none for that attempt (a run from before beamtalk-uat
+  #109), from the ~500 MB `beamtalk-artifact-<run_id>-<attempt>` bundle. The
+  newest attempt's artifact is used (a re-run of failed jobs keeps resolve's); a
+  manifest artifact that exists but cannot be read refuses. Its tag, version, sha, ide_image
   and {name: sha256} map must equal the payload's exactly, it must come from a
   payload (not a selector) on the release channel, and nothing in it may be
   unverified. So the payload is only a pointer to the run: a payload whose
@@ -32,7 +35,9 @@ tested. promote.yml therefore promotes only if every one of these holds:
   names, and each one, downloaded again and hashed, matches the sha256 the run's
   manifest records (and so the payload's).
 
-Nothing is read from GITHUB_SHA or from commit statuses.
+Nothing is read from GITHUB_SHA or from commit statuses. A `gh api` read that
+fails (401, 403, 404 from uat, 5xx, ...) is a refusal reason naming what was read
+and the HTTP status, never a crash that leaves the refusal unrecorded.
 
 A manual waiver (workflow_dispatch) has no uat run: `waiver-payload` builds the
 payload from the release as it stands (GitHub's asset digests, the `rc-<sha>`
@@ -79,10 +84,16 @@ TAG_RE = re.compile(r"^v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 VSIX_RE = re.compile(r"^beamtalk-vscode-.*\.vsix$")
-# The resolve artifact as beamtalk-uat names it at cbd28d8 (gate.yml `resolve`):
-# `beamtalk-artifact-<run_id>-<attempt>`, the downloaded assets plus manifest.json
-# (schemas/manifest.ts) at its root. This is uat's contract, read here: if uat
-# renames it, every promotion is refused (fail closed) until this follows.
+# The resolve artifacts as beamtalk-uat names them (gate.yml `resolve`):
+#   * `beamtalk-manifest-<run_id>-<attempt>` (since beamtalk-uat c8f44b7, #109):
+#     manifest.json (schemas/manifest.ts) alone, at its root. A few KB.
+#   * `beamtalk-artifact-<run_id>-<attempt>` (since cbd28d8): the downloaded assets
+#     plus the same manifest.json, byte for byte, at its root. ~500 MB a release.
+# Both are uploaded by the same job with the same attempt suffix and retention. The
+# manifest artifact is read; the bundle only for a run that has no manifest artifact
+# for the attempt read (gate runs from before uat #109). This is uat's contract,
+# read here: if uat renames both, every promotion is refused (fail closed).
+GATE_MANIFEST_ARTIFACT_PREFIX = "beamtalk-manifest-"
 GATE_ARTIFACT_PREFIX = "beamtalk-artifact-"
 GATE_MANIFEST = "manifest.json"
 # More artifacts than this is an error, never "none found". uat's handshake.ts reads up
@@ -90,6 +101,51 @@ GATE_MANIFEST = "manifest.json"
 # refuse a run uat reported on.
 MAX_ARTIFACT_PAGES = 50
 LINEAR_TEAM_KEY = "BT"
+HTTP_STATUS_RE = re.compile(r"\bHTTP (\d{3})\b")
+
+
+class SourceError(Exception):
+    """A read of GitHub that failed. verify() records it as a refusal reason, so it is
+    never a crash that leaves promote.yml's `refusal` unrecorded (BT-5758, BT-5759)."""
+
+
+class GhApiError(SourceError):
+    """A `gh api` call that failed: says what was being read, the HTTP status, and for
+    401/403 which token is at fault."""
+
+    def __init__(self, what, path, stderr, uat=False, uat_token_set=True):
+        self.status = gh_http_status(stderr)
+        super().__init__(describe_gh_failure(what, path, stderr, uat, uat_token_set))
+
+
+def gh_http_status(stderr):
+    """The HTTP status `gh api` reports on stderr (`gh: Not Found (HTTP 404)`), or None."""
+    m = HTTP_STATUS_RE.search(stderr or "")
+    return int(m.group(1)) if m else None
+
+
+def describe_gh_failure(what, path, stderr, uat=False, uat_token_set=True):
+    """A refusal reason for a failed `gh api <path>` that read `what`."""
+    status = gh_http_status(stderr)
+    detail = (stderr or "").strip() or "no output"
+    if status in (401, 403):
+        if not uat:
+            hint = "GH_TOKEN (github.token) is bad or lacks permission to read it"
+        elif uat_token_set:
+            hint = (f"UAT_ACTIONS_READ_TOKEN is bad, expired, or lacks permission (it needs Actions: Read on "
+                    f"{UAT_REPO}); fix the repository secret, then re-run the failed jobs")
+        else:
+            hint = (f"UAT_ACTIONS_READ_TOKEN is not set, so github.token was used, and it lacks permission on "
+                    f"{UAT_REPO}; set the repository secret (Actions: Read on {UAT_REPO}), then re-run the failed jobs")
+    elif status == 404:
+        hint = ("it does not exist, or the token cannot see it"
+                + (" (UAT_ACTIONS_READ_TOKEN needs Actions: Read on " + UAT_REPO + ")" if uat else ""))
+    elif status is not None and status >= 500:
+        hint = "GitHub failed on its side (e.g. artifact egress throttling); re-run the failed jobs later"
+    else:
+        hint = "unexpected failure"
+    code = f"HTTP {status}" if status is not None else "no HTTP status"
+    return f"reading {what} (gh api {path}) failed with {code}: {hint} [{detail}]"
 
 
 def gate_run_title(version):
@@ -186,11 +242,10 @@ def check_gate_run(run, version, not_before):
     return problems
 
 
-def pick_gate_artifact(artifacts, run_id, attempt):
-    """The resolve artifact of `run_id` the run's latest attempt tested: the newest
-    `beamtalk-artifact-<run_id>-<n>` with n <= `attempt`. Returns (artifact, problems)."""
-    want = re.compile("^" + re.escape(f"{GATE_ARTIFACT_PREFIX}{run_id}-") + r"([1-9][0-9]*)$")
-    best, best_n = None, 0
+def _attempts(artifacts, prefix, run_id, attempt):
+    """{n: artifact} for every `<prefix><run_id>-<n>` of `run_id` with n <= `attempt`."""
+    want = re.compile("^" + re.escape(f"{prefix}{run_id}-") + r"([1-9][0-9]*)$")
+    found = {}
     for a in artifacts:
         m = want.match(a.get("name") or "")
         if not m:
@@ -199,12 +254,30 @@ def pick_gate_artifact(artifacts, run_id, attempt):
         if run is not None and run != run_id:
             continue
         n = int(m.group(1))
-        if n <= attempt and n > best_n:
-            best, best_n = a, n
+        if n <= attempt:
+            found[n] = a
+    return found
+
+
+def pick_gate_artifact(artifacts, run_id, attempt):
+    """The resolve artifact holding the manifest the run's latest attempt tested.
+    Returns (artifact, problems).
+
+    The attempt read is the newest n <= `attempt` for which resolve uploaded either
+    `beamtalk-manifest-<run_id>-<n>` or `beamtalk-artifact-<run_id>-<n>` (a re-run of
+    failed jobs keeps resolve's). For that n the manifest artifact is preferred; the
+    bundle is read only when the manifest artifact does not exist at all, which is a
+    gate run from before beamtalk-uat #109. An older attempt is never read in place
+    of a newer one, whichever kind it is."""
+    small = _attempts(artifacts, GATE_MANIFEST_ARTIFACT_PREFIX, run_id, attempt)
+    bundle = _attempts(artifacts, GATE_ARTIFACT_PREFIX, run_id, attempt)
     where = f"uat run {run_id}"
-    if best is None:
-        return None, [f"{where} has no {GATE_ARTIFACT_PREFIX}{run_id}-<attempt> artifact (attempt <= {attempt}): "
+    if not small and not bundle:
+        return None, [f"{where} has no {GATE_MANIFEST_ARTIFACT_PREFIX}{run_id}-<attempt> or "
+                      f"{GATE_ARTIFACT_PREFIX}{run_id}-<attempt> artifact (attempt <= {attempt}): "
                       "there is no record of what it tested"]
+    n = max([*small, *bundle])
+    best = small.get(n) or bundle[n]
     if best.get("expired"):
         return None, [f"{where}'s {best['name']} has expired: its record of what it tested is gone; "
                       "re-run uat's gate on this candidate"]
@@ -269,8 +342,19 @@ def check_asset_names(release_assets, expected):
 def verify(payload, src, image_repo, waiver=False, record=None):
     """Every problem that refuses promotion; empty means promote. `record`, if given,
     receives `gate_attempt` (the run's latest attempt, the one that passed) and
-    `gate_artifact` (the resolve artifact whose manifest was read)."""
-    problems = check_shape(payload, image_repo, waiver)
+    `gate_artifact` (the resolve artifact whose manifest was read). A read of GitHub
+    that fails is one more problem, never an exception."""
+    problems = []
+    try:
+        _verify(payload, src, image_repo, waiver, record, problems)
+    except SourceError as e:
+        problems.append(str(e))
+    return problems
+
+
+def _verify(payload, src, image_repo, waiver, record, problems):
+    """verify()'s checks, appending to `problems`."""
+    problems += check_shape(payload, image_repo, waiver)
     if problems:
         return problems
     tag, sha, version = payload["tag"], payload["sha"], payload["version"]
@@ -294,16 +378,19 @@ def verify(payload, src, image_repo, waiver=False, record=None):
             return problems
         attempt = run.get("run_attempt")
         if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
-            return problems + [f"uat run {payload['run_id']} reports no run_attempt ({attempt!r})"]
+            problems.append(f"uat run {payload['run_id']} reports no run_attempt ({attempt!r})")
+            return problems
         artifact, art_problems = pick_gate_artifact(src.gate_artifacts(payload["run_id"]), payload["run_id"], attempt)
         problems += art_problems
         if artifact is None:
             return problems
         manifest, why = src.gate_manifest(artifact)
         if manifest is None:
-            return problems + [f"uat run {payload['run_id']}'s {artifact['name']} has no readable {GATE_MANIFEST}: {why} "
-                               "(promote.yml reads it with UAT_ACTIONS_READ_TOKEN if set, else github.token; "
-                               "docs/development/releasing.md § Promotion)"]
+            # A manifest artifact that exists but cannot be read refuses: no fallback.
+            problems.append(f"uat run {payload['run_id']}'s {artifact['name']} has no readable {GATE_MANIFEST}: {why} "
+                            "(promote.yml reads it with UAT_ACTIONS_READ_TOKEN if set, else github.token; "
+                            "docs/development/releasing.md § Promotion)")
+            return problems
         problems += check_gate_manifest(manifest, payload, artifact["name"])
         if record is not None:
             # The attempt whose success promotes, and the (possibly earlier) attempt's
@@ -412,42 +499,61 @@ class GitHub:
         # (actions: read on beamtalk-uat); otherwise with gh's own (GH_TOKEN).
         self.uat_env = {**os.environ, "GH_TOKEN": uat_token} if uat_token else None
 
-    def _api(self, path, *extra, env=None):
+    def _error(self, what, path, stderr):
+        return GhApiError(what, path, stderr, uat=path.startswith(f"repos/{UAT_REPO}/"),
+                          uat_token_set=self.uat_env is not None)
+
+    def _api(self, path, *extra, env=None, what=None, allow_404=True):
+        """`gh api path`'s stdout. A 404 is None when `allow_404` (a missing tag or
+        release means something); any other failure raises GhApiError."""
         out = subprocess.run(["gh", "api", path, *extra], capture_output=True, text=True, env=env)
         if out.returncode != 0:
-            if "HTTP 404" in out.stderr:
+            if allow_404 and gh_http_status(out.stderr) == 404:
                 return None
-            raise SystemExit(f"error: gh api {path} failed: {out.stderr.strip()}")
+            raise self._error(what or path, path, out.stderr)
         return out.stdout
 
-    def _api_pages(self, path, key=None, max_pages=None, env=None):
+    def _json(self, path, *extra, env=None, what=None, allow_404=True):
+        """`_api`'s answer as JSON (None for an allowed 404). A reply that is not JSON
+        raises SourceError, like a failed call."""
+        out = self._api(path, *extra, env=env, what=what, allow_404=allow_404)
+        if not out:
+            return None
+        try:
+            return json.loads(out)
+        except ValueError as e:
+            raise SourceError(f"reading {what or path} (gh api {path}) answered something that is not JSON ({e})") from e
+
+    def _api_pages(self, path, key=None, max_pages=None, env=None, what=None, allow_404=True):
         """Every item of a paginated listing, 100 a page (`--paginate` can stop after
         the first). `key` names the list in an object answer; None means a bare list.
         More than `max_pages` pages is an error, never a silently short list."""
         items, page = [], 1
         sep = "&" if "?" in path else "?"
         while max_pages is None or page <= max_pages:
-            out = json.loads(self._api(f"{path}{sep}per_page=100&page={page}", env=env) or ("{}" if key else "[]"))
-            batch = out.get(key, []) if key else out
+            out = self._json(f"{path}{sep}per_page=100&page={page}", env=env, what=what, allow_404=allow_404)
+            batch = (out or {}).get(key, []) if key else (out or [])
+            if not isinstance(batch, list):
+                raise SourceError(f"reading {what or path} (gh api {path}) answered no list of items")
             items += batch
             if len(batch) < 100:
                 return items
             page += 1
-        raise SystemExit(f"error: {path} lists more than {max_pages * 100} items; refusing to guess")
+        raise SourceError(f"{what or path} lists more than {max_pages * 100} items; refusing to guess")
 
     def tag_commit(self, tag):
         # git/ref answers 404 for a missing tag (commits/<ref> answers 422).
-        out = self._api(f"repos/{self.repo}/git/ref/tags/{tag}")
-        if not out:
+        ref = self._json(f"repos/{self.repo}/git/ref/tags/{tag}", what=f"tag {tag}")
+        obj = ref.get("object") if isinstance(ref, dict) else None
+        if not isinstance(obj, dict):
             return None
-        obj = json.loads(out)["object"]
-        if obj["type"] == "tag":  # annotated: follow it to the commit
-            obj = json.loads(self._api(f"repos/{self.repo}/git/tags/{obj['sha']}") or "{}").get("object", {})
+        if obj.get("type") == "tag":  # annotated: follow it to the commit
+            annotated = self._json(f"repos/{self.repo}/git/tags/{obj.get('sha')}", what=f"tag {tag}'s tag object")
+            obj = (annotated or {}).get("object") or {}
         return obj.get("sha") if obj.get("type") == "commit" else None
 
     def release(self, tag):
-        out = self._api(f"repos/{self.repo}/releases/tags/{tag}")
-        return json.loads(out) if out else None
+        return self._json(f"repos/{self.repo}/releases/tags/{tag}", what=f"the release for {tag}")
 
     def release_assets(self, release_id):
         return self._api_pages(f"repos/{self.repo}/releases/{release_id}/assets")
@@ -458,7 +564,8 @@ class GitHub:
                 ["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{self.repo}/releases/assets/{asset['id']}"],
                 stdout=f, stderr=subprocess.PIPE)
             if proc.returncode != 0:
-                raise SystemExit(f"error: downloading {asset['name']} failed: {proc.stderr.decode().strip()}")
+                path = f"repos/{self.repo}/releases/assets/{asset['id']}"
+                raise self._error(f"release asset {asset['name']}", path, proc.stderr.decode(errors="replace"))
             f.seek(0)
             h = hashlib.sha256()
             for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -475,22 +582,24 @@ class GitHub:
         return out.stdout.strip() or None
 
     def gate_run(self, run_id):
-        out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}", env=self.uat_env)
-        return json.loads(out) if out else None
+        # A 404 is a refusal with its reason: a bad token reads a private repo as 404.
+        return self._json(f"repos/{UAT_REPO}/actions/runs/{run_id}", env=self.uat_env,
+                          what=f"uat run {run_id}", allow_404=False)
 
     def gate_artifacts(self, run_id):
         """Every artifact of uat's run, all pages (one page silently missed one in BT-5385)."""
         return self._api_pages(f"repos/{UAT_REPO}/actions/runs/{run_id}/artifacts", key="artifacts",
-                               max_pages=MAX_ARTIFACT_PAGES, env=self.uat_env)
+                               max_pages=MAX_ARTIFACT_PAGES, env=self.uat_env,
+                               what=f"uat run {run_id}'s artifact list", allow_404=False)
 
     def gate_manifest(self, artifact):
-        """(manifest, None) from the artifact's manifest.json, or (None, why). The zip holds
-        every tested asset too, so it goes to a temporary file, not memory."""
+        """(manifest, None) from the artifact's manifest.json, or (None, why). A bundle
+        artifact's zip holds every tested asset too, so it goes to a temporary file."""
+        path = f"repos/{UAT_REPO}/actions/artifacts/{artifact['id']}/zip"
         with tempfile.TemporaryFile() as f:
-            proc = subprocess.run(["gh", "api", f"repos/{UAT_REPO}/actions/artifacts/{artifact['id']}/zip"],
-                                  stdout=f, stderr=subprocess.PIPE, env=self.uat_env)
+            proc = subprocess.run(["gh", "api", path], stdout=f, stderr=subprocess.PIPE, env=self.uat_env)
             if proc.returncode != 0:
-                return None, f"downloading it failed: {proc.stderr.decode().strip()}"
+                return None, str(self._error(artifact["name"], path, proc.stderr.decode(errors="replace")))
             f.seek(0)
             return read_manifest_zip(f)
 
@@ -633,14 +742,23 @@ def main(argv=None):
     src = GitHub(args.repo, args.image_repo, os.environ.get("UAT_ACTIONS_READ_TOKEN") or None)
 
     if args.cmd == "waiver-payload":
-        print(json.dumps(waiver_payload(args.tag, args.sha, src, args.image_repo), separators=(",", ":"), sort_keys=True))
+        try:
+            payload = waiver_payload(args.tag, args.sha, src, args.image_repo)
+        except SourceError as e:
+            # stderr: promote.yml redirects stdout to payload.json.
+            print(f"::error::{e}", file=sys.stderr)
+            return 1
+        print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
         return 0
 
     with open(args.payload, encoding="utf-8") as f:
         payload = json.load(f)
 
     if args.cmd == "recheck":
-        problems = recheck(payload, src)
+        try:
+            problems = recheck(payload, src)
+        except SourceError as e:
+            problems = [str(e)]
         for p in problems:
             print(f"::error::{p}")
         if not problems:
