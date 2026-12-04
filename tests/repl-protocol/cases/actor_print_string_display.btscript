@@ -37,6 +37,25 @@ c := Counter spawn
 // => Actor(Counter, _)
 
 // ---------------------------------------------------------------------------
+// Override that raises, or answers something that is not text: fall back
+// ---------------------------------------------------------------------------
+
+// @load tests/repl-protocol/fixtures/printstring_actor_raising_fixture.bt
+// @load tests/repl-protocol/fixtures/printstring_actor_numeric_fixture.bt
+
+r := RaisingLabelActor spawn
+// => Actor(RaisingLabelActor, _)
+
+n := NumericLabelActor spawn
+// => Actor(NumericLabelActor, _)
+
+r stop
+// => ok
+
+n stop
+// => ok
+
+// ---------------------------------------------------------------------------
 // Dead actor: falls back to Actor(Class, pid), even with an override
 // ---------------------------------------------------------------------------
 

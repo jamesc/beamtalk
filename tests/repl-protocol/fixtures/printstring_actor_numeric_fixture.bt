@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5649: an actor whose printString override cannot be shown, so the REPL
+// falls back to Actor(Class, pid).
+
+Actor subclass: NumericLabelActor
+  printString => 42
