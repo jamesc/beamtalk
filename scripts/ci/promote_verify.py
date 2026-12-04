@@ -513,6 +513,17 @@ class GitHub:
             raise self._error(what or path, path, out.stderr)
         return out.stdout
 
+    def _json(self, path, *extra, env=None, what=None, allow_404=True):
+        """`_api`'s answer as JSON (None for an allowed 404). A reply that is not JSON
+        raises SourceError, like a failed call."""
+        out = self._api(path, *extra, env=env, what=what, allow_404=allow_404)
+        if not out:
+            return None
+        try:
+            return json.loads(out)
+        except ValueError as e:
+            raise SourceError(f"reading {what or path} (gh api {path}) answered something that is not JSON ({e})") from e
+
     def _api_pages(self, path, key=None, max_pages=None, env=None, what=None, allow_404=True):
         """Every item of a paginated listing, 100 a page (`--paginate` can stop after
         the first). `key` names the list in an object answer; None means a bare list.
@@ -520,9 +531,10 @@ class GitHub:
         items, page = [], 1
         sep = "&" if "?" in path else "?"
         while max_pages is None or page <= max_pages:
-            out = json.loads(self._api(f"{path}{sep}per_page=100&page={page}", env=env, what=what,
-                                       allow_404=allow_404) or ("{}" if key else "[]"))
-            batch = out.get(key, []) if key else out
+            out = self._json(f"{path}{sep}per_page=100&page={page}", env=env, what=what, allow_404=allow_404)
+            batch = (out or {}).get(key, []) if key else (out or [])
+            if not isinstance(batch, list):
+                raise SourceError(f"reading {what or path} (gh api {path}) answered no list of items")
             items += batch
             if len(batch) < 100:
                 return items
@@ -531,17 +543,17 @@ class GitHub:
 
     def tag_commit(self, tag):
         # git/ref answers 404 for a missing tag (commits/<ref> answers 422).
-        out = self._api(f"repos/{self.repo}/git/ref/tags/{tag}")
-        if not out:
+        ref = self._json(f"repos/{self.repo}/git/ref/tags/{tag}", what=f"tag {tag}")
+        obj = ref.get("object") if isinstance(ref, dict) else None
+        if not isinstance(obj, dict):
             return None
-        obj = json.loads(out)["object"]
-        if obj["type"] == "tag":  # annotated: follow it to the commit
-            obj = json.loads(self._api(f"repos/{self.repo}/git/tags/{obj['sha']}") or "{}").get("object", {})
+        if obj.get("type") == "tag":  # annotated: follow it to the commit
+            annotated = self._json(f"repos/{self.repo}/git/tags/{obj.get('sha')}", what=f"tag {tag}'s tag object")
+            obj = (annotated or {}).get("object") or {}
         return obj.get("sha") if obj.get("type") == "commit" else None
 
     def release(self, tag):
-        out = self._api(f"repos/{self.repo}/releases/tags/{tag}")
-        return json.loads(out) if out else None
+        return self._json(f"repos/{self.repo}/releases/tags/{tag}", what=f"the release for {tag}")
 
     def release_assets(self, release_id):
         return self._api_pages(f"repos/{self.repo}/releases/{release_id}/assets")
@@ -571,9 +583,8 @@ class GitHub:
 
     def gate_run(self, run_id):
         # A 404 is a refusal with its reason: a bad token reads a private repo as 404.
-        out = self._api(f"repos/{UAT_REPO}/actions/runs/{run_id}", env=self.uat_env,
-                        what=f"uat run {run_id}", allow_404=False)
-        return json.loads(out) if out else None
+        return self._json(f"repos/{UAT_REPO}/actions/runs/{run_id}", env=self.uat_env,
+                          what=f"uat run {run_id}", allow_404=False)
 
     def gate_artifacts(self, run_id):
         """Every artifact of uat's run, all pages (one page silently missed one in BT-5385)."""
@@ -734,7 +745,8 @@ def main(argv=None):
         try:
             payload = waiver_payload(args.tag, args.sha, src, args.image_repo)
         except SourceError as e:
-            print(f"::error::{e}")
+            # stderr: promote.yml redirects stdout to payload.json.
+            print(f"::error::{e}", file=sys.stderr)
             return 1
         print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
         return 0

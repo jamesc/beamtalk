@@ -768,6 +768,25 @@ class DescribeGhFailureTest(unittest.TestCase):
         self.assertIn("reading uat run 1 (gh api repos/x) failed with no HTTP status", why)
         self.assertIn("connection refused", why)
 
+    def test_a_reply_that_is_not_json_is_a_source_error(self):
+        g = pv.GitHub(REPO, IMAGE_REPO)
+        g._api = lambda path, *extra, env=None, **kw: "<html>busy</html>"
+        for read in (lambda: g.tag_commit("v0.6.0"), lambda: g.release("v0.6.0"), lambda: g.release_assets(7)):
+            with self.assertRaises(pv.SourceError):
+                read()
+
+    def test_waiver_payload_failure_goes_to_stderr_not_the_payload(self):
+        class Failing(FakeGitHub):
+            def release(self, tag):
+                raise pv.GhApiError("the release for v0.6.0", "repos/x", "gh: HTTP 503")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(pv, "GitHub", lambda *a, **k: Failing()), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            rc = pv.main(["waiver-payload", "--repo", REPO, "--image-repo", IMAGE_REPO, "--tag", "v0.6.0", "--sha", SHA])
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("::error::reading the release for v0.6.0", err.getvalue())
+
     def test_other_404s_are_still_none(self):
         # A missing tag or release means something; only uat's reads refuse on 404.
         g = pv.GitHub(REPO, IMAGE_REPO)
