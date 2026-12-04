@@ -420,6 +420,93 @@ fn run_service_mode_returns_to_a_caller_that_reads_its_output_bt_5376() {
     );
 }
 
+/// One `beamtalk <args>` in `project`, with its output piped, bounded like
+/// `run .` below so a leaked pipe holder fails instead of hanging.
+fn bt_step_within(project: &std::path::Path, args: &[&str], limit_secs: u64) {
+    let mut cmd = cli_common::beamtalk_std();
+    cmd.current_dir(project).args(args);
+    let out = cli_common::output_within(cmd, std::time::Duration::from_secs(limit_secs))
+        .unwrap_or_else(|e| panic!("`beamtalk {}` did not return: {e}", args.join(" ")));
+    assert!(
+        out.status.success(),
+        "`beamtalk {}` failed:\n{}{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A local git repository holding the one-class library `seeds`, tagged
+/// `v0.1.0`; its `file://` URL.
+fn seeds_git_repo(parent: &std::path::Path) -> String {
+    let repo = parent.join("seeds");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(
+        repo.join("beamtalk.toml"),
+        "[package]\nname = \"seeds\"\nversion = \"0.1.0\"\n\n[dependencies]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("src/seed.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: Seed\n\
+         \n\
+         \x20\x20class sprout: n :: Integer -> Integer => n * 2\n",
+    )
+    .unwrap();
+    cli_common::git(&repo, &["init", "-q", "-b", "main"]);
+    cli_common::git(&repo, &["add", "-A"]);
+    cli_common::git(&repo, &["commit", "-q", "-m", "seeds 0.1.0"]);
+    cli_common::git(&repo, &["tag", "v0.1.0"]);
+    cli_common::file_url(&repo)
+}
+
+/// BT-5667: uat's J8 upgrade journey runs `run .` after a git dependency
+/// (`deps add --git`), `build`, `test` and `release`, each with its output
+/// piped, and must get end of output back. Before the BT-5376 fix (v0.6.0,
+/// J8's previous release) it never did on Windows: `run .` exited 0 while the
+/// workspace node held the caller's pipes. This replays that sequence on the
+/// application fixture, every step bounded.
+///
+/// Runs on Windows, where the bug was; elsewhere it is `#[ignore]`d with the
+/// other live-workspace tests.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn run_service_mode_returns_after_the_j8_sequence_bt_5667() {
+    cli_common::require_built_stdlib();
+    let project = application_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let repos = tempfile::tempdir().unwrap();
+    let url = seeds_git_repo(repos.path());
+    bt_step_within(
+        project.path(),
+        &["deps", "add", "seeds", "--git", &url, "--tag", "v0.1.0"],
+        150,
+    );
+    bt_step_within(project.path(), &["build"], 240);
+    bt_step_within(project.path(), &["test"], 240);
+    bt_step_within(project.path(), &["release"], 240);
+
+    let mut cmd = cli_common::beamtalk_run_std();
+    cmd.current_dir(project.path()).arg(".");
+    let out = cli_common::output_within(cmd, std::time::Duration::from_secs(150))
+        .unwrap_or_else(|e| panic!("`beamtalk run .` did not return to its caller: {e}"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run . failed: {stderr}");
+    assert!(
+        stderr.contains("Started cli_subprocess_fixture v0.1.0"),
+        "unexpected output: {stderr}"
+    );
+}
+
 #[test]
 #[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
 fn run_service_mode_status_lines_go_to_stderr_not_stdout() {

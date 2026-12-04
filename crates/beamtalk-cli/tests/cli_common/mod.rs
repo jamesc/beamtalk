@@ -36,6 +36,25 @@ pub fn file_url(path: &Path) -> String {
     format!("file://{s}")
 }
 
+/// Run `git <args>` in `dir` with a fixed test identity, assert it succeeded,
+/// and return its trimmed stdout. The one git helper for subprocess tests
+/// that build local dependency repositories.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 /// Path to the `beamtalk` binary, for tests that spawn it via
 /// `std::process::Command` rather than `assert_cmd`.
 ///
