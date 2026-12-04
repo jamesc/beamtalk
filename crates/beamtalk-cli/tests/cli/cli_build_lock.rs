@@ -9,6 +9,7 @@
 //! calls lost a manifest or `beamtalk.lock` entry.
 
 use crate::cli_common;
+use crate::cli_common::git;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command as StdCommand, Output, Stdio};
@@ -17,20 +18,6 @@ use std::time::{Duration, Instant};
 
 const WAITING: &str = "waiting for another beamtalk process in";
 const HEADER: &str = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n";
-
-fn git(dir: &Path, args: &[&str]) {
-    let output = StdCommand::new("git")
-        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 /// A git repo holding a one-class Beamtalk package `name`.
 fn make_dep_repo(parent: &Path, name: &str) -> String {

@@ -21,6 +21,7 @@
 #![cfg(unix)]
 
 use crate::cli_common;
+use crate::cli_common::git;
 
 use predicates::prelude::PredicateBooleanExt;
 use std::collections::hash_map::DefaultHasher;
@@ -31,21 +32,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// Create a git repo holding a minimal OTP app `name` whose `version/0`
 /// returns `version`, with `deps` as its rebar.config deps list.
