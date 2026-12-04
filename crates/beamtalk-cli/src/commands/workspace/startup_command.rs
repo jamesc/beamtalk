@@ -178,16 +178,22 @@ pub(super) fn build_detached_node_command(
     // Security: set umask and create new session for proper daemon behavior
     #[cfg(unix)]
     {
-        // SAFETY: setsid() and umask() are async-signal-safe per POSIX.
-        // They are safe to call in pre_exec (between fork and exec).
+        // Computed here, in the parent: listing `/dev/fd` allocates, which
+        // the forked child must not do.
+        let highest_fd = highest_open_fd();
+        // SAFETY: setsid(), umask() and fcntl() are async-signal-safe per
+        // POSIX. They are safe to call in pre_exec (between fork and exec).
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 // Restrictive umask: workspace files are owner-only (0077)
                 libc::umask(0o077);
                 // New session: fully detach from controlling terminal.
                 // Note: -detached already calls setsid() internally; this is
                 // harmless (returns EPERM) but we need pre_exec for umask anyway.
                 libc::setsid();
+                // BT-5739: the node outlives this CLI, so it must not keep
+                // any descriptor the CLI inherited from its caller.
+                mark_inherited_fds_cloexec(highest_fd);
                 Ok(())
             });
         }
@@ -207,6 +213,54 @@ pub(super) fn build_detached_node_command(
     cookie_home.apply_cleared(&mut cmd);
 
     cmd
+}
+
+/// The highest file descriptor open in this process, from `/dev/fd` (on
+/// Linux a link to `/proc/self/fd`). Falls back to the descriptor-table limit,
+/// capped, when the directory cannot be read.
+#[cfg(unix)]
+fn highest_open_fd() -> libc::c_int {
+    const FALLBACK_CAP: libc::c_int = 65_536;
+    if let Ok(entries) = std::fs::read_dir("/dev/fd") {
+        return entries
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
+            .max()
+            .unwrap_or(2);
+    }
+    // SAFETY: sysconf has no preconditions.
+    let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+    libc::c_int::try_from(limit)
+        .ok()
+        .filter(|&n| n > 0)
+        .map_or(FALLBACK_CAP, |n| n.min(FALLBACK_CAP))
+}
+
+/// Mark every descriptor from 3 to `highest_fd` close-on-exec, so the
+/// detached node starts with only stdin, stdout and stderr (BT-5739).
+///
+/// A descriptor this CLI inherited without `FD_CLOEXEC` would otherwise stay
+/// open in the node for its whole life. The case that hung macOS CI: the
+/// caller's `Command::output()` stdout pipe. On macOS Rust's std creates a
+/// pipe with `pipe()` and sets `FD_CLOEXEC` in a second call, so another
+/// thread's concurrent spawn can inherit the write end. When that spawn is
+/// `workspace create --background`, the node held the write end and the
+/// caller's `output()` never saw EOF until the node stopped.
+///
+/// Marks the descriptors rather than closing them: std's exec-error pipe
+/// (already close-on-exec) must stay usable if the exec fails. Runs in the
+/// forked child, so it calls only `fcntl`, which is async-signal-safe; on a
+/// descriptor that is not open `fcntl` fails with `EBADF`, which is ignored.
+#[cfg(unix)]
+fn mark_inherited_fds_cloexec(highest_fd: libc::c_int) {
+    for fd in 3..=highest_fd {
+        // SAFETY: fcntl on any integer is defined; an unopened fd is EBADF.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
 }
 
 /// Variables a node started with `caller_env` still does not inherit: they
