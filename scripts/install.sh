@@ -193,6 +193,15 @@ detect_platform() {
 
 # ─── Determine version ──────────────────────────────────────────────────
 
+# A version (without its leading v) is spliced into a download URL and a file
+# name: no path or URL metacharacters.
+is_safe_version() {
+    case "$1" in
+        ''|*[!A-Za-z0-9._+-]*|[!A-Za-z0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
 resolve_version() {
     if [ -n "${VERSION}" ] && [ "${NIGHTLY}" = "1" ]; then
         echo "Error: --version and --nightly cannot be used together"
@@ -206,13 +215,10 @@ resolve_version() {
     if [ -n "${VERSION}" ]; then
         # Strip leading 'v' if present for consistency, then add it back
         VERSION="${VERSION#v}"
-        # It is spliced into a download URL and a file name: no path or URL
-        # metacharacters.
-        case "${VERSION}" in
-            ''|*[!A-Za-z0-9._+-]*|[!A-Za-z0-9]*)
-                echo "Error: invalid version '${VERSION}'"
-                exit 1 ;;
-        esac
+        if ! is_safe_version "${VERSION}"; then
+            echo "Error: invalid version '${VERSION}'"
+            exit 1
+        fi
         TAG="v${VERSION}"
         return
     fi
@@ -294,6 +300,11 @@ resolve_version() {
         echo "  Set GITHUB_TOKEN to authenticate, or pass --version VERSION."
         exit 1
     fi
+    if ! is_safe_version "${TAG#v}"; then
+        echo "Error: invalid latest version '${TAG}' from ${RELEASE_URL}"
+        echo "  Pass --version VERSION."
+        exit 1
+    fi
 
     VERSION="${TAG#v}"
 }
@@ -306,17 +317,22 @@ latest_tag_from_redirect() {
     LATEST_URL="${GITHUB_RELEASES}/latest"
     LOCATION=""
     if command -v curl >/dev/null 2>&1; then
-        # No -L: %{redirect_url} is the Location the first response names.
-        LOCATION=$(curl -sS --proto '=https' --proto-redir '=https' --retry 3 \
+        # %{redirect_url} is the Location of the first response, so the
+        # redirect must not be followed: -q (first) ignores a ~/.curlrc that
+        # sets -L, and --max-redirs 0 makes sure. The time is bounded, as the
+        # API fallback follows.
+        LOCATION=$(curl -q -sS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+            --connect-timeout 10 --max-time 20 --retry 2 \
             -o /dev/null -w '%{redirect_url}' "${LATEST_URL}" 2>/dev/null) || LOCATION=""
     elif command -v wget >/dev/null 2>&1; then
         # Runs in a command substitution, so it cannot report a wget without
         # --https-only itself: it prints nothing and the API fallback's
         # require_https_only_wget says what is missing.
-        wget --help 2>&1 | grep -q -- '--https-only' || return 0
+        wget_has_https_only || return 0
         # -S prints the response headers; --max-redirect=0 stops at the 302
         # (wget then exits non-zero, so its status is not checked).
-        LOCATION=$(wget --https-only --max-redirect=0 -S -O /dev/null "${LATEST_URL}" 2>&1 \
+        LOCATION=$(wget --https-only --max-redirect=0 --timeout=10 --tries=2 \
+            -S -O /dev/null "${LATEST_URL}" 2>&1 \
             | sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | head -1) || LOCATION=""
     fi
     LOCATION=$(printf '%s' "${LOCATION}" | tr -d '\r')
@@ -341,8 +357,12 @@ latest_tag_from_redirect() {
 # BT-5185: downloads must stay on https, redirects included. GNU wget has
 # --https-only; BusyBox wget (Alpine) does not and would fail with an
 # unrelated-looking usage error, so say what is missing instead.
+wget_has_https_only() {
+    wget --help 2>&1 | grep -q -- '--https-only'
+}
+
 require_https_only_wget() {
-    if ! wget --help 2>&1 | grep -q -- '--https-only'; then
+    if ! wget_has_https_only; then
         echo "Error: this wget does not support --https-only (BusyBox wget?), so downloads"
         echo "  cannot be kept on https. Install curl (e.g. 'apk add curl') or GNU wget and retry."
         exit 1

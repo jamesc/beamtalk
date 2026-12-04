@@ -344,12 +344,25 @@ run_latest "$P" "" "$RATE_LIMITED"; rc=$?
     && grep -q "GitHub API: API rate limit exceeded" "$T/out" && grep -q "Set GITHUB_TOKEN" "$T/out"
 check "no redirect and a rate-limited API is the existing clear error" $?
 
+# A hostile tag from the API fallback is refused like a hostile --version.
+P="$T/p12b-hostile"
+run_latest "$P" "" '{"tag_name": "v1/../../x"}'; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] && grep -q "invalid latest version" "$T/out" \
+    && ! grep -q "/releases/download/" "$T/latest-curl.log"
+check "a tag with path metacharacters from the API fallback is refused" $?
+
+# The redirect probe ignores ~/.curlrc (-q first) and never follows the 302.
+run_latest "$T/p12b-flags" "$REDIRECT_OK" "$RATE_LIMITED" >/dev/null 2>&1
+grep "https://github.com/jamesc/beamtalk/releases/latest" "$T/latest-curl.log" | grep -q -- "^-q .*--max-redirs 0"
+check "the redirect probe ignores ~/.curlrc and follows no redirect" $?
+
 # A token goes to the API fallback only, never to github.com.
 P="$T/p12b-token"
 : > "$T/latest-curl.log"
 PATH="$T/fakebin:$PATH" FAKE_RELEASE_DIR="$T/release" FAKE_CURL_LOG="$T/latest-curl.log" \
     FAKE_REDIRECT="" FAKE_API_BODY='{"tag_name":"v9.9.9"}' BEAMTALK_PREFIX="$P" \
-    GITHUB_TOKEN=test-token sh "$SCRIPT" >"$T/out" 2>&1; rc=$?
+    BEAMTALK_VERSION= BEAMTALK_NIGHTLY= BEAMTALK_EDGE= GITHUB_TOKEN=test-token GH_TOKEN= \
+    sh "$SCRIPT" >"$T/out" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep "api.github.com" "$T/latest-curl.log" | grep -q "Authorization: Bearer test-token" \
     && ! grep "https://github.com/" "$T/latest-curl.log" | grep -q "Authorization"
 check "GITHUB_TOKEN authenticates the API fallback only" $?
@@ -388,7 +401,8 @@ P="$T/p12b-wget"
 : > "$T/latest-curl.log"
 PATH="$T/wgetonly" FAKE_RELEASE_DIR="$T/release" FAKE_CURL_LOG="$T/latest-curl.log" \
     FAKE_REDIRECT="$REDIRECT_OK" FAKE_API_BODY="$RATE_LIMITED" BEAMTALK_PREFIX="$P" \
-    GITHUB_TOKEN= GH_TOKEN= sh "$SCRIPT" >"$T/out" 2>&1; rc=$?
+    BEAMTALK_VERSION= BEAMTALK_NIGHTLY= BEAMTALK_EDGE= GITHUB_TOKEN= GH_TOKEN= \
+    sh "$SCRIPT" >"$T/out" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ -x "$P/bin/beamtalk" ] && ! grep -q "api.github.com" "$T/latest-curl.log" \
     && grep -q "/releases/download/v9.9.9/beamtalk-9.9.9-${PLAT}.tar.gz" "$T/latest-curl.log"
 status=$?; [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"

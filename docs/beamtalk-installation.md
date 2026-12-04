@@ -35,9 +35,9 @@ This downloads the latest release for your platform, extracts it to
 if it is not already on your `PATH` (it does not edit the profile itself).
 
 The installer finds the latest release from the redirect of
-`https://github.com/jamesc/beamtalk/releases/latest`, which is not subject to
-the GitHub API's rate limit, so it works behind a shared IP (CI runners,
-corporate NAT, cloud shells). Only if that redirect cannot be read does it ask
+`https://github.com/jamesc/beamtalk/releases/latest`, which does not count
+against the GitHub API's rate limit, so a shared IP (CI runners, corporate NAT,
+cloud shells) does not stop it. Only if that redirect cannot be read does it ask
 the GitHub API, which allows 60 unauthenticated requests per hour per IP; set
 `GITHUB_TOKEN` (or `GH_TOKEN`) to authenticate that fallback, or pass
 `--version`.
