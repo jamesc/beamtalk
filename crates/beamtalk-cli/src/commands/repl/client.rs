@@ -272,11 +272,13 @@ impl ReplClient {
         result
     }
 
-    /// Handle a need-input request from the server.
-    /// Prints the prompt, reads a line from stdin, and sends it back.
+    /// Handle a need-input request from the server: show its prompt, read a
+    /// line of stdin and send it back, with its line end, as the result of the
+    /// server's `get_line`. End of input or a read error sends `eof`.
+    ///
+    /// The line is read by `input::read_answer`, so piped stdin is split into
+    /// lines the same way the REPL's own prompt splits it (BT-5764).
     fn handle_stdin_request(&mut self, parsed: &serde_json::Value) -> Result<()> {
-        use std::io::{BufRead, Write};
-
         let prompt = parsed.get("prompt").and_then(|p| p.as_str()).unwrap_or("");
         // Reuse the eval request id for correlation
         let req_id = parsed
@@ -284,29 +286,15 @@ impl ReplClient {
             .and_then(|v| v.as_str())
             .map_or_else(beamtalk_repl_protocol::next_msg_id, str::to_string);
 
-        // Print the prompt
-        print!("{prompt}");
-        let _ = std::io::stdout().flush();
-
-        // Read a line from stdin
-        let mut input = String::new();
-        let stdin = std::io::stdin();
-        match stdin.lock().read_line(&mut input) {
-            Ok(0) => {
-                // EOF
-                self.inner
-                    .send_only(&RequestBuilder::stdin(&req_id, "eof"))?;
-            }
-            Ok(_) => {
-                self.inner
-                    .send_only(&RequestBuilder::stdin(&req_id, &input))?;
-            }
+        let request = match super::input::read_answer(prompt) {
+            Ok(Some(line)) => RequestBuilder::stdin(&req_id, &format!("{line}\n")),
+            Ok(None) => RequestBuilder::stdin(&req_id, "eof"),
             Err(e) => {
                 eprintln!("Error reading stdin: {e}");
-                self.inner
-                    .send_only(&RequestBuilder::stdin(&req_id, "eof"))?;
+                RequestBuilder::stdin(&req_id, "eof")
             }
-        }
+        };
+        self.inner.send_only(&request)?;
         Ok(())
     }
 

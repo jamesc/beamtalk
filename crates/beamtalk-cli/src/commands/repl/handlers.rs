@@ -440,38 +440,28 @@ fn handle_rename_method(arg: &str, client: &mut ReplClient) {
     }
 }
 
-/// Prompt `message` followed by ` [y/N] ` at the terminal and read a line
-/// from stdin, returning `true` only for an explicit `y`/`yes`
-/// (case-insensitive). Any other input — including a blank line, EOF, or a
-/// read error on a non-interactive/piped stdin — declines, so a destructive
-/// REPL command (`:remove-class`, `:flush-destructive`) never proceeds
-/// without an explicit affirmative (ADR 0113 "Surface": the REPL's
-/// confirmation gesture for a Tier-2/destructive operation).
+/// Prompt `message` followed by ` [y/N] ` and read the answer from stdin,
+/// returning `true` only for an explicit `y`/`yes` (case-insensitive). Any
+/// other answer — including a blank line, end of input, or a read error —
+/// declines, so a destructive REPL command (`:remove-class`,
+/// `:flush-destructive`) never proceeds without an explicit affirmative (ADR
+/// 0113 "Surface": the REPL's confirmation gesture for a Tier-2/destructive
+/// operation).
 ///
-/// Thin wrapper over `confirm_destructive_action_with`, which
-/// takes the confirmation source as an injected `BufRead` — the same
-/// closure/seam-injection pattern `repl::bind::detect_tailscale_ip_with`
-/// uses for its own untestable subprocess call — so the y/N-parsing logic
-/// itself is unit-tested without a real terminal.
+/// The answer is read by `input::read_answer`, so piped stdin is split into
+/// lines the same way the REPL's own prompt splits it (BT-5764).
 fn confirm_destructive_action(message: &str) -> bool {
-    use std::io::Write;
-    print!("{message} [y/N] ");
-    let _ = std::io::stdout().flush();
-    confirm_destructive_action_with(&mut std::io::stdin().lock())
+    is_affirmative(super::input::read_answer(&format!("{message} [y/N] ")))
 }
 
-/// Read one line from `reader`, returning `true` only for an explicit
-/// `y`/`yes` (case-insensitive, surrounding whitespace ignored). Any other
-/// input — including a blank line, EOF (`Ok(0)`), or a read error —
-/// declines. See `confirm_destructive_action` for the caller-facing
-/// contract; this half carries no stdin/terminal dependency, so it's
-/// exercised directly in `mod tests` rather than only at the e2e level.
-fn confirm_destructive_action_with<R: std::io::BufRead>(reader: &mut R) -> bool {
-    let mut input = String::new();
-    match reader.read_line(&mut input) {
-        Ok(0) | Err(_) => false,
-        Ok(_) => matches!(input.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
-    }
+/// Whether the answer to a `[y/N]` prompt is an explicit `y`/`yes`
+/// (case-insensitive, surrounding whitespace ignored). End of input
+/// (`Ok(None)`) and a read error decline.
+fn is_affirmative(answer: std::io::Result<Option<String>>) -> bool {
+    matches!(
+        answer,
+        Ok(Some(line)) if matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+    )
 }
 
 /// Handle `:help <topic>` -- look up docs for a class or method.
@@ -801,48 +791,50 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    // --- confirm_destructive_action_with ---
+    // --- is_affirmative ---
+
+    fn answers_yes(line: &str) -> bool {
+        is_affirmative(Ok(Some(line.to_string())))
+    }
 
     #[test]
     fn confirm_destructive_action_accepts_y() {
-        let mut reader = std::io::Cursor::new(b"y\n".as_slice());
-        assert!(confirm_destructive_action_with(&mut reader));
+        assert!(answers_yes("y"));
     }
 
     #[test]
     fn confirm_destructive_action_accepts_yes_case_insensitive() {
-        let mut reader = std::io::Cursor::new(b"YES\n".as_slice());
-        assert!(confirm_destructive_action_with(&mut reader));
+        assert!(answers_yes("YES"));
     }
 
     #[test]
     fn confirm_destructive_action_accepts_y_with_surrounding_whitespace() {
-        let mut reader = std::io::Cursor::new(b"  y  \n".as_slice());
-        assert!(confirm_destructive_action_with(&mut reader));
+        assert!(answers_yes("  y  "));
     }
 
     #[test]
     fn confirm_destructive_action_declines_n() {
-        let mut reader = std::io::Cursor::new(b"n\n".as_slice());
-        assert!(!confirm_destructive_action_with(&mut reader));
+        assert!(!answers_yes("n"));
     }
 
     #[test]
     fn confirm_destructive_action_declines_blank_line() {
-        let mut reader = std::io::Cursor::new(b"\n".as_slice());
-        assert!(!confirm_destructive_action_with(&mut reader));
+        assert!(!answers_yes(""));
     }
 
     #[test]
     fn confirm_destructive_action_declines_garbage() {
-        let mut reader = std::io::Cursor::new(b"maybe\n".as_slice());
-        assert!(!confirm_destructive_action_with(&mut reader));
+        assert!(!answers_yes("maybe"));
     }
 
     #[test]
     fn confirm_destructive_action_declines_eof() {
-        let mut reader = std::io::Cursor::new(b"".as_slice());
-        assert!(!confirm_destructive_action_with(&mut reader));
+        assert!(!is_affirmative(Ok(None)));
+    }
+
+    #[test]
+    fn confirm_destructive_action_declines_read_error() {
+        assert!(!is_affirmative(Err(std::io::Error::other("broken pipe"))));
     }
 
     // --- handle_repl_command dispatch ---
@@ -853,10 +845,9 @@ mod tests {
     //
     // Handlers gated behind a terminal y/N confirmation — `:remove-class`,
     // `:rename-class`, `:rename-method`, `:flush-destructive[-arg]` — are
-    // still out of scope here by design: `confirm_destructive_action`
-    // itself has a `BufRead` injection seam
-    // (`confirm_destructive_action_with`, tested directly below) covering its
-    // own y/N-parsing branches, but each handler also calls
+    // still out of scope here by design: the y/N parsing is tested through
+    // `is_affirmative` above, and piped answers end to end in
+    // `tests/cli/cli_repl_piped.rs`, but each handler also calls
     // `eval_and_display`/`client.eval` on its own path, so exercising a full
     // handler end-to-end would need threading a fake reader through every
     // `handle_*` call site (and the `CommandAction` dispatch that reaches
