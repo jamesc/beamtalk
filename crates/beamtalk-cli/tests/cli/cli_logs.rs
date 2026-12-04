@@ -384,6 +384,7 @@ fn logs_after_create_background_see_startup_lines_under_parallel_load() {
 fn detached_node_does_not_hold_descriptors_inherited_by_create() {
     use std::io::Read;
     use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
 
     let root = tempfile::tempdir().expect("root tempdir");
     let env = IsolatedEnv::new(root.path());
@@ -396,24 +397,26 @@ fn detached_node_does_not_hold_descriptors_inherited_by_create() {
     };
 
     let (mut reader, writer) = std::io::pipe().expect("pipe");
-    // Make the write end inheritable, as the macOS race leaves it.
-    // SAFETY: plain fcntl on a descriptor this function owns.
+    let writer_fd = writer.as_raw_fd();
+    // Make the write end inheritable in the `create` child only, as the macOS
+    // race leaves it; in this process it stays close-on-exec, so no other
+    // test's child (under a threaded `cargo test`) can pick it up.
+    let mut create = cli_common::beamtalk_std();
+    create
+        .current_dir(&project)
+        .envs(env.vars.iter().cloned())
+        .args(["workspace", "create", &name, "--background"]);
+    // SAFETY: the closure calls only fcntl, which is async-signal-safe.
     unsafe {
-        let fd = writer.as_raw_fd();
-        let flags = libc::fcntl(fd, libc::F_GETFD);
-        assert!(flags >= 0, "F_GETFD failed");
-        assert_eq!(
-            libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC),
-            0,
-            "F_SETFD failed"
-        );
+        create.pre_exec(move || {
+            if libc::fcntl(writer_fd, libc::F_SETFD, 0) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
     }
-
-    let created = env
-        .command(&project)
-        .args(["workspace", "create", &name, "--background"])
-        .output()
-        .expect("run create");
+    let created = create.output().expect("run create");
     assert!(
         created.status.success(),
         "create --background failed: {}",

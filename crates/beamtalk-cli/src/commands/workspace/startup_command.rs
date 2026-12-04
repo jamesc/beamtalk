@@ -215,17 +215,32 @@ pub(super) fn build_detached_node_command(
     cmd
 }
 
-/// The highest file descriptor open in this process, from `/dev/fd` (on
-/// Linux a link to `/proc/self/fd`). Falls back to the descriptor-table limit,
-/// capped, when the directory cannot be read.
+/// The highest file descriptor open in this process, as an upper bound for
+/// [`mark_inherited_fds_cloexec`].
+///
+/// Reads the live descriptor table (`/proc/self/fd` on Linux, `/dev/fd`
+/// elsewhere; on macOS `/dev/fd` is the live fdescfs). A listing that shows
+/// nothing above stderr is not trusted, since a static devfs `/dev/fd` lists
+/// only 0-2; then the descriptor-table limit, capped, is used instead.
+/// Taken when the command is built, just before it is spawned: a descriptor
+/// std opens in between is already close-on-exec.
 #[cfg(unix)]
 fn highest_open_fd() -> libc::c_int {
     const FALLBACK_CAP: libc::c_int = 65_536;
-    if let Ok(entries) = std::fs::read_dir("/dev/fd") {
-        return entries
+    let dir = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    let listed = std::fs::read_dir(dir).ok().and_then(|entries| {
+        entries
             .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
             .max()
-            .unwrap_or(2);
+    });
+    // Reading the directory itself opens a descriptor above stderr, so a
+    // live listing always tops out above 2.
+    if let Some(highest) = listed.filter(|&n| n > 2) {
+        return highest;
     }
     // SAFETY: sysconf has no preconditions.
     let limit = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
