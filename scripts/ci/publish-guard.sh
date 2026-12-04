@@ -6,17 +6,15 @@
 # the desktop and IDE-archive publish) that the release flow does not allow
 # (ADR 0154 § 10, BT-5313).
 #
-# Publishing moves behind promotion: a tag push only builds and attaches to a
+# Publishing is behind promotion: a tag push only builds and attaches to a
 # pre-release, and the publish halves run from promote.yml once uat passes
-# (BT-5315). The repository variable RELEASE_PUBLISH_MODE says which rule
-# holds; scripts/ci/publish-mode.sh parses it (exactly, failing closed):
+# (BT-5315). The repository variable RELEASE_PUBLISH_MODE is the owner's kill
+# switch; scripts/ci/publish-mode.sh parses it (exactly, failing closed):
 #
 #   promote   only .github/workflows/promote.yml on main may publish.
-#             release.yml's interim-publish jobs are skipped.
-#   legacy    explicit opt-in: any caller may publish, as before the split,
-#             without the uat gate. release.yml's interim-publish jobs run on
-#             a tag push; promote.yml does nothing.
-#   anything else, unset or empty: refused (BT-5714).
+#   anything else, unset or empty: refused (BT-5714). That includes `legacy`,
+#             which let any caller publish without the uat gate and was
+#             removed with release.yml's interim jobs (BT-5394).
 #
 # In a reusable workflow GITHUB_WORKFLOW_REF names the top-level caller, so a
 # publish job calls this first to learn who started the run.
@@ -50,9 +48,6 @@ PROMOTE="${REPO}/.github/workflows/promote.yml@refs/heads/main"
 NIGHTLY="${REPO}/.github/workflows/nightly.yml@refs/heads/main"
 
 case "${MODE}" in
-    legacy)
-        echo "::notice::${WHAT}: RELEASE_PUBLISH_MODE is legacy (explicit opt-in), so ${CALLER} may publish without the uat gate (the owner sets it to 'promote' to publish only through promote.yml, BT-5315)."
-        ;;
     promote)
         if [ "${CALLER}" = "${PROMOTE}" ] || { [ "${KIND}" = rolling ] && [ "${CALLER}" = "${NIGHTLY}" ]; }; then
             :
@@ -65,7 +60,7 @@ case "${MODE}" in
         echo "${WHAT}: publishing from ${CALLER}."
         ;;
     *)
-        # publish-mode.sh accepts only the two values above.
+        # publish-mode.sh accepts only `promote`.
         echo "::error::${WHAT}: unexpected mode '${MODE}' from publish-mode.sh." >&2
         exit 1
         ;;

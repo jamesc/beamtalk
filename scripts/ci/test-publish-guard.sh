@@ -40,17 +40,21 @@ mode() {
     fi
 }
 [ "$(mode promote)" = promote ] && pass "mode: promote" || fail "mode: promote not accepted"
-[ "$(mode legacy)" = legacy ] && pass "mode: explicit legacy" || fail "mode: legacy not accepted"
-for bad in - "" Promote PROMOTE Legacy "promote " " legacy" legcy promoted "promote
+# `legacy` (ungated publish from release.yml's interim jobs) was removed in
+# BT-5394: publishing goes only through promote.yml.
+for bad in - "" legacy Promote PROMOTE Legacy "promote " " legacy" legcy promoted "promote
 legacy"; do
     [ "$(mode "${bad}")" = ERR ] && pass "mode: '${bad}' is refused" || fail "mode: '${bad}' was accepted as $(mode "${bad}")"
 done
 err="$(env -u RELEASE_PUBLISH_MODE "${here}/publish-mode.sh" 2>&1 >/dev/null || true)"
-grep -q "'promote'" <<<"${err}" && grep -q "'legacy'" <<<"${err}" \
-    && pass "mode: the unset error names the accepted values" || fail "mode: unset error does not name the accepted values: ${err}"
+grep -q "'promote'" <<<"${err}" \
+    && pass "mode: the unset error names the accepted value" || fail "mode: unset error does not name the accepted value: ${err}"
 err="$(RELEASE_PUBLISH_MODE=Promote "${here}/publish-mode.sh" 2>&1 >/dev/null || true)"
-grep -q "Promote" <<<"${err}" && grep -q "'promote'" <<<"${err}" && grep -q "'legacy'" <<<"${err}" \
-    && pass "mode: an unknown value's error shows it and the accepted values" || fail "mode: unknown-value error unclear: ${err}"
+grep -q "Promote" <<<"${err}" && grep -q "'promote'" <<<"${err}" \
+    && pass "mode: an unknown value's error shows it and the accepted value" || fail "mode: unknown-value error unclear: ${err}"
+err="$(RELEASE_PUBLISH_MODE=legacy "${here}/publish-mode.sh" 2>&1 >/dev/null || true)"
+grep -q "removed" <<<"${err}" && grep -q "'promote'" <<<"${err}" \
+    && pass "mode: legacy's error says it was removed and names 'promote'" || fail "mode: legacy error unclear: ${err}"
 : > "${tmp}/out"
 RELEASE_PUBLISH_MODE=promote GITHUB_OUTPUT="${tmp}/out" "${here}/publish-mode.sh" >/dev/null
 [ "$(cat "${tmp}/out")" = "mode=promote" ] && pass "mode: written to GITHUB_OUTPUT" || fail "mode: GITHUB_OUTPUT holds '$(cat "${tmp}/out")'"
@@ -64,7 +68,8 @@ guard "" "${RELEASE}" && fail "empty mode: release.yml was allowed" || pass "emp
 guard Promote "${PROMOTE}" && fail "'Promote': promote.yml was allowed" || pass "'Promote' is refused (exact match)"
 guard Promote "${RELEASE}" && fail "'Promote': release.yml was allowed" || pass "'Promote' is refused for release.yml"
 guard Legacy "${RELEASE}" && fail "'Legacy': release.yml was allowed" || pass "'Legacy' is refused (exact match)"
-guard legacy "${RELEASE}" && pass "legacy: release.yml may publish" || fail "legacy refused release.yml"
+guard legacy "${RELEASE}" && fail "legacy: release.yml was allowed (legacy was removed, BT-5394)" || pass "legacy is refused for release.yml"
+guard legacy "${PROMOTE}" && fail "legacy: promote.yml was allowed" || pass "legacy is refused for promote.yml"
 guard promote "${PROMOTE}" && pass "promote: promote.yml on main may publish" || fail "promote refused promote.yml on main"
 guard promote "${RELEASE}" && fail "promote: release.yml was allowed" || pass "promote: release.yml is refused"
 guard promote "o/r/.github/workflows/promote.yml@refs/heads/feature" \
@@ -73,7 +78,7 @@ guard promote "x/r/.github/workflows/promote.yml@refs/heads/main" \
     && fail "promote: another repo's promote.yml was allowed" || pass "promote: another repo is refused"
 # Rolling channel (nightly, BT-5325): nightly.yml on main is allowed, only there.
 NIGHTLY="o/r/.github/workflows/nightly.yml@refs/heads/main"
-guard legacy "${NIGHTLY}" rolling && pass "legacy: nightly.yml may publish the rolling release" || fail "legacy refused nightly.yml (rolling)"
+guard legacy "${NIGHTLY}" rolling && fail "legacy: nightly.yml was allowed (rolling)" || pass "legacy is refused for nightly.yml (rolling)"
 guard promote "${NIGHTLY}" rolling && pass "promote: nightly.yml on main may publish the rolling release" || fail "promote refused nightly.yml (rolling)"
 guard promote "${PROMOTE}" rolling && pass "promote: promote.yml may still publish the rolling release" || fail "promote refused promote.yml (rolling)"
 guard promote "${NIGHTLY}" && fail "promote: nightly.yml was allowed to publish a non-rolling channel" || pass "promote: nightly.yml is refused for a non-rolling channel"
@@ -125,6 +130,69 @@ PY
     pass "workflows read RELEASE_PUBLISH_MODE only as a step env, and check out publish-mode.sh with the guard"
 else
     fail "workflow use of RELEASE_PUBLISH_MODE:
+${out}"
+fi
+
+# ─── No ungated publish path in release.yml (BT-5394) ───────────────────
+# A tag push only builds and attaches; promote.yml is the one publisher. So
+# release.yml has no interim-* (or publish-mode) job, calls no channel
+# workflow with `publish: true` and never marks a release latest. And
+# `packages: write` is granted only where an image is pushed or deleted: the
+# rc-<sha> push and the dry-run discard in release.yml, promote.yml's
+# Environment-gated retag, and the two liveview-docker.yml jobs they call.
+if out="$(python3 - "${wf}" <<'PY' 2>&1
+import pathlib, re, sys
+import yaml
+
+wf = pathlib.Path(sys.argv[1])
+PACKAGES_WRITE = {
+    ("release.yml", "ide-image"),        # push rc-<sha> / dryrun-<sha>
+    ("release.yml", "discard"),          # delete the dry-run image
+    ("promote.yml", "publish-ide-image"),  # retag <version>/latest, in release-promotion
+    ("liveview-docker.yml", "docker"),   # the rc push those callers reach
+    ("liveview-docker.yml", "publish"),  # the retag promote.yml reaches
+}
+problems = []
+seen = set()
+for path in sorted(wf.glob("*.y*ml")):
+    doc = yaml.safe_load(path.read_text()) or {}
+    def grants_packages(perms):
+        return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
+    if grants_packages(doc.get("permissions")):
+        problems.append(f"{path.name}: workflow-level packages: write (or write-all)")
+    for job_id, job in (doc.get("jobs") or {}).items():
+        if grants_packages(job.get("permissions")):
+            seen.add((path.name, job_id))
+            if (path.name, job_id) not in PACKAGES_WRITE:
+                problems.append(f"{path.name}: job {job_id} grants packages: write")
+for missing in sorted(PACKAGES_WRITE - seen):
+    problems.append(f"{missing[0]}: job {missing[1]} no longer grants packages: write (update this allowlist)")
+
+rel = yaml.safe_load((wf / "release.yml").read_text())
+for job_id, job in rel["jobs"].items():
+    if job_id.startswith("interim-") or job_id == "publish-mode":
+        problems.append(f"release.yml: job {job_id} still exists (ungated publish path, BT-5394)")
+    if (job.get("with") or {}).get("publish"):
+        problems.append(f"release.yml: job {job_id} calls {job.get('uses')} with publish: true")
+    if job.get("permissions") == "write-all":
+        problems.append(f"release.yml: job {job_id} grants write-all")
+    for step in job.get("steps") or []:
+        # Leaving pre-release (`--prerelease=false`, `prerelease: false`) or
+        # `make_latest` makes a release latest as surely as `--latest`.
+        body = str(step.get("run", "")) + " " + str(step.get("with", ""))
+        if (re.search(r"--latest(?!=false)", body) or re.search(r"--prerelease=false", body)
+                or "make_latest" in body or re.search(r"'prerelease':\s*False", body)):
+            problems.append(f"release.yml: job {job_id} marks a release latest or non-prerelease")
+text = (wf / "release.yml").read_text()
+if "RELEASE_PUBLISH_MODE" in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")):
+    problems.append("release.yml: still reads RELEASE_PUBLISH_MODE")
+print("\n".join(problems))
+sys.exit(1 if problems else 0)
+PY
+)"; then
+    pass "release.yml has no ungated publish path; packages: write only on the rc push, dry-run discard and promote retag"
+else
+    fail "release.yml publish path / packages: write:
 ${out}"
 fi
 

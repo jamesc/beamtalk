@@ -4,7 +4,7 @@
 #
 # Tests scripts/ci/vscode-marketplace.sh (BT-5740): the parser, each mode's
 # decision, and that the workflows read VSCODE_MARKETPLACE only through it and
-# honour `off` on both the legacy and the promote path.
+# honour `off` on the promote path (the only publish path, BT-5394).
 # shellcheck disable=SC2015  # pass/fail always return 0, so A && B || C is if/else here
 set -euo pipefail
 
@@ -105,8 +105,9 @@ else:
     pubsteps = [s.get("name", "") for s in pub["steps"]]
     if "Fail when VSCE_PAT is missing" not in pubsteps:
         problems.append("publish-vscode no longer fails loudly on a missing VSCE_PAT")
-# Both paths reach that one job: release.yml (legacy) and promote.yml (promote).
-for name, job in (("release.yml", "interim-publish-vscode"), ("promote.yml", "publish-vscode")):
+# The one publish path reaches that job: promote.yml (release.yml's legacy
+# interim-publish-vscode was removed, BT-5394).
+for name, job in (("promote.yml", "publish-vscode"),):
     d = yaml.safe_load((pathlib.Path(sys.argv[1]) / name).read_text())["jobs"][job]
     if d.get("uses") != "./.github/workflows/release-vscode.yml":
         problems.append(f"{name}: {job} does not call release-vscode.yml")
@@ -118,7 +119,7 @@ print("\n".join(problems))
 sys.exit(1 if problems else 0)
 PY
 )"; then
-    pass "workflows read VSCODE_MARKETPLACE only as a step env, and off works on the legacy and promote paths"
+    pass "workflows read VSCODE_MARKETPLACE only as a step env, and off works on the promote path"
 else
     fail "workflow use of VSCODE_MARKETPLACE:
 ${out}"
