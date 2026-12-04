@@ -426,6 +426,10 @@ ws_conn_cap_promote_after_eviction_admits_test() ->
         ?assertEqual(ok, held(Client)),
         ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
         ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
+        %% A repeat promote is a no-op, not a second authenticated count.
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
         %% Every count is given back: nothing leaked or double-counted.
         [P ! stop || P <- [Client | Flood]],
         ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)

@@ -136,7 +136,10 @@ which names pass the rebinding check. Alternatively, have the proxy send
 budgets. At most 32 sockets may be waiting to authenticate (`beamtalk_workspace`
 app env `ws_max_preauth_connections`); when that budget is full, a new socket
 takes the slot of the oldest unauthenticated one, which is closed with code
-1013, so idle unauthenticated sockets cannot lock a client out. At most 256
+1013, so idle unauthenticated sockets cannot lock a client out. A socket whose
+auth message the server has already received is still admitted, even if its
+slot was taken meanwhile; only a flood of new sockets faster than a client's
+round trip can close it before its auth arrives. At most 256
 sockets may be authenticated (`ws_max_connections`); one more is closed with
 code 1013 right after it authenticates. If the REPL server restarts, its open
 WebSockets are closed with code 1012 and clients reconnect. A name in

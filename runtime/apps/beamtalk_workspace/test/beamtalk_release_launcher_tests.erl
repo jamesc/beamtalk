@@ -35,16 +35,30 @@ rpc_entry_unknown_class_hint_is_release_specific_test() ->
     ).
 
 %% BT-5744: `ping` against a node on an older release, which has no
-%% `boot_complete/0` (the call is `undef` there), reports it running and exits
-%% 0: it answered distribution and has no readiness check to wait for.
-ping_readiness_older_release_without_boot_complete_is_running_test() ->
+%% `boot_complete/0` (the call is `undef` there), judges it by its
+%% `init:get_status/0`: running once booted (exit 0), starting while it boots
+%% or stops (exit 1). Before the fix every such node got "boot status
+%% unavailable" and exit 1, healthy or not.
+ping_older_release_without_boot_complete_test() ->
     Undef =
         {badrpc, {'EXIT', {undef, [{beamtalk_release_launcher, boot_complete, [], []}]}}},
-    {Code, Device, Message} = beamtalk_release_launcher:ping_readiness("orders@localhost", Undef),
-    ?assertEqual({0, standard_io}, {Code, Device}),
-    Text = unicode:characters_to_binary(Message),
-    ?assertNotEqual(nomatch, binary:match(Text, <<"is running (pong)">>)),
-    ?assertNotEqual(nomatch, binary:match(Text, <<"older release">>)).
+    Ping = fun(Status) ->
+        Ready = beamtalk_release_launcher:ping_ready(Undef, fun() -> Status end),
+        beamtalk_release_launcher:ping_readiness("orders@localhost", Ready)
+    end,
+    {0, standard_io, Running} = Ping({started, started}),
+    ?assertNotEqual(
+        nomatch, binary:match(unicode:characters_to_binary(Running), <<"is running (pong)">>)
+    ),
+    ?assertMatch({1, standard_error, _}, Ping({starting, starting})),
+    ?assertMatch({1, standard_error, _}, Ping({stopping, started})),
+    %% The node went away before the status call.
+    ?assertMatch({1, standard_error, _}, Ping({badrpc, nodedown})),
+    %% A node that has `boot_complete/0` is not asked again.
+    ?assertEqual(
+        true,
+        beamtalk_release_launcher:ping_ready(true, fun() -> error(must_not_be_called) end)
+    ).
 
 ping_readiness_reports_ready_starting_and_unreachable_test() ->
     ?assertMatch({0, standard_io, _}, beamtalk_release_launcher:ping_readiness("n@h", true)),

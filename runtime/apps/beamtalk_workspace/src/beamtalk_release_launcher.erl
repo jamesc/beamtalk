@@ -86,6 +86,7 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
     rpc_client_main/0,
     entry_words/1,
     ping_client_main/0,
+    ping_ready/2,
     ping_readiness/2,
     stop_client_main/0,
     tls_preflight_main/0,
@@ -379,11 +380,15 @@ boot_complete() ->
     %% script's last instruction has run, i.e. every application is started);
     %% the first is its internal status, which stays `starting` while a `-s`/
     %% `-eval` start function is still running, as under `rebar3 eunit`.
-    case init:get_status() of
-        {stopping, _} -> false;
-        {_Internal, started} -> true;
-        _ -> false
-    end.
+    init_status_ready(init:get_status()).
+
+%% Whether an `init:get_status/0` answer means the boot script has finished
+%% and the node is not shutting down. Shared by `boot_complete/0` and by
+%% `ping` against an older release that lacks it (`ping_ready/2`).
+-spec init_status_ready(term()) -> boolean().
+init_status_ready({stopping, _}) -> false;
+init_status_ready({_Internal, started}) -> true;
+init_status_ready(_) -> false.
 
 %% Poll `boot_complete/0` until it holds or `WaitMs` elapses.
 -spec await_boot_complete(non_neg_integer()) -> boolean().
@@ -474,8 +479,8 @@ rpc_client_words([]) -> [].
 `init:get_plain_arguments/0` to be `[NodeStr]`. Exit code reflects the
 result — `0` for `pong`, `1` for `pang` (ADR 0125 §1.7), and also `1` while the
 node answers distribution but has not finished booting (`boot_complete/0`).
-A node on an older release without `boot_complete/0` is reported running
-(`ping_readiness/2`).
+A node on an older release without `boot_complete/0` is judged by its
+`init:get_status/0` instead (`ping_ready/2`).
 """.
 -spec ping_client_main() -> no_return().
 ping_client_main() ->
@@ -487,7 +492,10 @@ ping_client_main() ->
                     %% Distribution answers well before the release has
                     %% booted; only report `pong` once its classes are
                     %% registered (BT-5406).
-                    Ready = rpc:call(Node, ?MODULE, boot_complete, [], ?PING_READY_TIMEOUT_MS),
+                    Ready = ping_ready(
+                        rpc:call(Node, ?MODULE, boot_complete, [], ?PING_READY_TIMEOUT_MS),
+                        fun() -> rpc:call(Node, init, get_status, [], ?PING_READY_TIMEOUT_MS) end
+                    ),
                     {Code, Device, Message} = ping_readiness(NodeStr, Ready),
                     io:put_chars(Device, Message),
                     erlang:halt(Code);
@@ -498,6 +506,22 @@ ping_client_main() ->
         _ ->
             erlang:halt(2)
     end.
+
+-doc """
+A node's readiness for `ping`, from its answer to `boot_complete/0`. A node
+on an older release, from before `boot_complete/0` (BT-5406), answers
+`undef`; its `init:get_status/0` (via `GetStatus`) is then classified the
+way `boot_complete/0` would, so it is not reported running while it is
+still booting or shutting down (BT-5744).
+""".
+-spec ping_ready(term(), fun(() -> term())) -> term().
+ping_ready({badrpc, {'EXIT', {undef, [{?MODULE, boot_complete, [], _} | _]}}}, GetStatus) ->
+    case GetStatus() of
+        {badrpc, _} = Error -> Error;
+        Status -> init_status_ready(Status)
+    end;
+ping_ready(Answer, _GetStatus) ->
+    Answer.
 
 -doc """
 What `ping` reports for `NodeStr`, a node that answered distribution, given
@@ -511,15 +535,6 @@ ping_readiness(NodeStr, false) ->
     {1, standard_error,
         io_lib:format(
             "~s is starting (not ready yet; its applications are still booting)~n", [NodeStr]
-        )};
-ping_readiness(NodeStr, {badrpc, {'EXIT', {undef, [{?MODULE, boot_complete, [], _} | _]}}}) ->
-    %% BT-5744: a node on an older release, from before `boot_complete/0`
-    %% (BT-5406). It answered distribution and has no readiness check to wait
-    %% for, so it is running.
-    {0, standard_io,
-        io_lib:format(
-            "~s is running (pong); an older release that does not report boot status~n",
-            [NodeStr]
         )};
 ping_readiness(NodeStr, Other) ->
     %% e.g. `{badrpc, _}`: the node went away between the two calls, or

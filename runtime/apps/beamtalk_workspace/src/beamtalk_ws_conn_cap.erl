@@ -163,10 +163,18 @@ promote() ->
                             _ = ets:update_counter(?TABLE, {count, pre_auth}, -1),
                             ok;
                         0 ->
-                            true = ets:insert(
-                                ?TABLE, {Self, authenticated, erlang:monotonic_time()}
-                            ),
-                            ok
+                            Row = {Self, authenticated, erlang:monotonic_time()},
+                            case ets:insert_new(?TABLE, Row) of
+                                true ->
+                                    ok;
+                                false ->
+                                    %% Already authenticated (a repeat call):
+                                    %% it holds its slot, so give this one back.
+                                    _ = ets:update_counter(
+                                        ?TABLE, {count, authenticated}, -1
+                                    ),
+                                    ok
+                            end
                     end
             end
     end.

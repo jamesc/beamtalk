@@ -252,16 +252,24 @@ export_cookie() {
 
 # BT-5185 / BT-5744: on INT, TERM or HUP, stop the client `run_client`
 # started (once `erl_pid` is set), remove the private cookie home (if any),
-# and exit with the signal's status. Installed by whichever comes first,
-# `export_cookie` or `run_client`, so a client verb forwards signals with or
-# without `RELEASE_COOKIE`. A `kill` of an exited client must not abort the
-# trap under `set -e`. `exec` (the foreground node, `remote_console`, `eval`)
-# drops these traps: signals go straight to erl there.
+# then die of the same signal (default action restored, re-raised at
+# ourselves), so a calling shell sees a signal death and stops too: a script
+# looping on `bin/<name> ping` ends on Ctrl-C. Installed by whichever comes
+# first, `export_cookie` or `run_client`, so a client verb forwards signals
+# with or without `RELEASE_COOKIE`. A `kill` of an exited client must not
+# abort the trap under `set -e`. `exec` (the foreground node,
+# `remote_console`, `eval`) drops these traps: signals go straight to erl.
 erl_pid=
+on_signal() {
+    [ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :
+    cleanup_cookie_home
+    trap - "$1"
+    kill -s "$1" $$
+}
 install_signal_traps() {
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 130' INT
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 143' TERM
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 129' HUP
+    trap 'on_signal INT' INT
+    trap 'on_signal TERM' TERM
+    trap 'on_signal HUP' HUP
 }
 
 # Run a short-lived client node (`stop`/`ping`/`rpc`) without `exec`, so the

@@ -824,7 +824,8 @@ mod tests {
     }
 
     /// BT-5744: a client verb forwards Ctrl-C (SIGINT) and TERM to its erl
-    /// and exits with the signal's status, with or without `RELEASE_COOKIE`.
+    /// and then dies of the same signal (so a calling shell stops too), with
+    /// or without `RELEASE_COOKIE`.
     /// Before the fix the traps were installed only by `export_cookie`, so
     /// with no cookie the launcher died on the signal and left erl (started
     /// in the background with SIGINT ignored) running.
@@ -865,7 +866,7 @@ mod tests {
             !stat.is_empty() && !stat.starts_with('Z')
         };
 
-        for (signal, code) in [("INT", 130), ("TERM", 143)] {
+        for (signal, signo) in [("INT", 2), ("TERM", 15)] {
             for cookie in [None, Some("s3cr3t-cookie")] {
                 let pid_file = temp
                     .path()
@@ -911,7 +912,11 @@ mod tests {
                     // sleep: polling for the launcher to exit.
                     std::thread::sleep(Duration::from_millis(20));
                 };
-                assert_eq!(exit.code(), Some(code), "{signal} (cookie {cookie:?})");
+                assert_eq!(
+                    std::os::unix::process::ExitStatusExt::signal(&exit),
+                    Some(signo),
+                    "{signal} (cookie {cookie:?}): {exit:?}"
+                );
                 while alive(&erl_pid) {
                     if Instant::now() >= deadline {
                         let _ = std::process::Command::new("kill")
