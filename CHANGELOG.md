@@ -32,6 +32,17 @@ Each entry under "All changes" carries the detail, the migration and the BT/ADR 
 
 ### All changes
 
+- **Fix: `beamtalk repl` and `workspace attach` read piped stdin on every platform (BT-5562, BT-5563, BT-5661, BT-5702, #5995).** Input that is not a terminal is read line by line: a line ends at `\n`, `\r\n` or a lone `\r`, and end of input acts as Ctrl-D. Behaviour change: `echo expr | beamtalk repl` now evaluates `expr` on every platform; before, it started the workspace and exited without evaluating. This fixes Windows sessions driven without a pty that printed only the banner.
+
+- **Fix: a file-scoped test run matches a loaded class across drive-letter spellings on Windows (BT-5664, #5993).** `c:/proj/test/x.bt` and `C:\proj\test\x.bt` now name the same file, so the MCP `test` tool's `file` argument finds the class. A different drive still does not match.
+
+- **Fix: `beamtalk release --output` refuses a home directory set through `HOME` on Windows too (BT-5674, #5992).** Both `HOME` and the OS profile directory are protected, so neither can be named as a release directory.
+
+- **Fix: `install.sh` names a `--prefix` below a regular file in native Windows form (BT-5751, #5994).** The "cannot create install prefix" error now shows the full prefix as a Windows path, including a prefix typed with backslashes.
+
+- **Fix: `removeFromSystem`, a user's first class load and a module that gains a class take the class edit lock (BT-5743, #5989).** A method save that was already past its source read can no longer load a removed class back. A first load that races a protocol reload is recompiled from its stored source against the reloaded protocol, so it ends with the new provisions. A recompile that fails leaves the class on its loaded provisions and logs a warning.
+
+- **Fix: `beamtalk_fifo_lock` admits one holder at a time (BT-5745, #5988).** A caller descheduled between taking its queue position and inserting could enter while another held the lock. This was the intermittent `PersistentTerm at:ifAbsentPut:` double store, and it also affected the supervisor, class-registry and shadow-flag locks.
 
 - **Fix: a damaged reused build output or registry cache is rebuilt or re-cloned (BT-5730, #5984).** Before `rebar3 compile`, a native dependency's `ebin/` file that no longer matches the digest recorded after the last good build is removed so rebar3 rebuilds it (a truncated dependency `.beam` used to survive and fail to load with `badfile`). A Beamtalk `.beam` with no recorded digest is trusted only if it is a whole, well-formed BEAM container. Every registry cache read (`deps`, `registry site`, `publish`) recovers from a corrupt entry by re-cloning; a permission error is reported as is.
 
