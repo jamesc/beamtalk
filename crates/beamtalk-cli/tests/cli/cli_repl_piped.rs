@@ -11,6 +11,9 @@
 //! input on a Windows pipe. Each test here sends exactly what the uat driver
 //! sends and expects a prompt, the value, a second prompt and exit 0.
 //!
+//! The `[y/N]` confirmation and the server's request for input read the same
+//! piped stdin, and must split it the same way (BT-5764).
+//!
 //! Runs on Windows, where uat drives the REPL this way; elsewhere it is
 //! ignored with the other live-workspace tests.
 
@@ -104,4 +107,81 @@ fn workspace_attach_evaluates_piped_input_bt_5702() {
         .output()
         .expect("run beamtalk workspace attach");
     assert_evaluated_piped_input("workspace attach", &out);
+}
+
+/// Line ends a driver may send for Enter: a terminal's `\r\n` and the `\r`
+/// that uat's Windows driver sends.
+const LINE_ENDS: [(&str, &str); 2] = [("\\r\\n", "\r\n"), ("\\r", "\r")];
+
+/// Run `beamtalk repl --foreground` in the fixture project with `input` piped
+/// to its stdin.
+fn run_piped_repl(input: String) -> std::process::Output {
+    let project = cli_common::fixture_project();
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["repl", "--foreground"])
+        .write_stdin(input)
+        .timeout(std::time::Duration::from_mins(4))
+        .output()
+        .expect("run beamtalk repl --foreground")
+}
+
+/// The `[y/N]` confirmation reads piped stdin with the REPL's own line reader
+/// (BT-5764). It used to call `read_line`, so the `\n` left over from the
+/// `\r\n` that ended `:remove-class` was read as an empty answer (declined,
+/// then `y` evaluated as an expression), and a `\r`-only answer was read
+/// together with every later keystroke up to end of input.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn piped_confirmation_answer_is_one_line_bt_5764() {
+    for (name, end) in LINE_ENDS {
+        let out = run_piped_repl(format!(":remove-class Greeter{end}y{end}Greeter{end}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let both = format!("--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}");
+        assert_eq!(out.status.code(), Some(0), "Enter as {name}: exit\n{both}");
+        assert!(
+            !stdout.contains("Aborted"),
+            "Enter as {name}: `y` did not confirm the removal\n{both}"
+        );
+        // The prompt's line is ended once the answer is read, so what the
+        // removal prints does not join it.
+        assert!(
+            stdout.lines().any(|l| l.trim_end().ends_with("[y/N]")),
+            "Enter as {name}: the [y/N] prompt's line was not ended\n{both}"
+        );
+        assert!(
+            both.contains("Class 'Greeter' not found"),
+            "Enter as {name}: Greeter was not removed\n{both}"
+        );
+    }
+}
+
+/// The server's request for input (`Console readLine` in the REPL) reads
+/// piped stdin with the REPL's own line reader (BT-5764), so it gets one
+/// line, and the next line is evaluated as the next expression.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn piped_need_input_answer_is_one_line_bt_5764() {
+    for (name, end) in LINE_ENDS {
+        let out = run_piped_repl(format!("Console readLine{end}hello{end}3 + 4{end}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let both = format!("--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}");
+        assert_eq!(out.status.code(), Some(0), "Enter as {name}: exit\n{both}");
+        assert!(
+            stdout.lines().any(|l| l.trim() == "\"hello\""),
+            "Enter as {name}: `Console readLine` did not answer \"hello\" on its own line\n{both}"
+        );
+        assert!(
+            stdout.lines().any(|l| l.trim() == "7"),
+            "Enter as {name}: the line after the answer was not evaluated\n{both}"
+        );
+    }
 }
