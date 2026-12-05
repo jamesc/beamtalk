@@ -310,12 +310,15 @@ The captured output is included in the protocol response as the `output` field (
 #### 7. Binding Update
 
 If the expression was a single assignment (`x := value`), update bindings. The
-compiler port reports the assigned variable alongside the compiled module
-(`assigned_var` in the `compile_expression` response, `step_assignments` — one
-entry per step — for `compile_expression_trace`); the workspace never re-parses
-the source to find it. It is `none` for any other source, including several
-top-level statements, where each assignment has already been threaded through
-the eval module's own bindings:
+compiler port reports the assigned variable alongside the compiled module; the
+workspace never re-parses the source to find it. `compile_expression` and
+`compile_expression_trace` answer the same keys: `assigned_var` (plain only:
+the variable a single `name := ...` statement assigns, else `none`),
+`step_assignments` (the variable each top-level statement assigns, or `none`)
+and `step_classes` (each statement's static class, used to show Character
+values as `$A`). With several top-level statements each assignment has already
+been threaded through the eval module's own bindings, so only a single
+assignment rebinds here:
 
 ```erlang
 case AssignedVar of            %% from the compiler, not the source text
@@ -326,6 +329,10 @@ case AssignedVar of            %% from the compiler, not the source text
         NewBindings = maps:put(VarName, Result, Bindings)
 end
 ```
+
+Both modes then await any future an assigned variable is bound to and announce
+`BindingChanged` once per assigned variable, in first-assignment order, with
+its final value (`beamtalk_repl_eval:announce_assignments/2`, BT-5833).
 
 #### 8. Module Cleanup
 

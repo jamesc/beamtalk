@@ -54,6 +54,7 @@ thread_local! {
 }
 
 mod binary_string_compare;
+mod destructure_length;
 mod diagnostic_facts;
 mod env_key;
 mod exhaustiveness;

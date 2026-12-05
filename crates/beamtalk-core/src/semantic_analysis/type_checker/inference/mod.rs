@@ -1022,6 +1022,7 @@ impl TypeChecker {
             // Destructure assignment — infer value type, bind pattern variables into TypeEnv
             Expression::DestructureAssignment { pattern, value, .. } => {
                 let value_ty = self.infer_expr(value, hierarchy, env, in_abstract_method);
+                self.check_destructure_length(pattern, value, &value_ty, pattern.span());
                 self.bind_destructure_vars(pattern, &value_ty, hierarchy, env);
                 self.bind_annotated_destructure_vars(pattern, &value_ty, hierarchy, env);
                 self.widen_optional_map_key_types(pattern, &value_ty, hierarchy, env);
