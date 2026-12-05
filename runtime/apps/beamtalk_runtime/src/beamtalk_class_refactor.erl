@@ -401,7 +401,8 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    identity from `OldName` to `NewName` second (`install_class_rename/3` —
    see its own doc for the dynamic-vs-compiled split), and only then
    performs the real rewrite — see `do_rename_and_rewrite/7`'s own doc for
-   why.
+   why. All three run holding the sites' class locks, so a lock refused
+   there (a busy class) moves nothing (BT-5777).
 6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
    `log_local_removal/3`'s placement — the rename is already live in memory
    by this point, so a logging failure must never surface to the caller.
@@ -490,25 +491,33 @@ do_rename_and_rewrite(
     ReferenceSites,
     #{not_flushable_reason := <<"dynamic">>} = Classification
 ) ->
-    case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
-        ok ->
-            NewPid = install_class_rename(OldName, NewName, Classification),
-            case
-                rewrite_after_identity_move(
-                    OldName, DefinitionSite, ReferenceSites, Classification
-                )
-            of
-                {ok, RewriteResult} ->
-                    log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
-                    beamtalk_class_registry:class_object_from_pid(NewPid);
-                {error, Reason} ->
-                    beamtalk_error:raise(
-                        rename_partial_failure_error(OldName, NewName, Reason)
+    %% The sites' classes are locked around all three steps (BT-5777): a lock
+    %% the rewrite could not take in order (this rename running inside another
+    %% edit) is then refused here, before the identity moves, as the
+    %% workspace's "nothing changed, try again" busy error. Taken only by the
+    %% rewrite, it was refused after the move and reported as a partial rename.
+    SiteClasses = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
+    beamtalk_workspace_callback:with_classes_edit_lock(SiteClasses, fun() ->
+        case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
+            ok ->
+                NewPid = install_class_rename(OldName, NewName, Classification),
+                case
+                    rewrite_after_identity_move(
+                        OldName, DefinitionSite, ReferenceSites, Classification
                     )
-            end;
-        {error, Reason} ->
-            beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
-    end;
+                of
+                    {ok, RewriteResult} ->
+                        log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
+                        beamtalk_class_registry:class_object_from_pid(NewPid);
+                    {error, Reason} ->
+                        beamtalk_error:raise(
+                            rename_partial_failure_error(OldName, NewName, Reason)
+                        )
+                end;
+            {error, Reason} ->
+                beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+        end
+    end);
 do_rename_and_rewrite(
     OldName, OldNameBin, NewName, NewNameBin, DefinitionSite, ReferenceSites, Classification
 ) ->

@@ -32,6 +32,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     module_class_keys/1,
     with_module_classes_locked/2,
     with_module_classes_locked/3,
+    answer_lock_refusal/3,
     class_busy_error/1,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
@@ -168,9 +169,27 @@ busy error reads as "nothing changed, try again".
     [binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)
 ) -> T.
 with_module_classes_locked(ClassNames, Fun, OnBusy) ->
+    answer_lock_refusal(
+        fun(Locked) -> with_module_classes_locked(ClassNames, Locked) end, Fun, OnBusy
+    ).
+
+-doc """
+Run `Fun` through `Lock` (a function that runs its argument holding some class
+locks), answering `OnBusy(class_busy_error(Key))` when `Lock` itself is refused
+a lock with `{class_lock_busy, Key}`. A busy error raised from inside `Fun`,
+once the locks are held, propagates unchanged: the edit may have changed
+something by then, and the busy error reads as "nothing changed, try again".
+
+The one rule behind `with_module_classes_locked/3` and the protocol edit entry
+points (`beamtalk_repl_loader_protocol`, BT-5775), which lock differently.
+""".
+-spec answer_lock_refusal(
+    fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)
+) -> T.
+answer_lock_refusal(Lock, Fun, OnBusy) ->
     Inner = make_ref(),
     try
-        with_module_classes_locked(ClassNames, fun() ->
+        Lock(fun() ->
             try
                 Fun()
             catch

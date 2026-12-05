@@ -483,6 +483,62 @@ bt3278_drain_call_order(Acc) ->
     end.
 
 %%====================================================================
+%% BT-5777: a busy lock refusal leaves a dynamic class under its old name
+%%====================================================================
+
+%% The rename runs inside another edit whose class lock sorts after the
+%% reference site's class (`Bt3278DynUser`), while a third process holds that
+%% class: waiting could deadlock, so the site's lock is refused. The refusal
+%% must come before the identity move, as the workspace's busy error ("nothing
+%% changed, try again"), with the class still under its old name. Before the
+%% fix the rewrite's lock was refused after the move, reported as a partial
+%% rename, and a retry of `renameTo:` found no `Bt3278DynSource`.
+dynamic_class_rename_busy_refusal_moves_nothing_test_() ->
+    {setup, fun setup_dynamic_with_reference_and_class_lock/0,
+        fun teardown_dynamic_with_reference_and_class_lock/1,
+        fun dynamic_class_rename_busy_refusal_moves_nothing/1}.
+
+setup_dynamic_with_reference_and_class_lock() ->
+    Fixture = setup_dynamic_with_reference(),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    {ok, _} = beamtalk_workspace_class_lock:start_link(),
+    Fixture.
+
+teardown_dynamic_with_reference_and_class_lock(Fixture) ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    teardown_dynamic_with_reference(Fixture).
+
+dynamic_class_rename_busy_refusal_moves_nothing(#{class_obj := ClassObj}) ->
+    Parent = self(),
+    Holder = spawn(fun() ->
+        beamtalk_workspace_class_lock:with_class(<<"Bt3278DynUser">>, fun() ->
+            Parent ! {holding, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {holding, Holder} -> ok
+    after 10000 -> error(hold_timeout)
+    end,
+    ?_test(
+        try
+            ?assertBtError(
+                load_error,
+                'Workspace',
+                beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, fun() ->
+                    beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed')
+                end)
+            ),
+            ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource')),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynRenamed'))
+        after
+            Holder ! release
+        end
+    ).
+
+%%====================================================================
 %% ADR 0114 Phase 4: `revert_rename_sites/1`
 %% has the SAME dynamic-class ordering hazard `do_rename_and_rewrite/7` was
 %% fixed for on PR #3523 (see that function's own doc, mirrored above) —
