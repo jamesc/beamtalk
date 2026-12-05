@@ -126,10 +126,45 @@ ops() ->
             read
         ),
         %% --- Tests ---
-        e(<<"test">>, beamtalk_repl_ops_dev, [], [<<"class">>, <<"file">>], always, execute),
-        e(<<"test-all">>, beamtalk_repl_ops_dev, [], [], always, execute),
+        %% BT-5728: `run` names a run `cancel-tests` can stop.
+        e(
+            <<"test">>,
+            beamtalk_repl_ops_dev,
+            [],
+            [<<"class">>, <<"file">>, <<"run">>],
+            always,
+            execute,
+            <<"`run`: an id that `cancel-tests` can stop the run by.">>
+        ),
+        e(
+            <<"test-all">>,
+            beamtalk_repl_ops_dev,
+            [],
+            [<<"run">>],
+            always,
+            execute,
+            <<"`run`: an id that `cancel-tests` can stop the run by.">>
+        ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
-        e(<<"load-tests">>, beamtalk_repl_ops_dev, [], [], compiler, execute),
+        e(
+            <<"load-tests">>,
+            beamtalk_repl_ops_dev,
+            [],
+            [<<"run">>],
+            compiler,
+            execute,
+            <<"`run`: an id that `cancel-tests` can stop the load by.">>
+        ),
+        %% Whoever may start a run may stop it, so `execute` like `test`.
+        e(
+            <<"cancel-tests">>,
+            beamtalk_repl_ops_dev,
+            [<<"run">>],
+            [],
+            always,
+            execute,
+            <<"Stop the `test`, `test-all` or `load-tests` request started with this `run` id.">>
+        ),
         %% --- Loading and workspace mutation ---
         e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, execute),
         e(

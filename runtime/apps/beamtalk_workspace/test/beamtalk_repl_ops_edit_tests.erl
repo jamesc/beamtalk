@@ -339,14 +339,6 @@ save_op_class(Prefix, Op) ->
     Suffix = binary:replace(Op, <<"-">>, <<>>),
     <<Prefix/binary, Suffix/binary>>.
 
-%% The author of the entry `Op` itself recorded against `Class`: the last
-%% one, since a fixture may record its own first. `[]` when none was.
-op_author(Class) ->
-    case [A || A <- recorded_authors(Class), A =/= <<"fixture">>] of
-        [] -> [];
-        Authors -> [lists:last(Authors)]
-    end.
-
 %% The authors of the entries recorded against `Class` (or, for a class
 %% rename, its new name, which starts with `Class`).
 recorded_authors(Class) ->
@@ -365,7 +357,7 @@ every_save_op_caps_author() ->
             Class = save_op_class(<<"EditOpsCap">>, Op),
             Params = save_op_params(Op, Class),
             ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
-            ?assertEqual({Op, [binary:part(Long, 0, 256)]}, {Op, op_author(Class)})
+            ?assertEqual({Op, [binary:part(Long, 0, 256)]}, {Op, recorded_authors(Class)})
         end,
         recorded_ops()
     ).
@@ -378,7 +370,7 @@ every_save_op_cuts_author_on_character_boundary() ->
             Class = save_op_class(<<"EditOpsCut">>, Op),
             Params = save_op_params(Op, Class),
             ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
-            [Author] = op_author(Class),
+            [Author] = recorded_authors(Class),
             ?assertEqual(255, byte_size(Author)),
             ?assertEqual(<<"x", (binary:copy(<<"é"/utf8>>, 127))/binary>>, Author)
         end,
@@ -395,7 +387,7 @@ every_save_op_reads_null_author_as_absent() ->
                 {value, _},
                 request(Op, Params#{<<"author">> => null, <<"author_kind">> => null})
             ),
-            ?assertEqual({Op, [<<"repl">>]}, {Op, op_author(Class)})
+            ?assertEqual({Op, [<<"repl">>]}, {Op, recorded_authors(Class)})
         end,
         recorded_ops()
     ).
@@ -411,7 +403,7 @@ every_save_op_refuses_non_string_author() ->
                         {error, #beamtalk_error{kind = invalid_argument}},
                         request(Op, Params#{<<"author">> => Bad})
                     ),
-                    ?assertEqual({Op, []}, {Op, op_author(Class)})
+                    ?assertEqual({Op, []}, {Op, recorded_authors(Class)})
                 end,
                 [{<<"Int">>, 42}, {<<"Utf">>, <<255, 254>>}]
             )

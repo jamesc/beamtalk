@@ -213,10 +213,12 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # `phx-disable-with` alone reverts as soon as the (now-immediate) event
       # handler re-renders, since the work moved off-socket to `start_async`.
       |> assign(:tests_running, false)
-      # BT-5189: the running `:test_op` task's pid (announced by the task) and
-      # the token of the run it belongs to — Stop kills its workspace worker.
-      |> assign(:test_op_token, nil)
-      |> assign(:test_op_pid, nil)
+      # BT-5728: the id the running `:test_op` run carries to the workspace;
+      # Stop names it in the `cancel_tests` op.
+      |> assign(:test_op_run, nil)
+      # BT-5728: the latest `cancel_tests` task, which ends only after every
+      # earlier one; a new run waits for it before it is sent.
+      |> assign(:test_cancel, nil)
       # BT-2599: a transient flag for the off-socket `:test_discover` catalogue
       # discovery — true only while a partial-load re-discovery is in flight so
       # `TestRunner.handle_async(:test_discover, …)` keeps the partial-load

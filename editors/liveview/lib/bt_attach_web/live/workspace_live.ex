@@ -711,11 +711,6 @@ defmodule BtAttachWeb.WorkspaceLive do
     {:noreply, assign(socket, session_monitor: nil, workspace_lost: reason)}
   end
 
-  # BT-5189: a test run/load task announcing its pid, so Stop can reach the
-  # workspace-side worker it waits on.
-  def handle_info({:test_op_task, _token, _pid} = msg, socket),
-    do: TestRunner.handle_info(msg, socket)
-
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   # Git panel async load (BT-2590 S1, extracted BT-3295): the off-socket

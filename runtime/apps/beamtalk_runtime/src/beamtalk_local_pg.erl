@@ -230,7 +230,7 @@ whereis_scope() ->
     end.
 
 -doc "Join `Pid` (a local process) to `Group`, starting the scope if needed.".
--spec join(atom(), pid()) -> ok.
+-spec join(term(), pid()) -> ok.
 join(Group, Pid) ->
     pg:join(scope(), Group, Pid).
 
@@ -238,7 +238,7 @@ join(Group, Pid) ->
 Remove `Pid` from `Group`. `not_joined` when it is not a member, including
 when the scope is not running.
 """.
--spec leave(atom(), pid()) -> ok | not_joined.
+-spec leave(term(), pid()) -> ok | not_joined.
 leave(Group, Pid) ->
     case whereis_scope() of
         undefined -> not_joined;
@@ -249,7 +249,7 @@ leave(Group, Pid) ->
 This node's members of `Group`. `[]` when the scope has never started or is
 not running; starts nothing.
 """.
--spec local_members(atom()) -> [pid()].
+-spec local_members(term()) -> [pid()].
 local_members(Group) ->
     case persistent_term:get(?SCOPE_KEY, undefined) of
         undefined -> [];
