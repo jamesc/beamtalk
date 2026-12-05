@@ -28,9 +28,6 @@ application env so the test stays fast.
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
-%% `supervisor` callback for the BT-5729 restartChild test.
--export([init/1]).
-
 %% How long a call under test may take before it counts as unbounded.
 -define(ANSWER_WITHIN_MS, 4000).
 
@@ -191,7 +188,7 @@ supervised_global_child_timeout_is_not_reported_as_held() ->
         Holder = hold_global_lock(),
         try
             with_app_env(global_register_timeout_ms, 300, fun() ->
-                {ok, Sup} = supervisor:start_link(?MODULE, [
+                {ok, Sup} = beamtalk_dist_test_helper:start_test_supervisor([
                     #{
                         id => child,
                         start =>
@@ -215,10 +212,6 @@ supervised_global_child_timeout_is_not_reported_as_held() ->
     after
         beamtalk_dist_test_helper:stop_peer(Peer)
     end.
-
-%% `supervisor` callback for the test above.
-init(ChildSpecs) ->
-    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
 
 %% Each address family is bounded on its own: a stalled IPv6 lookup does not
 %% throw away a host's local IPv4 answer.

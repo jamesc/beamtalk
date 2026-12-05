@@ -60,8 +60,13 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     heal/2,
     epmd_port/0,
     epmd_port_from/1,
-    unreachable_pid/1
+    unreachable_pid/1,
+    peer_prefix_below_this_node/1,
+    start_test_supervisor/1
 ]).
+
+%% `supervisor` callback for `start_test_supervisor/1`.
+-export([init/1]).
 
 %% `peer:start/1`'s boot budget — see start_peer/2's doc.
 -define(PEER_WAIT_BOOT_MS, 60000).
@@ -128,6 +133,41 @@ ensure_distribution() ->
         Existing ->
             Existing
     end.
+
+-doc """
+A `start_peer/1,2` name prefix (`Base` behind a one-character lead) whose
+peer node name sorts below this node's (BT-5729). `global`'s conflict
+resolver keeps the registrant on the lower-named node, so a test that needs
+the peer to win a heal conflict boots it under this prefix. Makes this node
+distributed first (`ensure_distribution/0`), since the order is against its
+real name. The lead is `A`, or `0` for a node whose name starts at or below
+`A`; a node name that starts at or below `0` cannot be undercut and fails
+with `{no_lower_peer_prefix, Node}`.
+""".
+-spec peer_prefix_below_this_node(string()) -> string().
+peer_prefix_below_this_node(Base) ->
+    Node = ensure_distribution(),
+    [First | _] = atom_to_list(Node),
+    Lead =
+        if
+            First > $A -> "A";
+            First > $0 -> "0";
+            true -> error({no_lower_peer_prefix, Node})
+        end,
+    Lead ++ "_" ++ Base.
+
+-doc """
+Start (linked) a `one_for_one` supervisor (intensity 3 per 5 s) over plain
+OTP `ChildSpecs`: the harness the two-node supervised `#global` child tests
+share (BT-5729).
+""".
+-spec start_test_supervisor([supervisor:child_spec()]) -> {ok, pid()} | {error, term()}.
+start_test_supervisor(ChildSpecs) ->
+    supervisor:start_link(?MODULE, ChildSpecs).
+
+-doc false.
+init(ChildSpecs) ->
+    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
 
 -doc "Same as start_peer/1 with the default name prefix.".
 -spec start_peer() -> {ok, peer:server_ref(), node()} | {error, term()}.

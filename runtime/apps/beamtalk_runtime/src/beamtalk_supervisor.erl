@@ -94,6 +94,9 @@ functions that call OTP APIs from the caller's process context.
     start_dynamic_child/2,
     start_dynamic_child/3,
     start_dynamic_child/4,
+    start_dynamic_named_child/3,
+    start_dynamic_named_child/4,
+    start_dynamic_named_child/5,
     checked_dynamic_start/1,
     checked_dynamic_start/2,
     checked_dynamic_start/3,
@@ -1252,7 +1255,7 @@ restartChild(Self, Id) ->
     beamtalk_supervisor_children:with_child_id(Self, Selector, Id, fun() ->
         case supervisor:restart_child(Pid, Id) of
             {ok, undefined} ->
-                ignored_restart_result(Pid, SupClass, Selector, Id);
+                ignored_restart_result(Self, Selector, Id);
             {ok, ChildPid} ->
                 {ok, beamtalk_supervisor_children:restarted_child(Pid, Id, ChildPid)};
             {ok, ChildPid, _Info} ->
@@ -1280,24 +1283,56 @@ restartChild(Self, Id) ->
 %% dictionary (`record_global_child_outcome/2`). A name held on another node
 %% is a `name_registered` error, anything else `{ok, nil}`. Reading the
 %% recorded reason, not `global` again, keeps the answer in step with the
-%% announcement the start made.
--spec ignored_restart_result(pid(), atom(), atom(), atom() | integer()) ->
+%% announcement the start made. A supervisor that has gone (or whose node
+%% cannot be reached) by the time the reason is read answers what every other
+%% handle call answers (`supervisor_unavailable_error/3`).
+-spec ignored_restart_result(tuple(), atom(), atom() | integer()) ->
     {ok, nil} | {error, #beamtalk_error{}}.
-ignored_restart_result(SupPid, SupClass, Selector, Id) ->
+ignored_restart_result(Self, Selector, Id) ->
+    SupPid = element(4, Self),
     case global_child_name(SupPid, Id) of
         {ok, Name} ->
             case sup_dictionary_value(SupPid, ?GLOBAL_CHILD_IGNORED_KEY(Name)) of
                 {ok, {name_held, HolderNode}} ->
                     {error,
                         beamtalk_supervisor_errors:global_name_held_error(
-                            SupClass, Selector, Id, Name, HolderNode
+                            element(2, Self), Selector, Id, Name, HolderNode
                         )};
-                _ ->
-                    {ok, nil}
+                {ok, _OtherReason} ->
+                    {ok, nil};
+                undefined ->
+                    {ok, nil};
+                Unavailable ->
+                    beamtalk_supervisor_errors:supervisor_unavailable_error(
+                        Self, Selector, Unavailable
+                    )
             end;
         none ->
             {ok, nil}
     end.
+
+%% `deleteChild/2` of a `{global, Name}` child: drop the start reason its
+%% starts recorded in the supervisor's process dictionary (BT-5729), so a
+%% deleted spec leaves nothing behind. The key lives in the supervisor process,
+%% so the erase runs there (`sys:replace_state/3`, state unchanged).
+%% Best-effort: a supervisor that has gone has no dictionary left to clean.
+-spec forget_global_child_outcome(pid(), {ok, atom()} | none) -> ok.
+forget_global_child_outcome(SupPid, {ok, Name}) ->
+    try
+        _ = sys:replace_state(
+            SupPid,
+            fun(State) ->
+                _ = erase(?GLOBAL_CHILD_IGNORED_KEY(Name)),
+                State
+            end,
+            ?BT_REMOTE_CALL_TIMEOUT
+        ),
+        ok
+    catch
+        exit:_ -> ok
+    end;
+forget_global_child_outcome(_SupPid, none) ->
+    ok.
 
 %% The `{global, Name}` a child's recorded start registers, if it is one.
 -spec global_child_name(pid(), atom() | integer()) -> {ok, atom()} | none.
@@ -1325,8 +1360,10 @@ deleteChild(Self, Id) ->
     SupClass = element(2, Self),
     Selector = 'deleteChild:',
     beamtalk_supervisor_children:with_child_id(Self, Selector, Id, fun() ->
+        GlobalName = global_child_name(Pid, Id),
         case supervisor:delete_child(Pid, Id) of
             ok ->
+                forget_global_child_outcome(Pid, GlobalName),
                 {ok, nil};
             {error, not_found} ->
                 {error, beamtalk_supervisor_errors:child_not_found_error(SupClass, Selector, Id)};
@@ -2457,6 +2494,62 @@ default. See `start_dynamic_child/2,3`'s docs for the unnamed counterparts.
 -spec start_dynamic_child(module(), map(), term(), atom()) -> {ok, pid()} | {error, term()}.
 start_dynamic_child(ChildModule, _DefaultArgs, Args, Name) ->
     start_actor_child(ChildModule, Args, {local, Name}).
+
+-doc """
+Start a DynamicSupervisor child whose class's `supervisionSpec` names it
+(`withName:`, or `withName:scope: #global`; BT-5729).
+
+`spec_to_otp/2` builds the pool's `simple_one_for_one` template as
+`{beamtalk_supervisor, start_dynamic_named_child, [ChildModule, DefaultArgs,
+NameSpec]}`, with `NameSpec` `{local, Name}` or `{global, Name, ChildId}`. The
+no-arg `startChild` (and every OTP restart of a child it started) lands here
+at arity 3 and starts the child under that name, through
+`start_actor_child/3` or `start_global_child/4`, the same starts a static
+Supervisor child uses.
+
+`startChild: args` appends one arg (arity 4) and `startChild: args name:`
+two (arity 5): a named child class takes neither, because every child of the
+pool would get the class's one name. Both answer a structured `type_error`
+(`named_child_args_error/2`), which `startChild:` reports as its
+`#child_start_failed` cause, never `undef`.
+""".
+-spec start_dynamic_named_child(
+    module(), term(), {local, atom()} | {global, atom(), atom() | integer() | nil}
+) ->
+    {ok, pid()} | ignore | {error, term()}.
+start_dynamic_named_child(ChildModule, DefaultArgs, {local, Name}) ->
+    start_actor_child(ChildModule, DefaultArgs, {local, Name});
+start_dynamic_named_child(ChildModule, DefaultArgs, {global, Name, ChildId}) ->
+    start_global_child(ChildModule, DefaultArgs, Name, ChildId).
+
+-spec start_dynamic_named_child(module(), term(), tuple(), term()) -> {error, #beamtalk_error{}}.
+start_dynamic_named_child(ChildModule, _DefaultArgs, NameSpec, _Args) ->
+    {error, named_child_args_error(ChildModule, NameSpec)}.
+
+-spec start_dynamic_named_child(module(), term(), tuple(), term(), atom()) ->
+    {error, #beamtalk_error{}}.
+start_dynamic_named_child(ChildModule, _DefaultArgs, NameSpec, _Args, _Name) ->
+    {error, named_child_args_error(ChildModule, NameSpec)}.
+
+%% The error for `startChild:` / `startChild:name:` on a pool whose child
+%% class names its child (BT-5729).
+-spec named_child_args_error(module(), tuple()) -> #beamtalk_error{}.
+named_child_args_error(ChildModule, NameSpec) ->
+    ChildClass = beamtalk_supervisor_class_call:child_class_name(ChildModule),
+    {Name, Scope} =
+        case NameSpec of
+            {local, N} -> {N, local};
+            {global, N, _ChildId} -> {N, global}
+        end,
+    Error0 = beamtalk_error:new_fmt(
+        type_error,
+        ChildClass,
+        'startChild:',
+        "~ts's supervisionSpec names its child '~ts' (scope: #~ts), so a "
+        "DynamicSupervisor child of it takes no args: start it with startChild",
+        [ChildClass, Name, Scope]
+    ),
+    beamtalk_error:with_details(Error0, #{name => Name, scope => Scope}).
 
 -doc """
 Execute Fun(), translating a raw failure to reach the supervisor into a

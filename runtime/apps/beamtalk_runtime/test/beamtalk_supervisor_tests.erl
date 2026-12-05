@@ -3845,11 +3845,14 @@ spec_to_otp_spawnAs_translates_to_beamtalk_actor_spawnAs_test() ->
 
 %% BT-5729: a static `withName:scope: #global` child records
 %% `start_global_child/4`, carrying the child id for the
-%% `SupervisionChildNameHeld` announcement; a DynamicSupervisor template cannot
-%% use `scope: #global` (one template cannot carry one cluster-unique name for
-%% every child, and `startChild:` appends an arg). Before BT-5729 the dynamic
-%% template was built, and `startChild:` then failed with `undef`.
-spec_to_otp_global_scope_static_and_dynamic_test() ->
+%% `SupervisionChildNameHeld` announcement. A DynamicSupervisor template for a
+%% named child class (`withName:`, with or without `scope: #global`) goes
+%% through `start_dynamic_named_child`: the no-arg `startChild` (no appended
+%% arg) starts the named child, and `startChild:` (one appended arg) /
+%% `startChild:name:` (two) answer a structured `type_error`. Before, the
+%% templates baked the name into `start_actor_child`/`start_global_child`'s
+%% args, so an appended arg was an `undef` (or, briefly, a refused boot).
+spec_to_otp_named_child_static_and_dynamic_test() ->
     ClassObj = bt1990_make_counter_class_obj(),
     Spec = fun(StartFn, StartArgs) ->
         #{
@@ -3884,18 +3887,78 @@ spec_to_otp_global_scope_static_and_dynamic_test() ->
                 Spec('spawnWith:as:scope:', [#{v => 1}, bt5729_g]), static
             )
         ),
-        ?assertBtError(
-            type_error,
-            beamtalk_supervisor:spec_to_otp(Spec('spawnAs:scope:', [bt5729_g]), dynamic)
-        ),
-        ?assertBtError(
-            type_error,
-            beamtalk_supervisor:spec_to_otp(
-                Spec('spawnWith:as:scope:', [#{v => 1}, bt5729_g]), dynamic
-            )
+        lists:foreach(
+            fun({StartFn, StartArgs, Expected}) ->
+                #{start := Start} = beamtalk_supervisor:spec_to_otp(
+                    Spec(StartFn, StartArgs), dynamic
+                ),
+                ?assertEqual(Expected, Start)
+            end,
+            [
+                {'spawnAs:', [bt5729_l],
+                    {beamtalk_supervisor, start_dynamic_named_child, [
+                        test_counter, #{}, {local, bt5729_l}
+                    ]}},
+                {'spawnWith:as:', [#{v => 1}, bt5729_l],
+                    {beamtalk_supervisor, start_dynamic_named_child, [
+                        test_counter, #{v => 1}, {local, bt5729_l}
+                    ]}},
+                {'spawnAs:scope:', [bt5729_g],
+                    {beamtalk_supervisor, start_dynamic_named_child, [
+                        test_counter, #{}, {global, bt5729_g, counter_id}
+                    ]}},
+                {'spawnWith:as:scope:', [#{v => 1}, bt5729_g],
+                    {beamtalk_supervisor, start_dynamic_named_child, [
+                        test_counter, #{v => 1}, {global, bt5729_g, counter_id}
+                    ]}}
+            ]
         )
     after
         bt1990_cleanup_class_obj(ClassObj)
+    end.
+
+%% BT-5729: what OTP's `simple_one_for_one` does with a named template, for
+%% the local and the global name: `startChild` (nothing appended) starts and
+%% registers the child; `startChild:` / `startChild:name:` (one or two args
+%% appended) answer a structured `type_error` naming the child's name, not
+%% `undef`.
+dynamic_named_child_template_test_() ->
+    [
+        {"local", fun() -> dynamic_named_child_template(local) end},
+        {"global", fun() -> dynamic_named_child_template(global) end}
+    ].
+
+dynamic_named_child_template(Scope) ->
+    Name = beamtalk_test_unique:atom("bt5729_pool_" ++ atom_to_list(Scope)),
+    NameSpec =
+        case Scope of
+            local -> {local, Name};
+            global -> {global, Name, pool_child}
+        end,
+    Template = [test_counter, #{}, NameSpec],
+    Start = fun(Extra) ->
+        apply(beamtalk_supervisor, start_dynamic_named_child, Template ++ Extra)
+    end,
+    {ok, Pid} = Start([]),
+    try
+        Registered =
+            case Scope of
+                local -> whereis(Name);
+                global -> global:whereis_name(Name)
+            end,
+        ?assertEqual(Pid, Registered),
+        lists:foreach(
+            fun(Extra) ->
+                Result = Start(Extra),
+                ?assertMatch({error, #beamtalk_error{kind = type_error}}, Result),
+                {error, #beamtalk_error{details = Details}} = Result,
+                ?assertEqual(#{name => Name, scope => Scope}, Details)
+            end,
+            [[#{v => 1}], [#{v => 1}, other_name]]
+        )
+    after
+        unlink(Pid),
+        beamtalk_test_proc:stop(Pid)
     end.
 
 spec_to_otp_spawnWithAs_translates_to_beamtalk_actor_spawnAs_arity3_test() ->

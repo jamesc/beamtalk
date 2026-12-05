@@ -646,6 +646,11 @@ process (not inside `global_name_server`); only the name exchange for that
 node pair waits on it. Its answer is the cluster's answer, so it need not be
 recomputed on the other node; the node-name rule still gives the same answer
 wherever it runs. It must always return one of the two pids, never raise.
+
+During a rolling upgrade (ADR 0125) a node still on a runtime older than
+BT-5729 resolves by start time, and the resolver runs on whichever node OTP
+picks; so the clock-free rule holds for a conflict only once both nodes of the
+pair run it.
 """.
 -spec resolve_global_conflict(term(), pid(), pid()) -> pid().
 resolve_global_conflict(_Name, Pid1, Pid2) ->

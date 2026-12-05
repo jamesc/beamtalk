@@ -104,10 +104,12 @@ start that answers `{ok, Pid}` once the child's `initialize` has returned,
 and `{error, Reason}` when it failed — so a failing `initialize` fails the
 parent's start, as OTP `init/1` returning `{stop, Reason}` does.
 
-A DynamicSupervisor template (`Mode = dynamic`) cannot use `scope: #global`:
-one template cannot carry one cluster-unique name for every child, and
-`startChild:` appends its args to the MFA. It raises a structured
-`type_error` (BT-5729), as a nested supervisor child's `scope: #global` does.
+A DynamicSupervisor template (`Mode = dynamic`) for a child class whose
+`supervisionSpec` names its child (`withName:`, with or without `scope:
+#global`) goes through `start_dynamic_named_child/3`: the no-arg
+`startChild` starts the named child, and `startChild:` /
+`startChild:name:`, which would give every child the same name, answer a
+structured `type_error` (BT-5729).
 
 `Mode` selects between a static Supervisor's immediate-start semantics and
 a DynamicSupervisor's extensible `simple_one_for_one` template — see the
@@ -180,6 +182,22 @@ spec_to_otp(BtSpec, Mode) ->
                         %% start_actor_child/2.
                         [InitArgs] = lists:nth(3, StartElems),
                         {beamtalk_supervisor, start_actor_child, [ChildModule, InitArgs]};
+                    NamedFn when
+                        Mode =:= dynamic,
+                        (NamedFn =:= 'spawnAs:' orelse NamedFn =:= 'spawnWith:as:' orelse
+                            NamedFn =:= 'spawnAs:scope:' orelse
+                            NamedFn =:= 'spawnWith:as:scope:')
+                    ->
+                        %% BT-5729: a DynamicSupervisor over a child class whose
+                        %% supervisionSpec names its child. The template carries
+                        %% the name in one static arg, so the no-arg
+                        %% `startChild` lands on start_dynamic_named_child/3 and
+                        %% `startChild:` / `startChild:name:` on its arity-4/5
+                        %% clauses, a structured error, never `undef`.
+                        {beamtalk_supervisor, start_dynamic_named_child,
+                            dynamic_named_child_args(
+                                NamedFn, lists:nth(3, StartElems), ChildModule, maps:get(id, BtSpec)
+                            )};
                     'spawnAs:' ->
                         %% ADR 0079: SupervisionSpec withName: routes
                         %% named children through `beamtalk_actor_registry:spawnAs/3`
@@ -202,14 +220,6 @@ spec_to_otp(BtSpec, Mode) ->
                         {beamtalk_supervisor, start_actor_child, [
                             ChildModule, InitArgsMap, {local, NameAtom}
                         ]};
-                    GlobalFn when
-                        Mode =:= dynamic,
-                        (GlobalFn =:= 'spawnAs:scope:' orelse GlobalFn =:= 'spawnWith:as:scope:')
-                    ->
-                        %% BT-5729: a pool template cannot carry one global
-                        %% name for every child (and `startChild:` would
-                        %% append an arg the start does not take).
-                        unsupported_dynamic_global_child(ChildClass, GlobalFn);
                     'spawnAs:scope:' ->
                         %% ADR 0126 §4, Phase 5: `SupervisionSpec withName:
                         %% scope: #global` — same shape as `spawnAs:` above
@@ -333,22 +343,17 @@ unsupported_supervisor_child(ChildClass, StartFn) ->
         beamtalk_error:with_details(Error0, #{start => StartFn})
     ).
 
-%% BT-5729: `scope: #global` on a DynamicSupervisor's child class.
--spec unsupported_dynamic_global_child(atom(), atom()) -> no_return().
-unsupported_dynamic_global_child(ChildClass, StartFn) ->
-    Error0 = beamtalk_error:new(
-        type_error,
-        ChildClass,
-        supervisionSpec,
-        <<
-            "A DynamicSupervisor's child class cannot use scope: #global: one template "
-            "cannot carry one cluster-unique name for every child. Use a static "
-            "Supervisor child for a #global name"
-        >>
-    ),
-    beamtalk_exception_handler:reraise(
-        beamtalk_error:with_details(Error0, #{start => StartFn})
-    ).
+%% The static args of a named DynamicSupervisor template (BT-5729): the
+%% default init args and the name spec `start_dynamic_named_child/3` takes.
+-spec dynamic_named_child_args(atom(), [term()], module(), term()) -> [term()].
+dynamic_named_child_args('spawnAs:', [Name], ChildModule, _Id) ->
+    [ChildModule, #{}, {local, Name}];
+dynamic_named_child_args('spawnWith:as:', [Args, Name], ChildModule, _Id) ->
+    [ChildModule, Args, {local, Name}];
+dynamic_named_child_args('spawnAs:scope:', [Name], ChildModule, Id) ->
+    [ChildModule, #{}, {global, Name, Id}];
+dynamic_named_child_args('spawnWith:as:scope:', [Args, Name], ChildModule, Id) ->
+    [ChildModule, Args, {global, Name, Id}].
 
 -spec unsupported_field(term()) -> string().
 unsupported_field(classMethod) -> "withClassMethod:";

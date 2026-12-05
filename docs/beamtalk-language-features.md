@@ -8132,8 +8132,10 @@ the name is still held, `restartChild:` answers `Result error:` with kind
 `#name_registered`, whose `details` `node` is the holder's `Node` (the
 announcement's `holderNode`). A start that is ignored because `global`'s
 registration lock timed out is only logged, and `restartChild:` answers
-`Result ok: nil` for it. A DynamicSupervisor's child class cannot use
-`scope: #global` (a `#type_error`).
+`Result ok: nil` for it. A DynamicSupervisor whose child class names its
+child (`withName:`, with or without `scope: #global`) starts it only with
+the no-arg `startChild`; `startChild:` and `startChild:name:` answer
+`#child_start_failed`, whose hint says the child takes no args.
 
 ```beamtalk
 SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |

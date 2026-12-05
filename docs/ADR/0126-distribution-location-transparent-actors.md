@@ -1648,6 +1648,12 @@ Both sides kept taking traffic during the split, so neither has the "true"
 state; the loser is stopped gracefully and its `ActorStopped` says why.
 Choosing which side survives is a user-supplied resolver, still future work.
 
+During a rolling upgrade (ADR 0125) a node still on a runtime older than
+BT-5729 resolves by start time, and OTP runs the resolver on one node of the
+pair, whichever it picks. So the clock-free rule holds for a conflict only
+once both nodes of the pair run it; until then a conflict between an old and
+a new node may still be decided by clocks.
+
 *Rejected:* keeping start times and documenting the limitation. Bounding the
 error needs an assumption about clock skew that Beamtalk cannot check, and a
 silent wrong answer is worse than a stable, documented one.
@@ -1678,9 +1684,12 @@ kind an unsupervised `spawnAs:scope: #global` answers, with `details` `id`,
 supervisor process, not a second look at `global`, so the error and the
 announcement always agree. A registration timeout (BT-5192) is still `ignore`
 with only a logged warning, and `restartChild:` answers `Ok(nil)` for it: no
-node is known to hold the name. A DynamicSupervisor's child class cannot use
-`scope: #global` (one template cannot carry one cluster-unique name for every
-child); it is a `type_error`, as for a nested supervisor child.
+node is known to hold the name. A DynamicSupervisor whose child class names
+its child (`withName:`, with or without `scope: #global`) starts it with the
+no-arg `startChild` as before, now through
+`beamtalk_supervisor:start_dynamic_named_child/3`; `startChild:` and
+`startChild:name:`, which would give every child that one name, answer
+`#child_start_failed` with a `type_error` cause instead of an `undef` crash.
 
 The child still stays down: nothing watches the name. A standby that takes the
 name over when the holder's node dies stays rejected here, as in D1; it is a

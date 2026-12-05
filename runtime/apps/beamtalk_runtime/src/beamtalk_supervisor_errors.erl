@@ -142,10 +142,8 @@ child that did not start because `HolderNode` holds its `Name` (BT-5729, ADR
 -spec global_name_held_error(atom(), atom(), atom() | integer(), atom(), node()) ->
     #beamtalk_error{}.
 global_name_held_error(SupClass, Selector, Id, Name, HolderNode) ->
-    Error0 = beamtalk_error:new(
-        name_registered,
-        SupClass,
-        Selector,
+    Error0 = beamtalk_error:with_hint(
+        beamtalk_error:name_registered(SupClass, Selector, Name),
         <<
             "The child stays down while another node holds the name; "
             "restartChild: again once it is free (see SupervisionChildNameHeld)"

@@ -30,9 +30,8 @@ exercise) — covered by the BUnit suite `ActorGlobalScopeTest`
 
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include("beamtalk_supervisor_internal.hrl").
 
-%% `supervisor` callback for the supervised heal-conflict tests (BT-5231).
--export([init/1]).
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %%====================================================================
@@ -226,12 +225,13 @@ setup_conflict() ->
     %% needs to drive the peer afterwards — `peer:call/4` uses this separate
     %% channel, so it keeps working while distribution is down (see
     %% beamtalk_dist_test_helper:start_peer/2's doc).
-    %% The peer's name starts with `a_` so it sorts below this node's
-    %% (`beamtalk_dist_test_...`): the conflict resolver keeps the pid on the
-    %% lower-named node (BT-5729), so the peer's registrant wins every conflict
-    %% below, whichever started first.
+    %% The peer's name is chosen to sort below this node's, whatever the
+    %% runner named it: the conflict resolver keeps the pid on the lower-named
+    %% node (BT-5729), so the peer's registrant wins every conflict below,
+    %% whichever started first.
     {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer(
-        "a_bt3603_global_conflict", #{connection => standard_io}
+        beamtalk_dist_test_helper:peer_prefix_below_this_node("bt3603_global_conflict"),
+        #{connection => standard_io}
     ),
     ?assert(PeerNode < node()),
     %% The announcements bus (this test observes the loser's ActorStopped
@@ -426,9 +426,6 @@ supervised_global_child_heal_conflict_test_() ->
             ]
         end}}.
 
-init(ChildSpecs) ->
-    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
-
 child_args(test_counter) -> 0;
 child_args(_NativeFacade) -> #{}.
 
@@ -448,7 +445,7 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
         end,
         []
     ]),
-    {ok, Sup} = supervisor:start_link(?MODULE, [
+    {ok, Sup} = beamtalk_dist_test_helper:start_test_supervisor([
         #{id => sibling, start => {beamtalk_supervisor, start_actor_child, [test_counter, 0]}},
         #{
             id => child,
@@ -585,7 +582,7 @@ supervised_child_name_held_at_boot(Peer, PeerNode) ->
     ]),
     ok = global:sync(),
     ?assertEqual(PeerPid, global:whereis_name(Name)),
-    {ok, Sup} = supervisor:start_link(?MODULE, [
+    {ok, Sup} = beamtalk_dist_test_helper:start_test_supervisor([
         #{
             id => child,
             start =>
@@ -603,7 +600,15 @@ supervised_child_name_held_at_boot(Peer, PeerNode) ->
             assert_name_held_error(Name, PeerNode, beamtalk_supervisor:restartChild(Self, child)),
             ok = await_name_held(Name, PeerNode, SupMon)
         end),
-        ?assertEqual(PeerPid, global:whereis_name(Name))
+        ?assertEqual(PeerPid, global:whereis_name(Name)),
+        %% The start reason restartChild answers from lives in the
+        %% supervisor's dictionary; deleting the spec drops it (BT-5729).
+        ReasonKey = ?GLOBAL_CHILD_IGNORED_KEY(Name),
+        ?assertMatch({_, {name_held, _}}, process_info(Sup, {dictionary, ReasonKey})),
+        ?assertEqual({ok, nil}, beamtalk_supervisor:deleteChild(Self, child)),
+        ?assertEqual(
+            {{dictionary, ReasonKey}, undefined}, process_info(Sup, {dictionary, ReasonKey})
+        )
     after
         erlang:demonitor(SupMon, [flush]),
         is_process_alive(Sup) andalso beamtalk_test_proc:stop(Sup),
