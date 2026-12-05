@@ -16,6 +16,11 @@ Extracted from beamtalk_repl_server.
 
 -export([handle/4, handle_term/4]).
 
+%% The `close` refusal for an unknown id, for the wire payload fixture.
+-ifdef(TEST).
+-export([session_not_found_error/1]).
+-endif.
+
 -doc """
 Handle sessions/close/health/shutdown ops for the WebSocket transport —
 encodes the term result to JSON at the edge.
@@ -55,8 +60,10 @@ handle_term(<<"close">>, _Params, Msg, SessionPid) ->
             case beamtalk_session_table:lookup_alive(TargetSession) of
                 {ok, TargetPid} ->
                     case stop_session(TargetPid) of
-                        ok -> {status, ok};
-                        {error, _} -> {error, session_not_found_error(TargetSession)}
+                        ok ->
+                            {status, ok};
+                        {error, Reason} ->
+                            close_failed(TargetSession, TargetPid, Reason)
                     end;
                 error ->
                     {error, session_not_found_error(TargetSession)}
@@ -90,6 +97,28 @@ handle_term(<<"shutdown">>, Params, _Msg, _SessionPid) ->
                     'REPL',
                     <<"Invalid cookie">>,
                     <<"Provide the correct node cookie for shutdown.">>
+                )}
+    end.
+
+%% `stop_session/1` refused a session `lookup_alive/1` had just found. If it
+%% has since ended (idle timeout, a concurrent close), the id is now unknown;
+%% otherwise the session is live but could not be stopped, which is not "not
+%% found" and must not say so.
+-spec close_failed(binary(), pid(), term()) -> {error, #beamtalk_error{}}.
+close_failed(SessionId, Pid, Reason) ->
+    case is_process_alive(Pid) of
+        false ->
+            {error, session_not_found_error(SessionId)};
+        true ->
+            {error,
+                beamtalk_error:with_details(
+                    beamtalk_repl_errors:make(
+                        session_unavailable,
+                        'REPL',
+                        <<"Session could not be closed">>,
+                        <<"The session is still running; try again.">>
+                    ),
+                    #{session => SessionId, reason => Reason}
                 )}
     end.
 
