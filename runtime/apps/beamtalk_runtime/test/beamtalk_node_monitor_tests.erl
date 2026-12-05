@@ -698,7 +698,11 @@ class_change_takes_folded_retry_out_of_retry_test() ->
     S2 = with_entry(
         ?GHOST,
         fun(E) ->
-            E#{retry := #{'Bt5823X' => {past(), {1, removed}}, 'Bt5823Other' => {past(), {1, loaded}}}}
+            E#{
+                retry := #{
+                    'Bt5823X' => {past(), {1, removed}}, 'Bt5823Other' => {past(), {1, loaded}}
+                }
+            }
         end,
         S1
     ),
