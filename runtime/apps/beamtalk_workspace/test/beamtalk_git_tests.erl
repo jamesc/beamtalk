@@ -452,6 +452,99 @@ run_git_in_diff_exit_code_empty_stderr_test() ->
     end).
 
 %%% ============================================================================
+%%% Work bounded at the source (BT-5728)
+%%% ============================================================================
+
+%% Output past `max_bytes` is cut there: git is stopped, never read to the end.
+run_git_in_cuts_output_at_max_bytes_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Big = binary:copy(<<"line of changed text\n">>, 100000),
+        ok = file:write_file(filename:join(Top, RelFile), Big),
+        Limits = #{deadline => erlang:monotonic_time(millisecond) + 20000, max_bytes => 1000},
+        Result = beamtalk_git:run_git_in(git_diff, [<<"diff">>, <<"--">>, RelFile], Top, Limits),
+        ?assertMatch({truncated, _}, Result),
+        {truncated, Cut} = Result,
+        ?assertEqual(1000, byte_size(Cut)),
+        %% Under the cap the call is whole.
+        Whole = beamtalk_git:run_git_in(
+            git_diff, [<<"diff">>, <<"--">>, RelFile], Top, Limits#{max_bytes => 10000000}
+        ),
+        ?assertMatch({ok, _, 0}, Whole),
+        %% `overflow => drop` (mutating ops) keeps the first bytes and lets git
+        %% run to its exit.
+        Dropped = beamtalk_git:run_git_in(
+            git_diff, [<<"diff">>, <<"--">>, RelFile], Top, Limits#{overflow => drop}
+        ),
+        ?assertMatch({ok, _, 0}, Dropped),
+        {ok, Kept, 0} = Dropped,
+        ?assertEqual(1000, byte_size(Kept))
+    end).
+
+%% A child that never stops printing is killed at the cap rather than buffered
+%% until the deadline. (An alias starting with `!` runs a shell command.)
+run_git_in_kills_endless_output_test_() ->
+    case os:type() of
+        {unix, _} ->
+            {timeout, 30, fun() ->
+                with_repo_root_project(fun(Top, _RelFile) ->
+                    Start = erlang:monotonic_time(millisecond),
+                    Limits = #{deadline => Start + 20000, max_bytes => 65536},
+                    Result = beamtalk_git:run_git_in(
+                        git_log, [<<"-c">>, <<"alias.flood=!yes">>, <<"flood">>], Top, Limits
+                    ),
+                    ?assertMatch({truncated, _}, Result),
+                    {truncated, Cut} = Result,
+                    ?assertEqual(65536, byte_size(Cut)),
+                    ?assert(erlang:monotonic_time(millisecond) - Start < 10000)
+                end)
+            end};
+        _ ->
+            []
+    end.
+
+%% A call past its deadline fails at once; git is not started.
+run_git_in_past_deadline_is_timeout_test() ->
+    with_repo_root_project(fun(Top, _RelFile) ->
+        Limits = #{deadline => erlang:monotonic_time(millisecond), max_bytes => 1000},
+        ?assertMatch(
+            {error, #beamtalk_error{kind = timeout}},
+            beamtalk_git:run_git_in(git_status, [<<"status">>], Top, Limits)
+        )
+    end).
+
+%% Both diff sides share the operation's one deadline: once it has passed, the
+%% diff fails rather than giving each side a fresh 30 s.
+diff_shares_the_operation_deadline_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Spent = #{dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond)},
+        ?assertMatch(
+            {error, #beamtalk_error{kind = timeout}}, beamtalk_git:diff(Spent, RelFile)
+        ),
+        Fresh = Spent#{deadline => erlang:monotonic_time(millisecond) + 20000},
+        ?assertMatch({ok, #{truncated := false}}, beamtalk_git:diff(Fresh, RelFile))
+    end).
+
+%% A diff side past 1 MiB is cut at 1 MiB and reported.
+diff_cuts_a_side_at_one_mib_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Big = binary:copy(<<"line of changed text\n">>, 100000),
+        ok = file:write_file(filename:join(Top, RelFile), Big),
+        Project = #{
+            dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond) + 20000
+        },
+        {ok, #{worktree := Worktree, staged := Staged, truncated := true}} =
+            beamtalk_git:diff(Project, RelFile),
+        ?assertEqual(1048576, byte_size(Worktree)),
+        ?assertEqual(<<>>, Staged)
+    end).
+
+%% A status output cut mid-record keeps only its whole records.
+whole_records_drops_a_cut_record_test() ->
+    ?assertEqual(<<"a", 0, "b", 0>>, beamtalk_git:whole_records(<<"a", 0, "b", 0, "c">>)),
+    ?assertEqual(<<"a", 0>>, beamtalk_git:whole_records(<<"a", 0>>)),
+    ?assertEqual(<<>>, beamtalk_git:whole_records(<<"abc">>)).
+
+%%% ============================================================================
 %%% exit_error/3 reachable via full stack (workspace_meta + empty repo)
 %%%
 %%% `exit_error/3` is only reached when a git subprocess exits non-zero with a

@@ -92,6 +92,9 @@ never crashed.
     %% they drive a real git repo without the workspace_meta
     %% gen_server, exercising cwd/pathspec consistency end to end.
     run_git_in/3,
+    run_git_in/4,
+    diff/2,
+    whole_records/1,
     repo_prefix/2,
     project_relative/2
 ]).
@@ -106,9 +109,22 @@ never crashed.
 %% (BT-5205).
 -define(LITERAL_PATHSPECS, <<"--literal-pathspecs">>).
 
-%% Upper bound on how long a single git invocation may run before we give up
-%% and return a structured timeout error rather than blocking the caller.
+%% Upper bound on how long one public operation, every git invocation it makes
+%% included, may run before we give up and return a structured timeout error
+%% rather than blocking the caller. The calls of one operation share a single
+%% deadline (BT-5728), so an op that runs git several times (`git_diff/1`: the
+%% prefix, status and both diff sides) still ends within this budget.
 -define(GIT_TIMEOUT_MS, 30000).
+
+%% Most bytes of output kept from one git invocation (BT-5728). Past it the
+%% child is killed and the call is cut, so a huge output is never buffered:
+%% `git_status/0` and `git_diff/1` report the cut as `truncated`; any other
+%% call fails with a structured error.
+-define(MAX_OUTPUT_BYTES, 8388608).
+%% Most bytes of one diff side (`git_diff/1`).
+-define(MAX_DIFF_BYTES, 1048576).
+%% Most bytes of stderr kept; git's message is at its start.
+-define(MAX_STDERR_BYTES, 65536).
 
 %%% ============================================================================
 %%% Read operations (Observer-visible)
@@ -150,16 +166,36 @@ project_status(Selector, #{prefix := Prefix} = Project) ->
 
 -spec status_in(atom(), project(), [binary()]) -> {ok, map()} | {error, #beamtalk_error{}}.
 status_in(Selector, #{prefix := Prefix} = Project, Extra) ->
-    Args =
-        [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>] ++ Extra ++
-            project_pathspec(Prefix),
-    case run_git_at(Selector, Args, Project) of
+    status_in(Selector, Project, Extra, project_pathspec(Prefix)).
+
+-spec status_in(atom(), project(), [binary()], [binary()]) ->
+    {ok, map()} | {error, #beamtalk_error{}}.
+status_in(Selector, Project, Extra, Pathspec) ->
+    Args = [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>] ++ Extra ++ Pathspec,
+    case run_git_at(Selector, Args, Project, ?MAX_OUTPUT_BYTES) of
         {ok, Stdout, 0} ->
-            {ok, parse_status(Stdout)};
+            {ok, (parse_status(Stdout))#{truncated => false}};
+        {truncated, Stdout} ->
+            %% Only whole (NUL-terminated) records: a cut one is dropped.
+            {ok, (parse_status(whole_records(Stdout)))#{truncated => true}};
         {ok, Stdout, Code} ->
             {error, exit_error(Selector, Code, with_stderr(<<"git status failed">>, Stdout))};
         {error, _} = Err ->
             Err
+    end.
+
+%% The NUL-terminated records at the start of a cut `-z` output.
+-spec whole_records(binary()) -> binary().
+whole_records(Bin) ->
+    whole_records(Bin, byte_size(Bin)).
+
+-spec whole_records(binary(), non_neg_integer()) -> binary().
+whole_records(_Bin, 0) ->
+    <<>>;
+whole_records(Bin, Size) ->
+    case binary:at(Bin, Size - 1) of
+        0 -> binary:part(Bin, 0, Size);
+        _ -> whole_records(Bin, Size - 1)
     end.
 
 %% Status paths come back relative to the repository toplevel: keep the
@@ -202,8 +238,10 @@ project_pathspec(_Prefix) -> [<<"--">>, <<".">>].
 -doc """
 Unified diff for a single path: working-tree-vs-HEAD and staged-vs-HEAD.
 
-Returns `{ok, #{worktree => Binary, staged => Binary}}`, the diff text passed
-through verbatim. An empty binary means no change on that side.
+Returns `{ok, #{worktree => Binary, staged => Binary, truncated => boolean()}}`,
+the diff text passed through verbatim. An empty binary means no change on that
+side. A side longer than 1 MiB is cut there (git is stopped, not read to the
+end) and `truncated` is `true`.
 """.
 -spec git_diff(binary()) -> {ok, map()} | {error, #beamtalk_error{}}.
 git_diff(Path) when is_binary(Path) ->
@@ -213,23 +251,36 @@ git_diff(_Path) ->
 
 -spec diff(project(), binary()) -> {ok, map()} | {error, #beamtalk_error{}}.
 diff(Project, Path) ->
-    case run_git_at(git_diff, [<<"diff">>, <<"--">>, Path], Project) of
-        {ok, WorktreeDiff, 0} ->
-            case run_git_at(git_diff, [<<"diff">>, <<"--staged">>, <<"--">>, Path], Project) of
-                {ok, StagedDiff, 0} ->
-                    {ok, #{worktree => WorktreeDiff, staged => StagedDiff}};
-                {ok, StagedOut, Code} ->
-                    {error,
-                        exit_error(
-                            git_diff, Code, with_stderr(<<"git diff --staged failed">>, StagedOut)
-                        )};
+    case diff_side(Project, [<<"diff">>, <<"--">>, Path], <<"git diff failed">>) of
+        {ok, Worktree, WorktreeCut} ->
+            case
+                diff_side(
+                    Project,
+                    [<<"diff">>, <<"--staged">>, <<"--">>, Path],
+                    <<"git diff --staged failed">>
+                )
+            of
+                {ok, Staged, StagedCut} ->
+                    {ok, #{
+                        worktree => Worktree,
+                        staged => Staged,
+                        truncated => WorktreeCut orelse StagedCut
+                    }};
                 {error, _} = Err ->
                     Err
             end;
-        {ok, WorktreeOut, Code} ->
-            {error, exit_error(git_diff, Code, with_stderr(<<"git diff failed">>, WorktreeOut))};
         {error, _} = Err ->
             Err
+    end.
+
+-spec diff_side(project(), [binary()], binary()) ->
+    {ok, binary(), boolean()} | {error, #beamtalk_error{}}.
+diff_side(Project, Args, FailMsg) ->
+    case run_git_at(git_diff, Args, Project, ?MAX_DIFF_BYTES) of
+        {ok, Diff, 0} -> {ok, Diff, false};
+        {truncated, Diff} -> {ok, Diff, true};
+        {ok, Out, Code} -> {error, exit_error(git_diff, Code, with_stderr(FailMsg, Out))};
+        {error, _} = Err -> Err
     end.
 
 -doc """
@@ -444,9 +495,12 @@ printable(Bin) ->
         _ -> unicode:characters_to_binary(Bin, latin1)
     end.
 
+%% A mutating command's stdout is only read for an error message, so past the
+%% cap it is dropped, never a reason to stop git midway (BT-5728).
 -spec mutate(atom(), [binary()], binary(), project()) -> {ok, nil} | {error, #beamtalk_error{}}.
-mutate(Selector, Args, FailMsg, Project) ->
-    case run_git_at(Selector, Args, Project) of
+mutate(Selector, Args, FailMsg, #{dir := Dir, deadline := Deadline}) ->
+    Limits = #{deadline => Deadline, max_bytes => ?MAX_OUTPUT_BYTES, overflow => drop},
+    case run_git_in(Selector, Args, Dir, Limits) of
         {ok, _Stdout, 0} ->
             {ok, nil};
         {ok, Stdout, Code} ->
@@ -472,15 +526,25 @@ mutate(Selector, Args, FailMsg, Project) ->
 
 %% The project root (absolute, the cwd of every git command) and its path
 %% below the repository toplevel (`<<>>` at the root, else `<<"a/b/">>`).
--type project() :: #{dir := binary(), prefix := binary()}.
+%% `deadline` (monotonic ms) bounds every git call of the operation.
+-type project() :: #{dir := binary(), prefix := binary(), deadline := integer()}.
+
+%% The bounds of one git call: an absolute deadline (monotonic ms) and the most
+%% stdout bytes kept. Past `max_bytes` git is killed and the call answers
+%% `{truncated, _}` (`overflow => kill`, the default), or the rest of stdout is
+%% dropped and git runs to its exit (`overflow => drop`).
+-type limits() :: #{
+    deadline := integer(), max_bytes := pos_integer(), overflow => kill | drop
+}.
 
 -spec with_project(atom(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})) ->
     {ok, T} | {error, #beamtalk_error{}}.
 with_project(Selector, Fun) ->
     case project_dir() of
         {ok, Dir} ->
-            case cached_repo_prefix(Selector, Dir) of
-                {ok, Prefix} -> Fun(#{dir => Dir, prefix => Prefix});
+            Deadline = deadline(),
+            case cached_repo_prefix(Selector, Dir, Deadline) of
+                {ok, Prefix} -> Fun(#{dir => Dir, prefix => Prefix, deadline => Deadline});
                 {error, _} = Err -> Err
             end;
         {error, _} = Err ->
@@ -511,16 +575,41 @@ with_project_path(Selector, Path, Fun) ->
     {ok, T} | {error, #beamtalk_error{}}.
 with_reported_path(Selector, Path, Fun) ->
     with_project_path(Selector, Path, fun(Project) ->
-        case project_status(Selector, Project) of
-            {ok, #{files := Files}} ->
-                case lists:any(fun(#{path := P}) -> P =:= Path end, Files) of
-                    true -> Fun(Project);
-                    false -> {error, path_error(Selector, not_reported)}
-                end;
-            {error, _} = Err ->
-                Err
+        case is_reported(Selector, Project, Path) of
+            {ok, true} -> Fun(Project);
+            {ok, false} -> {error, path_error(Selector, not_reported)};
+            {error, _} = Err -> Err
         end
     end).
+
+%% Whether `git_status/0` reports `Path`. When the project's status was cut at
+%% its byte cap (BT-5728), a path past the cut is asked about on its own.
+-spec is_reported(atom(), project(), binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
+is_reported(Selector, #{prefix := Prefix} = Project, Path) ->
+    case project_status(Selector, Project) of
+        {ok, #{files := Files} = Status} ->
+            case lists:any(fun(#{path := P}) -> P =:= Path end, Files) of
+                true ->
+                    {ok, true};
+                false when map_get(truncated, Status) ->
+                    case status_in(Selector, Project, [], [<<"--">>, Path]) of
+                        {ok, #{files := Own}} ->
+                            {ok,
+                                lists:any(
+                                    fun(#{path := P}) ->
+                                        project_relative(Prefix, P) =:= {ok, Path}
+                                    end,
+                                    Own
+                                )};
+                        {error, _} = Err ->
+                            Err
+                    end;
+                false ->
+                    {ok, false}
+            end;
+        {error, _} = Err ->
+            Err
+    end.
 
 -spec path_error(atom(), beamtalk_repl_paths:resolve_refusal() | not_reported) ->
     #beamtalk_error{}.
@@ -543,22 +632,49 @@ path_refusal_text(absolute) -> <<"path must be relative to the project root">>;
 path_refusal_text(parent_segment) -> <<"path must not contain '..'">>;
 path_refusal_text(whole_tree) -> <<"path must name a file, not the whole tree">>.
 
+%% A git call of the operation `Project` belongs to: within its deadline, and
+%% failing with a structured error past `?MAX_OUTPUT_BYTES` of output.
 -spec run_git_at(atom(), [binary()], project()) ->
     {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
-run_git_at(Selector, Args, #{dir := Dir}) ->
-    run_git_in(Selector, Args, Dir).
+run_git_at(Selector, Args, Project) ->
+    case run_git_at(Selector, Args, Project, ?MAX_OUTPUT_BYTES) of
+        {truncated, _Partial} -> {error, output_too_large_error(Selector)};
+        Result -> Result
+    end.
+
+%% `run_git_at/3` keeping at most `MaxBytes` of output: past it git is stopped
+%% and the call answers `{truncated, FirstMaxBytes}`.
+-spec run_git_at(atom(), [binary()], project(), pos_integer()) ->
+    {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+run_git_at(Selector, Args, #{dir := Dir, deadline := Deadline}, MaxBytes) ->
+    run_git_in(Selector, Args, Dir, #{deadline => Deadline, max_bytes => MaxBytes}).
+
+-spec output_too_large_error(atom()) -> #beamtalk_error{}.
+output_too_large_error(Selector) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:new(
+            runtime_error, 'Git', Selector, <<"git printed more output than can be read">>
+        ),
+        <<"Run the command with git directly.">>
+    ).
+
+%% The deadline (monotonic ms) of an operation starting now.
+-spec deadline() -> integer().
+deadline() ->
+    erlang:monotonic_time(millisecond) + ?GIT_TIMEOUT_MS.
 
 %% The prefix is static for a given project path, so it is resolved once and
 %% cached in beamtalk_workspace_meta (keyed by project path). Error results
 %% (not a git repository, git absent) are left uncached so a later `git init`
 %% is picked up.
--spec cached_repo_prefix(atom(), binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
-cached_repo_prefix(Selector, Dir) ->
+-spec cached_repo_prefix(atom(), binary(), integer()) ->
+    {ok, binary()} | {error, #beamtalk_error{}}.
+cached_repo_prefix(Selector, Dir, Deadline) ->
     case beamtalk_workspace_meta:get_git_prefix(Dir) of
         {ok, Prefix} ->
             {ok, Prefix};
         miss ->
-            case repo_prefix(Selector, Dir) of
+            case repo_prefix(Selector, Dir, Deadline) of
                 {ok, Prefix} = Ok ->
                     beamtalk_workspace_meta:set_git_prefix(Dir, Prefix),
                     Ok;
@@ -569,9 +685,17 @@ cached_repo_prefix(Selector, Dir) ->
 
 %% The project directory's path below the repository toplevel, as git spells
 %% the paths it prints: `<<>>` at the root, else with a trailing `/`.
+-ifdef(TEST).
+%% Test seam: `repo_prefix/3` as an operation of its own.
 -spec repo_prefix(atom(), binary()) -> {ok, binary()} | {error, #beamtalk_error{}}.
 repo_prefix(Selector, Dir) ->
-    case run_git_in(Selector, [<<"rev-parse">>, <<"--show-prefix">>], Dir) of
+    repo_prefix(Selector, Dir, deadline()).
+-endif.
+
+-spec repo_prefix(atom(), binary(), integer()) -> {ok, binary()} | {error, #beamtalk_error{}}.
+repo_prefix(Selector, Dir, Deadline) ->
+    Project = #{dir => Dir, prefix => <<>>, deadline => Deadline},
+    case run_git_at(Selector, [<<"rev-parse">>, <<"--show-prefix">>], Project) of
         {ok, Stdout, 0} ->
             {ok, strip_line_end(Stdout)};
         {ok, Stdout, Code} ->
@@ -600,9 +724,29 @@ strip_line_end(Bin) ->
         [Line | _] -> Line
     end.
 
+-ifdef(TEST).
+%% Test seam: one git call as an operation of its own (a fresh deadline),
+%% failing past `?MAX_OUTPUT_BYTES` of output.
 -spec run_git_in(atom(), [binary()], binary()) ->
     {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
 run_git_in(Selector, Args, Dir) ->
+    run_git_at(Selector, Args, #{dir => Dir, prefix => <<>>, deadline => deadline()}).
+-endif.
+
+%% Run git, keeping at most `max_bytes` of stdout and giving up at `deadline`
+%% (monotonic ms). Past `max_bytes` the child is killed and the call answers
+%% `{truncated, FirstMaxBytes}`; git is never read to the end (BT-5728).
+-spec run_git_in(atom(), [binary()], binary(), limits()) ->
+    {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+run_git_in(Selector, Args, Dir, #{deadline := Deadline} = Limits) ->
+    case Deadline > erlang:monotonic_time(millisecond) of
+        true -> spawn_git(Selector, Args, Dir, Limits);
+        false -> {error, timeout_error(Selector)}
+    end.
+
+-spec spawn_git(atom(), [binary()], binary(), limits()) ->
+    {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+spawn_git(Selector, Args, Dir, Limits) ->
     ChildId = 0,
     try beamtalk_exec_port:open() of
         Port ->
@@ -610,7 +754,7 @@ run_git_in(Selector, Args, Dir) ->
                 beamtalk_exec_port:spawn_child(
                     Port, ChildId, <<"git">>, [?LITERAL_PATHSPECS | Args], #{dir => Dir}
                 ),
-                collect(Selector, Port, ChildId)
+                collect(Selector, Port, ChildId, Limits)
             after
                 try
                     beamtalk_exec_port:close(Port)
@@ -651,22 +795,31 @@ run_git_in(Selector, Args, Dir) ->
 %% Receive-loop accumulating raw stdout/stderr bytes until the child exits.
 %% {exit, ...} is the child's last event: beamtalk-exec sends it once the
 %% output pipes close, or once they have been quiet for 2 s if a grandchild
-%% holds them (BT-5195), and drops any output after it.
--spec collect(atom(), port(), non_neg_integer()) ->
-    {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
-collect(Selector, Port, ChildId) ->
-    collect(Selector, Port, ChildId, <<>>, <<>>).
+%% holds them (BT-5195), and drops any output after it. The wait ends at the
+%% absolute deadline (each packet does not restart it), and stdout is bounded
+%% by `max_bytes`: past it the child is killed and its first `max_bytes` are
+%% the answer, so a huge output is never buffered (BT-5728).
+-spec collect(atom(), port(), non_neg_integer(), limits()) ->
+    {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+collect(Selector, Port, ChildId, Limits) ->
+    collect(Selector, Port, ChildId, Limits, <<>>, <<>>).
 
--spec collect(atom(), port(), non_neg_integer(), binary(), binary()) ->
-    {ok, binary(), non_neg_integer()} | {error, #beamtalk_error{}}.
-collect(Selector, Port, ChildId, Stdout, Stderr) ->
+-spec collect(atom(), port(), non_neg_integer(), limits(), binary(), binary()) ->
+    {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
+    #{deadline := Deadline, max_bytes := MaxBytes} = Limits,
+    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
     receive
         {Port, {data, Packet}} ->
             case erlang:binary_to_term(Packet, [safe]) of
+                {stdout, ChildId, Data} when byte_size(Stdout) + byte_size(Data) > MaxBytes ->
+                    overflow(Selector, Port, ChildId, Limits, Stdout, Data, Stderr);
                 {stdout, ChildId, Data} ->
-                    collect(Selector, Port, ChildId, <<Stdout/binary, Data/binary>>, Stderr);
+                    collect(
+                        Selector, Port, ChildId, Limits, <<Stdout/binary, Data/binary>>, Stderr
+                    );
                 {stderr, ChildId, Data} ->
-                    collect(Selector, Port, ChildId, Stdout, <<Stderr/binary, Data/binary>>);
+                    collect(Selector, Port, ChildId, Limits, Stdout, append_stderr(Stderr, Data));
                 {exit, ChildId, Code} when is_integer(Code) ->
                     finish(Selector, Code, Stdout, Stderr);
                 {error, ChildId, _Command, Reason} when is_binary(Reason) ->
@@ -674,10 +827,15 @@ collect(Selector, Port, ChildId, Stdout, Stderr) ->
                     %% which is followed by `{exit, ChildId, -1}`): keep its
                     %% reason with git's own stderr.
                     collect(
-                        Selector, Port, ChildId, Stdout, <<Stderr/binary, $\n, Reason/binary, $\n>>
+                        Selector,
+                        Port,
+                        ChildId,
+                        Limits,
+                        Stdout,
+                        append_stderr(Stderr, <<$\n, Reason/binary, $\n>>)
                     );
                 _Other ->
-                    collect(Selector, Port, ChildId, Stdout, Stderr)
+                    collect(Selector, Port, ChildId, Limits, Stdout, Stderr)
             end;
         {Port, {exit_status, _N}} ->
             %% The exec binary itself exited before sending an {exit} event.
@@ -685,12 +843,40 @@ collect(Selector, Port, ChildId, Stdout, Stderr) ->
                 beamtalk_error:new(
                     runtime_error, 'Git', Selector, <<"git subprocess terminated unexpectedly">>
                 )}
-    after ?GIT_TIMEOUT_MS ->
+    after Remaining ->
         ?LOG_WARNING("git subprocess timed out", #{
-            selector => Selector, timeout_ms => ?GIT_TIMEOUT_MS, domain => [beamtalk, runtime]
+            selector => Selector,
+            operation_timeout_ms => ?GIT_TIMEOUT_MS,
+            waited_ms => Remaining,
+            domain => [beamtalk, runtime]
         }),
-        {error, beamtalk_error:new(timeout, 'Git', Selector, <<"git command timed out">>)}
+        {error, timeout_error(Selector)}
     end.
+
+%% stdout has passed `max_bytes`: keep its first `max_bytes`, then kill git
+%% and answer `{truncated, _}`, or drop the rest and wait for git's exit.
+-spec overflow(atom(), port(), non_neg_integer(), limits(), binary(), binary(), binary()) ->
+    {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+overflow(Selector, Port, ChildId, #{max_bytes := MaxBytes} = Limits, Stdout, Data, Stderr) ->
+    Room = MaxBytes - byte_size(Stdout),
+    Full = <<Stdout/binary, (binary:part(Data, 0, max(0, Room)))/binary>>,
+    case maps:get(overflow, Limits, kill) of
+        kill ->
+            beamtalk_exec_port:kill_child(Port, ChildId),
+            {truncated, Full};
+        drop ->
+            collect(Selector, Port, ChildId, Limits, Full, Stderr)
+    end.
+
+%% stderr past `?MAX_STDERR_BYTES` is dropped: git's message is at its start.
+-spec append_stderr(binary(), binary()) -> binary().
+append_stderr(Stderr, Data) ->
+    Room = max(0, ?MAX_STDERR_BYTES - byte_size(Stderr)),
+    <<Stderr/binary, (binary:part(Data, 0, min(Room, byte_size(Data))))/binary>>.
+
+-spec timeout_error(atom()) -> #beamtalk_error{}.
+timeout_error(Selector) ->
+    beamtalk_error:new(timeout, 'Git', Selector, <<"git command timed out">>).
 
 %% Non-blockingly drain any remaining messages from this port out of the mailbox.
 -spec flush_port(port()) -> ok.
