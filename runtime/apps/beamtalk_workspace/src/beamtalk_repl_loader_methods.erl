@@ -153,7 +153,8 @@ install_class_method(
     %% one critical section per class, so concurrent saves neither race the
     %% module load (`not_purged`) nor drop each other's method.
     beamtalk_repl_loader_support:with_module_classes_locked(
-        [ClassNameBin], fun() ->
+        [ClassNameBin],
+        fun() ->
             case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
                 undefined ->
                     ErrorMsg =

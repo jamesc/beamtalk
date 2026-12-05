@@ -111,23 +111,23 @@ with_class_edit_lock(ClassName, Fun) ->
     beamtalk_repl_loader_support:with_module_classes_locked(
         [ClassName],
         fun() ->
-        Result = Fun(),
-        %% The runtime drops a removed class's stored source with a cast to
-        %% `beamtalk_workspace_meta`. A call from this same process is served
-        %% after that cast, so the drop has landed before the lock is released
-        %% and the next edit of the class reads the source as gone. It only
-        %% orders the drop: a slow server must not fail the edit that ran.
-        try
-            beamtalk_workspace_meta:get_class_source(
-                beamtalk_workspace_class_lock:key(ClassName)
-            )
-        catch
-            exit:Reason ->
-                ?LOG_WARNING("Class edit lock: could not confirm the stored-source update", #{
-                    domain => [beamtalk, runtime], class => ClassName, reason => Reason
-                })
-        end,
-        Result
+            Result = Fun(),
+            %% The runtime drops a removed class's stored source with a cast to
+            %% `beamtalk_workspace_meta`. A call from this same process is served
+            %% after that cast, so the drop has landed before the lock is released
+            %% and the next edit of the class reads the source as gone. It only
+            %% orders the drop: a slow server must not fail the edit that ran.
+            try
+                beamtalk_workspace_meta:get_class_source(
+                    beamtalk_workspace_class_lock:key(ClassName)
+                )
+            catch
+                exit:Reason ->
+                    ?LOG_WARNING("Class edit lock: could not confirm the stored-source update", #{
+                        domain => [beamtalk, runtime], class => ClassName, reason => Reason
+                    })
+            end,
+            Result
         end,
         fun beamtalk_error:raise/1
     ).

@@ -1526,9 +1526,12 @@ t_edit_entry_points_busy_are_structured() ->
             )
         end),
         %% Nothing changed.
-        ?assertEqual(Source, unicode:characters_to_binary(
-            beamtalk_workspace_meta:get_class_source(<<"BusyEdit">>)
-        ))
+        ?assertEqual(
+            Source,
+            unicode:characters_to_binary(
+                beamtalk_workspace_meta:get_class_source(<<"BusyEdit">>)
+            )
+        )
     after
         Holder ! release
     end.
