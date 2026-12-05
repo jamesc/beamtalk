@@ -32,3 +32,14 @@ Protocol define: P
 
 t size
 // => 39
+
+// BT-5836: a blank line and a `//` line inside an open string are string
+// content, as in the REPL; the indentation and trailing spaces are kept.
+u := "a
+
+  // not a comment
+b  "
+// => _
+
+u size
+// => 25

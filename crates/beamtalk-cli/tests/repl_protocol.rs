@@ -38,7 +38,7 @@
 mod cli_common;
 
 use beamtalk_cli::repl_startup;
-use beamtalk_core::source_analysis::{entry_line, is_input_complete};
+use beamtalk_core::source_analysis::{entry_line, is_input_complete, leaves_string_open};
 use beamtalk_core::unparse::escape_string_literal;
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, Warning, handshake};
 use serial_test::serial;
@@ -128,14 +128,21 @@ struct ParsedTestFile {
 /// Collect continuation lines for a multi-line expression using `is_input_complete()`
 /// to detect unclosed delimiters, trailing operators, etc.
 /// Each line is added as the REPL adds it ([`entry_line`]): trimmed, except
-/// for whitespace inside an open string literal (BT-5836).
+/// for whitespace inside an open string literal (BT-5836). Inside an open
+/// string, a blank line or a `//` line other than the `// =>` assertion is
+/// string content, as in the REPL, so it does not end the expression.
 fn collect_continuation_lines(lines: &[&str], i: &mut usize, expression_lines: &mut Vec<String>) {
     while *i < lines.len() && !is_input_complete(&expression_lines.join("\n")) {
+        let entry_so_far = expression_lines.join("\n");
         let next_line = lines[*i].trim();
-        if next_line.starts_with("// =>") || next_line.is_empty() || next_line.starts_with("//") {
+        // The `// =>` assertion always ends the expression, so a case can
+        // check the error for a string with no closing quote.
+        if next_line.starts_with("// =>")
+            || (!leaves_string_open(&entry_so_far)
+                && (next_line.is_empty() || next_line.starts_with("//")))
+        {
             break;
         }
-        let entry_so_far = expression_lines.join("\n");
         expression_lines.push(entry_line(&entry_so_far, lines[*i]).to_string());
         *i += 1;
     }

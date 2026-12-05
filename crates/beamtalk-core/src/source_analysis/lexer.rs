@@ -176,7 +176,8 @@ pub fn leaves_string_open(source: &str) -> bool {
 /// kept: leading whitespace while `entry_so_far` leaves a string open, and
 /// trailing whitespace while the entry with `line` added does. Everything
 /// else is trimmed, as REPL input always was. Commands and blank lines are
-/// still recognised on the trimmed line by the caller.
+/// still recognised on the trimmed line by the caller. Only `"` strings
+/// count: whitespace inside an open quoted symbol (`#'...'`) is trimmed.
 #[must_use]
 pub fn entry_line<'a>(entry_so_far: &str, line: &'a str) -> &'a str {
     let in_string = !entry_so_far.is_empty() && leaves_string_open(entry_so_far);
