@@ -18,7 +18,7 @@ s size
 // => 34
 
 (s lines) at: 2
-// => Object subclass: Foo
+// => "Object subclass: Foo"
 
 t := "x
 Protocol define: P
