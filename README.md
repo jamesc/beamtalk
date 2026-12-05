@@ -151,12 +151,11 @@ The versioned formulas (`erlang@28`) are keg-only and do not link `erl` onto PAT
 
 **Ubuntu/Debian:** do not use `sudo apt install erlang` — the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
 
-**Windows:** Download the `otp_win64_*.exe` installer from [erlang.org](https://www.erlang.org/downloads). It does not put `erl` on PATH: add `C:\Program Files\Erlang OTP\bin` (the default install location) to your user PATH, open a new terminal, and check `erl` reports a supported OTP:
+**Windows:** Download the `otp_win64_*.exe` installer from [erlang.org](https://www.erlang.org/downloads). It does not put `erl` on PATH: add its `bin` directory (the one containing `erl.exe`; `C:\Program Files\Erlang OTP\bin` for a default install) to your user PATH via System Properties → Environment Variables → Path, open a new terminal, and check `erl` reports a supported OTP:
 ```powershell
-[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\Program Files\Erlang OTP\bin", "User")
-# in a new terminal:
-erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
+erl -noshell -eval "io:format('~s~n',[erlang:system_info(otp_release)]), halt()."
 ```
+The [installation guide](docs/beamtalk-installation.md) has a PowerShell one-liner for the PATH step.
 
 **Version manager (any platform):** [asdf](https://asdf-vm.com/) with [asdf-erlang](https://github.com/asdf-vm/asdf-erlang):
 ```bash
