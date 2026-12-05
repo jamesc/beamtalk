@@ -629,6 +629,10 @@ pub struct PruneReport {
     /// never stops the rest of the run, so `removed` stays an accurate
     /// account of what was deleted.
     pub failed: Vec<PruneFailure>,
+    /// Workspaces outside a single-project `--project` directory filter that
+    /// `--nested` would have included (BT-5731), so a caller that matched
+    /// nothing can say why.
+    pub only_with_nested: usize,
 }
 
 /// One workspace [`prune_workspaces`] could not remove.
@@ -646,12 +650,14 @@ pub(crate) enum ProjectFilter {
     /// Case-insensitive substring of the project path or workspace ID (the
     /// lowercased needle).
     Substring(String),
-    /// One project: matches workspaces whose project path is exactly this
-    /// canonical project root (BT-5731).
-    Project(PathBuf),
-    /// Every project at or below this canonical directory (`--nested`),
-    /// compared by path components, so `/u/app` never matches `/u/app2`.
-    Under(PathBuf),
+    /// One project (BT-5731): matches workspaces whose project path is
+    /// exactly `root`, the canonical project root enclosing the canonical
+    /// directory `dir` the user named.
+    Project { root: PathBuf, dir: PathBuf },
+    /// `--nested`: the enclosing project `root` plus every project at or
+    /// below `dir`, compared by path components, so `/u/app` never matches
+    /// `/u/app2`.
+    Under { root: PathBuf, dir: PathBuf },
 }
 
 impl ProjectFilter {
@@ -661,32 +667,77 @@ impl ProjectFilter {
     /// (`.`, `..`, `./app`, `sub/dir`) never matched as a substring. A value
     /// written as a path (`.`/`..`, absolute, or containing a separator)
     /// that names an existing directory is resolved the way a workspace
-    /// records its project — walking up to the enclosing project root
-    /// ([`beamtalk_project::discover_project_root`]) — and matches that
-    /// project only, so `--project .` from a subdirectory means "this
-    /// project", like `--project "$PWD"` from its root. With `nested`, it
-    /// instead matches every project at or below the directory itself (a
-    /// parent of several projects). Anything else (a bare word such as
-    /// `myapp`, or a path that does not exist) stays the plain substring it
-    /// always was.
-    pub(crate) fn parse(raw: &str, nested: bool) -> Self {
+    /// records its project: [`beamtalk_project::discover_project_root`] walks
+    /// up from it (as typed, made absolute) to the nearest directory holding
+    /// `beamtalk.toml` or `.beamtalk` (else the directory itself), and that
+    /// root is canonicalized. It matches that project only, so `--project .`
+    /// from a subdirectory means "this project". With `nested`, it also
+    /// matches every project at or below the directory (a parent of several
+    /// projects). Anything else (a bare word such as `myapp`) stays the plain
+    /// substring it always was.
+    ///
+    /// A path-like value that is not an existing directory is a substring
+    /// too, except with `nested` (which needs a directory) or `strict_paths`
+    /// (`prune`, where a typo must not delete other projects' workspaces):
+    /// both are errors.
+    pub(crate) fn parse(raw: &str, nested: bool, strict_paths: bool) -> Result<Self> {
         let path = Path::new(raw);
         let looks_like_path = raw == "."
             || raw == ".."
             || path.is_absolute()
             || raw.contains('/')
             || raw.contains(std::path::MAIN_SEPARATOR);
-        let Some(dir) = looks_like_path
-            .then(|| beamtalk_core::paths::canonicalize(path).ok())
-            .flatten()
-            .filter(|p| p.is_dir())
-        else {
-            return Self::Substring(raw.to_lowercase());
-        };
-        if nested {
-            Self::Under(dir)
+        let resolved = looks_like_path.then(|| Self::resolve_dir(path)).flatten();
+        match resolved {
+            Some((dir, root)) if nested => Ok(Self::Under { root, dir }),
+            Some((dir, root)) => Ok(Self::Project { root, dir }),
+            None if nested => Err(miette!(
+                "--nested needs --project to name an existing directory, got '{raw}'"
+            )),
+            None if looks_like_path && strict_paths => {
+                Err(miette!("--project '{raw}' is not an existing directory"))
+            }
+            None => Ok(Self::Substring(raw.to_lowercase())),
+        }
+    }
+
+    /// `(canonical dir, canonical enclosing project root)` for an existing
+    /// directory, or `None`. Walks up before canonicalizing, the order
+    /// workspace creation uses, so a symlinked or junctioned component
+    /// resolves to the same project. A path with `..` is canonicalized first,
+    /// since walking up from `a/..` lexically would go the wrong way.
+    fn resolve_dir(path: &Path) -> Option<(PathBuf, PathBuf)> {
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
         } else {
-            Self::Project(beamtalk_project::discover_project_root(&dir))
+            std::env::current_dir().ok()?.join(path)
+        };
+        let dir = beamtalk_core::paths::canonicalize(&absolute)
+            .ok()
+            .filter(|p| p.is_dir())?;
+        let start: PathBuf = if path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            dir.clone()
+        } else {
+            // Drops `.` components, so `cwd/.` walks up from `cwd`.
+            absolute.components().collect()
+        };
+        let root = beamtalk_project::discover_project_root(&start);
+        let root = beamtalk_core::paths::canonicalize(&root).unwrap_or(root);
+        Some((dir, root))
+    }
+
+    /// The `--nested` form of a single-project filter, to tell a user whose
+    /// directory filter matched nothing that `--nested` would match more.
+    pub(crate) fn widened(&self) -> Option<Self> {
+        match self {
+            Self::Project { root, dir } => Some(Self::Under {
+                root: root.clone(),
+                dir: dir.clone(),
+            }),
+            Self::Substring(_) | Self::Under { .. } => None,
         }
     }
 }
@@ -695,11 +746,11 @@ impl WorkspaceSummary {
     /// Whether this row matches a `--project` filter.
     pub(crate) fn matches_project_filter(&self, filter: &ProjectFilter) -> bool {
         match filter {
-            ProjectFilter::Project(root) => self.project_path.as_ref() == Some(root),
-            ProjectFilter::Under(dir) => self
+            ProjectFilter::Project { root, .. } => self.project_path.as_ref() == Some(root),
+            ProjectFilter::Under { root, dir } => self
                 .project_path
                 .as_ref()
-                .is_some_and(|p| p.starts_with(dir)),
+                .is_some_and(|p| p == root || p.starts_with(dir)),
             ProjectFilter::Substring(needle) => {
                 let path_hit = self
                     .project_path
@@ -739,7 +790,10 @@ pub fn prune_workspaces(
     project_filter: Option<&str>,
     nested: bool,
 ) -> Result<PruneReport> {
-    let filter = project_filter.map(|raw| ProjectFilter::parse(raw, nested));
+    let filter = project_filter
+        .map(|raw| ProjectFilter::parse(raw, nested, true))
+        .transpose()?;
+    let widened = filter.as_ref().and_then(ProjectFilter::widened);
     let mut report = PruneReport::default();
 
     for ws in list_workspaces()? {
@@ -747,6 +801,12 @@ pub fn prune_workspaces(
             .as_ref()
             .is_some_and(|filter| !ws.matches_project_filter(filter))
         {
+            if widened
+                .as_ref()
+                .is_some_and(|w| ws.matches_project_filter(w))
+            {
+                report.only_with_nested += 1;
+            }
             continue;
         }
         if ws.kind != WorkspaceKind::Workspace {
@@ -1378,6 +1438,47 @@ mod tests {
         let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.removed, vec![ws_id.clone()], "{report:?}");
         assert!(!workspace_dir(&ws_id).unwrap().exists(), "retry removes it");
+    }
+
+    /// BT-5731: `prune --project <dir>` prunes the project containing `dir`
+    /// only — from its root or a subdirectory. A parent of several projects
+    /// prunes none of them (and says `--nested` would) unless `--nested`.
+    #[test]
+    fn prune_project_dir_prunes_the_enclosing_project_only() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+        let parent = tmp.path().join("code");
+        let project = |name: &str| {
+            let root = parent.join(name);
+            fs::create_dir_all(root.join("src")).unwrap();
+            fs::write(
+                root.join("beamtalk.toml"),
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+            )
+            .unwrap();
+            let root = beamtalk_core::paths::canonicalize(&root).unwrap();
+            create_workspace_impl(&format!("prune-dir-{name}"), &root).expect("seed");
+            root
+        };
+        let app = project("app");
+        project("other");
+        let dry_run = |dir: &Path, nested: bool| {
+            prune_workspaces(true, Some(dir.to_str().unwrap()), nested).unwrap()
+        };
+
+        assert_eq!(dry_run(&app, false).removed, ["prune-dir-app"]);
+        assert_eq!(dry_run(&app.join("src"), false).removed, ["prune-dir-app"]);
+        let from_parent = dry_run(&parent, false);
+        assert!(from_parent.removed.is_empty(), "{from_parent:?}");
+        assert_eq!(from_parent.only_with_nested, 2);
+        assert_eq!(
+            dry_run(&parent, true).removed,
+            ["prune-dir-app", "prune-dir-other"]
+        );
+        assert!(
+            prune_workspaces(true, Some("./no-such-dir-xyz"), false).is_err(),
+            "a path that does not exist is an error, never a substring match"
+        );
     }
 
     /// BT-4374: `skipped_releases` counts only release rows inside the

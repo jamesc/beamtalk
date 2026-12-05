@@ -31,13 +31,13 @@ pub enum WorkspaceCommand {
 
         /// Only show workspaces whose project path or ID contains this substring
         /// (case-insensitive). A path to an existing directory, such as `.`,
-        /// names the project that contains it (walking up to its
-        /// `beamtalk.toml`)
+        /// names the project that contains it: the nearest enclosing directory
+        /// with a `beamtalk.toml` or `.beamtalk`, else the directory itself
         #[arg(long)]
         project: Option<String>,
 
-        /// With a directory `--project`, match every project at or below that
-        /// directory instead of only the project that contains it
+        /// With a directory `--project`, also match every project at or below
+        /// that directory, not only the project that contains it
         #[arg(long, requires = "project")]
         nested: bool,
     },
@@ -155,13 +155,14 @@ pub enum WorkspaceCommand {
 
         /// Only prune workspaces whose project path or ID contains this
         /// substring (case-insensitive). A path to an existing directory,
-        /// such as `.`, names the project that contains it (walking up to its
-        /// `beamtalk.toml`)
+        /// such as `.`, names the project that contains it: the nearest
+        /// enclosing directory with a `beamtalk.toml` or `.beamtalk`, else the
+        /// directory itself. A path that does not exist is an error
         #[arg(long)]
         project: Option<String>,
 
-        /// With a directory `--project`, prune every project at or below that
-        /// directory instead of only the project that contains it
+        /// With a directory `--project`, also prune every project at or below
+        /// that directory, not only the project that contains it
         #[arg(long, requires = "project")]
         nested: bool,
     },
@@ -265,23 +266,43 @@ fn display_project_path(path: &std::path::Path, max_width: usize) -> String {
 ///
 /// The project filter is parsed by
 /// [`ProjectFilter::parse`](super::lifecycle::ProjectFilter::parse).
+/// Returns the matching rows, and how many more a single-project directory
+/// filter would match with `--nested` (BT-5731).
 fn apply_list_filters(
     workspaces: Vec<super::lifecycle::WorkspaceSummary>,
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
     project_filter: Option<&str>,
     nested: bool,
-) -> Vec<super::lifecycle::WorkspaceSummary> {
-    let project_filter =
-        project_filter.map(|raw| super::lifecycle::ProjectFilter::parse(raw, nested));
-    workspaces
+) -> Result<(Vec<super::lifecycle::WorkspaceSummary>, usize)> {
+    let project_filter = project_filter
+        .map(|raw| super::lifecycle::ProjectFilter::parse(raw, nested, false))
+        .transpose()?;
+    let widened = project_filter
+        .as_ref()
+        .and_then(super::lifecycle::ProjectFilter::widened);
+    let (shown, hidden): (Vec<_>, Vec<_>) = workspaces
         .into_iter()
         .filter(|ws| status_filter.is_none_or(|wanted| ws.status == wanted))
-        .filter(|ws| {
+        .partition(|ws| {
             project_filter
                 .as_ref()
                 .is_none_or(|filter| ws.matches_project_filter(filter))
-        })
-        .collect()
+        });
+    let only_with_nested = widened.map_or(0, |w| {
+        hidden
+            .iter()
+            .filter(|ws| ws.matches_project_filter(&w))
+            .count()
+    });
+    Ok((shown, only_with_nested))
+}
+
+/// The hint printed when a directory `--project` matched nothing but
+/// `--nested` would have matched `count` workspaces.
+fn nested_hint(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!("{count} workspace(s) of projects below that directory match with --nested.")
+    })
 }
 
 /// One rendered row of the `workspace list` table.
@@ -458,10 +479,9 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
 /// List all workspaces with formatted output.
 ///
 /// `status_filter` is validated by clap (`running`/`stopped`/`stale`/`unresponsive`,
-/// case-insensitive);
-/// `project_filter` is a case-insensitive substring matched against the
-/// project path or workspace ID. Both filters also apply to `--format json` output
-/// so scripts can use them too.
+/// case-insensitive); `project_filter` (with `nested`) is parsed by
+/// [`ProjectFilter::parse`](super::lifecycle::ProjectFilter::parse). Both
+/// filters also apply to `--format json` output so scripts can use them too.
 fn run_list(
     json: bool,
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
@@ -470,7 +490,8 @@ fn run_list(
 ) -> Result<()> {
     let workspaces = list_workspaces()?;
     let total = workspaces.len();
-    let workspaces = apply_list_filters(workspaces, status_filter, project_filter, nested);
+    let (workspaces, only_with_nested) =
+        apply_list_filters(workspaces, status_filter, project_filter, nested)?;
 
     if json {
         let output = serde_json::to_string_pretty(&workspaces)
@@ -485,6 +506,9 @@ fn run_list(
             println!("Start a REPL to create one: beamtalk repl");
         } else {
             println!("No workspaces match the given filters ({total} total).");
+            if let Some(hint) = nested_hint(only_with_nested) {
+                println!("{hint}");
+            }
         }
         return Ok(());
     }
@@ -508,6 +532,9 @@ fn run_prune(dry_run: bool, project_filter: Option<&str>, nested: bool) -> Resul
 
     if report.removed.is_empty() && report.failed.is_empty() {
         println!("Nothing to prune.");
+        if let Some(hint) = nested_hint(report.only_with_nested) {
+            println!("{hint}");
+        }
     } else {
         for id in &report.removed {
             println!("{} {id}", if dry_run { "would remove" } else { "removed" });
@@ -1060,11 +1087,10 @@ mod tests {
             row("inner", &inner),
         ];
         let matched = |dir: &std::path::Path, nested: bool| {
-            let mut ids: Vec<String> =
+            let (shown, _) =
                 apply_list_filters(rows.clone(), None, Some(dir.to_str().unwrap()), nested)
-                    .into_iter()
-                    .map(|w| w.workspace_id)
-                    .collect();
+                    .expect("filter");
+            let mut ids: Vec<String> = shown.into_iter().map(|w| w.workspace_id).collect();
             ids.sort();
             ids
         };
@@ -1091,23 +1117,39 @@ mod tests {
             "--nested from a root includes projects nested in it, not a string-prefix sibling"
         );
 
-        // `.` resolves against the cwd the same way.
-        let cwd = beamtalk_core::paths::canonicalize(std::env::current_dir().unwrap()).unwrap();
         assert_eq!(
-            ProjectFilter::parse(".", false),
-            ProjectFilter::Project(beamtalk_project::discover_project_root(&cwd))
+            matched(&app.join("src").join("deep"), true),
+            ["app"],
+            "--nested from a subdirectory still includes the enclosing project"
         );
-        assert_eq!(ProjectFilter::parse(".", true), ProjectFilter::Under(cwd));
+        let (_, only_with_nested) =
+            apply_list_filters(rows.clone(), None, Some(parent.to_str().unwrap()), false)
+                .expect("filter");
+        assert_eq!(
+            only_with_nested, 4,
+            "the --nested hint counts what it would add"
+        );
+
+        // `.` resolves against the cwd like "$PWD" does.
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            ProjectFilter::parse(".", false, false).unwrap(),
+            ProjectFilter::parse(cwd.to_str().unwrap(), false, false).unwrap()
+        );
         // A bare word stays a plain case-insensitive substring.
         assert_eq!(
-            ProjectFilter::parse("MyApp", false),
+            ProjectFilter::parse("MyApp", false, true).unwrap(),
             ProjectFilter::Substring("myapp".to_string())
         );
-        // A path that does not exist stays as typed.
+        // A path that does not exist stays as typed for `list`, but is an
+        // error for `prune` (strict) and with `--nested`.
         assert_eq!(
-            ProjectFilter::parse("./no-such-dir-xyz", false),
+            ProjectFilter::parse("./no-such-dir-xyz", false, false).unwrap(),
             ProjectFilter::Substring("./no-such-dir-xyz".to_string())
         );
+        assert!(ProjectFilter::parse("./no-such-dir-xyz", false, true).is_err());
+        assert!(ProjectFilter::parse("./no-such-dir-xyz", true, false).is_err());
+        assert!(ProjectFilter::parse("myapp", true, false).is_err());
     }
 
     /// Sibling checkouts must stay distinguishable: the table keeps the
