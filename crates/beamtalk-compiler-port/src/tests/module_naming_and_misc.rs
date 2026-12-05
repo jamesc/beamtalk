@@ -145,6 +145,61 @@ fn compile_expression_trace_answers_definitions_like_compile_expression() {
     }
 }
 
+/// BT-5851: from the first statement holding a `^` that throws to the eval's
+/// boundary, no statement's class is reported, in either mode: the value the
+/// eval answers there may be the `^`'s, not the statement's.
+#[test]
+fn step_classes_stop_at_the_first_early_return() {
+    use eetf::List;
+
+    let classes = |command: &str, source: &str| {
+        let request = Map::from([
+            (atom("command"), atom(command)),
+            (atom("source"), binary(source)),
+            (atom("module"), binary("bt@early_return_test")),
+            (atom("known_vars"), Term::from(List::from(vec![]))),
+        ]);
+        let response = if command == "compile_expression" {
+            handle_compile_expression(&request)
+        } else {
+            handle_compile_expression_trace(&request)
+        };
+        let Term::Map(ref m) = response else {
+            panic!("Expected map response: {response:?}");
+        };
+        map_get(m, "step_classes").cloned().expect("step_classes")
+    };
+    let none = || atom("none");
+    for command in ["compile_expression", "compile_expression_trace"] {
+        assert_eq!(
+            classes(command, "c := $C. false ifTrue: [^ 1]. c"),
+            Term::from(List::from(vec![binary("Character"), none(), none()])),
+            "{command}"
+        );
+        assert_eq!(
+            classes(command, "#(65) do: [:e | ^ e]. $B"),
+            Term::from(List::from(vec![none(), none()])),
+            "{command}"
+        );
+        // A unary loop is read in its canonical (normalised) form, as
+        // analysis and codegen read it, not the raw parse.
+        assert_eq!(
+            classes(command, "x := 0. [x := x + 1. x < 3] whileTrue"),
+            Term::from(List::from(vec![
+                binary("Integer"),
+                binary("UndefinedObject")
+            ])),
+            "{command}"
+        );
+        // No early return: every statement keeps its class.
+        assert_eq!(
+            classes(command, "c := $C. c"),
+            Term::from(List::from(vec![binary("Character"), binary("Character")])),
+            "{command}"
+        );
+    }
+}
+
 #[test]
 fn resolve_completion_type_unknown_expression() {
     let request = Map::from([
