@@ -181,6 +181,16 @@ fn step_classes_stop_at_the_first_early_return() {
             Term::from(List::from(vec![none(), none()])),
             "{command}"
         );
+        // A unary loop is read in its canonical (normalised) form, as
+        // analysis and codegen read it, not the raw parse.
+        assert_eq!(
+            classes(command, "x := 0. [x := x + 1. x < 3] whileTrue"),
+            Term::from(List::from(vec![
+                binary("Integer"),
+                binary("UndefinedObject")
+            ])),
+            "{command}"
+        );
         // No early return: every statement keeps its class.
         assert_eq!(
             classes(command, "c := $C. c"),

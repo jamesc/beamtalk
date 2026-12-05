@@ -121,7 +121,7 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_classes = analysis.as_ref().map(|a| {
         super::expression::statement_classes_before_early_return(
-            &trailing_exprs,
+            &module,
             beamtalk_language_service::queries::completion_provider::statement_classes(
                 &module,
                 &a.type_map,

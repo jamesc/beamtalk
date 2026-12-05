@@ -121,20 +121,28 @@ pub(crate) fn parse_and_check_expression(
     Ok((module, warnings, analysis))
 }
 
-/// `classes` (one per statement of the REPL input `expressions`) with every
+/// `classes` (one per top-level statement of the REPL input `module`) with every
 /// class from the first statement holding a `^` that throws to the eval's
 /// non-local-return boundary onward set to `None` (BT-5851). Such a `^` ends
 /// the eval with its own value, so the value a plain eval answers, or a
 /// statement after it, may not be the statement's own: its static class says
 /// nothing about it, and the value is not Character-tagged. The `^` sites are
 /// the codegen's own (`block_facts::repl_eval_returns`), so the rule matches
-/// what the eval module does. Statements before the first such `^` keep their
-/// class: their values are their own in either mode.
+/// what the eval module does; like analysis, they are read from the
+/// normalised tree (`ast::normalize::normalised`), whose spans are the
+/// parsed tree's. Statements before the first such `^` keep their class:
+/// their values are their own in either mode.
 pub(crate) fn statement_classes_before_early_return(
-    expressions: &[beamtalk_core::ast::Expression],
+    module: &beamtalk_core::ast::Module,
     mut classes: Vec<Option<String>>,
 ) -> Vec<Option<String>> {
-    let returns = beamtalk_core::semantic_analysis::block_facts::repl_eval_returns(expressions);
+    let normalised = beamtalk_core::ast::normalize::normalised(module);
+    let expressions: Vec<_> = normalised
+        .expressions
+        .iter()
+        .map(|s| s.expression.clone())
+        .collect();
+    let returns = beamtalk_core::semantic_analysis::block_facts::repl_eval_returns(&expressions);
     let first_returning = expressions.iter().position(|statement| {
         let span = statement.span();
         returns
@@ -350,7 +358,7 @@ fn compile_expression_request(
     // the completion resolver's rule.
     let step_assignments: Vec<Option<&str>> = expressions.iter().map(assigned_variable).collect();
     let step_classes = statement_classes_before_early_return(
-        &expressions,
+        &module,
         beamtalk_language_service::queries::completion_provider::statement_classes(
             &module,
             &analysis.type_map,
