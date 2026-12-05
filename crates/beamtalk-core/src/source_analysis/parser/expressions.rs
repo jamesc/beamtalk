@@ -1767,7 +1767,11 @@ impl Parser {
                 leading.append(&mut comments.leading);
                 comments.leading = leading;
             }
-            let expr = self.parse_expression();
+            let expr = if self.group_body_too_deep() {
+                self.skip_too_deep_group_body(TokenKind::LeftBracket)
+            } else {
+                self.parse_expression()
+            };
             // Only collect trailing comment if parse_expression consumed tokens;
             // otherwise collect_trailing_comment() reads the previous token's
             // trivia, which belongs to the prior statement.
@@ -2237,7 +2241,11 @@ impl Parser {
 
         // Comments just inside the parentheses (BT-5183).
         let open_gap = self.gap_before_current();
-        let inner = self.parse_expression();
+        let inner = if self.group_body_too_deep() {
+            self.skip_too_deep_group_body(TokenKind::LeftParen)
+        } else {
+            self.parse_expression()
+        };
         let close_gap = if self.check(&TokenKind::RightParen) {
             self.gap_before_current()
         } else {
