@@ -966,7 +966,8 @@ classbuilder_methods_appear_in_xref_test_() ->
 with_free_class_edit_lock(ClassNames, Fun) ->
     persistent_term:put({?MODULE, bt5850_locked}, ClassNames),
     case persistent_term:get({?MODULE, bt5850_remove}, undefined) of
-        undefined -> ok;
+        undefined ->
+            ok;
         Name ->
             case beamtalk_class_registry:whereis_class(Name) of
                 undefined -> ok;
