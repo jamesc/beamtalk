@@ -114,31 +114,54 @@ windows_case_cases(RootLink, Root) ->
 %% fold only when the root's directory ignores case. Elsewhere only the probe
 %% decides.
 parts_inside_test_() ->
-    Inside = fun(Root, Path, Os, Insensitive) ->
-        beamtalk_workspace_file:parts_inside(
-            filename:split(Root), filename:split(Path), Os, Insensitive
-        )
+    %% Windows parts are spelled as `filename:split/1` gives them there (the
+    %% drive as `"c:/"`), so these cases hold on any host.
+    Inside = fun(RootParts, PathParts, Os, Insensitive) ->
+        beamtalk_workspace_file:parts_inside(RootParts, PathParts, Os, Insensitive)
+    end,
+    Unix = fun(Root, Path, Os, Insensitive) ->
+        Inside(filename:split(Root), filename:split(Path), Os, Insensitive)
     end,
     Win = {win32, nt},
-    Unix = {unix, linux},
+    Linux = {unix, linux},
     [
         %% A case-insensitive Windows directory (the default).
-        ?_assert(Inside("C:/Users/PROJ", "c:/users/proj/a.bt", Win, true)),
-        ?_assert(Inside("C:/Users/RunnerAdmin", "c:/users/runneradmin/x", Win, true)),
+        ?_assert(Inside(["C:/", "Users", "PROJ"], ["c:/", "users", "proj", "a.bt"], Win, true)),
+        ?_assert(
+            Inside(["C:/", "Users", "RunnerAdmin"], ["c:/", "users", "runneradmin", "x"], Win, true)
+        ),
         %% A different name is still different, whatever its case.
-        ?_assertNot(Inside("C:/Users/proj", "C:/Users/proj-other/a.bt", Win, true)),
+        ?_assertNot(
+            Inside(["C:/", "Users", "proj"], ["C:/", "Users", "proj-other", "a.bt"], Win, true)
+        ),
         %% A case-sensitive Windows directory: its case-swapped sibling is
         %% another directory, not inside (BT-5748)...
-        ?_assertNot(Inside("C:/Users/x/proj", "C:/Users/x/PROJ/a.bt", Win, false)),
+        ?_assertNot(
+            Inside(["C:/", "Users", "x", "proj"], ["C:/", "Users", "x", "PROJ", "a.bt"], Win, false)
+        ),
         %% ...but the drive and the components above the root still fold.
-        ?_assert(Inside("C:/Users/x/proj", "c:/users/X/proj/a.bt", Win, false)),
-        %% A drive root is all drive.
-        ?_assert(Inside("C:/", "c:/proj/a.bt", Win, false)),
+        ?_assert(
+            Inside(["C:/", "Users", "x", "proj"], ["c:/", "users", "X", "proj", "a.bt"], Win, false)
+        ),
+        %% A drive root is all drive, and a root directly under it keeps the
+        %% drive folded.
+        ?_assert(Inside(["C:/"], ["c:/", "proj", "a.bt"], Win, false)),
+        ?_assert(Inside(["C:/", "proj"], ["c:/", "proj", "a.bt"], Win, false)),
+        ?_assertNot(Inside(["C:/", "proj"], ["c:/", "PROJ", "a.bt"], Win, false)),
         %% Case is significant elsewhere unless the probe says otherwise.
-        ?_assertNot(Inside("/home/Proj", "/home/proj/a.bt", Unix, false)),
-        ?_assertNot(Inside("/Home/proj", "/home/proj/a.bt", Unix, false)),
-        ?_assert(Inside("/Users/Proj", "/users/proj/a.bt", {unix, darwin}, true))
+        ?_assertNot(Unix("/home/Proj", "/home/proj/a.bt", Linux, false)),
+        ?_assertNot(Unix("/Home/proj", "/home/proj/a.bt", Linux, false)),
+        ?_assert(Unix("/Users/Proj", "/users/proj/a.bt", {unix, darwin}, true))
     ].
+
+%% BT-5748: a probe that cannot decide (here, a root that does not exist yet)
+%% folds on Windows, its default, and reads as case-sensitive elsewhere.
+root_folds_undecided_test() ->
+    Missing = filename:join(
+        beamtalk_test_fs:base_dir(), "bt5748-missing-" ++ beamtalk_test_unique:id()
+    ),
+    ?assert(beamtalk_workspace_file:root_folds(Missing, {win32, nt})),
+    ?assertNot(beamtalk_workspace_file:root_folds(Missing, {unix, linux})).
 
 make_link_fixture() ->
     Dir = beamtalk_test_fs:tmp_dir("bt5070_path_inside"),
@@ -589,8 +612,9 @@ windows_case_sensitive_dir_test() ->
                 ok = filelib:ensure_path(Lower),
                 case filelib:is_dir(Upper) of
                     true ->
-                        %% `fsutil` could not mark it: an ordinary folding directory.
-                        ok;
+                        %% `fsutil` could not mark it (it needs the WSL feature):
+                        %% an ordinary folding directory, nothing to check.
+                        ?debugMsg("skipped: fsutil could not mark a directory case-sensitive");
                     false ->
                         ?assertNot(beamtalk_workspace_file:case_insensitive_fs(Lower)),
                         ?assertNot(

@@ -57,7 +57,7 @@ A leaf module: it calls only OTP.
 ]).
 
 -ifdef(TEST).
--export([case_insensitive_fs/1, parts_inside/4]).
+-export([case_insensitive_fs/1, parts_inside/4, root_folds/2]).
 -endif.
 
 %% How old a `temp_path/1` leftover must be before a sweep deletes it. A live
@@ -85,17 +85,27 @@ component-prefix test. Symlinks are resolved on both sides before comparing
 (each existing component is read with `file:read_link_all/1`), so a link
 inside the root that points outside it is not inside either. A component that
 does not exist yet is taken as written, so a file about to be created is
-judged by its real parent. The root's own name and the components below it
-compare case-insensitively only when the root's directory ignores case (the
-Windows and macOS default, or a casefolded Linux directory), which is probed
-by looking the root up under a case-swapped name (BT-5727). A Windows
-directory marked case-sensitive (`fsutil file setCaseSensitiveInfo`, as WSL
-does) is probed the same way, so `proj` does not contain its sibling `PROJ`
-there (BT-5748). On Windows the drive and the components above the root's
-name always fold: a link target comes back in the system's own spelling
-(`c:/Users/...`), which need not match the case a caller used (BT-5122). 8.3 short names (`RUNNER~1`) are not expanded, so a
-root written with one does not contain a path reached through a link, which
-Windows reports with the long name.
+judged by its real parent.
+
+The root's own name and the components below it compare case-insensitively
+only when the directory holding the root ignores case (the Windows and macOS
+default, or a casefolded Linux directory), which is probed by looking the
+root up under a case-swapped name (BT-5727). A Windows directory marked
+case-sensitive (`fsutil file setCaseSensitiveInfo`, as WSL does) is probed
+the same way, so `proj` does not contain its sibling `PROJ` there (BT-5748).
+On Windows a probe that cannot decide (the root does not exist yet, or its
+parent cannot be listed) folds, as Windows does by default, and a decided
+answer is remembered per root, since the probe lists the root's parent. On
+Windows the drive and the components above the root's name always fold: a
+link target comes back in the system's own spelling (`c:/Users/...`), which
+need not match the case a caller used (BT-5122). Only the root's own
+directory is probed: an ancestor of the root that is itself case-sensitive
+is not seen, so a case-swapped spelling of it still counts as the same
+directory.
+
+8.3 short names (`RUNNER~1`) are not expanded, so a root written with one
+does not contain a path reached through a link, which Windows reports with
+the long name.
 """.
 -spec path_inside(file:filename_all(), file:filename_all()) -> boolean().
 path_inside(Root, Path) ->
@@ -106,11 +116,12 @@ path_inside(Root, Path) ->
                     false;
                 false ->
                     RealRoot = real_path(R),
+                    OsType = os:type(),
                     parts_inside(
                         filename:split(RealRoot),
                         filename:split(real_path(P)),
-                        os:type(),
-                        case_insensitive_fs(RealRoot)
+                        OsType,
+                        root_folds(RealRoot, OsType)
                     )
             end;
         _ ->
@@ -216,43 +227,88 @@ fold_split(Parts, Always, Insensitive) ->
     {Head, Tail} = lists:split(min(Always, length(Parts)), Parts),
     [string:casefold(C) || C <- Head] ++ fold_components(Tail, Insensitive).
 
-%% True when `Dir` (an existing, symlink-free path) sits on a case-insensitive
-%% file system: the same directory is found under its last component's
-%% case-swapped spelling. A name with no cased letter cannot be probed and is
-%% read as case-sensitive, which can only make `path_inside/2` stricter.
+%% Whether the root's own name and the components below it fold (BT-5748).
+%% Elsewhere a probe that cannot decide reads as case-sensitive, which can
+%% only make `path_inside/2` stricter. On Windows it folds, as Windows does by
+%% default: refusing a project's own files there is the BT-5122 bug. Windows
+%% probes list the root's parent, so a decided answer is kept per root
+%% (`persistent_term`, written once per root a workspace checks).
+-spec root_folds(file:filename(), {atom(), atom()}) -> boolean().
+root_folds(RealRoot, {win32, _}) ->
+    CacheKey = {?MODULE, case_probe, RealRoot},
+    case persistent_term:get(CacheKey, undefined) of
+        undefined ->
+            case probe_case(RealRoot) of
+                unknown ->
+                    true;
+                Answer ->
+                    persistent_term:put(CacheKey, Answer),
+                    Answer =:= insensitive
+            end;
+        Answer ->
+            Answer =:= insensitive
+    end;
+root_folds(RealRoot, _OsType) ->
+    case_insensitive_fs(RealRoot).
+
+%% True when `Dir` (an existing, symlink-free path) is known to sit in a
+%% case-insensitive directory (`probe_case/1`); an undecided probe reads as
+%% case-sensitive.
+-spec case_insensitive_fs(file:filename()) -> boolean().
+case_insensitive_fs(Dir) ->
+    probe_case(Dir) =:= insensitive.
+
+%% Whether the directory holding `Dir` ignores case: the same directory is
+%% found under its last component's case-swapped spelling (`insensitive`), or
+%% that spelling is absent or another directory (`sensitive`). `unknown` when
+%% it cannot be told: a name with no cased letter, `Dir` itself cannot be
+%% read, or the swapped spelling fails other than as absent.
 %%
 %% "The same directory" is the same inode where the file system has one. Windows
 %% reports inode 0 for every file (BT-5746), so there both spellings resolving is
 %% the same directory unless the parent lists each spelling as an entry of its
 %% own, which only a case-sensitive directory can hold.
--spec case_insensitive_fs(file:filename()) -> boolean().
-case_insensitive_fs(Dir) ->
+-spec probe_case(file:filename()) -> insensitive | sensitive | unknown.
+probe_case(Dir) ->
     Base = unicode:characters_to_list(filename:basename(Dir)),
     Swapped = [swap_case(C) || C <- Base],
     case Swapped =:= Base of
         true ->
-            false;
+            unknown;
         false ->
             Parent = filename:dirname(Dir),
             Other = filename:join(Parent, Swapped),
             case {file:read_file_info(Dir), file:read_file_info(Other)} of
                 {{ok, #file_info{inode = 0}}, {ok, #file_info{inode = 0}}} ->
-                    not lists_both(Parent, Base, Swapped);
+                    listed_case(Parent, Base, Swapped);
                 {{ok, A}, {ok, B}} ->
-                    A#file_info.inode =:= B#file_info.inode andalso
-                        A#file_info.major_device =:= B#file_info.major_device;
+                    case
+                        A#file_info.inode =:= B#file_info.inode andalso
+                            A#file_info.major_device =:= B#file_info.major_device
+                    of
+                        true -> insensitive;
+                        false -> sensitive
+                    end;
+                {{ok, _}, {error, enoent}} ->
+                    sensitive;
                 _ ->
-                    false
+                    unknown
             end
     end.
 
-%% Whether `Parent` lists both `Name` and `Swapped` as entries of their own. An
-%% unreadable parent answers true, so the probe reads as case-sensitive.
--spec lists_both(file:filename(), string(), string()) -> boolean().
-lists_both(Parent, Name, Swapped) ->
+%% `sensitive` when `Parent` lists both `Name` and `Swapped` as entries of
+%% their own, `insensitive` when it lists only one, `unknown` when it cannot be
+%% listed.
+-spec listed_case(file:filename(), string(), string()) -> insensitive | sensitive | unknown.
+listed_case(Parent, Name, Swapped) ->
     case file:list_dir(Parent) of
-        {ok, Names} -> lists:member(Name, Names) andalso lists:member(Swapped, Names);
-        {error, _} -> true
+        {ok, Names} ->
+            case lists:member(Name, Names) andalso lists:member(Swapped, Names) of
+                true -> sensitive;
+                false -> insensitive
+            end;
+        {error, _} ->
+            unknown
     end.
 
 -spec swap_case(char()) -> char().
