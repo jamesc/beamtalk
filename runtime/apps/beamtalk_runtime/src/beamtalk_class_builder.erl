@@ -158,7 +158,7 @@ register(BuilderState) when is_map(BuilderState) ->
 %% A compiled module's `on_load` registration (no `builderPid`) takes no lock
 %% here. Loaded by the workspace loader, it runs in its own process while the
 %% loader already holds the class's lock, so taking it would deadlock. Other
-%% loads (boot, the code path) take no lock at all; see BT-5844's follow-up.
+%% loads (boot, the code path) take no lock at all (BT-5850).
 %% With no workspace running there is no lock and the registration just runs.
 -spec register_locked(atom(), map(), pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
