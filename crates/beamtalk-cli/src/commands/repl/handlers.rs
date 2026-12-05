@@ -836,12 +836,13 @@ mod tests {
     // `:rename-class`, `:rename-method`, `:flush-destructive[-arg]` — are
     // still out of scope here by design: the y/N parsing is tested through
     // `is_affirmative` above, and piped answers end to end in
-    // `tests/cli/cli_repl_piped.rs`, but each handler also calls
-    // `eval_and_display`/`client.eval` on its own path, so exercising a full
+    // `tests/cli/cli_repl_piped.rs`, but each handler also sends its op
+    // (`refactor_and_display`, `flush_and_display`) on its own path, so exercising a full
     // handler end-to-end would need threading a fake reader through every
     // `handle_*` call site (and the `CommandAction` dispatch that reaches
     // them) for logic that's otherwise a thin wrapper over the already
-    // fully-tested `repl_meta_commands` expr builders plus the confirm/decline
+    // fully-tested `repl_meta_commands` parsers (`ReplRefactor`, flush scopes)
+    // plus the confirm/decline
     // branch. Not worth the seam for what's left uncovered; these stay
     // e2e-only, consistent with the rest of this dispatch suite.
     mod handle_repl_command_dispatch {
