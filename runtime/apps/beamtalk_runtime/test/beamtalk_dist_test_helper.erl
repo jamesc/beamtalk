@@ -59,6 +59,7 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     partition/1,
     heal/2,
     epmd_port/0,
+    epmd_port_from/1,
     unreachable_pid/1
 ]).
 
@@ -445,21 +446,25 @@ a two-node test must not register in, or depend on, the host's shared epmd.
 """.
 -spec epmd_port() -> pos_integer().
 epmd_port() ->
-    Port =
-        case init:get_argument(epmd_port) of
-            {ok, [[PortStr | _] | _]} -> list_to_integer(PortStr);
-            error -> 4369
-        end,
-    case Port of
-        4369 ->
-            error(
-                {shared_epmd_port,
-                    "two-node tests need a private epmd: set ERL_EPMD_PORT to a free port "
-                    "other than 4369 (just test-runtime does)"}
-            );
-        _ ->
-            Port
-    end.
+    epmd_port_from(init:get_argument(epmd_port)).
+
+-doc "`epmd_port/0` on an `init:get_argument(epmd_port)` answer (for its test).".
+-spec epmd_port_from({ok, [[string()]]} | error) -> pos_integer().
+epmd_port_from({ok, [[PortStr | _] | _]}) ->
+    case list_to_integer(PortStr) of
+        4369 -> shared_epmd_port();
+        Port -> Port
+    end;
+epmd_port_from(error) ->
+    shared_epmd_port().
+
+-spec shared_epmd_port() -> no_return().
+shared_epmd_port() ->
+    error(
+        {shared_epmd_port,
+            "two-node tests need a private epmd: set ERL_EPMD_PORT to a free port "
+            "other than 4369 (just test-runtime does)"}
+    ).
 
 -doc """
 Partition this node from `PeerNode` (BT-5192): the peer keeps running, but

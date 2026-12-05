@@ -112,7 +112,16 @@ ref_only_rows() ->
 async(Target, Selector, Args) ->
     Future = beamtalk_future:new(),
     ok = beamtalk_actor:async_send(Target, Selector, Args, Future),
-    beamtalk_future:await(Future, 30000).
+    await(Future).
+
+%% A future's value, or its rejection re-raised as a send's error would be.
+await(Future) ->
+    try
+        beamtalk_future:await(Future, 30000)
+    catch
+        throw:{future_rejected, #beamtalk_error{} = Error} ->
+            beamtalk_exception_handler:reraise(Error)
+    end.
 
 %% One fresh, named actor on the peer per row and target, so a kill or stop
 %% that lands after the condition clears cannot affect another row.
@@ -167,20 +176,17 @@ run_mode(Mode, Cases) ->
     end.
 
 %% The error class a send raised (sync) or its future was rejected with
-%% (async), or `{answered, Value}`.
+%% (async, re-raised by `async/3`), or `{answered, Value}`.
 outcome(Fun) ->
-    try Fun() of
-        Value -> {answered, Value}
-    catch
-        error:#beamtalk_error{kind = Kind} -> Kind;
-        error:#{error := #beamtalk_error{kind = Kind}} -> Kind;
-        throw:{future_rejected, #beamtalk_error{kind = Kind}} -> Kind;
-        Class:Reason -> {raised, Class, Reason}
+    Key = make_ref(),
+    case beamtalk_test_assert:raised_error(fun() -> put(Key, Fun()) end) of
+        #beamtalk_error{kind = Kind} -> Kind;
+        no_error -> {answered, erase(Key)}
     end.
 
 assert_all(Expected, Results) ->
     Wrong = [R || {_, _, _, Class} = R <- Results, Class =/= Expected],
-    ?assertEqual([], Wrong).
+    ?assertEqual({Expected, []}, {Expected, Wrong}).
 
 %%====================================================================
 %% Conditions
@@ -191,7 +197,12 @@ silent_node_is_timeout(PeerNode, OsPid) ->
     silence(OsPid),
     Results =
         try
-            run_cases(Cases)
+            ?assertEqual(stopped, os_state(OsPid)),
+            R = run_cases(Cases),
+            %% The condition held for the whole run.
+            ?assertEqual(stopped, os_state(OsPid)),
+            ?assert(lists:member(PeerNode, nodes(connected))),
+            R
         after
             resume(OsPid)
         end,
@@ -202,7 +213,10 @@ partitioned_node_is_node_down(Peer, PeerNode) ->
     ok = beamtalk_dist_test_helper:partition(PeerNode),
     Results =
         try
-            run_cases(Cases)
+            R = run_cases(Cases),
+            %% The condition held for the whole run.
+            ?assertNot(lists:member(PeerNode, nodes(connected))),
+            R
         after
             ok = beamtalk_dist_test_helper:heal(Peer, PeerNode)
         end,
@@ -234,7 +248,7 @@ async_kill_and_stop_do_not_block(PeerNode, OsPid) ->
          || {Target, Selector, Args} <- Targets
         ],
         Classes = [
-            {T, S, outcome(fun() -> beamtalk_future:await(F, 30000) end)}
+            {T, S, outcome(fun() -> await(F) end)}
          || {T, S, F} <- Futures
         ],
         ?assertEqual([], [C || {_, _, Class} = C <- Classes, Class =/= timeout])
@@ -251,3 +265,10 @@ silence(OsPid) ->
 resume(OsPid) ->
     _ = os:cmd("kill -CONT " ++ OsPid),
     ok.
+
+%% Whether the peer's OS process is `stopped` (state `T`) or `running`.
+os_state(OsPid) ->
+    case string:trim(os:cmd("ps -o stat= -p " ++ OsPid)) of
+        "T" ++ _ -> stopped;
+        Other -> {running, Other}
+    end.
