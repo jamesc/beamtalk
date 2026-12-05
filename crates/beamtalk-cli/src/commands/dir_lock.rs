@@ -173,7 +173,7 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 
 /// Take the exclusive project build lock (`_build/.build.lock`), the one lock
 /// that serialises every beamtalk operation that writes `_build/` or
-/// `beamtalk.lock` for this project (build, test, lint's dependency
+/// `beamtalk.lock` for this project (build, test, check, lint's dependency
 /// resolution, release, clean, `deps add`/`deps update`).
 ///
 /// Blocks while another beamtalk process holds it, printing

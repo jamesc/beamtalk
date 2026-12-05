@@ -267,3 +267,69 @@ fn build_waits_with_message_while_lock_is_held_then_proceeds() {
         "expected the waiting message exactly once, got: {stderr}"
     );
 }
+
+/// BT-5813: `check` writes `_build/` too (it `erlc`-compiles the package's own
+/// `native/*.erl` into `_build/dev/native/ebin`), so it must hold the project
+/// build lock while it does. Before the fix it held the lock only for
+/// dependency resolution, and a `check` beside a `test`'s build raced it on
+/// erlc's `<mod>.bea#` → `<mod>.beam` rename ("failed to rename … no such file").
+///
+/// Deterministic: the native module includes a FIFO, so erlc blocks opening it
+/// mid-compile. Our blocking open of the FIFO for writing returns exactly when
+/// erlc has opened it for reading; at that moment the lock must be taken.
+#[cfg(unix)]
+#[test]
+fn check_holds_the_project_lock_while_compiling_native_sources() {
+    use fs2::FileExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("proj");
+    write_project(&project, "");
+    std::fs::create_dir_all(project.join("native")).unwrap();
+    std::fs::write(
+        project.join("native/slow_native.erl"),
+        "-module(slow_native).\n-include(\"slow_native.hrl\").\n-export([answer/0]).\nanswer() -> 42.\n",
+    )
+    .unwrap();
+    let fifo = project.join("native/slow_native.hrl");
+    let made = StdCommand::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo failed");
+
+    let check = spawn_beamtalk(&project, &["check"]);
+
+    // Blocks until erlc (run by `check`) opens the include for reading.
+    let (tx, rx) = mpsc::channel();
+    let fifo_writer = fifo.clone();
+    std::thread::spawn(move || {
+        let file = std::fs::OpenOptions::new().write(true).open(&fifo_writer);
+        tx.send(file).unwrap();
+    });
+    let Ok(writer) = rx.recv_timeout(Duration::from_mins(2)) else {
+        panic!("check never compiled native/slow_native.erl");
+    };
+    let mut writer = writer.expect("open the FIFO for writing");
+
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(project.join("_build/.build.lock"))
+        .unwrap();
+    let free = lock.try_lock_exclusive().is_ok();
+    if free {
+        lock.unlock().unwrap();
+    }
+
+    // Let erlc finish (an empty include, so `?`-free source compiles).
+    std::io::Write::write_all(&mut writer, b"\n").unwrap();
+    drop(writer);
+    let out = check.join().unwrap();
+    assert!(
+        !free,
+        "the project build lock was free while `check` compiled native sources\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_ok("check", &out);
+}
