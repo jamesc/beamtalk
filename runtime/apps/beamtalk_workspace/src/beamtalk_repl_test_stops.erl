@@ -25,6 +25,18 @@ A stop lasts `?TTL_MS` after its last `mark/1`, far longer than the gap it
 covers. An expired stop counts as absent; a sweep every `?SWEEP_MS` drops
 expired ones, so the map holds only stops of the last minute or so.
 
+At most `?MAX_STOPS` live stops are held (BT-5830): a client sending
+`cancel-tests` with fresh ids in a loop cannot grow the map without bound.
+Past the cap, `mark/1` refuses a stop for a new id with `{error, full}` rather
+than evicting an older one: evicting would silently drop the guard of a run
+that has not registered yet, while a refusal reaches the client
+(`beamtalk_repl_test_runs:cancel/1` still kills a registered run and answers
+a `stop_not_recorded` error). Renewing a stop already held is never refused,
+and neither is the stop for a run that is registered and being killed
+(`mark_running/1`): those are bounded by the runs on the node. So a client
+can keep the cap full for as long as it keeps renewing; it needs the
+`execute` grant for that, which already lets it run any code on the node.
+
 Every call goes through this process, so calls are applied one at a time, in
 the order they reach it.
 
@@ -39,7 +51,7 @@ lookup or update does not do.
 
 -include_lib("kernel/include/logger.hrl").
 
--export([start_link/0, start_link/1, mark/1, is_stopped/1, consume/1]).
+-export([start_link/0, start_link/1, mark/1, mark_running/1, is_stopped/1, consume/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 %% How long a stop is remembered for a run that has not registered yet.
@@ -48,6 +60,10 @@ lookup or update does not do.
 -define(SWEEP_MS, 10000).
 %% A call is a map lookup or update.
 -define(CALL_TIMEOUT_MS, 5000).
+%% The most live stops held at once (BT-5830).
+-define(MAX_STOPS, 10000).
+%% At the cap, how often expired stops may be dropped outside the sweep.
+-define(PRUNE_MS, 100).
 
 -doc "Start the server, registered locally under this module's name.".
 -spec start_link() -> {ok, pid()} | {error, term()}.
@@ -55,18 +71,34 @@ start_link() ->
     start_link(#{}).
 
 -doc """
-`start_link/0` with the stop period (`ttl_ms`) and the sweep interval
-(`sweep_ms`) given, for tests that cannot wait a minute.
+`start_link/0` with the stop period (`ttl_ms`), the sweep interval
+(`sweep_ms`) or the cap (`max_stops`) given, for tests that cannot wait a
+minute or record ten thousand stops.
 """.
--spec start_link(#{ttl_ms => pos_integer(), sweep_ms => pos_integer()}) ->
+-spec start_link(#{
+    ttl_ms => pos_integer(), sweep_ms => pos_integer(), max_stops => pos_integer()
+}) ->
     {ok, pid()} | {error, term()}.
 start_link(Opts) when is_map(Opts) ->
     gen_server:start_link({local, ?MODULE}, ?MODULE, Opts, []).
 
--doc "Record a stop for `RunId`, or restart the period of the one recorded.".
--spec mark(binary()) -> ok | {error, not_running}.
+-doc """
+Record a stop for `RunId`, or restart the period of the one recorded.
+`{error, full}` when `?MAX_STOPS` live stops are held and none is for `RunId`.
+""".
+-spec mark(binary()) -> ok | {error, not_running | full}.
 mark(RunId) when is_binary(RunId) ->
     call({mark, RunId}, {error, not_running}).
+
+-doc """
+Record a stop for `RunId`, whose run is registered and is being killed, even
+past the cap: the run consumes it when it ends, so the request answers a
+Stop rather than a failure. Such stops are bounded by the runs alive on the
+node, not by what clients send.
+""".
+-spec mark_running(binary()) -> ok | {error, not_running}.
+mark_running(RunId) when is_binary(RunId) ->
+    call({mark_running, RunId}, {error, not_running}).
 
 -doc "Whether a live stop is recorded for `RunId`. Leaves it recorded.".
 -spec is_stopped(binary()) -> boolean().
@@ -87,13 +119,20 @@ init(Opts) ->
         stops => #{},
         sweep => undefined,
         ttl_ms => maps:get(ttl_ms, Opts, ?TTL_MS),
-        sweep_ms => maps:get(sweep_ms, Opts, ?SWEEP_MS)
+        sweep_ms => maps:get(sweep_ms, Opts, ?SWEEP_MS),
+        max_stops => maps:get(max_stops, Opts, ?MAX_STOPS),
+        pruned_at => undefined
     }}.
 
 -doc false.
-handle_call({mark, RunId}, _From, #{stops := Stops, ttl_ms := Ttl} = State) ->
-    NewState = State#{stops := Stops#{RunId => now_ms() + Ttl}},
-    {reply, ok, ensure_sweep(NewState)};
+handle_call({mark, RunId}, _From, #{max_stops := Max} = State0) ->
+    #{stops := Stops} = State = prune_at_cap(State0),
+    case is_map_key(RunId, Stops) orelse map_size(Stops) < Max of
+        true -> {reply, ok, record(RunId, State)};
+        false -> {reply, {error, full}, State}
+    end;
+handle_call({mark_running, RunId}, _From, State) ->
+    {reply, ok, record(RunId, State)};
 handle_call({is_stopped, RunId}, _From, #{stops := Stops} = State) ->
     {reply, live(RunId, Stops), State};
 handle_call({consume, RunId}, _From, #{stops := Stops} = State) ->
@@ -108,9 +147,7 @@ handle_cast(_Msg, State) ->
 
 -doc false.
 handle_info(sweep, #{stops := Stops} = State) ->
-    Now = now_ms(),
-    Live = maps:filter(fun(_RunId, Expires) -> Expires > Now end, Stops),
-    {noreply, ensure_sweep(State#{stops := Live, sweep := undefined})};
+    {noreply, ensure_sweep(State#{stops := drop_expired(Stops), sweep := undefined})};
 handle_info(_Msg, State) ->
     {noreply, State}.
 
@@ -134,6 +171,29 @@ call(Request, Default) ->
                     Default
             end
     end.
+
+-spec record(binary(), map()) -> map().
+record(RunId, #{stops := Stops, ttl_ms := Ttl} = State) ->
+    ensure_sweep(State#{stops := Stops#{RunId => now_ms() + Ttl}}).
+
+%% At the cap, drop expired stops so only live ones count, but at most once
+%% per `?PRUNE_MS`: a flood of refused marks must not each walk the whole map.
+-spec prune_at_cap(map()) -> map().
+prune_at_cap(#{stops := Stops, max_stops := Max, pruned_at := PrunedAt} = State) when
+    map_size(Stops) >= Max
+->
+    Now = now_ms(),
+    case PrunedAt =:= undefined orelse Now - PrunedAt >= ?PRUNE_MS of
+        true -> State#{stops := drop_expired(Stops), pruned_at := Now};
+        false -> State
+    end;
+prune_at_cap(State) ->
+    State.
+
+-spec drop_expired(#{binary() => integer()}) -> #{binary() => integer()}.
+drop_expired(Stops) ->
+    Now = now_ms(),
+    maps:filter(fun(_RunId, Expires) -> Expires > Now end, Stops).
 
 -spec live(binary(), #{binary() => integer()}) -> boolean().
 live(RunId, Stops) ->
