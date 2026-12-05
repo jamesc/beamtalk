@@ -530,7 +530,16 @@ impl<'src> Lexer<'src> {
         let trailing_trivia = std::mem::take(&mut self.pending_trivia);
 
         let mut token = Token::with_trivia(kind, span, leading_trivia, trailing_trivia);
-        token.set_spans_definition_line(std::mem::take(&mut self.string_read_over_header));
+        // Only a string literal's first token is marked: a re-read string
+        // that comes back as an error already carries its diagnostic.
+        let read_over_header = std::mem::take(&mut self.string_read_over_header);
+        token.set_spans_definition_line(
+            read_over_header
+                && matches!(
+                    token.kind(),
+                    TokenKind::String(_) | TokenKind::StringStart(_)
+                ),
+        );
         token
     }
 
@@ -861,8 +870,9 @@ impl<'src> Lexer<'src> {
 
     /// `true` if the whole file lexes, as written, with no top-level string
     /// literal left open at end of input (a string inside an interpolation
-    /// body does not count): then no string is missing its closing quote, and the header recovery of [`Self::lex_string`] would only
-    /// misread a valid string. Computed once per file, and only once a
+    /// body does not count): then no string is seen to be missing its
+    /// closing quote, and the header recovery of [`Self::lex_string`] would
+    /// only misread a valid string. Computed once per file, and only once a
     /// string has reached a definition header. Mirrored by
     /// `string_mode/1` in `beamtalk_repl_editor_context.erl`; the
     /// shared corpus `string_and_character_literal_span_corpus.json` holds

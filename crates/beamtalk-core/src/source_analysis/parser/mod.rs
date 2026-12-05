@@ -1195,7 +1195,7 @@ fn warn_strings_holding_definition_lines(tokens: &[Token], diagnostics: &mut Vec
                 .split('\n')
                 .skip(1)
                 .find(|line| super::lexer::is_definition_header(line)),
-            _ => None,
+            _ => continue,
         };
         let message = match line {
             Some(line) => format!(

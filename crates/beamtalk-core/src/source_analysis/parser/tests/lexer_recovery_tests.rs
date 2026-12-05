@@ -243,6 +243,18 @@ fn definition_line_warning_needs_a_source_line() {
 }
 
 #[test]
+fn definition_line_warning_skips_a_string_that_is_already_an_error() {
+    // Read over the header as written, the string holds an unknown escape:
+    // its error is the diagnostic, with no warning on top.
+    let (_, diagnostics) = parse_file("x := \"a\\q\nObject subclass: Foo\n\"\n");
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Warning),
+        "{diagnostics:?}"
+    );
+    assert!(!errors(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn definition_line_warning_is_once_per_literal() {
     let source = "x := \"\nObject subclass: A\n{y}\nObject subclass: B\n\"\n";
     let (_, diagnostics) = parse_file(source);

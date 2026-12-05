@@ -240,7 +240,7 @@ hover_walk_right([T | Rest], Depth) ->
 %% `unsupported` when an interpolated string makes the text unscannable.
 -spec hover_tokens(string(), non_neg_integer(), hover_ctx(), [hover_token()]) ->
     {ok, [hover_token()]} | unsupported.
-hover_tokens([], _Len, _Total, Acc) ->
+hover_tokens([], _Len, _Ctx, Acc) ->
     {ok, lists:reverse(Acc)};
 hover_tokens([$\n | _] = Cs, Len, Ctx, Acc) ->
     hover_push(newline, Cs, 1, Len, Ctx, Acc);
@@ -857,9 +857,8 @@ is a literal `"` inside the string, and `\` escapes whatever character
 follows it — including another `\`, a `"`, or a `{` — so that pair is always
 consumed together and never independently reopens/closes the string. A
 string still open at a line that starts a definition
-(`is_definition_header/1`) is read as written only when the text from its
-opening quote on closes every string (`closes_every_string/1`, BT-5726);
-otherwise it stops there, and an unterminated plain string ends at the end
+(`is_definition_header/1`) is read as written only when the whole text
+closes every string (`string_mode/1`, BT-5726); otherwise it stops there, and an unterminated plain string ends at the end
 of the line it opens on, as the lexer recovers (BT-5182), so the text after
 a missing `"` still scans as code.
 
@@ -895,13 +894,15 @@ skip_string_literal([$" | Rest], Mode) ->
 -doc """
 The header mode for every string in `Text` (a whole text): `as_written` if
 `Text`, read as written, leaves no string open at its end, so no string is
-missing its closing quote and the header recovery would only misread a
-valid string; otherwise `headers`. One answer per text, so once the recovery
+seen to be missing its closing quote and the header recovery would only
+misread a valid string; otherwise `headers`. One answer per text, so once the recovery
 has shifted the pairing of later quotes no later string reads differently.
 Mirrors `Lexer::file_closes_every_string` (`source_analysis/lexer.rs`,
 BT-5726): code is scanned skipping line comments, the line of a stray `/*`,
 character literals, single-quoted strings and quoted symbols, which can hold
-a `"`.
+a `"`. The hover scanner passes its window around the pointer, not the whole
+file, so near a string that starts or ends outside that window its mode can
+differ from the compiler's; hover is best-effort there.
 """.
 -spec string_mode(string()) -> header_mode().
 string_mode(Text) ->
@@ -943,13 +944,13 @@ code_closes_every_string([$#, $' | Rest]) ->
 code_closes_every_string([$' | Rest]) ->
     code_closes_every_string(skip_single_quoted(Rest));
 code_closes_every_string([C | Rest]) ->
-    case beamtalk_class_builder:is_binary_selector_char(C) of
+    case beamtalk_runtime_api:is_binary_selector_char(C) of
         %% An operator run is one binary selector, `//` or `/*` inside it
         %% included (`lex_binary_selector`); only a run's start can open a
         %% comment, which the clauses above take first.
         true ->
             code_closes_every_string(
-                lists:dropwhile(fun beamtalk_class_builder:is_binary_selector_char/1, Rest)
+                lists:dropwhile(fun beamtalk_runtime_api:is_binary_selector_char/1, Rest)
             );
         false ->
             code_closes_every_string(Rest)
