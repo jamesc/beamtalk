@@ -33,6 +33,9 @@ verbatim.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% The session author an actor message or `fork` carried in (BT-5842).
+-define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
+
 -export([
     site_classes/2,
     refuse_in_own_class_process/2,
@@ -44,6 +47,9 @@ verbatim.
     classify_class/1,
     log_class_removal/2,
     current_author_context/0,
+    %% BT-5842: carry the session author across actor sends and `fork`.
+    session_author/0,
+    set_propagated_author/1,
     note_changelog_result/1,
     take_changelog_warnings/0,
     begin_changelog_warnings/0,
@@ -368,6 +374,12 @@ take_changelog_warnings() ->
 %% with (a LiveView session carries its signed-in user), read from the session
 %% metadata the eval worker is seeded with and a process-bound class method
 %% carries into its class process (`beamtalk_class_session').
+%%
+%% BT-5842: an actor message sent on behalf of that session carries the author
+%% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the
+%% session `fork`s. The receiving process holds it under
+%% `?PROPAGATED_AUTHOR_KEY' while it handles that message, so an edit an actor
+%% makes because of the session's message records the session's user.
 -spec current_author_context() -> {binary(), human | agent}.
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of
@@ -386,9 +398,40 @@ stamped_author(Default) ->
 
 -spec session_author(binary()) -> binary().
 session_author(Default) ->
+    case session_author() of
+        undefined -> Default;
+        A -> A
+    end.
+
+%% The session author this process acts for, if any (BT-5842): the `author' of
+%% its session metadata, else one an actor message or `fork' carried in. An
+%% explicit `'$beamtalk_author'' stamp is per op, not per session, and is not
+%% propagated.
+-spec session_author() -> binary() | undefined.
+session_author() ->
     case erlang:get(beamtalk_session_meta) of
-        #{author := A} when is_binary(A) -> A;
-        _ -> Default
+        #{author := A} when is_binary(A) ->
+            A;
+        _ ->
+            case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+                A when is_binary(A) -> A;
+                _ -> undefined
+            end
+    end.
+
+%% Hold the session author a message or `fork' carried in (BT-5842), or clear
+%% the one a previous message left, so it never leaks across messages.
+-spec set_propagated_author(binary() | undefined) -> ok.
+set_propagated_author(Author) when is_binary(Author) ->
+    _ = erlang:put(?PROPAGATED_AUTHOR_KEY, Author),
+    ok;
+set_propagated_author(_) ->
+    case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+        undefined ->
+            ok;
+        _ ->
+            _ = erlang:erase(?PROPAGATED_AUTHOR_KEY),
+            ok
     end.
 
 %%====================================================================

@@ -66,7 +66,11 @@ edit_ops_test_() ->
         {"a session's author is not shown by Session info (BT-5805)",
             {timeout, 60, fun session_info_hides_the_author/0}},
         {"the author context falls back to the session meta's author (BT-5805)",
-            fun author_context_reads_session_meta/0}
+            fun author_context_reads_session_meta/0},
+        {"an actor a session's eval sends to records the session's author (BT-5842)",
+            {timeout, 60, fun actor_edit_records_session_author/0}},
+        {"a block a session's eval forks records the session's author (BT-5842)",
+            {timeout, 60, fun forked_edit_records_session_author/0}}
     ]}.
 
 setup() ->
@@ -710,3 +714,54 @@ author_context_reads_session_meta() ->
             _ -> put(beamtalk_session_meta, Prev)
         end
     end.
+
+%%% BT-5842: edits made by an actor or a forked block on the session's behalf
+
+%% `removeSelector:` needs what a running workspace sets up: its recorded
+%% capability (ADR 0129) and its callback module.
+with_workspace_callback(Fun) ->
+    PrevCaps = beamtalk_capability:recorded(),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:install(beamtalk_workspace_callback_impl),
+    try
+        Fun()
+    after
+        beamtalk_workspace_callback:uninstall(),
+        case PrevCaps of
+            {ok, Caps} -> beamtalk_capability:set(Caps);
+            none -> beamtalk_capability:clear()
+        end
+    end.
+
+eval_ok(Session, Code) ->
+    ?assertMatch(
+        {ok, _, _, _}, beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => Code}, Session)
+    ).
+
+actor_edit_records_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsActorAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Actor subclass: EditOpsAuthorPatcher\n  run => ", Name/binary,
+                    " removeSelector: #v. 1">>
+            ),
+            eval_ok(Session, <<"EditOpsAuthorPatcher spawn run">>),
+            ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).
+
+forked_edit_records_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsForkAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(Session, <<"[", Name/binary, " removeSelector: #v] fork">>),
+            ok = beamtalk_test_wait:until(fun() -> recorded_authors(Name) =/= [] end),
+            ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).

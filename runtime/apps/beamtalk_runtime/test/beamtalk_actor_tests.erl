@@ -1924,6 +1924,34 @@ get_propagated_ctx_no_causal_when_unset_test() ->
     Ctx = beamtalk_actor_send:get_propagated_ctx(),
     ?assertEqual(false, maps:is_key(causal, Ctx)).
 
+%% BT-5842: a send made for a session author carries it; the receiver acts for
+%% it while handling that message and drops it on the next message that has none.
+propagated_ctx_carries_the_session_author_test() ->
+    erase('$beamtalk_trace_id'),
+    ?assertNot(maps:is_key(author, beamtalk_actor_send:get_propagated_ctx())),
+    put(beamtalk_session_meta, #{author => <<"liveview:alice@example.com">>}),
+    try
+        Ctx = beamtalk_actor_send:get_propagated_ctx(),
+        ?assertEqual(<<"liveview:alice@example.com">>, maps:get(author, Ctx)),
+        %% The receiver: a process with no session of its own.
+        Self = self(),
+        spawn(fun() ->
+            beamtalk_actor:restore_propagated_ctx(Ctx),
+            During = beamtalk_refactor_support:current_author_context(),
+            beamtalk_actor:restore_propagated_ctx(#{}),
+            After = beamtalk_refactor_support:current_author_context(),
+            Self ! {authors, During, After}
+        end),
+        receive
+            {authors, During, After} ->
+                ?assertEqual({<<"liveview:alice@example.com">>, human}, During),
+                ?assertEqual({<<"repl">>, human}, After)
+        after 5000 -> ?assert(false)
+        end
+    after
+        erase(beamtalk_session_meta)
+    end.
+
 %%% ============================================================================
 %%% restore_propagated_ctx tests
 %%% ============================================================================

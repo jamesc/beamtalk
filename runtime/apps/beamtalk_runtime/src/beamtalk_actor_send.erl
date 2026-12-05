@@ -1401,6 +1401,7 @@ Returns an extensible map holding only the context that is actually present
 - `trace_ctx`: the application-level trace context (set via
   set_trace_context/1), when non-empty
 - `causal`: causal trace IDs, when tracing has set them
+- `author`: the session author the sender acts for (BT-5842), when it has one
 The receiver (restore_propagated_ctx/1) treats a missing key as "none" and
 clears what it has, so omitting an empty key loses nothing.
 """.
@@ -1421,12 +1422,19 @@ get_propagated_ctx() ->
         end,
     %% Include causal trace IDs for cross-actor linking.
     %% Only present when tracing is enabled and dispatch_span has run.
-    case get('$beamtalk_trace_id') of
-        undefined ->
-            WithTrace;
-        TraceId ->
-            SpanId = get('$beamtalk_span_id'),
-            WithTrace#{causal => #{trace_id => TraceId, span_id => SpanId}}
+    WithCausal =
+        case get('$beamtalk_trace_id') of
+            undefined ->
+                WithTrace;
+            TraceId ->
+                SpanId = get('$beamtalk_span_id'),
+                WithTrace#{causal => #{trace_id => TraceId, span_id => SpanId}}
+        end,
+    %% BT-5842: the session author this send is made for, so an edit the
+    %% receiver makes records the session's user.
+    case beamtalk_refactor_support:session_author() of
+        undefined -> WithCausal;
+        Author -> WithCausal#{author => Author}
     end.
 
 -doc """

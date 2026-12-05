@@ -1557,6 +1557,8 @@ propagated context map. Restores:
 - Application-level trace context: restores key-value pairs set via
   set_trace_context/1 and updates OTP logger process metadata
 - Causal trace IDs and the sync call stack
+- The session author the sender acted for (BT-5842), so an edit this message
+  causes records the session's user
 
 A key that is absent (or, from an older sender, an empty `trace_ctx`) means
 the sender had no such context, so whatever this process kept from a
@@ -1615,6 +1617,8 @@ restore_propagated_ctx(PropCtx) when is_map(PropCtx) ->
                     erase('$beamtalk_parent_span_id')
             end
     end,
+    %% BT-5842: the session author the sender acted for; absent clears it.
+    ok = beamtalk_refactor_support:set_propagated_author(maps:get(author, PropCtx, undefined)),
     %% Layer 2: Restore call stack for transitive cycle detection.
     %% The incoming call_stack lists all actors already in the sync call chain.
     %% sync_send checks this before gen_server:call to detect A->B->C->A cycles.
