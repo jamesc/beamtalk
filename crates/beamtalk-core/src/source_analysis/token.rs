@@ -456,6 +456,10 @@ pub struct Token {
     span: Span,
     leading_trivia: Vec<Trivia>,
     trailing_trivia: Vec<Trivia>,
+    /// Set by the lexer on a string literal's first token when the literal
+    /// runs over a source line that starts a definition (BT-5726); the
+    /// parser warns on it.
+    spans_definition_line: bool,
 }
 
 impl Token {
@@ -467,6 +471,7 @@ impl Token {
             span,
             leading_trivia: Vec::new(),
             trailing_trivia: Vec::new(),
+            spans_definition_line: false,
         }
     }
 
@@ -483,7 +488,22 @@ impl Token {
             span,
             leading_trivia,
             trailing_trivia,
+            spans_definition_line: false,
         }
+    }
+
+    /// `true` if this is the first token of a string literal that runs over
+    /// a source line starting a top-level definition (`Object subclass: Foo`
+    /// at column 1). Valid (BT-5726), but also what a missing closing quote
+    /// looks like when later quotes happen to pair up.
+    #[must_use]
+    pub fn spans_definition_line(&self) -> bool {
+        self.spans_definition_line
+    }
+
+    /// Marks this token as [`Self::spans_definition_line`] (the lexer).
+    pub(crate) fn set_spans_definition_line(&mut self, spans: bool) {
+        self.spans_definition_line = spans;
     }
 
     /// Returns the kind of this token.

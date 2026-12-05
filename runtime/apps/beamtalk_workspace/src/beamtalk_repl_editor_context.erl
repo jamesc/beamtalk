@@ -56,6 +56,8 @@ Extracted from beamtalk_repl_ops_dev (BT-4706).
     walk_mixed_chain/2,
     walk_mixed_chain_class/2,
     skip_string_literal/1,
+    skip_string_literal/2,
+    string_mode/1,
     skip_character_literal/1,
     skip_line_comment/1,
     skip_block_comment_opener/1,
@@ -125,7 +127,7 @@ keyword_send_at(Before, Code, Suffix) ->
     Text = binary_to_list(<<Before/binary, Code/binary, Suffix/binary>>),
     HoverEnd = byte_size(Before) + byte_size(Code),
     Total = length(Text),
-    case hover_tokens(Text, Total, Total, []) of
+    case hover_tokens(Text, Total, {Total, string_mode(Text)}, []) of
         unsupported ->
             %% An interpolated string makes the text unscannable here.
             keyword_fallback(Code);
@@ -228,104 +230,109 @@ hover_walk_right([{sep, _, _} | _], 0) ->
 hover_walk_right([T | Rest], Depth) ->
     [{Depth, T} | hover_walk_right(Rest, Depth)].
 
+%% The whole text's length and its string header mode (see `hover_tokens/4`).
+-type hover_ctx() :: {non_neg_integer(), header_mode()}.
+
 %% Scan text (a byte list) into hover tokens. `Len` is the length of the
-%% remaining text and `Total` that of the whole, so a token ending with `Len'`
-%% bytes left ends at offset `Total - Len'`. Returns `unsupported` when an
-%% interpolated string makes the text unscannable.
--spec hover_tokens(string(), non_neg_integer(), non_neg_integer(), [hover_token()]) ->
+%% remaining text; `Ctx` holds the length of the whole, so a token ending with
+%% `Len'` bytes left ends at offset `Total - Len'`, and the one header mode
+%% every string in the text is read in (`string_mode/1`, BT-5726). Returns
+%% `unsupported` when an interpolated string makes the text unscannable.
+-spec hover_tokens(string(), non_neg_integer(), hover_ctx(), [hover_token()]) ->
     {ok, [hover_token()]} | unsupported.
 hover_tokens([], _Len, _Total, Acc) ->
     {ok, lists:reverse(Acc)};
-hover_tokens([$\n | _] = Cs, Len, Total, Acc) ->
-    hover_push(newline, Cs, 1, Len, Total, Acc);
-hover_tokens([C | Rest], Len, Total, Acc) when C =:= $\s; C =:= $\t; C =:= $\r ->
-    hover_tokens(Rest, Len - 1, Total, Acc);
-hover_tokens([$/, $/ | _] = Cs, _Len, Total, Acc) ->
-    hover_skip(skip_line_comment(Cs), Total, Acc);
-hover_tokens([$/, $* | _] = Cs, _Len, Total, Acc) ->
-    hover_skip(skip_block_comment_opener(Cs), Total, Acc);
-hover_tokens([$" | _] = Cs, Len, Total, Acc) ->
-    case skip_string_literal(Cs) of
-        {ok, Rest} -> hover_push(word, Cs, Len - length(Rest), Len, Total, Acc);
+hover_tokens([$\n | _] = Cs, Len, Ctx, Acc) ->
+    hover_push(newline, Cs, 1, Len, Ctx, Acc);
+hover_tokens([C | Rest], Len, Ctx, Acc) when C =:= $\s; C =:= $\t; C =:= $\r ->
+    hover_tokens(Rest, Len - 1, Ctx, Acc);
+hover_tokens([$/, $/ | _] = Cs, _Len, Ctx, Acc) ->
+    hover_skip(skip_line_comment(Cs), Ctx, Acc);
+hover_tokens([$/, $* | _] = Cs, _Len, Ctx, Acc) ->
+    hover_skip(skip_block_comment_opener(Cs), Ctx, Acc);
+hover_tokens([$" | _] = Cs, Len, Ctx, Acc) ->
+    {_Total, Mode} = Ctx,
+    case skip_string_literal(Cs, Mode) of
+        {ok, Rest} -> hover_push(word, Cs, Len - length(Rest), Len, Ctx, Acc);
         unsupported -> unsupported
     end;
-hover_tokens([$$ | _] = Cs, Len, Total, Acc) ->
+hover_tokens([$$ | _] = Cs, Len, Ctx, Acc) ->
     Rest = skip_character_literal(Cs),
-    hover_push(word, Cs, Len - length(Rest), Len, Total, Acc);
-hover_tokens([$#, C | _] = Cs, Len, Total, Acc) when C =:= $(; C =:= $[; C =:= ${ ->
-    hover_push(open, Cs, 2, Len, Total, Acc);
-hover_tokens([$#, $' | Rest] = Cs, Len, Total, Acc) ->
+    hover_push(word, Cs, Len - length(Rest), Len, Ctx, Acc);
+hover_tokens([$#, C | _] = Cs, Len, Ctx, Acc) when C =:= $(; C =:= $[; C =:= ${ ->
+    hover_push(open, Cs, 2, Len, Ctx, Acc);
+hover_tokens([$#, $' | Rest] = Cs, Len, Ctx, Acc) ->
     %% Quoted symbol `#'…'` (no escapes inside symbol literals).
     {Body, Close} = lists:splitwith(fun(C) -> C =/= $' end, Rest),
-    hover_push(word, Cs, 2 + length(Body) + min(length(Close), 1), Len, Total, Acc);
-hover_tokens([$# | Rest] = Cs, Len, Total, Acc) ->
+    hover_push(word, Cs, 2 + length(Body) + min(length(Close), 1), Len, Ctx, Acc);
+hover_tokens([$# | Rest] = Cs, Len, Ctx, Acc) ->
     %% Symbol literal `#foo` / `#at:put:` — colons included, so a symbol's
     %% keywords are never mistaken for a send's.
     {Sym, _} = lists:splitwith(fun is_identifier_char/1, Rest),
-    hover_push(word, Cs, 1 + length(Sym), Len, Total, Acc);
-hover_tokens([C | _] = Cs, Len, Total, Acc) when C =:= $(; C =:= $[; C =:= ${ ->
-    hover_push(open, Cs, 1, Len, Total, Acc);
-hover_tokens([C | _] = Cs, Len, Total, Acc) when C =:= $); C =:= $]; C =:= $} ->
-    hover_push(close, Cs, 1, Len, Total, Acc);
-hover_tokens([$:, $= | _] = Cs, Len, Total, Acc) ->
-    hover_push(sep, Cs, 2, Len, Total, Acc);
-hover_tokens([$:, $: | _] = Cs, Len, Total, Acc) ->
-    hover_push(other, Cs, 2, Len, Total, Acc);
-hover_tokens([$:, C | Rest] = Cs, Len, Total, Acc) when
+    hover_push(word, Cs, 1 + length(Sym), Len, Ctx, Acc);
+hover_tokens([C | _] = Cs, Len, Ctx, Acc) when C =:= $(; C =:= $[; C =:= ${ ->
+    hover_push(open, Cs, 1, Len, Ctx, Acc);
+hover_tokens([C | _] = Cs, Len, Ctx, Acc) when C =:= $); C =:= $]; C =:= $} ->
+    hover_push(close, Cs, 1, Len, Ctx, Acc);
+hover_tokens([$:, $= | _] = Cs, Len, Ctx, Acc) ->
+    hover_push(sep, Cs, 2, Len, Ctx, Acc);
+hover_tokens([$:, $: | _] = Cs, Len, Ctx, Acc) ->
+    hover_push(other, Cs, 2, Len, Ctx, Acc);
+hover_tokens([$:, C | Rest] = Cs, Len, Ctx, Acc) when
     (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse C =:= $_
 ->
     %% Block parameter `:x`.
     {Name, _} = lists:splitwith(fun is_name_char/1, Rest),
-    hover_push(param, Cs, 2 + length(Name), Len, Total, Acc);
-hover_tokens([$., C | _] = Cs, Len, Total, Acc) when
+    hover_push(param, Cs, 2 + length(Name), Len, Ctx, Acc);
+hover_tokens([$., C | _] = Cs, Len, Ctx, Acc) when
     (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse C =:= $_
 ->
     %% `self.count` field access, not a statement-ending `.`.
-    hover_push(other, Cs, 1, Len, Total, Acc);
-hover_tokens([$| | _] = Cs, Len, Total, [{param, _, _} | _] = Acc) ->
+    hover_push(other, Cs, 1, Len, Ctx, Acc);
+hover_tokens([$| | _] = Cs, Len, Ctx, [{param, _, _} | _] = Acc) ->
     %% The `|` closing a block's parameters (`[:x | …]`). Elsewhere `|` is
     %% the binary `or` and stays inside the expression.
-    hover_push(sep, Cs, 1, Len, Total, Acc);
-hover_tokens([C | _] = Cs, Len, Total, Acc) when C =:= $.; C =:= $;; C =:= $^ ->
-    hover_push(sep, Cs, 1, Len, Total, Acc);
-hover_tokens([C | Rest] = Cs, Len, Total, Acc) when C >= $0, C =< $9 ->
-    hover_push(word, Cs, Len - length(hover_skip_number(Rest)), Len, Total, Acc);
-hover_tokens([C | Rest] = Cs, Len, Total, Acc) when
+    hover_push(sep, Cs, 1, Len, Ctx, Acc);
+hover_tokens([C | _] = Cs, Len, Ctx, Acc) when C =:= $.; C =:= $;; C =:= $^ ->
+    hover_push(sep, Cs, 1, Len, Ctx, Acc);
+hover_tokens([C | Rest] = Cs, Len, Ctx, Acc) when C >= $0, C =< $9 ->
+    hover_push(word, Cs, Len - length(hover_skip_number(Rest)), Len, Ctx, Acc);
+hover_tokens([C | Rest] = Cs, Len, Ctx, Acc) when
     (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse C =:= $_
 ->
     {Name, After} = lists:splitwith(fun is_name_char/1, Rest),
     NameLen = 1 + length(Name),
     case After of
         [$:, N | _] when N =:= $:; N =:= $= ->
-            hover_push(word, Cs, NameLen, Len, Total, Acc);
+            hover_push(word, Cs, NameLen, Len, Ctx, Acc);
         [$: | _] ->
-            hover_push(keyword, Cs, NameLen + 1, Len, Total, Acc);
+            hover_push(keyword, Cs, NameLen + 1, Len, Ctx, Acc);
         _ ->
-            hover_push(word, Cs, NameLen, Len, Total, Acc)
+            hover_push(word, Cs, NameLen, Len, Ctx, Acc)
     end;
-hover_tokens([_ | _] = Cs, Len, Total, Acc) ->
+hover_tokens([_ | _] = Cs, Len, Ctx, Acc) ->
     %% Binary-operator characters or any other byte: one `other` token each.
     %% Only keyword/word/bracket/boundary tokens drive send recovery, so finer
     %% splitting is unnecessary.
-    hover_push(other, Cs, 1, Len, Total, Acc).
+    hover_push(other, Cs, 1, Len, Ctx, Acc).
 
 %% Emit the `TokLen`-byte token at the head of `Cs` and continue after it.
 -spec hover_push(
-    atom(), string(), pos_integer(), non_neg_integer(), non_neg_integer(), [hover_token()]
+    atom(), string(), pos_integer(), non_neg_integer(), hover_ctx(), [hover_token()]
 ) ->
     {ok, [hover_token()]} | unsupported.
-hover_push(Kind, Cs, TokLen, Len, Total, Acc) ->
+hover_push(Kind, Cs, TokLen, Len, {Total, _Mode} = Ctx, Acc) ->
     {TokChars, Rest} = lists:split(TokLen, Cs),
     RestLen = Len - TokLen,
-    hover_tokens(Rest, RestLen, Total, [
+    hover_tokens(Rest, RestLen, Ctx, [
         {Kind, list_to_binary(TokChars), Total - RestLen} | Acc
     ]).
 
 %% Continue after a skipped comment (no token emitted).
--spec hover_skip(string(), non_neg_integer(), [hover_token()]) ->
+-spec hover_skip(string(), hover_ctx(), [hover_token()]) ->
     {ok, [hover_token()]} | unsupported.
-hover_skip(Rest, Total, Acc) ->
-    hover_tokens(Rest, length(Rest), Total, Acc).
+hover_skip(Rest, Ctx, Acc) ->
+    hover_tokens(Rest, length(Rest), Ctx, Acc).
 
 %% Number literal tail: digits/letters/`_` (radix `16rFF`, exponents) and a `.`
 %% only when a digit follows (`3.14`, not the statement-ending `3.`).
@@ -849,8 +856,10 @@ Mirrors `lex_string/0` (`source_analysis/lexer.rs`): `""` (doubled delimiter)
 is a literal `"` inside the string, and `\` escapes whatever character
 follows it — including another `\`, a `"`, or a `{` — so that pair is always
 consumed together and never independently reopens/closes the string. A
-string never runs over a line that starts a definition
-(`is_definition_header/1`), and an unterminated plain string ends at the end
+string still open at a line that starts a definition
+(`is_definition_header/1`) is read as written only when the text from its
+opening quote on closes every string (`closes_every_string/1`, BT-5726);
+otherwise it stops there, and an unterminated plain string ends at the end
 of the line it opens on, as the lexer recovers (BT-5182), so the text after
 a missing `"` still scans as code.
 
@@ -867,40 +876,130 @@ see
 `beamtalk_repl_editor_context_tests:string_and_character_literal_span_matches_shared_corpus_test/0`
 and `source_analysis::lexer::tests::string_and_character_literal_span_matches_shared_corpus`.
 """.
+%% `Chars` is the whole text: the header mode is decided from all of it
+%% (`string_mode/1`), as the lexer decides it from the whole file.
 -spec skip_string_literal(string()) -> {ok, string()} | unsupported.
-skip_string_literal([$" | Rest]) ->
-    case skip_string_literal_body(Rest) of
+skip_string_literal(Chars) ->
+    skip_string_literal(Chars, string_mode(Chars)).
+
+%% `skip_string_literal/1` for a string in a text whose header mode is `Mode`
+%% (`string_mode/1` of the whole text).
+-spec skip_string_literal(string(), header_mode()) -> {ok, string()} | unsupported.
+skip_string_literal([$" | Rest], Mode) ->
+    case skip_string_literal_body(Rest, Mode) of
         unterminated -> {ok, drop_to_line_end(Rest)};
-        Result -> Result
+        {unsupported, _} -> unsupported;
+        {ok, _} = Done -> Done
     end.
 
--spec skip_string_literal_body(string()) -> {ok, string()} | unterminated | unsupported.
-skip_string_literal_body([]) ->
-    unterminated;
-skip_string_literal_body([$\n | Next]) ->
-    case is_definition_header(Next) of
-        true -> unterminated;
-        false -> skip_string_literal_body(Next)
+-doc """
+The header mode for every string in `Text` (a whole text): `as_written` if
+`Text`, read as written, leaves no string open at its end, so no string is
+missing its closing quote and the header recovery would only misread a
+valid string; otherwise `headers`. One answer per text, so once the recovery
+has shifted the pairing of later quotes no later string reads differently.
+Mirrors `Lexer::file_closes_every_string` (`source_analysis/lexer.rs`,
+BT-5726): code is scanned skipping line comments, the line of a stray `/*`,
+character literals, single-quoted strings and quoted symbols, which can hold
+a `"`.
+""".
+-spec string_mode(string()) -> header_mode().
+string_mode(Text) ->
+    case code_closes_every_string(Text) of
+        true -> as_written;
+        false -> headers
+    end.
+
+%% How a string reads over a line that starts a definition: `headers` stops
+%% there (the recovery for a missing `"`), `as_written` reads on. Mirrors the
+%% lexer's `HeaderMode` (`source_analysis/lexer.rs`).
+-type header_mode() :: headers | as_written.
+
+%% `true` if a line beginning at `Next` stops a string read in `Mode`.
+-spec stops_at_line(string(), header_mode()) -> boolean().
+stops_at_line(Next, headers) -> is_definition_header(Next);
+stops_at_line(_Next, as_written) -> false.
+
+-spec code_closes_every_string(string()) -> boolean().
+code_closes_every_string([]) ->
+    true;
+code_closes_every_string([$" | Rest]) ->
+    case skip_string_literal_body(Rest, as_written) of
+        {ok, After} -> code_closes_every_string(After);
+        unterminated -> false;
+        %% A nested string in an interpolation ran to end of input: the lexer
+        %% reports an unescaped `{`, reads that nested `"` as the outer close
+        %% and resumes lexing code after it.
+        {unsupported, After} -> code_closes_every_string(After)
     end;
-skip_string_literal_body([${ | Rest]) ->
-    case skip_interpolation_body(Rest) of
-        {ok, After} -> skip_string_literal_body(After);
+code_closes_every_string([$/, $/ | _] = Chars) ->
+    code_closes_every_string(skip_line_comment(Chars));
+code_closes_every_string([$/, $* | _] = Chars) ->
+    code_closes_every_string(skip_block_comment_opener(Chars));
+code_closes_every_string([$$ | _] = Chars) ->
+    code_closes_every_string(skip_character_literal(Chars));
+code_closes_every_string([$#, $' | Rest]) ->
+    code_closes_every_string(skip_quoted_symbol(Rest));
+code_closes_every_string([$' | Rest]) ->
+    code_closes_every_string(skip_single_quoted(Rest));
+code_closes_every_string([C | Rest]) ->
+    case beamtalk_class_builder:is_binary_selector_char(C) of
+        %% An operator run is one binary selector, `//` or `/*` inside it
+        %% included (`lex_binary_selector`); only a run's start can open a
+        %% comment, which the clauses above take first.
+        true ->
+            code_closes_every_string(
+                lists:dropwhile(fun beamtalk_class_builder:is_binary_selector_char/1, Rest)
+            );
+        false ->
+            code_closes_every_string(Rest)
+    end.
+
+%% The text after a quoted symbol's closing `'` (`''` is an escaped quote);
+%% unclosed, the symbol runs to end of input, as in `lex_symbol_or_hash`.
+-spec skip_quoted_symbol(string()) -> string().
+skip_quoted_symbol([]) -> [];
+skip_quoted_symbol([$', $' | Rest]) -> skip_quoted_symbol(Rest);
+skip_quoted_symbol([$' | Rest]) -> Rest;
+skip_quoted_symbol([_ | Rest]) -> skip_quoted_symbol(Rest).
+
+%% The text after a single-quoted string's closing `'` (a backslash escapes
+%% the next character); unclosed, it runs to end of input, as in
+%% `lex_single_quoted_string_error` (ADR 0023).
+-spec skip_single_quoted(string()) -> string().
+skip_single_quoted([]) -> [];
+skip_single_quoted([$' | Rest]) -> Rest;
+skip_single_quoted([$\\, _ | Rest]) -> skip_single_quoted(Rest);
+skip_single_quoted([_ | Rest]) -> skip_single_quoted(Rest).
+
+-spec skip_string_literal_body(string(), header_mode()) ->
+    {ok, string()} | unterminated | {unsupported, string()}.
+skip_string_literal_body([], _Mode) ->
+    unterminated;
+skip_string_literal_body([$\n | Next], Mode) ->
+    case stops_at_line(Next, Mode) of
+        true -> unterminated;
+        false -> skip_string_literal_body(Next, Mode)
+    end;
+skip_string_literal_body([${ | Rest], Mode) ->
+    case skip_interpolation_body(Rest, Mode) of
+        {ok, After} -> skip_string_literal_body(After, Mode);
         Stopped -> Stopped
     end;
-skip_string_literal_body([$", $" | Rest]) ->
-    skip_string_literal_body(Rest);
-skip_string_literal_body([$" | Rest]) ->
+skip_string_literal_body([$", $" | Rest], Mode) ->
+    skip_string_literal_body(Rest, Mode);
+skip_string_literal_body([$" | Rest], _Mode) ->
     {ok, Rest};
-skip_string_literal_body([$\\, $\n | Next]) ->
+skip_string_literal_body([$\\, $\n | Next], Mode) ->
     %% A backslash before the line ending (an unknown escape) still leaves
     %% the next line subject to the definition-header check.
-    skip_string_literal_body([$\n | Next]);
-skip_string_literal_body([$\\, _Escaped | Rest]) ->
-    skip_string_literal_body(Rest);
-skip_string_literal_body([$\\]) ->
+    skip_string_literal_body([$\n | Next], Mode);
+skip_string_literal_body([$\\, _Escaped | Rest], Mode) ->
+    skip_string_literal_body(Rest, Mode);
+skip_string_literal_body([$\\], _Mode) ->
     unterminated;
-skip_string_literal_body([_ | Rest]) ->
-    skip_string_literal_body(Rest).
+skip_string_literal_body([_ | Rest], Mode) ->
+    skip_string_literal_body(Rest, Mode).
 
 %% The characters from the end of the current line on: its `\n`, or the
 %% `\r\n` of a CRLF line ending, is not consumed (`advance_to_line_end`).
@@ -987,96 +1086,101 @@ skip_blanks(Chars) ->
 
 %% Mirror of `lex_interpolation_body` (`source_analysis/lexer.rs`): `Chars`
 %% starts just after the interpolation's opening `{`; returns the characters
-%% after its matching `}`. Like the lexer, an interpolation never runs over a
-%% definition-header line: reaching one, or end of input, leaves the whole
-%% string `unterminated` (BT-5182). A nested string that never closes is
-%% `unsupported` (the lexer reads its `"` as the outer close and reports an
-%% unescaped `{`).
--spec skip_interpolation_body(string()) -> {ok, string()} | unterminated | unsupported.
-skip_interpolation_body([${ | _] = Chars) ->
+%% after its matching `}`. Like the lexer, an interpolation read in `headers`
+%% mode never runs over a definition-header line: reaching one, or end of
+%% input, leaves the whole string `unterminated` (BT-5182); `as_written`
+%% mode reads on (BT-5726). A nested string that never closes is
+%% `{unsupported, Rest}`, `Rest` the text after that nested `"` (the lexer
+%% reads it as the outer close, reports an unescaped `{` and resumes there).
+-spec skip_interpolation_body(string(), header_mode()) ->
+    {ok, string()} | unterminated | {unsupported, string()}.
+skip_interpolation_body([${ | _] = Chars, Mode) ->
     %% Doubled `{{`: `skip_doubled_braces` consumes to the matching depth-0
     %% `}` counting only braces (no strings or comments).
-    skip_doubled_braces(Chars, 1);
-skip_interpolation_body(Chars) ->
+    skip_doubled_braces(Chars, 1, Mode);
+skip_interpolation_body(Chars, Mode) ->
     case lists:dropwhile(fun(C) -> lists:member(C, " \t\r\n") end, Chars) of
         [$} | Rest] ->
             %% Empty `{}` (whitespace only): the lexer reports an error token
             %% but its extent still ends at this `}`.
             {ok, Rest};
         _ ->
-            skip_interpolation_chars(Chars, 1)
+            skip_interpolation_chars(Chars, 1, Mode)
     end.
 
--spec skip_doubled_braces(string(), non_neg_integer()) -> {ok, string()} | unterminated.
-skip_doubled_braces(Rest, 0) ->
+-spec skip_doubled_braces(string(), non_neg_integer(), header_mode()) ->
+    {ok, string()} | unterminated.
+skip_doubled_braces(Rest, 0, _Mode) ->
     {ok, Rest};
-skip_doubled_braces([], _Depth) ->
+skip_doubled_braces([], _Depth, _Mode) ->
     unterminated;
-skip_doubled_braces([$\n | Next], Depth) ->
-    case is_definition_header(Next) of
+skip_doubled_braces([$\n | Next], Depth, Mode) ->
+    case stops_at_line(Next, Mode) of
         true -> unterminated;
-        false -> skip_doubled_braces(Next, Depth)
+        false -> skip_doubled_braces(Next, Depth, Mode)
     end;
-skip_doubled_braces([${ | Rest], Depth) ->
-    skip_doubled_braces(Rest, Depth + 1);
-skip_doubled_braces([$} | Rest], Depth) ->
-    skip_doubled_braces(Rest, Depth - 1);
-skip_doubled_braces([_ | Rest], Depth) ->
-    skip_doubled_braces(Rest, Depth).
+skip_doubled_braces([${ | Rest], Depth, Mode) ->
+    skip_doubled_braces(Rest, Depth + 1, Mode);
+skip_doubled_braces([$} | Rest], Depth, Mode) ->
+    skip_doubled_braces(Rest, Depth - 1, Mode);
+skip_doubled_braces([_ | Rest], Depth, Mode) ->
+    skip_doubled_braces(Rest, Depth, Mode).
 
--spec skip_interpolation_chars(string(), pos_integer()) ->
-    {ok, string()} | unterminated | unsupported.
-skip_interpolation_chars([], _Depth) ->
+-spec skip_interpolation_chars(string(), pos_integer(), header_mode()) ->
+    {ok, string()} | unterminated | {unsupported, string()}.
+skip_interpolation_chars([], _Depth, _Mode) ->
     unterminated;
-skip_interpolation_chars([$\n | Next], Depth) ->
-    case is_definition_header(Next) of
+skip_interpolation_chars([$\n | Next], Depth, Mode) ->
+    case stops_at_line(Next, Mode) of
         true -> unterminated;
-        false -> skip_interpolation_chars(Next, Depth)
+        false -> skip_interpolation_chars(Next, Depth, Mode)
     end;
-skip_interpolation_chars([$" | Rest], Depth) ->
-    case skip_nested_string(Rest) of
-        {ok, After} -> skip_interpolation_chars(After, Depth);
-        unsupported -> unsupported
+skip_interpolation_chars([$" | Rest], Depth, Mode) ->
+    case skip_nested_string(Rest, Mode) of
+        {ok, After} -> skip_interpolation_chars(After, Depth, Mode);
+        %% The lexer reads this `"` as the outer string's close and resumes
+        %% after it; the text there is kept for `code_closes_every_string/1`.
+        unsupported -> {unsupported, Rest}
     end;
-skip_interpolation_chars([${ | Rest], Depth) ->
-    skip_interpolation_chars(Rest, Depth + 1);
-skip_interpolation_chars([$/, $/ | _] = Chars, Depth) ->
-    skip_interpolation_chars(skip_line_comment(Chars), Depth);
-skip_interpolation_chars([$$ | _] = Chars, Depth) ->
-    skip_interpolation_chars(skip_character_literal(Chars), Depth);
-skip_interpolation_chars([$} | Rest], 1) ->
+skip_interpolation_chars([${ | Rest], Depth, Mode) ->
+    skip_interpolation_chars(Rest, Depth + 1, Mode);
+skip_interpolation_chars([$/, $/ | _] = Chars, Depth, Mode) ->
+    skip_interpolation_chars(skip_line_comment(Chars), Depth, Mode);
+skip_interpolation_chars([$$ | _] = Chars, Depth, Mode) ->
+    skip_interpolation_chars(skip_character_literal(Chars), Depth, Mode);
+skip_interpolation_chars([$} | Rest], 1, _Mode) ->
     {ok, Rest};
-skip_interpolation_chars([$} | Rest], Depth) ->
-    skip_interpolation_chars(Rest, Depth - 1);
-skip_interpolation_chars([$\\, $\n | Next], Depth) ->
-    skip_interpolation_chars([$\n | Next], Depth);
-skip_interpolation_chars([$\\, _ | Rest], Depth) ->
-    skip_interpolation_chars(Rest, Depth);
-skip_interpolation_chars([_ | Rest], Depth) ->
-    skip_interpolation_chars(Rest, Depth).
+skip_interpolation_chars([$} | Rest], Depth, Mode) ->
+    skip_interpolation_chars(Rest, Depth - 1, Mode);
+skip_interpolation_chars([$\\, $\n | Next], Depth, Mode) ->
+    skip_interpolation_chars([$\n | Next], Depth, Mode);
+skip_interpolation_chars([$\\, _ | Rest], Depth, Mode) ->
+    skip_interpolation_chars(Rest, Depth, Mode);
+skip_interpolation_chars([_ | Rest], Depth, Mode) ->
+    skip_interpolation_chars(Rest, Depth, Mode).
 
 %% Mirror of `skip_nested_string` (`source_analysis/lexer.rs`): `Chars` starts
 %% just after the nested string's opening `"`. EOF or a definition-header
 %% line before the closing quote is `unsupported` (the lexer treats that `"`
 %% as the outer string's close and reports an error).
--spec skip_nested_string(string()) -> {ok, string()} | unsupported.
-skip_nested_string([]) ->
+-spec skip_nested_string(string(), header_mode()) -> {ok, string()} | unsupported.
+skip_nested_string([], _Mode) ->
     unsupported;
-skip_nested_string([$\n | Next]) ->
-    case is_definition_header(Next) of
+skip_nested_string([$\n | Next], Mode) ->
+    case stops_at_line(Next, Mode) of
         true -> unsupported;
-        false -> skip_nested_string(Next)
+        false -> skip_nested_string(Next, Mode)
     end;
-skip_nested_string([$\\, $\n | Next]) ->
-    skip_nested_string([$\n | Next]);
-skip_nested_string([$", $" | Rest]) ->
-    skip_nested_string(Rest);
-skip_nested_string([$" | Rest]) ->
+skip_nested_string([$\\, $\n | Next], Mode) ->
+    skip_nested_string([$\n | Next], Mode);
+skip_nested_string([$", $" | Rest], Mode) ->
+    skip_nested_string(Rest, Mode);
+skip_nested_string([$" | Rest], _Mode) ->
     {ok, Rest};
-skip_nested_string([$\\, _ | Rest]) ->
-    skip_nested_string(Rest);
-skip_nested_string([_ | Rest]) ->
-    skip_nested_string(Rest).
+skip_nested_string([$\\, _ | Rest], Mode) ->
+    skip_nested_string(Rest, Mode);
+skip_nested_string([_ | Rest], Mode) ->
+    skip_nested_string(Rest, Mode).
 
 -doc """
 Skips one character literal starting at `$`, returning the characters
