@@ -128,9 +128,9 @@ call(Request, Default) ->
             try
                 gen_server:call(Pid, Request, ?CALL_TIMEOUT_MS)
             catch
-                exit:{Reason, {gen_server, call, _}} when
-                    Reason =:= noproc; Reason =:= timeout; Reason =:= shutdown; Reason =:= normal
-                ->
+                %% Whatever ended the server (killed, a supervisor's
+                %% shutdown, a timeout): only the call failed, not the caller.
+                exit:{_Reason, {gen_server, call, _}} ->
                     Default
             end
     end.

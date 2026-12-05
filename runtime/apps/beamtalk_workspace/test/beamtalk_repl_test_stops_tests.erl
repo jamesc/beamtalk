@@ -104,13 +104,21 @@ a_server_that_ends_during_a_call_answers_the_default() ->
     register_ending_server(),
     ?assertNot(beamtalk_repl_test_stops:is_stopped(run_id())),
     register_ending_server(),
-    ?assertEqual({error, not_running}, beamtalk_repl_test_stops:mark(run_id())).
+    ?assertEqual({error, not_running}, beamtalk_repl_test_stops:mark(run_id())),
+    %% Killed, or shut down by its supervisor, mid-call: the same.
+    register_ending_server(kill),
+    ?assertNot(beamtalk_repl_test_stops:consume(run_id())),
+    register_ending_server({shutdown, restart}),
+    ?assertNot(beamtalk_repl_test_stops:is_stopped(run_id())).
 
 %% Register, under the server's name, a process that ends when it is called.
 register_ending_server() ->
+    register_ending_server(normal).
+
+register_ending_server(Reason) ->
     Ending = spawn(fun() ->
         receive
-            {'$gen_call', _, _} -> exit(normal)
+            {'$gen_call', _, _} -> exit(Reason)
         end
     end),
     true = register(beamtalk_repl_test_stops, Ending).
