@@ -187,11 +187,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def session_alive?(_pid), do: true
   def close_session(_pid), do: :ok
 
-  # BT-5199: the Inspector's "Kill actor" and the actor/session lists. `kill`
-  # records the call; `actors` answers whatever `put_actors/1` seeded.
+  # BT-5199: the Inspector's "Kill actor" and the actor list. `kill` records the
+  # call; `actors` answers whatever `put_actors/1` seeded.
   def kill_actor(term), do: record({:kill_actor, term}) && :ok
   def actors, do: {:ok, get(:actors) || []}
-  def sessions, do: {:ok, [%{id: "sess-1"}]}
 
   @doc "Test helper (BT-5199): seed the actor list the `actors` op answers."
   def put_actors(actors) when is_list(actors), do: put(:actors, actors)
@@ -204,8 +203,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def unsubscribe_all(pid), do: record({:unsubscribe_all, pid}) && :ok
   def subscribe_bindings(_pid), do: :ok
   def unsubscribe_bindings(_pid), do: :ok
-  def subscribe_actors(_pid), do: :ok
-  def unsubscribe_actors(_pid), do: :ok
   # BT-2598: the class-lifecycle push stream. Records the subscribe so a test can
   # assert it is wired at mount; returns :ok (the real facade's success reply).
   def subscribe_classes(_pid), do: record({:subscribe_classes}) && :ok
@@ -229,9 +226,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # ── Eval + session ops ───────────────────────────────────────────────────
 
   def interrupt(_pid), do: :ok
-
-  # BT-5203: `load_source` compiles source into the image; the stub records it.
-  def load_source(pid, source), do: record({:load_source, pid, source}) && {:ok, [], []}
 
   def attach_session(_session_pid, _client_pid), do: :ok
 
@@ -670,15 +664,23 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     get(:test_classes) || {:ok, default_test_classes()}
   end
 
-  def run_tests(class) do
+  def run_tests(class, run) do
     record({:run_tests, class})
+    put(:test_run_id, run)
     get(:run_tests_result) || {:ok, default_run_result()}
   end
 
-  def load_tests do
+  def load_tests(run) do
     record({:load_tests})
+    put(:test_run_id, run)
     get(:load_tests_result) || {:ok, default_load_result()}
   end
+
+  # BT-5728: the test-runner Stop, recorded so a test can prove Stop is an op.
+  def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
+
+  @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
+  def last_test_run_id, do: get(:test_run_id)
 
   @doc "Test helper: seed the simulated `list_tests` result."
   def set_test_classes(result), do: put(:test_classes, result)
@@ -1541,15 +1543,6 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     do:
       {:ok,
        [%{"from" => 0, "to" => 0, "severity" => "info", "message" => "scope: " <> source_path}]}
-
-  # ── Supervision tree ─────────────────────────────────────────────────────
-
-  # BT-5728: recorded, so a test can prove the facade reached the operation.
-  def supervision_tree(scope), do: record({:supervision_tree, scope}) && {:ok, []}
-
-  # ── Cluster nodes (ADR 0126 §8/§10, BT-3605) ────────────────────────────
-
-  def nodes, do: record({:nodes}) && {:ok, []}
 
   # ── Structural refactors (BT-5728) ───────────────────────────────────────
   #

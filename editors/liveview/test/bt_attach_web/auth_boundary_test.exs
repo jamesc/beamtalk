@@ -85,11 +85,11 @@ defmodule BtAttachWeb.AuthBoundaryTest do
     assert [{:eval, _, "3 + 4"}] = RecordingClient.calls()
   end
 
-  test "Observer is denied eval/load-source with NO dist call", %{conn: _conn} do
+  test "Observer is denied eval/save with NO dist call", %{conn: _conn} do
     assert Facade.dispatch(:eval, %{session_pid: self(), code: "3 + 4"}, observer_ctx()) ==
              {:error, :unauthorized}
 
-    assert Facade.dispatch(:load_source, %{}, observer_ctx()) == {:error, :unauthorized}
+    assert Facade.dispatch(:save, %{}, observer_ctx()) == {:error, :unauthorized}
     assert RecordingClient.calls() == []
   end
 

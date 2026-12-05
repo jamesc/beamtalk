@@ -79,6 +79,8 @@ mutating_ops_are_not_read_test() ->
             <<"rename-class">>,
             <<"rename-method">>,
             <<"process-tree-system">>,
+            <<"test">>,
+            <<"cancel-tests">>,
             <<"git-stage">>,
             <<"git-commit">>,
             <<"kill">>,

@@ -611,6 +611,29 @@ the `:execute` capability (Owner-only) at the facade.
 shape `load-project` returns), so a partial load still reports which test files
 failed.
 
+#### `cancel-tests` — Stop a Test Run (BT-5728)
+
+`test`, `test-all` and `load-tests` take an optional `run`, a client-chosen id
+(a non-empty String of at most 256 bytes). With one, the work runs in a process
+of its own on the workspace, registered under that id, and the request waits
+for it. `cancel-tests` with the same `run` kills that process; the stopped
+request answers an `interrupted` error (`Test run stopped`). If `cancel-tests`
+reaches the node before the run has registered, the run does not start and
+answers the same error. Without `run`, a test op cannot be stopped this way.
+`cancel-tests` is `execute`, like the ops it stops; LiveView's Tests pane Stop
+sends it.
+
+**Request:**
+```json
+{"op": "cancel-tests", "run": "8f1c2b", "id": "msg-054"}
+```
+
+**Response:** `stopped` is how many running processes were stopped: 0 when the
+run had already finished or had not started yet.
+```json
+{"id": "msg-054", "value": {"stopped": 1}, "status": ["done"]}
+```
+
 ### Navigation Operations
 
 #### `nav-query` — Structured Navigation Query (BT-2239)
@@ -878,10 +901,11 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `test` | — | `class`, `file` | `always` | `execute` | `beamtalk_repl_ops_dev` |
-| `test-all` | — | — | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test` | — | `class`, `file`, `run` | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test-all` | — | `run` | `always` | `execute` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `load-tests` | — | — | `compiler` | `execute` | `beamtalk_repl_ops_dev` |
+| `load-tests` | — | `run` | `compiler` | `execute` | `beamtalk_repl_ops_dev` |
+| `cancel-tests` | `run` | — | `always` | `execute` | `beamtalk_repl_ops_dev` |
 | `load-source` | `source` | — | `compiler` | `execute` | `beamtalk_repl_ops_load` |
 | `load-project` | — | `path`, `include_tests`, `force`, `package_name` | `compiler` | `execute` | `beamtalk_repl_ops_load` |
 | `unload` | `module` | — | `workspace` | `execute` | `beamtalk_repl_ops_load` |
@@ -1028,7 +1052,7 @@ the client to the `protocol_msg()` record. It is gone.
 
 **Process navigation (BT-5205).** `children` takes `supervisor` and answers `{children: [Row], truncated}` (at most 500 rows, and only those rows are built); a row is `{label, className, kind, pid, registeredName, childCount, isSupervisor, handle}`, where `handle` is `null` for a foreign or restarting child and otherwise `{kind: "supervisor" | "actor", class, pid}` on the wire (a client attached over Erlang distribution receives the live `{beamtalk_supervisor | beamtalk_object, Class, Module, Pid}` term instead). `process-info` takes `pid` and answers `{pid, alive, status, message_queue_len, memory, reductions}`; a dead pid is `{pid, alive: false}`. A pid param (`supervisor`, `pid`, and `actor` for `inspect`, `kill`, `pid-stats`) is the node-local text `<0.123.0>` or, over distribution, the live pid.
 
-**Supervision tree and node list (BT-5728).** `process-tree` and `process-tree-system` take no params and answer `ProcessNavigation default tree asDictionaries` and `ProcessNavigation system tree asDictionaries` (the messages are sent, not re-implemented) as a JSON list: one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and `parentPid`. `process-tree` filters runtime plumbing and is `read`; `process-tree-system` shows every process on the node and is `execute` (ADR 0092). `nodes` takes no params and answers `[{name, skewCount}]`, one row per visible connected node, with 0 for a node that dropped between the two reads; it is `read`. The LiveView `processes`, `processes_system` and `nodes` reads and the MCP `supervision_tree` and `nodes` tools send these operations.
+**Supervision tree and node list (BT-5728).** `process-tree` and `process-tree-system` take no params and answer `ProcessNavigation default tree asDictionaries` and `ProcessNavigation system tree asDictionaries` (the messages are sent, not re-implemented) as a JSON list: one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and `parentPid`. `process-tree` filters runtime plumbing and is `read`; `process-tree-system` shows every process on the node and is `execute` (ADR 0092). `nodes` takes no params and answers `[{name, skewCount}]`, one row per visible connected node, with 0 for a node that dropped between the two reads; it is `read`. The MCP `supervision_tree` and `nodes` tools send these operations.
 
 Every op returns one of these tagged terms. The tag and the arity are the
 contract; the table gives the shape per operation family.
@@ -1043,7 +1067,7 @@ contract; the table gives the shape per operation family.
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, [Row]}` |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`

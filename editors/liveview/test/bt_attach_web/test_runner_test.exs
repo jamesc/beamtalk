@@ -479,46 +479,36 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
     end
   end
 
-  # BT-5189: Stop kills the workspace-side `:erpc` worker the run's task is
-  # waiting on — only processes on another node, never a local one.
-  test "kill_remote_workers leaves local processes the task monitors alone" do
-    local = spawn(fn -> Process.sleep(:infinity) end)
-    parent = self()
+  # BT-5728: Stop is the `cancel_tests` op naming this socket's run, never a
+  # signal to a workspace process.
+  describe "Stop (BT-5728)" do
+    test "tests_stop sends cancel_tests for the running run and frees the controls" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
-    task =
-      spawn(fn ->
-        Process.monitor(local)
-        send(parent, :monitoring)
-        Process.sleep(:infinity)
-      end)
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
 
-    assert_receive :monitoring
-    assert :ok = TestRunner.kill_remote_workers(task)
-    assert Process.alive?(local)
-    Process.exit(task, :kill)
-    Process.exit(local, :kill)
-  end
+      assert {:cancel_tests, "run-1"} in StubWorkspaceClient.calls()
+      refute socket.assigns.tests_running
+      assert socket.assigns.test_op_run == nil
+      assert socket.assigns.tests_error == "Test run stopped."
+    end
 
-  test "kill_remote_workers is a no-op for a task that already exited" do
-    task = spawn(fn -> :ok end)
-    ref = Process.monitor(task)
-    assert_receive {:DOWN, ^ref, :process, ^task, _}
-    assert :ok = TestRunner.kill_remote_workers(task)
-  end
+    test "tests_stop with nothing running sends nothing" do
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, base_socket())
 
-  # BT-5189: a run's task waits for the LiveView's go-ahead before calling the
-  # workspace, so Stop either cancels it before it calls or finds its pid.
-  test "the current run's task gets the go-ahead and its pid is recorded; a stale one gets neither" do
-    token = make_ref()
-    socket = base_socket(%{tests_running: true, test_op_token: token, test_op_pid: nil})
+      refute Enum.any?(StubWorkspaceClient.calls(), &match?({:cancel_tests, _}, &1))
+      assert socket.assigns.tests_error == nil
+    end
 
-    {:noreply, socket} = TestRunner.handle_info({:test_op_task, token, self()}, socket)
-    assert_received {:test_op_go, ^token}
-    assert socket.assigns.test_op_pid == self()
+    test "a new run stops the one still going and gets a fresh run id" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
-    stale = make_ref()
-    {:noreply, socket} = TestRunner.handle_info({:test_op_task, stale, self()}, socket)
-    refute_received {:test_op_go, ^stale}
-    assert socket.assigns.test_op_pid == self()
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+
+      assert {:cancel_tests, "run-1"} in StubWorkspaceClient.calls()
+      assert socket.assigns.tests_running
+      assert is_binary(socket.assigns.test_op_run)
+      refute socket.assigns.test_op_run == "run-1"
+    end
   end
 end

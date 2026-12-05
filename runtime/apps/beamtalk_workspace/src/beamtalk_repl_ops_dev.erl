@@ -36,7 +36,7 @@ Extracted from beamtalk_repl_server.
 
 -doc """
 Handle complete/describe/show-codegen/methods/inherited-methods/list-classes/
-test/test-all/erlang-help/erlang-complete ops for the WebSocket transport —
+test/test-all/cancel-tests/erlang-help/erlang-complete ops for the WebSocket transport —
 encodes the term result to JSON at the edge.
 """.
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().
@@ -88,9 +88,12 @@ handle_term(<<"inherited-methods">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"list-classes">>, Params, _Msg, SessionPid) ->
     handle_list_classes(Params, SessionPid);
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
-    handle_test(Params);
-handle_term(<<"test-all">>, _Params, _Msg, _SessionPid) ->
-    run_test_op(undefined);
+    %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
+    beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_test(Params) end);
+handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_test_runs:run(run_param(Params), fun() -> run_test_op(undefined) end);
+handle_term(<<"cancel-tests">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_test_runs:cancel(run_param(Params));
 handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
     %% Discover loaded TestCase subclasses + their selectors for the
     %% cockpit's test-runner pane. Pure reflection over the class registry — runs
@@ -107,8 +110,8 @@ handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
      || T <- Discovered
     ],
     {value, #{<<"classes">> => Classes}};
-handle_term(<<"load-tests">>, _Params, _Msg, _SessionPid) ->
-    handle_load_tests();
+handle_term(<<"load-tests">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_test_runs:run(run_param(Params), fun handle_load_tests/0);
 handle_term(<<"describe">>, _Params, _Msg, _SessionPid) ->
     Ops = describe_ops(),
     BeamtalkVsnBin = beamtalk_version:app_vsn(beamtalk_workspace),
@@ -554,6 +557,11 @@ handle_list_classes(Params, SessionPid) ->
                     {class_list, Sorted}
             end
     end.
+
+%% BT-5728: the `run` id a test op can be stopped by (`beamtalk_repl_test_runs`).
+-spec run_param(map()) -> term().
+run_param(Params) ->
+    maps:get(<<"run">>, Params, undefined).
 
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
 handle_test(Params) ->

@@ -396,19 +396,6 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  List the workspace's resumable sessions through the `sessions` operation
-  (BT-5199). Answers `{:ok, [%{id: id}]}` or `{:error, reason}`.
-  """
-  def sessions do
-    case dispatch_simple("sessions", %{}) do
-      {:sessions, sessions} when is_list(sessions) -> {:ok, sessions}
-      {:error, reason} -> {:error, reason}
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
-    end
-  end
-
-  @doc """
   Check whether a workspace session pid is still alive (BT-2410 Wave 4).
 
   Used by the resume path: before re-binding a reconnecting LiveView to a session
@@ -426,23 +413,6 @@ defmodule BtAttach.Workspace do
     case rpc(:beamtalk_repl_ops, :session_alive, [session_pid]) do
       alive when is_boolean(alive) -> alive
       _ -> false
-    end
-  end
-
-  @doc """
-  Count the workspace-supervised sessions currently alive (BT-2410 Wave 4).
-
-  A read-only count of the session supervisor's active children
-  (`beamtalk_repl_ops:session_count/0`, BT-5202), used by the session-teardown
-  tests to assert that closing a LiveView (after the resume grace window) leaves
-  no orphaned session, even one whose shell is wedged. Returns the count for a
-  reachable workspace, or `{:error, {:unreachable, _}}` otherwise.
-  """
-  def session_count do
-    case rpc(:beamtalk_repl_ops, :session_count, []) do
-      count when is_integer(count) -> count
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -511,39 +481,6 @@ defmodule BtAttach.Workspace do
 
   defp optional_string(nil), do: nil
   defp optional_string(value), do: to_string(value)
-
-  @doc """
-  Snapshot the live supervision tree (ADR 0092) as a list of node maps.
-
-  `scope` is `"default"` (the workspace tree with runtime plumbing filtered — the
-  safe Read view, the `process-tree` operation) or `"system"` (everything,
-  including runtime internals — the privileged whole-node view, the
-  `process-tree-system` operation; RBAC gates the `processes_system` op to
-  Owners). The operations send `ProcessNavigation <scope> tree asDictionaries`
-  workspace-side (BT-5728), so the rows are the ones MCP's `supervision_tree`
-  shows; nothing is evaluated here. Returns `{:ok, rows}` (a list of
-  binary-keyed node maps) or `{:error, reason}`.
-  """
-  @spec supervision_tree(String.t()) :: {:ok, [map()]} | {:error, term()}
-  def supervision_tree("default"), do: rows_result(dispatch_browse("process-tree", %{}))
-  def supervision_tree("system"), do: rows_result(dispatch_browse("process-tree-system", %{}))
-
-  @doc """
-  Connected visible cluster nodes with shape-skew counts (ADR 0126 §8/§10,
-  BT-3605), through the `nodes` operation (BT-5728): `Node connected` with each
-  peer's `Node>>shapeSkew` (backed by `beamtalk_node_monitor:skew_count/1`,
-  BT-3633), the rows MCP's `nodes` tool shows. Returns `{:ok, rows}` (a list of
-  `%{"name" => ..., "skewCount" => ...}` maps) or `{:error, reason}`.
-
-  Deliberately distinct from `actors/1` (not defined here — `Node current
-  actors` stays local-node-only by design, see
-  docs/development/surface-parity.md).
-  """
-  @spec nodes() :: {:ok, [map()]} | {:error, term()}
-  def nodes, do: rows_result(dispatch_browse("nodes", %{}))
-
-  defp rows_result({:value, rows}) when is_list(rows), do: {:ok, rows}
-  defp rows_result(other), do: edit_error(other)
 
   # ── browse-surface: the System Browser data source (ADR 0096, BT-2488) ──────
 
@@ -1121,16 +1058,20 @@ defmodule BtAttach.Workspace do
   entry is `%{"name","class","status","detail"}` (`detail` is the assertion
   message for a failure, the reason for a skip, or `""`). Returns `{:error,
   reason}` on a dispatch failure or a structured test-run error.
+
+  `run` (BT-5728) is an id the run can be stopped by (`cancel_tests/1`), or
+  `nil` for a run that cannot be stopped.
   """
-  @spec run_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
-  def run_tests(class) when is_binary(class) or is_nil(class) do
-    {op, params} =
+  @spec run_tests(String.t() | nil, String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def run_tests(class, run \\ nil)
+      when (is_binary(class) or is_nil(class)) and (is_binary(run) or is_nil(run)) do
+    reply =
       case class do
-        nil -> {"test-all", %{}}
-        name -> {"test", %{"class" => name}}
+        nil -> dispatch_simple("test-all", %{"run" => run} |> without_nils())
+        name -> dispatch_simple("test", %{"class" => name, "run" => run} |> without_nils())
       end
 
-    case dispatch_simple(op, params) do
+    case reply do
       {:test_results, result} when is_map(result) ->
         {:ok, normalize_test_result(result)}
 
@@ -1156,11 +1097,12 @@ defmodule BtAttach.Workspace do
   it `:execute` (Owner-only) — the same gate `run_tests` uses.
 
   Returns `{:ok, %{"classes" => [binary], "errors" => [map], "summary" =>
-  binary}}` on success, or `{:error, reason}` on a dispatch failure.
+  binary}}` on success, or `{:error, reason}` on a dispatch failure. `run`
+  (BT-5728) is an id the load can be stopped by, as for `run_tests/2`.
   """
-  @spec load_tests() :: {:ok, map()} | {:error, term()}
-  def load_tests do
-    case dispatch_simple("load-tests", %{}) do
+  @spec load_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def load_tests(run \\ nil) when is_binary(run) or is_nil(run) do
+    case dispatch_simple("load-tests", %{"run" => run} |> without_nils()) do
       {:value, %{"classes" => _} = result} ->
         {:ok, result}
 
@@ -1177,6 +1119,27 @@ defmodule BtAttach.Workspace do
         {:error, {:unexpected_reply, other}}
     end
   end
+
+  @doc """
+  Stop the test run or load started with id `run` (`run_tests/2`,
+  `load_tests/1`) through the `cancel-tests` operation (BT-5728): the workspace
+  kills the process running it, and the waiting request answers an
+  `interrupted` error. A run that has not reached the workspace yet never
+  starts. Answers `{:ok, stopped}` (how many running processes were stopped, 0
+  when the run had already finished) or `{:error, reason}`.
+  """
+  @spec cancel_tests(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def cancel_tests(run) when is_binary(run) do
+    case dispatch_simple("cancel-tests", %{"run" => run}) do
+      {:value, %{"stopped" => stopped}} when is_integer(stopped) -> {:ok, stopped}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  # An absent param is left out, never sent as the string "nil" (`request_op/4`).
+  defp without_nils(params), do: Map.reject(params, fn {_key, value} -> is_nil(value) end)
 
   # Project a backend `TestResult` term (atom-keyed, live `tests` list) onto a
   # string-keyed wire map the LiveView can render directly.
@@ -1233,7 +1196,7 @@ defmodule BtAttach.Workspace do
   # `dispatch_browse/2`. Unlike `dispatch_browse/2`, which normalises everything
   # to `{:value, _} | {:error, _}`, this returns the op-result term VERBATIM (no
   # JSON edge): **callers own the op-specific term-shape match** (`list_tests/0`
-  # matches `{:value, _}`, `run_tests/1` matches `{:test_results, _}`). A new
+  # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
   # A whole test run is bounded by the suite, not a lookup (BT-5129); the other
   # simple ops (list/load) stay on the long tier.
@@ -1243,6 +1206,8 @@ defmodule BtAttach.Workspace do
   defp simple_op_timeout("close"), do: @rpc_interactive_timeout
   # BT-5202: interrupt keeps the single-lookup timeout it had as a direct call.
   defp simple_op_timeout("interrupt"), do: @rpc_timeout
+  # BT-5728: Stop runs on the LiveView process and must not hang it.
+  defp simple_op_timeout("cancel-tests"), do: @rpc_timeout
   defp simple_op_timeout(_op), do: @rpc_long_timeout
 
   # `session_pid` is `request/3`'s SessionPid: `self()` for the workspace-global
@@ -1480,26 +1445,6 @@ defmodule BtAttach.Workspace do
   @doc "Unsubscribe `pid` from the bindings-changed push stream via the facade."
   def unsubscribe_bindings(pid) when is_pid(pid) do
     rpc(:beamtalk_repl_subscriptions, :unsubscribe, [:bindings, pid])
-  end
-
-  @doc """
-  Subscribe the given `pid` (the LiveView process) to the workspace's actor
-  lifecycle push stream through the BT-2399 subscription facade (BT-5205).
-
-  Like the other streams this uses the facade's explicit-pid form. The `actors`
-  stream rides the SystemAnnouncer bus and pushes the native
-  `{:beamtalk_announcement, sub_ref, :ActorSpawned | :ActorStopped, handler,
-  event}` message when an actor starts or stops: a *refresh trigger*, after which
-  the subscriber re-reads `actors/0`. The bus prunes the subscription on dist
-  disconnect.
-  """
-  def subscribe_actors(pid) when is_pid(pid) do
-    rpc(:beamtalk_repl_subscriptions, :subscribe, [:actors, pid])
-  end
-
-  @doc "Unsubscribe `pid` from the actor lifecycle push stream via the facade."
-  def unsubscribe_actors(pid) when is_pid(pid) do
-    rpc(:beamtalk_repl_subscriptions, :unsubscribe, [:actors, pid])
   end
 
   @doc """
@@ -2018,32 +1963,6 @@ defmodule BtAttach.Workspace do
 
       other ->
         edit_error(other)
-    end
-  end
-
-  @doc """
-  Compile Beamtalk source (class and method definitions) into the live image
-  through the `load-source` operation, in the caller's session.
-
-  This is the facade's `load_source` capability. `source` is passed as a value,
-  never spliced into an expression. Returns `{:ok, classes, warnings}` where
-  `classes` are the loaded-class maps the operation answers and `warnings` are
-  `%{message, hint}` maps like `eval/2`'s, or `{:error, reason_term}` (a
-  structured `#beamtalk_error{}`, or `{:unreachable, _}`).
-  """
-  def load_source(session_pid, source) when is_pid(session_pid) and is_binary(source) do
-    case request_op("load-source", %{"source" => source}, session_pid, @rpc_long_timeout) do
-      {:loaded, classes, warnings} ->
-        {:ok, classes, Enum.map(warnings, &normalize_warning/1)}
-
-      {:error, reason} ->
-        {:error, reason}
-
-      {:badrpc, reason} ->
-        {:error, {:unreachable, reason}}
-
-      other ->
-        {:error, {:unexpected_reply, other}}
     end
   end
 
