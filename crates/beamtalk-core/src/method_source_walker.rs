@@ -37,7 +37,7 @@ use crate::ast::{
 };
 use crate::ast_walker::walk_expression;
 use crate::source_analysis::{
-    MethodSide, Span, SpanResolveError, lex_with_eof, parse, validate_selector_input,
+    MethodSide, Span, SpanResolveError, TokenKind, lex_with_eof, parse, validate_selector_input,
 };
 
 // ---------------------------------------------------------------------------
@@ -654,6 +654,43 @@ pub fn find_selector_send_spans(
         .collect())
 }
 
+/// Whether `new_selector` lexes as one selector, by the lexer itself (not a
+/// second copy of the selector grammar): exactly one identifier, exactly one
+/// binary selector, or only keyword tokens, covering the whole text with
+/// nothing between them. `validate_selector_input` lets through text such as
+/// `a:b`, `1abc` or `:run`, which lexes as something else: spliced as a
+/// method's selector, `a:b` would turn `greet => 1` into a keyword method with
+/// a new parameter `b` (BT-5728). A well-formed selector of another shape
+/// (`greet` to `foo:`) is still spliced and refused by the rewrite's compile
+/// check; a keyword selector's arity is checked below.
+fn lexes_as_one_selector(new_selector: &str) -> bool {
+    let tokens: Vec<_> = lex_with_eof(new_selector)
+        .into_iter()
+        .filter(|t| !t.kind().is_eof())
+        .collect();
+    let mut end = 0;
+    for token in &tokens {
+        if token.span().start() != end {
+            return false;
+        }
+        end = token.span().end();
+    }
+    if end as usize != new_selector.len() {
+        return false;
+    }
+    match tokens.as_slice() {
+        [] => false,
+        [t] if matches!(
+            t.kind(),
+            TokenKind::Identifier(_) | TokenKind::BinarySelector(_)
+        ) =>
+        {
+            true
+        }
+        ts => ts.iter().all(|t| matches!(t.kind(), TokenKind::Keyword(_))),
+    }
+}
+
 /// Refuse a rename's replacement selector that is not a selector
 /// ([`validate_selector_input`], the one rule): the selector resolvers return
 /// it as `new_text`, which a rewrite splices into source verbatim (BT-5728).
@@ -797,6 +834,10 @@ fn selector_send_spans_for_match(
     source: &str,
     new_selector: &str,
 ) -> Option<Vec<SelectorSendSpan>> {
+    if !lexes_as_one_selector(new_selector) {
+        // Not one selector: skip this occurrence, never splice it.
+        return None;
+    }
     match selector {
         MessageSelector::Keyword(parts) => {
             let new_parts = split_keyword_parts(new_selector);
@@ -924,6 +965,11 @@ pub fn find_definition_selector_spans(
         }
     };
 
+    if !lexes_as_one_selector(new_selector) {
+        // Not one selector (`a:b` would make a keyword method with a new
+        // parameter): the "shape mismatch" answer, never spliced.
+        return Ok(Vec::new());
+    }
     match &method.selector {
         MessageSelector::Keyword(parts) => {
             let new_parts = split_keyword_parts(new_selector);
@@ -1535,6 +1581,35 @@ mod tests {
             find_definition_selector_spans(src, "Vec", "+", "- x. evil", MethodSide::Instance)
                 .expect_err("refused");
         assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
+    }
+
+    #[test]
+    fn definition_spans_refuse_a_new_selector_that_is_not_one_selector() {
+        let src = "Object subclass: Counter\n  greet => 1\n  + other => self\n";
+        for (old, new) in [
+            ("greet", "a:b"),
+            ("greet", "1abc"),
+            ("greet", ":run"),
+            ("+", "+a"),
+        ] {
+            let spans =
+                find_definition_selector_spans(src, "Counter", old, new, MethodSide::Instance)
+                    .unwrap_or_default();
+            assert!(spans.is_empty(), "{old} -> {new}: {spans:?}");
+        }
+        // The lexer's own binary selectors are selectors.
+        let spans =
+            find_definition_selector_spans(src, "Counter", "+", "=:=", MethodSide::Instance)
+                .expect("resolves");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].new_text, "=:=");
+    }
+
+    #[test]
+    fn send_spans_skip_a_new_selector_that_is_not_one_selector() {
+        let src = "greet\n  ^self hello";
+        let occurrences = find_selector_send_spans(src, "hello", "a:b").expect("a selector");
+        assert!(occurrences.is_empty(), "{occurrences:?}");
     }
 
     #[test]

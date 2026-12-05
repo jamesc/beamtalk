@@ -420,7 +420,6 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
         'renameTo:', OldName, [<<"renameTo: #">>, atom_to_binary(NewName, utf8)]
     ),
     ok = beamtalk_refactor_support:require_class_responsive(ClassPid, OldName, 'renameTo:'),
-    ok = ensure_valid_class_name(OldName, NewName),
     ok = ensure_rename_collision_free(OldName, NewName),
     OldNameBin = atom_to_binary(OldName, utf8),
     %% The stdlib/dependency/dynamic classification comes from the workspace;
@@ -442,6 +441,7 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
                 )
         end,
     ok = ensure_class_renamable(OldName, Classification),
+    ok = ensure_valid_class_name(OldName, NewName),
     NewNameBin = atom_to_binary(NewName, utf8),
     {DefinitionSite, ReferenceSites} =
         discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
@@ -525,15 +525,17 @@ do_rename_and_rewrite(
 %% BT-5728: the new name is spliced into source (the declaration header, every
 %% subclass header and reference site), so a name that is not a class name
 %% could add code. The compiler's one rule decides (`is_valid_class_name`, the
-%% rule the MCP and LSP surfaces use), before any side effect. If the compiler
-%% cannot answer, the rename is refused rather than spliced unchecked.
+%% rule the MCP and LSP surfaces use), after the workspace classification and
+%% before any side effect. If the compiler cannot answer, the rename is refused
+%% rather than spliced unchecked; with no compiler at all, that is the same
+%% no-workspace refusal the classification gives.
 -spec ensure_valid_class_name(atom(), atom()) -> ok.
 ensure_valid_class_name(OldName, NewName) ->
     Result =
         try
             erlang:apply(beamtalk_compiler, validate_class_name, [NewName])
         catch
-            error:undef -> {error, workspace_unavailable, <<"no compiler is running">>}
+            error:undef -> beamtalk_capability:raise_no_workspace('renameTo:', OldName)
         end,
     case Result of
         ok ->

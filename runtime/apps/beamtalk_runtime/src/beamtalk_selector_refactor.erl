@@ -623,10 +623,32 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% `classRenameTo/2`'s `definition_rewrite_site/3`
                     %% already documents; degrade rather than block.
                     {ok, []};
-                {error, _Reason, _Message} ->
-                    %% The resolver's own `{error, Reason, Message}` shape
-                    %% (class/selector not found, ambiguous): the same gap.
-                    {ok, []}
+                {error, Reason, _Message} when
+                    Reason =:= class_not_found;
+                    Reason =:= selector_not_found;
+                    Reason =:= ambiguous
+                ->
+                    %% The resolver's own misses: the same gap.
+                    {ok, []};
+                {error, Reason, Message} ->
+                    %% The compiler could not answer (timeout, port down, a bad
+                    %% argument). Degrading would rename the self/super sends
+                    %% but not the definition, so refuse; nothing has changed.
+                    beamtalk_error:raise(
+                        beamtalk_error:with_message(
+                            beamtalk_error:new(
+                                runtime_error,
+                                binary_to_existing_atom(ClassNameBin, utf8),
+                                'renameSelector:to:'
+                            ),
+                            iolist_to_binary([
+                                <<"Cannot rename: the method definition could not be resolved (">>,
+                                atom_to_binary(Reason, utf8),
+                                <<"): ">>,
+                                Message
+                            ])
+                        )
+                    )
             end
     end.
 

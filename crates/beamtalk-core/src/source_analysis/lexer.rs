@@ -665,7 +665,7 @@ impl<'src> Lexer<'src> {
                     self.advance(); // =
                     self.advance(); // :
                     self.advance(); // =
-                    TokenKind::BinarySelector(EcoString::from("=:="))
+                    TokenKind::BinarySelector(EcoString::from(STRICT_EQUALITY_SELECTOR))
                 } else if self.peek_char_n(1) == Some('/') && self.peek_char_n(2) == Some('=') {
                     // `=/=` — strict inequality (ADR 0002)
                     self.advance(); // =
@@ -1587,6 +1587,11 @@ impl Iterator for Lexer<'_> {
 pub fn lex(source: &str) -> Vec<Token> {
     Lexer::new(source).collect()
 }
+
+/// `=:=`, the one binary selector the lexer builds from a character outside
+/// the binary-selector set (`:`, ADR 0002). Shared with
+/// [`super::is_valid_selector`] so the two agree.
+pub(crate) const STRICT_EQUALITY_SELECTOR: &str = "=:=";
 
 /// Convenience function to lex source into a vector of tokens including EOF.
 #[must_use]

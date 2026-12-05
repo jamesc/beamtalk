@@ -156,6 +156,11 @@ pub fn is_binary_selector_char(c: char) -> bool {
 /// selectors (LSP, MCP) must use [`validate_selector_input`] (which delegates
 /// here) so both the boolean rule and its error messages stay in one place.
 pub fn is_valid_selector(sel: &str) -> bool {
+    // The lexer's one binary selector outside the character set (`:` is not
+    // a binary-selector character): strict equality, ADR 0002.
+    if sel == lexer::STRICT_EQUALITY_SELECTOR {
+        return true;
+    }
     let mut chars = sel.chars();
     match chars.next() {
         None => false,
@@ -326,6 +331,9 @@ mod naming_tests {
         assert!(is_valid_selector(">="));
         assert!(is_valid_selector("**"));
         assert!(is_valid_selector("~="));
+        // The lexer's strict-equality selectors (ADR 0002), defined in stdlib.
+        assert!(is_valid_selector("=:="));
+        assert!(is_valid_selector("=/="));
     }
 
     #[test]
