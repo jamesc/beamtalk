@@ -1677,6 +1677,8 @@ eval_success_test_() ->
             {timeout, 30, fun trace_parity_binding_changed/0}},
         {"Character tagging makes no per-value type query (BT-5834)",
             fun tagging_makes_no_type_queries/0},
+        {"a non-local ^ result is not tagged by the last statement (BT-5851)",
+            fun early_return_result_not_tagged/0},
         {"trailing expressions after a class definition are tagged and announced",
             fun class_definition_trailing_statements_settled/0},
         {"compile_method on unrecorded class returns error", fun compile_method_unrecorded/0},
@@ -1940,6 +1942,9 @@ trace_parity_steps_match_plain_prefixes() ->
         ["a := 1", "a + 1", "b := 2"],
         ["s := \"hi\"", "s size", "s"],
         ["x := $A", "x", "x := 1", "x"],
+        %% BT-5851: from a statement holding a `^` (here not taken) on, no value
+        %% is tagged, in either mode.
+        ["c := $C", "false ifTrue: [^ 1]", "c"],
         ["#(1, 2, 3) inject: 0 into: [:acc :x | acc + x]"]
     ],
     lists:foreach(
@@ -2077,6 +2082,25 @@ tagging_makes_no_type_queries() ->
     ?assertMatch([{_, 1}, {_, 2}, {_, 3}, {_, {beamtalk_character, $D}}, {_, 5}], Steps),
     ?assertEqual({beamtalk_character, $E}, Plain),
     ?assertEqual([], Calls).
+
+%% BT-5851: `^` ends the eval with its own value, so the last statement's
+%% Character class must not tag it, in plain or traced eval.
+early_return_result_not_tagged() ->
+    Source = "#(65) do: [:e | ^ e]. $B",
+    ?assertEqual(65, plain_value(Source)),
+    ?assertMatch(
+        {ok, [{_, 65}], _, _, _}, beamtalk_repl_eval:do_eval_trace(Source, state0())
+    ),
+    %% A traced `^` taken in a later statement answers one step and keeps the
+    %% bindings it left: `c` was bound before it, `d` never was.
+    {ok, Steps, _, _, State} = beamtalk_repl_eval:do_eval_trace(
+        "c := 1. #(65) do: [:e | ^ e]. d := 2", state0()
+    ),
+    ?assertMatch([{_, 65}], Steps),
+    ?assertEqual(1, maps:get(c, beamtalk_repl_state:get_bindings(State))),
+    ?assertNot(maps:is_key(d, beamtalk_repl_state:get_bindings(State))),
+    %% Without the `^`, the same last statement is still tagged.
+    ?assertEqual({beamtalk_character, $B}, plain_value("#(65) do: [:e | e]. $B")).
 
 %% The trailing statements after an inline class definition are settled like a
 %% plain eval's: Character-tagged by their compile-time class and their

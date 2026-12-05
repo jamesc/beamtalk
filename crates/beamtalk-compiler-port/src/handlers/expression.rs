@@ -121,6 +121,42 @@ pub(crate) fn parse_and_check_expression(
     Ok((module, warnings, analysis))
 }
 
+/// `classes` (one per top-level statement of the REPL input `module`) with every
+/// class from the first statement holding a `^` that throws to the eval's
+/// non-local-return boundary onward set to `None` (BT-5851). Such a `^` ends
+/// the eval with its own value, so the value a plain eval answers, or a
+/// statement after it, may not be the statement's own: its static class says
+/// nothing about it, and the value is not Character-tagged. The `^` sites are
+/// the codegen's own (`block_facts::repl_eval_returns`), so the rule matches
+/// what the eval module does; like analysis, they are read from the
+/// normalised tree (`ast::normalize::normalised`), whose spans are the
+/// parsed tree's. Statements before the first such `^` keep their class:
+/// their values are their own in either mode.
+pub(crate) fn statement_classes_before_early_return(
+    module: &beamtalk_core::ast::Module,
+    mut classes: Vec<Option<String>>,
+) -> Vec<Option<String>> {
+    let normalised = beamtalk_core::ast::normalize::normalised(module);
+    let expressions: Vec<_> = normalised
+        .expressions
+        .iter()
+        .map(|s| s.expression.clone())
+        .collect();
+    let returns = beamtalk_core::semantic_analysis::block_facts::repl_eval_returns(&expressions);
+    let first_returning = expressions.iter().position(|statement| {
+        let span = statement.span();
+        returns
+            .iter()
+            .any(|ret| ret.start() >= span.start() && ret.end() <= span.end())
+    });
+    if let Some(first) = first_returning {
+        for class in classes.iter_mut().skip(first) {
+            *class = None;
+        }
+    }
+    classes
+}
+
 /// The variable a top-level statement assigns: `Some(name)` for `name := …`
 /// (including `name :: Type := …`), `None` for anything else — destructuring,
 /// field assignment, or a non-assignment.
@@ -321,9 +357,12 @@ fn compile_expression_request(
     // Character display, BT-5834), read from this compile's own analysis by
     // the completion resolver's rule.
     let step_assignments: Vec<Option<&str>> = expressions.iter().map(assigned_variable).collect();
-    let step_classes = beamtalk_language_service::queries::completion_provider::statement_classes(
+    let step_classes = statement_classes_before_early_return(
         &module,
-        &analysis.type_map,
+        beamtalk_language_service::queries::completion_provider::statement_classes(
+            &module,
+            &analysis.type_map,
+        ),
     );
     if mode == ExpressionMode::Trace {
         return match beamtalk_repl::codegen::generate_repl_expressions_traced_surfacing_verifier(
