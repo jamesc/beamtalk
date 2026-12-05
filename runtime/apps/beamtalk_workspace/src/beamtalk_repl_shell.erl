@@ -28,7 +28,7 @@ bindings while sharing access to actors and loaded modules.
     start_link/2,
     stop/1,
     eval/2,
-    eval_async/3,
+    eval_async/4,
     dispatch_async/5,
     eval_trace/2,
     interrupt/1,
@@ -141,10 +141,15 @@ message: `{eval_done, Value, Output, Warnings}`, `{eval_error, Reason, Output,
 Warnings}`, or — when the expression called `Program exit:` in this connected
 session — `{eval_script_exit, Code, Output, Warnings}`, after which the
 session shell stops.
+
+`#{trace => true}` evaluates in trace mode (the streaming counterpart of
+`eval_trace/2`): the successful terminal is then
+`{eval_trace_done, Steps, Output, Warnings}` instead of `{eval_done, …}`; the
+error and `Program exit:` terminals are unchanged.
 """.
--spec eval_async(pid(), string(), pid()) -> ok.
-eval_async(SessionPid, Expression, Subscriber) ->
-    gen_server:cast(SessionPid, {eval_async, Expression, Subscriber}).
+-spec eval_async(pid(), string(), pid(), #{trace => boolean()}) -> ok.
+eval_async(SessionPid, Expression, Subscriber, Opts) ->
+    gen_server:cast(SessionPid, {eval_async, Expression, Subscriber, Opts}).
 
 -doc """
 Dispatch a class entry method with streaming output (ADR 0099 §3).
@@ -154,7 +159,7 @@ than compiling an expression, run `ClassName selector` against the live image wi
 `Argv` (the program arguments as a `List(String)`) on a session eval worker.
 `SelectorBin` keeps its trailing `:` for the arity-1 keyword (`main:`) form.
 
-Streaming and termination mirror `eval_async/3` exactly — the `Subscriber`
+Streaming and termination mirror `eval_async/4` exactly — the `Subscriber`
 receives `{eval_out, Chunk}` chunks, then one terminal `{eval_done, …}`,
 `{eval_error, …}`, or `{eval_script_exit, Code, …}` message — so a connected
 `Program exit: N` ends this session while the shared node stays up, and the
@@ -667,20 +672,30 @@ handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
 -doc "Async eval with streaming subscriber".
-handle_cast({eval_async, Expression, Subscriber}, {SessionId, State, undefined}) ->
+handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undefined}) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
+    Trace = maps:get(trace, Opts, false) =:= true,
     touch_unattached(),
     {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed worker process context on the streaming path too
         %% so Session current behaves identically to the synchronous eval path.
         seed_session_context(Self, SessionId, SessionMeta),
-        Result = beamtalk_repl_eval:do_eval(Expression, State, Subscriber),
+        Result =
+            case Trace of
+                true -> beamtalk_repl_eval:do_eval_trace(Expression, State, Subscriber);
+                false -> beamtalk_repl_eval:do_eval(Expression, State, Subscriber)
+            end,
         Self ! {eval_result, self(), Result}
     end),
-    {noreply, {SessionId, State, {WorkerPid, MonRef, {async, Subscriber}}}};
+    From =
+        case Trace of
+            true -> {async_trace, Subscriber};
+            false -> {async, Subscriber}
+        end,
+    {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
 handle_cast(
-    {eval_async, _Expression, Subscriber}, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
+    {eval_async, _Expression, Subscriber, _Opts}, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     %% Already evaluating — reject concurrent eval
     Err = beamtalk_repl_errors:make(
@@ -1147,8 +1162,19 @@ announce_bindings_cleared(SessionId, Keys) ->
         Keys
     ).
 
--doc "Dispatch eval result to sync caller or async subscriber.".
+-doc """
+Dispatch eval result to sync caller or async subscriber. A trace-mode
+subscriber (`{async_trace, Subscriber}`) gets its success as
+`{eval_trace_done, Steps, Output, Warnings}`, so it can tell trace steps from
+a plain value.
+""".
 reply_eval({async, Subscriber}, Msg) ->
+    Subscriber ! Msg,
+    ok;
+reply_eval({async_trace, Subscriber}, {eval_done, Steps, Output, Warnings}) ->
+    Subscriber ! {eval_trace_done, Steps, Output, Warnings},
+    ok;
+reply_eval({async_trace, Subscriber}, Msg) ->
     Subscriber ! Msg,
     ok;
 reply_eval(From, {eval_done, Value, Output, Warnings}) ->

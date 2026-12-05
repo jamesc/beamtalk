@@ -35,8 +35,9 @@ handle_term(<<"sessions">>, _Params, _Msg, _SessionPid) ->
         undefined ->
             {sessions, []};
         _Sup ->
-            %% Report the protocol session ids — the values `resume` accepts —
-            %% not the shell pids (BT-5012).
+            %% Report the protocol session ids, not the shell pids (BT-5012).
+            %% Every supervised session is listed; `resume` accepts only the
+            %% ids the WebSocket handler registered, not a LiveView one.
             Children = supervisor:which_children(beamtalk_session_sup),
             Sessions = lists:filtermap(
                 fun
