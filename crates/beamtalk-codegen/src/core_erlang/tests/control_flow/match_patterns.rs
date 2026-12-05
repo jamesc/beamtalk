@@ -1127,10 +1127,10 @@ fn test_destructure_required_only_map_has_no_dictionary_check() {
 #[test]
 fn test_tuple_arm_excludes_reserved_tagged_tuples_on_every_arm_path() {
     let arms = [
-        ("all-native", "{a, b} -> #yes;"),
-        ("chain native", "#[p] -> #arr;\n      {a, b} -> #yes;"),
-        ("nested type", "{a, n :: Integer} -> #yes;"),
-        ("nested binary", "{a, <<b:8>>} -> #yes;"),
+        ("all-native", "{a, b, c, d} -> #yes;"),
+        ("chain native", "#[p] -> #arr;\n      {a, b, c, d} -> #yes;"),
+        ("nested type", "{a, b, c, n :: Integer} -> #yes;"),
+        ("nested binary", "{a, b, c, <<d:8>>} -> #yes;"),
     ];
     for (label, arm) in arms {
         let src = format!(
@@ -1141,13 +1141,7 @@ fn test_tuple_arm_excludes_reserved_tagged_tuples_on_every_arm_path() {
         assert_has(
             label,
             &code,
-            &[
-                "'is_record'(",
-                "'beamtalk_object'",
-                "'beamtalk_string'",
-                "'beamtalk_future'",
-                "'beamtalk_supervisor'",
-            ],
+            &["'is_record'(", "'beamtalk_object'", "'beamtalk_supervisor'"],
         );
     }
 }
@@ -1171,7 +1165,7 @@ fn test_tuple_arm_with_when_guard_composes_with_the_tuple_guard() {
         ("chain native", "#[p] -> #arr;\n      "),
     ] {
         let src = format!(
-            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {lead}{{a, b}} when: [a < 5] -> #yes;\n      _ -> #no\n    ]\n"
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {lead}{{a, b, c, d}} when: [a < 5] -> #yes;\n      _ -> #no\n    ]\n"
         );
         let code = codegen_named(&src, "foo");
         assert_compiles_through_erlc("foo", &code);
@@ -1181,4 +1175,27 @@ fn test_tuple_arm_with_when_guard_composes_with_the_tuple_guard() {
             &["'is_record'(", "'beamtalk_object'", "'is_number'("],
         );
     }
+}
+
+/// A tuple pattern only excludes the reserved tags of its own size: a
+/// 3-tuple has none, so its arm is unguarded; a 2-tuple excludes the size-2
+/// tags and not the size-4 ones.
+#[test]
+fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
+    let src = |arm: &str| {
+        format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {arm} -> #yes;\n      _ -> #no\n    ]\n"
+        )
+    };
+    let three = codegen_named(&src("{a, b, c}"), "foo");
+    assert_compiles_through_erlc("foo", &three);
+    assert_lacks("3-tuple", &three, &["is_record"]);
+    let two = codegen_named(&src("{a, b}"), "foo");
+    assert_compiles_through_erlc("foo", &two);
+    assert_has("2-tuple", &two, &["'beamtalk_string'", "'beamtalk_future'"]);
+    assert_lacks(
+        "2-tuple",
+        &two,
+        &["'beamtalk_object'", "'beamtalk_supervisor'"],
+    );
 }

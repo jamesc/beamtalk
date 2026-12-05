@@ -94,9 +94,20 @@ pub(in crate::core_erlang) fn guard_boolean_test(
 /// boolean_guard_tests_agree_with_the_case_renderers` runs it against
 /// [`CoreErlangGenerator::tuple_shape_test`].
 pub(super) fn unreserved_tuple_guard(subject: &Document<'static>) -> Document<'static> {
-    routing::reserved_tuple_tags().iter().fold(
+    and_all(
         form::call("erlang", "is_tuple", [subject.clone()]),
-        |acc, reserved| {
+        not_reserved_heads(subject, None),
+    )
+}
+
+/// `not is_record(V, Tag, Size)` for each reserved tag, only those of `size`
+/// when given: a tuple pattern has a fixed size, so a tag of another size can
+/// never match it.
+fn not_reserved_heads(subject: &Document<'static>, size: Option<usize>) -> Vec<Document<'static>> {
+    routing::reserved_tuple_tags()
+        .iter()
+        .filter(|reserved| size.is_none_or(|n| reserved.size as usize == n))
+        .map(|reserved| {
             let reserved_head = form::call(
                 "erlang",
                 "is_record",
@@ -106,16 +117,22 @@ pub(super) fn unreserved_tuple_guard(subject: &Document<'static>) -> Document<'s
                     leaf::int_lit(i64::from(reserved.size)),
                 ],
             );
-            let excluded = form::call("erlang", "not", [reserved_head]);
-            form::call("erlang", "and", [acc, excluded])
-        },
-    )
+            form::call("erlang", "not", [reserved_head])
+        })
+        .collect()
 }
 
-/// The clause guard a whole-arm tuple pattern needs so it does not match a
-/// reserved tagged tuple (BT-5853), or `None` when the pattern cannot match
-/// one: not a tuple pattern, or a first element that is a literal other than
-/// a reserved tag (`{#ok, v}`).
+fn and_all(first: Document<'static>, rest: Vec<Document<'static>>) -> Document<'static> {
+    rest.into_iter()
+        .fold(first, |acc, doc| form::call("erlang", "and", [acc, doc]))
+}
+
+/// The clause guard a whole-arm (or destructure) tuple pattern needs so it
+/// does not match a reserved tagged tuple (BT-5853), or `None` when the
+/// pattern cannot match one: not a tuple pattern, no reserved tag has its
+/// size, or its first element is a literal other than a reserved tag
+/// (`{#ok, v}`). The pattern itself already fixes `is_tuple` and the size, so
+/// only the reserved tags of that size are excluded.
 pub(in crate::core_erlang) fn top_level_tuple_arm_guard(
     match_var: &str,
     pattern: &Pattern,
@@ -133,7 +150,12 @@ pub(in crate::core_erlang) fn top_level_tuple_arm_guard(
             return None;
         }
     }
-    Some(unreserved_tuple_guard(&leaf::var(match_var.to_string())))
+    let mut heads = not_reserved_heads(&leaf::var(match_var.to_string()), Some(elements.len()));
+    if heads.is_empty() {
+        return None;
+    }
+    let first = heads.remove(0);
+    Some(and_all(first, heads))
 }
 
 /// The `when` guard of a native `match:` arm: the tuple guard of
