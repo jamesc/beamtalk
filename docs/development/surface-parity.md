@@ -169,7 +169,7 @@ flush implementation: MCP's `flush` tool and LiveView's "Save All to Disk" and
 per-row "Delete file" actions all dispatch it, and the destructive tier is
 applied only for a boolean `true` (anything else is refused, never read as
 false or true). `changes` lists the ChangeLog entries as wire-shaped maps for the
-Changes pane (at most 500, pending entries kept first, with `truncated`; BT-5728). `info` answers version, node, workspace id and the `autoflush`
+Changes pane (at most 500, pending entries kept first, with `truncated`; BT-5728); the pane says the list may be incomplete when `truncated` is true (BT-5791). `info` answers version, node, workspace id and the `autoflush`
 setting; LiveView's readiness probe and its autoflush read both use it, so
 `beamtalk_version:get` and `get_setting` are no longer called. The findings
 snapshot is the existing `reload-findings` op. LiveView no longer evaluates a

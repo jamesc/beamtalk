@@ -629,6 +629,12 @@
                     %{"phx-click" => "dismiss_notice", "phx-value-key" => "changes_error"}
                   }
                 />
+                <%!-- BT-5791: the workspace sends at most 500 ChangeLog
+                     entries, pending ones first; past that it says it cut. --%>
+                <p :if={@changes_truncated} class="muted-note changes-truncated">
+                  The workspace's change history is longer than it sends at once (500 entries,
+                  pending changes first), so this list may be incomplete.
+                </p>
                 <%= if @changes == [] do %>
                   <p class="muted-note">No pending changes. Save a method to record one.</p>
                 <% else %>

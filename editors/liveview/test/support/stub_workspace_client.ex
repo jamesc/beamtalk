@@ -459,8 +459,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       end)
       |> Enum.reverse()
 
-    derived ++ get(:extra_changes)
+    {:ok, derived ++ get(:extra_changes), get(:changes_truncated) == true}
   end
+
+  @doc "Test helper: make `change_history/0` report the workspace cut the list (BT-5791)."
+  def set_changes_truncated(truncated) when is_boolean(truncated),
+    do: put(:changes_truncated, truncated)
 
   @doc "Test helper: seed the net-vs-disk diff string for a `{class, selector}`."
   def set_change_diff(class, selector, diff) when is_binary(diff) do

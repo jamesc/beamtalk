@@ -2218,13 +2218,17 @@ defmodule BtAttach.Workspace do
   entries flagged `active` (current epoch, not orphaned, not yet flushed — the
   exact `Workspace changes` predicate) and render display rows newest-first.
 
-  Returns a list of row maps, or `{:error, reason}` if the workspace is
-  unreachable or returns an unexpected shape.
+  Returns `{:ok, rows, truncated}`: the list of row maps, and the workspace's
+  own `truncated` flag (BT-5791), true when it cut the history at 500 entries, so
+  the Changes pane can say the list may be incomplete. Returns
+  `{:error, reason}` if the workspace is unreachable or returns an unexpected
+  shape.
   """
   def change_history do
     case dispatch_browse("changes", %{}) do
-      {:value, %{"entries" => entries}} when is_list(entries) ->
-        entries |> Enum.map(&entry_from_wire/1) |> pending_rows()
+      {:value, %{"entries" => entries} = reply} when is_list(entries) ->
+        rows = entries |> Enum.map(&entry_from_wire/1) |> pending_rows()
+        {:ok, rows, Map.get(reply, "truncated", false) == true}
 
       {:error, _reason} = error ->
         error

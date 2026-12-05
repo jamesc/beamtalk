@@ -1346,7 +1346,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert [row] = Workspace.change_history()
+      assert {:ok, [row], false} = Workspace.change_history()
 
       assert %{
                class: "Counter",
@@ -1370,7 +1370,20 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"entries" => [entry]}}))
 
-      assert [%{selector: "(class)", side: nil}] = Workspace.change_history()
+      assert {:ok, [%{selector: "(class)", side: nil}], false} = Workspace.change_history()
+    end
+
+    test "change_history/0 carries the workspace's truncated flag (BT-5791)" do
+      entry = %{"className" => "Counter", "selector" => "inc", "active" => true}
+
+      mock_rpc(
+        decode_ok(
+          {:beamtalk_repl_ops, :request},
+          {:value, %{"entries" => [entry], "truncated" => true}}
+        )
+      )
+
+      assert {:ok, [%{class: "Counter"}], true} = Workspace.change_history()
     end
 
     test "change_history/0 surfaces a badrpc as unreachable" do
