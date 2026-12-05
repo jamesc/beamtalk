@@ -75,6 +75,9 @@ matches on the `beamtalk_error` record tag, so no shared `.hrl` is required.
 * `Output` is captured stdout (`binary()`); `Warnings` is `[binary()]`.
 * Errors are the structured `#beamtalk_error{}` record (tag `beamtalk_error`),
   the same record used everywhere else in the runtime for user-facing errors.
+  A reply from `request/3,4` carries its full display text in
+  `details.formatted` (`beamtalk_error:format/1`, computed on the workspace;
+  BT-5801), so a distribution-attached client renders it without a remote call.
   Every handler **returns** `{error, #beamtalk_error{}}` for user-facing
   failures — handlers never raise them across the seam. (The tracing ops'
   internal filter/export helpers raise a structured `#beamtalk_error{}`, but

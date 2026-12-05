@@ -155,6 +155,29 @@ request_equals_dispatch_test() ->
         {completions, []}, beamtalk_repl_ops:request(<<"complete">>, #{<<"code">> => <<>>}, self())
     ).
 
+with_formatted_text_edge_cases_test() ->
+    %% A record built without `details` still gets its text, never a crash.
+    NoDetails = #beamtalk_error{
+        kind = foo, class = 'X', selector = undefined, message = <<"Boom">>, hint = undefined
+    },
+    ?assertMatch(
+        {error, #beamtalk_error{details = #{formatted := <<"Boom">>}}},
+        beamtalk_repl_ops:with_formatted_text({error, NoDetails})
+    ),
+    %% Non-error replies pass through.
+    ?assertEqual({status, ok}, beamtalk_repl_ops:with_formatted_text({status, ok})).
+
+%% The one difference: an error from `request/3` also carries its formatted
+%% text (BT-5801).
+request_error_is_dispatch_error_plus_formatted_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode_map(#{<<"op">> => <<"no-such-op">>}),
+    {error, #beamtalk_error{details = Details} = Err} =
+        beamtalk_repl_ops:dispatch(<<"no-such-op">>, #{}, Msg, self()),
+    ?assertEqual(
+        {error, Err#beamtalk_error{details = Details#{formatted => beamtalk_error:format(Err)}}},
+        beamtalk_repl_ops:request(<<"no-such-op">>, #{}, self())
+    ).
+
 request_drops_envelope_keys_test() ->
     %% `op`, `id` and `session` are the frame's envelope, not params.
     Params = #{

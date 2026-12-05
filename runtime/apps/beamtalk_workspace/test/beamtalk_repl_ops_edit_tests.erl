@@ -478,8 +478,12 @@ revert_undoes_save() ->
         <<"EditOpsRevert">>, <<"v">>, <<"instance">>
     ),
     ?assertMatch({error, #beamtalk_error{kind = revert_not_possible}}, Direct),
+    %% The op reply also carries the formatted text (BT-5801).
+    {error, #beamtalk_error{details = Details} = DirectErr} = Direct,
     ?assertEqual(
-        Direct,
+        {error, DirectErr#beamtalk_error{
+            details = Details#{formatted => beamtalk_error:format(DirectErr)}
+        }},
         request(<<"revert-method">>, #{
             <<"class">> => <<"EditOpsRevert">>,
             <<"selector">> => <<"v">>,
