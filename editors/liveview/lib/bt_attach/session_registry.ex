@@ -113,56 +113,38 @@ defmodule BtAttach.SessionRegistry do
 
   Returns `{:resumed, session_id, session_pid}` when a live session is held for
   the token (the reconnect/resume path), or `:miss` when there is none (the
-  first-connect path, where the caller starts a fresh session and `register/3`s
+  first-connect path, where the caller starts a fresh session and `register/4`s
   it). A `nil` or non-binary token always misses, so a client that never sent a
-  token simply gets fresh, non-resumable sessions.
+  token simply gets fresh, non-resumable sessions. A session registered for any
+  other `author` (the signed-in user, BT-5805) also misses and stays as it is:
+  the caller starts a fresh session, and registering that closes the other
+  user's one, so a session never records one user's edits under another's name.
   """
-  @spec checkout(GenServer.server(), term()) ::
+  @spec checkout(GenServer.server(), term(), String.t()) ::
           {:resumed, String.t(), pid()} | :miss
-  def checkout(server \\ __MODULE__, token)
-  def checkout(_server, token) when not is_binary(token), do: :miss
-  def checkout(server, token), do: GenServer.call(server, {:checkout, token, nil})
+  def checkout(server \\ __MODULE__, token, author)
+  def checkout(_server, token, _author) when not is_binary(token), do: :miss
 
-  @doc """
-  `checkout/2` for the user `author` (BT-5805): a session registered for any
-  other author misses and stays as it is. The caller then starts a fresh
-  session, and registering it closes the other user's one.
-  """
-  @spec checkout_for(GenServer.server(), term(), String.t() | nil) ::
-          {:resumed, String.t(), pid()} | :miss
-  def checkout_for(server \\ __MODULE__, token, author)
-  def checkout_for(_server, token, _author) when not is_binary(token), do: :miss
-
-  def checkout_for(server, token, author),
+  def checkout(server, token, author) when is_binary(author),
     do: GenServer.call(server, {:checkout, token, author})
 
   @doc """
-  Record a freshly-started session for `token` and monitor its remote pid.
+  Record a freshly-started session for `token`, started for `author`, and
+  monitor its remote pid.
 
   Idempotent per token: registering a new session for a token that already holds
   one cancels the old entry's reap and closes the *previous* session, so a token
   never accumulates more than one live session (no leak if a client re-registers).
   """
-  @spec register(GenServer.server(), term(), String.t(), pid()) :: :ok
-  def register(server \\ __MODULE__, token, session_id, session_pid)
+  @spec register(GenServer.server(), term(), String.t(), pid(), String.t()) :: :ok
+  def register(server \\ __MODULE__, token, session_id, session_pid, author)
 
-  def register(_server, token, _session_id, _session_pid) when not is_binary(token), do: :ok
-
-  def register(server, token, session_id, session_pid)
-      when is_binary(session_id) and is_pid(session_pid) do
-    GenServer.call(server, {:register, token, session_id, session_pid, nil})
-  end
-
-  @doc "`register/4` recording the session's author, for `checkout_for/3` (BT-5805)."
-  @spec register_for(GenServer.server(), term(), String.t(), pid(), String.t() | nil) :: :ok
-  def register_for(server \\ __MODULE__, token, session_id, session_pid, author)
-
-  def register_for(_server, token, _session_id, _session_pid, _author)
+  def register(_server, token, _session_id, _session_pid, _author)
       when not is_binary(token),
       do: :ok
 
-  def register_for(server, token, session_id, session_pid, author)
-      when is_binary(session_id) and is_pid(session_pid) do
+  def register(server, token, session_id, session_pid, author)
+      when is_binary(session_id) and is_pid(session_pid) and is_binary(author) do
     GenServer.call(server, {:register, token, session_id, session_pid, author})
   end
 

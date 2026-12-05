@@ -68,7 +68,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
     # BT-5805: only a session started for this same signed-in user resumes; a
     # tab token another user left behind starts a fresh session (whose register
     # closes the old one), so edits are never recorded under the wrong name.
-    case token && SessionRegistry.checkout_for(token, meta.author) do
+    case token && SessionRegistry.checkout(token, meta.author) do
       {:resumed, session_id, pid} ->
         if Workspace.session_alive?(pid) and attach_resumed(pid) do
           {:ok, session_id, pid, :resumed}
@@ -124,7 +124,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
         # Register before binding so a crash mid-bind can't leak: the registry
         # owns the close, keyed by the tab token (a nil token simply skips
         # registration — that session is non-resumable and closed in terminate/2).
-        SessionRegistry.register_for(token, session_id, pid, meta.author)
+        SessionRegistry.register(token, session_id, pid, meta.author)
         {:ok, session_id, pid, :fresh}
 
       {:error, reason} ->

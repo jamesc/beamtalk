@@ -78,9 +78,12 @@ defmodule BtAttach.SessionTeardownTest do
     open_lv = liveview()
 
     :ok =
-      via(closed_lv, fn -> SessionRegistry.register(reg, "closed", "s-closed", closed_session) end)
+      via(closed_lv, fn ->
+        SessionRegistry.register(reg, "closed", "s-closed", closed_session, "a")
+      end)
 
-    :ok = via(open_lv, fn -> SessionRegistry.register(reg, "open", "s-open", open_session) end)
+    :ok =
+      via(open_lv, fn -> SessionRegistry.register(reg, "open", "s-open", open_session, "a") end)
 
     # terminate/2 of the closing tab: release arms the grace reap.
     :ok = via(closed_lv, fn -> SessionRegistry.release(reg, "closed") end)
@@ -88,7 +91,7 @@ defmodule BtAttach.SessionTeardownTest do
 
     assert_receive {:stop_session, ^closed_session}, 1_000
     refute_receive {:stop_session, ^open_session}, 4 * @reap_ms
-    assert {:resumed, "s-open", ^open_session} = SessionRegistry.checkout(reg, "open")
+    assert {:resumed, "s-open", ^open_session} = SessionRegistry.checkout(reg, "open", "a")
   end
 
   test "a graceful registry stop closes every live session before exit (BT-5129)" do
@@ -97,8 +100,8 @@ defmodule BtAttach.SessionTeardownTest do
     a = session()
     b = session()
     lv = liveview()
-    :ok = via(lv, fn -> SessionRegistry.register(name, "a", "s-a", a) end)
-    :ok = via(lv, fn -> SessionRegistry.register(name, "b", "s-b", b) end)
+    :ok = via(lv, fn -> SessionRegistry.register(name, "a", "s-a", a, "a") end)
+    :ok = via(lv, fn -> SessionRegistry.register(name, "b", "s-b", b, "a") end)
 
     :ok = stop_supervised(:graceful)
 
@@ -111,11 +114,11 @@ defmodule BtAttach.SessionTeardownTest do
     old_lv = liveview()
     new_lv = liveview()
 
-    :ok = via(old_lv, fn -> SessionRegistry.register(reg, "tab", "s-tab", sess) end)
+    :ok = via(old_lv, fn -> SessionRegistry.register(reg, "tab", "s-tab", sess, "a") end)
     :ok = via(old_lv, fn -> SessionRegistry.release(reg, "tab") end)
 
     assert {:resumed, "s-tab", ^sess} =
-             via(new_lv, fn -> SessionRegistry.checkout(reg, "tab") end)
+             via(new_lv, fn -> SessionRegistry.checkout(reg, "tab", "a") end)
 
     refute_receive {:stop_session, _}, 4 * @reap_ms
   end
@@ -123,7 +126,7 @@ defmodule BtAttach.SessionTeardownTest do
   test "a tab killed without terminate/2 still has its session stopped", %{reg: reg} do
     sess = session()
     lv = liveview()
-    :ok = via(lv, fn -> SessionRegistry.register(reg, "killed", "s-killed", sess) end)
+    :ok = via(lv, fn -> SessionRegistry.register(reg, "killed", "s-killed", sess, "a") end)
 
     Process.exit(lv, :kill)
 
