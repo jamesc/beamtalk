@@ -40,7 +40,10 @@ single-site class paths share; the loader modules call into this module from
 
 %% Why `recompile_users/4` could not move a load's classes to the reloaded
 %% protocol: a user did not compile, or a user's install failed.
--type recheck_failure() :: {compile, [{atom(), term()}]} | {install, atom(), term()}.
+%% For an install failure, `Unrestored` lists the classes whose rollback also
+%% failed, which may be left on the reloaded protocol (BT-5840).
+-type recheck_failure() ::
+    {compile, [{atom(), term()}]} | {install, atom(), term(), Unrestored :: [atom()]}.
 
 %%% ----------------------------------------------------------------------------
 %%% ADR 0127 §11 / BT-3593: atomic protocol reload fan-out
@@ -231,7 +234,11 @@ recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
                 %% wait for a protocol lock it cannot take in order. Its
                 %% classes were loaded, and so registered as users, before
                 %% that edit began, so a protocol reload finds them anyway.
-                error:{class_lock_busy, _} -> Result
+                %% That rests on the caller's locks, which this cannot check,
+                %% so when a protocol did change it says so (BT-5841).
+                error:{class_lock_busy, _} ->
+                    warn_recheck_skipped(ClassAtoms, Snapshot),
+                    Result
             end
     end;
 recheck_users(Result, _Classes, _Snapshot) ->
@@ -244,47 +251,85 @@ recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
             beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
         end,
         fun(_Held) ->
-            Current = protocol_snapshot(),
-            Changed = [
-                P
-             || P <- used_protocols(ClassAtoms),
-                maps:get(atom_to_binary(P, utf8), Snapshot, undefined) =/=
-                    maps:get(atom_to_binary(P, utf8), Current, undefined)
-            ],
+            Changed = changed_protocols(ClassAtoms, Snapshot),
             case Changed of
                 [] ->
                     Result;
                 _ ->
-                    Users = [
-                        C
-                     || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []
-                    ],
-                    case recompile_users(Users, Changed, Current, Snapshot) of
+                    Users = protocol_users(ClassAtoms),
+                    case recompile_users(Users, Changed, protocol_snapshot(), Snapshot) of
                         ok ->
                             ok;
                         {error, Failure} ->
-                            Warning = recheck_failure_warning(Users, Changed, Failure),
-                            ?LOG_WARNING(
-                                "Class load: ~ts",
-                                [Warning],
-                                #{
-                                    domain => [beamtalk, runtime],
-                                    users => Users,
-                                    protocols => Changed,
-                                    error => Failure
-                                }
-                            ),
-                            %% BT-5776: on the load's reply too, not only in the
-                            %% log. The load answers its own result, so the
-                            %% warning rides the reply-warning queue of the
-                            %% process that ran it: an eval's reply, or the
-                            %% session's `load-source`/`load-project` reply.
-                            beamtalk_refactor_support:note_changelog_result({warning, Warning})
+                            report_recheck_warning(
+                                recheck_failure_warning(Users, Changed, Failure),
+                                Users,
+                                Changed,
+                                #{error => Failure}
+                            )
                     end,
                     Result
             end
         end
     ).
+
+%% A recheck skipped for a busy lock (BT-5841): when a protocol the classes use
+%% changed since `Snapshot`, compared without the locks, the classes may not
+%% have its current provisions. Log it and put it on the load's reply, as a
+%% failed recheck is (BT-5776). Silent when nothing changed.
+-spec warn_recheck_skipped([atom()], #{binary() => string()}) -> ok.
+warn_recheck_skipped(ClassAtoms, Snapshot) ->
+    case changed_protocols(ClassAtoms, Snapshot) of
+        [] ->
+            ok;
+        Changed ->
+            Users = protocol_users(ClassAtoms),
+            Warning = iolist_to_binary([
+                <<"Loaded, but ">>,
+                class_names(Users),
+                <<" may not have the current provisions of ">>,
+                class_names(Changed),
+                <<
+                    ": the protocol was reloaded while the load compiled, and another edit held "
+                    "a lock the check needs.\nReload the classes (`ClassName reload`) to be sure."
+                >>
+            ]),
+            report_recheck_warning(Warning, Users, Changed, #{})
+    end.
+
+%% Log a recheck warning and put it on the load's reply too (BT-5776). The load
+%% answers its own result, so the warning rides the reply-warning queue of the
+%% process that ran it: an eval's reply, or the session's
+%% `load-source`/`load-project` reply.
+-spec report_recheck_warning(binary(), [atom()], [atom()], map()) -> ok.
+report_recheck_warning(Warning, Users, Protocols, Meta) ->
+    ?LOG_WARNING(
+        "Class load: ~ts",
+        [Warning],
+        Meta#{domain => [beamtalk, runtime], users => Users, protocols => Protocols}
+    ),
+    beamtalk_refactor_support:note_changelog_result({warning, Warning}).
+
+%% The classes of `ClassAtoms` that use a protocol.
+-spec protocol_users([atom()]) -> [atom()].
+protocol_users(ClassAtoms) ->
+    [C || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []].
+
+%% `A, B, C` for a warning.
+-spec class_names([atom()]) -> iolist().
+class_names(Atoms) ->
+    lists:join(<<", ">>, [atom_to_binary(A, utf8) || A <- Atoms]).
+
+%% The protocols any of `ClassAtoms` uses whose source differs from `Snapshot`.
+-spec changed_protocols([atom()], #{binary() => string()}) -> [atom()].
+changed_protocols(ClassAtoms, Snapshot) ->
+    Current = protocol_snapshot(),
+    [
+        P
+     || P <- used_protocols(ClassAtoms),
+        maps:get(atom_to_binary(P, utf8), Snapshot, undefined) =/=
+            maps:get(atom_to_binary(P, utf8), Current, undefined)
+    ].
 
 %% The protocols any of `ClassAtoms` uses, sorted.
 -spec used_protocols([atom()]) -> [atom()].
@@ -313,12 +358,12 @@ recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
                 {ok, _} ->
                     ok;
                 {error, Who, Reason, InstalledRev} ->
-                    rollback_fanout_installs(
+                    Unrestored = rollback_fanout_installs(
                         InstalledRev,
                         loaded_protocol_sources(ProtocolAtoms, Snapshot),
                         class_load_recheck
                     ),
-                    {error, {install, Who, Reason}}
+                    {error, {install, Who, Reason, Unrestored}}
             end;
         {error, Failures} ->
             {error, {compile, Failures}}
@@ -327,24 +372,42 @@ recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
 %% The user-visible warning for a recheck whose recompile failed (BT-5776):
 %% which classes kept which protocols' old provisions, and why. The load itself
 %% succeeded, so this says so rather than reusing the protocol reload's
-%% "nothing was loaded" error text.
+%% "nothing was loaded" error text. A class whose rollback failed after a
+%% failed install may run the reloaded provisions, so it is named apart
+%% (BT-5840).
 -spec recheck_failure_warning([atom()], [atom()], recheck_failure()) -> binary().
 recheck_failure_warning(Users, ProtocolAtoms, Failure) ->
-    Names = fun(Atoms) ->
-        lists:join(<<", ">>, [atom_to_binary(A, utf8) || A <- Atoms])
-    end,
-    {Why, Failures} =
+    Names = fun class_names/1,
+    {Why, Failures, Unrestored} =
         case Failure of
             {compile, CompileFailures} ->
-                {<<"not every class compiles against it">>, CompileFailures};
-            {install, Who, Reason} ->
-                {<<"installing a class against it failed">>, [{Who, Reason}]}
+                {<<"not every class compiles against it">>, CompileFailures, []};
+            {install, Who, Reason, NotRolledBack} ->
+                {<<"installing a class against it failed">>, [{Who, Reason}], NotRolledBack}
+        end,
+    Kept =
+        case Users -- Unrestored of
+            [] ->
+                [];
+            KeptUsers ->
+                [Names(KeptUsers), <<" kept the old provisions of ">>, Names(ProtocolAtoms)]
+        end,
+    Mixed =
+        case Unrestored of
+            [] ->
+                [];
+            _ ->
+                [
+                    [<<"; ">> || Kept =/= []],
+                    Names(Unrestored),
+                    <<" could not be rolled back and may run the reloaded provisions of ">>,
+                    Names(ProtocolAtoms)
+                ]
         end,
     iolist_to_binary([
         <<"Loaded, but ">>,
-        Names(Users),
-        <<" kept the old provisions of ">>,
-        Names(ProtocolAtoms),
+        Kept,
+        Mixed,
         <<": the protocol was reloaded while the load compiled, and ">>,
         Why,
         <<":\n">>,
@@ -637,7 +700,9 @@ install_protocol_fanout(
                     ),
                     {ok, AllClassNames};
                 {error, FailedWho, Reason, InstalledRev} ->
-                    rollback_fanout_installs(InstalledRev, OldProtocolSources, protocol_reload),
+                    _ = rollback_fanout_installs(
+                        InstalledRev, OldProtocolSources, protocol_reload
+                    ),
                     {error, protocol_reload_install_failed_error(FailedWho, Reason)}
             end
     end.
@@ -673,14 +738,17 @@ install_fanout_users(
 %% each was prepended as it installed), most-recently-installed first — an
 %% arbitrary but deterministic choice, since these installs are independent
 %% modules with no ordering dependency on one another once each is captured.
+%% Answers the classes (or `protocol`) whose rollback failed and that may stay
+%% on the code just installed (BT-5840), each once, in rollback order.
 -spec rollback_fanout_installs(
     [tuple()], #{binary() => string() | undefined}, rollback_context()
-) -> ok.
+) -> [protocol | atom()].
 rollback_fanout_installs(InstalledRev, OldProtocolSources, Context) ->
-    lists:foreach(
-        fun(Installed) -> rollback_one_install(Installed, OldProtocolSources, Context) end,
-        InstalledRev
-    ).
+    lists:usort([
+        Who
+     || Installed <- InstalledRev,
+        {not_restored, Who} <- [rollback_one_install(Installed, OldProtocolSources, Context)]
+    ]).
 
 %% Roll the just-installed protocol module back to whichever of its
 %% (possibly several) protocol names had a previously-tracked source. A name
@@ -689,9 +757,9 @@ rollback_fanout_installs(InstalledRev, OldProtocolSources, Context) ->
 %% accepted-limitation shape this module's other rollback paths already
 %% document for a first-ever install.
 -spec rollback_one_install(tuple(), #{binary() => string() | undefined}, rollback_context()) ->
-    ok.
+    ok | {not_restored, protocol | atom()}.
 rollback_one_install({protocol, Path, _ClassNames}, OldProtocolSources, Context) ->
-    lists:foreach(
+    Results = lists:map(
         fun
             ({_NameBin, undefined}) ->
                 ok;
@@ -719,7 +787,11 @@ rollback_one_install({protocol, Path, _ClassNames}, OldProtocolSources, Context)
                 end
         end,
         maps:to_list(OldProtocolSources)
-    );
+    ),
+    case lists:member({not_restored, protocol}, Results) of
+        true -> {not_restored, protocol};
+        false -> ok
+    end;
 rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context) ->
     ClassNameBin = beamtalk_repl_loader_support:normalize_class_source_key(ClassAtom),
     case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
@@ -785,7 +857,8 @@ filter_defined(Sources) ->
 %% module. `Who` is left on whatever code this reload most recently
 %% installed for it; a further-degraded image from here is the same accepted
 %% residual this module's other rollback paths already carry.
--spec log_rollback_failure(protocol | atom(), term(), rollback_context()) -> ok.
+-spec log_rollback_failure(protocol | atom(), term(), rollback_context()) ->
+    {not_restored, protocol | atom()}.
 log_rollback_failure(Who, Reason, Context) ->
     What =
         case Context of
@@ -797,7 +870,7 @@ log_rollback_failure(Who, Reason, Context) ->
         [Who, What],
         #{domain => [beamtalk, runtime], who => Who, reason => Reason, context => Context}
     ),
-    ok.
+    {not_restored, Who}.
 
 %% Structured refusal for reloading a stdlib protocol file — mirrors
 %% `beamtalk_repl_eval:stdlib_method_read_only_error/2`'s class-level
