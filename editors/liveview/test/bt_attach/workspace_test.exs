@@ -139,6 +139,19 @@ defmodule BtAttach.WorkspaceTest do
       assert Workspace.format_flush_summary(summary) == "Flushed 1 change(s) across 1 file(s)"
     end
 
+    test "a summary's warnings are listed after the counts (BT-5776)" do
+      summary = %{
+        "flushed" => 1,
+        "files" => ["a.bt"],
+        "skipped" => [],
+        "conflicts" => [],
+        "warnings" => ["Loaded, but Shape kept the old provisions of Greeting."]
+      }
+
+      assert Workspace.format_flush_summary(summary) ==
+               "Flushed 1 change(s) across 1 file(s) · Warning: Loaded, but Shape kept the old provisions of Greeting."
+    end
+
     test "an unexpected non-map shape degrades to inspect/1 rather than crashing" do
       assert Workspace.format_flush_summary({:error, :boom}) == "{:error, :boom}"
     end
