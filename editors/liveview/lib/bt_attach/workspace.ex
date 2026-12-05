@@ -114,6 +114,9 @@ defmodule BtAttach.Workspace do
   # unbounded call became a 60 s cut-off. Runs are off-process (`tests_running`).
   @rpc_test_run_timeout 600_000
 
+  # The ChangeLog author of the editor's saves, removals and renames.
+  @editor_author "liveview"
+
   @doc "The timeout (ms) an eval's workspace call waits."
   def rpc_eval_timeout, do: @rpc_eval_timeout
 
@@ -443,45 +446,34 @@ defmodule BtAttach.Workspace do
   Snapshot the live supervision tree (ADR 0092) as a list of node maps.
 
   `scope` is `"default"` (the workspace tree with runtime plumbing filtered — the
-  safe Read view) or `"system"` (everything, including runtime internals — the
-  privileged whole-node view; RBAC gates the `processes_system` op to Owners).
-  Surfaced through the shared eval seam so the structured node data is identical
-  to every other surface. Returns `{:ok, nodes}` (a list of node maps) or
-  `{:error, reason}`.
+  safe Read view, the `process-tree` operation) or `"system"` (everything,
+  including runtime internals — the privileged whole-node view, the
+  `process-tree-system` operation; RBAC gates the `processes_system` op to
+  Owners). The operations send `ProcessNavigation <scope> tree asDictionaries`
+  workspace-side (BT-5728), so the rows are the ones MCP's `supervision_tree`
+  shows; nothing is evaluated here. Returns `{:ok, rows}` (a list of
+  binary-keyed node maps) or `{:error, reason}`.
   """
-  @spec supervision_tree(pid(), String.t()) :: {:ok, term()} | {:error, term()}
-  def supervision_tree(session_pid, scope)
-      when is_pid(session_pid) and scope in ["default", "system"] do
-    expression = "ProcessNavigation #{scope} tree asDictionaries"
-
-    case eval(session_pid, expression) do
-      {:ok, value, _output, _warnings} -> {:ok, value}
-      {:error, reason, _output, _warnings} -> {:error, reason}
-    end
-  end
+  @spec supervision_tree(String.t()) :: {:ok, [map()]} | {:error, term()}
+  def supervision_tree("default"), do: rows_result(dispatch_browse("process-tree", %{}))
+  def supervision_tree("system"), do: rows_result(dispatch_browse("process-tree-system", %{}))
 
   @doc """
   Connected visible cluster nodes with shape-skew counts (ADR 0126 §8/§10,
-  BT-3605). Built from `Node connected` and `Node>>shapeSkew` (backed by
-  `beamtalk_node_monitor:skew_count/1`, BT-3633), reached through the
-  same eval seam as `supervision_tree/2` above, so the structured node/skew
-  data is identical to the REPL and MCP surfaces. Returns `{:ok, rows}` (a
-  list of `%{"name" => ..., "skewCount" => ...}` maps) or `{:error, reason}`.
+  BT-3605), through the `nodes` operation (BT-5728): `Node connected` with each
+  peer's `Node>>shapeSkew` (backed by `beamtalk_node_monitor:skew_count/1`,
+  BT-3633), the rows MCP's `nodes` tool shows. Returns `{:ok, rows}` (a list of
+  `%{"name" => ..., "skewCount" => ...}` maps) or `{:error, reason}`.
 
   Deliberately distinct from `actors/1` (not defined here — `Node current
   actors` stays local-node-only by design, see
   docs/development/surface-parity.md).
   """
-  @spec nodes(pid()) :: {:ok, term()} | {:error, term()}
-  def nodes(session_pid) when is_pid(session_pid) do
-    case eval(
-           session_pid,
-           "Node connected collect: [:n | \#{#name => n name, #skewCount => (n shapeSkew ifOk: [:c | c] ifError: [:e | 0])}]"
-         ) do
-      {:ok, value, _output, _warnings} -> {:ok, value}
-      {:error, reason, _output, _warnings} -> {:error, reason}
-    end
-  end
+  @spec nodes() :: {:ok, [map()]} | {:error, term()}
+  def nodes, do: rows_result(dispatch_browse("nodes", %{}))
+
+  defp rows_result({:value, rows}) when is_list(rows), do: {:ok, rows}
+  defp rows_result(other), do: edit_error(other)
 
   # ── browse-surface: the System Browser data source (ADR 0096, BT-2488) ──────
 
@@ -1855,7 +1847,7 @@ defmodule BtAttach.Workspace do
       "selector" => selector,
       "source" => source,
       "side" => side,
-      "author" => "liveview",
+      "author" => @editor_author,
       "author_kind" => "human"
     }
 
@@ -1994,6 +1986,92 @@ defmodule BtAttach.Workspace do
         {:error, {:unexpected_reply, other}}
     end
   end
+
+  # ── Structural refactors (BT-5728) ───────────────────────────────────────
+
+  @doc """
+  Remove a method from a class (`removeSelector:`, ADR 0112) through the
+  `remove-method` operation: `side` `"class"` removes the class-side method. The
+  names are params, never spliced into Beamtalk source; the workspace looks the
+  class up and runs the primitive `removeSelector:` runs, so the refusal
+  (`selector_not_found`, …) and the ChangeLog entry are the message's.
+
+  Returns `{:ok, warnings}` — `warnings` lists why the removal's ChangeLog entry
+  could not be recorded (empty when it was) — or `{:error, reason_term}`.
+  """
+  @spec remove_method(String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def remove_method(class, selector, side \\ "instance")
+      when is_binary(class) and is_binary(selector) and side in ["instance", "class"] do
+    refactor_result(
+      dispatch_browse("remove-method", %{
+        "class" => class,
+        "selector" => selector,
+        "side" => side,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Remove a class from memory (`removeFromSystem`, ADR 0113) through the
+  `remove-class` operation; its file is deleted by a later confirmed flush.
+  Returns as `remove_method/3` does.
+  """
+  @spec remove_class(String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def remove_class(class) when is_binary(class) do
+    refactor_result(
+      dispatch_browse("remove-class", %{
+        "class" => class,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Rename a class (`renameTo:`, ADR 0114) through the `rename-class` operation.
+  Returns as `remove_method/3` does.
+  """
+  @spec rename_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def rename_class(class, new_name) when is_binary(class) and is_binary(new_name) do
+    refactor_result(
+      dispatch_browse("rename-class", %{
+        "class" => class,
+        "new_name" => new_name,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Rename a method (`renameSelector:to:`, ADR 0114) through the `rename-method`
+  operation: `side` `"class"` renames the class-side method. Returns as
+  `remove_method/3` does.
+  """
+  @spec rename_method(String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def rename_method(class, selector, new_selector, side \\ "instance")
+      when is_binary(class) and is_binary(selector) and is_binary(new_selector) and
+             side in ["instance", "class"] do
+    refactor_result(
+      dispatch_browse("rename-method", %{
+        "class" => class,
+        "selector" => selector,
+        "new_selector" => new_selector,
+        "side" => side,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  defp refactor_result({:value, %{} = value}),
+    do: {:ok, value |> Map.get("warnings", []) |> Enum.map(&to_string/1)}
+
+  defp refactor_result(other), do: edit_error(other)
 
   # The runtime accepts `:instance` / `:class` as well as the wire binaries.
   defp side_param(side) when is_nil(side), do: nil

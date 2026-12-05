@@ -426,26 +426,50 @@ async fn list_actors_error() {
 
 // --- supervision_tree ---
 
+/// BT-5728: the snapshot is the `process-tree` operation, answered as JSON
+/// rows; nothing is evaluated.
 #[tokio::test]
 async fn supervision_tree_default_scope() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("#()"))).await;
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "process-tree"}),
+        serde_json::json!({"value": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}]}),
+    ))
+    .await;
     let result = mcp
         .supervision_tree(Parameters(SupervisionTreeParams { scope: None }))
         .await
         .unwrap();
-    assert_eq!(result.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("\"pid\": \"<0.1.0>\""));
 }
 
 #[tokio::test]
 async fn supervision_tree_system_scope() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("#()"))).await;
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "process-tree-system"}),
+        serde_json::json!({"value": []}),
+    ))
+    .await;
     let result = mcp
         .supervision_tree(Parameters(SupervisionTreeParams {
             scope: Some("system".to_string()),
         }))
         .await
         .unwrap();
-    assert_eq!(result.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+}
+
+/// BT-5728: the node list is the `nodes` operation; nothing is evaluated.
+#[tokio::test]
+async fn nodes_dispatches_the_nodes_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "nodes"}),
+        serde_json::json!({"value": [{"name": "peer@host", "skewCount": 2}]}),
+    ))
+    .await;
+    let result = mcp.nodes().await.unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("peer@host"));
 }
 
 #[tokio::test]

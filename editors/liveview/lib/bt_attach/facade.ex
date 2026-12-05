@@ -51,6 +51,14 @@ defmodule BtAttach.Facade do
     # ChangeLog mutation), so they are `:execute` — Owner-only, like `save`.
     new_class: :execute,
     revert: :execute,
+    # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
+    # the structural-refactor wire op of the same name. They change the image
+    # and append a ChangeLog entry, so they are `:execute` — Owner-only, like
+    # `save`.
+    remove_method: :execute,
+    remove_class: :execute,
+    rename_class: :execute,
+    rename_method: :execute,
     flush: :execute,
     # BT-2590: read the workspace `autoflush` setting (ADR 0082 Phase 4) so the
     # cockpit can skip a redundant post-save git refresh when autoflush is off
@@ -243,11 +251,10 @@ defmodule BtAttach.Facade do
   #   * a list: the wire operations the op sends;
   #   * `:local`: no wire operation, so nothing to check. A push-stream
   #     subscription (the subscription facade), or a term API that is not a wire
-  #     op (session bindings, BT-2369);
-  #   * `:fixed_eval`: `eval` of an expression this module builds, with no
-  #     caller text in it (`ProcessNavigation ... tree`, `Node connected ...`).
-  #     It is not `eval`'s class: the caller cannot run code through it, and
-  #     `processes_system` is held to `:execute` on its own account (ADR 0092).
+  #     op (session bindings, BT-2369).
+  #
+  # No op evaluates Beamtalk source built here (BT-5728): the supervision tree,
+  # the node list and the remove/rename actions are wire ops of their own.
   @wire_ops %{
     eval: ["eval"],
     interrupt: ["interrupt"],
@@ -255,6 +262,10 @@ defmodule BtAttach.Facade do
     save: ["save-method"],
     new_class: ["save-class"],
     revert: ["revert-method"],
+    remove_method: ["remove-method"],
+    remove_class: ["remove-class"],
+    rename_class: ["rename-class"],
+    rename_method: ["rename-method"],
     flush: ["flush"],
     autoflush: ["info"],
     reload: ["reload-file"],
@@ -262,9 +273,9 @@ defmodule BtAttach.Facade do
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     actors: ["actors"],
-    processes: :fixed_eval,
-    processes_system: :fixed_eval,
-    nodes: :fixed_eval,
+    processes: ["process-tree"],
+    processes_system: ["process-tree-system"],
+    nodes: ["nodes"],
     sessions: ["sessions"],
     complete: ["complete"],
     hover: ["hover"],
@@ -312,11 +323,10 @@ defmodule BtAttach.Facade do
   }
 
   @doc """
-  What `op` dispatches in the runtime: the wire operations it sends, `:local` (no
-  wire operation) or `:fixed_eval` (an expression this module builds). `nil` for an
-  op outside the vocabulary. See `@wire_ops`.
+  What `op` dispatches in the runtime: the wire operations it sends, or `:local`
+  (no wire operation). `nil` for an op outside the vocabulary. See `@wire_ops`.
   """
-  @spec wire_ops(atom()) :: [String.t()] | :local | :fixed_eval | nil
+  @spec wire_ops(atom()) :: [String.t()] | :local | nil
   def wire_ops(op), do: Map.get(@wire_ops, op)
 
   @doc "The full authorized op vocabulary (catalog keys)."
@@ -404,14 +414,15 @@ defmodule BtAttach.Facade do
   # ADR 0092: the supervision-tree snapshot. `processes` is the default-scope
   # Read view (runtime plumbing filtered); `processes_system` is the privileged
   # whole-node view, gated to Owners by the :execute capability above.
-  defp invoke(:processes, %{session_pid: pid}, _ctx),
-    do: client().supervision_tree(pid, "default")
+  # BT-5728: each is the wire op of its own (`process-tree`,
+  # `process-tree-system`), not an `eval` of an expression built here.
+  defp invoke(:processes, _params, _ctx), do: client().supervision_tree("default")
 
-  defp invoke(:processes_system, %{session_pid: pid}, _ctx),
-    do: client().supervision_tree(pid, "system")
+  defp invoke(:processes_system, _params, _ctx), do: client().supervision_tree("system")
 
-  # ADR 0126 §8/§10 (BT-3605): connected visible nodes + shape-skew counts.
-  defp invoke(:nodes, %{session_pid: pid}, _ctx), do: client().nodes(pid)
+  # ADR 0126 §8/§10 (BT-3605): connected visible nodes + shape-skew counts,
+  # through the `nodes` wire op (BT-5728).
+  defp invoke(:nodes, _params, _ctx), do: client().nodes()
 
   # ADR 0096 (BT-2488): the four System Browser browse ops. Each returns a
   # `{:value, json_value}` live term (the wire-shaped browse rows) verbatim —
@@ -712,6 +723,47 @@ defmodule BtAttach.Facade do
       do: client().revert(class, selector, Map.get(params, :side)),
       else: {:error, :invalid_params}
   end
+
+  # BT-5728: the editor's Remove / Rename actions. The class and selector names
+  # travel as params of the matching wire op; nothing is spliced into Beamtalk
+  # source. `side` is `"instance"` (the default) or `"class"`; anything else, or
+  # a non-binary name, is `:invalid_params` with no dist call.
+  defp invoke(:remove_method, %{class: class, selector: selector} = params, _ctx) do
+    side = Map.get(params, :side, "instance")
+
+    if is_binary(class) and is_binary(selector) and side in ["instance", "class"],
+      do: client().remove_method(class, selector, side),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:remove_class, %{class: class}, _ctx) do
+    if is_binary(class), do: client().remove_class(class), else: {:error, :invalid_params}
+  end
+
+  defp invoke(:rename_class, %{class: class, new_name: new_name}, _ctx) do
+    if is_binary(class) and is_binary(new_name),
+      do: client().rename_class(class, new_name),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(
+         :rename_method,
+         %{class: class, selector: selector, new_selector: new_selector} = params,
+         _ctx
+       ) do
+    side = Map.get(params, :side, "instance")
+
+    if is_binary(class) and is_binary(selector) and is_binary(new_selector) and
+         side in ["instance", "class"],
+       do: client().rename_method(class, selector, new_selector, side),
+       else: {:error, :invalid_params}
+  end
+
+  # A refactor op missing a required name is a bad request too, not an
+  # unsupported op.
+  defp invoke(op, _params, _ctx)
+       when op in [:remove_method, :remove_class, :rename_class, :rename_method],
+       do: {:error, :invalid_params}
 
   defp invoke(:subscribe_transcript, %{pid: pid}, _ctx), do: client().subscribe_transcript(pid)
   defp invoke(:subscribe_bindings, %{pid: pid}, _ctx), do: client().subscribe_bindings(pid)

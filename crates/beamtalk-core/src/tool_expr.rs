@@ -153,41 +153,10 @@ pub fn flush_expr_with_confirm_destructive(
     }
 }
 
-/// Build the Beamtalk expression for the `remove_class` MCP tool (ADR 0113
-/// Phase 4) — wraps `Behaviour>>removeFromSystem` (gains its
-/// own `kind: #'remove-class'` ChangeLog-logging fix in ADR 0113 Phase 1).
-///
-/// Two statements, period-separated (`docs/learning/07-blocks.md`'s
-/// statement-separator convention, not block-scoped here): the first removes
-/// the class from memory (refusing stdlib/subclassed classes,
-/// unchanged by ADR 0113); the second looks up and returns the resulting
-/// `remove-class` `ChangeEntry` the removal just appended, so the tool's
-/// response reports the entry's `flushable` state directly rather than the
-/// bare `nil` `removeFromSystem` itself returns. The lookup is unconditional
-/// after a successful removal — ADR 0113 "Fixing `removeFromSystem`'s
-/// missing `ChangeLog` entry" establishes the entry always exists once
-/// `removeFromSystem` succeeds, so `last` never runs against an empty
-/// collection here. Nothing is written to disk by this expression alone —
-/// see `flush_expr_with_confirm_destructive` for the required follow-up
-/// Tier-2 flush step.
-///
-/// `class` is interpolated unescaped — see the module docs' "Caller
-/// responsibility" note; the caller must validate it first.
-pub fn remove_class_expr(class: &str) -> String {
-    format!(
-        "{class} removeFromSystem. \
-         (Workspace changes select: [:e | e isRemoveClass and: [e className =:= #{class}]]) last"
-    )
-}
-
-/// Build the Beamtalk expression for the `rename_class` MCP tool (ADR 0114
-/// Phase 5) — wraps `Behaviour>>renameTo:` (ADR 0114 Phase 2).
-///
-/// Unlike [`remove_class_expr`], no follow-up `ChangeLog` lookup is chained
-/// on: `renameTo:` (return type `Behaviour`) already returns the renamed
-/// class itself, a useful response value on its own — `removeFromSystem`
-/// (the operation `remove_class_expr` wraps) returns `nil`, which is why
-/// that one needs the extra lookup and this one doesn't.
+/// Build the Beamtalk expression for the REPL `:rename-class` meta-command
+/// (ADR 0114 Phase 5) — wraps `Behaviour>>renameTo:` (ADR 0114 Phase 2). The
+/// MCP `rename_class` tool sends the `rename-class` operation instead
+/// (BT-5728).
 ///
 /// `class` and `new_name` are interpolated unescaped — see the module docs'
 /// "Caller responsibility" note; the caller must validate both first.
@@ -195,9 +164,10 @@ pub fn rename_class_expr(class: &str, new_name: &str) -> String {
     format!("{class} renameTo: #{new_name}")
 }
 
-/// Build the Beamtalk expression for the `rename_method` MCP tool (ADR 0114
-/// Phase 5) — wraps `Behaviour>>renameSelector:to:` (ADR 0114 Phase
-/// 3). Instance-side only — sent to a bare class name, this always
+/// Build the Beamtalk expression for the REPL `:rename-method` meta-command
+/// (ADR 0114 Phase 5) — wraps `Behaviour>>renameSelector:to:` (ADR 0114
+/// Phase 3); the MCP `rename_method` tool sends the `rename-method` operation
+/// instead (BT-5728). Instance-side only — sent to a bare class name, this always
 /// touches the instance-side method table; a class-side rename needs a
 /// direct `Counter class renameSelector: ... to: ...` eval, the same
 /// chokepoint limitation `remove_method_expr` has (`docs/development/
@@ -358,15 +328,6 @@ mod tests {
         assert_eq!(
             flush_expr_with_confirm_destructive(FlushFilter::Kind("remove-class"), true),
             "Workspace flush: #'remove-class' confirmDestructive: true",
-        );
-    }
-
-    #[test]
-    fn remove_class_expr_compiles_remove_from_system_then_entry_lookup() {
-        assert_eq!(
-            remove_class_expr("Counter"),
-            "Counter removeFromSystem. \
-             (Workspace changes select: [:e | e isRemoveClass and: [e className =:= #Counter]]) last",
         );
     }
 
