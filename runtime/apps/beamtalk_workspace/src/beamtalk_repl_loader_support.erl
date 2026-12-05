@@ -32,6 +32,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     module_class_keys/1,
     with_module_classes_locked/2,
     with_module_classes_locked/3,
+    with_discovered_module_classes_locked/3,
     answer_lock_refusal/3,
     class_busy_error/1,
     maybe_add_loaded_module/2,
@@ -174,28 +175,84 @@ with_module_classes_locked(ClassNames, Fun, OnBusy) ->
     ).
 
 -doc """
+`with_module_classes_locked/3` for an edit whose classes depend on state the
+locks protect (BT-5798): `Discover()` answers `{ClassNames, Payload}`, and is
+read before the locks and again under them
+(`beamtalk_workspace_class_lock:with_discovered/2`), so the edit runs as
+`Fun(Payload)` on what it found while holding the locks, never on a stale
+first read. A dynamic class's rename finds its reference sites so: a class
+that gains a reference to it while the rename waits for its locks is locked
+and rewritten too.
+
+A class named by the last `Discover()`, or another class of its module, whose
+lock is not held (it appeared after the lock set settled, or the caller
+already held other locks and so took the set once, `with_available/2`) is
+refused like a lock that cannot be
+taken in order, with `OnBusy(class_busy_error(Key))`, before `Fun` runs.
+""".
+-spec with_discovered_module_classes_locked(
+    fun(() -> {[binary() | atom()], P}), fun((P) -> T), fun((#beamtalk_error{}) -> T)
+) -> T.
+with_discovered_module_classes_locked(Discover, Fun, OnBusy) ->
+    answer_lock_refusal(
+        fun(Locked) ->
+            beamtalk_workspace_class_lock:with_discovered(
+                fun() ->
+                    {ClassNames, _Payload} = Discover(),
+                    lists:flatmap(fun module_class_keys/1, ClassNames)
+                end,
+                fun(Held) ->
+                    {ClassNames, Payload} = Discover(),
+                    case
+                        [
+                            Key
+                         || Key <- lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
+                            not lists:member(Key, Held)
+                        ]
+                    of
+                        [] -> Locked(Payload);
+                        [Key | _] -> erlang:error({class_lock_busy, Key})
+                    end
+                end
+            )
+        end,
+        Fun,
+        OnBusy
+    ).
+
+-doc """
 Run `Fun` through `Lock` (a function that runs its argument holding some class
 locks), answering `OnBusy(class_busy_error(Key))` when `Lock` itself is refused
 a lock with `{class_lock_busy, Key}`. A busy error raised from inside `Fun`,
 once the locks are held, propagates unchanged: the edit may have changed
 something by then, and the busy error reads as "nothing changed, try again".
 
-The one rule behind `with_module_classes_locked/3` and the protocol edit entry
-points (`beamtalk_repl_loader_protocol`, BT-5775), which lock differently.
+`Fun` takes no argument, or one when `Lock` passes it one (the protocol reload
+passes the keys it holds, BT-5789).
+
+The one rule behind `with_module_classes_locked/3` and the protocol edit and
+reload entry points (`beamtalk_repl_loader_protocol`, BT-5775), which lock
+differently.
 """.
--spec answer_lock_refusal(
-    fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)
-) -> T.
-answer_lock_refusal(Lock, Fun, OnBusy) ->
+-spec answer_lock_refusal
+    (fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T;
+    (fun((fun((A) -> T)) -> T), fun((A) -> T), fun((#beamtalk_error{}) -> T)) -> T.
+answer_lock_refusal(Lock, Fun, OnBusy) when is_function(Fun, 0); is_function(Fun, 1) ->
     Inner = make_ref(),
+    Mark = fun(Run) ->
+        try
+            Run()
+        catch
+            error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
+        end
+    end,
+    Locked =
+        case is_function(Fun, 0) of
+            true -> fun() -> Mark(Fun) end;
+            false -> fun(Arg) -> Mark(fun() -> Fun(Arg) end) end
+        end,
     try
-        Lock(fun() ->
-            try
-                Fun()
-            catch
-                error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
-            end
-        end)
+        Lock(Locked)
     catch
         error:{Inner, InnerBusy, InnerStack} -> erlang:raise(error, InnerBusy, InnerStack);
         error:{class_lock_busy, Key} -> OnBusy(class_busy_error(Key))

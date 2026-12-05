@@ -47,7 +47,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
-    with_classes_edit_lock/2
+    with_discovered_classes_edit_lock/2
 ]).
 
 -define(KEY, {beamtalk_runtime, workspace_callback}).
@@ -81,7 +81,9 @@ the workspace's compile-and-install pipeline. This module is that seam:
     emit_result().
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
--callback with_classes_edit_lock([atom() | binary()], fun(() -> T)) -> T.
+-callback with_discovered_classes_edit_lock(
+    fun(() -> {[atom() | binary()], P}), fun((P) -> T)
+) -> T.
 
 %%% Registration
 
@@ -219,20 +221,31 @@ with_class_edit_lock(ClassName, Fun) ->
     end.
 
 -doc """
-Run `Fun` holding the workspace's edit locks for every class in `ClassNames`
-and the other classes of their modules (BT-5777), so a runtime refactor that
-makes a change outside the workspace (a dynamic class's identity move) and
-then rewrites those classes is refused before the first change, not between
-the two. When the locks cannot be taken in order, raises the workspace's
-structured busy error before `Fun` runs; a busy error raised inside `Fun`
-propagates unchanged. With no workspace registered there is no lock to take,
-and `Fun` just runs.
+Run `Fun(Payload)` holding the workspace's edit locks for every class in
+`ClassNames` and the other classes of their modules, where
+`{ClassNames, Payload} = Discover()` is read again under the locks (BT-5777,
+BT-5798). A runtime refactor that makes a change outside the workspace (a
+dynamic class's identity move) and then rewrites those classes is so refused
+before the first change, not between the two, and works on what it found
+under the locks: a class that came to need a lock between a first discovery
+and taking the locks is locked too.
+
+When the locks cannot be taken in order, or a class found under the locks is
+not held, raises the workspace's structured busy error before `Fun` runs; a
+busy error raised inside `Fun` propagates unchanged. With no workspace
+registered there is no lock to take, and `Fun` just runs on `Discover()`'s
+payload.
 """.
--spec with_classes_edit_lock([atom() | binary()], fun(() -> T)) -> T.
-with_classes_edit_lock(ClassNames, Fun) ->
+-spec with_discovered_classes_edit_lock(
+    fun(() -> {[atom() | binary()], P}), fun((P) -> T)
+) -> T.
+with_discovered_classes_edit_lock(Discover, Fun) ->
     case registered_module() of
-        {ok, Module} -> Module:with_classes_edit_lock(ClassNames, Fun);
-        none -> Fun()
+        {ok, Module} ->
+            Module:with_discovered_classes_edit_lock(Discover, Fun);
+        none ->
+            {_ClassNames, Payload} = Discover(),
+            Fun(Payload)
     end.
 
 %%% Internal

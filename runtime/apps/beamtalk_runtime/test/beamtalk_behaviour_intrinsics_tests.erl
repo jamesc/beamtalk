@@ -1663,6 +1663,42 @@ rewrite_after_identity_move_inner_busy_is_error_tuple_test() ->
         ok = beamtalk_capability:clear()
     end.
 
+%% BT-5798: every other failure the rewrite raises once the identity has moved,
+%% a structured error or a crash, comes back as an error tuple too, so
+%% classRenameTo/2 (and a rename's revert) reports a partial rename rather than
+%% letting the raise escape as if nothing changed.
+rewrite_after_identity_move_any_raise_is_error_tuple_test_() ->
+    Raises = [
+        {fun() -> error(boom) end, fun(R) -> ?assertEqual({error, {error, boom}}, R) end},
+        {fun() -> exit(gone) end, fun(R) -> ?assertEqual({error, {exit, gone}}, R) end},
+        {
+            fun() ->
+                beamtalk_error:raise(beamtalk_error:new(compile_error, 'BTRewriteAfterMove'))
+            end,
+            fun(R) -> ?assertMatch({error, #beamtalk_error{kind = compile_error}}, R) end
+        }
+    ],
+    [
+        ?_test(begin
+            ok = beamtalk_capability:set(#{mode => workspace, include_compiler => false}),
+            ok = meck:new(beamtalk_workspace_callback, [passthrough, no_link]),
+            try
+                meck:expect(beamtalk_workspace_callback, rewrite_sites, fun(_, _) -> Raise() end),
+                Check(
+                    beamtalk_class_refactor:rewrite_after_identity_move(
+                        'BTRewriteAfterMove', #{path => <<"x.bt">>}, [], #{
+                            not_flushable_reason => <<"dynamic">>
+                        }
+                    )
+                )
+            after
+                meck:unload(beamtalk_workspace_callback),
+                ok = beamtalk_capability:clear()
+            end
+        end)
+     || {Raise, Check} <- Raises
+    ].
+
 classRenameTo_dynamic_class_reregisters_test_() ->
     %% renameTo: classifies the class through the workspace callback.
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.

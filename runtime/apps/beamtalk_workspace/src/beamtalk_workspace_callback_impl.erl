@@ -31,7 +31,7 @@ removal) forward there.
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
-    with_classes_edit_lock/2
+    with_discovered_classes_edit_lock/2
 ]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -134,8 +134,10 @@ with_class_edit_lock(ClassName, Fun) ->
             beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
     end.
 
--spec with_classes_edit_lock([atom() | binary()], fun(() -> T)) -> T.
-with_classes_edit_lock(ClassNames, Fun) ->
-    beamtalk_repl_loader_support:with_module_classes_locked(
-        ClassNames, Fun, fun beamtalk_error:raise/1
+-spec with_discovered_classes_edit_lock(
+    fun(() -> {[atom() | binary()], P}), fun((P) -> T)
+) -> T.
+with_discovered_classes_edit_lock(Discover, Fun) ->
+    beamtalk_repl_loader_support:with_discovered_module_classes_locked(
+        Discover, Fun, fun beamtalk_error:raise/1
     ).

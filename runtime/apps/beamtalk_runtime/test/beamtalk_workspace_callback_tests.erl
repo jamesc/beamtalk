@@ -37,7 +37,7 @@ wrapper fails the test.
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
-    with_classes_edit_lock/2
+    with_discovered_classes_edit_lock/2
 ]).
 
 reload_class_file(P, C) -> {echo, reload_class_file, [P, C]}.
@@ -55,7 +55,9 @@ emit_remove_class_change_entry(A, B, C, D) ->
 
 report_late_hot_reload_failure(A, B, C) -> {echo, report_late_hot_reload_failure, [A, B, C]}.
 with_class_edit_lock(C, F) -> {echo, with_class_edit_lock, [C, F()]}.
-with_classes_edit_lock(Cs, F) -> {echo, with_classes_edit_lock, [Cs, F()]}.
+with_discovered_classes_edit_lock(D, F) ->
+    {Cs, Payload} = D(),
+    {echo, with_discovered_classes_edit_lock, [Cs, F(Payload)]}.
 
 %% One entry per wrapper: {Name, Args}.
 calls() ->
@@ -135,19 +137,25 @@ with_class_edit_lock_forwards_to_registered_module_test() ->
         )
     end).
 
-%% BT-5777: as `with_class_edit_lock/2`, for several classes.
-with_classes_edit_lock_runs_fun_without_workspace_test() ->
+%% BT-5777, BT-5798: as `with_class_edit_lock/2`, for the classes `Discover`
+%% finds, running `Fun` on its payload.
+with_discovered_classes_edit_lock_runs_fun_without_workspace_test() ->
     ok = beamtalk_workspace_callback:unregister(),
     ?assertEqual(
-        ran, beamtalk_workspace_callback:with_classes_edit_lock(['Foo', 'Bar'], fun() -> ran end)
+        {ran, sites},
+        beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+            fun() -> {['Foo', 'Bar'], sites} end, fun(P) -> {ran, P} end
+        )
     ).
 
-with_classes_edit_lock_forwards_to_registered_module_test() ->
+with_discovered_classes_edit_lock_forwards_to_registered_module_test() ->
     with_registration(fun() ->
         ok = beamtalk_workspace_callback:register(?MODULE),
         ?assertEqual(
-            {echo, with_classes_edit_lock, [['Foo', 'Bar'], ran]},
-            beamtalk_workspace_callback:with_classes_edit_lock(['Foo', 'Bar'], fun() -> ran end)
+            {echo, with_discovered_classes_edit_lock, [['Foo', 'Bar'], {ran, sites}]},
+            beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+                fun() -> {['Foo', 'Bar'], sites} end, fun(P) -> {ran, P} end
+            )
         )
     end).
 
