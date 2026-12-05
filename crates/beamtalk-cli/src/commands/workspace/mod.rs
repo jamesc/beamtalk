@@ -660,7 +660,7 @@ mod tests {
         };
         save_workspace_metadata(&metadata).unwrap();
 
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let found = workspaces.iter().find(|w| w.workspace_id == ws.id);
         assert!(found.is_some(), "Should find the created workspace");
 
@@ -684,7 +684,7 @@ mod tests {
         // writes for a release node.
         fs::write(ws.dir().join("port"), "0\nsome-nonce").unwrap();
 
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let found = workspaces.iter().find(|w| w.workspace_id == ws.id);
         assert!(found.is_some(), "Should find the release node");
 
@@ -707,7 +707,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let _guard = crate::commands::test_support::BeamtalkHomeOverride::new(home.path());
         assert!(!home.path().join("workspaces").exists());
-        let workspaces = list_workspaces().expect("a missing workspaces dir is not an error");
+        let workspaces = list_workspaces()
+            .expect("a missing workspaces dir is not an error")
+            .workspaces;
         assert!(workspaces.is_empty(), "got {workspaces:?}");
     }
 
@@ -726,7 +728,7 @@ mod tests {
             save_workspace_metadata(&metadata).unwrap();
         }
 
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let ids: Vec<&str> = workspaces
             .iter()
             .filter(|w| w.workspace_id.starts_with("list_sort_"))
@@ -1079,7 +1081,7 @@ mod tests {
     fn assert_workspace_status(workspace_id: &str, expected: WorkspaceStatus) {
         let mut last = None;
         for _ in 0..10 {
-            let workspaces = list_workspaces().unwrap();
+            let workspaces = list_workspaces().unwrap().workspaces;
             last = workspaces
                 .iter()
                 .find(|w| w.workspace_id == workspace_id)
@@ -1408,7 +1410,7 @@ mod tests {
         }
 
         // ── list_workspaces: includes this workspace as Running ───────────
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let found = workspaces
             .iter()
             .find(|w| w.workspace_id == tw.id)
@@ -1778,6 +1780,7 @@ mod tests {
         assert!(
             !list_workspaces()
                 .unwrap()
+                .workspaces
                 .iter()
                 .any(|w| w.workspace_id == tw.id),
             "a pruned workspace is no longer listed"

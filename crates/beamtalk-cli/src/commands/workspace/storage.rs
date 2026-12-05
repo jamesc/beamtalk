@@ -147,7 +147,12 @@ pub fn workspace_exists(workspace_id: &str) -> Result<bool> {
 pub fn get_workspace_metadata(workspace_id: &str) -> Result<WorkspaceMetadata> {
     let dir = workspace_dir(workspace_id)?;
     let metadata_path = dir.join("metadata.json");
-    let content = fs::read_to_string(&metadata_path).into_diagnostic()?;
+    let content = fs::read_to_string(&metadata_path).map_err(|err| {
+        miette!(
+            "cannot read workspace metadata file {}: {err}",
+            metadata_path.display()
+        )
+    })?;
     if content.trim().is_empty() {
         return Err(corrupt_metadata(
             miette!(
@@ -169,8 +174,9 @@ pub fn get_workspace_metadata(workspace_id: &str) -> Result<WorkspaceMetadata> {
 }
 
 /// `report` about a corrupt `metadata.json`, with a hint saying how to start
-/// the workspace afresh (BT-5416). `workspace list` and `prune` skip a
-/// workspace they cannot read, so the hint names its directory.
+/// the workspace afresh (BT-5416). `workspace list` and `prune` warn about a
+/// workspace they cannot read with this same hint (BT-5787), so it names its
+/// directory.
 fn corrupt_metadata(report: miette::Report, dir: &Path) -> miette::Report {
     crate::diagnostic::with_help(
         report,
