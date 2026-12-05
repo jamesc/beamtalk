@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 pub use beamtalk_repl_protocol::ReplResponse;
+use beamtalk_repl_protocol::frame_limit;
 use beamtalk_repl_protocol::handshake;
 use beamtalk_repl_protocol::ws_client;
 use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
@@ -442,6 +443,9 @@ impl ReplClient {
     pub async fn send(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
         let request_str =
             serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&request_str)?;
 
         // Attempt once, and on failure try to reconnect and retry exactly once.
         for attempt in 0..2 {
@@ -856,6 +860,9 @@ impl ReplClient {
     ) -> Result<ReplResponse, String> {
         let request_str =
             serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&request_str)?;
 
         for attempt in 0..2 {
             let mut inner = self.inner.lock().await;
@@ -1174,6 +1181,7 @@ where
         ws_client::ReadError::Closed => "REPL WebSocket connection closed (the server may have \
              restarted or the connection timed out)"
             .to_string(),
+        ws_client::ReadError::TooLarge => frame_limit::request_too_large_message(None),
         ws_client::ReadError::Ended => "WebSocket stream ended".to_string(),
         ws_client::ReadError::Failed(e) => format!("WebSocket read error: {e}"),
     })

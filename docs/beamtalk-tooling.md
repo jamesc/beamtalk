@@ -1021,7 +1021,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 
 | MCP Tool | Description |
 |----------|-------------|
-| `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values) |
+| `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values). A request is at most 1 MiB; a bigger one is refused, unsent, with a "Request too large" error naming the limit (BT-5780, [REPL protocol § Transport](repl-protocol.md#transport)) |
 | `complete` | Autocompletion suggestions for partial input |
 | `interrupt` | Cancel a running evaluation |
 | `inspect` | Inspect a running actor's state by PID |

@@ -12,7 +12,7 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
-use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, handshake};
+use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, frame_limit, handshake};
 use miette::{IntoDiagnostic, Result, miette};
 use tungstenite::{Error as WsError, Message, WebSocket};
 
@@ -566,7 +566,7 @@ impl ProtocolClient {
 
     /// Send a JSON request without reading the response.
     pub fn send_only(&mut self, request: &serde_json::Value) -> Result<()> {
-        let request_str = serde_json::to_string(request).into_diagnostic()?;
+        let request_str = serialize_request(request)?;
         self.send_text(request_str)
     }
 
@@ -593,9 +593,12 @@ impl ProtocolClient {
         &mut self,
         request: &serde_json::Value,
     ) -> Result<T> {
+        // Refused before the loop: a request over the frame limit would fail
+        // the same way after a reconnect.
+        let request_str = serialize_request(request)?;
         // Attempt once, and on transport failure try reconnect + retry once.
         for attempt in 0..2 {
-            if let Err(e) = self.send_only(request) {
+            if let Err(e) = self.send_text(request_str.clone()) {
                 if attempt == 0 {
                     tracing::debug!("Send failed, attempting reconnect: {e}");
                     self.reconnect()?;
@@ -638,6 +641,14 @@ impl ProtocolClient {
         }
         unreachable!("send_request loop always returns")
     }
+}
+
+/// Serialize a request, refusing one over the workspace's frame limit
+/// (BT-5780): the server would drop the connection without a reply.
+fn serialize_request(request: &serde_json::Value) -> Result<String> {
+    let request_str = serde_json::to_string(request).into_diagnostic()?;
+    frame_limit::check_request_size(&request_str).map_err(|e| miette!("{e}"))?;
+    Ok(request_str)
 }
 
 /// Apply `│ ` gutter prefix to transcript text at each line start.

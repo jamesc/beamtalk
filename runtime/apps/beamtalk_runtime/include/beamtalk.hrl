@@ -147,6 +147,14 @@
 %% this macro and both call sites move together.
 -define(PROTOCOL_VERSION, <<"2.0">>).
 
+%% @doc The largest WebSocket frame an authenticated REPL client may send, in
+%% bytes (BT-5780). `beamtalk_ws_handler` lifts cowboy's `max_frame_size` to
+%% this at auth; a bigger frame is closed with 1009 (message too big). The
+%% Rust clients refuse a request over it before sending, with a "too large"
+%% error: `MAX_REQUEST_FRAME_BYTES` in `beamtalk-repl-protocol`, pinned to
+%% this macro by `max_request_frame_bytes_matches_erlang_macro`.
+-define(WS_MAX_FRAME_BYTES, 1048576).
+
 %% @doc ADR 0126 §5.1 wire-envelope format version (distinct from any class's
 %% own `shapeVersion`).
 %%
