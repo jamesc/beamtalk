@@ -400,12 +400,13 @@ was just confirmed to exist locally is a reliable, cheap signal that
 `NewSelector` has a different shape/arity than `OldSelector` (see that
 function's own "skip, don't panic" contract) — this is surfaced as a hard
 `selector_shape_mismatch` refusal rather than silently proceeding with a
-half-renamed definition. A genuine resolution FAILURE (`class_not_found` /
+half-renamed definition. A resolution FAILURE (`class_not_found` /
 `selector_not_found` / `ambiguous` against the tracked source — e.g. stale
-source after an unsynced live patch) is instead treated as the same
-accepted completeness gap `classRenameTo/2`'s own `definition_rewrite_site/3`
-already documents: degrade to "no definition site" rather than blocking
-the whole rename.
+source after an unsynced live patch), a compiler that cannot answer, or no
+compiler at all is refused the same way (BT-5728): continuing without the
+definition site would rewrite the self/super sends to `NewSelector` while
+the definition keeps `OldSelector`, so every rewritten send would raise
+`does_not_understand`. Nothing has changed when it refuses.
 """.
 -spec discover_rename_selector_sites(
     atom(), binary(), instance | class, atom(), binary(), atom(), binary()
@@ -610,13 +611,13 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                         }
                      || #{start := S, 'end' := E, new_text := NewText} <- Spans
                     ]};
-                {error, _Reason} ->
-                    %% Resolver couldn't locate the definition against
-                    %% currently-tracked source (e.g. stale/unsynced live
-                    %% patch) — accepted completeness gap, same category
-                    %% `classRenameTo/2`'s `definition_rewrite_site/3`
-                    %% already documents; degrade rather than block.
-                    {ok, []};
+                {error, workspace_unavailable} ->
+                    %% No compiler at all: the definition cannot be resolved,
+                    %% so refuse as the no-workspace case. Degrading would
+                    %% rename the sends but not the definition.
+                    beamtalk_capability:raise_no_workspace(
+                        'renameSelector:to:', binary_to_existing_atom(ClassNameBin, utf8)
+                    );
                 {error, Reason, Message} ->
                     %% The resolver missed the definition (`class_not_found`,
                     %% `selector_not_found`, `ambiguous`) or the compiler could

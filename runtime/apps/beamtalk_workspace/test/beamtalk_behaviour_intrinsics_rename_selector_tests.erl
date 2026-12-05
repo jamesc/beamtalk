@@ -773,7 +773,8 @@ stop_changelog(#{changelog_ws := Ws}) ->
 
 %%====================================================================
 %% Resolver miss on the definition (BT-5728 review): when the compiler's
-%% definition resolver answers `ambiguous` or `class_not_found`, the rename
+%% definition resolver answers `ambiguous`, `class_not_found` or
+%% `selector_not_found`, the rename
 %% must be refused before anything changes. Continuing without the
 %% definition site would rewrite the self/super sends to the new selector
 %% while the definition keeps the old one, so every rewritten send would
@@ -830,5 +831,6 @@ rename_selector_refuses_resolver_miss(_Fixture) ->
     end,
     [
         ?_test(Refused(ambiguous)),
-        ?_test(Refused(class_not_found))
+        ?_test(Refused(class_not_found)),
+        ?_test(Refused(selector_not_found))
     ].
