@@ -954,6 +954,65 @@ rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
         ?_assertEqual(1, length(beamtalk_workspace_changelog:active_entries()))
     ].
 
+%%====================================================================
+%% BT-5844: a Beamtalk `ClassBuilder` registration takes the class's edit
+%% lock if it is free, and is refused with the busy error if an edit holds
+%% it. A registration of a name a rename holds as its new name then cannot
+%% land between the rename's collision check and its install, nor overwrite
+%% the class the rename installs. Before the fix it took no lock: it registered
+%% at once, and the rename was refused as a collision.
+%%====================================================================
+
+class_builder_registration_refused_while_a_rename_holds_the_name_test_() ->
+    {setup, fun setup_with_changelog_and_class_lock/0,
+        fun(Fixture) ->
+            stop_class('Bt3278WidgetAaa'),
+            teardown_with_changelog_and_class_lock(Fixture)
+        end,
+        fun class_builder_registration_refused_while_a_rename_holds_the_name/1}.
+
+class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
+    %% `Bt3278WidgetAaa` sorts before `Bt3278WidgetUser`, so the rename takes
+    %% the new name's lock and then waits for the held site's lock.
+    Holder = hold_class_lock(<<"Bt3278WidgetUser">>),
+    Parent = self(),
+    ClassObj = widget_class_object(),
+    Renamer = spawn_link(fun() ->
+        Parent !
+            {bt5844_renamed,
+                try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278WidgetAaa') of
+                    Renamed -> {returned, Renamed}
+                catch
+                    error:Raised -> {raised, Raised}
+                end}
+    end),
+    Built =
+        try
+            ok = await_waiting_for_lock(Renamer),
+            beamtalk_repl_eval:do_eval(
+                "Object classBuilder name: #Bt3278WidgetAaa; register",
+                beamtalk_repl_state:new(undefined, 0)
+            )
+        after
+            Holder ! release
+        end,
+    Outcome = receive_tagged(bt5844_renamed),
+    [
+        %% Refused at once, not registered: the eval is an error.
+        ?_assertNotMatch({ok, _, _, _, _}, Built),
+        ?_assertNotEqual(
+            nomatch, string:find(io_lib:format("~p", [Built]), "being changed by another edit")
+        ),
+        %% The rename went through, and the class it installed is the widget.
+        ?_assertMatch({returned, #beamtalk_object{class = 'Bt3278WidgetAaa class'}}, Outcome),
+        ?_assertMatch(
+            {ok, _, _, _, _},
+            beamtalk_repl_eval:do_eval(
+                "Bt3278WidgetAaa new greet", beamtalk_repl_state:new(undefined, 0)
+            )
+        )
+    ].
+
 %% A site's lock that the rename of an ordinary class cannot take in order
 %% (the rename runs inside another edit) is refused before anything changes,
 %% as the workspace's busy error.
