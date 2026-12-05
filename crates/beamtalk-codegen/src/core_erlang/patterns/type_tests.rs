@@ -52,7 +52,7 @@ pub(super) const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
 /// which the `@primitive` bodies build without a generator). `None` for the
 /// guard kinds with no such form here. The `case` renderers
 /// ([`CoreErlangGenerator::render_type_test`]) stay the renderers of record;
-/// `patterns::tests::boolean_guard_tests_agree_with_the_case_renderers` runs
+/// `tests::string_symbol_comparison_right_operand::boolean_guard_tests_agree_with_the_case_renderers` runs
 /// both over the same terms.
 ///
 /// `subject` is any guard-safe expression, not just a variable: a `when:`
@@ -90,7 +90,7 @@ pub(in crate::core_erlang) fn guard_boolean_test(
 /// `is_tuple(V)` and, for every reserved tag, `not is_record(V, Tag, Size)`.
 /// A reserved tagged tuple (an actor reference, a `String`, a future, a
 /// supervisor handle) is structurally a plain tuple, so a tuple pattern of
-/// its size must not match it. `patterns::tests::
+/// its size must not match it. `tests::string_symbol_comparison_right_operand::
 /// boolean_guard_tests_agree_with_the_case_renderers` runs it against
 /// [`CoreErlangGenerator::tuple_shape_test`].
 pub(super) fn unreserved_tuple_guard(subject: &Document<'static>) -> Document<'static> {
@@ -116,7 +116,7 @@ pub(super) fn unreserved_tuple_guard(subject: &Document<'static>) -> Document<'s
 /// reserved tagged tuple (BT-5853), or `None` when the pattern cannot match
 /// one: not a tuple pattern, or a first element that is a literal other than
 /// a reserved tag (`{#ok, v}`).
-pub(super) fn top_level_tuple_arm_guard(
+pub(in crate::core_erlang) fn top_level_tuple_arm_guard(
     match_var: &str,
     pattern: &Pattern,
 ) -> Option<Document<'static>> {
@@ -140,7 +140,7 @@ pub(super) fn top_level_tuple_arm_guard(
 /// [`top_level_tuple_arm_guard`] `and`ed with the arm's own `when:` guard,
 /// `'true'` when neither applies. `guard_doc` is the arm guard, already
 /// lowered in the arm's scope.
-pub(super) fn native_arm_guard_doc(
+pub(in crate::core_erlang) fn native_arm_guard_doc(
     tuple_guard: Option<Document<'static>>,
     guard_doc: Option<Document<'static>>,
 ) -> Document<'static> {

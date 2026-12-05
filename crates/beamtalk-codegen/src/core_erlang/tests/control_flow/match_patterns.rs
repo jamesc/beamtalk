@@ -1161,3 +1161,24 @@ fn test_tuple_arm_with_unreserved_literal_head_is_unguarded() {
     assert_compiles_through_erlc("foo", &code);
     assert_lacks("literal head", &code, &["is_record"]);
 }
+
+/// A tuple arm with a `when:` guard composes the unreserved-tuple guard with
+/// the arm's own guard (`and(tuple, user)`), on the fast path and the chain.
+#[test]
+fn test_tuple_arm_with_when_guard_composes_with_the_tuple_guard() {
+    for (label, lead) in [
+        ("all-native", ""),
+        ("chain native", "#[p] -> #arr;\n      "),
+    ] {
+        let src = format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {lead}{{a, b}} when: [a < 5] -> #yes;\n      _ -> #no\n    ]\n"
+        );
+        let code = codegen_named(&src, "foo");
+        assert_compiles_through_erlc("foo", &code);
+        assert_has(
+            label,
+            &code,
+            &["'is_record'(", "'beamtalk_object'", "'is_number'("],
+        );
+    }
+}

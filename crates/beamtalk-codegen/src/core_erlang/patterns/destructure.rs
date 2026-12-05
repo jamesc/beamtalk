@@ -17,6 +17,7 @@
 
 use super::super::util::index_lit;
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
+use super::type_tests::{native_arm_guard_doc, top_level_tuple_arm_guard};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -292,22 +293,16 @@ impl CoreErlangGenerator {
                 let tuple_var = self.fresh_temp_var("Tuple");
                 let accept = form::clause(
                     [leaf::var(tuple_var.clone())],
-                    Some(form::call(
-                        "erlang",
-                        "and",
-                        [
-                            super::type_tests::unreserved_tuple_guard(&leaf::var(
-                                tuple_var.clone(),
-                            )),
-                            form::call(
-                                "erlang",
-                                "=:=",
-                                [
-                                    form::call("erlang", "tuple_size", [leaf::var(tuple_var)]),
-                                    index_lit(elements.len()),
-                                ],
-                            ),
-                        ],
+                    Some(native_arm_guard_doc(
+                        top_level_tuple_arm_guard(&tuple_var, pattern),
+                        Some(form::call(
+                            "erlang",
+                            "=:=",
+                            [
+                                form::call("erlang", "tuple_size", [leaf::var(tuple_var.clone())]),
+                                index_lit(elements.len()),
+                            ],
+                        )),
                     )),
                     leaf::atom("ok"),
                     Layout::Flat,
