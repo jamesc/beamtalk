@@ -729,7 +729,8 @@ stop_refused_global(Pid) ->
 
 %% BT-4956: give a `native:` actor the `'$beamtalk_actor_started_at'` key that a
 %% compiled actor's generated `init/1` writes (BT-4937), so
-%% `resolve_global_conflict/3` can keep the older of two registrants. The backing
+%% `resolve_global_conflict/3` sees it as a Beamtalk actor (it checks the key's
+%% presence, never compares its value across hosts, BT-5729). The backing
 %% module's process has no generated `init/1`, and a process-dictionary key can
 %% only be written from inside the process, so the write runs there through
 %% `sys:replace_state/3` (the backing module is a `gen_server`, ADR 0056) with

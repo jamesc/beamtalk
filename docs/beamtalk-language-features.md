@@ -7903,6 +7903,7 @@ The system event classes (all `Announcement` subclasses):
 | `ObjectStateChanged` | `pid`, `actorClass`, `changedSlots` | a *watched* actor commits a state write (opt-in via `beamtalk_object_watch`) |
 | `SupervisionChildAdded` | (see ADR 0092) | a supervised child is added |
 | `SupervisionChildCrashed` | (see ADR 0092) | a supervised child crashes |
+| `SupervisionChildNameHeld` | `supervisor`, `childId`, `childClass`, `name`, `holderNode` | a supervised `scope: #global` child is not started because another node holds its name (ADR 0126, BT-5729) |
 | `NodeUp` | `node` | a visible node connects (ADR 0126 §8; hidden nodes never announce) |
 | `NodeDown` | `node`, `reason` | a visible node's connection is lost (`reason` is OTP's `nodedown_reason`, or `#unknown`) |
 
@@ -8113,15 +8114,29 @@ real operational cost, not just a lookup convenience:
 > whose name is held on another node.
 
 When a netsplit heals and the same global name was registered on both sides,
-Beamtalk's own resolver keeps the *older* registrant (by start time) and
-stops the other with a `#globalNameConflict` reason — never OTP's default
-`exit(Pid, kill)`, so the losing actor's `terminate` still runs and its
-`ActorStopped` announcement carries the reason. A supervised `scope: #global`
-child that loses stays down rather than restart-looping: its start is ignored
-while the name is held on another node (with a logged warning). Under
-`one_for_one` its siblings are unaffected. Nothing watches the name: the child
-stays down until a later `restartChild:` finds it free (`Result ok: nil` while
-the name is still held).
+Beamtalk's own resolver keeps the registrant on the node whose name sorts
+lower (it does not compare start times: they come from different hosts'
+clocks, which need not agree) and stops the other with a `#globalNameConflict`
+reason — never OTP's default `exit(Pid, kill)`, so the losing actor's
+`terminate` still runs and its `ActorStopped` announcement carries the reason.
+The one exception: a Beamtalk actor beats a process that is not one (an
+actor started by an older runtime during a rolling upgrade, say).
+
+A supervised `scope: #global` child whose name is held on another node — it
+lost a heal conflict, or another node's supervisor started first — stays down
+rather than restart-looping: its start is ignored, a warning is logged, and
+`SupervisionChildNameHeld` is announced with the child's id and the holder's
+node. Under `one_for_one` its siblings are unaffected. Nothing watches the
+name: the child stays down until a later `restartChild:` finds it free. While
+the name is still held, `restartChild:` answers `Result error:` with kind
+`#name_registered`, whose `details` name the holder's `node`.
+
+```beamtalk
+SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
+  Transcript showCr: e name asString ++ " is held on "
+    ++ e holderNode name asString
+]
+```
 
 ### The wire — what crosses a node boundary, and what doesn't
 

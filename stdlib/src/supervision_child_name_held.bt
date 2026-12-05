@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SupervisionChildNameHeld — system event announced when a supervised
+/// `scope: #global` child is not started because another node holds its
+/// name (ADR 0126 BT-5193 amendment D1, BT-5729).
+///
+/// Published on `SystemAnnouncer current` from `beamtalk_supervisor`, on the
+/// node whose child did not start, each time the start is tried: when the
+/// supervisor starts (another node's supervisor started its child first), on
+/// a restart after the child lost a netsplit-heal name conflict, and on
+/// `restartChild:`. The child stays down; nothing watches the name. While the
+/// name is held, `restartChild:` answers `Result error:` with kind
+/// `#name_registered`. `childId` is `nil` for a start that did not record the
+/// child's id.
+///
+/// ## Examples
+/// ```beamtalk
+/// SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
+///   Transcript showCr: e name asString ++ " is held on "
+///     ++ e holderNode name asString
+/// ]
+/// ```
+sealed typed Announcement subclass: SupervisionChildNameHeld
+  field: supervisor :: Symbol = #unknown
+  field: childId :: Symbol | Integer | Nil = nil
+  field: childClass :: Symbol = #unknown
+  field: name :: Symbol = #unknown
+  field: holderNode :: Node | Nil = nil

@@ -22,6 +22,7 @@ recorded child MFAs call keep their module and name there.
 -export([
     announce_child_added/3,
     announce_child_crashed/3,
+    announce_child_name_held/5,
     wrap_child/3,
     wrap_child/4
 ]).
@@ -74,6 +75,34 @@ announce_child_crashed(SupClass, ChildClass, Reason) ->
         childPid => nil,
         reason => normalize_crash_reason(Reason)
     }).
+
+-doc """
+Announce `SupervisionChildNameHeld` on the `SystemAnnouncer` bus when a
+supervised `scope: #global` child is not started because `HolderNode` holds
+its `Name` (BT-5729, ADR 0126 BT-5193 amendment D1): on the supervisor's own
+start, on an OTP restart and on `restartChild:`. `ChildId` is the child's OTP
+id (`nil` when the start did not carry it); the child class is resolved from
+`ChildModule` (`#unknown` when it is not a registered class). Best-effort and
+fault-isolated — see `announce_supervision/2`.
+""".
+-spec announce_child_name_held(atom(), atom() | integer() | nil, module(), atom(), node()) -> ok.
+announce_child_name_held(SupClass, ChildId, ChildModule, Name, HolderNode) ->
+    try
+        ChildClass =
+            case beamtalk_supervisor_children:class_for_modules([ChildModule]) of
+                {ClassName, _} when is_atom(ClassName), ClassName =/= nil -> ClassName;
+                _ -> unknown
+            end,
+        announce_supervision('SupervisionChildNameHeld', #{
+            supervisor => SupClass,
+            childId => ChildId,
+            childClass => ChildClass,
+            name => Name,
+            holderNode => beamtalk_node:from_atom(HolderNode)
+        })
+    catch
+        _:_ -> ok
+    end.
 
 -doc """
 Normalise an OTP `supervisor:start_child/2` failure reason to a stable Symbol

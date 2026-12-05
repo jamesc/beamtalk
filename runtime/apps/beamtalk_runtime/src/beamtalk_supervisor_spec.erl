@@ -205,11 +205,13 @@ spec_to_otp(BtSpec, Mode) ->
                         %% registers with OTP `global` instead of the local
                         %% registry. `childSpec` only ever emits this
                         %% startFn when `scope` is `#global` — `#local`
-                        %% still emits plain `#spawnAs:` above.
+                        %% still emits plain `#spawnAs:` above. The child id
+                        %% rides along for the `SupervisionChildNameHeld`
+                        %% announcement (start_actor_child/4, BT-5729).
                         SpawnAsGlobalArgs = lists:nth(3, StartElems),
                         [GlobalName] = SpawnAsGlobalArgs,
                         {beamtalk_supervisor, start_actor_child, [
-                            ChildModule, #{}, {global, GlobalName}
+                            ChildModule, #{}, {global, GlobalName}, maps:get(id, BtSpec)
                         ]};
                     'spawnWith:as:scope:' ->
                         %% ADR 0126 §4, Phase 5: cluster-global spawn-with-args
@@ -219,7 +221,10 @@ spec_to_otp(BtSpec, Mode) ->
                         SpawnAsGlobalArgs2 = lists:nth(3, StartElems),
                         [GlobalInitArgsMap, GlobalNameAtom] = SpawnAsGlobalArgs2,
                         {beamtalk_supervisor, start_actor_child, [
-                            ChildModule, GlobalInitArgsMap, {global, GlobalNameAtom}
+                            ChildModule,
+                            GlobalInitArgsMap,
+                            {global, GlobalNameAtom},
+                            maps:get(id, BtSpec)
                         ]};
                     classMethod ->
                         %% Route through the actor's keyword class method.

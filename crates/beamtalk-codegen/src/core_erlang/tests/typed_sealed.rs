@@ -1356,6 +1356,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "SubscriptionNode",
     "SupervisionChildAdded",
     "SupervisionChildCrashed",
+    "SupervisionChildNameHeld",
     "SupervisionNode",
     "SupervisionSpec",
     "SupervisionTree",

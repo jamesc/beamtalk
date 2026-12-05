@@ -23,6 +23,7 @@ recorded child MFAs call keep their module and name there.
     child_not_found_error/3,
     child_running_error/4,
     delete_failed_error/3,
+    global_name_held_error/5,
     start_failed_error/4,
     stop_timeout_error/2,
     supervisor_unavailable_error/3
@@ -130,6 +131,30 @@ ambiguous_child_error(SupClass, Selector, Matches) ->
     ),
     Error1 = beamtalk_error:with_message_fmt(Error0, "Several children share this class: ~tp", [Ids]),
     beamtalk_error:with_details(Error1, #{ids => Ids}).
+
+-doc """
+The `name_registered` error `restartChild:` answers for a `scope: #global`
+child that did not start because `HolderNode` holds its `Name` (BT-5729, ADR
+0126 BT-5193 amendment D1): details `#{id, name, node}`.
+""".
+-spec global_name_held_error(atom(), atom(), atom() | integer(), atom(), node()) ->
+    #beamtalk_error{}.
+global_name_held_error(SupClass, Selector, Id, Name, HolderNode) ->
+    Error0 = beamtalk_error:new(
+        name_registered,
+        SupClass,
+        Selector,
+        <<
+            "The child stays down while another node holds the name; "
+            "restartChild: again once it is free (see SupervisionChildNameHeld)"
+        >>
+    ),
+    Error1 = beamtalk_error:with_message_fmt(
+        Error0,
+        "Child ~tp not started: global name '~ts' is held on node ~ts",
+        [Id, Name, HolderNode]
+    ),
+    beamtalk_error:with_details(Error1, #{id => Id, name => Name, node => HolderNode}).
 
 -spec delete_failed_error(atom(), atom(), term()) -> #beamtalk_error{}.
 

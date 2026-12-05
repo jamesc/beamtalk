@@ -120,6 +120,11 @@ typed Value subclass: SupervisionSpec
   /// `#spawnAs:` / `#spawnWith:as:` forms already documented on `name`
   /// above. Any other scope Symbol raises `#beamtalk_error{kind =
   /// type_error}` from `childSpec`.
+  ///
+  /// A `#global` child whose name another node already holds is not started
+  /// and stays down (the supervisor and its siblings carry on);
+  /// `SupervisionChildNameHeld` is announced on `SystemAnnouncer current`.
+  /// See `Supervisor>>restartChild:`.
   field: scope :: Symbol = #local
 
   // === Multi-keyword fluent overrides ===
