@@ -99,6 +99,7 @@ mod bt5360_set_operator_params;
 mod bt5362_guard_ordering_warning;
 mod bt5363_set_operator_unions;
 mod bt5831_destructure_length;
+mod bt5843_destructure_kind;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;
