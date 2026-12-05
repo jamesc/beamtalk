@@ -28,8 +28,8 @@ use tracing::{debug, error, info, instrument};
 use crate::beam_compiler::{analyse_source_with_bindings, diagnostics_are_errors};
 use crate::commands::build::{
     Pass2Inputs, build_class_index, compile_own_native_for_check, compute_file_module_pairs,
-    new_compile_context, pass2_inputs, prepare_options, resolve_and_validate_dependencies,
-    setup_build_environment, warn_if_otp_out_of_window,
+    lock_package_build, new_compile_context, pass2_inputs, prepare_options,
+    resolve_and_validate_dependencies, setup_build_environment, warn_if_otp_out_of_window,
 };
 
 /// [`run_check`] with `--format json`: the human rendering still goes to
@@ -87,6 +87,13 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
 
     crate::commands::build_stamp::require_supported_otp()?;
     warn_if_otp_out_of_window();
+
+    // `check` writes `_build/` (dependency builds, the class header and the
+    // package's own native `.beam`s), so it serialises with `build`, `test`
+    // and the rest under the project build lock for its whole run, as
+    // `build` does (BT-5813: a `check` beside a `test`'s build raced it on
+    // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`).
+    let _project_lock = lock_package_build(path)?;
 
     let env = setup_build_environment(path)?;
 
