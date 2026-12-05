@@ -361,7 +361,7 @@ ops() ->
             [],
             always,
             read,
-            <<"`ProcessNavigation default tree asDictionaries`: runtime plumbing filtered.">>
+            <<"`ProcessNavigation default tree asDictionariesUpTo:` as `{nodes, truncated}`, at most 500 rows: runtime plumbing filtered.">>
         ),
         e(
             <<"process-tree-system">>,
@@ -370,7 +370,7 @@ ops() ->
             [],
             always,
             execute,
-            <<"`ProcessNavigation system tree asDictionaries`: every process on the node.">>
+            <<"`ProcessNavigation system tree asDictionariesUpTo:` as `{nodes, truncated}`, at most 500 rows: every process on the node.">>
         ),
         e(
             <<"nodes">>,

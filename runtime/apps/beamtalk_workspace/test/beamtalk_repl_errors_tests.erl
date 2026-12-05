@@ -720,3 +720,16 @@ ensure_structured_error_2_unknown_keeps_class_prefix_test() ->
     Result = beamtalk_repl_errors:ensure_structured_error(weird, error),
     ?assertMatch(#beamtalk_error{kind = internal_error}, Result),
     ?assertEqual({beamtalk_string, <<"error: weird">>}, Result#beamtalk_error.message).
+
+%% BT-5821: a raised `#beamtalk_error{}` is the answer as it is; any other
+%% raise is answered as a structured error.
+from_raise_keeps_a_raised_beamtalk_error_test() ->
+    Err = beamtalk_error:new(type_error, 'List'),
+    Raised = #{'$beamtalk_class' => 'TypeError', error => Err},
+    ?assertEqual(Err, beamtalk_repl_errors:from_raise(error, Raised, [], #{msg => "op failed"})).
+
+from_raise_structures_any_other_raise_test() ->
+    Structured = beamtalk_test_log:quietly(fun() ->
+        beamtalk_repl_errors:from_raise(exit, supervisor_gone, [], #{msg => "op failed"})
+    end),
+    ?assertMatch(#beamtalk_error{}, Structured).

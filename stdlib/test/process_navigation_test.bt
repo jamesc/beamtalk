@@ -105,6 +105,14 @@ TestCase subclass: ProcessNavigationTest
   testAsDictionariesCount =>
     self assert: self sampleTree asDictionaries size equals: 3
 
+  // BT-5821: only the first `limit` rows are built, in `asDictionaries` order.
+  testAsDictionariesUpToKeepsTheFirstRows =>
+    tree := self sampleTree
+    self assert: (tree asDictionariesUpTo: 2) size equals: 2
+    self assert: (tree asDictionariesUpTo: 2) equals: (tree asDictionaries take: 2)
+    self assert: (tree asDictionariesUpTo: 10) size equals: 3
+    self assert: (tree asDictionariesUpTo: 0) isEmpty
+
   testAsDictionariesCarriesKindAndClass =>
     first := self sampleTree asDictionaries first
     self assert: (first at: #kind) equals: #beamtalkSupervisor

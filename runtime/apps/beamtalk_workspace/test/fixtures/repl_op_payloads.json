@@ -993,7 +993,7 @@
     "kill": "Replies `{status, ok}` (`\"value\": \"ok\"`), the wire form pinned by the `close` payload.",
     "nodes": "`{value, [Map]}` of flat `name` / `skewCount` rows; no nested shape.",
     "pid-stats": "`{value, Map}` of process counters, a flat scalar map.",
-    "process-tree": "`{value, [Row]}`: `SupervisionTree>>asDictionaries` rows rendered by `term_to_json`, the value an `eval` of that expression renders; no client decodes the rows.",
+    "process-tree": "`{value, #{nodes => [Row], truncated => boolean()}}`: at most 500 `SupervisionTree>>asDictionariesUpTo:` rows rendered by `term_to_json` (BT-5821), and whether the tree had more; no client decodes the rows.",
     "process-tree-system": "Same reply as `process-tree`.",
     "remove-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it; `flushable` is a boolean.",
     "remove-method": "Same `{value, Map}` of scalars as `revert-method`, which pins it; adds `side`, and on a failed ChangeLog append the `warnings` list `save-method` pins.",
