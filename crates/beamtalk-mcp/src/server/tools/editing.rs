@@ -13,7 +13,7 @@
 //! with the names as params, never spliced into Beamtalk source. `precheck_method`
 //! compiles to a plain Beamtalk expression run through the `evaluate` pathway;
 //! `remove_method`'s `if_absent` fallback is Beamtalk code by design, evaluated
-//! on its own only when the `remove-method` reply is `selector_not_found`.
+//! as a block body only when the `remove-method` reply is `selector_not_found`.
 //! Most of these tools mutate memory only
 //! and log a `ChangeLog` entry; writing to disk is a separate, explicit
 //! `server::tools::flush` call.
@@ -297,7 +297,7 @@ impl BeamtalkMcp {
             let fallback = self
                 .client
                 .evaluate_with_options(
-                    beamtalk_repl_protocol::if_absent_expression(if_absent),
+                    &beamtalk_repl_protocol::if_absent_expression(if_absent),
                     false,
                 )
                 .await

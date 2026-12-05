@@ -100,7 +100,7 @@ impl CommandCall {
                 if_absent: Some(code),
                 ..
             } if response.is_selector_not_found() => Some(Self::Eval(
-                beamtalk_repl_protocol::if_absent_expression(code).to_string(),
+                beamtalk_repl_protocol::if_absent_expression(code),
             )),
             _ => None,
         }

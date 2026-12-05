@@ -417,7 +417,7 @@ pub struct RemoveMethodParams {
     /// Optional fallback expression evaluated instead of raising when the
     /// selector is not defined locally (a `selector_not_found` reply, BT-5802).
     #[schemars(
-        description = "Optional fallback: a Beamtalk expression (not a string value) evaluated on its own when the selector is not found, instead of raising a selector_not_found error; the tool answers its value, as 'removeSelector:ifAbsent:' would. A blank fallback answers nil. Omit to raise on an absent selector."
+        description = "Optional fallback: a Beamtalk expression (not a string value) evaluated as the body of a block (as with 'removeSelector:ifAbsent: [...]') when the selector is not found, instead of raising a selector_not_found error; the tool answers its value. A blank fallback answers nil. Omit to raise on an absent selector."
     )]
     pub if_absent: Option<String>,
 }

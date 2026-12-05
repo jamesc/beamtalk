@@ -276,7 +276,7 @@ async fn remove_method_with_if_absent_sends_the_op_then_evaluates_the_fallback()
                     "error_kind": "selector_not_found"
                 })
             }
-            (Some("eval"), Some("\"not found\"")) => serde_json::json!({"value": "\"not found\""}),
+            (Some("eval"), Some("[\"not found\"\n] value")) => serde_json::json!({"value": "\"not found\""}),
             _ => serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")}),
         }
     }))
@@ -297,8 +297,8 @@ async fn remove_method_with_if_absent_sends_the_op_then_evaluates_the_fallback()
     );
 }
 
-/// A blank `if_absent` answers nil, as an empty `ifAbsent: []` block did,
-/// instead of sending an empty expression.
+/// A blank `if_absent` is an empty block (answering nil), as `ifAbsent: []`
+/// was, instead of an empty expression.
 #[tokio::test]
 async fn remove_method_with_blank_if_absent_answers_nil() {
     let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
@@ -308,7 +308,7 @@ async fn remove_method_with_blank_if_absent_answers_nil() {
                 "error": "Counter does not define #bogus locally",
                 "error_kind": "selector_not_found"
             }),
-            (Some("eval"), Some("nil")) => serde_json::json!({"value": "nil"}),
+            (Some("eval"), Some("[\n] value")) => serde_json::json!({"value": "nil"}),
             _ => serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")}),
         }
     }))

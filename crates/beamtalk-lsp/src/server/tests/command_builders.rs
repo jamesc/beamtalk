@@ -404,7 +404,7 @@ fn remove_method_fallback_runs_only_on_selector_not_found() {
     let with = remove_method("Counter", "bogus", Some("nil"));
     assert_eq!(
         with.fallback(&absent),
-        Some(CommandCall::Eval("nil".to_string()))
+        Some(CommandCall::Eval("[nil\n] value".to_string()))
     );
     assert_eq!(with.fallback(&other), None);
     assert_eq!(with.fallback(&removed), None);
@@ -413,10 +413,11 @@ fn remove_method_fallback_runs_only_on_selector_not_found() {
         None
     );
     assert_eq!(CommandCall::Eval("1".to_string()).fallback(&absent), None);
-    // A blank fallback answers nil, as an empty `ifAbsent: []` block did.
+    // The fallback is a block's body, as in `ifAbsent: [...]`, so a blank one
+    // is an empty block (answering nil), never an empty expression.
     assert_eq!(
         remove_method("Counter", "bogus", Some("  ")).fallback(&absent),
-        Some(CommandCall::Eval("nil".to_string()))
+        Some(CommandCall::Eval("[  \n] value".to_string()))
     );
 }
 

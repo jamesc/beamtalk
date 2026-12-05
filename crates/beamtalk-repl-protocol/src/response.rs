@@ -40,11 +40,15 @@ pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
 /// The expression an `ifAbsent` fallback evaluates (BT-5802): MCP
 /// `remove_method`'s `if_absent` and the LSP `beamtalk.removeMethod`'s third
 /// argument, run on their own after a [`ReplResponse::is_selector_not_found`]
-/// reply. A blank fallback answers `nil`, as an empty `ifAbsent: []` block did:
-/// evaluated as is, it would be refused as an empty expression.
+/// reply. The code is the body of a block that is sent `value`, as it was
+/// the body of the `ifAbsent: [...]` block before: it keeps block scoping and
+/// block `^`, and a blank or comment-only body answers `nil` rather than being
+/// refused as an empty expression. The block closes on a line of its own so a
+/// trailing `//` comment in the code cannot swallow the `]`. The code is the
+/// caller's Beamtalk by design; no name is spliced in.
 #[must_use]
-pub fn if_absent_expression(code: &str) -> &str {
-    if code.trim().is_empty() { "nil" } else { code }
+pub fn if_absent_expression(code: &str) -> String {
+    format!("[{code}\n] value")
 }
 
 /// JSON response from the REPL backend.
@@ -684,10 +688,10 @@ mod tests {
     }
 
     #[test]
-    fn if_absent_expression_answers_nil_for_a_blank_fallback() {
-        assert_eq!(if_absent_expression(""), "nil");
-        assert_eq!(if_absent_expression(" \n\t"), "nil");
-        assert_eq!(if_absent_expression("\"gone\""), "\"gone\"");
+    fn if_absent_expression_is_a_block_closed_on_its_own_line() {
+        assert_eq!(if_absent_expression(""), "[\n] value");
+        assert_eq!(if_absent_expression("// none"), "[// none\n] value");
+        assert_eq!(if_absent_expression("\"gone\""), "[\"gone\"\n] value");
     }
 
     /// The serialised top-level key set of `ReplResponse` is the `rust_keys`
