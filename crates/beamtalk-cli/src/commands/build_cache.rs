@@ -37,7 +37,7 @@ use super::build::{FileIndex, Pass1Index, scan_source_file};
 use super::util::{beam_file_is_well_formed, content_hash_of, content_hashes_of, mtime_of};
 
 /// Name of the cache file stored inside the build directory.
-const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
+pub(crate) const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 
 /// Current cache format version. Bump when the serialised layout changes.
 /// v2: `ClassInfo` gained `surface_incomplete`; entries gained
@@ -700,9 +700,10 @@ struct DiagnosticsCache {
     /// The compiler that produced the diagnostics
     /// ([`build_stamp::compiler_identity`](crate::commands::build_stamp::compiler_identity)).
     /// A cache another compiler wrote is a miss (BT-5788): its diagnostics
-    /// can predate a lexer, parser or checker change. A package build already
-    /// recompiles everything on a provenance miss, but a manifest-less build
-    /// has no provenance stamp, so this check is what stops it replaying them.
+    /// can predate a lexer, parser or checker change. Every build already
+    /// recompiles everything on a provenance miss (BT-5794 gave manifest-less
+    /// builds a stamp too); this check stays as a backstop that guards the
+    /// sidecar file itself, e.g. one copied in from another build tree.
     /// Defaulted so a version-1 sidecar, which has no such field, reaches the
     /// quiet version check instead of the corrupt-file warning.
     #[serde(default)]
@@ -1090,9 +1091,8 @@ mod tests {
         assert!(load_diagnostics_cache(&build_dir).is_empty());
     }
 
-    /// BT-5788: a sidecar another compiler wrote is a miss, so a
-    /// manifest-less build (no provenance stamp) recompiles instead of
-    /// replaying its diagnostics.
+    /// BT-5788: a sidecar another compiler wrote is a miss, so a build
+    /// recompiles instead of replaying its diagnostics.
     #[test]
     fn diagnostics_cache_from_another_compiler_is_a_miss() {
         let temp = TempDir::new().unwrap();

@@ -52,9 +52,9 @@ fn current_dirty_tag() -> &'static str {
 
 /// BT-5788: the compiler that produced a cached result: the Beamtalk version
 /// and the dirty tag, the two compiler fields the provenance stamp compares.
-/// A cache whose entries a different compiler wrote must not be replayed: a
-/// manifest-less (single-file) build has no provenance stamp to force the
-/// rebuild for it.
+/// A cache whose entries a different compiler wrote must not be replayed,
+/// even if the cache file was copied in from a scope whose stamp still
+/// matches.
 pub(crate) fn compiler_identity() -> String {
     format!("{} {}", current_beamtalk_version(), current_dirty_tag())
 }

@@ -152,7 +152,8 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
         eprintln!("{}", passes.diagnostic_summary);
     }
 
-    post_process_package_artifacts(&env, &dep_ctx, &passes, options)?;
+    post_process_package_artifacts(&env, &dep_ctx, &passes)?;
+    write_provenance_stamp(&env, options);
 
     Ok(())
 }
@@ -375,8 +376,8 @@ fn execute_build_passes(
     dep_ctx: &DependencyContext,
     force: bool,
 ) -> Result<BuildPassesResult> {
-    // ADR 0098 Phase 1: gate the project build on provenance before Pass 1, so a
-    // toolchain-version mismatch forces a full rebuild regardless of mtime.
+    // ADR 0098 Phase 1: gate the build on provenance before Pass 1, so a
+    // toolchain, flag or OTP mismatch forces a full rebuild regardless of mtime.
     let force = force || provenance_requires_rebuild(env, options);
 
     // BT-5074: derive every file's module first, so two files that map to one
@@ -817,24 +818,24 @@ fn env_build_flags(options: &beamtalk_core::CompilerOptions) -> String {
     crate::commands::build_stamp::build_flags(options.stdlib_mode, options.allow_primitives)
 }
 
-/// ADR 0098 Phase 1: project provenance gate.
+/// ADR 0098 Phase 1: build-scope provenance gate.
 ///
-/// Returns `true` when the project's build scope was produced by a different
-/// toolchain (a `beamtalk_version` or OTP-version mismatch) or the stamp is
-/// missing/corrupt/unknown-schema — meaning every module must be recompiled
-/// regardless of mtime. On a miss the version-sensitive Pass 1 metadata cache is
-/// discarded too (its `ClassInfo` is compiler-derived). No-op (returns `false`)
-/// for single-file builds, which have no `_build/dev/` scope or stamp.
+/// Returns `true` when the build scope was produced by a different
+/// toolchain (a `beamtalk_version`, dirty-tag or OTP-version mismatch), under
+/// different build-mode flags, or the stamp is missing/corrupt/unknown-schema
+/// — meaning every module must be recompiled regardless of mtime. On a miss the
+/// version-sensitive Pass 1 metadata cache is discarded too (its `ClassInfo` is
+/// compiler-derived). A manifest-less build is gated the same way on a stamp
+/// in its `build/` directory (BT-5794): its beam-hash and diagnostics sidecars
+/// are keyed on source content, not on the toolchain or flags. (It keeps no
+/// Pass 1 cache, so the discard is a no-op there.)
 fn provenance_requires_rebuild(
     env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
 ) -> bool {
-    if env.pkg_manifest().is_none() {
-        return false;
-    }
     let current_otp = crate::commands::build_stamp::current_otp_version();
     match crate::commands::build_stamp::read_stamp_status_with_flags(
-        &env.layout.stamp_path(),
+        &env.stamp_path(),
         current_otp,
         &env_build_flags(options),
     ) {
@@ -847,13 +848,25 @@ fn provenance_requires_rebuild(
     }
 }
 
+/// ADR 0098 Phase 1: write the build scope's provenance stamp, for a package
+/// and a manifest-less build alike (BT-5794). Called LAST, after every
+/// artifact in the scope has landed, so a crash mid-build never leaves a stamp
+/// claiming freshness for incomplete output. Best-effort (a write failure just
+/// means the next build sees no stamp and rebuilds).
+fn write_provenance_stamp(env: &BuildEnvironment, options: &beamtalk_core::CompilerOptions) {
+    crate::commands::build_stamp::write_stamp_with_flags(
+        &env.stamp_path(),
+        crate::commands::build_stamp::current_otp_version(),
+        &env_build_flags(options),
+    );
+}
+
 /// Phase 9: Clean stale artifacts and generate OTP application outputs
 /// (.app file, corpus, supervisor callback) for package builds.
 fn post_process_package_artifacts(
     env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     passes: &BuildPassesResult,
-    options: &beamtalk_core::CompilerOptions,
 ) -> Result<()> {
     let Some(pkg) = env.pkg_manifest() else {
         return Ok(());
@@ -898,16 +911,6 @@ fn post_process_package_artifacts(
             own_class_infos: &passes.own_class_infos,
         },
     )?;
-
-    // ADR 0098 Phase 1: write the provenance stamp LAST, after every artifact in
-    // the scope has landed, so a crash mid-build never leaves a stamp claiming
-    // freshness for incomplete output. Best-effort (a write failure just means
-    // the next build sees no stamp and rebuilds).
-    crate::commands::build_stamp::write_stamp_with_flags(
-        &env.layout.stamp_path(),
-        crate::commands::build_stamp::current_otp_version(),
-        &env_build_flags(options),
-    );
 
     Ok(())
 }
