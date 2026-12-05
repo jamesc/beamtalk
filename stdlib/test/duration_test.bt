@@ -166,10 +166,9 @@ TestCase subclass: DurationTest
   // holds beamtalk_duration's millis, not a BT field, so there is nothing for
   // the inherited `basicNew` to fill in. It refuses instead of failing later.
   testBareNewIsDisabled =>
-    // Rejected at compile time; @expect keeps that diagnostic from failing the
-    // build so the runtime guard (for dynamic sends) can be exercised too.
-    @expect type
-    self should: [Duration new] raise: #instantiation_error
+    // Rejected at compile time, an error `@expect` cannot suppress (BT-5725);
+    // the runtime guard for dynamic sends is exercised through `perform:`.
+    self should: [Duration perform: #new] raise: #instantiation_error
     // The keyword form has refused all along; both now agree.
     self should: [Duration new: 5] raise: #user_error
 

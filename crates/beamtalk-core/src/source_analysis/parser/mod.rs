@@ -715,22 +715,105 @@ pub enum DiagnosticCategory {
     /// (cross-file extension methods were removed), it names another
     /// package's class (`pkg@Foo >> m`), it targets a protocol, or it is an
     /// instance-side method on a same-file `native:` actor. An error.
-    /// No `@expect` directive suppresses it, not even `@expect all` (see
-    /// [`Self::is_expect_suppressible`]), and it is not a `[diagnostics]` key:
-    /// the method would otherwise silently not exist.
+    /// No `@expect` directive suppresses it, not even `@expect all` (it is
+    /// an error, see [`Diagnostic::is_expect_suppressible`]), and it is not a
+    /// `[diagnostics]` key: the method would otherwise silently not exist.
     MisplacedExtension,
 }
 
 impl DiagnosticCategory {
+    /// Every variant, in declaration order: the one list tests iterate when
+    /// they must cover every `DiagnosticCategory`. A new variant needs an arm in
+    /// [`Self::ordinal`] (an exhaustive match), which points at this list.
+    pub const ALL: &'static [Self] = &[
+        Self::Dnu,
+        Self::Type,
+        Self::Unused,
+        Self::EmptyBody,
+        Self::Lint,
+        Self::DeadAssignment,
+        Self::ActorNew,
+        Self::Visibility,
+        Self::UnresolvedClass,
+        Self::UnresolvedFfi,
+        Self::ArityMismatch,
+        Self::TypeAnnotation,
+        Self::Inheritance,
+        Self::Sendability,
+        Self::NativeDeclarationLocation,
+        Self::FileClassNameMismatch,
+        Self::DefiniteAssignment,
+        Self::UnguardedLateRead,
+        Self::HandleInfoNoCatchAll,
+        Self::NarrowingCast,
+        Self::MatchArmBlock,
+        Self::ClassMethodProcessResource,
+        Self::ActorStateAbroad,
+        Self::FfiNestedString,
+        Self::BinaryStringCompare,
+        Self::CascadeDropsUpdate,
+        Self::DiscardedUpdate,
+        Self::Tier2BlockNoReturnChannel,
+        Self::UnthreadedLocalWrite,
+        Self::InternalVerifier,
+        Self::CodegenReport,
+        Self::MisplacedExtension,
+    ];
+
+    /// This variant's position in [`Self::ALL`]. The match is exhaustive, so a
+    /// new variant must be given an ordinal; `all_lists_every_variant` checks
+    /// that every listed variant sits at its ordinal and that the ordinals are
+    /// exactly `0..ALL.len()`.
+    #[must_use]
+    pub const fn ordinal(self) -> usize {
+        match self {
+            Self::Dnu => 0,
+            Self::Type => 1,
+            Self::Unused => 2,
+            Self::EmptyBody => 3,
+            Self::Lint => 4,
+            Self::DeadAssignment => 5,
+            Self::ActorNew => 6,
+            Self::Visibility => 7,
+            Self::UnresolvedClass => 8,
+            Self::UnresolvedFfi => 9,
+            Self::ArityMismatch => 10,
+            Self::TypeAnnotation => 11,
+            Self::Inheritance => 12,
+            Self::Sendability => 13,
+            Self::NativeDeclarationLocation => 14,
+            Self::FileClassNameMismatch => 15,
+            Self::DefiniteAssignment => 16,
+            Self::UnguardedLateRead => 17,
+            Self::HandleInfoNoCatchAll => 18,
+            Self::NarrowingCast => 19,
+            Self::MatchArmBlock => 20,
+            Self::ClassMethodProcessResource => 21,
+            Self::ActorStateAbroad => 22,
+            Self::FfiNestedString => 23,
+            Self::BinaryStringCompare => 24,
+            Self::CascadeDropsUpdate => 25,
+            Self::DiscardedUpdate => 26,
+            Self::Tier2BlockNoReturnChannel => 27,
+            Self::UnthreadedLocalWrite => 28,
+            Self::InternalVerifier => 29,
+            Self::CodegenReport => 30,
+            Self::MisplacedExtension => 31,
+        }
+    }
+
     /// Whether an `@expect` directive (including `@expect all`) may suppress
-    /// a diagnostic of this category. The one place that rule lives: every
-    /// `@expect` pass consults it.
+    /// a non-error diagnostic of this category. Errors are never suppressible
+    /// whatever their category; [`Diagnostic::is_expect_suppressible`] is the
+    /// rule every `@expect` pass consults.
     #[must_use]
     pub fn is_expect_suppressible(self) -> bool {
         // `InternalVerifier` is emitted by codegen, after the `@expect` pass,
         // so it never meets a directive today; listing it keeps its own
         // "not suppressible by `@expect`" promise true if that ever changes.
-        !matches!(self, Self::MisplacedExtension | Self::InternalVerifier)
+        // (`MisplacedExtension`, BT-5184, needs no entry: it is always an
+        // error, which the severity rule already covers, BT-5725.)
+        !matches!(self, Self::InternalVerifier)
     }
 }
 
@@ -912,6 +995,23 @@ impl Diagnostic {
     pub fn with_hint(mut self, hint: impl Into<EcoString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// Whether an `@expect` directive (including `@expect all`) may remove
+    /// this diagnostic. The one place that rule lives: every `@expect` pass
+    /// consults it.
+    ///
+    /// `@expect` removes warnings, hints and lints, never an error: an error
+    /// stops compilation, and suppressing it would only move the failure to a
+    /// codegen backstop (with a different message, on fewer surfaces) or let
+    /// broken code through (BT-5725). A category can opt out further via
+    /// [`DiagnosticCategory::is_expect_suppressible`].
+    #[must_use]
+    pub fn is_expect_suppressible(&self) -> bool {
+        self.severity != Severity::Error
+            && self
+                .category
+                .is_none_or(DiagnosticCategory::is_expect_suppressible)
     }
 
     /// Attaches a semantic category for `@expect` suppression.
