@@ -180,22 +180,32 @@ a lock with `{class_lock_busy, Key}`. A busy error raised from inside `Fun`,
 once the locks are held, propagates unchanged: the edit may have changed
 something by then, and the busy error reads as "nothing changed, try again".
 
-The one rule behind `with_module_classes_locked/3` and the protocol edit entry
-points (`beamtalk_repl_loader_protocol`, BT-5775), which lock differently.
+`Fun` takes no argument, or one when `Lock` passes it one (the protocol reload
+passes the keys it holds, BT-5789).
+
+The one rule behind `with_module_classes_locked/3` and the protocol edit and
+reload entry points (`beamtalk_repl_loader_protocol`, BT-5775), which lock
+differently.
 """.
--spec answer_lock_refusal(
-    fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)
-) -> T.
-answer_lock_refusal(Lock, Fun, OnBusy) ->
+-spec answer_lock_refusal
+    (fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T;
+    (fun((fun((A) -> T)) -> T), fun((A) -> T), fun((#beamtalk_error{}) -> T)) -> T.
+answer_lock_refusal(Lock, Fun, OnBusy) when is_function(Fun, 0); is_function(Fun, 1) ->
     Inner = make_ref(),
+    Mark = fun(Run) ->
+        try
+            Run()
+        catch
+            error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
+        end
+    end,
+    Locked =
+        case is_function(Fun, 0) of
+            true -> fun() -> Mark(Fun) end;
+            false -> fun(Arg) -> Mark(fun() -> Fun(Arg) end) end
+        end,
     try
-        Lock(fun() ->
-            try
-                Fun()
-            catch
-                error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
-            end
-        end)
+        Lock(Locked)
     catch
         error:{Inner, InnerBusy, InnerStack} -> erlang:raise(error, InnerBusy, InnerStack);
         error:{class_lock_busy, Key} -> OnBusy(class_busy_error(Key))
