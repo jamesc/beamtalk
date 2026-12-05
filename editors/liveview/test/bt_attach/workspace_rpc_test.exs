@@ -1231,7 +1231,20 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.reload_file("src/counter.bt") == {:ok, ["Counter", "Greeter"]}
+      assert Workspace.reload_file("src/counter.bt") == {:ok, ["Counter", "Greeter"], []}
+    end
+
+    test "reload_file/1 returns the reload's warnings (BT-5776)" do
+      warning = "Loaded, but Counter kept the old provisions of Greeting."
+
+      mock_rpc(
+        decode_ok(
+          {:beamtalk_repl_ops, :request},
+          {:value, %{"classes" => ["Counter"], "warnings" => [warning]}}
+        )
+      )
+
+      assert Workspace.reload_file("src/counter.bt") == {:ok, ["Counter"], [warning]}
     end
 
     test "reload_file/1 returns the operation's structured error as is" do

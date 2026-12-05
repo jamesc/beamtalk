@@ -893,24 +893,26 @@ impl LanguageServer for Backend {
                         });
                         return Ok(Some(value));
                     }
-                    // A ChangeLog entry that could not be recorded means `flush`
-                    // will not write the file; log each warning, as MCP and
-                    // LiveView surface theirs. The value keeps `warnings` too.
-                    if let CommandCall::SaveClass { .. } = call {
-                        for warning in save_class_warnings(response.value.as_ref()) {
-                            self.client
-                                .log_message(
-                                    MessageType::WARNING,
-                                    format!("executeCommand {}: {warning}", params.command),
-                                )
-                                .await;
-                        }
+                    // Log each warning, as MCP and LiveView surface theirs: a
+                    // ChangeLog entry that could not be recorded (so `flush`
+                    // will not write the file), or a class load whose protocol
+                    // recheck kept the old provisions (BT-5776). The value
+                    // keeps `warnings` too.
+                    let warnings = command_warnings(&call, &response);
+                    for warning in &warnings {
+                        self.client
+                            .log_message(
+                                MessageType::WARNING,
+                                format!("executeCommand {}: {warning}", params.command),
+                            )
+                            .await;
                     }
                     let pretty = response.value_string();
                     let value = response.value.unwrap_or(serde_json::Value::Null);
-                    // The INFO line would repeat warnings already logged above.
-                    let has_warnings = matches!(call, CommandCall::SaveClass { .. })
-                        && !save_class_warnings(Some(&value)).is_empty();
+                    // The INFO line would repeat a `save-class` value's
+                    // warnings, already logged above.
+                    let has_warnings =
+                        matches!(call, CommandCall::SaveClass { .. }) && !warnings.is_empty();
                     if !pretty.is_empty() && !has_warnings {
                         self.client
                             .log_message(
@@ -931,6 +933,33 @@ impl LanguageServer for Backend {
             }
         })
         .await
+    }
+}
+
+/// The warnings a command's reply carries, one log line each: a `save-class`
+/// reply value's `warnings`, or an eval reply's warnings (a class load's
+/// protocol recheck that kept the old provisions, BT-5776, or a compile
+/// warning of the command's expression).
+fn command_warnings(
+    call: &CommandCall,
+    response: &beamtalk_repl_protocol::ReplResponse,
+) -> Vec<String> {
+    match call {
+        CommandCall::SaveClass { .. } => save_class_warnings(response.value.as_ref())
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        CommandCall::Eval(_) => response
+            .warning_entries()
+            .iter()
+            .map(|w| {
+                beamtalk_repl_protocol::format::format_warning_entry(
+                    w,
+                    beamtalk_repl_protocol::format::OutputMode::Plain,
+                    beamtalk_repl_protocol::format::WarningStyle::Prefixed,
+                )
+            })
+            .collect(),
     }
 }
 

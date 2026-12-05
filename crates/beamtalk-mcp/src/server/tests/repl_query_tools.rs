@@ -308,6 +308,30 @@ async fn load_project_success_lists_classes_and_summary() {
 }
 
 #[tokio::test]
+async fn load_project_lists_load_warnings() {
+    // BT-5776: a protocol recheck that kept a class on the old provisions is
+    // a load warning; MCP shows it as CLI `:sync` does.
+    let warning = "Loaded, but Counter kept the old provisions of Greeting.";
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "classes": ["Counter"],
+        "summary": "1 file compiled",
+        "warnings": [warning]
+    })))
+    .await;
+    let result = mcp
+        .load_project(Parameters(LoadProjectParams {
+            path: ".".to_string(),
+            include_tests: None,
+            force: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false));
+    let text = call_text(&result);
+    assert!(text.contains(&format!("Warning: {warning}")), "{text}");
+}
+
+#[tokio::test]
 async fn load_project_partial_errors_reports_failed_files() {
     // `errors` non-empty with an overall `status: done` (no top-level
     // error flag) is the per-file-partial-failure shape `check_response!`

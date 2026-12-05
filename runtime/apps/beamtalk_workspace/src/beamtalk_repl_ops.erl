@@ -123,7 +123,8 @@ dist-attached clients consume the live terms directly without any JSON step.
     attach_session/2,
     session_bindings/1,
     session_alive/1,
-    session_count/0
+    session_count/0,
+    with_warnings/2
 ]).
 
 -export_type([op_result/0]).
@@ -642,3 +643,12 @@ encode({error, Err}, Msg) ->
     beamtalk_repl_json:encode_error(Err, Msg);
 encode({error, Err, Output, Warnings}, Msg) ->
     beamtalk_repl_json:encode_error(Err, Msg, Output, Warnings).
+
+-doc """
+A `{value, Map}` op's map with its `warnings` texts, when there are any: the
+ChangeLog warnings of an edit op, or a load's warnings such as a protocol
+recheck that kept classes on the old provisions (BT-5776).
+""".
+-spec with_warnings(map(), [binary()]) -> map().
+with_warnings(Value, []) -> Value;
+with_warnings(Value, Warnings) -> Value#{<<"warnings">> => Warnings}.

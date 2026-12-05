@@ -549,7 +549,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # BT-2598: reload a reverted .bt file from disk into the image. Records the call
   # (so a test can assert the revert reloads) and returns the class name(s) the
   # path defines — derived from the path basename, mirroring the real reload's
-  # `{:ok, [class_name]}` shape. A seeded override drives the error/refresh paths.
+  # `{:ok, [class_name], warnings}` shape. A seeded override drives the error/refresh paths.
   def reload_file(path) do
     record({:reload_file, path})
 
@@ -574,7 +574,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       forced |> Enum.reject(fn {c, _sel} -> c == class end) |> MapSet.new()
     end)
 
-    get(:reload_file_result) || {:ok, [class]}
+    get(:reload_file_result) || {:ok, [class], []}
   end
 
   @doc "Test helper: seed the simulated `reload_file` result."

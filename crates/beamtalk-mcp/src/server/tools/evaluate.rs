@@ -186,6 +186,7 @@ impl BeamtalkMcp {
 
         check_response!(response, "Failed to load project");
 
+        let warnings: Vec<ContentBlock> = warning_blocks(&response).collect();
         let classes = response.classes.unwrap_or_default();
         let errors = response.errors;
 
@@ -260,6 +261,8 @@ impl BeamtalkMcp {
                 parts.push(ContentBlock::text(summary));
             }
 
+            parts.extend(warnings);
+
             return Ok(CallToolResult::error(parts));
         }
 
@@ -276,6 +279,10 @@ impl BeamtalkMcp {
         if let Some(summary) = response.summary {
             parts.push(ContentBlock::text(summary));
         }
+
+        // Class collisions, and a protocol recheck that left classes on the
+        // old provisions (BT-5776), as CLI `:sync` shows them.
+        parts.extend(warnings);
 
         timer.ok_parts(parts)
     }

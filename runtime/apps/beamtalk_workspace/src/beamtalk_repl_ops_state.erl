@@ -106,10 +106,16 @@ handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
 handle_flush(Params) ->
     case {scope(Params), confirm_destructive(Params)} of
         {{ok, Scope}, {ok, Confirm}} ->
-            case run_flush(Scope, Confirm) of
-                {ok, Summary} when is_map(Summary) ->
-                    {value, wire(Summary)};
-                {error, Reason} ->
+            %% BT-5776: a flush that reloads a moved class whose protocol
+            %% recheck kept it on the old provisions queues a warning.
+            case
+                beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+                    run_flush(Scope, Confirm)
+                end)
+            of
+                {{ok, Summary}, Warnings} when is_map(Summary) ->
+                    {value, beamtalk_repl_ops:with_warnings(wire(Summary), Warnings)};
+                {{error, Reason}, _Warnings} ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
             end;
         {{error, _} = Err, _} ->

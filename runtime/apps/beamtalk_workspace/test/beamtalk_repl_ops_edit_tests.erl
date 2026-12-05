@@ -48,6 +48,8 @@ edit_ops_test_() ->
             fun revert_nothing_to_revert/0},
         {"save-class refuses a path outside the project", fun save_class_bad_path/0},
         {"reload-file reloads a file's classes", fun reload_file_reloads/0},
+        {"reload-file returns the warnings its reload queued (BT-5776)",
+            fun reload_file_reports_warnings/0},
         {"save-class returns no warnings key when the ChangeLog append is clean",
             fun save_class_clean_has_no_warnings/0},
         {"collect_changelog_warnings returns the queue and cleans up after a raise",
@@ -529,6 +531,31 @@ reload_file_reloads() ->
         ),
         ?assertEqual(11, current_v(<<"EditOpsReloaded">>))
     after
+        _ = file:delete(File)
+    end.
+
+%% BT-5776: a reload whose protocol recheck kept its classes on the old
+%% provisions queues a warning; the op returns it with the reloaded classes.
+reload_file_reports_warnings() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    File = filename:join([Project, "src", "edit_ops_reload_warn.bt"]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, <<"Value subclass: EditOpsReloadWarn\n  v => 1\n">>),
+    Warning = <<"Loaded, but EditOpsReloadWarn kept the old provisions of P.">>,
+    meck:new(beamtalk_repl_eval, [passthrough]),
+    meck:expect(beamtalk_repl_eval, reload_file, fun(Path) ->
+        beamtalk_refactor_support:note_changelog_result({warning, Warning}),
+        meck:passthrough([Path])
+    end),
+    try
+        ?assertEqual(
+            {value, #{
+                <<"classes">> => [<<"EditOpsReloadWarn">>], <<"warnings">> => [Warning]
+            }},
+            request(<<"reload-file">>, #{<<"path">> => <<"src/edit_ops_reload_warn.bt">>})
+        )
+    after
+        meck:unload(beamtalk_repl_eval),
         _ = file:delete(File)
     end.
 
