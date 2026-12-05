@@ -35,8 +35,8 @@ cannot exhaust `kernel_safe_sup`'s restart intensity; the next
 calls it) starts it again.
 
 `kernel_safe_sup` is internal to kernel, not a documented API. This module
-depends on it being a registered `supervisor` that accepts `start_child/2`;
-`beamtalk_dist_local_pg_tests` checks that, so an OTP upgrade that changes it
+depends on it being a registered `supervisor` that accepts `start_child/2`
+of a `temporary` child; `beamtalk_dist_local_pg_tests` checks that, so an OTP upgrade that changes it
 fails there by name (BT-5816).
 
 Each start adds the child under an id of its own (`{beamtalk_local_pg, scope,
@@ -44,7 +44,8 @@ Ref}`). When the scope dies, its name is free at once, but the owner drops the
 dead child only when it handles the scope's `'EXIT'`, which can come after
 the next start. Under a fixed id that next start would answer
 `{already_started, DeadPid}`; under a fresh id it starts the new scope, and
-the dead entry goes when the `'EXIT'` arrives. So no starter removes another
+the dead entry goes when the `'EXIT'` arrives (an owner that never got the
+`'EXIT'`, which only a test that unlinks the scope arranges, keeps listing it). So no starter removes another
 starter's child and none waits for one: two concurrent starts both reach
 `pg:start_link/1` (one at a time, in the owner), the second finds the name
 taken and answers `{already_started, Pid}` with the first's scope (BT-5816).
@@ -126,18 +127,22 @@ holds the groups that are not node-local (`beamtalk_repl_shells`);
 `beamtalk_bootstrap` and the REPL shell call this before joining it. Like
 this module's own scope, it runs as a `temporary` child of `kernel_safe_sup`
 (BT-5816), never linked to the caller, and the next call starts it again if
-it died. A default scope kernel already started (the `start_pg` kernel
-parameter) is used as it is.
+it died. With the `start_pg` kernel parameter set, kernel owns the default
+scope (a `permanent` child) and restarts it itself: this starts nothing
+then, since a scope registered here first would make every one of kernel's
+restarts fail with `already_started` until its supervisor gave up.
 """.
 -spec ensure_default_started() -> ok.
 ensure_default_started() ->
-    case whereis(pg) of
-        undefined ->
+    case {whereis(pg), application:get_env(kernel, start_pg)} of
+        {undefined, {ok, true}} ->
+            ok;
+        {undefined, _} ->
             case start_owned(default_pg, {pg, start_link, []}) of
                 {ok, _Pid} -> ok;
                 {error, {already_started, _}} -> ok
             end;
-        _Pid ->
+        {_Pid, _} ->
             ok
     end.
 
@@ -160,22 +165,28 @@ the name is kept, so the next start reuses it.
 -spec stop() -> ok.
 stop() ->
     Scope = whereis_scope(),
+    %% Matched by pid, not id, so a scope started under another id (an
+    %% earlier version of this module's fixed `beamtalk_local_pg`) is found too.
     case
         [
             Id
-         || {{?MODULE, scope, _} = Id, Pid, _, _} <- supervisor:which_children(?OWNER),
-            Pid =:= Scope,
-            is_pid(Pid)
+         || {Id, Pid, _, _} <- supervisor:which_children(?OWNER),
+            is_pid(Pid),
+            Pid =:= Scope
         ]
     of
         [Id] ->
+            %% Marked before the scope goes, so a start racing this stop
+            %% (it runs in the owner, after `terminate_child/2`) sees the
+            %% stop and does not warn. Only a stop that really stopped a
+            %% child is deliberate: with nothing stopped, a later crash must
+            %% still warn.
+            persistent_term:put(?STOPPED_KEY, true),
             case supervisor:terminate_child(?OWNER, Id) of
                 ok ->
-                    %% Only a stop that really stopped a child is deliberate;
-                    %% with nothing running, a later crash must still warn.
-                    persistent_term:put(?STOPPED_KEY, true),
                     ok;
                 {error, not_found} ->
+                    _ = persistent_term:erase(?STOPPED_KEY),
                     ok
             end;
         [] ->

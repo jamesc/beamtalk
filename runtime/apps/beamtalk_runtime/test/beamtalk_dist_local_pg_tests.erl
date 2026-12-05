@@ -111,11 +111,21 @@ local_pg_test_() ->
 kernel_safe_sup_is_a_supervisor_test() ->
     Sup = whereis(kernel_safe_sup),
     ?assert(is_pid(Sup), "kernel_safe_sup is not registered: beamtalk_local_pg needs it"),
+    %% The same kind of child beamtalk_local_pg adds: temporary, under an id
+    %% of its own, then removed.
+    Id = {?MODULE, guard, make_ref()},
+    Started = supervisor:start_child(kernel_safe_sup, #{
+        id => Id,
+        start => {pg, start_link, [bt5816_guard_scope]},
+        restart => temporary,
+        shutdown => 5000,
+        type => worker,
+        modules => [pg]
+    }),
     ?assertMatch(
-        #{specs := _, active := _},
-        maps:from_list(supervisor:count_children(kernel_safe_sup)),
-        "kernel_safe_sup is not a supervisor: beamtalk_local_pg needs it"
-    ).
+        {ok, _}, Started, "kernel_safe_sup refused start_child/2: beamtalk_local_pg needs it"
+    ),
+    ?assertEqual(ok, supervisor:terminate_child(kernel_safe_sup, Id)).
 
 %%====================================================================
 %% Run on the peer
@@ -264,6 +274,7 @@ start_while_old_lock_held() ->
     end),
     receive
         locked -> ok
+    after 5000 -> error(lock_not_taken)
     end,
     {Starter, Ref} = spawn_monitor(fun() -> exit({done, beamtalk_local_pg:ensure_started()}) end),
     Result =
@@ -326,12 +337,16 @@ default_scope_is_owned() ->
     end,
     {Caller, CallerRef} = spawn_monitor(fun() -> ok = beamtalk_local_pg:ensure_default_started() end),
     receive
-        {'DOWN', CallerRef, process, Caller, normal} -> ok
+        {'DOWN', CallerRef, process, Caller, normal} -> ok;
+        {'DOWN', CallerRef, process, Caller, Reason} -> error({ensure_default_started, Reason})
+    after 5000 -> error(ensure_default_started_hung)
     end,
-    {dictionary, D} = process_info(whereis(pg), dictionary),
-    case proplists:get_value('$ancestors', D) of
-        [kernel_safe_sup | _] -> {owned, kernel_safe_sup};
-        Other -> {not_owned, Other}
+    %% Listed by kernel_safe_sup under this module's id, so it is the scope
+    %% `ensure_default_started/0` started (not one kernel restarted).
+    Pg = whereis(pg),
+    case [Id || {{beamtalk_local_pg, default_pg, _} = Id, P, _, _} <- supervisor:which_children(kernel_safe_sup), P =:= Pg] of
+        [_] -> {owned, kernel_safe_sup};
+        [] -> {not_owned, proplists:get_value('$ancestors', element(2, process_info(Pg, dictionary)))}
     end.
 
 liveness(Pid, Dead) when is_pid(Pid), Pid =/= Dead ->
