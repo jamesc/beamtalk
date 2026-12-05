@@ -273,16 +273,21 @@ remove_of_a_flushed_class_appends_remove_class_test_() ->
     {setup, fun setup/0, fun cleanup/1, fun(_Ctx) ->
         fun() ->
             E = beamtalk_repl_loader_changelog_entries,
-            ok = E:emit_remove_class_change_entry(
+            %% BT-5819: the append answers its seq, so `remove-class` reads
+            %% this entry, never one another session appended meanwhile.
+            {appended, Seq} = E:emit_remove_class_change_entry(
                 <<"C5190f">>,
                 #{flushable => false, not_flushable_reason => <<"dynamic">>},
                 <<"a">>,
                 human
             ),
             ?assertEqual(
-                ['remove-class'],
+                [{'remove-class', Seq}],
                 [
-                    beamtalk_workspace_changelog:entry_kind(En)
+                    {
+                        beamtalk_workspace_changelog:entry_kind(En),
+                        beamtalk_workspace_changelog:entry_seq(En)
+                    }
                  || En <- beamtalk_workspace_changelog:active_entries()
                 ]
             )
