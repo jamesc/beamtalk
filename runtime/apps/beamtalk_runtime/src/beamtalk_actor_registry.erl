@@ -620,39 +620,48 @@ is_kernel_reserved(_) -> false.
 
 -doc """
 `global`'s resolve function for every Beamtalk `scope: #global` name (ADR
-0126 §4 and its BT-5193 amendment). Compares each candidate's start time
-(`actor_started_at/1`, reading the `'$beamtalk_actor_started_at'`
-process-dictionary marker `init/1` sets — possibly on the *other* node, via
-`erpc`) and keeps the older one, stopping the younger with
-`stop_global_conflict_loser/1`.
+0126 §4, as amended by BT-5193 and BT-5729). Keeps the pid on the
+lower-named node (on one node, the lower pid, `lower_node_pid/2`) and stops
+the other with `stop_global_conflict_loser/1`.
 
-When exactly one side reads `undefined` (no start time: an actor started by an
-older runtime during a rolling upgrade, ADR 0125, a raw non-Beamtalk process,
-or a process that has already exited) and the other has a time, the side with
-a time is kept (BT-4937). Every case that cannot compare ages — an
-`unreachable` read (the remote read failed, which says nothing about age),
-neither side timed — and equal start times take one deterministic tie-break
-(`lower_node_pid/2`): keep the pid on the lower-named node (on one node, the
-lower pid). The loser is always stopped through
-`stop_global_conflict_loser/1`, which runs its `terminate/2` (BT-5231: this no
-longer falls back to `global:random_exit_name/3`, whose `exit(Pid, kill)`
-skips `terminate/2`).
+The rule needs no clock agreement between hosts (BT-5729). Before BT-5729 it
+kept the side with the earlier `'$beamtalk_actor_started_at'` marker, a
+wall-clock (`erlang:system_time(microsecond)`) reading taken on each actor's
+own host: clock skew or an NTP step between the hosts could keep the
+younger actor. The marker's value is no longer compared.
+
+One case still reads the marker (`actor_started_at/1`, possibly on the
+*other* node via `erpc`), only for whether it is there: when exactly one side
+reads `undefined` (no marker: an actor started by an older runtime during a
+rolling upgrade, ADR 0125, a raw non-Beamtalk process, or a process that has
+already exited) and the other has one, the side with the marker is kept
+(BT-4937). An `unreachable` read (the remote read failed) says nothing, so it
+falls to the node-name rule like every other case. The loser is always
+stopped through `stop_global_conflict_loser/1`, which runs its `terminate/2`
+(BT-5231: this no longer falls back to `global:random_exit_name/3`, whose
+`exit(Pid, kill)` skips `terminate/2`).
 
 OTP runs this once per conflicting name, on one node, in `global`'s resolver
 process (not inside `global_name_server`); only the name exchange for that
-node pair waits on it. It must always return one of the two pids, never
-raise.
+node pair waits on it. Its answer is the cluster's answer, so it need not be
+recomputed on the other node; the node-name rule still gives the same answer
+wherever it runs. It must always return one of the two pids, never raise.
+
+During a rolling upgrade (ADR 0125) a node still on a runtime older than
+BT-5729 resolves by start time, and the resolver runs on whichever node OTP
+picks; so the clock-free rule holds for a conflict only once both nodes of the
+pair run it.
 """.
 -spec resolve_global_conflict(term(), pid(), pid()) -> pid().
 resolve_global_conflict(_Name, Pid1, Pid2) ->
     Winner =
         case {actor_started_at(Pid1), actor_started_at(Pid2)} of
-            {T1, T2} when is_integer(T1), is_integer(T2), T1 < T2 -> Pid1;
-            {T1, T2} when is_integer(T1), is_integer(T2), T2 < T1 -> Pid2;
-            %% BT-4937 mixed case: only one side has a start time. Keep it.
+            %% BT-4937 mixed case: only one side is a Beamtalk actor with a
+            %% start marker. Keep it. Only the marker's presence counts, never
+            %% its value: the two values come from different hosts' clocks.
             {T1, undefined} when is_integer(T1) -> Pid1;
             {undefined, T2} when is_integer(T2) -> Pid2;
-            %% Equal times, `unreachable`, or neither side timed (BT-5231).
+            %% Both marked, neither marked, or `unreachable` (BT-5729).
             _ -> lower_node_pid(Pid1, Pid2)
         end,
     Loser =
@@ -663,8 +672,8 @@ resolve_global_conflict(_Name, Pid1, Pid2) ->
     stop_global_conflict_loser(Loser),
     Winner.
 
-%% The tie-break every node agrees on: the pid on the lower-named node, or on
-%% one node the lower pid (BT-5231, ADR 0126 BT-5193 amendment).
+%% The rule every node agrees on without comparing clocks: the pid on the
+%% lower-named node, or on one node the lower pid (BT-5231, BT-5729).
 -spec lower_node_pid(pid(), pid()) -> pid().
 lower_node_pid(Pid1, Pid2) when node(Pid1) =/= node(Pid2) ->
     case node(Pid1) < node(Pid2) of
@@ -709,7 +718,8 @@ stop_global_conflict_loser(Loser) ->
 
 -doc """
 Read `Pid`'s `'$beamtalk_actor_started_at'` process-dictionary marker
-(`init/1`), the age `resolve_global_conflict/3` compares. `Pid` may be on
+(`init/1`), whose presence `resolve_global_conflict/3` checks (it never
+compares the values, BT-5729). `Pid` may be on
 another node — a netsplit-heal conflict is exactly the case where the two
 candidates most likely live on different (just-reconnected) nodes — so a
 remote `Pid` reads it via `erpc:call/5` to `started_at_from_dictionary/1`
@@ -721,8 +731,8 @@ started by a runtime older than BT-4937, a `native:` actor).
 `resolve_global_conflict/3` keeps the other side if that one has a time.
 Returns `unreachable` when the read itself failed (`erpc` timeout,
 `noconnection`, or a peer that lacks `started_at_from_dictionary/1`): that is
-a fact about the network, not the actor, so it says nothing about age and
-`resolve_global_conflict/3` takes its lower-node tie-break. The remote read
+a fact about the network, not the actor, so
+`resolve_global_conflict/3` takes its lower-node rule. The remote read
 is bounded by `?BT_GLOBAL_CONFLICT_READ_TIMEOUT` (~1 s), not the shared 5 s
 `?BT_REMOTE_CALL_TIMEOUT`: it holds up the heal's name exchange (BT-5231).
 """.

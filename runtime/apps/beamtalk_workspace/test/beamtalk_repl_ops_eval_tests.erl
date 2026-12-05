@@ -69,6 +69,62 @@ handle_term_empty_code_returns_empty_expression_error_test() ->
     ),
     ?assertMatch({error, #beamtalk_error{kind = empty_expression}}, Result).
 
+%% BT-5728: a non-String `code` is a structured error on the sync path too
+%% (it used to crash `binary_to_list/1`), the same one the streaming path returns.
+handle_term_non_binary_code_returns_invalid_code_error_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+    Params = #{<<"code">> => 42},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_code}},
+        beamtalk_repl_ops_eval:handle_term(<<"eval">>, Params, Msg, self())
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_code}},
+        beamtalk_repl_ops_eval:handle_async(<<"eval">>, Params, Msg, self(), self())
+    ).
+
+handle_async_empty_code_returns_empty_expression_error_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = empty_expression}},
+        beamtalk_repl_ops_eval:handle_async(
+            <<"eval">>, #{<<"code">> => <<>>}, Msg, self(), self()
+        )
+    ).
+
+handle_async_dead_session_returns_session_down_error_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = session_down}},
+        beamtalk_repl_ops_eval:handle_async(
+            <<"eval">>, #{<<"code">> => <<"1">>}, Msg, beamtalk_test_proc:dead_pid(), self()
+        )
+    ).
+
+%% The streaming trace eval ends in `{eval_trace_done, Steps, …}` carrying the
+%% same steps the synchronous trace path returns.
+handle_async_trace_streams_trace_terminal_test_() ->
+    {setup, fun() -> setup(<<"test-eval-ops-async-trace">>) end, fun teardown/1, fun(SessionPid) ->
+        [
+            ?_test(begin
+                Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+                Params = #{<<"code">> => <<"1 + 2">>, <<"trace">> => true},
+                ok = beamtalk_repl_ops_eval:handle_async(
+                    <<"eval">>, Params, Msg, SessionPid, self()
+                ),
+                Steps =
+                    receive
+                        {eval_trace_done, S, _, _} -> S
+                    after 10000 -> error(no_trace_terminal)
+                    end,
+                ?assertMatch(
+                    {trace, Steps, _, _},
+                    beamtalk_repl_ops_eval:handle_term(<<"eval">>, Params, Msg, SessionPid)
+                )
+            end)
+        ]
+    end}.
+
 %%====================================================================
 %% handle_term/4 — non-empty eval paths (session required)
 %%====================================================================

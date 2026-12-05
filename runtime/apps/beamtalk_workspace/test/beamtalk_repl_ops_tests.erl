@@ -69,6 +69,23 @@ dispatch_eval_empty_code_returns_error_term_test() ->
     Result = beamtalk_repl_ops:dispatch(<<"eval">>, #{<<"code">> => <<>>}, Msg, self()),
     ?assertMatch({error, #beamtalk_error{}}, Result).
 
+%% BT-5728: `dispatch_async/5` routes through the op table to an op's
+%% `handle_async/5`; eval streams, an op without one is refused as unknown.
+dispatch_async_routes_eval_and_refuses_non_streaming_ops_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = empty_expression}},
+        beamtalk_repl_ops:dispatch_async(<<"eval">>, #{<<"code">> => <<>>}, Msg, self(), self())
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = unknown_op}},
+        beamtalk_repl_ops:dispatch_async(<<"actors">>, #{}, Msg, self(), self())
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = unknown_op}},
+        beamtalk_repl_ops:dispatch_async(<<"no-such-op">>, #{}, Msg, self(), self())
+    ).
+
 dispatch_actors_returns_actors_term_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"actors">>, <<"id-1">>, undefined),
     %% One scan; no actor list process needed (ADR 0150).
