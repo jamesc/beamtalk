@@ -418,9 +418,13 @@ defmodule BtAttachWeb.Live.TestRunner do
   # (BT-5728). A run still going is stopped first: only the latest one runs.
   defp start_test_op(socket, op) do
     run = new_run_id()
+    prev = socket.assigns[:test_op_run]
+    ctx = RequestContext.build(socket)
 
+    # A run still going is stopped inside the new run's own task, before the
+    # new one is sent: the two requests are then ordered, so they never overlap
+    # on the workspace, and the socket is not held up either.
     socket
-    |> cancel_workspace_run()
     |> assign(
       tests_running: true,
       tests_error: nil,
@@ -428,7 +432,15 @@ defmodule BtAttachWeb.Live.TestRunner do
       test_op_run: run
     )
     |> cancel_async(:test_op, :cancelled)
-    |> start_async(:test_op, fn -> op.(run) end)
+    |> start_async(:test_op, fn -> run_op(op, run, prev, ctx) end)
+  end
+
+  @doc false
+  # The body of a `:test_op` task: stop the previous run `prev` (if any), then
+  # send the new one. Public only so a test can check the order.
+  def run_op(op, run, prev, ctx) do
+    if is_binary(prev), do: cancel_run(prev, ctx)
+    op.(run)
   end
 
   # Stop: stop the run on the workspace, drop the task, and say so. A no-op
@@ -460,24 +472,26 @@ defmodule BtAttachWeb.Live.TestRunner do
     case socket.assigns[:test_op_run] do
       run when is_binary(run) ->
         ctx = RequestContext.build(socket)
-
-        Task.start(fn ->
-          case Facade.dispatch(:cancel_tests, %{run: run}, ctx) do
-            {:error, reason} ->
-              Logger.warning("stopping test run #{run} failed: #{inspect(reason)}",
-                domain: [:beamtalk, :liveview]
-              )
-
-            _ ->
-              :ok
-          end
-        end)
+        Task.start(fn -> cancel_run(run, ctx) end)
 
       _ ->
         :ok
     end
 
     socket
+  end
+
+  # Send `cancel_tests` for `run`; a failure is logged, never raised.
+  defp cancel_run(run, ctx) do
+    case Facade.dispatch(:cancel_tests, %{run: run}, ctx) do
+      {:error, reason} ->
+        Logger.warning("stopping test run #{run} failed: #{inspect(reason)}",
+          domain: [:beamtalk, :liveview]
+        )
+
+      _ ->
+        :ok
+    end
   end
 
   defp new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)

@@ -512,6 +512,28 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
       assert socket.assigns.tests_error == "Test run stopped."
     end
 
+    test "a replacing run stops the previous one before it is sent" do
+      me = self()
+      ctx = RequestContext.build(base_socket())
+
+      TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-2", "run-1", ctx)
+
+      # Ordered in the one task (run inline here): the cancel lands before the
+      # new run, so the two never overlap on the workspace.
+      assert {:messages, [{:cancel_tests, "run-1"}, {:sent, "run-2"}]} =
+               Process.info(self(), :messages)
+    end
+
+    test "a first run sends no cancel" do
+      me = self()
+      ctx = RequestContext.build(base_socket())
+
+      TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-1", nil, ctx)
+
+      assert_receive {:sent, "run-1"}, 1_000
+      refute_received {:cancel_tests, _}
+    end
+
     test "tests_stop with nothing running sends nothing" do
       {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, base_socket())
 
@@ -519,12 +541,11 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
       assert socket.assigns.tests_error == nil
     end
 
-    test "a new run stops the one still going and gets a fresh run id" do
+    test "a new run gets a fresh run id and keeps the pane running" do
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
       {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
 
-      assert_receive {:cancel_tests, "run-1"}, 1_000
       assert socket.assigns.tests_running
       assert is_binary(socket.assigns.test_op_run)
       refute socket.assigns.test_op_run == "run-1"
