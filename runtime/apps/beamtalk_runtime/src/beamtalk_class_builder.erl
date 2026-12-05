@@ -120,6 +120,8 @@ register(BuilderState) when is_map(BuilderState) ->
                     ArityErr;
                 ok ->
                     SuperclassName = resolve_superclass_name(SuperclassRef),
+                    %% The baseline for the check under the lock (BT-5850); a
+                    %% change before this lookup is not detected.
                     SuperclassPid = beamtalk_class_registry:whereis_class(SuperclassName),
                     ClassInfo = build_class_info(
                         ClassName,
@@ -165,13 +167,16 @@ register(BuilderState) when is_map(BuilderState) ->
 %% at once and is not checked against the superclass either.
 %% With no workspace running there is no lock and the registration just runs.
 %%
-%% Under the lock the superclass is resolved again (BT-5850): `renameTo:` and
+%% Under the lock the superclass is looked up again (BT-5850): `renameTo:` and
 %% `removeFromSystem` of the superclass hold the superclass's lock, not this
-%% class's, so one can land between the resolution in `register/1` and here. If
-%% the superclass found when `register/1` resolved it is no longer the class
-%% registered under that name, the registration is refused as `class_not_found`
-%% and nothing is installed. A superclass that was not registered at all when
-%% `register/1` ran stays allowed, as before (name resolution fails later).
+%% class's, so one can land between the lookup in `register/1` and here. If the
+%% superclass `register/1` found is no longer registered under its name, the
+%% registration is refused as `class_not_found` and nothing is installed. This
+%% narrows the window and does not close it: the superclass is not locked, so a
+%% removal can still land after this check and before the install. A superclass
+%% that was not registered at all when `register/1` ran stays allowed, as before
+%% (name resolution fails later). A superclass restarted under the same name is
+%% still registered, so it is accepted.
 -spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
 register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
@@ -195,10 +200,10 @@ register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
 -spec superclass_moved(map(), pid() | undefined) -> {true, atom()} | false.
 superclass_moved(_ClassInfo, undefined) ->
     false;
-superclass_moved(#{superclass := SuperclassName}, SuperclassPid) ->
+superclass_moved(#{superclass := SuperclassName}, _SuperclassPid) ->
     case beamtalk_class_registry:whereis_class(SuperclassName) of
-        SuperclassPid -> false;
-        _Moved -> {true, SuperclassName}
+        undefined -> {true, SuperclassName};
+        _Registered -> false
     end.
 
 -spec superclass_gone_error(atom()) -> #beamtalk_error{}.

@@ -966,7 +966,11 @@ classbuilder_methods_appear_in_xref_test_() ->
 with_free_class_edit_lock(_ClassName, Fun) ->
     case persistent_term:get({?MODULE, bt5850_remove}, undefined) of
         undefined -> ok;
-        Name -> beamtalk_test_proc:stop(beamtalk_class_registry:whereis_class(Name))
+        Name ->
+            case beamtalk_class_registry:whereis_class(Name) of
+                undefined -> ok;
+                Pid -> beamtalk_test_proc:stop(Pid)
+            end
     end,
     Fun().
 
@@ -994,6 +998,31 @@ register_refused_when_superclass_removed_before_lock_test_() ->
             ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
             %% Nothing was installed.
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5850Child'))
+        end)}.
+
+%% The re-check must not refuse a superclass that is still registered.
+register_succeeds_when_superclass_unchanged_under_lock_test_() ->
+    {setup,
+        fun() ->
+            setup(),
+            beamtalk_workspace_callback:install(?MODULE)
+        end,
+        fun(_) ->
+            beamtalk_workspace_callback:uninstall(),
+            teardown(['BT5850Super2', 'BT5850Child2'])
+        end,
+        ?_test(begin
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => 'BT5850Super2', superclassRef => 'Object'
+            }),
+            ?assertMatch(
+                {ok, _},
+                beamtalk_class_builder:register(#{
+                    className => 'BT5850Child2',
+                    superclassRef => 'BT5850Super2',
+                    builderPid => self()
+                })
+            )
         end)}.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
