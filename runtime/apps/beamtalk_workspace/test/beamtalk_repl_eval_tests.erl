@@ -1673,7 +1673,8 @@ eval_success_test_() ->
             fun trace_parity_definitions/0},
         {"trace parity: :help <Alias> answers one step", fun trace_parity_help_for_alias/0},
         {"trace parity: assignments announce BindingChanged like plain eval",
-            fun trace_parity_binding_changed/0},
+            %% Each case with no events waits out collect_binding_events/0.
+            {timeout, 30, fun trace_parity_binding_changed/0}},
         {"Character tagging makes no per-value type query (BT-5834)",
             fun tagging_makes_no_type_queries/0},
         {"compile_method on unrecorded class returns error", fun compile_method_unrecorded/0},
@@ -2061,30 +2062,19 @@ trace_parity_binding_changed() ->
 
 %% BT-5834: Character tagging takes each statement's class from the compile
 %% itself, so neither a plain nor a traced eval makes a separate
-%% `resolve_completion_type` call per value. Counted with call tracing on this
-%% process, which runs the eval.
+%% `resolve_completion_type` call per value.
 tagging_makes_no_type_queries() ->
-    erlang:trace_pattern({beamtalk_compiler, resolve_completion_type, 1}, true, [local]),
-    erlang:trace(self(), true, [call]),
-    try
-        {ok, Steps, _, _, _} =
-            beamtalk_repl_eval:do_eval_trace("1. 2. 3. $D. 5", state0()),
-        ?assertMatch(
-            [{_, 1}, {_, 2}, {_, 3}, {_, {beamtalk_character, $D}}, {_, 5}], Steps
-        ),
-        ?assertEqual({beamtalk_character, $E}, plain_value("$E"))
-    after
-        erlang:trace(self(), false, [call]),
-        erlang:trace_pattern({beamtalk_compiler, resolve_completion_type, 1}, false, [local])
-    end,
-    ?assertEqual(0, count_type_query_traces()).
-
-count_type_query_traces() ->
-    receive
-        {trace, _, call, {beamtalk_compiler, resolve_completion_type, _}} ->
-            1 + count_type_query_traces()
-    after 0 -> 0
-    end.
+    {{Steps, Plain}, Calls} = beamtalk_test_trace:calls_during(
+        fun() ->
+            {ok, TraceSteps, _, _, _} =
+                beamtalk_repl_eval:do_eval_trace("1. 2. 3. $D. 5", state0()),
+            {TraceSteps, plain_value("$E")}
+        end,
+        [{beamtalk_compiler, resolve_completion_type, 1}]
+    ),
+    ?assertMatch([{_, 1}, {_, 2}, {_, 3}, {_, {beamtalk_character, $D}}, {_, 5}], Steps),
+    ?assertEqual({beamtalk_character, $E}, Plain),
+    ?assertEqual([], Calls).
 
 %% The BindingChanged events delivered so far, oldest first. Delivery is async:
 %% wait for the first, then drain what follows it.

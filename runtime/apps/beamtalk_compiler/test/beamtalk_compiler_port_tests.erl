@@ -195,7 +195,7 @@ compile_on_closed_port_returns_error_test() ->
 handle_response_expression_ok_test() ->
     Response = #{status => ok, core_erlang => <<"core">>, warnings => []},
     ?assertEqual(
-        {ok, <<"core">>, [], #{assigned_var => none}},
+        {ok, <<"core">>, [], #{assigned_var => none, step_assignments => [], step_classes => []}},
         beamtalk_compiler_port:handle_response(Response)
     ).
 
@@ -207,9 +207,7 @@ handle_response_expression_with_warnings_test() ->
     },
     ?assertEqual(
         {ok, <<"core">>, [#{message => <<"unused var">>}, #{message => <<"m">>, hint => <<"h">>}],
-            #{
-                assigned_var => none
-            }},
+            #{assigned_var => none, step_assignments => [], step_classes => []}},
         beamtalk_compiler_port:handle_response(Response)
     ).
 
