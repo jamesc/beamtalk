@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking: default `sort` orders by `<`, and `between:and:` checks both bounds (BT-5732, ADR 0116 BT-5732 addendum).** `List` and `Array` `sort` follow the same rule as `Collection` `max` / `min` (BT-5214): a list of only numbers, only Strings or only Symbols sorts as before, and anything else is sorted with a dispatched `<`, so a user type's `<` is used. A mix that cannot be ordered now raises instead of answering in Erlang term order: `#(3, nil) sort` raises `does_not_understand`, `#("a", #b) sort` raises `type_error`, and a list of Lists, Tuples or Booleans (which have no `<`) raises `does_not_understand`. A `<` answering a non-Boolean raises `type_error`. `sort:` with a block, `Dictionary` and `Set` order are unchanged. `Number>>between:and:` and the `Comparable` provision now evaluate both comparisons, so `5 between: 10 and: nil` raises instead of answering `false`. Migration: to keep a term-order or mixed-kind order, or to sort elements with no `<`, pass a block (`pairs sort: [:a :b | a first <= b first]`). The 0.7.0 BT-5214 entry's advice to use default `sort` as a term-order escape hatch no longer applies.
+
 ## 0.7.0 — 2026-12-03
 
 ### Highlights

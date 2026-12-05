@@ -6,7 +6,8 @@
 // kind. Any other right operand raises a `type_error` instead of answering by
 // Erlang term order (`"a" < 5` and `#a < 5` used to be `false`). There are no
 // reflected hooks, unlike the number side, and `Symbol` vs `String` raises
-// too. Equality stays total, and the default `sort` keeps its term order.
+// too. Equality stays total. The default `sort` follows the same rule
+// (BT-5732), so a String/Symbol mix raises there too.
 //
 // Both send paths are covered: the inlined comparison (a `String` literal
 // receiver, whose kind the compiler proves) and the `@primitive` bodies of
