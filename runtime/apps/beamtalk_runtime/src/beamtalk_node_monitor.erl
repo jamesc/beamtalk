@@ -539,25 +539,35 @@ has) gets no entry, so the tally does not grow with them.
 With `Notify` (the class is confirmed gone from this node), the peer is
 told the class was `removed` here, so its own tally clears too: for a
 class this tally clears, and for one it holds no result for (the peer's
-tally may count a class this one never did). Not for a class whose
-clear is dropped because a newer check's result is already held: that
-check's own outcome is the current one.
+tally may count a class this one never did).
+
+A confirmed-gone clear can be dropped because the tally holds a result
+with a newer stamp. Stamps order checks by dispatch, not by when they read
+this node, so that newer check (a peer's reload notification, say) may
+have read the class before its teardown finished. Such a class is queued
+for one more re-read as `removed` instead of being lost: if it is still
+gone, that round's newer stamp clears it and tells the peer; if it was
+defined again, the round compares it. The clear does not simply win over
+the newer result, since that result is correct when the class came back
+(BT-5729).
 """.
 -spec clear_unshared(node(), reference(), integer(), [atom()], boolean(), #state{}) -> #state{}.
 clear_unshared(PeerNode, Gen, Stamp, ClassNames, Notify, State) ->
     case maps:find(PeerNode, State#state.skew) of
         {ok, #{gen := Gen, classes := Tallied}} ->
-            lists:foldl(
-                fun(ClassName, Acc) ->
-                    {Report, Acc1} =
+            {Cleared, Dropped} = lists:foldl(
+                fun(ClassName, {Acc, DroppedAcc}) ->
+                    {Report, Acc1, DroppedAcc1} =
                         case maps:is_key(ClassName, Tallied) of
                             true ->
                                 case record_result(PeerNode, Gen, Stamp, ClassName, clear, Acc) of
-                                    {kept, _Previous, _Baseline, Kept} -> {Notify, Kept};
-                                    dropped -> {false, Acc}
+                                    {kept, _Previous, _Baseline, Kept} ->
+                                        {Notify, Kept, DroppedAcc};
+                                    dropped ->
+                                        {false, Acc, [ClassName | DroppedAcc]}
                                 end;
                             false ->
-                                {Notify, Acc}
+                                {Notify, Acc, DroppedAcc}
                         end,
                     case Report of
                         true ->
@@ -567,11 +577,19 @@ clear_unshared(PeerNode, Gen, Stamp, ClassNames, Notify, State) ->
                         false ->
                             ok
                     end,
-                    Acc1
+                    {Acc1, DroppedAcc1}
                 end,
-                State,
+                {State, []},
                 ClassNames
-            );
+            ),
+            case Notify of
+                true ->
+                    queue_retries(
+                        PeerNode, Gen, [{ClassName, {1, removed}} || ClassName <- Dropped], Cleared
+                    );
+                false ->
+                    Cleared
+            end;
         _ ->
             State
     end.
@@ -582,26 +600,35 @@ for a retry (BT-5729): each with one retry fewer into `PeerNode`'s `retry`
 set, which the retry timer moves back into `pending` no sooner than
 `?RELOAD_RETRY_MS` from now. One with no retries left is dropped, and the
 tally keeps its result. A class already pending or waiting for a retry
-keeps its own ask (a newer change has a fresh budget).
+merges the two asks (`merge_ask/2`): a newer change's fresh budget is
+kept, and a `removed` origin is never lost.
 """.
 -spec queue_retries(node(), reference(), [{atom(), reload_ask()}], #state{}) -> #state{}.
 queue_retries(PeerNode, Gen, Asks, #state{skew = Skew} = State) ->
     case maps:find(PeerNode, Skew) of
         {ok, #{gen := Gen, pending := Pending, retry := Retry} = Entry} ->
-            NewRetry = lists:foldl(
-                fun
-                    ({_ClassName, {0, _Origin}}, Acc) ->
-                        Acc;
-                    ({ClassName, {Left, Origin}}, Acc) ->
-                        case maps:is_key(ClassName, Pending) orelse maps:is_key(ClassName, Acc) of
-                            true -> Acc;
-                            false -> Acc#{ClassName => {Left - 1, Origin}}
-                        end
+            {NewPending, NewRetry} = lists:foldl(
+                fun({ClassName, {Left, Origin}}, {PendingAcc, RetryAcc}) ->
+                    Ask = {max(Left - 1, 0), Origin},
+                    case {PendingAcc, RetryAcc} of
+                        {#{ClassName := PendingAsk}, _} ->
+                            %% A newer change is pending: keep its budget,
+                            %% and the removal if this ask carries it.
+                            {PendingAcc#{ClassName := merge_ask(PendingAsk, Ask)}, RetryAcc};
+                        _ when Left =:= 0 ->
+                            {PendingAcc, RetryAcc};
+                        {_, #{ClassName := RetryAsk}} ->
+                            {PendingAcc, RetryAcc#{ClassName := merge_ask(RetryAsk, Ask)}};
+                        _ ->
+                            {PendingAcc, RetryAcc#{ClassName => Ask}}
+                    end
                 end,
-                Retry,
+                {Pending, Retry},
                 Asks
             ),
-            State1 = State#state{skew = Skew#{PeerNode := Entry#{retry := NewRetry}}},
+            State1 = State#state{
+                skew = Skew#{PeerNode := Entry#{pending := NewPending, retry := NewRetry}}
+            },
             case NewRetry =:= Retry of
                 true -> State1;
                 false -> arm_retry_timer(State1)
@@ -609,6 +636,20 @@ queue_retries(PeerNode, Gen, Asks, #state{skew = Skew} = State) ->
         _ ->
             State
     end.
+
+-doc """
+Two asks for one class merged into one (BT-5729): the larger retry budget,
+and `removed` if either carries it. Every place two asks meet uses this,
+so a removal mark is never dropped before a round reads the class gone.
+""".
+-spec merge_ask(reload_ask(), reload_ask()) -> reload_ask().
+merge_ask({Left1, Origin1}, {Left2, Origin2}) ->
+    Origin =
+        case Origin1 =:= removed orelse Origin2 =:= removed of
+            true -> removed;
+            false -> loaded
+        end,
+    {max(Left1, Left2), Origin}.
 
 -spec arm_retry_timer(#state{}) -> #state{}.
 arm_retry_timer(#state{retry_timer = undefined} = State) ->
@@ -618,14 +659,19 @@ arm_retry_timer(State) ->
 
 -doc """
 The retry timer fired (BT-5729): move every entry's `retry` classes into
-its `pending` set, a pending ask winning over a retry, and schedule a
-reload round.
+its `pending` set, merging with a pending ask for the same class
+(`merge_ask/2`), and schedule a reload round.
 """.
 -spec start_retries(#state{}) -> #state{}.
 start_retries(#state{skew = Skew} = State) ->
     NewSkew = maps:map(
         fun(_Peer, #{pending := Pending, retry := Retry} = Entry) ->
-            Entry#{pending := maps:merge(Retry, Pending), retry := #{}}
+            Merged = maps:merge_with(
+                fun(_ClassName, RetryAsk, PendingAsk) -> merge_ask(PendingAsk, RetryAsk) end,
+                Retry,
+                Pending
+            ),
+            Entry#{pending := Merged, retry := #{}}
         end,
         Skew
     ),
@@ -913,8 +959,8 @@ loads at boot before any peer connects) nothing is noted. The set records
 that the class is to be re-checked, with a fresh retry budget; the round
 re-reads every class, so events that arrive out of order cannot leave a
 stale verdict. `Origin` only marks that a removal was seen (see
-`reload_ask()`), and a `removed` mark is kept until a round reads the
-class.
+`reload_ask()`), and a `removed` mark, whether pending or waiting for a
+retry, is kept (`merge_ask/2`).
 """.
 -spec note_class_change(atom(), loaded | removed, #state{}) -> #state{}.
 note_class_change(ClassName, Origin, #state{skew = Skew} = State) ->
@@ -925,17 +971,15 @@ note_class_change(ClassName, Origin, #state{skew = Skew} = State) ->
         Peers ->
             NewSkew = lists:foldl(
                 fun(Peer, Acc) ->
-                    #{Peer := #{pending := Pending} = Entry} = Acc,
-                    Merged =
-                        case Pending of
-                            #{ClassName := {_, removed}} -> removed;
-                            _ -> Origin
-                        end,
-                    Acc#{
-                        Peer := Entry#{
-                            pending := Pending#{ClassName => {?RELOAD_RETRIES, Merged}}
-                        }
-                    }
+                    #{Peer := #{pending := Pending, retry := Retry} = Entry} = Acc,
+                    %% A removal already pending or waiting for a retry
+                    %% keeps its mark (`merge_ask/2`).
+                    Ask = lists:foldl(
+                        fun merge_ask/2,
+                        {?RELOAD_RETRIES, Origin},
+                        [A || #{ClassName := A} <- [Pending, Retry]]
+                    ),
+                    Acc#{Peer := Entry#{pending := Pending#{ClassName => Ask}}}
                 end,
                 Skew,
                 Peers

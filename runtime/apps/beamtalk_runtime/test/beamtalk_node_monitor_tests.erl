@@ -578,6 +578,77 @@ classes_unshared_clears_only_tallied_classes_test() ->
     ?assertEqual(S4, cast({classes_unshared, ?GHOST, Gen, 2, ['Bt5729Class'], false}, S4)),
     ?assertEqual(S4, cast({classes_unshared, ?GHOST, make_ref(), 4, ['Bt5729Class'], false}, S4)).
 
+%% `Peer`'s entry in state `S`, changed by `Fun`.
+with_entry(Peer, Fun, S) ->
+    setelement(4, S, maps:update_with(Peer, Fun, element(4, S))).
+
+%% A field of `Peer`'s entry in state `S`.
+entry_field(Peer, Field, S) ->
+    maps:get(Field, maps:get(Peer, element(4, S))).
+
+%% Cancel the reload (element 5) and retry (element 6) timers a callback
+%% armed on the test process, and drop any that already fired.
+cancel_timers(S) ->
+    case element(5, S) of
+        {Reload, _Deadline} -> _ = erlang:cancel_timer(Reload);
+        undefined -> ok
+    end,
+    case element(6, S) of
+        Retry when is_reference(Retry) -> _ = erlang:cancel_timer(Retry);
+        undefined -> ok
+    end,
+    receive
+        {timeout, _, start_reload_rounds} -> ok;
+        {timeout, _, retry_reloads} -> ok
+    after 0 -> ok
+    end.
+
+%% BT-5729 PR review: a `removed` retry for a class already pending as
+%% `loaded` (a late `ClassLoaded` noted meanwhile) upgrades the pending
+%% ask, keeping its fresh budget, instead of being dropped.
+retry_upgrades_pending_loaded_to_removed_test() ->
+    S1 = connected(?GHOST),
+    Gen = gen(?GHOST, S1),
+    S2 = with_entry(?GHOST, fun(E) -> E#{pending := #{'Bt5729X' => {3, loaded}}} end, S1),
+    S3 = cast({reload_retry, ?GHOST, Gen, [{'Bt5729X', {2, removed}}]}, S2),
+    ?assertEqual(#{'Bt5729X' => {3, removed}}, entry_field(?GHOST, pending, S3)),
+    cancel_timers(S3).
+
+%% BT-5729 PR review: when the retry timer fires, a waiting `removed` retry
+%% is not replaced by a pending `loaded` ask for the same class.
+retry_timer_keeps_removed_over_pending_loaded_test() ->
+    S1 = connected(?GHOST),
+    TRef = make_ref(),
+    S2 = setelement(
+        6,
+        with_entry(
+            ?GHOST,
+            fun(E) ->
+                E#{pending := #{'Bt5729X' => {3, loaded}}, retry := #{'Bt5729X' => {1, removed}}}
+            end,
+            S1
+        ),
+        TRef
+    ),
+    S3 = info({timeout, TRef, retry_reloads}, S2),
+    ?assertEqual(#{'Bt5729X' => {3, removed}}, entry_field(?GHOST, pending, S3)),
+    ?assertEqual(#{}, entry_field(?GHOST, retry, S3)),
+    cancel_timers(S3).
+
+%% BT-5729 PR review: a confirmed-gone clear that is dropped because the
+%% tally holds a newer result is re-read later, not lost. The newer result
+%% may come from a check that read the class before its teardown finished.
+dropped_removal_clear_is_retried_test() ->
+    S1 = connected(?GHOST),
+    Gen = gen(?GHOST, S1),
+    Older = beamtalk_node_monitor:new_stamp(),
+    Newer = beamtalk_node_monitor:new_stamp(),
+    S2 = cast(detected(?GHOST, Gen, Newer, 'Bt5729X'), S1),
+    S3 = cast({classes_unshared, ?GHOST, Gen, Older, ['Bt5729X'], true}, S2),
+    ?assertEqual(1, count(?GHOST, S3)),
+    ?assertMatch(#{'Bt5729X' := {_, removed}}, entry_field(?GHOST, retry, S3)),
+    cancel_timers(S3).
+
 %% A check that outlives its peer's `nodedown` cannot bring the entry back.
 cast_after_nodedown_leaves_no_entry_test() ->
     S1 = connected(?GHOST),
