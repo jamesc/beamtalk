@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5729 fixture for `beamtalk_dist_shape_skew_tests`: a class skewed against
+// the peer, then removed on the peer while its monitor is down, so only this
+// node's reload check can find the peer no longer has it.
+
+Actor subclass: ShapeSkewUnsharedCart
+  state: qty :: Integer = 0

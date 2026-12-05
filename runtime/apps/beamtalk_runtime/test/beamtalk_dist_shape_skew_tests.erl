@@ -80,7 +80,9 @@ peer, so the local connect-time check sees a mismatch or a failed read.
     stop_monitor/0,
     start_monitor/0,
     restart_monitor/0,
-    ensure_shape_version_stub/4
+    ensure_shape_version_stub/4,
+    class_result_or_none/2,
+    remove_class/1
 ]).
 
 %%====================================================================
@@ -207,7 +209,15 @@ shape_skew_test_() ->
                         })
                     end}},
                 {"a peer whose version read fails is announced with nil remote fields",
-                    {timeout, 60, fun() -> version_read_failure_announced_nil(Peer, PeerNode) end}}
+                    {timeout, 60, fun() -> version_read_failure_announced_nil(Peer, PeerNode) end}},
+                {"removing a skewed class on this node clears both tallies",
+                    {timeout, 60, fun() -> class_removed_locally_clears_both(Peer, PeerNode) end}},
+                {"removing a skewed class on the peer clears both tallies",
+                    {timeout, 60, fun() -> class_removed_on_peer_clears_both(Peer, PeerNode) end}},
+                {"a reload check that finds the peer no longer has the class clears it",
+                    {timeout, 60, fun() -> reload_finds_class_gone_on_peer(Peer, PeerNode) end}},
+                {"a bulk load of classes costs one reload round per peer",
+                    {timeout, 60, fun() -> bulk_load_reload_checks_coalesced(Peer, PeerNode) end}}
             ]
         end}}.
 
@@ -711,6 +721,20 @@ flush_events() ->
     after 0 -> ok
     end.
 
+%% The result this node's tally holds for `ClassName` against `Node`, or
+%% `none` when it holds none (no entry for `Node`, or the class unchecked).
+%% Exported, so it can also be read on the peer via `peer_call/3`.
+class_result_or_none(Node, ClassName) ->
+    case monitor_entry(Node) of
+        undefined ->
+            none;
+        #{classes := Classes} ->
+            case maps:find(ClassName, Classes) of
+                {ok, {_Stamp, Result}} -> Result;
+                error -> none
+            end
+    end.
+
 %% The result this node's tally holds for `ClassName` against `Node`.
 class_result(Node, ClassName) ->
     #{classes := Classes} = existing_entry(Node),
@@ -730,9 +754,23 @@ await_counts(Peer, PeerNode, Local, Remote) ->
     ).
 
 await_local_checks_done() ->
-    beamtalk_test_wait:until(fun() -> not connect_checks_running() end, 10000),
+    beamtalk_test_wait:until(
+        fun() -> not reloads_pending() andalso not connect_checks_running() end, 10000
+    ),
     _ = sys:get_state(beamtalk_node_monitor),
     ok.
+
+%% Whether this node's monitor holds class changes it has not yet checked,
+%% or is still running a reload round, for any peer (BT-5729: changes are
+%% coalesced for a short window before a round starts).
+reloads_pending() ->
+    lists:any(
+        fun(Entry) ->
+            maps:get(pending, Entry, #{}) =/= #{} orelse
+                maps:get(reload_worker, Entry, undefined) =/= undefined
+        end,
+        maps:values(element(4, sys:get_state(beamtalk_node_monitor)))
+    ).
 
 -doc """
 Make `ClassName` run on the `StubBasename` stub reporting `ShapeVersion`:
@@ -864,6 +902,165 @@ expect_no_version_skew_event(PeerNode, TimeoutMs) ->
             erlang:error({unexpected_version_skew_event, Event})
     after TimeoutMs ->
         ok
+    end.
+
+%%====================================================================
+%% BT-5729: class removal clears the tally; reload checks are coalesced
+%%====================================================================
+
+-doc """
+Register `ClassName` on both nodes, at version 2 on the peer and 1 here,
+reconnect, and wait until both tallies hold it as skewed.
+""".
+skewed_on_connect(Peer, PeerNode, Basename, ClassName, StubBasename) ->
+    force_disconnect(PeerNode),
+    ok = peer_call(Peer, load_fixture_settled, [Basename, ClassName]),
+    ok = peer_call(Peer, install_shape_version_stub, [ClassName, StubBasename, 2]),
+    ok = load_fixture_settled(Basename, ClassName),
+    reconnect(PeerNode),
+    await_connect_checks_done(Peer),
+    ?assertEqual({skewed, 1, 2}, class_result(PeerNode, ClassName)),
+    ?assertEqual({skewed, 2, 1}, peer_call(Peer, class_result_or_none, [node(), ClassName])),
+    ok.
+
+%% Wait until neither tally counts `ClassName` as skewed.
+await_skew_cleared(Peer, PeerNode, ClassName) ->
+    Me = node(),
+    beamtalk_test_wait:until(
+        fun() ->
+            {
+                class_result_or_none(PeerNode, ClassName),
+                peer_call(Peer, class_result_or_none, [Me, ClassName])
+            } =:= {clear, clear}
+        end,
+        10000
+    ).
+
+-doc "Remove `ClassName` from the system, as `removeFromSystem` does. Runs on either node.".
+-spec remove_class(atom()) -> nil.
+remove_class(ClassName) ->
+    beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(ClassName).
+
+-doc """
+A skewed class removed on this node is no longer shared, so neither tally
+counts it. Before BT-5729 the monitor did not follow `ClassRemoved`, and
+both counts kept it until the next reconnect.
+""".
+class_removed_locally_clears_both(Peer, PeerNode) ->
+    Class = 'ShapeSkewRemovedCart',
+    skewed_on_connect(
+        Peer, PeerNode, shape_skew_removed_cart, Class, shape_skew_removed_cart_v2_stub
+    ),
+    Counts = {beamtalk_node_monitor:skew_count(PeerNode), peer_count(Peer)},
+    ?assertEqual(nil, remove_class(Class)),
+    await_skew_cleared(Peer, PeerNode, Class),
+    {Local, Remote} = Counts,
+    await_counts(Peer, PeerNode, Local - 1, Remote - 1).
+
+-doc "As above, for a skewed class removed on the peer.".
+class_removed_on_peer_clears_both(Peer, PeerNode) ->
+    Class = 'ShapeSkewPeerRemovedCart',
+    skewed_on_connect(
+        Peer, PeerNode, shape_skew_peer_removed_cart, Class, shape_skew_peer_removed_cart_v2_stub
+    ),
+    {Local, Remote} = {beamtalk_node_monitor:skew_count(PeerNode), peer_count(Peer)},
+    ?assertEqual(nil, peer_call(Peer, remove_class, [Class])),
+    await_skew_cleared(Peer, PeerNode, Class),
+    await_counts(Peer, PeerNode, Local - 1, Remote - 1).
+
+-doc """
+A reload check here that finds the peer no longer has the class clears it
+in this node's tally. The peer's monitor is down while the class is
+removed there, so it tells this node nothing; only this node's own reload
+check can see the class is gone. Before BT-5729 that check left the
+skewed result in place.
+""".
+reload_finds_class_gone_on_peer(Peer, PeerNode) ->
+    Class = 'ShapeSkewUnsharedCart',
+    skewed_on_connect(
+        Peer, PeerNode, shape_skew_unshared_cart, Class, shape_skew_unshared_cart_v2_stub
+    ),
+    ok = peer_call(Peer, stop_monitor, []),
+    try
+        ?assertEqual(nil, peer_call(Peer, remove_class, [Class])),
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+        _ = sys:get_state(beamtalk_node_monitor),
+        await_local_checks_done(),
+        ?assertEqual(clear, class_result(PeerNode, Class))
+    after
+        ok = peer_call(Peer, start_monitor, [])
+    end,
+    await_connect_checks_done(Peer).
+
+-doc """
+Several classes loaded together are re-checked against a peer in one
+`erpc` round, not one per class (BT-5729). The changes reach the monitor
+while it is suspended, as a bulk load's do when they arrive faster than it
+handles them.
+""".
+bulk_load_reload_checks_coalesced(Peer, PeerNode) ->
+    Classes = [
+        {shape_skew_cart, 'ShapeSkewCart'},
+        {shape_skew_match_cart, 'ShapeSkewMatchCart'},
+        {shape_skew_local_only_cart, 'ShapeSkewLocalOnlyCart'},
+        {shape_skew_peer_reload_cart, 'ShapeSkewPeerReloadCart'}
+    ],
+    force_disconnect(PeerNode),
+    lists:foreach(
+        fun({Basename, Class}) -> ok = load_fixture_settled(Basename, Class) end, Classes
+    ),
+    reconnect(PeerNode),
+    await_connect_checks_done(Peer),
+    Rounds = count_erpcs_to(PeerNode, fun() ->
+        ok = sys:suspend(beamtalk_node_monitor),
+        lists:foreach(
+            fun({_Basename, Class}) ->
+                beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class}
+            end,
+            Classes
+        ),
+        ok = sys:resume(beamtalk_node_monitor),
+        await_local_checks_done()
+    end),
+    ?assertEqual(1, Rounds).
+
+-doc """
+Run `Fun` and count the `beamtalk_call_failure:erpc` calls to `PeerNode`
+made by processes spawned on this node meanwhile (every monitor check runs
+in one), in a trace session of its own.
+""".
+count_erpcs_to(PeerNode, Fun) ->
+    Counter = spawn(fun() -> erpc_counter(PeerNode, 0) end),
+    Session = trace:session_create(bt5729_erpc_count, Counter, []),
+    try
+        _ = trace:function(Session, {beamtalk_call_failure, erpc, '_'}, true, [global]),
+        _ = trace:process(Session, new_processes, true, [call]),
+        Fun(),
+        Ref = erlang:trace_delivered(all),
+        receive
+            {trace_delivered, all, Ref} -> ok
+        end,
+        Counter ! {count, self()},
+        receive
+            {erpc_count, Counter, N} -> N
+        after 10000 -> error(erpc_counter_did_not_answer)
+        end
+    after
+        trace:session_destroy(Session),
+        Counter ! stop
+    end.
+
+erpc_counter(PeerNode, N) ->
+    receive
+        {trace, _Pid, call, {beamtalk_call_failure, erpc, [PeerNode | _]}} ->
+            erpc_counter(PeerNode, N + 1);
+        {trace, _Pid, call, _Other} ->
+            erpc_counter(PeerNode, N);
+        {count, From} ->
+            From ! {erpc_count, self(), N},
+            erpc_counter(PeerNode, N);
+        stop ->
+            ok
     end.
 
 %%====================================================================

@@ -269,7 +269,7 @@ reload_reads_one_class_entry_not_full_manifest_test_() ->
             %% `node()` as the "peer": the erpc runs locally, so there is no
             %% network, and the fake class has no entry there (silent).
             ok = beamtalk_node_monitor:check_shape_skew_on_reload(
-                'Bt5232FakeClass', [{node(), make_ref()}], 1
+                node(), make_ref(), 1, #{'Bt5232FakeClass' => loaded}
             ),
             ?assertEqual(0, meck:num_calls(beamtalk_release, shape_manifest, '_')),
             ?assertEqual(
@@ -326,14 +326,14 @@ version_read_for_unconnected_peer_not_announced_test_() ->
 %% terminate/2 — both branches
 %%====================================================================
 
-%% Covers terminate/2 lines 213-215, 218: the normal supervised-start case
-%% where beamtalk_announcements is up and class_loaded_sub holds a real ref.
+%% Covers terminate/2: the normal supervised-start case where
+%% beamtalk_announcements is up and class_subs holds the `ClassLoaded` and
+%% `ClassRemoved` (BT-5729) subscription refs.
 terminate_with_subscription_ref_unsubscribes_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun() ->
             State = sys:get_state(beamtalk_node_monitor),
-            ClassLoadedSub = element(3, State),
-            ?assertNotEqual(undefined, ClassLoadedSub),
+            ?assertMatch([_, _], element(3, State)),
             Pid = whereis(beamtalk_node_monitor),
             Ref = erlang:monitor(process, Pid),
             ok = gen_server:stop(beamtalk_node_monitor),
@@ -343,12 +343,12 @@ terminate_with_subscription_ref_unsubscribes_test_() ->
         end
     ]}.
 
-%% Covers terminate/2 line 216: class_loaded_sub = undefined (gen_server
-%% stopped when beamtalk_announcements was not running at init time).
+%% Covers terminate/2 with no class subscriptions (gen_server stopped when
+%% beamtalk_announcements was not running at init time).
 terminate_without_subscription_ref_is_noop_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun() ->
-            sys:replace_state(beamtalk_node_monitor, fun(S) -> setelement(3, S, undefined) end),
+            sys:replace_state(beamtalk_node_monitor, fun(S) -> setelement(3, S, []) end),
             Pid = whereis(beamtalk_node_monitor),
             Ref = erlang:monitor(process, Pid),
             ok = gen_server:stop(beamtalk_node_monitor),
@@ -413,9 +413,8 @@ peer_nodeup_server_survives_test_() ->
 %% handle_info — class_loaded spawns reload check (no-op with no peers)
 %%====================================================================
 
-%% Covers handle_info lines 201-208: a ClassLoaded event spawns
-%% check_shape_skew_on_reload/2 which hits the [] base-case immediately
-%% when no distributed peers are connected (the common unit-test scenario).
+%% A ClassLoaded event with no distributed peer connected (the common
+%% unit-test scenario) notes nothing and schedules no reload round (BT-5729).
 class_loaded_info_server_survives_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun() ->
@@ -481,6 +480,23 @@ previous_connection_cast_never_changes_current_tally_test() ->
     S7 = cast(detected(?GHOST, NewGen, 40, 'Bt5240Class'), S6),
     S8 = cast({skew_cleared, ?GHOST, OldGen, 50, 'Bt5240Class'}, S7),
     ?assertEqual(1, count(?GHOST, S8)).
+
+%% BT-5729: a reload round that finds a class unshared (removed here, or
+%% gone from the peer) clears the result the tally holds for it, and adds
+%% nothing for a class the tally never checked.
+classes_unshared_clears_only_tallied_classes_test() ->
+    S1 = connected(?GHOST),
+    Gen = gen(?GHOST, S1),
+    S2 = cast(detected(?GHOST, Gen, 1, 'Bt5729Class'), S1),
+    ?assertEqual(1, count(?GHOST, S2)),
+    S3 = cast({classes_unshared, ?GHOST, Gen, 2, ['Bt5729Class', 'Bt5729Never'], false}, S2),
+    ?assertEqual(0, count(?GHOST, S3)),
+    #{classes := Classes} = maps:get(?GHOST, element(4, S3)),
+    ?assertEqual(['Bt5729Class'], maps:keys(Classes)),
+    %% Older than the kept result, or for an earlier connection: dropped.
+    S4 = cast(detected(?GHOST, Gen, 3, 'Bt5729Class'), S3),
+    ?assertEqual(S4, cast({classes_unshared, ?GHOST, Gen, 2, ['Bt5729Class'], false}, S4)),
+    ?assertEqual(S4, cast({classes_unshared, ?GHOST, make_ref(), 4, ['Bt5729Class'], false}, S4)).
 
 %% A check that outlives its peer's `nodedown` cannot bring the entry back.
 cast_after_nodedown_leaves_no_entry_test() ->
