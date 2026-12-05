@@ -21,12 +21,7 @@ here, and every `is_process_alive/1` guard in `beamtalk_actor.erl` calls
 """.
 
 -export([
-    is_alive/1,
-    probe_alive/1,
-    ask_alive/3,
-    remote_failure_error/4,
-    unexpected_answer_error/4,
-    qualify_registered_ref/1
+    is_alive/1, probe_alive/1, ask_alive/3, unexpected_answer_error/4, qualify_registered_ref/1
 ]).
 
 -include("beamtalk.hrl").
@@ -77,34 +72,18 @@ ask_alive(Pid, Class, Selector) ->
     case probe_alive(Pid) of
         {ok, Alive} ->
             {ok, Alive};
-        {error, Failure} ->
-            {error, remote_failure_error(Class, Selector, node(Pid), Failure)}
+        {error, {node_down, DownNode}} ->
+            {error, beamtalk_error:node_down(Class, Selector, DownNode)};
+        {error, timeout} ->
+            {error,
+                beamtalk_error:timeout(
+                    Class,
+                    Selector,
+                    <<"The actor's node did not answer in time; it may be partitioned or overloaded">>
+                )};
+        {error, {other, Reason}} ->
+            {error, unexpected_answer_error(Class, Selector, node(Pid), Reason)}
     end.
-
--doc """
-The one structured error for a remote call to `Node` that failed with the
-`beamtalk_call_failure:erpc/5,6` failure `Failure` (BT-5192, BT-5729). Every
-remote lookup a send makes on the caller's behalf (a remote pid's `isAlive`,
-the `erlang:whereis/1` behind a `{registered, Name, Node}` ref) maps its
-failure here, so a selector never decides the class itself:
-
-- `{node_down, Node}` (the connection is gone) → `node_down`;
-- `timeout` (no answer in time: a silent partition or an overloaded node) →
-  `timeout`, as for a `gen_server:call` that runs out of time;
-- anything else → a `runtime_error` whose details name the node and the reason.
-""".
--spec remote_failure_error(atom(), atom(), node(), beamtalk_call_failure:erpc_error()) ->
-    #beamtalk_error{}.
-remote_failure_error(Class, Selector, _Node, {node_down, DownNode}) ->
-    beamtalk_error:node_down(Class, Selector, DownNode);
-remote_failure_error(Class, Selector, _Node, timeout) ->
-    beamtalk_error:timeout(
-        Class,
-        Selector,
-        <<"The actor's node did not answer in time; it may be partitioned or overloaded">>
-    );
-remote_failure_error(Class, Selector, Node, {other, Reason}) ->
-    unexpected_answer_error(Class, Selector, Node, Reason).
 
 -doc """
 The raw liveness answer behind `ask_alive/3`, for a caller that builds its own

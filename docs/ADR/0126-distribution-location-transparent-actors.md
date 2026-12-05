@@ -810,9 +810,10 @@ reached" is never reported as "dead" or "alive":
   Node}` ref whose node cannot answer, `isAlive` raises the same error a
   remote pid's would (`node_down` or `timeout`) instead of answering `false`.
 - **One classification (BT-5729).** The lookup a `{registered, Name, Node}`
-  ref makes on `Node` maps its failure with the same rule as a remote pid's
-  `isAlive` (`beamtalk_pid:remote_failure_error/4`): a lost connection is
-  `node_down` and no answer in time is `timeout`. So the class does not
+  ref makes on `Node` maps its failure as the other origin-side lookups do
+  (`beamtalk_actor_remote:remote_failure_error/4`), which gives the classes a
+  remote pid's `isAlive` gives: a lost connection is `node_down` and no
+  answer in time is `timeout`. So the class does not
   depend on the selector, on sync versus async, or on whether dispatch
   events are on (which make a direct send resolve the name first).
 - `kill` answers `ok` only once a `'DOWN'` says the actor is gone; a

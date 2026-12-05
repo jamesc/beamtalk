@@ -435,7 +435,9 @@ itself never *introduces* one.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
-    _ = os:cmd("ERL_EPMD_ADDRESS=127.0.0.1 epmd -daemon -port " ++ integer_to_list(epmd_port())),
+    %% `-address` rather than an `ERL_EPMD_ADDRESS=` prefix, which only a
+    %% POSIX shell understands: os:cmd/1 runs cmd.exe on Windows.
+    _ = os:cmd("epmd -daemon -address 127.0.0.1 -port " ++ integer_to_list(epmd_port())),
     ok.
 
 -doc """

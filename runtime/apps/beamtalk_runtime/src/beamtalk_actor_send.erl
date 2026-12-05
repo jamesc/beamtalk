@@ -181,7 +181,8 @@ async_send_impl({registered, _Name, Node} = Ref, Selector, Args, FuturePid, Clas
 ->
     %% A node-qualified ref resolves the name on `Node`, and the selector then
     %% waits on that node: both off the sender, as for a remote pid (BT-5192,
-    %% BT-5729).
+    %% BT-5729). The name is resolved in the helper, so a kill or stop
+    %% through such a ref is sent from there, after this send returns.
     settle_off_sender(FuturePid, class_label(ClassHint), Selector, Node, fun() ->
         case proxy_route(Ref, Selector, Args) of
             {answer, Value} -> {ok, Value};
@@ -209,9 +210,19 @@ async_send_impl(ActorPid, Selector, Args, FuturePid, ClassHint) when
     %% the sender; see settle_off_sender/5. A local actor's kill and stop stay
     %% in the caller: a local stop of `self` must be deferred from the
     %% caller's own dispatch (`beamtalk_actor:stop_actor/3`).
-    settle_off_sender(FuturePid, class_label(ClassHint), Selector, node(ActorPid), fun() ->
-        remote_lifecycle(ActorPid, Selector, Args, ClassHint)
-    end);
+    %% A kill signal is sent here, before the send returns, so a later send
+    %% from this process cannot overtake it; only the wait for its 'DOWN' is
+    %% off the sender. (A stop is a request the helper makes, so a later send
+    %% from this process may be handled before it.)
+    Run =
+        case Selector of
+            kill ->
+                send_kill(ActorPid),
+                fun() -> remote_kill_outcome(ActorPid) end;
+            _ ->
+                fun() -> remote_lifecycle(ActorPid, Selector, Args, ClassHint) end
+        end,
+    settle_off_sender(FuturePid, class_label(ClassHint), Selector, node(ActorPid), Run);
 async_send_impl(ActorPid, Selector, Args, FuturePid, _ClassHint) when
     ?IS_LOCAL_LIFECYCLE(Selector, Args)
 ->
@@ -325,6 +336,15 @@ settle_off_sender(FuturePid, Class, Selector, Node, Run) ->
         end
     end),
     ok.
+
+%% The outcome of a kill whose signal the sender already sent: monitor the
+%% actor from the helper and wait for its 'DOWN'.
+-spec remote_kill_outcome(pid()) -> {ok, ok} | {error, #beamtalk_error{}}.
+remote_kill_outcome(ActorPid) ->
+    case await_kill(ActorPid, erlang:monitor(process, ActorPid)) of
+        ok -> {ok, ok};
+        {error, _} = Error -> Error
+    end.
 
 %% The outcome of a lifecycle selector that waits on a remote actor's node
 %% (`IS_REMOTE_WAITING_LIFECYCLE`), run by `settle_off_sender/5`. Each answer
@@ -1028,13 +1048,14 @@ node just cannot be asked).
 
 BT-5729: the failure is kept as `beamtalk_call_failure:erpc/5` classified it
 (`{node_down, Node}`, `timeout` or `{other, Reason}`), and mapped to its error
-by `beamtalk_pid:remote_failure_error/4`, the mapping a remote pid's
-`isAlive` uses. A node gone silent is therefore `timeout` here as it is for a
+by `beamtalk_actor_remote:remote_failure_error/4`, the mapping the other
+origin-side lookups (`named:on:`, `allRegisteredOn:`) use, which gives the
+classes a remote pid's `isAlive` gives. A node gone silent is therefore `timeout` here as it is for a
 direct send to `{Name, Node}` (`sync_call_registered/5`), so turning dispatch
 events on (which makes that send resolve first) does not change the class.
 """.
 -spec resolve_remote_registered(atom(), node()) ->
-    pid() | undefined | {failed, beamtalk_call_failure:erpc_error()}.
+    pid() | port() | undefined | {failed, beamtalk_call_failure:erpc_error()}.
 resolve_remote_registered(Name, Node) when Node =:= node() ->
     erlang:whereis(Name);
 resolve_remote_registered(Name, Node) ->
@@ -1064,20 +1085,22 @@ resolve_proxy({global, Name}) ->
     wrap_resolved(global:whereis_name(Name), undefined).
 
 -spec wrap_resolved(
-    pid() | undefined | {failed, beamtalk_call_failure:erpc_error()}, node() | undefined
+    pid() | port() | undefined | {failed, beamtalk_call_failure:erpc_error()},
+    node() | undefined
 ) ->
     {ok, pid()} | undefined | {unreachable, node(), beamtalk_call_failure:erpc_error()}.
 
 wrap_resolved(Pid, _Node) when is_pid(Pid) -> {ok, Pid};
-wrap_resolved(undefined, _Node) -> undefined;
-wrap_resolved({failed, Failure}, Node) -> {unreachable, Node, Failure}.
+wrap_resolved({failed, Failure}, Node) -> {unreachable, Node, Failure};
+%% `undefined`, or a name registered to a port (BT-5192): no actor.
+wrap_resolved(_NotAnActor, _Node) -> undefined.
 
 %% The error for a `{registered, Name, Node}` ref whose `Node` did not answer
 %% the lookup (BT-5729): one mapping for every selector.
 -spec remote_lookup_error(node(), beamtalk_call_failure:erpc_error(), atom()) ->
     #beamtalk_error{}.
 remote_lookup_error(Node, Failure, Selector) ->
-    beamtalk_pid:remote_failure_error(unknown, Selector, Node, Failure).
+    beamtalk_actor_remote:remote_failure_error(Failure, Node, unknown, Selector).
 
 -doc """
 BT-4676: route a send through a proxy ref. Name-only selectors (`isAlive`,
@@ -1323,15 +1346,27 @@ Called by both `async_send/4` and `sync_send/3` for the `kill` selector.
 """.
 -spec kill_and_wait(pid()) -> ok | {error, #beamtalk_error{}}.
 kill_and_wait(ActorPid) ->
-    %% Emit lifecycle telemetry event for kill request.
+    Ref = erlang:monitor(process, ActorPid),
+    send_kill(ActorPid),
+    await_kill(ActorPid, Ref).
+
+%% Emit the kill's lifecycle telemetry event and send the kill signal.
+-spec send_kill(pid()) -> ok.
+send_kill(ActorPid) ->
     Class = beamtalk_actor:lookup_class(ActorPid),
     beamtalk_telemetry:emit(
         [beamtalk, actor, lifecycle, kill],
         #{},
         #{pid => ActorPid, class => Class}
     ),
-    Ref = erlang:monitor(process, ActorPid),
     exit(ActorPid, kill),
+    ok.
+
+%% Wait (up to 5 s) for the `'DOWN'` of monitor `Ref` on a killed actor; see
+%% kill_and_wait/1 for what each reason means. A monitor set after the kill
+%% landed answers `noproc`, which is gone too.
+-spec await_kill(pid(), reference()) -> ok | {error, #beamtalk_error{}}.
+await_kill(ActorPid, Ref) ->
     receive
         {'DOWN', Ref, process, ActorPid, Reason} ->
             %% Only a remote actor's kill signal can be lost; a local actor

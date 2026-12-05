@@ -38,6 +38,7 @@ for at least one release.
     remote_spawn_target/2,
     remote_spawn_with/5,
     remote_spawn_with_target/3,
+    remote_failure_error/4,
     remote_timeout_error_record/3
 ]).
 
@@ -321,8 +322,10 @@ remote_all_registered(Node) ->
 -doc """
 The `#beamtalk_error{}` for a failed `beamtalk_call_failure:erpc/5` call made by
 `Selector` against `Class` on `Node`: node-down, timeout, or the generic remote
-error. The two origin-side lookups here share it; `remote_spawn_erpc_call/6`
-builds spawn-specific errors for the generic case instead.
+error. The origin-side lookups share it: the two here and the `erlang:whereis/1`
+behind a `{registered, Name, Node}` ref (`beamtalk_actor_send`, BT-5729);
+`remote_spawn_erpc_call/6` builds spawn-specific errors for the generic case
+instead.
 """.
 -spec remote_failure_error(
     beamtalk_call_failure:erpc_error(), node(), atom(), atom()

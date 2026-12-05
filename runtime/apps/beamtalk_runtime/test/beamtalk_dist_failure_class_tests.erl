@@ -68,6 +68,10 @@ failure_class_test_() ->
                                     partitioned_node_is_node_down(Peer, PeerNode)
                                 end}},
                         {timeout, 60,
+                            {"an async remote kill lands before the sender's next send", fun() ->
+                                async_kill_lands_before_next_send(PeerNode)
+                            end}},
+                        {timeout, 60,
                             {"async kill and stop to a silent node do not block the sender",
                                 fun() ->
                                     async_kill_and_stop_do_not_block(PeerNode, OsPid)
@@ -255,6 +259,22 @@ async_kill_and_stop_do_not_block(PeerNode, OsPid) ->
     after
         resume(OsPid)
     end.
+
+%% The kill signal of an async kill to a remote pid is sent before the send
+%% returns (only the wait for its 'DOWN' is off the sender), so the sender's
+%% next send to the actor finds it gone: signals between two processes are
+%% delivered in order.
+async_kill_lands_before_next_send(PeerNode) ->
+    lists:foreach(
+        fun(_) ->
+            Pid = target(pid, PeerNode),
+            Future = beamtalk_future:new(),
+            ok = beamtalk_actor:async_send(Pid, kill, [], Future),
+            ?assertEqual(actor_dead, outcome(fun() -> beamtalk_actor:sync_send(Pid, getValue, []) end)),
+            ?assertEqual(ok, await(Future))
+        end,
+        lists:seq(1, 20)
+    ).
 
 %% Stop the peer's OS process: the connection stays up and nothing answers,
 %% as across a partition the net tick has not noticed yet.
