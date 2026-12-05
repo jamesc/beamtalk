@@ -44,6 +44,7 @@ fn safety_net_rejects_a_lost_comment() {
         verify("x := 1 // keep me\n", "x := 1\n"),
         Err(FormatError::CommentsChanged {
             missing: vec!["// keep me".to_string()],
+            lines: vec![1],
             added: Vec::new(),
         })
     );
@@ -53,7 +54,7 @@ fn safety_net_rejects_a_lost_comment() {
 fn safety_net_rejects_an_added_comment() {
     assert!(matches!(
         verify("x := 1\n", "x := 1 // new\n"),
-        Err(FormatError::CommentsChanged { missing, added })
+        Err(FormatError::CommentsChanged { missing, added, .. })
             if missing.is_empty() && added == ["// new"]
     ));
 }
@@ -102,11 +103,12 @@ fn safety_net_accepts_layout_only_changes() {
 fn format_error_messages_say_the_file_was_left_unchanged() {
     let err = FormatError::CommentsChanged {
         missing: vec!["// a".to_string(), "// b".to_string()],
+        lines: vec![3],
         added: Vec::new(),
     };
     let text = err.to_string();
     assert!(text.contains("left unchanged"), "{text}");
-    assert!(text.contains("// a and 1 more"), "{text}");
+    assert!(text.contains("// a on line 3 and 1 more"), "{text}");
 }
 
 // --- Symbols ---
@@ -518,6 +520,31 @@ fn line_break_inside_a_quoted_symbol_is_part_of_its_value() {
 fn lf_file_keeps_lf_line_endings() {
     let out = fmt("x := 1  // c\ny := 2\n").expect("formats");
     assert!(!out.contains('\r'), "{out:?}");
+}
+
+// --- Byte order mark ---
+
+/// BT-5788: a UTF-8 BOM is kept, like CRLF line endings, so formatting
+/// never changes a file's leading bytes without saying so.
+#[test]
+fn bom_is_kept() {
+    assert_kept("\u{FEFF}x := 1\n");
+    assert_kept("\u{FEFF}// head\r\nObject subclass: Foo\r\n\r\n  bar => 1\r\n");
+    assert_eq!(
+        fmt("\u{FEFF}x:=1").as_deref(),
+        Some("\u{FEFF}x := 1\n"),
+        "the rest of the file is still formatted"
+    );
+    assert_eq!(
+        fmt("\u{FEFF}").as_deref(),
+        Some("\u{FEFF}"),
+        "a BOM-only file"
+    );
+}
+
+#[test]
+fn no_bom_is_added() {
+    assert!(!fmt("x := 1\n").expect("formats").starts_with('\u{FEFF}'));
 }
 
 // --- Per-method re-indent fallback ---
