@@ -216,8 +216,13 @@ the one whose install failed, are recompiled against `Snapshot` and installed
 again (BT-5749), so the classes are never split between the two versions. A
 class whose own rollback fails is logged as an error by name
 (`log_rollback_failure/3`), as is a protocol the load compiled against that
-had no tracked source to roll back to. Reloading the class, or the protocol,
-after resolving the clash brings them back in step.
+had no tracked source to roll back to; the warning names such classes apart,
+as ones that may run the reloaded provisions (BT-5840). Reloading the class,
+or the protocol, after resolving the clash brings them back in step.
+
+A recheck that cannot take its locks in order (the caller already holds class
+locks) is skipped. If a protocol the classes use changed since `Snapshot`, the
+skip is logged and reported as a warning too (BT-5841); otherwise it is silent.
 """.
 -spec recheck_users(R, [map()], #{binary() => string()}) -> R.
 recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
@@ -358,11 +363,18 @@ recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
                 {ok, _} ->
                     ok;
                 {error, Who, Reason, InstalledRev} ->
-                    Unrestored = rollback_fanout_installs(
-                        InstalledRev,
-                        loaded_protocol_sources(ProtocolAtoms, Snapshot),
-                        class_load_recheck
+                    OldSources = loaded_protocol_sources(ProtocolAtoms, Snapshot),
+                    NotRolledBack = rollback_fanout_installs(
+                        InstalledRev, OldSources, class_load_recheck
                     ),
+                    %% A protocol `Snapshot` did not hold has no old source, so
+                    %% the rollback recompiles its users against its current
+                    %% one: they do not keep what they loaded with (BT-5840).
+                    Unrestored =
+                        case lists:member(undefined, maps:values(OldSources)) of
+                            true -> lists:usort([C || {C, _, _} <- InstalledRev]);
+                            false -> NotRolledBack
+                        end,
                     {error, {install, Who, Reason, Unrestored}}
             end;
         {error, Failures} ->
@@ -739,7 +751,7 @@ install_fanout_users(
 %% arbitrary but deterministic choice, since these installs are independent
 %% modules with no ordering dependency on one another once each is captured.
 %% Answers the classes (or `protocol`) whose rollback failed and that may stay
-%% on the code just installed (BT-5840), each once, in rollback order.
+%% on the code just installed (BT-5840), sorted, each once.
 -spec rollback_fanout_installs(
     [tuple()], #{binary() => string() | undefined}, rollback_context()
 ) -> [protocol | atom()].
@@ -797,10 +809,11 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
     case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
         undefined ->
             %% Source vanished from tracking mid-batch (a concurrent
-            %% `removeFromSystem`) — nothing sound to recompile from; leave
+            %% `removeFromSystem`) — nothing sound to recompile from, so it is
+            %% not restored (BT-5840); leave
             %% the just-installed module as-is, same "no before state"
             %% shape as an `undefined` protocol source above.
-            ok;
+            {not_restored, ClassAtom};
         UserSource ->
             %% Merge over the ambient snapshot the same way the forward-compile
             %% path (`reload_protocol_fanout/3`) does — `OldProtocolSources`
