@@ -28,6 +28,9 @@ application env so the test stays fast.
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
+%% `supervisor` callback for the BT-5729 restartChild test.
+-export([init/1]).
+
 %% How long a call under test may take before it counts as unbounded.
 -define(ANSWER_WITHIN_MS, 4000).
 
@@ -157,6 +160,65 @@ supervised_global_child_registration_timeout_is_ignored() ->
     after
         Holder ! release
     end.
+
+-doc """
+BT-5729: `restartChild` answers from the reason the start recorded, not from a
+second look at `global`. Another node holds `Name`, but this node's start is
+ignored because the registration timed out (`global`'s lock is held here),
+which announces nothing. Before the fix `restartChild` then looked the name up,
+found the remote holder and answered `name_registered`, disagreeing with the
+(absent) announcement; it now answers `{ok, nil}`.
+""".
+supervised_global_child_timeout_is_not_reported_as_held_test_() ->
+    {timeout, 90, ?_test(supervised_global_child_timeout_is_not_reported_as_held())}.
+
+supervised_global_child_timeout_is_not_reported_as_held() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt5729_timeout"),
+    try
+        ok = global:sync(),
+        Name = beamtalk_test_unique:atom("bt5729_timeout"),
+        {ok, PeerPid} = rpc:call(PeerNode, erlang, apply, [
+            fun() ->
+                {ok, P} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 0),
+                unlink(P),
+                {ok, P}
+            end,
+            []
+        ]),
+        ok = global:sync(),
+        ?assertEqual(PeerPid, global:whereis_name(Name)),
+        Holder = hold_global_lock(),
+        try
+            with_app_env(global_register_timeout_ms, 300, fun() ->
+                {ok, Sup} = supervisor:start_link(?MODULE, [
+                    #{
+                        id => child,
+                        start =>
+                            {beamtalk_supervisor, start_actor_child, [
+                                test_counter, 0, {global, Name}
+                            ]},
+                        restart => permanent
+                    }
+                ]),
+                unlink(Sup),
+                try
+                    Self = {beamtalk_supervisor, 'BT5729Sup', ?MODULE, Sup},
+                    ?assertEqual({ok, nil}, beamtalk_supervisor:restartChild(Self, child))
+                after
+                    beamtalk_test_proc:stop(Sup)
+                end
+            end)
+        after
+            Holder ! release
+        end
+    after
+        beamtalk_dist_test_helper:stop_peer(Peer)
+    end.
+
+%% `supervisor` callback for the test above.
+init(ChildSpecs) ->
+    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
 
 %% Each address family is bounded on its own: a stalled IPv6 lookup does not
 %% throw away a host's local IPv4 answer.

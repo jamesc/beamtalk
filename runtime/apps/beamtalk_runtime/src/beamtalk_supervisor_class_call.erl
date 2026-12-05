@@ -22,6 +22,7 @@ recorded child MFAs call keep their module and name there.
 -export([
     actor_child_start_error/2,
     call_class_method_direct/5,
+    child_class_name/1,
     make_init_class_self/2
 ]).
 

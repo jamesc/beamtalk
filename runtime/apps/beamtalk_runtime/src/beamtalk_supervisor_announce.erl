@@ -81,22 +81,19 @@ Announce `SupervisionChildNameHeld` on the `SystemAnnouncer` bus when a
 supervised `scope: #global` child is not started because `HolderNode` holds
 its `Name` (BT-5729, ADR 0126 BT-5193 amendment D1): on the supervisor's own
 start, on an OTP restart and on `restartChild:`. `ChildId` is the child's OTP
-id (`nil` when the start did not carry it); the child class is resolved from
-`ChildModule` (`#unknown` when it is not a registered class). Best-effort and
+id (`nil` when the start did not carry it); the child class is
+`ChildModule`'s class name, or the module itself when it is not a registered
+class (`beamtalk_supervisor_class_call:child_class_name/1`, as the start
+errors name it). `holderNode` is a `Node` value. Best-effort and
 fault-isolated — see `announce_supervision/2`.
 """.
 -spec announce_child_name_held(atom(), atom() | integer() | nil, module(), atom(), node()) -> ok.
 announce_child_name_held(SupClass, ChildId, ChildModule, Name, HolderNode) ->
     try
-        ChildClass =
-            case beamtalk_supervisor_children:class_for_modules([ChildModule]) of
-                {ClassName, _} when is_atom(ClassName), ClassName =/= nil -> ClassName;
-                _ -> unknown
-            end,
         announce_supervision('SupervisionChildNameHeld', #{
             supervisor => SupClass,
             childId => ChildId,
-            childClass => ChildClass,
+            childClass => beamtalk_supervisor_class_call:child_class_name(ChildModule),
             name => Name,
             holderNode => beamtalk_node:from_atom(HolderNode)
         })

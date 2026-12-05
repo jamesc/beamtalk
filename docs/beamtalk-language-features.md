@@ -8129,12 +8129,18 @@ rather than restart-looping: its start is ignored, a warning is logged, and
 node. Under `one_for_one` its siblings are unaffected. Nothing watches the
 name: the child stays down until a later `restartChild:` finds it free. While
 the name is still held, `restartChild:` answers `Result error:` with kind
-`#name_registered`, whose `details` name the holder's `node`.
+`#name_registered`, whose `details` `node` is the holder's `Node` (the
+announcement's `holderNode`). A start that is ignored because `global`'s
+registration lock timed out is only logged, and `restartChild:` answers
+`Result ok: nil` for it. A DynamicSupervisor's child class cannot use
+`scope: #global` (a `#type_error`).
 
 ```beamtalk
 SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
-  Transcript showCr: e name asString ++ " is held on "
-    ++ e holderNode name asString
+  e holderNode ifNotNil: [:holder |
+    Transcript showCr: e name asString ++ " is held on "
+      ++ holder name asString
+  ]
 ]
 ```
 

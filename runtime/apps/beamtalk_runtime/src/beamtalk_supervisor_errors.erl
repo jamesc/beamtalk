@@ -135,7 +135,9 @@ ambiguous_child_error(SupClass, Selector, Matches) ->
 -doc """
 The `name_registered` error `restartChild:` answers for a `scope: #global`
 child that did not start because `HolderNode` holds its `Name` (BT-5729, ADR
-0126 BT-5193 amendment D1): details `#{id, name, node}`.
+0126 BT-5193 amendment D1): details `#{id, name, node}`, where `node` is a
+`Node` value (`beamtalk_node:from_atom/1`), the same value the
+`SupervisionChildNameHeld` announcement's `holderNode` carries.
 """.
 -spec global_name_held_error(atom(), atom(), atom() | integer(), atom(), node()) ->
     #beamtalk_error{}.
@@ -154,7 +156,9 @@ global_name_held_error(SupClass, Selector, Id, Name, HolderNode) ->
         "Child ~tp not started: global name '~ts' is held on node ~ts",
         [Id, Name, HolderNode]
     ),
-    beamtalk_error:with_details(Error1, #{id => Id, name => Name, node => HolderNode}).
+    beamtalk_error:with_details(Error1, #{
+        id => Id, name => Name, node => beamtalk_node:from_atom(HolderNode)
+    }).
 
 -spec delete_failed_error(atom(), atom(), term()) -> #beamtalk_error{}.
 

@@ -3843,6 +3843,61 @@ spec_to_otp_spawnAs_translates_to_beamtalk_actor_spawnAs_test() ->
         bt1990_cleanup_class_obj(ClassObj)
     end.
 
+%% BT-5729: a static `withName:scope: #global` child records
+%% `start_global_child/4`, carrying the child id for the
+%% `SupervisionChildNameHeld` announcement; a DynamicSupervisor template cannot
+%% use `scope: #global` (one template cannot carry one cluster-unique name for
+%% every child, and `startChild:` appends an arg). Before BT-5729 the dynamic
+%% template was built, and `startChild:` then failed with `undef`.
+spec_to_otp_global_scope_static_and_dynamic_test() ->
+    ClassObj = bt1990_make_counter_class_obj(),
+    Spec = fun(StartFn, StartArgs) ->
+        #{
+            id => counter_id,
+            start => #{
+                '$beamtalk_class' => 'Array',
+                data => #{0 => ClassObj, 1 => StartFn, 2 => StartArgs}
+            },
+            restart => permanent,
+            shutdown => 5000,
+            type => worker
+        }
+    end,
+    try
+        ?assertMatch(
+            #{
+                start :=
+                    {beamtalk_supervisor, start_global_child, [
+                        test_counter, #{}, bt5729_g, counter_id
+                    ]}
+            },
+            beamtalk_supervisor:spec_to_otp(Spec('spawnAs:scope:', [bt5729_g]), static)
+        ),
+        ?assertMatch(
+            #{
+                start :=
+                    {beamtalk_supervisor, start_global_child, [
+                        test_counter, #{v := 1}, bt5729_g, counter_id
+                    ]}
+            },
+            beamtalk_supervisor:spec_to_otp(
+                Spec('spawnWith:as:scope:', [#{v => 1}, bt5729_g]), static
+            )
+        ),
+        ?assertBtError(
+            type_error,
+            beamtalk_supervisor:spec_to_otp(Spec('spawnAs:scope:', [bt5729_g]), dynamic)
+        ),
+        ?assertBtError(
+            type_error,
+            beamtalk_supervisor:spec_to_otp(
+                Spec('spawnWith:as:scope:', [#{v => 1}, bt5729_g]), dynamic
+            )
+        )
+    after
+        bt1990_cleanup_class_obj(ClassObj)
+    end.
+
 spec_to_otp_spawnWithAs_translates_to_beamtalk_actor_spawnAs_arity3_test() ->
     %% Mirror of the above for the `#spawnWith:as:` path — startArgs are
     %% `#(args, name)` → Erlang list `[Args, Name]`, translated to

@@ -11,14 +11,18 @@
 /// a restart after the child lost a netsplit-heal name conflict, and on
 /// `restartChild:`. The child stays down; nothing watches the name. While the
 /// name is held, `restartChild:` answers `Result error:` with kind
-/// `#name_registered`. `childId` is `nil` for a start that did not record the
-/// child's id.
+/// `#name_registered`, whose `details` `node` is the same `Node` as
+/// `holderNode`. `childId` is `nil` for a start that did not record the
+/// child's id. The runtime always fills `holderNode`; it is `nil` only on an
+/// event built by hand (`SupervisionChildNameHeld new`).
 ///
 /// ## Examples
 /// ```beamtalk
 /// SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
-///   Transcript showCr: e name asString ++ " is held on "
-///     ++ e holderNode name asString
+///   e holderNode ifNotNil: [:holder |
+///     Transcript showCr: e name asString ++ " is held on "
+///       ++ holder name asString
+///   ]
 /// ]
 /// ```
 sealed typed Announcement subclass: SupervisionChildNameHeld

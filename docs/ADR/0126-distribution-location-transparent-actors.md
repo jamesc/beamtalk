@@ -1513,7 +1513,8 @@ the tree. A `transient` child stayed down; the loser's `ActorStopped` was the
 only signal.
 
 **Decision.** A **supervised** `{global, Name}` child start
-(`beamtalk_supervisor:start_actor_child/3`, compiled and `native:` paths alike)
+(`beamtalk_supervisor:start_actor_child/3`, since BT-5729 `start_global_child/4`,
+compiled and `native:` paths alike)
 that finds `Name` held by a pid **on another node** answers `ignore`, not
 `{error, already_started}`. An unsupervised `spawnAs:scope: #global` keeps its
 `name_registered` error. If the holder is gone by the time the start looks
@@ -1669,12 +1670,17 @@ which reads as success.
 did not start, with `supervisor`, `childId`, `childClass`, `name` and
 `holderNode`. It fires on the supervisor's own start, on each OTP restart and
 on `restartChild:`. The start the supervisor records carries the child id
-(`beamtalk_supervisor:start_actor_child/4`). While the name is held,
+(`beamtalk_supervisor:start_global_child/4`). While the name is held,
 `restartChild:` answers `Result error:` with kind `#name_registered`, the same
 kind an unsupervised `spawnAs:scope: #global` answers, with `details` `id`,
-`name` and `node` (the holder's). It is checked after the start: if the holder
-is gone by then, the answer is `Ok(nil)`. A registration timeout (BT-5192) is
-still `ignore` with only a logged warning: no node is known to hold the name.
+`name` and `node` (the holder's, a `Node` value like the announcement's
+`holderNode`). The answer is the reason that very start recorded in the
+supervisor process, not a second look at `global`, so the error and the
+announcement always agree. A registration timeout (BT-5192) is still `ignore`
+with only a logged warning, and `restartChild:` answers `Ok(nil)` for it: no
+node is known to hold the name. A DynamicSupervisor's child class cannot use
+`scope: #global` (one template cannot carry one cluster-unique name for every
+child); it is a `type_error`, as for a nested supervisor child.
 
 The child still stays down: nothing watches the name. A standby that takes the
 name over when the holder's node dies stays rejected here, as in D1; it is a

@@ -301,7 +301,8 @@ Handles the full spawn sequence:
 Unlike `safe_spawn/2` (unnamed) in its common case, this stays
 **linked** — it is the shared implementation behind both
 `spawnAs:`/`spawnWith:as:`/`spawnAs:scope:`/`spawnWith:as:scope:` *and*
-the start `beamtalk_supervisor:start_actor_child/3` makes for
+the start `beamtalk_supervisor:start_actor_child/3` (or
+`start_global_child/4` for `withName:scope: #global`) makes for
 `SupervisionSpec withName:`/`withName:scope:` children (ADR 0079; a child spec
 recorded by a release before BT-4701 names `{beamtalk_actor, spawnAs, ...}` /
 `{beamtalk_actor, spawnAsGlobal, ...}` instead, which the compatibility

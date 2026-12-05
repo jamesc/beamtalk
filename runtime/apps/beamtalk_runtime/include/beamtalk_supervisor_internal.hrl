@@ -23,6 +23,11 @@
 %% (read by `named/2` to check the class of a registered supervisor).
 -define(SUP_CLASS_KEY, '$beamtalk_sup_class').
 
+%% BT-5729: why the last supervised `{global, Name}` start in this supervisor
+%% answered `ignore` (`{name_held, Node}` or `registration_timeout`), absent
+%% once a start of `Name` did not; read by `restartChild/2`.
+-define(GLOBAL_CHILD_IGNORED_KEY(Name), {'$beamtalk_global_child_ignored', Name}).
+
 %% ADR 0135 §1: the init arg of a top-level spawn-family start is wrapped in
 %% `{?TOP_LEVEL_TAG, Args}`; `begin_init/3` unwraps it and joins the instance
 %% to `?INSTANCES_GROUP` so `Node current supervisors` finds it.

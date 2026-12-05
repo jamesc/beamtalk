@@ -396,7 +396,7 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
 -doc """
 ADR 0126 BT-5193 amendment D1. A `one_for_one` supervisor (intensity 3 per
 5 s) runs a sibling and a `{global, Name}` actor child started through
-`beamtalk_supervisor:start_actor_child/4`. The peer (the lower-named node)
+`beamtalk_supervisor:start_global_child/4`. The peer (the lower-named node)
 registers `Name` during a netsplit; the heal stops this node's child with
 `{shutdown, global_name_conflict}`. Before BT-5231 a `permanent` child's
 restart answered `{error, _}` in a loop until the supervisor died with its
@@ -452,7 +452,7 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
         #{id => sibling, start => {beamtalk_supervisor, start_actor_child, [test_counter, 0]}},
         #{
             id => child,
-            start => {beamtalk_supervisor, start_actor_child, [Mod, Args, {global, Name}, child]},
+            start => {beamtalk_supervisor, start_global_child, [Mod, Args, Name, child]},
             restart => Restart
         }
     ]),
@@ -549,7 +549,7 @@ await_name_held(Name, PeerNode, SupMon) ->
 assert_name_held_error(Name, PeerNode, Result) ->
     ?assertMatch({error, #beamtalk_error{kind = name_registered}}, Result),
     {error, #beamtalk_error{details = Details}} = Result,
-    ?assertEqual(#{id => child, name => Name, node => PeerNode}, Details).
+    ?assertEqual(#{id => child, name => Name, node => beamtalk_node:from_atom(PeerNode)}, Details).
 
 %%====================================================================
 %% A supervised #global child whose name is held at boot (BT-5729)
@@ -589,7 +589,7 @@ supervised_child_name_held_at_boot(Peer, PeerNode) ->
         #{
             id => child,
             start =>
-                {beamtalk_supervisor, start_actor_child, [test_counter, 0, {global, Name}, child]},
+                {beamtalk_supervisor, start_global_child, [test_counter, 0, Name, child]},
             restart => permanent
         }
     ]),

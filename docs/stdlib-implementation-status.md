@@ -1040,6 +1040,7 @@ The following stdlib `.bt` classes exist but have not yet received a full method
 | `SubscriptionNode` | `Value` | `subscription_node.bt` | Immutable snapshot record for one live subscription (ADR 0093 §7) |
 | `SupervisionChildAdded` | `Announcement` | `supervision_child_added.bt` | System event: supervisor started a child (ADR 0093) |
 | `SupervisionChildCrashed` | `Announcement` | `supervision_child_crashed.bt` | System event: supervised child failed to start or crashed (ADR 0093) |
+| `SupervisionChildNameHeld` | `Announcement` | `supervision_child_name_held.bt` | System event: supervised `scope: #global` child not started, its name is held on another node (ADR 0126, BT-5729) |
 | `SupervisionNode` | `Value` | `supervision_node.bt` | Immutable snapshot record for one process in the live supervision tree (ADR 0092) |
 | `SupervisionSpec` | `Value` | `supervision_spec.bt` | Supervisor child specs |
 | `SupervisionTree` | `Value` | `supervision_tree.bt` | Navigable snapshot of the live supervision tree (ADR 0092) |

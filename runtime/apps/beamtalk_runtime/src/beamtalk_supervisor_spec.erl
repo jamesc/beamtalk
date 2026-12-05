@@ -15,7 +15,8 @@ start trampoline selection. Split out of `beamtalk_supervisor` (BT-4705); a
 pure move with no behaviour change.
 
 The start MFAs it emits name `beamtalk_supervisor` functions
-(`start_actor_child`, `start_dynamic_child`, `start_child_via_class_method`,
+(`start_actor_child`, `start_global_child`, `start_dynamic_child`,
+`start_child_via_class_method`,
 `start_supervisor_child`, ...) by module name. Those stay exported from
 `beamtalk_supervisor`: they are stored in live OTP child specs, so they must
 keep their module and name.
@@ -97,10 +98,16 @@ start goes through the `start_supervisor_child` trampoline (ADR 0135 §3; see
 and stays linked into the tree.
 
 For actor (worker) children other than `withClassMethod:` factories, the
-start goes through `start_actor_child/2,3` (BT-4033): an awaited, linked
+start goes through `start_actor_child/2,3`, or `start_global_child/4` for a
+`scope: #global` name (BT-4033, BT-5729): an awaited, linked
 start that answers `{ok, Pid}` once the child's `initialize` has returned,
 and `{error, Reason}` when it failed — so a failing `initialize` fails the
 parent's start, as OTP `init/1` returning `{stop, Reason}` does.
+
+A DynamicSupervisor template (`Mode = dynamic`) cannot use `scope: #global`:
+one template cannot carry one cluster-unique name for every child, and
+`startChild:` appends its args to the MFA. It raises a structured
+`type_error` (BT-5729), as a nested supervisor child's `scope: #global` does.
 
 `Mode` selects between a static Supervisor's immediate-start semantics and
 a DynamicSupervisor's extensible `simple_one_for_one` template — see the
@@ -195,36 +202,42 @@ spec_to_otp(BtSpec, Mode) ->
                         {beamtalk_supervisor, start_actor_child, [
                             ChildModule, InitArgsMap, {local, NameAtom}
                         ]};
+                    GlobalFn when
+                        Mode =:= dynamic,
+                        (GlobalFn =:= 'spawnAs:scope:' orelse GlobalFn =:= 'spawnWith:as:scope:')
+                    ->
+                        %% BT-5729: a pool template cannot carry one global
+                        %% name for every child (and `startChild:` would
+                        %% append an arg the start does not take).
+                        unsupported_dynamic_global_child(ChildClass, GlobalFn);
                     'spawnAs:scope:' ->
                         %% ADR 0126 §4, Phase 5: `SupervisionSpec withName:
                         %% scope: #global` — same shape as `spawnAs:` above
                         %% (startArgs carries just the Name, `#(name)` →
                         %% Erlang `[Name]`), but routes through
                         %% `beamtalk_actor_registry:'spawnAsGlobal'/3` (via
-                        %% start_actor_child/3) so the child
+                        %% start_global_child/4) so the child
                         %% registers with OTP `global` instead of the local
                         %% registry. `childSpec` only ever emits this
                         %% startFn when `scope` is `#global` — `#local`
                         %% still emits plain `#spawnAs:` above. The child id
                         %% rides along for the `SupervisionChildNameHeld`
-                        %% announcement (start_actor_child/4, BT-5729).
+                        %% announcement (BT-5729).
                         SpawnAsGlobalArgs = lists:nth(3, StartElems),
                         [GlobalName] = SpawnAsGlobalArgs,
-                        {beamtalk_supervisor, start_actor_child, [
-                            ChildModule, #{}, {global, GlobalName}, maps:get(id, BtSpec)
+                        {beamtalk_supervisor, start_global_child, [
+                            ChildModule, #{}, GlobalName, maps:get(id, BtSpec)
                         ]};
                     'spawnWith:as:scope:' ->
                         %% ADR 0126 §4, Phase 5: cluster-global spawn-with-args
                         %% sibling of `spawnWith:as:` above — same startArgs
                         %% shape (`#(args, name)` → Erlang `[Args, Name]`),
-                        %% routed through `beamtalk_actor_registry:'spawnAsGlobal'/3`.
+                        %% routed through `beamtalk_actor_registry:'spawnAsGlobal'/3`
+                        %% via start_global_child/4.
                         SpawnAsGlobalArgs2 = lists:nth(3, StartElems),
                         [GlobalInitArgsMap, GlobalNameAtom] = SpawnAsGlobalArgs2,
-                        {beamtalk_supervisor, start_actor_child, [
-                            ChildModule,
-                            GlobalInitArgsMap,
-                            {global, GlobalNameAtom},
-                            maps:get(id, BtSpec)
+                        {beamtalk_supervisor, start_global_child, [
+                            ChildModule, GlobalInitArgsMap, GlobalNameAtom, maps:get(id, BtSpec)
                         ]};
                     classMethod ->
                         %% Route through the actor's keyword class method.
@@ -316,6 +329,23 @@ unsupported_supervisor_child(ChildClass, StartFn) ->
         )
     ),
     Error0 = beamtalk_error:new(type_error, ChildClass, supervisionSpec, Hint),
+    beamtalk_exception_handler:reraise(
+        beamtalk_error:with_details(Error0, #{start => StartFn})
+    ).
+
+%% BT-5729: `scope: #global` on a DynamicSupervisor's child class.
+-spec unsupported_dynamic_global_child(atom(), atom()) -> no_return().
+unsupported_dynamic_global_child(ChildClass, StartFn) ->
+    Error0 = beamtalk_error:new(
+        type_error,
+        ChildClass,
+        supervisionSpec,
+        <<
+            "A DynamicSupervisor's child class cannot use scope: #global: one template "
+            "cannot carry one cluster-unique name for every child. Use a static "
+            "Supervisor child for a #global name"
+        >>
+    ),
     beamtalk_exception_handler:reraise(
         beamtalk_error:with_details(Error0, #{start => StartFn})
     ).
