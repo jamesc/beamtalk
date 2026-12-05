@@ -620,7 +620,7 @@ retry_upgrades_pending_loaded_to_removed_test() ->
 exhausted_removed_retry_upgrades_waiting_loaded_retry_test() ->
     S1 = connected(?GHOST),
     Gen = gen(?GHOST, S1),
-    S2 = with_entry(?GHOST, fun(E) -> E#{retry := #{'Bt5729X' => {0, {1, loaded}}}} end, S1),
+    S2 = with_entry(?GHOST, fun(E) -> E#{retry := #{'Bt5729X' => {past(), {1, loaded}}}} end, S1),
     S3 = cast({reload_retry, ?GHOST, Gen, [{'Bt5729X', {0, removed}}]}, S2),
     ?assertMatch(#{'Bt5729X' := {_Due, {1, removed}}}, entry_field(?GHOST, retry, S3)),
     cancel_timers(S3).
@@ -637,7 +637,7 @@ retry_timer_keeps_removed_over_pending_loaded_test() ->
             fun(E) ->
                 E#{
                     pending := #{'Bt5729X' => {3, loaded}},
-                    retry := #{'Bt5729X' => {0, {1, removed}}}
+                    retry := #{'Bt5729X' => {past(), {1, removed}}}
                 }
             end,
             S1
@@ -677,6 +677,10 @@ retries_queued_apart_each_wait_the_full_interval_test() ->
     ?assertMatch(#{'Bt5818Second' := {1, removed}}, entry_field(?GHOST, pending, S5)),
     ?assertEqual(undefined, element(6, S5)),
     cancel_timers(S5).
+
+%% A retry due time already passed (monotonic time can be negative, so not 0).
+past() ->
+    erlang:monotonic_time(millisecond) - 1.
 
 %% Deliver the retry timer `TRef`, armed on this (test) process, to state `S`.
 await_retry_timer(TRef, S) ->
