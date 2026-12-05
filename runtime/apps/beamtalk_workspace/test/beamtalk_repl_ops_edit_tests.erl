@@ -840,8 +840,12 @@ continuation_edit_records_session_author() ->
             define_class(Name),
             eval_ok(
                 Session,
-                <<"Server subclass: EditOpsContPatcher\n  apply =>\n    self continueWith: #patch\n"
-                    "    1\n  patch => ", Name/binary, " removeSelector: #v\n  ping => 1">>
+                <<
+                    "Server subclass: EditOpsContPatcher\n  apply =>\n    self continueWith: #patch\n"
+                    "    1\n  patch => ",
+                    Name/binary,
+                    " removeSelector: #v\n  ping => 1"
+                >>
             ),
             %% `ping` queues behind the continuation step.
             eval_ok(Session, <<"p := EditOpsContPatcher spawn. p apply. p ping. p stop">>),
