@@ -862,7 +862,6 @@ collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
     after Remaining ->
         ?LOG_WARNING("git subprocess timed out", #{
             selector => Selector,
-            operation_timeout_ms => ?GIT_TIMEOUT_MS,
             waited_ms => Remaining,
             domain => [beamtalk, runtime]
         }),
