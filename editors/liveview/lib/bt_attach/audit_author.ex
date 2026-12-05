@@ -37,6 +37,13 @@ defmodule BtAttach.AuditAuthor do
 
   def for_user(_user), do: @default
 
+  @doc """
+  The author of an edit with no signed-in user: `"liveview"`. The one
+  definition `BtAttach.Workspace` uses as its default.
+  """
+  @spec anonymous() :: String.t()
+  def anonymous, do: @default
+
   defp identity(%{"email" => email, "email_verified" => true})
        when is_binary(email) and email != "",
        do: email

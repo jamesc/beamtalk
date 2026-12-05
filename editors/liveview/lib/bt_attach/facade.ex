@@ -727,38 +727,41 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
-  # BT-5728: the editor's Remove / Rename actions. The class and selector names
+  # BT-5728: the editor's Remove / Rename actions, recorded in the ChangeLog under
+  # the signed-in user (`audit_author/1`), as saves are. The class and selector names
   # travel as params of the matching wire op; nothing is spliced into Beamtalk
   # source. `side` is `"instance"` (the default) or `"class"`; anything else, or
   # a non-binary name, is `:invalid_params` with no dist call.
-  defp invoke(:remove_method, %{class: class, selector: selector} = params, _ctx) do
+  defp invoke(:remove_method, %{class: class, selector: selector} = params, ctx) do
     side = Map.get(params, :side, "instance")
 
     if is_binary(class) and is_binary(selector) and side in ["instance", "class"],
-      do: client().remove_method(class, selector, side),
+      do: client().remove_method(class, selector, side, audit_author(ctx)),
       else: {:error, :invalid_params}
   end
 
-  defp invoke(:remove_class, %{class: class}, _ctx) do
-    if is_binary(class), do: client().remove_class(class), else: {:error, :invalid_params}
+  defp invoke(:remove_class, %{class: class}, ctx) do
+    if is_binary(class),
+      do: client().remove_class(class, audit_author(ctx)),
+      else: {:error, :invalid_params}
   end
 
-  defp invoke(:rename_class, %{class: class, new_name: new_name}, _ctx) do
+  defp invoke(:rename_class, %{class: class, new_name: new_name}, ctx) do
     if is_binary(class) and is_binary(new_name),
-      do: client().rename_class(class, new_name),
+      do: client().rename_class(class, new_name, audit_author(ctx)),
       else: {:error, :invalid_params}
   end
 
   defp invoke(
          :rename_method,
          %{class: class, selector: selector, new_selector: new_selector} = params,
-         _ctx
+         ctx
        ) do
     side = Map.get(params, :side, "instance")
 
     if is_binary(class) and is_binary(selector) and is_binary(new_selector) and
          side in ["instance", "class"],
-       do: client().rename_method(class, selector, new_selector, side),
+       do: client().rename_method(class, selector, new_selector, side, audit_author(ctx)),
        else: {:error, :invalid_params}
   end
 

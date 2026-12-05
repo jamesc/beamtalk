@@ -601,8 +601,9 @@ restore_key(Key, Value) ->
     ok.
 
 %% The audit author: explicit `author` / `author_kind` params, else whatever
-%% the calling process is stamped with. Every save op (`save-method`,
-%% `save-class`) reads the client-supplied author here and nowhere else, so the
+%% the calling process is stamped with. Every op that records a ChangeLog entry
+%% (`save-method`, `save-class` and the four refactor ops) reads the
+%% client-supplied author here and nowhere else, so the
 %% bound lives here (BT-5728): an absent, JSON `null` or empty `author` is the
 %% caller's own (an absent or `null` `author_kind` likewise);
 %% a String longer than `?AUTHOR_MAX_BYTES` is cut to at most that many bytes on

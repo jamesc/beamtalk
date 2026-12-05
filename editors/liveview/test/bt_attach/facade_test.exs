@@ -34,12 +34,15 @@ defmodule BtAttach.FacadeTest do
     def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
     # BT-5728: the structural refactors and the supervision-tree / node reads.
-    def remove_method(c, s, side), do: record({:remove_method, c, s, side}) && {:ok, []}
-    def remove_class(c), do: record({:remove_class, c}) && {:ok, []}
-    def rename_class(c, n), do: record({:rename_class, c, n}) && {:ok, []}
+    # Each records its ChangeLog author last, as the save calls above do.
+    def remove_method(c, s, side, author),
+      do: record({:remove_method, c, s, side, author}) && {:ok, []}
 
-    def rename_method(c, s, n, side),
-      do: record({:rename_method, c, s, n, side}) && {:ok, []}
+    def remove_class(c, author), do: record({:remove_class, c, author}) && {:ok, []}
+    def rename_class(c, n, author), do: record({:rename_class, c, n, author}) && {:ok, []}
+
+    def rename_method(c, s, n, side, author),
+      do: record({:rename_method, c, s, n, side, author}) && {:ok, []}
 
     def supervision_tree(scope), do: record({:supervision_tree, scope}) && {:ok, []}
     def nodes, do: record({:nodes}) && {:ok, []}
@@ -840,11 +843,20 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
-  describe "save author (BT-5728)" do
-    # Every facade op that records a ChangeLog entry under an author: the ones
-    # that dispatch a wire save op. Derived from `wire_ops/1`, so a new save op
-    # is covered here without editing the list.
-    @save_wire_ops ["save-method", "save-class"]
+  describe "ChangeLog author (BT-5728)" do
+    # Every facade op that records a ChangeLog entry under an author: those whose
+    # wire ops (`wire_ops/1`) include one of the workspace ops below. The facade
+    # ops are found from `wire_ops/1`, but this list of authored wire ops is kept
+    # by hand: a new authored wire op must be added here, and the "are exactly"
+    # test below fails until it is, since its expected list pins the facade ops.
+    @save_wire_ops [
+      "save-method",
+      "save-class",
+      "remove-method",
+      "remove-class",
+      "rename-class",
+      "rename-method"
+    ]
 
     defp save_ops do
       Enum.filter(Facade.ops(), fn op ->
@@ -857,17 +869,22 @@ defmodule BtAttach.FacadeTest do
 
     defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
     defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
+    defp save_params(:remove_method), do: %{class: "C", selector: "m"}
+    defp save_params(:remove_class), do: %{class: "C"}
+    defp save_params(:rename_class), do: %{class: "C", new_name: "D"}
+    defp save_params(:rename_method), do: %{class: "C", selector: "m", new_selector: "n"}
 
     defp recorded_author do
       [call] = RecordingClient.calls()
       elem(call, tuple_size(call) - 1)
     end
 
-    test "the save ops are save and new_class" do
-      assert Enum.sort(save_ops()) == [:new_class, :save]
+    test "the authored ops are exactly the saves, removals and renames" do
+      assert Enum.sort(save_ops()) ==
+               [:new_class, :remove_class, :remove_method, :rename_class, :rename_method, :save]
     end
 
-    test "every save op records the signed-in user, never an author from the browser" do
+    test "every authored op records the signed-in user, never an author from the browser" do
       for op <- save_ops() do
         Process.put(:facade_calls, [])
         user = %{"sub" => "u-123", "email" => "alice@example.com", "email_verified" => true}
@@ -879,7 +896,7 @@ defmodule BtAttach.FacadeTest do
       end
     end
 
-    test "every save op falls back to liveview without a signed-in user" do
+    test "every authored op falls back to liveview without a signed-in user" do
       for op <- save_ops() do
         Process.put(:facade_calls, [])
         Facade.dispatch(op, save_params(op))
@@ -902,11 +919,11 @@ defmodule BtAttach.FacadeTest do
                {:ok, []}
 
       assert RecordingClient.calls() |> Enum.reverse() == [
-               {:remove_method, "Counter", "inc", "instance"},
-               {:remove_method, "Counter", "make", "class"},
-               {:remove_class, "Counter"},
-               {:rename_class, "Counter", "Acc"},
-               {:rename_method, "C", "a", "b c", "instance"}
+               {:remove_method, "Counter", "inc", "instance", "liveview"},
+               {:remove_method, "Counter", "make", "class", "liveview"},
+               {:remove_class, "Counter", "liveview"},
+               {:rename_class, "Counter", "Acc", "liveview"},
+               {:rename_method, "C", "a", "b c", "instance", "liveview"}
              ]
     end
 

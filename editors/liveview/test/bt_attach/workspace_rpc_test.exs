@@ -446,6 +446,27 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.rename_method("Counter", "a", "b") == {:ok, ["not recorded"]}
     end
 
+    test "each refactor op sends the author it is given, kind human" do
+      me = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          send(me, {:sent, op, params["author"], params["author_kind"]})
+          {:value, %{}}
+        end
+      })
+
+      author = "liveview:alice@example.com"
+      assert Workspace.remove_method("C", "m", "instance", author) == {:ok, []}
+      assert Workspace.remove_class("C", author) == {:ok, []}
+      assert Workspace.rename_class("C", "D", author) == {:ok, []}
+      assert Workspace.rename_method("C", "m", "n", "instance", author) == {:ok, []}
+
+      for op <- ["remove-method", "remove-class", "rename-class", "rename-method"] do
+        assert_received {:sent, ^op, ^author, "human"}
+      end
+    end
+
     test "a structured refusal is the error" do
       err = {:beamtalk_error, :selector_not_found}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))

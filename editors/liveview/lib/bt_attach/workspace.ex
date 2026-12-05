@@ -131,9 +131,6 @@ defmodule BtAttach.Workspace do
   # unbounded call became a 60 s cut-off. Runs are off-process (`tests_running`).
   @rpc_test_run_timeout 600_000
 
-  # The ChangeLog author of the editor's saves, removals and renames.
-  @editor_author "liveview"
-
   @doc "The timeout (ms) an eval's workspace call waits."
   def rpc_eval_timeout, do: @rpc_eval_timeout
 
@@ -1900,7 +1897,13 @@ defmodule BtAttach.Workspace do
 
   The term contract is the only coupling: no JSON crosses the Attach path.
   """
-  def save_method(class, selector, source, side \\ "instance", author \\ "liveview")
+  def save_method(
+        class,
+        selector,
+        source,
+        side \\ "instance",
+        author \\ BtAttach.AuditAuthor.anonymous()
+      )
       when is_binary(class) and is_binary(selector) and is_binary(source) and
              side in ["instance", "class"] and is_binary(author) do
     params = %{
@@ -1946,7 +1949,7 @@ defmodule BtAttach.Workspace do
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone
   """
-  def new_class(source, path, author \\ "liveview")
+  def new_class(source, path, author \\ BtAttach.AuditAuthor.anonymous())
       when is_binary(source) and is_binary(path) and is_binary(author) do
     params = %{
       "source" => source,
@@ -2066,19 +2069,27 @@ defmodule BtAttach.Workspace do
   class up and runs the primitive `removeSelector:` runs, so the refusal
   (`selector_not_found`, …) and the ChangeLog entry are the message's.
 
+  `author` is the ChangeLog author, kind `human`, as for `save_method/5`.
+
   Returns `{:ok, warnings}` — `warnings` lists why the removal's ChangeLog entry
   could not be recorded (empty when it was) — or `{:error, reason_term}`.
   """
-  @spec remove_method(String.t(), String.t(), String.t()) ::
+  @spec remove_method(String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def remove_method(class, selector, side \\ "instance")
-      when is_binary(class) and is_binary(selector) and side in ["instance", "class"] do
+  def remove_method(
+        class,
+        selector,
+        side \\ "instance",
+        author \\ BtAttach.AuditAuthor.anonymous()
+      )
+      when is_binary(class) and is_binary(selector) and side in ["instance", "class"] and
+             is_binary(author) do
     refactor_result(
       dispatch_browse("remove-method", %{
         "class" => class,
         "selector" => selector,
         "side" => side,
-        "author" => @editor_author,
+        "author" => author,
         "author_kind" => "human"
       })
     )
@@ -2089,12 +2100,13 @@ defmodule BtAttach.Workspace do
   `remove-class` operation; its file is deleted by a later confirmed flush.
   Returns as `remove_method/3` does.
   """
-  @spec remove_class(String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def remove_class(class) when is_binary(class) do
+  @spec remove_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def remove_class(class, author \\ BtAttach.AuditAuthor.anonymous())
+      when is_binary(class) and is_binary(author) do
     refactor_result(
       dispatch_browse("remove-class", %{
         "class" => class,
-        "author" => @editor_author,
+        "author" => author,
         "author_kind" => "human"
       })
     )
@@ -2104,13 +2116,15 @@ defmodule BtAttach.Workspace do
   Rename a class (`renameTo:`, ADR 0114) through the `rename-class` operation.
   Returns as `remove_method/3` does.
   """
-  @spec rename_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def rename_class(class, new_name) when is_binary(class) and is_binary(new_name) do
+  @spec rename_class(String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def rename_class(class, new_name, author \\ BtAttach.AuditAuthor.anonymous())
+      when is_binary(class) and is_binary(new_name) and is_binary(author) do
     refactor_result(
       dispatch_browse("rename-class", %{
         "class" => class,
         "new_name" => new_name,
-        "author" => @editor_author,
+        "author" => author,
         "author_kind" => "human"
       })
     )
@@ -2121,18 +2135,24 @@ defmodule BtAttach.Workspace do
   operation: `side` `"class"` renames the class-side method. Returns as
   `remove_method/3` does.
   """
-  @spec rename_method(String.t(), String.t(), String.t(), String.t()) ::
+  @spec rename_method(String.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def rename_method(class, selector, new_selector, side \\ "instance")
+  def rename_method(
+        class,
+        selector,
+        new_selector,
+        side \\ "instance",
+        author \\ BtAttach.AuditAuthor.anonymous()
+      )
       when is_binary(class) and is_binary(selector) and is_binary(new_selector) and
-             side in ["instance", "class"] do
+             side in ["instance", "class"] and is_binary(author) do
     refactor_result(
       dispatch_browse("rename-method", %{
         "class" => class,
         "selector" => selector,
         "new_selector" => new_selector,
         "side" => side,
-        "author" => @editor_author,
+        "author" => author,
         "author_kind" => "human"
       })
     )
@@ -2160,7 +2180,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Flush the workspace's pending durable changes to disk (ADR 0082 `Workspace
   flush`). This is the "Save All to Disk" action — it replays the ChangeLog
-  entries written by `save_method/4` into their `.bt` source files.
+  entries written by `save_method/5` into their `.bt` source files.
 
   Dispatches the `flush` operation, the one implementation of flush that the
   wire protocol and MCP's `flush` tool share, so the destructive-flush
@@ -2272,7 +2292,7 @@ defmodule BtAttach.Workspace do
   @doc """
   List the workspace's active change history (ADR 0082 `Workspace changes`) — the
   per-method ChangeLog entries that are dirty (installed in memory, not yet
-  flushed to disk). This is the ChangeLog-coherence view: after `save_method/4`,
+  flushed to disk). This is the ChangeLog-coherence view: after `save_method/5`,
   the saved `(class, selector)` should appear here.
 
   Dispatches the `changes` operation: up to 500 ChangeLog entries (pending ones

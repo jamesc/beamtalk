@@ -285,22 +285,48 @@ save_class_bad_author_kind() ->
     ).
 
 %% BT-5728: the audit author is client-supplied, so the op layer bounds it for
-%% every save op. The save ops are the ones the op table says take `author`;
-%% `save_op_params/2` must know each of them, so a new save op cannot skip
-%% this check.
+%% every op that records a ChangeLog entry: the ones the op table says take
+%% `author` (the saves and the remove / rename refactors). `save_op_params/2`
+%% must know each of them, so a new authored op cannot skip this check.
 save_ops() ->
     Ops = lists:sort([
         Op
      || #{op := Op, optional := Optional} <- beamtalk_repl_op_table:ops(),
         lists:member(<<"author">>, Optional)
     ]),
-    ?assertEqual([<<"save-class">>, <<"save-method">>], Ops),
+    ?assertEqual(
+        [
+            <<"remove-class">>,
+            <<"remove-method">>,
+            <<"rename-class">>,
+            <<"rename-method">>,
+            <<"save-class">>,
+            <<"save-method">>
+        ],
+        Ops
+    ),
     Ops.
+
+%% The authored ops whose entry this module's fixtures can read back: the
+%% saves. The remove / rename refactors need a running workspace, which
+%% `beamtalk_repl_ops_refactor_tests` sets up; here every authored op is checked
+%% for refusing a bad author, which happens before anything runs, so each is
+%% shown to read its author through the same `author/2` that caps it.
+recorded_ops() ->
+    [Op || <<"save-", _/binary>> = Op <- save_ops()].
 
 %% Params for one `Op` whose ChangeLog entry is recorded against class `Name`.
 save_op_params(<<"save-method">>, Name) ->
     define_class(Name),
     #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"source">> => <<"7">>};
+save_op_params(<<"remove-method">>, Name) ->
+    #{<<"class">> => Name, <<"selector">> => <<"v">>};
+save_op_params(<<"remove-class">>, Name) ->
+    #{<<"class">> => Name};
+save_op_params(<<"rename-method">>, Name) ->
+    #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"new_selector">> => <<"w">>};
+save_op_params(<<"rename-class">>, Name) ->
+    #{<<"class">> => Name, <<"new_name">> => <<Name/binary, "Renamed">>};
 save_op_params(<<"save-class">>, Name) ->
     {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
     #{
@@ -313,11 +339,23 @@ save_op_class(Prefix, Op) ->
     Suffix = binary:replace(Op, <<"-">>, <<>>),
     <<Prefix/binary, Suffix/binary>>.
 
+%% The author of the entry `Op` itself recorded against `Class`: the last
+%% one, since a fixture may record its own first. `[]` when none was.
+op_author(Class) ->
+    case [A || A <- recorded_authors(Class), A =/= <<"fixture">>] of
+        [] -> [];
+        Authors -> [lists:last(Authors)]
+    end.
+
+%% The authors of the entries recorded against `Class` (or, for a class
+%% rename, its new name, which starts with `Class`).
 recorded_authors(Class) ->
+    Size = byte_size(Class),
     [
         beamtalk_workspace_changelog:entry_author(E)
      || E <- beamtalk_workspace_changelog:entries(),
-        beamtalk_workspace_changelog:entry_class(E) =:= Class
+        binary:longest_common_prefix([beamtalk_workspace_changelog:entry_class(E), Class]) =:=
+            Size
     ].
 
 every_save_op_caps_author() ->
@@ -327,9 +365,9 @@ every_save_op_caps_author() ->
             Class = save_op_class(<<"EditOpsCap">>, Op),
             Params = save_op_params(Op, Class),
             ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
-            ?assertEqual([binary:part(Long, 0, 256)], recorded_authors(Class))
+            ?assertEqual({Op, [binary:part(Long, 0, 256)]}, {Op, op_author(Class)})
         end,
-        save_ops()
+        recorded_ops()
     ).
 
 every_save_op_cuts_author_on_character_boundary() ->
@@ -340,11 +378,11 @@ every_save_op_cuts_author_on_character_boundary() ->
             Class = save_op_class(<<"EditOpsCut">>, Op),
             Params = save_op_params(Op, Class),
             ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
-            [Author] = recorded_authors(Class),
+            [Author] = op_author(Class),
             ?assertEqual(255, byte_size(Author)),
             ?assertEqual(<<"x", (binary:copy(<<"é"/utf8>>, 127))/binary>>, Author)
         end,
-        save_ops()
+        recorded_ops()
     ).
 
 %% JSON `null` reads as absent, as an empty author does: the caller's own.
@@ -357,9 +395,9 @@ every_save_op_reads_null_author_as_absent() ->
                 {value, _},
                 request(Op, Params#{<<"author">> => null, <<"author_kind">> => null})
             ),
-            ?assertEqual([<<"repl">>], recorded_authors(Class))
+            ?assertEqual({Op, [<<"repl">>]}, {Op, op_author(Class)})
         end,
-        save_ops()
+        recorded_ops()
     ).
 
 every_save_op_refuses_non_string_author() ->
@@ -373,7 +411,7 @@ every_save_op_refuses_non_string_author() ->
                         {error, #beamtalk_error{kind = invalid_argument}},
                         request(Op, Params#{<<"author">> => Bad})
                     ),
-                    ?assertEqual([], recorded_authors(Class))
+                    ?assertEqual({Op, []}, {Op, op_author(Class)})
                 end,
                 [{<<"Int">>, 42}, {<<"Utf">>, <<255, 254>>}]
             )
