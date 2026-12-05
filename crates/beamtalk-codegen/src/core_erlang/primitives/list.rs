@@ -12,6 +12,7 @@ use super::{call_p0_self, call_self_p0, param};
 use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 
 /// List primitive implementations.
@@ -101,7 +102,13 @@ fn generate_list_access_bif(selector: &str, params: &[String]) -> Option<Documen
             "member",
             param(params, 0, "_Item"),
         )),
-        "sort" => Some(Document::Str("call 'lists':'sort'(Self)")),
+        // Orders by `<` (BT-5732): native for all-number / all-String /
+        // all-Symbol lists, a dispatched `<` for anything else.
+        "sort" => Some(form::call(
+            "beamtalk_collection",
+            "sort",
+            [leaf::atom("List"), leaf::var("Self")],
+        )),
         "sort:" => Some(call_self_p0(
             "beamtalk_list",
             "sort_with",
@@ -306,7 +313,12 @@ mod tests {
                     &["Item"],
                     "call 'beamtalk_equality':'member'(Item, Self)",
                 ),
-                ("test_sort", "sort", &[], "call 'lists':'sort'(Self)"),
+                (
+                    "test_sort",
+                    "sort",
+                    &[],
+                    "call 'beamtalk_collection':'sort'('List', Self)",
+                ),
                 (
                     "test_sort_with",
                     "sort:",
