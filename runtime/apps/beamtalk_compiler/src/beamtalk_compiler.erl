@@ -45,6 +45,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    validate_class_name/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
@@ -476,6 +477,16 @@ computable" — never blocks or undoes anything, since nothing here writes.
     | {error, atom(), binary()}.
 resolve_class_span(Source, ClassName) ->
     beamtalk_compiler_server:resolve_class_span(Source, ClassName).
+
+-doc """
+Check that `Name' is a class name (BT-5728), by the compiler's one rule — the
+check `Behaviour>>renameTo:' makes before it splices the new name into source.
+Returns `ok', `{error, invalid_class_name, Message}', or `{error, Reason,
+Message}' when the compiler cannot be reached.
+""".
+-spec validate_class_name(atom() | binary()) -> ok | {error, atom(), binary()}.
+validate_class_name(Name) ->
+    beamtalk_compiler_server:validate_class_name(Name).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of

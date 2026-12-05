@@ -35,6 +35,7 @@ sources() ->
             "  greet -> String => \"hi\"\n"
             "  wave -> String => \"wave\"\n"
             "  hum -> String => \"hum\"\n"
+            "  shout -> String => \"shout\"\n"
             "  class make -> Integer => 1"
         >>},
         {"bt5728_gizmo.bt", <<"Value subclass: Bt5728Gizmo\n  v => 1">>},
@@ -100,6 +101,12 @@ refactor_ops_test_() ->
         {"a name is never source: a statement in the selector removes nothing else",
             fun selector_is_never_source/0},
         {"an unknown class is class_not_found and creates no atom", fun unknown_class/0},
+        {"a remove or rename of a selector no method has creates no atom",
+            fun absent_selector_creates_no_atom/0},
+        {"rename-method refuses a new selector that is not a selector",
+            fun rename_method_refuses_injected_selector/0},
+        {"rename-class refuses a new name that is not a class name",
+            fun rename_class_refuses_bad_name/0},
         {"rename-method renames the selector", fun rename_method_renames/0},
         {"rename-method of a missing selector is selector_not_found",
             fun rename_method_missing_selector/0},
@@ -220,6 +227,56 @@ unknown_class() ->
     ),
     ?assertError(badarg, binary_to_existing_atom(Name, utf8)),
     ?assertError(badarg, binary_to_existing_atom(Selector, utf8)).
+
+%% BT-5728: only a NEW name may create an atom. A selector the class must
+%% already define is looked up; one with no atom is `selector_not_found`.
+absent_selector_creates_no_atom() ->
+    Old = <<"bt5728Absent_", (list_to_binary(beamtalk_test_unique:id()))/binary>>,
+    New = <<"bt5728New_", (list_to_binary(beamtalk_test_unique:id()))/binary>>,
+    ?assertMatch(
+        {error, #beamtalk_error{kind = selector_not_found}},
+        request(<<"remove-method">>, #{<<"class">> => <<"Bt5728Gadget">>, <<"selector">> => Old})
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = selector_not_found}},
+        request(<<"rename-method">>, #{
+            <<"class">> => <<"Bt5728Gadget">>, <<"selector">> => Old, <<"new_selector">> => New
+        })
+    ),
+    ?assertError(badarg, binary_to_existing_atom(Old, utf8)),
+    ?assertError(badarg, binary_to_existing_atom(New, utf8)).
+
+%% BT-5728: the new selector is spliced into the class's source as the
+%% replacement text, so text that would close the method and add another is
+%% refused by the compiler's selector rule, before anything changes.
+rename_method_refuses_injected_selector() ->
+    Before = beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"rename-method">>, #{
+            <<"class">> => <<"Bt5728Gadget">>,
+            <<"selector">> => <<"shout">>,
+            <<"new_selector">> => <<"hi => 1.\n  evil => 2\n  shout2">>
+        })
+    ),
+    ?assert(includes('Bt5728Gadget', shout)),
+    ?assertNot(includes('Bt5728Gadget', evil)),
+    ?assertEqual(Before, beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>)).
+
+%% BT-5728: the new class name is spliced into source too; one that is not a
+%% class name is refused before the class changes.
+rename_class_refuses_bad_name() ->
+    Before = beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>),
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"rename-class">>, #{<<"class">> => <<"Bt5728Gadget">>, <<"new_name">> => Bad}),
+            Bad
+        )
+     || Bad <- [<<"Bt5728 Bad">>, <<"Bt5728Bad. Object">>, <<"bt5728lower">>]
+    ],
+    ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gadget')),
+    ?assertEqual(Before, beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>)).
 
 rename_method_renames() ->
     ?assertEqual(

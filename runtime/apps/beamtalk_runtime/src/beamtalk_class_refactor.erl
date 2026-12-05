@@ -420,6 +420,7 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
         'renameTo:', OldName, [<<"renameTo: #">>, atom_to_binary(NewName, utf8)]
     ),
     ok = beamtalk_refactor_support:require_class_responsive(ClassPid, OldName, 'renameTo:'),
+    ok = ensure_valid_class_name(OldName, NewName),
     ok = ensure_rename_collision_free(OldName, NewName),
     OldNameBin = atom_to_binary(OldName, utf8),
     %% The stdlib/dependency/dynamic classification comes from the workspace;
@@ -519,6 +520,42 @@ do_rename_and_rewrite(
             beamtalk_class_registry:class_object_from_pid(NewPid);
         {error, Reason} ->
             beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+    end.
+
+%% BT-5728: the new name is spliced into source (the declaration header, every
+%% subclass header and reference site), so a name that is not a class name
+%% could add code. The compiler's one rule decides (`is_valid_class_name`, the
+%% rule the MCP and LSP surfaces use), before any side effect. If the compiler
+%% cannot answer, the rename is refused rather than spliced unchecked.
+-spec ensure_valid_class_name(atom(), atom()) -> ok.
+ensure_valid_class_name(OldName, NewName) ->
+    Result =
+        try
+            erlang:apply(beamtalk_compiler, validate_class_name, [NewName])
+        catch
+            error:undef -> {error, workspace_unavailable, <<"no compiler is running">>}
+        end,
+    case Result of
+        ok ->
+            ok;
+        {error, invalid_class_name, Message} ->
+            beamtalk_error:raise(
+                beamtalk_error:with_hint(
+                    beamtalk_error:with_message(
+                        beamtalk_error:new(invalid_argument, OldName, 'renameTo:'), Message
+                    ),
+                    <<"A class name starts with an uppercase letter, then letters, digits or underscores.">>
+                )
+            );
+        {error, _Reason, Message} ->
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(runtime_error, OldName, 'renameTo:'),
+                    iolist_to_binary([
+                        <<"Cannot rename: the new class name could not be checked: ">>, Message
+                    ])
+                )
+            )
     end.
 
 %% Collision refusal (ADR 0114 § Decision): `renameTo: #Existing` when
@@ -1030,15 +1067,28 @@ log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult) ->
 %% understood and executed; only its *argument* had nothing to act on. Carries
 %% a hint pointing at the discovery/escape-hatch methods a caller most likely
 %% wants next.
--spec selector_not_found_error(#beamtalk_object{}, atom()) -> #beamtalk_error{}.
+%%
+%% `Selector` may be a binary with no atom (BT-5728: the `remove-method` /
+%% `rename-method` ops refuse a selector no method could be named by without
+%% creating an atom for it); the error then carries no selector field.
+-spec selector_not_found_error(#beamtalk_object{}, atom() | binary()) -> #beamtalk_error{}.
 selector_not_found_error(Self, Selector) ->
     ClassPid = erlang:element(4, Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    Error0 = beamtalk_error:new(selector_not_found, ClassName, Selector),
+    {Error0, SelectorBin} =
+        case is_atom(Selector) of
+            true ->
+                {
+                    beamtalk_error:new(selector_not_found, ClassName, Selector),
+                    atom_to_binary(Selector, utf8)
+                };
+            false ->
+                {beamtalk_error:new(selector_not_found, ClassName), Selector}
+        end,
     Msg = iolist_to_binary([
         atom_to_binary(ClassName, utf8),
         <<" does not define #">>,
-        atom_to_binary(Selector, utf8),
+        SelectorBin,
         <<" locally">>
     ]),
     Error1 = beamtalk_error:with_message(Error0, Msg),

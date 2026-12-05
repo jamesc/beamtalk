@@ -36,7 +36,9 @@ use crate::ast::{
     Pattern, StringSegment, TypeAnnotation,
 };
 use crate::ast_walker::walk_expression;
-use crate::source_analysis::{MethodSide, Span, SpanResolveError, lex_with_eof, parse};
+use crate::source_analysis::{
+    MethodSide, Span, SpanResolveError, lex_with_eof, parse, validate_selector_input,
+};
 
 // ---------------------------------------------------------------------------
 // selector_span helper (previously in `queries/mod.rs`)
@@ -603,7 +605,12 @@ pub fn first_token_span_after(source: &str, pos: u32) -> Option<Span> {
 ///
 /// Returns an empty vector if `method_source` contains no matching sends or
 /// cannot be parsed at all (mirrors `find_all_sends_in_source`'s contract).
-#[must_use]
+///
+/// # Errors
+///
+/// [`SpanResolveError::InvalidSelector`] when `new_selector` is not a
+/// selector ([`validate_selector_input`]): it becomes replacement text
+/// spliced into source, so anything else could add code (BT-5728).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the synthetic prefix is a short fixed constant, never near u32::MAX"
@@ -612,7 +619,8 @@ pub fn find_selector_send_spans(
     method_source: &str,
     old_selector: &str,
     new_selector: &str,
-) -> Vec<Vec<SelectorSendSpan>> {
+) -> Result<Vec<Vec<SelectorSendSpan>>, SpanResolveError> {
+    check_new_selector(new_selector)?;
     let wrapped = format!("{SENDS_SYNTHETIC_PREFIX}{method_source}");
     let tokens = lex_with_eof(&wrapped);
     let (module, _diags) = parse(tokens);
@@ -632,7 +640,7 @@ pub fn find_selector_send_spans(
     });
 
     let prefix_len = SENDS_SYNTHETIC_PREFIX.len() as u32;
-    occurrences
+    Ok(occurrences
         .into_iter()
         .map(|spans| {
             spans
@@ -643,7 +651,17 @@ pub fn find_selector_send_spans(
                 })
                 .collect()
         })
-        .collect()
+        .collect())
+}
+
+/// Refuse a rename's replacement selector that is not a selector
+/// ([`validate_selector_input`], the one rule): the selector resolvers return
+/// it as `new_text`, which a rewrite splices into source verbatim (BT-5728).
+fn check_new_selector(new_selector: &str) -> Result<(), SpanResolveError> {
+    validate_selector_input(new_selector).map_err(|reason| SpanResolveError::InvalidSelector {
+        selector: new_selector.to_string(),
+        reason,
+    })
 }
 
 /// Mirrors [`collect_sends`]'s recursive shape, but only records a match
@@ -862,7 +880,9 @@ fn selector_send_spans_for_match(
 /// Returns the same [`SpanResolveError`] variants `resolve_method_span`
 /// does: `ClassNotFound` when `class` does not appear in `source` at all,
 /// `SelectorNotFound` when `class` exists but has no `(old_selector, side)`
-/// definition, and `Ambiguous` when more than one definition matches.
+/// definition, and `Ambiguous` when more than one definition matches. Returns
+/// `InvalidSelector`, before resolving anything, when `new_selector` is not a
+/// selector: it is spliced into source as the replacement text (BT-5728).
 pub fn find_definition_selector_spans(
     source: &str,
     class: &str,
@@ -870,6 +890,7 @@ pub fn find_definition_selector_spans(
     new_selector: &str,
     side: MethodSide,
 ) -> Result<Vec<SelectorSendSpan>, SpanResolveError> {
+    check_new_selector(new_selector)?;
     let tokens = lex_with_eof(source);
     let (module, _diags) = parse(tokens);
     let (class_seen, matches) = crate::source_analysis::method_span::find_matching_definitions(
@@ -1393,7 +1414,8 @@ mod tests {
     #[test]
     fn unary_self_send_is_found() {
         let src = "increment => self bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
+        let occurrences =
+            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         assert_eq!(occurrences[0].len(), 1);
         let hit = &occurrences[0][0];
@@ -1404,7 +1426,8 @@ mod tests {
     #[test]
     fn unary_super_send_is_found() {
         let src = "increment => super bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
+        let occurrences =
+            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let hit = &occurrences[0][0];
         assert_eq!(slice(src, hit.span), "bump");
@@ -1414,7 +1437,7 @@ mod tests {
     #[test]
     fn binary_self_send_is_found() {
         let src = "combine: n => self + n";
-        let occurrences = find_selector_send_spans(src, "+", "plus");
+        let occurrences = find_selector_send_spans(src, "+", "plus").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let hit = &occurrences[0][0];
         assert_eq!(slice(src, hit.span), "+");
@@ -1424,7 +1447,8 @@ mod tests {
     #[test]
     fn keyword_self_send_with_multiple_parts_is_found() {
         let src = "store: k value: v => self at: k put: v";
-        let occurrences = find_selector_send_spans(src, "at:put:", "setAt:to:");
+        let occurrences =
+            find_selector_send_spans(src, "at:put:", "setAt:to:").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let spans = &occurrences[0];
         assert_eq!(spans.len(), 2);
@@ -1441,21 +1465,24 @@ mod tests {
         // xref-driven cross-hierarchy check is what routes this to
         // `candidate_sites` instead.
         let src = "run: anObject => anObject increment";
-        let occurrences = find_selector_send_spans(src, "increment", "bump");
+        let occurrences =
+            find_selector_send_spans(src, "increment", "bump").expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn different_selector_on_self_is_not_matched() {
         let src = "run => self decrement";
-        let occurrences = find_selector_send_spans(src, "increment", "bump");
+        let occurrences =
+            find_selector_send_spans(src, "increment", "bump").expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn two_occurrences_of_same_self_send_are_both_found() {
         let src = "run => self bump. self bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
+        let occurrences =
+            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
         assert_eq!(occurrences.len(), 2, "got {occurrences:?}");
         for occurrence in &occurrences {
             assert_eq!(occurrence.len(), 1);
@@ -1469,14 +1496,53 @@ mod tests {
         let src = "store: k value: v => self at: k put: v";
         // `setAt:` has one keyword part; `at:put:` has two — arity mismatch,
         // skipped rather than panicking.
-        let occurrences = find_selector_send_spans(src, "at:put:", "setAt:");
+        let occurrences =
+            find_selector_send_spans(src, "at:put:", "setAt:").expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn unparseable_source_returns_empty() {
-        let occurrences = find_selector_send_spans(")@!", "foo", "bar");
+        let occurrences =
+            find_selector_send_spans(")@!", "foo", "bar").expect("a valid new selector");
         assert!(occurrences.is_empty());
+    }
+
+    // ---- BT-5728: the replacement selector is never source ----
+
+    /// Text that, spliced as a unary definition's new selector, would close the
+    /// method and add another one.
+    const INJECTED_SELECTOR: &str = "hi => 1.\n  evil => 2\n  greet2";
+
+    #[test]
+    fn definition_spans_refuse_a_new_selector_that_is_not_a_selector() {
+        let src = "Object subclass: Counter\n  greet => 1\n";
+        for bad in [INJECTED_SELECTOR, "a b", "", "x.y", "+a"] {
+            let err =
+                find_definition_selector_spans(src, "Counter", "greet", bad, MethodSide::Instance)
+                    .expect_err("an invalid new selector is refused");
+            assert!(
+                matches!(&err, SpanResolveError::InvalidSelector { selector, .. } if selector == bad),
+                "{bad:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn definition_spans_refuse_an_injected_binary_rename() {
+        let src = "Object subclass: Vec\n  + other => self\n";
+        let err =
+            find_definition_selector_spans(src, "Vec", "+", "- x. evil", MethodSide::Instance)
+                .expect_err("refused");
+        assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
+    }
+
+    #[test]
+    fn send_spans_refuse_a_new_selector_that_is_not_a_selector() {
+        let src = "greet\n  ^self hello";
+        let err = find_selector_send_spans(src, "hello", INJECTED_SELECTOR)
+            .expect_err("an invalid new selector is refused");
+        assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
     }
 
     // ---- find_definition_selector_spans ----

@@ -32,6 +32,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_announce_sites_in_source/2,
     resolve_method_span/5,
     resolve_class_span/3,
+    validate_class_name/2,
     categorize_methods/3,
     class_state_field_defaults/3,
     reindent_method_source/3,
@@ -706,6 +707,35 @@ resolve_class_span(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"resolve_class_span: source/class must be binary or atom">>}.
 
 -doc """
+Check that `Name' is a class name (BT-5728), by the compiler's one rule
+(`beamtalk_core::source_analysis::is_valid_class_name', which the MCP and LSP
+surfaces also use). `Behaviour>>renameTo:' asks before it splices the new name
+into any source. Returns `ok', `{error, invalid_class_name, Message}', or a
+transport error.
+""".
+-spec validate_class_name(port(), atom() | binary()) -> ok | {error, atom(), binary()}.
+validate_class_name(Port, Name) when is_atom(Name); is_binary(Name) ->
+    Request = #{command => validate_class_name, name => to_binary(Name)},
+    port_roundtrip(
+        Port,
+        Request,
+        validate_class_name,
+        ?PORT_TIMEOUT_MS,
+        fun handle_validate_class_name_response/1,
+        port
+    );
+validate_class_name(_Port, _Name) ->
+    {error, bad_argument, <<"validate_class_name: name must be binary or atom">>}.
+
+-spec handle_validate_class_name_response(map()) -> ok | {error, atom(), binary()}.
+handle_validate_class_name_response(#{status := ok}) ->
+    ok;
+handle_validate_class_name_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_validate_class_name_response(Other) ->
+    unexpected_port_response("Unexpected validate-class-name response", Other).
+
+-doc """
 Resolve the exact byte span(s) of every self/super-directed send of
 `OldSelector' within `MethodSource' (ADR 0114).
 
@@ -726,11 +756,10 @@ inner list per matched self/super send (a keyword selector contributes one
 `#{start := S, 'end' := E, new_text := NewText}' map per keyword part, in
 keyword-part order; unary/binary contribute a single-element inner list).
 An empty outer list means no matching send was found, `MethodSource'
-didn't parse, or a match's keyword arity mismatched `NewSelector''s — this
-resolver has no other failure mode (see its own doc), so unlike
-`resolve_method_span/5' there is no `{error, Reason, Message}' shape for a
-malformed/absent match, only for transport failure (port down, timeout) or
-a bad argument.
+didn't parse, or a match's keyword arity mismatched `NewSelector''s.
+`{error, invalid_selector, Message}' when `NewSelector' is not a selector
+(BT-5728): it would be spliced into source as the replacement text. Otherwise
+an error is a transport failure (port down, timeout) or a bad argument.
 """.
 -spec find_selector_send_spans(port(), binary(), atom() | binary(), atom() | binary()) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
@@ -767,6 +796,8 @@ handle_selector_send_spans_response(#{status := ok, occurrences := Occurrences})
     is_list(Occurrences)
 ->
     {ok, [decode_selector_send_spans(Spans) || Spans <- Occurrences]};
+handle_selector_send_spans_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
 handle_selector_send_spans_response(Other) ->
     unexpected_port_response("Unexpected selector-send-spans response", Other).
 
@@ -787,7 +818,9 @@ new_text := NewText}' maps, one per keyword part for a keyword selector, or
 a single-element list for unary/binary. An empty list means
 `OldSelector'/`NewSelector' differ in keyword arity (never a panic).
 Resolution failures (class not found, selector not found, ambiguous) come
-back as `{error, Reason, Message}' exactly like `resolve_method_span/5'.
+back as `{error, Reason, Message}' exactly like `resolve_method_span/5', and
+a `NewSelector' that is not a selector as `{error, invalid_selector, Message}'
+(BT-5728).
 Transport failures (port down, timeout) return `{error, port_error,
 Message}'.
 """.
@@ -1219,7 +1252,9 @@ reply_atoms() ->
         field_defaults,
         hint,
         instance,
+        invalid_class_name,
         invalid_path_segment,
+        invalid_selector,
         invalid_span,
         is_class_method,
         kind,

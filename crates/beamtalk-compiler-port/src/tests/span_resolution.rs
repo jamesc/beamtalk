@@ -246,6 +246,63 @@ fn find_definition_selector_spans_selector_not_found_is_structured_error() {
     assert_eq!(map_get(m, "reason"), Some(&atom("selector_not_found")));
 }
 
+// --- BT-5728: rename replacement names are never source ---
+
+/// The `reason` of an error response.
+fn error_reason(response: &Term) -> Option<Term> {
+    let Term::Map(m) = response else {
+        panic!("Expected map response, got: {response:?}");
+    };
+    assert_eq!(map_get(m, "status"), Some(&atom("error")), "{response:?}");
+    map_get(m, "reason").cloned()
+}
+
+#[test]
+fn find_definition_selector_spans_refuses_an_injected_new_selector() {
+    let request = Map::from([
+        (atom("command"), atom("find_definition_selector_spans")),
+        (atom("source"), binary(SPAN_FIXTURE)),
+        (atom("class_name"), binary("Counter")),
+        (atom("old_selector"), binary("increment")),
+        (
+            atom("new_selector"),
+            binary("hi => 1.\n  evil => 2\n  greet2"),
+        ),
+    ]);
+    let response = handle_find_definition_selector_spans(&request);
+    assert_eq!(error_reason(&response), Some(atom("invalid_selector")));
+}
+
+#[test]
+fn find_selector_send_spans_refuses_an_injected_new_selector() {
+    let request = Map::from([
+        (atom("command"), atom("find_selector_send_spans")),
+        (atom("method_source"), binary("bump\n  ^self increment")),
+        (atom("old_selector"), binary("increment")),
+        (atom("new_selector"), binary("x. evil")),
+    ]);
+    let response = handle_find_selector_send_spans(&request);
+    assert_eq!(error_reason(&response), Some(atom("invalid_selector")));
+}
+
+#[test]
+fn validate_class_name_accepts_an_identifier_and_refuses_anything_else() {
+    let ok = handle_validate_class_name(&Map::from([(atom("name"), binary("Accumulator"))]));
+    let Term::Map(ref m) = ok else {
+        panic!("Expected map response, got: {ok:?}");
+    };
+    assert_eq!(map_get(m, "status"), Some(&atom("ok")), "{ok:?}");
+
+    for bad in ["foo bar", "Foo. Object", "lower", "", "Foo\nbar"] {
+        let response = handle_validate_class_name(&Map::from([(atom("name"), binary(bad))]));
+        assert_eq!(
+            error_reason(&response),
+            Some(atom("invalid_class_name")),
+            "{bad:?}"
+        );
+    }
+}
+
 // --- resolve_class_span tests (ADR 0082 extension) ---
 
 #[test]

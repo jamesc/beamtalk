@@ -311,3 +311,37 @@ pub(crate) fn span_term(span: beamtalk_core::source_analysis::Span) -> Term {
         ),
     ]))
 }
+
+/// Handle a `validate_class_name` request (BT-5728).
+///
+/// `Behaviour>>renameTo:` splices the new class name into source text (the
+/// declaration header, subclass headers, every reference site), so a name
+/// that is not a class identifier could add code. The runtime asks here
+/// before any of that, so the one rule,
+/// [`beamtalk_core::source_analysis::is_valid_class_name`] (which the MCP and
+/// LSP surfaces also use), decides for every surface.
+///
+/// Request fields:
+/// - `name` (binary): the proposed class name
+///
+/// Response: `#{status => ok}`, or `#{status => error, reason =>
+/// invalid_class_name, message => <<...>>}`.
+pub(crate) fn handle_validate_class_name(request: &Map) -> Term {
+    let Some(name) = map_get(request, "name").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'name' field".to_string()]);
+    };
+    if beamtalk_core::source_analysis::is_valid_class_name(&name) {
+        return Term::from(Map::from([(atom("status"), atom("ok"))]));
+    }
+    Term::from(Map::from([
+        (atom("status"), atom("error")),
+        (atom("reason"), atom("invalid_class_name")),
+        (
+            atom("message"),
+            binary(&format!(
+                "'{name}' is not a class name: use an uppercase letter followed by \
+                 letters, digits or underscores"
+            )),
+        ),
+    ]))
+}

@@ -587,6 +587,24 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
             of
                 {ok, []} ->
                     {error, selector_shape_mismatch};
+                {error, invalid_selector, Message} ->
+                    %% BT-5728: the new selector is spliced into source as the
+                    %% replacement text, so one that is not a selector (by the
+                    %% compiler's one rule) is refused, never degraded to "no
+                    %% definition site". Nothing has changed yet.
+                    beamtalk_error:raise(
+                        beamtalk_error:with_hint(
+                            beamtalk_error:with_message(
+                                beamtalk_error:new(
+                                    invalid_argument,
+                                    binary_to_existing_atom(ClassNameBin, utf8),
+                                    'renameSelector:to:'
+                                ),
+                                Message
+                            ),
+                            <<"Pass a unary (name), keyword (at:put:) or binary (+) selector.">>
+                        )
+                    );
                 {ok, Spans} ->
                     SourceFile = beamtalk_class_refactor:class_source_file_for(ClassNameBin),
                     {ok, [
@@ -604,12 +622,16 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% patch) — accepted completeness gap, same category
                     %% `classRenameTo/2`'s `definition_rewrite_site/3`
                     %% already documents; degrade rather than block.
+                    {ok, []};
+                {error, _Reason, _Message} ->
+                    %% The resolver's own `{error, Reason, Message}` shape
+                    %% (class/selector not found, ambiguous): the same gap.
                     {ok, []}
             end
     end.
 
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
-    {ok, [map()]} | {error, term()}.
+    {ok, [map()]} | {error, term()} | {error, atom(), binary()}.
 definition_selector_span_call(Source, ClassNameBin, OldSelectorBin, NewSelectorBin, Side) ->
     try
         erlang:apply(beamtalk_compiler, find_definition_selector_spans, [

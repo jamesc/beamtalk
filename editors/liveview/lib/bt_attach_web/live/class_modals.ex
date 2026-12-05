@@ -662,11 +662,13 @@ defmodule BtAttachWeb.Live.ClassModals do
   # Memory-mutating only, same two-gesture flow as `rename_class/3` above:
   # reaching disk needs the Changes pane's "apply rename" click.
   #
-  # The new selector is an op param, never spliced into Beamtalk source, so
-  # nothing here screens its characters: whether it is a selector this method
-  # can be renamed to (its shape, a collision with a defined selector) is
-  # `renameSelector:to:`'s own refusal, surfaced in the modal like any other
-  # error. The compiler stays the one judge of selector syntax.
+  # The new selector travels as an op param, so nothing here builds an
+  # expression from it or screens its characters. The rename itself does
+  # splice it into the class's source as the replacement selector text, so
+  # `renameSelector:to:` refuses (`invalid_argument`) anything the compiler's
+  # selector rule rejects before changing anything (BT-5728); that refusal,
+  # like a collision or a shape mismatch, is surfaced in the modal like any
+  # other error. The compiler stays the one judge of selector syntax.
   defp rename_method(socket, class, side, old_selector, new_name) do
     cond do
       new_name == "" ->

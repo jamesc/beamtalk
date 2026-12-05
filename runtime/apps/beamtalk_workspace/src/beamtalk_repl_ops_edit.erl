@@ -175,8 +175,9 @@ handle_term(<<"remove-method">>, Params, _Msg, _SessionPid) ->
         fun([Class, Selector]) ->
             with_method_side(Op, Params, fun(Side) ->
                 refactor(Op, Params, Class, fun(ClassObject) ->
+                    Receiver = side_receiver(ClassObject, Side),
                     _ = beamtalk_class_refactor:classRemoveSelector(
-                        side_receiver(ClassObject, Side), name_atom(Op, <<"selector">>, Selector)
+                        Receiver, existing_selector(Receiver, Selector)
                     ),
                     #{
                         <<"class">> => Class,
@@ -229,10 +230,13 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
         fun([Class, Selector, NewSelector]) ->
             with_method_side(Op, Params, fun(Side) ->
                 refactor(Op, Params, Class, fun(ClassObject) ->
+                    Receiver = side_receiver(ClassObject, Side),
+                    %% The existing selector first: an absent one creates no
+                    %% atom for either name.
+                    OldAtom = existing_selector(Receiver, Selector),
+                    NewAtom = name_atom(Op, <<"new_selector">>, NewSelector),
                     _ = beamtalk_selector_refactor:classRenameSelector(
-                        side_receiver(ClassObject, Side),
-                        name_atom(Op, <<"selector">>, Selector),
-                        name_atom(Op, <<"new_selector">>, NewSelector)
+                        Receiver, OldAtom, NewAtom
                     ),
                     #{
                         <<"class">> => Class,
@@ -273,11 +277,27 @@ with_method_side(Op, Params, Fun) ->
         {error, _} = Err -> Err
     end.
 
-%% A selector or class name as the Symbol the Beamtalk message receives (its
-%% `#name` literal creates the atom too). Called once the class is resolved, so
-%% a request naming no loaded class creates no atom. A value no atom can hold
-%% (over 255 characters) raises a structured `invalid_argument`, which
-%% `run_refactor/4` answers.
+%% A selector the class must already define, as its Symbol. No atom is created:
+%% a selector with no atom names no method, so it is the primitive's own
+%% `selector_not_found`, raised here (BT-5728).
+-spec existing_selector(#beamtalk_object{}, binary()) -> atom().
+existing_selector(Receiver, Selector) ->
+    case beamtalk_text:to_existing_atom(Selector) of
+        {ok, Atom} ->
+            Atom;
+        error ->
+            beamtalk_error:raise(
+                beamtalk_class_refactor:selector_not_found_error(Receiver, Selector)
+            )
+    end.
+
+%% A NEW selector or class name as the Symbol the Beamtalk message receives
+%% (its `#name` literal creates the atom too). Called once the class (and any
+%% existing selector) is resolved, so a request naming no loaded class creates
+%% no atom; whether the name is a class name or selector is the primitive's
+%% check, by the compiler's one rule. A value no atom can hold (over 255
+%% characters) raises a structured `invalid_argument`, which `run_refactor/4`
+%% answers.
 -spec name_atom(binary(), binary(), binary()) -> atom().
 name_atom(Op, Key, Value) ->
     try
