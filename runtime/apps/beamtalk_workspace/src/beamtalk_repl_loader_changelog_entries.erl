@@ -1182,8 +1182,12 @@ undoes the removal, which is already irreversible in memory by this point.
 `selector` and `side` are always absent (`null` in the persisted entry) — a
 class removal has no method-level target (ADR 0082's established schema,
 reused verbatim: `side: null` for every kind but `"remove-method"`).
+
+Returns `{appended, Seq}` when a `"remove-class"` entry was recorded, `ok`
+when the removal instead retired the class's pending entries, or a warning.
 """.
--spec emit_remove_class_change_entry(binary(), map(), binary(), human | agent) -> emit_result().
+-spec emit_remove_class_change_entry(binary(), map(), binary(), human | agent) ->
+    emit_result() | {appended, non_neg_integer()}.
 emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
     %% BT-5190: one server call decides and acts (see
     %% `beamtalk_workspace_changelog:retire_new_class_or_append/2`), so a call
@@ -1193,7 +1197,11 @@ emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
     try
         Input = remove_class_input(ClassNameBin, Snapshot, Author, AuthorKind),
         case beamtalk_workspace_changelog:retire_new_class_or_append(ClassNameBin, Input) of
-            {ok, _CancelledOrAppended} ->
+            {ok, {appended, Seq}} ->
+                %% The seq lets `remove-class` read this entry's `flushable`
+                %% flag without searching the log (BT-5819).
+                {appended, Seq};
+            {ok, cancelled} ->
                 ok;
             {error, AppendReason} ->
                 ?LOG_ERROR(Label, Meta#{reason => AppendReason, domain => [beamtalk, runtime]}),

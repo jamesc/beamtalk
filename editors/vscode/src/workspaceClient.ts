@@ -190,6 +190,12 @@ const RECONNECT_JITTER_MS = 500;
  */
 const MAX_IDENTITY_RETRIES = 3;
 const REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * The start of the error text the node sends when `close` names a session it
+ * no longer has (BT-5807). The wire error carries only text, so this is
+ * pinned by the `close/not-found-error` payload in `repl_op_payloads.json`.
+ */
+const SESSION_NOT_FOUND_MESSAGE = "Session not found";
 
 // ─── WorkspaceClient ─────────────────────────────────────────────────────────
 
@@ -632,11 +638,19 @@ export class WorkspaceClient {
   /**
    * End another session on the node (BT-5199): the session of a REPL terminal
    * this extension started, once that terminal has ended. The session would
-   * otherwise stay resumable until the idle bound. An unknown id closes
-   * nothing; the node never falls back to this client's own session.
+   * otherwise stay resumable until the idle bound. The node never falls back
+   * to this client's own session. An id the node no longer knows is refused
+   * with `session_not_found` (BT-5807); here that means the session is already
+   * gone (the REPL closed it on `:exit`, or it idled out), which is what this
+   * call wanted, so it resolves. Any other refusal rejects.
    */
   async closeSession(sessionId: string): Promise<void> {
-    await this._request({ op: "close", session: sessionId });
+    try {
+      await this._request({ op: "close", session: sessionId });
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith(SESSION_NOT_FOUND_MESSAGE)) return;
+      throw err;
+    }
   }
 
   /**

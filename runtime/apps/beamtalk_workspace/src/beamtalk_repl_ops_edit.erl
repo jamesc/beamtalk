@@ -201,9 +201,8 @@ handle_term(<<"remove-class">>, Params, _Msg, _SessionPid) ->
         [{<<"class">>, beamtalk_repl_params:nonempty_binary(Params, <<"class">>)}],
         fun([Class]) ->
             refactor(Op, Params, Class, fun(ClassObject) ->
-                Floor = latest_seq(),
-                nil = beamtalk_behaviour_intrinsics:classRemoveFromSystem(ClassObject),
-                with_flushable(#{<<"class">> => Class}, Class, Floor)
+                Seq = beamtalk_behaviour_intrinsics:remove_class_recorded(ClassObject),
+                with_flushable(#{<<"class">> => Class}, Seq)
             end)
         end
     );
@@ -419,35 +418,26 @@ class_atom(Class) ->
     {ok, Name} = beamtalk_text:to_existing_atom(Class),
     Name.
 
-%% The highest ChangeLog seq so far (0 for an empty log): entries appended
-%% after this call have a higher one.
--spec latest_seq() -> non_neg_integer().
-latest_seq() ->
-    lists:max([
-        0
-        | [beamtalk_workspace_changelog:entry_seq(E) || E <- beamtalk_workspace_changelog:entries()]
-    ]).
-
 %% Add the `flushable` flag of the `remove-class` entry this removal appended
-%% for `Class` (seq above `Floor`), so the caller learns whether a confirmed
-%% flush can delete the file. No such entry (a failed append, reported as a
-%% warning) adds nothing; an older removal of a same-named class never counts.
-%% The entry type is opaque, so it is read through the ChangeLog's accessors.
--spec with_flushable(map(), binary(), non_neg_integer()) -> map().
-with_flushable(Value, Class, Floor) ->
-    Entries = [
-        {beamtalk_workspace_changelog:entry_seq(E), E}
-     || E <- beamtalk_workspace_changelog:entries(),
-        beamtalk_workspace_changelog:entry_kind(E) =:= 'remove-class',
-        beamtalk_workspace_changelog:entry_class(E) =:= Class,
-        beamtalk_workspace_changelog:entry_seq(E) > Floor
-    ],
-    case lists:keysort(1, Entries) of
-        [] ->
-            Value;
-        Sorted ->
-            {_, Latest} = lists:last(Sorted),
-            Value#{<<"flushable">> => beamtalk_workspace_changelog:entry_flushable(Latest)}
+%% (`Seq`, BT-5819), so the caller learns whether a confirmed flush can delete
+%% the file. No entry (no workspace, a failed append reported as a warning, or
+%% pending entries retired instead) adds nothing. The entry type is opaque, so
+%% it is read through the ChangeLog's accessors.
+-spec with_flushable(map(), non_neg_integer() | undefined) -> map().
+with_flushable(Value, undefined) ->
+    Value;
+with_flushable(Value, Seq) ->
+    case
+        [
+            E
+         || E <- beamtalk_workspace_changelog:entries(),
+            beamtalk_workspace_changelog:entry_seq(E) =:= Seq
+        ]
+    of
+        [Entry] ->
+            Value#{<<"flushable">> => beamtalk_workspace_changelog:entry_flushable(Entry)};
+        _ ->
+            Value
     end.
 
 %% `side` is absent (side-agnostic: the highest-seq entry wins) or exactly

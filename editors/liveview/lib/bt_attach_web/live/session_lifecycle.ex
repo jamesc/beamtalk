@@ -484,6 +484,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       |> assign(:bindings, [])
       |> assign(:bindings_error, nil)
       |> assign(:changes, [])
+      |> assign(:changes_truncated, false)
       |> assign(:changes_error, nil)
       |> assign(:autoflush, false)
       # BT-2619 (race): per-surface "loaded" flags gating the async mount fold so a

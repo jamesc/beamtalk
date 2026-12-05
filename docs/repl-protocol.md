@@ -355,7 +355,7 @@ re-fetch; only the fetch moved to `eval`.
 
 #### `sessions` — List Sessions
 
-List all active REPL sessions in the workspace.
+List the workspace's live sessions that other clients can reach by id: those registered in the session table, which is every WebSocket session. These are exactly the ids `resume` and `close` with a `session` field accept (BT-5807). A session a distribution-attached front started (a LiveView tab) is private to that front and is not listed. Ids are sorted; each entry carries only `id`.
 
 **Request:**
 ```json
@@ -371,7 +371,7 @@ List all active REPL sessions in the workspace.
 
 Close the current session. Terminates the shell process, removes the session from the workspace, and closes the WebSocket connection (close code 1000). Detached sessions that are not resumed within the idle timeout (default 4 hours) are automatically cleaned up.
 
-With a `session` field, `close` ends that session instead of the sender's own (BT-5199). VS Code uses this to end the session of a REPL terminal it started once the terminal is gone; the sender's own connection stays open. An unknown `session` closes nothing and still answers `ok` — it never falls back to the sender's session. Like `interrupt` with a `session` field, this gives every client that holds the workspace cookie authority over every session of that workspace (`sessions` lists their ids); the cookie is the workspace's single trust boundary.
+With a `session` field, `close` ends that session instead of the sender's own (BT-5199). VS Code uses this to end the session of a REPL terminal it started once the terminal is gone; the sender's own connection stays open. A `session` that names no live session `sessions` lists closes nothing and is refused with a `session_not_found` error (BT-5807) whose `details.session` is the id — it never falls back to the sender's session. Like `interrupt` with a `session` field, this gives every client that holds the workspace cookie authority over every session of that workspace (`sessions` lists their ids); the cookie is the workspace's single trust boundary.
 
 Senders: the CLI REPL on `:exit` / Ctrl-D, VS Code when its workspace client is disposed (its own session) and when its REPL terminal ends (that REPL's session), and the LiveView IDE when a tab's session is torn down (dispatched through `beamtalk_repl_ops:dispatch/4` with the session as its SessionPid).
 
@@ -1070,7 +1070,7 @@ contract; the table gives the shape per operation family.
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
-| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id}`: every session under `beamtalk_session_sup`, a LiveView one included; the wire carries the same `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
+| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
@@ -1128,7 +1128,7 @@ every value has the listed type.
 | `TestEntry` | `status` | `pass \| fail \| skip` | always; the wire sends it as a string |
 | `TestEntry` | `error` | `binary()` | when `status` is `fail`: the failure message |
 | `TestEntry` | `frames` | `[map()]` | when a failing test method's stack was captured; not on the wire |
-| `TestEntry` | `reason` | `binary() \| {beamtalk_string, binary()}` | when `status` is `skip`: the skip reason. A `skip:` sent from Beamtalk currently gives the tagged form, holding the reason's `printString` (quotes included), and the wire then carries that tuple's `~tp` text; this is a known bug (BT-5806), not the contract, so a client accepts both forms until it is fixed |
+| `TestEntry` | `reason` | `binary()` | when `status` is `skip`: the skip reason, as plain text (a `skip: "later"` gives `<<"later">>`, with no quotes) |
 <!-- term-shapes:end -->
 
 ### Errors
