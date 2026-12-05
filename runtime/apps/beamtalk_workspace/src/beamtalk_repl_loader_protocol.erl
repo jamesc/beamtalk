@@ -184,11 +184,11 @@ protocol reload's fan-out does for a user it leaves on its old code
 (`warn_skipped_fanout_users/2`). That holds for an install that fails part
 way too: the classes already installed against the reloaded protocol, and
 the one whose install failed, are recompiled against `Snapshot` and installed
-again (BT-5749), so the classes
-are never split between the two versions. A class whose own rollback fails is
-logged as an error by name (`log_rollback_failure/3`), as is a protocol
-the load compiled against that had no tracked source to roll back to. Reloading the class, or the protocol, after
-resolving the clash brings them back in step.
+again (BT-5749), so the classes are never split between the two versions. A
+class whose own rollback fails is logged as an error by name
+(`log_rollback_failure/3`), as is a protocol the load compiled against that
+had no tracked source to roll back to. Reloading the class, or the protocol,
+after resolving the clash brings them back in step.
 """.
 -spec recheck_users(R, [map()], #{binary() => string()}) -> R.
 recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
@@ -264,11 +264,11 @@ used_protocols(ClassAtoms) ->
 %% A user with no stored source keeps its code, as in the fan-out.
 %%
 %% All or none (BT-5749): when one user's install fails, the users already
-%% installed, and the one that failed, are recompiled against `Snapshot`, the protocol sources the load
-%% compiled against, and installed again (`rollback_fanout_installs/3`, as a
-%% protocol reload's fan-out does). So every user keeps the provisions it
-%% loaded with, rather than some moving to the reloaded protocol and the rest
-%% not.
+%% installed, and the one that failed, are recompiled against `Snapshot`, the
+%% protocol sources the load compiled against, and installed again
+%% (`rollback_fanout_installs/3`, as a protocol reload's fan-out does). So
+%% every user keeps the provisions it loaded with, rather than some moving to
+%% the reloaded protocol and the rest not.
 -spec recompile_users([atom()], [atom()], #{binary() => string()}, #{binary() => string()}) ->
     ok | {error, #beamtalk_error{}}.
 recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
