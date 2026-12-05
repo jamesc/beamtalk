@@ -333,7 +333,15 @@ impl WorkspaceFixture {
             project_fingerprint: None,
         })
         .expect("save metadata");
-        save_workspace_cookie(&id, "cookie").expect("save cookie");
+        // A cookie of its own, as a real workspace has: the CLI finds which
+        // workspace it is talking to by cookie (BT-5731), so fixtures must
+        // not share one.
+        save_workspace_cookie(&id, &format!("cookie-{id}")).expect("save cookie");
+        // The port file a running node writes, with the nonce the fake nodes
+        // below prove (BT-5731).
+        let dir = super::workspace::storage::workspace_dir(&id).expect("workspace dir");
+        std::fs::write(dir.join("port"), format!("{port}\n{FAKE_NODE_NONCE}\n"))
+            .expect("save port file");
         save_node_info(
             &id,
             &NodeInfo {
@@ -366,6 +374,32 @@ pub(crate) fn send_json(ws: &mut WebSocket<std::net::TcpStream>, value: &serde_j
     let _ = ws.send(Message::Text(value.to_string().into()));
 }
 
+/// The port-file nonce every fake node here proves when a client sends
+/// `identify` (BT-5731); [`WorkspaceFixture`] writes it to its port file.
+pub(crate) const FAKE_NODE_NONCE: &str = "fake-node-nonce";
+
+/// Read the client's auth frame, first answering an `identify` (BT-5731)
+/// with a proof of [`FAKE_NODE_NONCE`], as the workspace that wrote the
+/// fixture's port file would. `None` once the peer is gone.
+pub(crate) fn read_auth_frame(
+    ws: &mut WebSocket<std::net::TcpStream>,
+) -> Option<serde_json::Value> {
+    use beamtalk_repl_protocol::handshake;
+    let frame = read_json(ws)?;
+    if frame["type"] != handshake::TYPE_IDENTIFY {
+        return Some(frame);
+    }
+    let challenge = frame["challenge"].as_str().unwrap_or_default();
+    send_json(
+        ws,
+        &serde_json::json!({
+            "type": handshake::TYPE_IDENTITY,
+            "proof": handshake::identity_proof(FAKE_NODE_NONCE, challenge),
+        }),
+    );
+    read_json(ws)
+}
+
 /// Server side of a fake workspace node's ADR 0020 handshake (BT-4382):
 /// `auth-required` -> read the client's `auth` -> `auth_ok` ->
 /// `session-started` (session `sess-test`).
@@ -378,10 +412,7 @@ pub(crate) fn fake_node_handshake(
     ws: &mut WebSocket<std::net::TcpStream>,
 ) -> Option<serde_json::Value> {
     send_json(ws, &serde_json::json!({"op": "auth-required"}));
-    let Ok(Message::Text(text)) = ws.read() else {
-        return None;
-    };
-    let auth = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+    let auth = read_auth_frame(ws)?;
     let claimed = |key: &str| auth.get(key).cloned().unwrap_or_default();
     let versions = serde_json::json!({
         "beamtalk": claimed("beamtalk_version"),
@@ -486,7 +517,7 @@ pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
                             .to_string()
                             .into(),
                     ));
-                    let _ = ws.read();
+                    let _ = read_auth_frame(&mut ws);
                     let _ = ws.send(Message::Text(
                         serde_json::json!({"type": "auth_error", "message": message})
                             .to_string()

@@ -521,9 +521,11 @@ dependencies = [
  "beamtalk-workspace",
  "futures-util",
  "insta",
+ "rand",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
 ]
