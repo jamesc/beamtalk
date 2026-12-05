@@ -284,8 +284,10 @@ remove_of_a_flushed_class_appends_remove_class_test_() ->
             ?assertEqual(
                 [{'remove-class', Seq}],
                 [
-                    {beamtalk_workspace_changelog:entry_kind(En),
-                        beamtalk_workspace_changelog:entry_seq(En)}
+                    {
+                        beamtalk_workspace_changelog:entry_kind(En),
+                        beamtalk_workspace_changelog:entry_seq(En)
+                    }
                  || En <- beamtalk_workspace_changelog:active_entries()
                 ]
             )

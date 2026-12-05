@@ -903,8 +903,10 @@ rename_selector_refuses_send_miss(_Fixture) ->
         ?_test(Refused(no_workspace, fun(_, _, _) -> erlang:error(undef) end)),
         ?_test(begin
             meck:expect(beamtalk_class_refactor, method_token_span, fun
-                (_Source, <<"Bt5819SendMissClass">>, <<"callPing">>, instance) -> not_found;
-                (Source, ClassBin, MethodBin, Side) -> meck:passthrough([Source, ClassBin, MethodBin, Side])
+                (_Source, <<"Bt5819SendMissClass">>, <<"callPing">>, instance) ->
+                    not_found;
+                (Source, ClassBin, MethodBin, Side) ->
+                    meck:passthrough([Source, ClassBin, MethodBin, Side])
             end),
             ?assertBtError(
                 runtime_error, beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
