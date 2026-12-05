@@ -53,6 +53,7 @@ pub enum WorkspaceCommand {
     },
 
     /// Attach a REPL to a running workspace (without starting one)
+    #[command(after_help = attach::BINDING_SCOPE_NOTE)]
     Attach {
         /// Workspace name or ID (default: current project's workspace)
         name: Option<String>,

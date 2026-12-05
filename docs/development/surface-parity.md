@@ -391,7 +391,7 @@ These CLI subcommands are build/tooling commands that operate offline (no worksp
 | `workspace prune` | -- | -- | `surface-specific: workspace management` — deletes stopped and stale dev workspaces' on-disk state (`--dry-run`, `--project`); running and unresponsive workspaces and releases are never touched |
 | `workspace stop` | -- | -- | Maps to `shutdown` REPL op (see Server Operations) |
 | `workspace status` | -- | -- | `surface-specific: workspace management` |
-| `workspace attach` | -- | -- | `surface-specific: attaches REPL to existing workspace` |
+| `workspace attach` | -- | -- | `surface-specific: attaches REPL to existing workspace` (own session; prints the binding-scope note, ADR 0081 / BT-5733) |
 | `workspace transcript` | -- | -- | `surface-specific: streams Transcript output` |
 | `workspace logs` | -- | -- | `surface-specific: workspace log viewer` |
 | `workspace create` | -- | -- | `surface-specific: workspace management` |

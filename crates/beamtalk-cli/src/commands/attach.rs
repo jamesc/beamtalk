@@ -9,6 +9,11 @@
 //! `beamtalk workspace attach` only connects to an already-running workspace.
 //! This enables multiple REPLs sharing the same workspace and scripted
 //! attach to pre-started workspaces.
+//!
+//! Each attached shell gets its own session, so `:=` bindings stay in the
+//! shell that made them (ADR 0081). `Workspace bind:as:` shares a value
+//! across shells. [`BINDING_SCOPE_NOTE`] says so on attach and in `--help`
+//! (BT-5733).
 
 use miette::{Result, miette};
 
@@ -16,6 +21,11 @@ use super::repl::client::ReplClient;
 use super::repl::color;
 use super::repl::display::output_mode;
 use super::workspace::{self, get_node_info, read_workspace_cookie};
+
+/// The binding scope of an attached shell (ADR 0081, BT-5733): printed when
+/// `workspace attach` connects, and shown in `workspace attach --help`.
+pub const BINDING_SCOPE_NOTE: &str = "Bindings: this shell has its own session, so `x := ...` stays here. \
+     To share a value with other shells, use `Workspace bind: x as: #name`.";
 
 /// Run the `beamtalk workspace attach` command.
 ///
@@ -103,6 +113,7 @@ fn connect_and_run(host: &str, port: u16, cookie: &str) -> Result<()> {
     })?;
 
     println!("Connected to REPL backend on port {port}.");
+    println!("{BINDING_SCOPE_NOTE}");
 
     // Show available actors
     match client.list_actors() {

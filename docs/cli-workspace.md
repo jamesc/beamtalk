@@ -107,6 +107,8 @@ Options:
       --cookie <COOKIE>  Erlang cookie for authentication (required with --port)
       --no-color         Disable colored output (also respects `NO_COLOR` environment variable)
   -h, --help             Print help
+
+Bindings: this shell has its own session, so `x := ...` stays here. To share a value with other shells, use `Workspace bind: x as: #name`.
 ```
 
 ## `beamtalk workspace transcript`

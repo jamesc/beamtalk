@@ -176,6 +176,12 @@ fn repl_workspace_then_attach_share_workspace_bindings_bt_5752() {
     );
 
     let (second, both) = session(&["workspace", "attach", &name], "j10shared + 1\rj10local\r");
+    // BT-5733: attach says each shell has its own session and how to share.
+    assert!(
+        second.contains("this shell has its own session")
+            && second.contains("Workspace bind: x as: #name"),
+        "workspace attach: the binding-scope note is missing\n{both}"
+    );
     assert!(
         own_line(&second, "424243").is_some(),
         "workspace attach: the workspace binding is not seen (424243 on its own line)\n{both}"
