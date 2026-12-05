@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-4937: every compiled actor records '$beamtalk_actor_started_at' in its own
-// init/1, so `beamtalk_actor_registry:resolve_global_conflict/3` (ADR 0126 §4)
-// keeps the OLDER registrant instead of falling back to a random force-kill.
+// init/1. `beamtalk_actor_registry:resolve_global_conflict/3` (ADR 0126 §4)
+// checks only that the marker is there; it never compares two start times,
+// which come from different hosts' clocks (BT-5729), and keeps the pid on the
+// lower-named node (on one node, the lower pid).
 
 TestCase subclass: ActorStartedAtTest
 
@@ -66,29 +68,31 @@ TestCase subclass: ActorStartedAtTest
     self assert: (Erlang erlang is_integer: (self startedAt: a))
     a stop
 
-  // The fallback when no start time is readable keeps, on one node, the lower
-  // pid (BT-5231), which is usually the older actor. So both argument orders
-  // are checked, otherwise one of them passes by accident.
-  testResolveGlobalConflictKeepsOlderWhenOlderIsFirst =>
-    older := Counter spawn
-    Timer sleep: 5
-    younger := Counter spawn
+  // BT-5729: two marked actors on one node resolve to the lower pid, whichever
+  // started first and in either argument order. `low` and `high` are ordered
+  // by pid, not by spawn order.
+  testResolveGlobalConflictKeepsLowerPidWhenLowerIsFirst =>
+    a := Counter spawn
+    b := Counter spawn
+    low := Erlang erlang min: a pid arg: b pid
+    high := Erlang erlang max: a pid arg: b pid
     winner := Erlang beamtalk_actor_registry
-      resolve_global_conflict: #bt4937First
-      pid1: older pid
-      pid2: younger pid
-    self assert: winner equals: older pid
-    // `younger` is stopped by the conflict resolver (asynchronously); stopping it here would race that.
-    older stop
+      resolve_global_conflict: #bt5729First
+      pid1: low
+      pid2: high
+    self assert: winner equals: low
+    // The loser is stopped by the conflict resolver (asynchronously); stopping it here would race that.
+    (a pid =:= low) ifTrue: [a stop] ifFalse: [b stop]
 
-  testResolveGlobalConflictKeepsOlderWhenOlderIsSecond =>
-    older := Counter spawn
-    Timer sleep: 5
-    younger := Counter spawn
+  testResolveGlobalConflictKeepsLowerPidWhenLowerIsSecond =>
+    a := Counter spawn
+    b := Counter spawn
+    low := Erlang erlang min: a pid arg: b pid
+    high := Erlang erlang max: a pid arg: b pid
     winner := Erlang beamtalk_actor_registry
-      resolve_global_conflict: #bt4937Second
-      pid1: younger pid
-      pid2: older pid
-    self assert: winner equals: older pid
-    // `younger` is stopped by the conflict resolver (asynchronously); stopping it here would race that.
-    older stop
+      resolve_global_conflict: #bt5729Second
+      pid1: high
+      pid2: low
+    self assert: winner equals: low
+    // The loser is stopped by the conflict resolver (asynchronously); stopping it here would race that.
+    (a pid =:= low) ifTrue: [a stop] ifFalse: [b stop]

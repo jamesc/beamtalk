@@ -113,6 +113,7 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 | self spawn/spawnWith: | safe_spawn/2, unlinked (or linked if inside a `withClassMethod:` supervisor factory) | Class method | Yes |
 | self spawnAs:/spawnWith:as: | safe_spawn_named/5, unlinked after (or stays linked, same exception) | Class method | Yes |
 | withName: supervisor child | beamtalk_supervisor:start_actor_child/3 → beamtalk_actor_registry:spawnAs/3 | Supervised | Yes |
+| withName:scope: #global supervisor child | beamtalk_supervisor:start_global_child/4 → beamtalk_actor_registry:spawnAsGlobal/3 | Supervised | Yes |
 | Supervisor child (unnamed, plain spawn/spawnWith:) | beamtalk_supervisor:start_actor_child/2 → gen_server:start_link → init/1 | Supervised | Yes |
 | withClassMethod: supervisor child | start_child_via_class_method/4 → factory's `self spawn`/`spawnWith:`/`spawnAs:`/`spawnWith:as:` → safe_spawn/2 or safe_spawn_named/5, linked | Supervised | Yes |
 

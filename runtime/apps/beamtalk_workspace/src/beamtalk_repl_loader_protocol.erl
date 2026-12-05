@@ -344,15 +344,26 @@ held_fanout_targets(ProtocolAtoms, Held) ->
 
 %% `with_protocol_and_users/3` for one protocol by name: an edit of its source
 %% (`P >> sel =>`, `P removeSelector:`) reads the source and fans out under
-%% the same locks.
--spec with_protocol_locked(binary(), fun(() -> T)) -> T.
+%% the same locks. These are edit entry points: when the locks cannot be taken
+%% in order (a caller already holding a class lock gets `with_available/2`
+%% semantics, which raise rather than wait), the edit answers `{error,
+%% class_busy_error(Key)}` rather than letting a raw `{class_lock_busy, Key}`
+%% escape (BT-5775). A busy error raised inside `Fun` propagates unchanged
+%% (`beamtalk_repl_loader_support:answer_lock_refusal/3`).
+-spec with_protocol_locked(binary(), fun(() -> T)) -> T | {error, #beamtalk_error{}}.
 with_protocol_locked(ProtocolBin, Fun) ->
     ProtocolAtoms =
         case beamtalk_repl_errors:safe_to_existing_atom(ProtocolBin) of
             {ok, Atom} -> [Atom];
             _ -> []
         end,
-    with_protocol_and_users([ProtocolBin], ProtocolAtoms, fun(_Held) -> Fun() end).
+    beamtalk_repl_loader_support:answer_lock_refusal(
+        fun(Locked) ->
+            with_protocol_and_users([ProtocolBin], ProtocolAtoms, fun(_Held) -> Locked() end)
+        end,
+        Fun,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 -spec fanout_users(
     {ok, protocol_definition, map()}, string(), string(), map(), [atom()], [atom()], [binary()]

@@ -301,7 +301,8 @@ Handles the full spawn sequence:
 Unlike `safe_spawn/2` (unnamed) in its common case, this stays
 **linked** — it is the shared implementation behind both
 `spawnAs:`/`spawnWith:as:`/`spawnAs:scope:`/`spawnWith:as:scope:` *and*
-the start `beamtalk_supervisor:start_actor_child/3` makes for
+the start `beamtalk_supervisor:start_actor_child/3` (or
+`start_global_child/4` for `withName:scope: #global`) makes for
 `SupervisionSpec withName:`/`withName:scope:` children (ADR 0079; a child spec
 recorded by a release before BT-4701 names `{beamtalk_actor, spawnAs, ...}` /
 `{beamtalk_actor, spawnAsGlobal, ...}` instead, which the compatibility
@@ -729,7 +730,8 @@ stop_refused_global(Pid) ->
 
 %% BT-4956: give a `native:` actor the `'$beamtalk_actor_started_at'` key that a
 %% compiled actor's generated `init/1` writes (BT-4937), so
-%% `resolve_global_conflict/3` can keep the older of two registrants. The backing
+%% `resolve_global_conflict/3` sees it as a Beamtalk actor (it checks the key's
+%% presence, never compares its value across hosts, BT-5729). The backing
 %% module's process has no generated `init/1`, and a process-dictionary key can
 %% only be written from inside the process, so the write runs there through
 %% `sys:replace_state/3` (the backing module is a `gen_server`, ADR 0056) with

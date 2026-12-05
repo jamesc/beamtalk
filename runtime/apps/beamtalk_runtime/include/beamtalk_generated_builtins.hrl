@@ -111,6 +111,7 @@
     'SubscriptionNode',
     'SupervisionChildAdded',
     'SupervisionChildCrashed',
+    'SupervisionChildNameHeld',
     'SupervisionNode',
     'SupervisionSpec',
     'SupervisionTree',
