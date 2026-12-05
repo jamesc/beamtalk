@@ -338,17 +338,7 @@ add_system_flag(Json, _Actor) -> Json.
 -doc "Encode a sessions list response.".
 -spec encode_sessions([map()], protocol_msg(), fun((term()) -> term())) -> binary().
 encode_sessions(Sessions, Msg, _TermToJson) ->
-    JsonSessions = lists:map(
-        fun(#{id := Id} = S) ->
-            Base = #{<<"id">> => Id},
-            % elp:fixme W0032 maps:find with complex branch logic
-            case maps:find(created_at, S) of
-                {ok, T} -> Base#{<<"created_at">> => T};
-                error -> Base
-            end
-        end,
-        Sessions
-    ),
+    JsonSessions = [#{<<"id">> => Id} || #{id := Id} <- Sessions],
     Base = base_response(Msg),
     iolist_to_binary(
         json:encode(Base#{<<"sessions">> => JsonSessions, <<"status">> => [<<"done">>]})
