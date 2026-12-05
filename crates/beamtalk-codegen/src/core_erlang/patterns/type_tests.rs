@@ -133,7 +133,7 @@ fn and_all(first: Document<'static>, rest: Vec<Document<'static>>) -> Document<'
 /// size, or its first element is a literal other than a reserved tag
 /// (`{#ok, v}`). The pattern itself already fixes `is_tuple` and the size, so
 /// only the reserved tags of that size are excluded.
-pub(in crate::core_erlang) fn top_level_tuple_arm_guard(
+pub(super) fn top_level_tuple_arm_guard(
     match_var: &str,
     pattern: &Pattern,
 ) -> Option<Document<'static>> {
@@ -162,7 +162,7 @@ pub(in crate::core_erlang) fn top_level_tuple_arm_guard(
 /// [`top_level_tuple_arm_guard`] `and`ed with the arm's own `when:` guard,
 /// `'true'` when neither applies. `guard_doc` is the arm guard, already
 /// lowered in the arm's scope.
-pub(in crate::core_erlang) fn native_arm_guard_doc(
+pub(super) fn native_arm_guard_doc(
     tuple_guard: Option<Document<'static>>,
     guard_doc: Option<Document<'static>>,
 ) -> Document<'static> {
