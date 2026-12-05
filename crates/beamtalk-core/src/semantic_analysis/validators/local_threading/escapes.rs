@@ -17,7 +17,7 @@ pub(super) enum Escape {
     /// Returned from the method (the operand of `^` or the method's value);
     /// at the REPL root, the value of the input.
     Returned,
-    /// Assigned to a field or class variable.
+    /// Assigned to a field.
     StoredState,
     /// An element of a collection literal.
     InLiteral,

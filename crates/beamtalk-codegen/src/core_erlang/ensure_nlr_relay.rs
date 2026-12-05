@@ -22,8 +22,8 @@
 //!   state under the cell as it is afterwards (`refresh(Self, Carried)`): the
 //!   fields are the cell's, and the `__local__` keys a merged fun's `^`
 //!   flushed keep the values they had at the `^`, never the ones bound at the
-//!   `ensure:`. A class method's throw carries nothing: its class variables
-//!   are written in place (ADR 0130), so nothing is relayed.
+//!   `ensure:`. A class method's throw carries nothing: a class has no
+//!   state of its own (ADR 0153), so nothing is relayed.
 //! - **However the cleanup runs.** When neither block needs threading, or an
 //!   operand is not a block literal, the cleanup is applied as a closure,
 //!   which threads nothing and writes the actor-state cell in place. An actor

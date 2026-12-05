@@ -134,7 +134,7 @@ impl CoreErlangGenerator {
 
         // Hoist message arg (and optional metadata arg) so class method
         // self-sends in sub-expression position (e.g. `Logger info: (self tick)`)
-        // thread their class var mutations through to the enclosing scope.
+        // keep their evaluation order in the enclosing scope.
         let arg_exprs: Vec<&Expression> = arguments.iter().collect();
         let mut seq = self.sequence_call(&arg_exprs, "LogArg")?;
         let msg_doc = seq.next();

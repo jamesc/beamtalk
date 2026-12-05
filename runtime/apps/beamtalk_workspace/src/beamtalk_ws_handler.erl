@@ -35,9 +35,9 @@ accepting any protocol operations.
 
 %% BT-5066: an unauthenticated connection is dropped after this long, and may
 %% only send a frame this big (an `auth` message is a few hundred bytes).
+%% After auth the cap is ?WS_MAX_FRAME_BYTES (beamtalk.hrl, BT-5780).
 -define(AUTH_DEADLINE_MS, 10000).
 -define(PRE_AUTH_MAX_FRAME, 4096).
--define(POST_AUTH_MAX_FRAME, 1048576).
 
 -doc """
 HTTP upgrade to WebSocket.
@@ -216,9 +216,12 @@ First message must be auth; subsequent messages are protocol ops.
 websocket_handle({text, Data}, State = #ws_state{authenticated = false}) ->
     case handle_auth(Data, State) of
         {Cmds, NewState = #ws_state{authenticated = true}} ->
-            %% Lift the pre-auth deadline and frame cap (BT-5066).
+            %% Lift the pre-auth deadline and frame cap (BT-5066). cowboy only
+            %% honours `max_frame_size` here from 2.13 on: on 2.12 the 4 KiB
+            %% pre-auth cap stayed, and every larger request was closed with
+            %% 1009 (BT-5780).
             Lift =
-                {set_options, #{idle_timeout => infinity, max_frame_size => ?POST_AUTH_MAX_FRAME}},
+                {set_options, #{idle_timeout => infinity, max_frame_size => ?WS_MAX_FRAME_BYTES}},
             {[Lift | Cmds], NewState};
         Other ->
             Other

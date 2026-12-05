@@ -629,6 +629,12 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
+    // A dependency manifest's ignored keys are a user-visible warning on a
+    // default run, not only a `-v` trace (BT-5785, docs/beamtalk-packages.md).
+    beamtalk_package::manifest::set_manifest_warning_sink(|message| {
+        eprintln!("warning: {message}");
+    });
+
     let Some(command) = cli.command else {
         miette::bail!("no subcommand provided. Run `beamtalk --help` for usage.");
     };

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use miette::{Result, miette};
 
-use beamtalk_repl_protocol::RequestBuilder;
+use beamtalk_repl_protocol::{RequestBuilder, frame_limit};
 
 use super::ReplResponse;
 use crate::commands::protocol::ProtocolClient;
@@ -218,8 +218,12 @@ impl ReplClient {
             match self.inner.read_response_line() {
                 Ok(line) => {
                     // Got a response — parse it
-                    let parsed: serde_json::Value = serde_json::from_str(&line)
-                        .map_err(|e| miette!("Failed to parse response: {e}\nRaw: {line}"))?;
+                    // Every exit from this loop goes through `break`, so the
+                    // read timeout below is always restored.
+                    let parsed: serde_json::Value = match serde_json::from_str(&line) {
+                        Ok(parsed) => parsed,
+                        Err(e) => break Err(miette!("Failed to parse response: {e}\nRaw: {line}")),
+                    };
 
                     // Check for streaming output chunk
                     if parsed.get("out").is_some() && parsed.get("status").is_none() {
@@ -236,14 +240,18 @@ impl ReplClient {
                         let has_need_input =
                             status.iter().any(|s| s.as_str() == Some("need-input"));
                         if has_need_input {
-                            self.handle_stdin_request(&parsed)?;
+                            if let Err(e) = self.handle_stdin_request(&parsed) {
+                                break Err(e);
+                            }
                             continue;
                         }
                     }
 
                     // Final response with status
-                    let mut response: ReplResponse = serde_json::from_value(parsed)
-                        .map_err(|e| miette!("Failed to parse response: {e}\nRaw: {line}"))?;
+                    let mut response: ReplResponse = match serde_json::from_value(parsed) {
+                        Ok(response) => response,
+                        Err(e) => break Err(miette!("Failed to parse response: {e}\nRaw: {line}")),
+                    };
                     // Clear output field if already streamed to avoid double-printing
                     if streamed {
                         response.output = None;
@@ -286,7 +294,7 @@ impl ReplClient {
             .and_then(|v| v.as_str())
             .map_or_else(beamtalk_repl_protocol::next_msg_id, str::to_string);
 
-        let request = match super::input::read_answer(prompt) {
+        let mut request = match super::input::read_answer(prompt) {
             Ok(Some(line)) => RequestBuilder::stdin(&req_id, &format!("{line}\n")),
             Ok(None) => RequestBuilder::stdin(&req_id, "eof"),
             Err(e) => {
@@ -294,6 +302,12 @@ impl ReplClient {
                 RequestBuilder::stdin(&req_id, "eof")
             }
         };
+        // BT-5780: an answer over the frame limit would be refused unsent and
+        // leave the server's `get_line` waiting forever; answer `eof` instead.
+        if let Err(e) = frame_limit::check_request_size(&request.to_string()) {
+            eprintln!("{e}");
+            request = RequestBuilder::stdin(&req_id, "eof");
+        }
         self.inner.send_only(&request)?;
         Ok(())
     }

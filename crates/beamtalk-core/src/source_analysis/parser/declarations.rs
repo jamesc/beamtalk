@@ -47,8 +47,9 @@ fn class_state_removed_diagnostic(span: Span) -> Diagnostic {
     )
 }
 
-/// Returns `true` if the token kind is the `classState:` keyword that starts
-/// a class-variable declaration (see [`Parser::parse_classvar_declaration`]).
+/// Returns `true` if the token kind is the `classState:` keyword that started
+/// a class-variable declaration before ADR 0153 removed them; the parser still
+/// recognises it to report the error (see [`Parser::parse_classvar_declaration`]).
 pub(super) fn is_class_state_keyword(kind: &TokenKind) -> bool {
     matches!(kind, TokenKind::Keyword(k) if k == "classState:")
 }
@@ -156,7 +157,7 @@ impl PendingDeclarationExpect {
         // fact that a blank line separated the whole `@expect`-annotated
         // declaration from the previous one. No unparser reads
         // `leading_blank_line` on class-member-level `CommentAttachment`s
-        // yet (state/class-var/method — only top-level class/protocol/
+        // yet (state/method — only top-level class/protocol/
         // type-alias declarations), but the correct merge is captured now
         // so it doesn't need rediscovering once that changes.
         let expect_leading_blank_line = self.comments.leading_blank_line;
@@ -410,10 +411,10 @@ impl Parser {
         };
 
         // Parse class body (uses: lines, state declarations, instance
-        // methods, class methods, class variables)
+        // methods, class methods)
         let (state, methods, class_methods, uses) = self.parse_class_body();
 
-        // Determine end span: max of last instance method, class method, state, class var, or name
+        // Determine end span: max of last instance method, class method, state, or name
         let mut end = name.span;
         if let Some(ref bm) = backing_module {
             end = end.merge(bm.span);

@@ -151,8 +151,8 @@ fn value_types_and_class_methods_have_no_guard() {
   run => #(1, 2) collect: [:x | self peek: x]
 ";
     assert_eq!(guards(value), guards("Value subclass: V\n  field: n = 1\n"));
-    // A class method has no `State`; class variables are written in place
-    // (ADR 0130), so a closure's class-side self-send has nothing to drop.
+    // A class method has no `State` (a class has no state of its own,
+    // ADR 0153), so a closure's class-side self-send has nothing to drop.
     let class_side = "Actor subclass: C
   state: total = 0
   class peek: x => x

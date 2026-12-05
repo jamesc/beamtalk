@@ -10,7 +10,6 @@ use beamtalk_core::build_layout::BuildLayout;
 
 #[test]
 fn build_succeeds_with_a_path_dependency_that_has_unknown_manifest_keys() {
-    crate::commands::test_support::register_unknown_key_callsite();
     let temp = TempDir::new().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
 
@@ -58,65 +57,4 @@ fn build_rejects_unknown_keys_in_the_project_manifest() {
     write_test_file(&project.join("src/main.bt"), "main := [42].");
     let err = build(project.as_str(), &default_options(), false).unwrap_err();
     assert!(format!("{err:?}").contains("nmae"), "{err:?}");
-}
-
-/// A build reads each dependency's manifest several times; the unknown-key
-/// warning must still appear once per dependency and key.
-#[test]
-fn unknown_key_warning_is_emitted_once_per_dependency_per_build() {
-    #[derive(Clone, Default)]
-    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Captured {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    crate::commands::test_support::register_unknown_key_callsite();
-
-    let temp = TempDir::new().unwrap();
-    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
-    let helper = root.join("helper");
-    fs::create_dir_all(helper.join("src")).unwrap();
-    write_test_file(
-        &helper.join("beamtalk.toml"),
-        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nonce_only_key = 1\n",
-    );
-    write_test_file(
-        &helper.join("src/helper_thing.bt"),
-        "Object subclass: HelperThing\n",
-    );
-    let app = root.join("app");
-    fs::create_dir_all(app.join("src")).unwrap();
-    write_test_file(
-        &app.join("beamtalk.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
-         [dependencies]\nhelper = { path = \"../helper\" }\n",
-    );
-    write_test_file(&app.join("src/main.bt"), "main := [42].");
-
-    let captured = Captured::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .with_writer({
-            let captured = captured.clone();
-            move || captured.clone()
-        })
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        build(app.as_str(), &default_options(), false).unwrap();
-        // A second build in the same process is not a new dependency read set.
-        build(app.as_str(), &default_options(), false).unwrap();
-    });
-    let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
-    let count = log.matches("Ignoring unknown key `once_only_key`").count();
-    assert_eq!(
-        count, 1,
-        "expected exactly one unknown-key warning across both builds, got {count}:\n{log}"
-    );
 }

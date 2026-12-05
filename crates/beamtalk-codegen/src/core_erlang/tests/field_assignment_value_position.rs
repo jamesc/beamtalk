@@ -254,8 +254,8 @@ const HYBRID_LOOP_METHODS: &[(&str, &str)] = &[
     ),
 ];
 
-// Not covered by this corpus: class methods (a class-variable write is an in-place `put`,
-// ADR 0130 §2, which threads nothing) and the REPL (no `self` field to write). Value types
+// Not covered by this corpus: class methods (`self.x :=` there is a compile error, a
+// class has no slots, ADR 0153) and the REPL (no `self` field to write). Value types
 // are covered by [`value_type_field_assignment_value_position_corpus`] below; the only
 // exclusion there is a plain `Value subclass:`, which reports the immutability error.
 

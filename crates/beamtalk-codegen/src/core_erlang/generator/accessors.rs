@@ -440,7 +440,7 @@ impl CoreErlangGenerator {
             .and_then(|ty| ComparisonKinds::of_type_name(ty))
     }
 
-    /// Records a [`FieldTypeFact`] for every instance field and class variable
+    /// Records a [`FieldTypeFact`] for every instance field
     /// of `class`, for the operator fast-path classifiers. Replaces any
     /// previously-recorded facts (call once per class at codegen entry).
     ///

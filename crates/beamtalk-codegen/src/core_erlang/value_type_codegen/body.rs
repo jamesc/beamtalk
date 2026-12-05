@@ -1364,8 +1364,8 @@ impl CoreErlangGenerator {
     /// (`FieldWriteSite::ValueType`).
     ///
     /// Deliberately excludes class methods: inside one, `self.x :=` is a
-    /// CLASS-var write, an in-place `put` into the class process (ADR 0130),
-    /// so it must never be routed through this issue's `Self` slot.
+    /// compile error (a class has no slots, ADR 0153), so it must never be
+    /// routed through this issue's `Self` slot.
     pub(super) fn is_vt_self_field_assignment(&self, expr: &Expression) -> bool {
         self.is_family_mutation(&super::super::threaded_ir::VersionPrefix::SelfVt, expr)
     }

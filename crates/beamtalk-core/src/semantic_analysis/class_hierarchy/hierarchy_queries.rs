@@ -5,7 +5,7 @@
 //!
 //! Methods on `ClassHierarchy` that walk the superclass chain to answer
 //! questions about class relationships (is-actor, is-value, is-typed, etc.)
-//! and aggregate inherited state/class-variable information.
+//! and aggregate inherited state information.
 
 use crate::ast::{ClassDefinition, ClassKind, Module, SlotKind};
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -777,7 +777,7 @@ impl ClassHierarchy {
     ///   forward is not recognised. `new` cannot forward to `self`: its
     ///   direct path is the `new/0` delegate, whose `self` is `undefined`;
     ///
-    /// so it reads no class variable and nothing from the class process's
+    /// so it reads nothing from the class process's
     /// dictionary (`basicNew` does, which is why `self basicNew` is never
     /// eligible). The class must also be concrete, compile as a non-actor,
     /// have a fully known surface and no instance-side method of the same

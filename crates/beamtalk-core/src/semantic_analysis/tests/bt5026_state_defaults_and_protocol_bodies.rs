@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-5026: state / class-variable default expressions and protocol-only
+//! BT-5026: state default expressions and protocol-only
 //! provided-method bodies must be seen by name resolution and by the
 //! `walk_module`-based validators; `-> UndefinedObject` is `-> Nil`.
 

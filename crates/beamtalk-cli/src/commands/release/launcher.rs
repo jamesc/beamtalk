@@ -170,13 +170,14 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    /// A `Command` for `program` (`sh`, `bash` or `cmd`) that runs a
-    /// launcher in this crate's directory rather than in the test process's
-    /// cwd (BT-5820). That cwd is shared by every test in the binary, and
-    /// `#[serial(cwd)]` tests move it into temp directories they then delete
-    /// while these tests run; a `sh` started there writes `getcwd() failed`
-    /// to stderr. Every launcher test spawns its shell through here.
-    fn launcher_shell(program: &str) -> std::process::Command {
+    /// A `sh`/`bash` command for running a launcher, with its working directory
+    /// pinned to this crate. `cargo test` runs every test in one process, and a
+    /// `#[serial(cwd)]` test (`with_cwd`) can hold the process cwd in a temp
+    /// directory it is about to delete; a shell spawned then inherits it and
+    /// reports `getcwd() failed` on stderr (BT-5780, seen in
+    /// `test-hermetic-home`).
+    #[cfg(unix)]
+    fn shell(program: &str) -> std::process::Command {
         let mut cmd = std::process::Command::new(program);
         cmd.current_dir(crate::commands::test_support::stable_project_dir());
         cmd
@@ -447,7 +448,7 @@ mod tests {
         let marker_dir = TempDir::new().unwrap();
         let marker_path = marker_dir.path().join("beamtalk_launcher_test_pwned");
 
-        let output = launcher_shell("sh")
+        let output = shell("sh")
             .arg(sh_path.as_std_path())
             .arg("foreground")
             .env(
@@ -592,7 +593,7 @@ mod tests {
         std::fs::create_dir_all(&tmpdir).unwrap();
 
         for verb in ["ping", "stop"] {
-            let out = launcher_shell("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg(verb)
                 .env("PATH", &path)
@@ -717,7 +718,7 @@ mod tests {
         let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
 
         for bad in ["-sname", "+x"] {
-            let out = launcher_shell("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg("ping")
                 .env("PATH", &path)
@@ -732,7 +733,7 @@ mod tests {
         std::fs::create_dir_all(&links).unwrap();
         let link = links.join("orders");
         std::os::unix::fs::symlink(base.join("bin/orders").as_std_path(), &link).unwrap();
-        let out = launcher_shell("sh")
+        let out = shell("sh")
             .arg(&link)
             .arg("ping")
             .env("PATH", &path)
@@ -759,7 +760,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
         let run = |cookie: &str| {
-            launcher_shell("sh")
+            shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg("ping")
                 .env("PATH", &path)
@@ -802,7 +803,7 @@ mod tests {
     fn launcher_cmd_refuses_an_over_long_cookie_at_runtime() {
         let (root, _temp) = write_scripts(false);
         let run = |cookie: &str| {
-            launcher_shell("cmd")
+            std::process::Command::new("cmd")
                 .arg("/c")
                 .arg(root.join("bin/orders.cmd").as_std_path())
                 .arg("version")
@@ -950,7 +951,7 @@ mod tests {
         ];
         for verb in verbs {
             for (cookie, message) in bad {
-                let out = launcher_shell("sh")
+                let out = shell("sh")
                     .arg(base.join("bin/orders").as_std_path())
                     .args(verb)
                     .env("PATH", &path)
@@ -982,7 +983,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
         let run = |cookie: &OsStr, locale: &str| {
-            launcher_shell("sh")
+            shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg("ping")
                 .env("PATH", &path)
@@ -1071,7 +1072,7 @@ mod tests {
     fn launcher_cmd_refuses_a_non_ascii_cookie_at_runtime() {
         let (root, _temp) = write_scripts(false);
         let run = |cookie: &str| {
-            launcher_shell("cmd")
+            std::process::Command::new("cmd")
                 .arg("/c")
                 .arg(root.join("bin/orders.cmd").as_std_path())
                 .arg("version")
@@ -1128,7 +1129,7 @@ mod tests {
                 let hook_pid = temp
                     .path()
                     .join(format!("hook-{signal}-{}.pid", cookie.is_some()));
-                let mut cmd = launcher_shell("bash");
+                let mut cmd = shell("bash");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
@@ -1190,7 +1191,7 @@ mod tests {
              if [ -e \"$f\" ]; then hook_fired=1; kill -TERM $$; fi; break; done; fi' DEBUG\n",
         )
         .unwrap();
-        let out = launcher_shell("bash")
+        let out = shell("bash")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("BASH_ENV", &hook)
@@ -1251,7 +1252,7 @@ mod tests {
         let module = module_path!().split_once("::").unwrap().1;
         // `sh` enters the directory, removes it and then execs the test
         // binary, which therefore starts with a deleted cwd.
-        let out = launcher_shell("sh")
+        let out = shell("sh")
             .arg("-c")
             .arg("cd \"$1\" && rmdir \"$1\" && shift && exec \"$@\"")
             .arg("sh")
@@ -1340,7 +1341,7 @@ mod tests {
                 let stderr_file = temp
                     .path()
                     .join(format!("stderr-{signal}-{}.txt", cookie.is_some()));
-                let mut cmd = launcher_shell("sh");
+                let mut cmd = shell("sh");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
@@ -1455,7 +1456,7 @@ mod tests {
         let preflight = "tls-proto=inet_tls\ntls-interface={10,0,0,5}\ntls-epmd=10.0.0.5\n\
                          tls-host=node1.example.com\ntls-optfile=/etc/my app/ssl_dist.conf\n";
         let run = |verb: &str| {
-            let out = launcher_shell("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .args([verb, "Smoke run"])
                 .env("PATH", &path)
@@ -1535,7 +1536,7 @@ mod tests {
         write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
         let path = fake_tls_erl(temp.path());
         let run = |verb: &str, epmd_rc: &str| {
-            let out = launcher_shell("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .args([verb, "Smoke run"])
                 .env("PATH", &path)
@@ -1661,7 +1662,7 @@ mod tests {
         let path = fake_tls_erl(temp.path());
         let preflight = "tls-proto=inet_tls\ntls-interface={0,0,0,0}\ntls-epmd=all\n\
                          tls-host=node1.example.com\ntls-optfile=/etc/ssl_dist.conf\n";
-        let out = launcher_shell("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("PATH", &path)
@@ -1688,7 +1689,7 @@ mod tests {
         write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
         let path = fake_tls_erl(temp.path());
         for verb in ["foreground", "stop", "ping", "remote_console", "rpc"] {
-            let out = launcher_shell("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .args([verb, "Smoke run"])
                 .env("PATH", &path)
@@ -1705,7 +1706,7 @@ mod tests {
             assert!(String::from_utf8_lossy(&out.stderr).contains("refused: details"));
         }
 
-        let out = launcher_shell("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("PATH", &path)
@@ -1716,7 +1717,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&out.stderr).contains("plain TCP off-host is not offered"));
         assert!(!String::from_utf8_lossy(&out.stdout).contains("ARG["));
         // `version` starts no distribution, so it does not care.
-        let out = launcher_shell("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("version")
             .env("PATH", &path)
@@ -1730,7 +1731,7 @@ mod tests {
         );
 
         // No opt-in: loopback, as before, and the check never runs.
-        let out = launcher_shell("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("PATH", &path)
@@ -1760,7 +1761,7 @@ mod tests {
         let b = temp.path().join("b");
         std::os::unix::fs::symlink(&b, &a).unwrap();
         std::os::unix::fs::symlink(&a, &b).unwrap();
-        let mut child = launcher_shell("sh")
+        let mut child = shell("sh")
             .arg("-c")
             .arg(format!(". '{}'", base.join("bin/orders")))
             .arg(&a)

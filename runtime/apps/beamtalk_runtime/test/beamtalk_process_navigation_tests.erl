@@ -761,6 +761,29 @@ child_handles_restarting_child_row_test() ->
         FakeSup ! stop
     end.
 
+%% BT-5728: `child_handles/2` builds at most `Limit` rows and says whether it
+%% cut. A not-started (`undefined`) child has no row, so it is not a cut.
+child_handles_limit_builds_at_most_limit_rows_test() ->
+    FakeSup = spawn_fake_supervisor([
+        {child_a, restarting, worker, [some_mod]},
+        {child_b, restarting, worker, [some_mod]},
+        {child_c, restarting, worker, [some_mod]},
+        {child_d, undefined, worker, [some_mod]}
+    ]),
+    ok = wait_until_supervisor(FakeSup),
+    try
+        PidStr = pid_to_list(FakeSup),
+        {ok, Two, true} = beamtalk_process_navigation:child_handles(PidStr, 2),
+        ?assertEqual(2, length(Two)),
+        {ok, Three, false} = beamtalk_process_navigation:child_handles(PidStr, 3),
+        ?assertEqual(3, length(Three)),
+        ?assertMatch({ok, [], true}, beamtalk_process_navigation:child_handles(PidStr, 0)),
+        {ok, All, false} = beamtalk_process_navigation:child_handles(PidStr, infinity),
+        ?assertEqual(3, length(All))
+    after
+        FakeSup ! stop
+    end.
+
 %% A DynamicSupervisor (simple_one_for_one) lists its live children uniformly:
 %% `which_children` returns running pids, so each becomes a child row exactly like
 %% a static supervisor's child (treat static and dynamic alike).

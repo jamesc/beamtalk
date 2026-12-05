@@ -286,8 +286,8 @@ pub(in crate::core_erlang) enum VerifyError {
     /// [`ScopeKind::ClassMethod`] scope opens a `StateAcc` loop that carries no
     /// threaded local, or threads the actor `State` / value-type `Self` family.
     /// A class method has no `State` parameter and threads no family at all
-    /// (ADR 0130 §3: a class-variable write is an in-place `put` into the class
-    /// process and a self-send rebinds nothing), so the only thing a
+    /// (a class has no state of its own, ADR 0153, and a self-send rebinds
+    /// nothing), so the only thing a
     /// class-method `StateAcc` loop may carry is a map of threaded *locals*,
     /// seeded from a fresh `maps:new()`. A `StateAcc` loop with no locals can
     /// only be seeded from the ambient actor `State` — unbound in a class
@@ -689,8 +689,8 @@ pub(in crate::core_erlang) enum VerifyError {
     /// error the cleanup runs and the error propagates (the boundary that
     /// catches it decides what is kept). A `^` carries the scope's state to
     /// its boundary in the throw (the REPL's bindings map, an actor's
-    /// `State`, a value type's `Self`; a class method carries none, its class
-    /// variables are written in place), so the catch must run the cleanup from
+    /// `State`, a value type's `Self`; a class method carries none, a class
+    /// has no state of its own), so the catch must run the cleanup from
     /// that carried state and resume the throw with the cleanup's result.
     /// That holds however the cleanup runs: inlined, or applied as a closure
     /// when an operand is not a block literal (which writes the actor-state
@@ -948,7 +948,10 @@ pub(in crate::core_erlang) enum VerifyError {
     /// a field write holds the actor's whole `State` (mode selection keeps a
     /// body that writes a field off the direct-params and tuple-acc shapes),
     /// or writes through the cell (an actor closure). Reported from
-    /// `note_field_write`, the one hook every field-write lowering calls.
+    /// `note_field_write`, the one hook every field-write lowering calls, not
+    /// from the structural walk: a field write's node is a plain `Bind`, and
+    /// the `Document`-returning field-write path never reaches a frame-level
+    /// `verify()` (BT-5770; see `docs/development/debugging.md`).
     FieldWriteOnPrivateScratch { field: String, at: Span },
 
     /// BT-4279: a [`ThreadedStmt::SyncedCall`] carries a
