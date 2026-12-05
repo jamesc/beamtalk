@@ -1199,10 +1199,13 @@ uat's isolated `j9.yml` jobs (no token permissions, no secrets).
 
 | Run | Toolchain | What | Result |
 |-----|-----------|------|--------|
-| `edge-hourly.yml` | the latest edge, once per new edge version | J9 (linux, 4 shards), J3, J6 | `uat/edge/<version>` status on the merged commit |
+| `edge-fast.yml` | each edge publish (a newer edge cancels the run in flight) | the `@fast` set (contracts, J1, J2, J4) on linux | uat's Actions run |
+| `edge-hourly.yml` | the latest edge, hourly, only if edge moved | J9 (linux, 4 shards), J3, J6 | `uat/edge/<version>` status on the merged commit |
+| `edge-hourly-macos.yml` | the latest macOS edge build, hourly, only if it changed | the `@fast` set on macos-arm64 | uat's Actions run |
 | `gate.yml` nightly | the nightly | every layer on every target; J9 on linux | `uat/nightly/<version>` status |
 | `gate.yml` release candidate | the candidate | every layer on every target; J9 on linux | `uat/release/<version>` status and the `uat-gate` dispatch that `promote.yml` acts on |
-| `gate.yml` weekly | `latest` | the gate again; J9 on linux and macOS | uat's Actions run |
+| `gate.yml` weekly | `latest` | the gate again; J9 on every target (linux, both macOS, Windows) | uat's Actions run |
+| `post-promotion.yml` | the release `promote.yml` just made `latest` | J1 unflagged, the documented install, on every target | a priority-2 Bug on a red |
 | `uat-pr.yml` (here, `ci:uat` label) | the PR's linux bundle | contracts, J2, J4, `@fast` adversarial | an informational check on the PR |
 
 **Where results appear.** On beamtalk commits, as `uat/<channel>/<version>` commit
@@ -1226,9 +1229,9 @@ should come with that in-repo test in the fix.
 The [cross-repo workflow](../../.github/workflows/cross-repo.yml) still builds the
 compiler from source on every push to main and daily at 7am UTC, then builds and tests
 [`beamtalk-http`](https://github.com/jamesc/beamtalk-http)'s default branch with it.
-J9 covers the same package from the published edge bundle, so ADR 0154 retires this
-workflow once J9 has covered beamtalk-http in the hourly edge run for a week with no
-gaps (BT-5312). Don't add new packages to it: publish them to the registry, and J9
+J9 covers the same package from the latest published edge bundle, hourly (so one run
+can span several merges), and ADR 0154 retires this workflow once J9 has covered
+beamtalk-http in the hourly edge run for a week with no gaps (BT-5312). Don't add new packages to it: publish them to the registry, and J9
 picks them up with no edit.
 
 **Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds this canary (and J9) on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); neither the cross-repo job nor J9 sets it.
