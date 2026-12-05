@@ -398,7 +398,9 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
 4. Site discovery (`discover_rename_sites/4`) — read-only: computes the
    union of `referencesTo:`/`direct_subclasses/1` translated into
    `beamtalk_repl_loader_rewrite:rewrite_site()` maps, plus the class's own
-   declaration-header span as the definition site.
+   declaration-header span as the definition site. It runs again once the
+   sites' class locks are held, and the mutation works on what it found
+   there (BT-5798, BT-5824).
 5. Mutate: for an ordinary (project) class, `rewrite_sites/2` (the shared
    mechanism) installs every site transactionally and that same
    install is what publishes the new pid, so `install_class_rename/3` only
@@ -409,17 +411,18 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    identity from `OldName` to `NewName` second (`install_class_rename/3` —
    see its own doc for the dynamic-vs-compiled split), and only then
    performs the real rewrite — see `do_rename_and_rewrite/5`'s own doc for
-   why. All three run holding the sites' class locks, so a lock refused
-   there (a busy class) moves nothing (BT-5777), and on the sites found
-   again under those locks (BT-5798). Once the identity has moved, every
-   failure of the rewrite is reported as a partial rename.
+   why. Either way the mutation runs holding the sites' class locks, so a
+   lock refused there (a busy class) moves nothing and raises the
+   workspace's busy error (BT-5777, BT-5824), and on the sites found again
+   under those locks (BT-5798, BT-5824). Once a dynamic class's identity has
+   moved, every failure of the rewrite is reported as a partial rename.
 6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
    `log_local_removal/3`'s placement — the rename is already live in memory
    by this point, so a logging failure must never surface to the caller.
 
 Raises a structured `#beamtalk_error{}` for the collision/stdlib/dependency
-refusals and for a `rewrite_sites/2` failure (validation or partial
-install); returns the receiver, re-pointed at the newly-installed class
+refusals, for a busy site class (the workspace's busy error), and for a
+`rewrite_sites/2` failure (validation or partial install); returns the receiver, re-pointed at the newly-installed class
 object, on success.
 """.
 -spec classRenameTo(#beamtalk_object{}, atom()) -> #beamtalk_object{}.
@@ -505,12 +508,7 @@ do_rename_and_rewrite(
     %% held set after that last discovery is not seen: the same residual
     %% window the protocol fan-out has, `held_fanout_targets/2`.)
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
-        fun() ->
-            {DefinitionSite, ReferenceSites} =
-                Sites =
-                discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
-            {site_classes(DefinitionSite, ReferenceSites), Sites}
-        end,
+        locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
             case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
                 ok ->
@@ -536,21 +534,36 @@ do_rename_and_rewrite(
         end
     );
 do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) ->
-    {DefinitionSite, ReferenceSites} =
-        discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
-    case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
-        {ok, RewriteResult} ->
-            NewPid = install_class_rename(OldName, NewName, Classification),
-            log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
-            beamtalk_class_registry:class_object_from_pid(NewPid);
-        {error, Reason} ->
-            beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
-    end.
+    %% The sites are found under their classes' locks, as for a dynamic class
+    %% (BT-5824): the spans then match the source `rewrite_sites/2` snapshots
+    %% under the same locks, so an edit that landed while the rename waited is
+    %% not spliced over at stale offsets, and a class that gained a reference
+    %% to `OldName` meanwhile is locked and rewritten too.
+    beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+        locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
+        fun({DefinitionSite, ReferenceSites}) ->
+            case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
+                {ok, RewriteResult} ->
+                    NewPid = install_class_rename(OldName, NewName, Classification),
+                    log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
+                    beamtalk_class_registry:class_object_from_pid(NewPid);
+                {error, Reason} ->
+                    beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+            end
+        end
+    ).
 
-%% The classes a rename's sites belong to: the ones whose locks it holds.
--spec site_classes(map() | undefined, [map()]) -> [binary()].
-site_classes(DefinitionSite, ReferenceSites) ->
-    [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]].
+%% The discovery a rename runs before its sites' locks and again under them
+%% (`beamtalk_workspace_callback:with_discovered_classes_edit_lock/2`): the
+%% sites' classes, which it locks, and the sites themselves.
+-spec locked_rename_sites(atom(), binary(), binary(), map()) ->
+    fun(() -> {[binary()], {map() | undefined, [map()]}}).
+locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
+    fun() ->
+        {DefinitionSite, ReferenceSites} =
+            Sites = discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
+        {beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites), Sites}
+    end.
 
 %% BT-5728: the new name is spliced into source (the declaration header, every
 %% subclass header and reference site), so a name that is not a class name

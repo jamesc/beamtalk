@@ -34,6 +34,7 @@ verbatim.
 -include_lib("kernel/include/logger.hrl").
 
 -export([
+    site_classes/2,
     refuse_in_own_class_process/2,
     require_class_responsive/3,
     require_class_capability/3,
@@ -241,17 +242,24 @@ classify_class(ClassNameBin) ->
 %% before teardown. Mirrors log_local_removal/3's placement and
 %% self-swallowing failure handling: the removal is already complete and
 %% irreversible in memory by this point, so a logging failure must never
-%% surface to the caller.
--spec log_class_removal(binary(), map()) -> ok.
+%% surface to the caller. Returns the seq of the `remove-class` entry it
+%% appended, or `undefined` when it appended none (BT-5819).
+-spec log_class_removal(binary(), map()) -> non_neg_integer() | undefined.
 log_class_removal(ClassNameBin, Snapshot) ->
     {Author, AuthorKind} = current_author_context(),
     %% `{error, no_workspace}` (no workspace running) is ignored: no live
     %% ChangeLog to append to. A failed append becomes an eval warning.
-    note_changelog_result(
+    case
         beamtalk_workspace_callback:emit_remove_class_change_entry(
             ClassNameBin, Snapshot, Author, AuthorKind
         )
-    ).
+    of
+        {appended, Seq} ->
+            Seq;
+        Other ->
+            ok = note_changelog_result(Other),
+            undefined
+    end.
 
 %% ADR 0125 §1.5: refuse a method-level compile or workspace operation on a
 %% node that cannot perform it (a release without a compiler, or any release
@@ -482,3 +490,13 @@ log_rename_change(Fields, RewriteResult) ->
     note_changelog_result(
         beamtalk_workspace_callback:emit_rewrite_change_entry(Spec, RewriteResult)
     ).
+
+-doc """
+The classes a rewrite's sites belong to, the definition site's first when
+there is one: what a rename, a selector rename, their reverts and
+`rewrite_sites/2` itself lock (BT-5724, BT-5798, BT-5824).
+""".
+-spec site_classes(map() | undefined, [map()]) -> [binary()].
+site_classes(DefinitionSite, ReferenceSites) ->
+    %% An `undefined` definition site matches no `#{class := _}`.
+    [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]].

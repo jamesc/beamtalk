@@ -142,21 +142,39 @@ pub fn is_binary_selector_char(c: char) -> bool {
     )
 }
 
-/// Returns `true` if `sel` is a valid Beamtalk selector.
+/// Returns `true` if `sel` is a valid Beamtalk selector: text the lexer
+/// reads as exactly one unary, binary or keyword selector.
 ///
 /// Three shapes are accepted:
-/// - **Unary / keyword**: non-empty, all characters are ASCII alphanumeric,
-///   underscore, or `:` (e.g. `increment`, `at:put:`).
-/// - **Binary operator**: non-empty, all characters are operator characters
-///   from the set `+ - * / < > = ~ % & ? , \` (e.g. `+`, `>=`, `**`).
+/// - **Unary**: one ASCII identifier (`increment`, `_private`, `x1`).
+/// - **Keyword**: one or more `name:` parts with nothing between them
+///   (`at:`, `at:put:`).
+/// - **Binary**: one binary-selector token (`+`, `>=`, `->`, `>>`, `=:=`).
 ///
-/// Mixed shapes (e.g. a string that starts with an operator char but also
-/// contains alphanumerics) are rejected.
+/// Text that only looks like a selector character by character is refused
+/// because the lexer reads it as something else (BT-5809): `a:b` is a
+/// keyword then an identifier, `main::` and `:run` hold a stray `:`, `1abc`
+/// is a number then an identifier, `<<` and `=>` are other tokens.
+///
+/// The token rule is the lexer itself ([`lexes_as_one_selector`]), not a
+/// second grammar. The ASCII character check in front of it keeps
+/// identifiers to ASCII, as the runtime's selector checks do.
 ///
 /// This is the canonical definition; tools that validate user-supplied
 /// selectors (LSP, MCP) must use [`validate_selector_input`] (which delegates
 /// here) so both the boolean rule and its error messages stay in one place.
+/// The runtime checks a selector without the compiler
+/// (`beamtalk_selector_refactor:is_valid_rename_selector/1`), pinned to this
+/// function by `rename_selector_conformance.json`.
+#[must_use]
 pub fn is_valid_selector(sel: &str) -> bool {
+    has_selector_chars(sel) && lexes_as_one_selector(sel)
+}
+
+/// The character check in front of [`lexes_as_one_selector`]: either the
+/// strict-equality selector, all binary-selector characters, or all ASCII
+/// alphanumerics, `_` and `:`.
+fn has_selector_chars(sel: &str) -> bool {
     // The lexer's one binary selector outside the character set (`:` is not
     // a binary-selector character): strict equality, ADR 0002.
     if sel == lexer::STRICT_EQUALITY_SELECTOR {
@@ -168,6 +186,47 @@ pub fn is_valid_selector(sel: &str) -> bool {
         Some(_) => sel
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'),
+    }
+}
+
+/// Whether `sel` lexes as one selector, by the lexer itself (not a second
+/// copy of the selector grammar): exactly one identifier, exactly one binary
+/// selector, or only keyword tokens, covering the whole text with nothing
+/// between them. Spliced as a method's selector, `a:b` would turn
+/// `greet => 1` into a keyword method with a new parameter `b` (BT-5728).
+///
+/// A binary selector is any token the parser takes as a binary method's
+/// selector (`declarations.rs`' method-start check): a `BinarySelector`, `->`
+/// (`Arrow`, ADR 0047) or `>>` (`GtGt`), so `>>` and `->` methods can be
+/// named and renamed.
+fn lexes_as_one_selector(sel: &str) -> bool {
+    let tokens: Vec<_> = lex_with_eof(sel)
+        .into_iter()
+        .filter(|t| !t.kind().is_eof())
+        .collect();
+    let mut end = 0;
+    for token in &tokens {
+        if token.span().start() != end {
+            return false;
+        }
+        end = token.span().end();
+    }
+    if end as usize != sel.len() {
+        return false;
+    }
+    match tokens.as_slice() {
+        [] => false,
+        [t] if matches!(
+            t.kind(),
+            TokenKind::Identifier(_)
+                | TokenKind::BinarySelector(_)
+                | TokenKind::Arrow
+                | TokenKind::GtGt
+        ) =>
+        {
+            true
+        }
+        ts => ts.iter().all(|t| matches!(t.kind(), TokenKind::Keyword(_))),
     }
 }
 
@@ -184,7 +243,8 @@ pub fn is_binary_selector(sel: &str) -> bool {
 /// Returns `Ok(())` for valid selectors. Returns `Err(message)` with a
 /// human-readable description for two failure modes:
 /// - empty input
-/// - a non-empty string that fails the shape rules of [`is_valid_selector`]
+/// - a non-empty string that fails the character rules of [`is_valid_selector`]
+/// - selector characters that do not lex as one selector (`a:b`, `<<`)
 ///
 /// This is the single source of truth for selector validation error messages.
 /// Callers (LSP, MCP) convert the `String` error into their own error type:
@@ -205,8 +265,14 @@ pub fn validate_selector_input(sel: &str) -> Result<(), String> {
     if sel.is_empty() {
         return Err("selector must not be empty".to_string());
     }
-    if !is_valid_selector(sel) {
+    if !has_selector_chars(sel) {
         return Err(format!("invalid selector: '{sel}'"));
+    }
+    if !lexes_as_one_selector(sel) {
+        return Err(format!(
+            "'{sel}' is not one selector: use a unary (name), keyword (at:put:) \
+             or binary (+) selector"
+        ));
     }
     Ok(())
 }
@@ -354,6 +420,21 @@ mod naming_tests {
         assert!(!is_valid_selector("foo+"));
         assert!(!is_valid_selector("has space"));
         assert!(!is_valid_selector("bad!char"));
+    }
+
+    /// BT-5809: text made only of selector characters that the lexer reads
+    /// as something other than one selector.
+    #[test]
+    fn selector_that_does_not_lex_as_one_selector_is_invalid() {
+        for bad in [
+            "a:b", "main::", "a::", ":run", ":", "1abc", "1", "at:put", "<<", "=>", "//",
+        ] {
+            assert!(!is_valid_selector(bad), "{bad:?}");
+            assert!(validate_selector_input(bad).is_err(), "{bad:?}");
+        }
+        for good in ["_", "x1", "_:", "->", ">>", "<-", "=:="] {
+            assert!(is_valid_selector(good), "{good:?}");
+        }
     }
 
     /// BT-4917: the Erlang run-entry selector check

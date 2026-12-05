@@ -94,7 +94,7 @@ capture_class_removal_snapshot(ClassNameBin) ->
     ?ENTRIES:capture_class_removal_snapshot(ClassNameBin).
 
 -spec emit_remove_class_change_entry(binary(), map(), binary(), human | agent) ->
-    beamtalk_workspace_callback:emit_result().
+    beamtalk_workspace_callback:emit_result() | {appended, non_neg_integer()}.
 emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
     ?ENTRIES:emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind).
 

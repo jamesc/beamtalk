@@ -271,6 +271,23 @@ describe("WorkspaceClient against the op payload fixture", () => {
     expect(request.level).toBe("info");
   });
 
+  it("closeSession reads a session_not_found refusal as already closed (BT-5807)", async () => {
+    const { client, ws } = connectedClient();
+    const pending = client.closeSession("sess-9");
+    const request = ws.sent[ws.sent.length - 1];
+    expect(request.op).toBe("close");
+    ws.receive({ ...payload("close/not-found-error"), id: request.id });
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it("closeSession still rejects any other refusal", async () => {
+    const { client, ws } = connectedClient();
+    const pending = client.closeSession("sess-9");
+    const request = ws.sent[ws.sent.length - 1];
+    ws.receive({ ...payload("get-traces/error"), id: request.id });
+    await expect(pending).rejects.toThrow(String(payload("get-traces/error").error));
+  });
+
   it("an error reply rejects with the server's message", async () => {
     for (const id of ["eval/error", "get-traces/error"]) {
       const { client, ws } = connectedClient();

@@ -192,8 +192,10 @@ liveview_sessions_are_not_registered_by_id(_) ->
     {"a session started for LiveView cannot be closed by id from another client", fun() ->
         {ok, Session} = beamtalk_repl_ops:start_session(<<"phoenix-1">>, #{kind => <<"liveview">>}),
         Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-1">>, <<"phoenix-1">>),
-        ?assertEqual(
-            {status, ok}, beamtalk_repl_ops:dispatch(<<"close">>, #{}, Msg, self())
+        %% Refused, not a silent `ok` (BT-5807).
+        ?assertMatch(
+            {error, #beamtalk_error{kind = session_not_found}},
+            beamtalk_repl_ops:dispatch(<<"close">>, #{}, Msg, self())
         ),
         ?assert(is_process_alive(Session))
     end}.
