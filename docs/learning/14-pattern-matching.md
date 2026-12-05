@@ -36,9 +36,11 @@ TestCase subclass: Ch14ArrayDestructuring
     #[_, b] := #[99, 42]
     self assert: b equals: 42
 
-  testExtraElementsIgnored =>
-    // Pattern has fewer slots than array — extras are silently ignored:
-    #[a, b] := #[10, 20, 30, 40]
+  testPrefixNeedsRest =>
+    // A pattern matches by exact length, like a `match:` arm. To take only
+    // the first elements, end the pattern with `..._` (or `...rest` to bind
+    // the remainder). `#[a, b] := #[10, 20, 30, 40]` is a compile error.
+    #[a, b, ..._] := #[10, 20, 30, 40]
     self assert: a equals: 10
     self assert: b equals: 20
 

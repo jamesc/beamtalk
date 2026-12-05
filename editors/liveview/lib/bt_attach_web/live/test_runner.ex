@@ -600,8 +600,10 @@ defmodule BtAttachWeb.Live.TestRunner do
   # Send `cancel_tests` for `run` until the workspace answers it: `:ok`, or
   # `:unstopped` if it never did. An unreachable workspace (a timeout above
   # all: the request may still be queued there, so the run may still start)
-  # does not count as an answer (BT-5827): the op is sent again after a pause,
-  # for up to `give_up_ms/0` while the LiveView is open and
+  # does not count as an answer (BT-5827), and neither does a workspace that
+  # could not record the stop (`stop_not_recorded`, BT-5830: the run may not
+  # have registered yet, so it may still start): the op is sent again after a
+  # pause, for up to `give_up_ms/0` while the LiveView is open and
   # `@orphan_cancel_attempts` times once it has gone. Any other error is a
   # definite answer (an RBAC denial, say) that resending cannot change. A
   # failure is logged, never raised.
@@ -611,11 +613,16 @@ defmodule BtAttachWeb.Live.TestRunner do
   end
 
   defp stop_run(run, ctx, owner, deadline, [delay | rest] = delays, orphan_left) do
-    case send_cancel(run, ctx) do
-      {:error, {:unreachable, _} = reason} ->
-        orphan_left = if Process.alive?(owner), do: orphan_left, else: orphan_left - 1
+    with {:error, reason} <- send_cancel(run, ctx) do
+      orphan_left = if Process.alive?(owner), do: orphan_left, else: orphan_left - 1
+      now = System.monotonic_time(:millisecond)
 
-        if orphan_left > 0 and System.monotonic_time(:millisecond) + delay < deadline do
+      cond do
+        not resend?(reason) ->
+          log_cancel_failure(run, reason)
+          :ok
+
+        orphan_left > 0 and now + delay < deadline ->
           Logger.warning(
             "stopping test run #{run} got no answer (#{inspect(reason)}); sending it again",
             domain: [:beamtalk, :liveview]
@@ -624,19 +631,22 @@ defmodule BtAttachWeb.Live.TestRunner do
           Process.sleep(delay)
           next = if rest == [], do: delays, else: rest
           stop_run(run, ctx, owner, deadline, next, orphan_left)
-        else
+
+        true ->
           log_cancel_failure(run, reason)
           :unstopped
-        end
-
-      {:error, reason} ->
-        log_cancel_failure(run, reason)
-        :ok
-
-      _ ->
-        :ok
+      end
+    else
+      _ -> :ok
     end
   end
+
+  # Whether a `cancel_tests` error is no answer, so the op is sent again: no
+  # reply from the workspace, or a stop it could not record (a
+  # `#beamtalk_error{}` of kind `stop_not_recorded`, BT-5830).
+  defp resend?({:unreachable, _}), do: true
+  defp resend?({:beamtalk_error, :stop_not_recorded, _, _, _, _, _}), do: true
+  defp resend?(_), do: false
 
   # The op itself; a raise (a broken client) is a definite answer too.
   defp send_cancel(run, ctx) do

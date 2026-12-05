@@ -269,10 +269,11 @@ impl Parser {
     ///
     /// A cons pattern (`#(h | t)`) and the empty pattern `#()` stay list
     /// patterns: the value must be a list of that shape. A fixed-length
-    /// pattern (`#(a :: Integer, b)`) keeps the positional meaning of
-    /// unannotated `#(a, b) := xs`, which reads `at: 1`, `at: 2`, ... from
-    /// any sequence, so annotating an element never changes what matches;
-    /// it may end in `...rest` like `#(a, ...rest) := xs` (BT-1251).
+    /// pattern (`#(a :: Integer, b)`) is the positional array form, like
+    /// unannotated `#(a, b) := xs`: it reads a List or an Array of exactly
+    /// that length (BT-5831), so annotating an element never changes what
+    /// matches. It may end in `...rest` like `#(a, ...rest) := xs` (BT-1251)
+    /// to keep a prefix.
     fn parse_list_destructure(&mut self) -> Expression {
         let start = self.current_token().span();
         // The nesting guard `parse_pattern` puts around every pattern.

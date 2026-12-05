@@ -55,11 +55,64 @@ TestCase subclass: DestructuringTest
     #[_, b] := #[99, 42]
     self assert: b equals: 42
 
-  testArrayDestructuringExtraElements =>
-    // Array has more elements than pattern — that's fine, extras ignored
-    #[a, b] := #[10, 20, 30, 40]
+  testArrayDestructuringPrefixNeedsRest =>
+    // BT-5831: a pattern matches by exact length; `..._` keeps a prefix.
+    #[a, b, ..._] := #[10, 20, 30, 40]
     self assert: a equals: 10
     self assert: b equals: 20
+
+  // === Exact length (BT-5831) ===
+  // A destructuring pattern needs exactly as many elements as it names, the
+  // same as a `match:` arm. `opaque:` hides the length from the compiler,
+  // so these exercise the runtime check (a literal is a compile error).
+  opaque: x => x
+
+  testArrayDestructuringTooManyRaises =>
+    xs := self opaque: #[10, 20, 30]
+    self should: [#[_a, _b] := xs] raise: #pattern_mismatch
+
+  testArrayDestructuringTooFewRaises =>
+    xs := self opaque: #[10]
+    self should: [#[_a, _b] := xs] raise: #pattern_mismatch
+
+  testListDestructuringTooManyRaises =>
+    xs := self opaque: #(1, 2, 3)
+    self should: [#(_a, _b) := xs] raise: #pattern_mismatch
+
+  testListDestructuringTooFewRaises =>
+    xs := self opaque: #(1)
+    self should: [#(_a, _b) := xs] raise: #pattern_mismatch
+
+  testListDestructuringOfEmptyListRaises =>
+    xs := self opaque: #()
+    self should: [#(_a) := xs] raise: #pattern_mismatch
+
+  testListDestructuringExactLengthFromSend =>
+    xs := self opaque: #(1, 2)
+    #(a, b) := xs
+    self assert: a + b equals: 3
+
+  testDestructuringLengthMismatchCarriesValue =>
+    xs := self opaque: #(1, 2, 3)
+    result := [
+      #(_a, _b) := xs
+      #did_not_raise
+    ] on: Error do: [:e | e kind]
+    self assert: result equals: #pattern_mismatch
+
+  testListDestructuringOfNonSequenceRaises =>
+    // Not a List or an Array: a mismatch, like a `match:` arm, not a DNU.
+    t := self opaque: {1, 2}
+    self should: [#(_a, _b) := t] raise: #pattern_mismatch
+    self should: [#(_c, _d) := (self opaque: "ab")] raise: #pattern_mismatch
+
+  testListPrefixWithRest =>
+    xs := self opaque: #(1, 2, 3, 4)
+    #(a, b, ...rest) := xs
+    self assert: a + b equals: 3
+    self assert: rest equals: #(3, 4)
+    #(c, ..._) := xs
+    self assert: c equals: 1
 
   testArrayDestructuringStrings =>
     #[first, second] := #["hello", "world"]
@@ -407,20 +460,17 @@ TestCase subclass: DestructuringTest
     self assert: rest equals: #(2, 3)
 
   testListRestPatternTooShortRaises =>
-    // Fewer elements than positional slots: the positional read fails, not the slice.
-    result := [
-      #(_, b, ..._) := #(1)
-      b
-    ] on: RuntimeError do: [:e | e kind == #index_out_of_bounds]
-    self assert: result equals: true
+    // Fewer elements than the slots before `...`: a pattern mismatch (BT-5831).
+    xs := self opaque: #(1)
+    self should: [#(_, _b, ..._) := xs] raise: #pattern_mismatch
 
-  testListRestPatternNotSliceableRaisesTypeError =>
-    // A value that is not a List or Array raises a structured type_error.
+  testListRestPatternNotSequenceRaisesPatternMismatch =>
+    // A value that is not a List or Array does not match (BT-5831).
     result := [
       #(...rest) := 42
       rest
-    ] on: TypeError do: [:e | e kind == #type_error]
-    self assert: result equals: true
+    ] on: Error do: [:e | e kind]
+    self assert: result equals: #pattern_mismatch
 
   // === Destructuring writes an outer local in a threaded body (BT-4439) ===
   // Each name a destructuring binds is written as `w := ...` writes it in
