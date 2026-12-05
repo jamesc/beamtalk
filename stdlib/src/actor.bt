@@ -799,6 +799,13 @@ Object subclass: Actor
   /// `demonitor`. The caller will receive a `DOWN` message if the
   /// actor exits.
   ///
+  /// For an actor on another node, the `DOWN` also arrives when the
+  /// connection to that node is lost, with reason `noconnection`: the actor
+  /// may still be running there. A reference by name on another node
+  /// (`named:on:`) looks the name up there first, so it raises `node_down`
+  /// if the node cannot be reached and `timeout` if it does not answer in
+  /// time (BT-5729).
+  ///
   /// ## Examples
   /// ```beamtalk
   /// ref := counter monitor
@@ -812,6 +819,10 @@ Object subclass: Actor
   /// Monitors the actor and calls `block value: reason` when the actor
   /// process terminates. Returns `#ok` immediately. The block is called
   /// asynchronously from a lightweight watcher process.
+  ///
+  /// For an actor on another node, losing the connection to that node also
+  /// runs the block, with reason `#noconnection`: the actor may still be
+  /// running there.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -828,6 +839,10 @@ Object subclass: Actor
   /// already-stopped actor succeeds silently. Raises `timeout` if the actor
   /// has not finished stopping within 5 seconds, and `node_down` if it is on
   /// another node that cannot be reached (the actor may still be running).
+  /// Sent asynchronously to an actor on another node, the wait happens off
+  /// the sender, and the future carries the same answer or error; the stop
+  /// request is then made after the send returns, so a later message from
+  /// the same process may be handled before it.
   /// Sent to `self` from inside one of the actor's own methods, the stop
   /// takes effect after the current message has been handled.
   ///
@@ -997,7 +1012,14 @@ Object subclass: Actor
   /// Unlike `stop`, kill cannot be trapped by the actor process. Answers
   /// once the actor is gone. For an actor on another node that cannot be
   /// reached, the kill signal is lost and the actor may still be running, so
-  /// this raises `node_down` rather than answering `#ok`.
+  /// this raises `node_down` rather than answering `#ok`; if the node does
+  /// not confirm the kill within 5 seconds (it may be partitioned or
+  /// overloaded) it raises `timeout`. Sent asynchronously, the wait happens
+  /// off the sender, and the future carries the same answer or error. To a
+  /// remote pid the kill signal still leaves before the send returns, so the
+  /// sender's next message arrives after it; to an actor found with
+  /// `named:on:` the name is looked up first, off the sender, so a later
+  /// message from the same process may be handled before the kill.
   ///
   /// ## Examples
   /// ```beamtalk

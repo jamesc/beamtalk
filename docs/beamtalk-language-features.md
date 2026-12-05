@@ -8183,6 +8183,21 @@ raises `node_down` when the kill signal is
 lost; `stop` raises `node_down` instead of `actor_dead`. Across a partition
 the actor may well still be running.
 
+The class depends only on what happened, never on the selector, on whether
+the send is sync or async, or on whether tracing is on (BT-5729): a node
+whose connection is gone is `node_down`, a node that does not answer in time
+(a partition the net tick has not noticed yet, or an overloaded node) is
+`timeout`, and a name not registered on a live node is `no_such_process`.
+That holds for a remote pid and for an actor found with `named:on:`, whose
+name is looked up on its node first. Sent async to an actor on another
+node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait
+on that node from a separate process, so the send hands back its future at
+once. A remote pid's kill signal still leaves before the send returns, so
+the sender's next message arrives after it. A stop, and a kill through an
+actor found with `named:on:` (whose name is looked up first), are made from
+that separate process, so a later message from the same process may be
+handled before them; wait on the future to order them.
+
 ### Cluster events
 
 Node membership and shape-version skew are observed through the ordinary

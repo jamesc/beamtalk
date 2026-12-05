@@ -514,7 +514,16 @@ EUnit tests for the Erlang runtime modules.
 ```bash
 just test-runtime                              # every suite (what CI runs)
 cd runtime && rebar3 eunit --module=beamtalk_actor_tests   # one suite
+# a two-node suite (beamtalk_dist_*, beamtalk_node_tests, ...) needs a private epmd:
+cd runtime && ERL_EPMD_PORT=4373 rebar3 eunit --module=beamtalk_dist_wire_tests
 ```
+
+**Two-node suites use a private epmd (BT-5729).** `beamtalk_dist_test_helper`
+refuses to make the test node distributed on the host's shared epmd port
+(4369), so a test run neither registers in nor depends on the epmd every other
+Erlang node uses. `just test-runtime`, `just coverage-runtime` and `just
+test-isolation` set `ERL_EPMD_PORT` (default 4373, `BEAMTALK_TEST_EPMD_PORT`
+picks another); set it yourself when running one of those suites directly.
 
 **Every suite runs — the test set is generated (BT-3896).** `just test-runtime`,
 `just coverage-runtime` and CI run a bare `rebar3 eunit` (no `--app`), which
