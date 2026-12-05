@@ -246,7 +246,7 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
                     %% The existing selector first: an absent one creates no
                     %% atom for either name. Then the new selector is checked
                     %% before it becomes an atom, so one that fails the check
-                    %% leaves none behind; the primitive's resolvers check it again (that
+                    %% leaves none behind; the primitive checks it again (that
                     %% covers eval).
                     OldAtom = existing_selector(Receiver, Selector),
                     ok = beamtalk_selector_refactor:ensure_valid_new_selector(
@@ -313,8 +313,8 @@ existing_selector(Receiver, Selector) ->
 %% (its `#name` literal creates the atom too). Called once the class (and any
 %% existing selector) is resolved and the name has passed its check (a class
 %% name by `beamtalk_class_refactor:ensure_valid_class_name/2`, pinned to the
-%% compiler's rule by a shared fixture; a selector by the compiler port, through
-%% `beamtalk_selector_refactor:ensure_valid_new_selector/2`), so a name that
+%% compiler's rule by a shared fixture; a selector by
+%% `beamtalk_selector_refactor:ensure_valid_new_selector/2`, likewise), so a name that
 %% fails its name check creates no atom. A name that passes the check but is
 %% then refused by the primitive (a stdlib class, a collision) has already
 %% been made an atom, as `#name` through eval would. A value no atom can hold (over 255

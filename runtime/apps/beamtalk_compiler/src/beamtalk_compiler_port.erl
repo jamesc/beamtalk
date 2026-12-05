@@ -32,7 +32,6 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_announce_sites_in_source/2,
     resolve_method_span/5,
     resolve_class_span/3,
-    validate_selector/2,
     categorize_methods/3,
     class_state_field_defaults/3,
     reindent_method_source/3,
@@ -705,35 +704,6 @@ resolve_class_span(Port, Source, ClassName) when
     );
 resolve_class_span(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"resolve_class_span: source/class must be binary or atom">>}.
-
--doc """
-Check that `Selector' is a rename's new selector (BT-5728), by the rule the
-selector resolvers refuse by
-(`beamtalk_core::method_source_walker::validate_rename_selector'). The
-workspace `rename-method' op asks before it turns the selector into an atom.
-Returns `ok', `{error, invalid_selector, Message}', or a transport error.
-""".
--spec validate_selector(port(), atom() | binary()) -> ok | {error, atom(), binary()}.
-validate_selector(Port, Selector) when is_atom(Selector); is_binary(Selector) ->
-    Request = #{command => validate_selector, selector => to_binary(Selector)},
-    port_roundtrip(
-        Port,
-        Request,
-        validate_selector,
-        ?PORT_TIMEOUT_MS,
-        fun handle_validate_selector_response/1,
-        port
-    );
-validate_selector(_Port, _Selector) ->
-    {error, bad_argument, <<"validate_selector: selector must be binary or atom">>}.
-
--spec handle_validate_selector_response(map()) -> ok | {error, atom(), binary()}.
-handle_validate_selector_response(#{status := ok}) ->
-    ok;
-handle_validate_selector_response(#{status := error, reason := _} = Resp) ->
-    reason_error(Resp);
-handle_validate_selector_response(Other) ->
-    unexpected_port_response("Unexpected validate-selector response", Other).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of
