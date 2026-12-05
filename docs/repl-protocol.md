@@ -1032,7 +1032,9 @@ distribution-attached caller never calls it and never sees JSON.
   (`actors`, `inspect`, the browse ops, …) ignore it; the caller passes `self()`.
 
 A handler cannot tell `request/3` from a WebSocket frame: it is `dispatch/4` with
-the `protocol_msg()` built on the workspace node. The client therefore never
+the `protocol_msg()` built on the workspace node. The one difference in the reply:
+an error from `request/3` also carries its formatted text in `details.formatted`
+(BT-5801; see Errors below). The client therefore never
 needs the record's definition, and does not call `beamtalk_repl_protocol:decode/1`
 or `get_params/1`. A client written in Elixir passes its params through the OTP
 `json` module once (`:json.decode(:json.encode(params))`) so atoms take the shape

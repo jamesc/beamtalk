@@ -128,6 +128,11 @@ dist-attached clients consume the live terms directly without any JSON step.
 
 -export_type([op_result/0]).
 
+%% White-box tests of the error-text decoration (BT-5801).
+-ifdef(TEST).
+-export([with_formatted_text/1]).
+-endif.
+
 -type protocol_msg() :: beamtalk_repl_protocol:protocol_msg().
 
 -doc """
@@ -170,7 +175,8 @@ the client passes the op name, the op's params as a map with binary keys, and
 the `SessionPid` `dispatch/4` expects, and gets back the `op_result()` term.
 The `protocol_msg()` record, and the `decode/1` + `get_params/1` prelude that
 used to build it, stay on the workspace node. It is `dispatch/4` over a
-request with no correlation `id` and no `session` field.
+request with no correlation `id` and no `session` field, except that an error
+reply also carries its formatted text in `details.formatted` (BT-5801).
 
 `Params` is *flat*, exactly like the WebSocket frame minus its envelope: each
 op param is a top-level key (`#{<<"code">> => <<"1 + 1">>}`), never nested
@@ -222,7 +228,20 @@ with_formatted_text(Result) ->
 
 -spec put_formatted(#beamtalk_error{}) -> #beamtalk_error{}.
 put_formatted(#beamtalk_error{details = Details} = Err) ->
-    Err#beamtalk_error{details = Details#{formatted => beamtalk_error:format_safe(Err)}}.
+    %% `format/1` failing leaves the text out, so a client falls back to the
+    %% record's message and hint rather than showing a term dump.
+    try beamtalk_error:format(Err) of
+        Text ->
+            try
+                Err#beamtalk_error{details = Details#{formatted => Text}}
+            catch
+                %% A record built without `details` (an FFI module that leaves
+                %% the field unset) still gets its text, never a crash.
+                error:{badmap, _} -> Err#beamtalk_error{details = #{formatted => Text}}
+            end
+    catch
+        _:_ -> Err
+    end.
 
 -spec request_granted(binary(), map(), pid()) -> op_result().
 request_granted(Op, Params, SessionPid) ->
