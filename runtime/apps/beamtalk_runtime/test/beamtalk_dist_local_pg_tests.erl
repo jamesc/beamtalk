@@ -7,13 +7,13 @@
 
 -moduledoc """
 Tests for the node-local `pg` scope's lifecycle and name (BT-5729), run on a
-throwaway peer node: each test stops the peer's scope (and the anchor that
-owns it) and forgets its name, which would drop every class registration on
+throwaway peer node: each test stops the peer's scope and forgets its name, which would drop every class registration on
 a shared test node.
 
 1. The scope outlives the process that first started it, even when that
    process crashes (before: `ensure_started/0` linked the scope to its caller,
-   so a crashing class gen_server or shell took the scope with it).
+   so a crashing class gen_server or shell took the scope with it; now
+   `kernel_safe_sup` owns it).
 2. Choosing the name is race-free and not reproducible: 50 processes asking at
    once all get one name, one scope runs under it, and it differs from the
    name the same VM chose before (before: the name was a hash of the host
@@ -23,7 +23,7 @@ a shared test node.
 
 -include_lib("eunit/include/eunit.hrl").
 
--export([crashing_first_caller/0, concurrent_first_callers/0]).
+-export([crashing_first_caller/0, concurrent_first_callers/0, killed_scope_comes_back/0]).
 
 %% The `persistent_term` key `beamtalk_local_pg` caches the name under.
 -define(SCOPE_KEY, {beamtalk_local_pg, scope}).
@@ -49,6 +49,11 @@ local_pg_test_() ->
                     [New] = lists:usort(Names),
                     ?assertNotEqual(Old, New),
                     ?assert(is_pid(Registered))
+                end},
+                {"a killed scope comes back under the same name and owner", fun() ->
+                    {Name, Name, Owner, Owner} =
+                        rpc:call(PeerNode, ?MODULE, killed_scope_comes_back, []),
+                    ?assert(is_pid(Owner))
                 end}
             ]
         end}}.
@@ -63,7 +68,7 @@ whether the scope is still running half a second later.
 """.
 -spec crashing_first_caller() -> alive | dead.
 crashing_first_caller() ->
-    stop_scope_and_anchor(),
+    stop_scope(),
     Parent = self(),
     {Caller, CallerRef} = spawn_monitor(fun() ->
         ok = beamtalk_local_pg:ensure_started(),
@@ -96,7 +101,7 @@ process registered under the name.
 -spec concurrent_first_callers() -> {atom(), [atom()], pid() | undefined}.
 concurrent_first_callers() ->
     Old = beamtalk_local_pg:scope(),
-    stop_scope_and_anchor(),
+    stop_scope(),
     persistent_term:erase(?SCOPE_KEY),
     Parent = self(),
     Pids = [
@@ -114,10 +119,30 @@ concurrent_first_callers() ->
     ],
     {Old, Names, whereis(hd(Names))}.
 
-stop_scope_and_anchor() ->
-    Anchor = whereis(beamtalk_local_pg),
-    Scope = whereis(persistent_term:get(?SCOPE_KEY, undefined_scope)),
-    lists:foreach(
-        fun(P) -> beamtalk_test_proc:stop(P) end,
-        [P || P <- [Anchor, Scope], is_pid(P)]
-    ).
+-doc """
+Kill the scope; the next `ensure_started/0` brings it back. Returns the name
+before and after, and the scope's owner (first `$ancestors` entry) before and
+after: `kernel_safe_sup` both times.
+""".
+-spec killed_scope_comes_back() -> {atom(), atom(), pid(), pid()}.
+killed_scope_comes_back() ->
+    ok = beamtalk_local_pg:ensure_started(),
+    Name = beamtalk_local_pg:scope(),
+    Scope = beamtalk_local_pg:whereis_scope(),
+    Owner = owner(Scope),
+    Ref = monitor(process, Scope),
+    exit(Scope, kill),
+    receive
+        {'DOWN', Ref, process, Scope, killed} -> ok
+    end,
+    ok = beamtalk_local_pg:ensure_started(),
+    {Name, beamtalk_local_pg:scope(), Owner, owner(beamtalk_local_pg:whereis_scope())}.
+
+owner(Pid) ->
+    {dictionary, D} = process_info(Pid, dictionary),
+    %% proc_lib records a registered parent by name.
+    [kernel_safe_sup | _] = proplists:get_value('$ancestors', D),
+    whereis(kernel_safe_sup).
+
+stop_scope() ->
+    ok = beamtalk_local_pg:stop().

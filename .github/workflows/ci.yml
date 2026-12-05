@@ -265,6 +265,8 @@ jobs:
               runtime/apps/beamtalk_runtime/src/beamtalk_bootstrap.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_bounded.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_erlang_proxy.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_exception_handler.erl \
+              'runtime/apps/beamtalk_runtime/include/*' \
               runtime/apps/beamtalk_runtime/src/beamtalk_local_pg.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_message_dispatch.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_module_activation.erl \

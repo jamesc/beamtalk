@@ -51,17 +51,22 @@ shell_test_() ->
 
 %% BT-5729: the shell joins `beamtalk_repl_shells` in pg's default scope, and
 %% the class registry no longer starts that scope (its groups moved to the
-%% node-local scope), so the shell must start it: with only the node-local
-%% scope up, the shell still starts and joins the group.
+%% node-local scope), so the shell must start it itself before joining. Checked
+%% by the call, not by stopping the node-wide `pg` (which would drop every other
+%% shell's membership in this node).
 starts_without_default_pg_scope() ->
-    ok = beamtalk_test_proc:stop(whereis(pg)),
-    ?assertEqual(undefined, whereis(pg)),
-    {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-no-default-pg">>),
+    meck:new(beamtalk_local_pg, [passthrough]),
     try
-        ?assert(lists:member(Pid, pg:get_local_members(beamtalk_repl_shells)))
+        {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-default-pg">>),
+        try
+            ?assert(meck:called(beamtalk_local_pg, ensure_default_started, [])),
+            ?assert(lists:member(Pid, pg:get_local_members(beamtalk_repl_shells)))
+        after
+            beamtalk_repl_shell:stop(Pid),
+            beamtalk_test_wait:dead(Pid)
+        end
     after
-        beamtalk_repl_shell:stop(Pid),
-        beamtalk_test_wait:dead(Pid)
+        meck:unload(beamtalk_local_pg)
     end.
 
 start_stop() ->
