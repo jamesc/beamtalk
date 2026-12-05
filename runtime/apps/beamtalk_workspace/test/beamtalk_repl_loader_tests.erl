@@ -1522,8 +1522,7 @@ t_recheck_partial_install_rolls_back(Proj) ->
             list_to_binary(AName),
             list_to_binary(BName),
             list_to_binary(PName),
-            <<"installing ", (list_to_binary(BName))/binary,
-                " against the reloaded protocol failed">>
+            <<"installing a class against it failed:\n  - ", (list_to_binary(BName))/binary, ": ">>
         ]),
         %% A was installed against v1 before B failed, and rolled back.
         ?assertNotEqual(nomatch, binary:match(stored_method_source(AAtom, greet), <<"v0">>)),
@@ -1574,7 +1573,7 @@ t_recheck_clash_warns_on_load_source(Proj) ->
             <<"Loaded, but ">>,
             list_to_binary(UName),
             <<" kept the old provisions of ", (list_to_binary(PName))/binary>>,
-            <<"do not compile against the reloaded protocol">>
+            <<"not every class compiles against it:\n  - ", (list_to_binary(UName))/binary, ": ">>
         ]),
         %% The load committed with the provisions it compiled against.
         UAtom = list_to_atom(UName),

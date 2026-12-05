@@ -333,34 +333,23 @@ recheck_failure_warning(Users, ProtocolAtoms, Failure) ->
     Names = fun(Atoms) ->
         lists:join(<<", ">>, [atom_to_binary(A, utf8) || A <- Atoms])
     end,
-    Why =
+    {Why, Failures} =
         case Failure of
-            {compile, Failures} ->
-                [
-                    <<"they do not compile against the reloaded protocol:\n">>,
-                    lists:join(
-                        <<"\n">>,
-                        [format_fanout_failure(C, R) || {C, R} <- Failures]
-                    )
-                ];
+            {compile, CompileFailures} ->
+                {<<"not every class compiles against it">>, CompileFailures};
             {install, Who, Reason} ->
-                #beamtalk_error{message = Msg} =
-                    beamtalk_repl_errors:ensure_structured_error(Reason),
-                [
-                    <<"installing ">>,
-                    atom_to_binary(Who, utf8),
-                    <<" against the reloaded protocol failed: ">>,
-                    beamtalk_text:to_binary(Msg)
-                ]
+                {<<"installing a class against it failed">>, [{Who, Reason}]}
         end,
     iolist_to_binary([
         <<"Loaded, but ">>,
         Names(Users),
         <<" kept the old provisions of ">>,
         Names(ProtocolAtoms),
-        <<". The protocol was reloaded while the load compiled, and ">>,
+        <<": the protocol was reloaded while the load compiled, and ">>,
         Why,
-        <<"\nResolve the clash, then reload the classes or the protocol.">>
+        <<":\n">>,
+        lists:join(<<"\n">>, [format_fanout_failure(C, R) || {C, R} <- Failures]),
+        <<"\nResolve the clash, then reload the classes (`ClassName reload`) or the protocol.">>
     ]).
 
 %% The sources `Snapshot` held for `ProtocolAtoms`, in the form

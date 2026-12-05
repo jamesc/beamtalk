@@ -167,7 +167,10 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
                     ),
                     case Result of
                         {ok, ClassNames} ->
-                            {value, with_warnings(#{<<"classes">> => ClassNames}, Warnings)};
+                            {value,
+                                beamtalk_repl_ops:with_warnings(
+                                    #{<<"classes">> => ClassNames}, Warnings
+                                )};
                         {error, Reason} ->
                             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
                     end;
@@ -388,15 +391,10 @@ run_refactor(Op, Class, ClassObject, Fun) ->
     end),
     case Result of
         {ok, Value} ->
-            {value, with_warnings(Value, Warnings)};
+            {value, beamtalk_repl_ops:with_warnings(Value, Warnings)};
         {error, _} = Err ->
             Err
     end.
-
-%% A reply value with its `warnings` texts, when there are any.
--spec with_warnings(map(), [binary()]) -> map().
-with_warnings(Value, []) -> Value;
-with_warnings(Value, Warnings) -> Value#{<<"warnings">> => Warnings}.
 
 %% The class object for a loaded class's name. A name with no atom names no
 %% class, so it is `class_not_found` without creating one.
@@ -544,7 +542,7 @@ save_method(Class, Selector, Source, Side, Params) ->
             case Result of
                 {ok, ClassName} ->
                     {value,
-                        with_warnings(
+                        beamtalk_repl_ops:with_warnings(
                             #{<<"class">> => ClassName, <<"selector">> => Selector}, Warnings
                         )};
                 {error, Reason} ->
@@ -569,7 +567,7 @@ save_class(Source, Path, Author) ->
     end),
     case Collected of
         {{ok, _ClassObjects}, Warnings} ->
-            {value, with_warnings(#{<<"path">> => Path}, Warnings)};
+            {value, beamtalk_repl_ops:with_warnings(#{<<"path">> => Path}, Warnings)};
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.

@@ -850,10 +850,13 @@ succeeds and the classes keep the provisions they loaded with. The load reports
 this as a warning, not only a log line:
 
 ```text
-Warning: Loaded, but Shape kept the old provisions of Greeting. The protocol was reloaded while the load compiled, and they do not compile against the reloaded protocol:
+Warning: Loaded, but Shape kept the old provisions of Greeting: the protocol was reloaded while the load compiled, and not every class compiles against it:
   - Shape: <the compile error>
-Resolve the clash, then reload the classes or the protocol.
+Resolve the clash, then reload the classes (`ClassName reload`) or the protocol.
 ```
+
+Every class of the load keeps the old provisions (all or none, BT-5749); the
+`-` lines name the classes that failed.
 
 The recheck queues the text on the reply-warning queue of the process running
 the load (`beamtalk_refactor_support:note_changelog_result/1`), and each load
@@ -865,6 +868,7 @@ entry point returns it with its result:
 | `load-project` | the reply's `warnings` (`beamtalk_repl_shell:load_file/3` replies `{ok, Classes, Warnings}`) | CLI `:sync`, MCP `load_project` (BT-5776; before, it dropped all `load-project` warnings, class collisions included) |
 | `load-source` | `{loaded, Classes, Warnings}` | WebSocket clients |
 | `reload-file` | the value's `warnings` | LiveView git panel status note |
+| `flush` (a moved or renamed class is reloaded) | the `FlushResult`'s `warnings` | CLI `:flush` (a `Warning:` line), MCP `flush` (the result JSON), LiveView "Save All to Disk" status |
 
 Known gap: `load-tests` (the LiveView test runner) drops all load warnings,
 collisions included.

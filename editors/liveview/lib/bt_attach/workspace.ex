@@ -2549,6 +2549,9 @@ defmodule BtAttach.Workspace do
     files = summary |> summary_field(:files, []) |> List.wrap()
     conflicts = summary |> summary_field(:conflicts, []) |> List.wrap()
     skipped = summary |> summary_field(:skipped, []) |> List.wrap()
+    # BT-5776: a reload the flush ran (a moved class) whose protocol recheck
+    # kept the class on the old provisions.
+    warnings = summary |> summary_field(:warnings, []) |> List.wrap()
 
     base = "Flushed #{flushed} change(s) across #{length(files)} file(s)"
 
@@ -2557,7 +2560,7 @@ defmodule BtAttach.Workspace do
       |> maybe_append(conflicts != [], "#{length(conflicts)} conflict(s)")
       |> maybe_append(skipped != [], "#{length(skipped)} skipped")
 
-    Enum.join(parts, " · ")
+    Enum.join(parts ++ Enum.map(warnings, &"Warning: #{&1}"), " · ")
   end
 
   def format_flush_summary(other), do: inspect(other)
