@@ -62,7 +62,7 @@ use beamtalk_repl_protocol::ActorInfo;
 use crate::commands::workspace;
 
 use beamtalk_core::source_analysis::{
-    is_input_complete, leaves_string_open, needs_blank_line_to_complete,
+    entry_line, is_input_complete, leaves_string_open, needs_blank_line_to_complete,
 };
 
 /// Maximum retries when connecting to REPL backend.
@@ -772,6 +772,13 @@ fn prompt_for(line_buffer: &[String]) -> &'static str {
     }
 }
 
+/// Add the typed `line` to the entry's lines: trimmed, except for whitespace
+/// inside an open string literal (BT-5836, [`entry_line`]).
+fn add_entry_line(line_buffer: &mut Vec<String>, line: &str) {
+    let line = entry_line(&line_buffer.join("\n"), line).to_string();
+    line_buffer.push(line);
+}
+
 /// Shared REPL loop used by both `beamtalk repl` and `beamtalk workspace attach`.
 ///
 /// Reads lines from a [`LineSource`] (rustyline with tab completion and
@@ -836,7 +843,11 @@ pub(crate) fn repl_loop(
                 break;
             }
         };
-        let line = line.trim();
+        // The line as typed is kept for the entry (whitespace inside an open
+        // string is part of it, BT-5836); commands and blank lines are
+        // recognised on the trimmed line.
+        let typed = line;
+        let line = typed.trim();
 
         // Empty line at the top level — ignore it
         if line.is_empty() && line_buffer.is_empty() {
@@ -882,7 +893,7 @@ pub(crate) fn repl_loop(
         }
 
         // Accumulate input for multi-line expression detection
-        line_buffer.push(line.to_string());
+        add_entry_line(&mut line_buffer, &typed);
         let accumulated = line_buffer.join("\n");
 
         if !is_input_complete(&accumulated) {
@@ -912,6 +923,23 @@ mod tests {
     use color::ColorGuard;
     use process::DEFAULT_REPL_PORT;
     use serial_test::serial;
+
+    #[test]
+    fn entry_lines_keep_indentation_inside_a_string() {
+        let mut buffer = Vec::new();
+        for line in ["  s := \"doc", "Object subclass: Foo", "  bar => 1", "\"  "] {
+            add_entry_line(&mut buffer, line);
+        }
+        assert_eq!(
+            buffer.join("\n"),
+            "s := \"doc\nObject subclass: Foo\n  bar => 1\n\""
+        );
+        let mut buffer = Vec::new();
+        for line in ["  x := (1 +", "    2)  "] {
+            add_entry_line(&mut buffer, line);
+        }
+        assert_eq!(buffer.join("\n"), "x := (1 +\n2)");
+    }
 
     #[test]
     fn prompt_shows_an_open_string() {
