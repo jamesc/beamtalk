@@ -1067,8 +1067,8 @@ defmodule BtAttach.Workspace do
       when (is_binary(class) or is_nil(class)) and (is_binary(run) or is_nil(run)) do
     reply =
       case class do
-        nil -> dispatch_simple("test-all", %{"run" => run} |> without_nils())
-        name -> dispatch_simple("test", %{"class" => name, "run" => run} |> without_nils())
+        nil -> dispatch_simple("test-all", %{} |> maybe_put_param("run", run))
+        name -> dispatch_simple("test", %{"class" => name} |> maybe_put_param("run", run))
       end
 
     case reply do
@@ -1102,7 +1102,7 @@ defmodule BtAttach.Workspace do
   """
   @spec load_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
   def load_tests(run \\ nil) when is_binary(run) or is_nil(run) do
-    case dispatch_simple("load-tests", %{"run" => run} |> without_nils()) do
+    case dispatch_simple("load-tests", %{} |> maybe_put_param("run", run)) do
       {:value, %{"classes" => _} = result} ->
         {:ok, result}
 
@@ -1137,9 +1137,6 @@ defmodule BtAttach.Workspace do
       other -> {:error, {:unexpected_reply, other}}
     end
   end
-
-  # An absent param is left out, never sent as the string "nil" (`request_op/4`).
-  defp without_nils(params), do: Map.reject(params, fn {_key, value} -> is_nil(value) end)
 
   # Project a backend `TestResult` term (atom-keyed, live `tests` list) onto a
   # string-keyed wire map the LiveView can render directly.
@@ -1207,7 +1204,7 @@ defmodule BtAttach.Workspace do
   # BT-5202: interrupt keeps the single-lookup timeout it had as a direct call.
   defp simple_op_timeout("interrupt"), do: @rpc_timeout
   # BT-5728: Stop runs on the LiveView process and must not hang it.
-  defp simple_op_timeout("cancel-tests"), do: @rpc_timeout
+  defp simple_op_timeout("cancel-tests"), do: @rpc_interactive_timeout
   defp simple_op_timeout(_op), do: @rpc_long_timeout
 
   # `session_pid` is `request/3`'s SessionPid: `self()` for the workspace-global

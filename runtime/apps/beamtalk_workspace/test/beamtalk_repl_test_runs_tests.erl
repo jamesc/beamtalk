@@ -142,3 +142,42 @@ test_all_with_a_stopped_run_id_does_not_run_test() ->
         {error, #beamtalk_error{kind = interrupted}},
         beamtalk_repl_ops:request(<<"test-all">>, #{<<"run">> => RunId}, self())
     ).
+
+%% A stop that ended a run is consumed: the id can start a new run.
+the_id_is_free_again_after_a_stop_ends_a_run_test() ->
+    Test = self(),
+    RunId = run_id(),
+    spawn(fun() -> Test ! {result, beamtalk_repl_test_runs:run(RunId, blocking_work(Test))} end),
+    _Worker = await_work(),
+    {value, #{<<"stopped">> := 1}} = beamtalk_repl_test_runs:cancel(RunId),
+    receive
+        {result, {error, #beamtalk_error{kind = interrupted}}} -> ok
+    after 5000 -> error(no_result)
+    end,
+    ?assertEqual({value, again}, beamtalk_repl_test_runs:run(RunId, fun() -> {value, again} end)).
+
+%% A run killed by something other than a stop is a failure, not a Stop.
+a_run_killed_without_a_stop_is_a_failure_test() ->
+    Test = self(),
+    RunId = run_id(),
+    spawn(fun() -> Test ! {result, beamtalk_repl_test_runs:run(RunId, blocking_work(Test))} end),
+    Worker = await_work(),
+    exit(Worker, kill),
+    receive
+        {result, Result} ->
+            ?assertMatch({error, #beamtalk_error{kind = runtime_error}}, Result)
+    after 5000 -> error(no_result)
+    end.
+
+%% The run does not outlive the process serving its request.
+the_run_dies_with_its_request_process_test() ->
+    Test = self(),
+    RunId = run_id(),
+    Caller = spawn(fun() -> beamtalk_repl_test_runs:run(RunId, blocking_work(Test)) end),
+    Worker = await_work(),
+    WRef = monitor(process, Worker),
+    exit(Caller, kill),
+    receive
+        {'DOWN', WRef, process, Worker, _} -> ok
+    after 5000 -> error(run_outlived_its_request)
+    end.

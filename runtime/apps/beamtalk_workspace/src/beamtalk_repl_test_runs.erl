@@ -27,7 +27,15 @@ joins a short-lived marker process to the run's stop group, then kills the
 run's members; a run joins its group, then checks the stop group and does not
 start when the marker is there. `pg` applies joins one at a time, so either the
 stop sees the run or the run sees the stop. The marker lives for
-`?STOP_MARK_TTL_MS`, far longer than the gap it covers.
+`?STOP_MARK_TTL_MS`, far longer than the gap it covers. The run the stop
+ended (or kept from starting) consumes the marker. A stop for a run that had
+already finished leaves its marker for that period, so a `run` id is for one run:
+reuse it within a minute of such a stop and the new run is refused.
+
+## Not orphaned
+
+The run is killed if the process serving its request goes away, as it was when
+the work ran in that process.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -96,41 +104,66 @@ run_stoppable(RunId, Work) ->
             [_ | _] -> exit(stopped)
         end
     end),
+    ok = stop_with(Parent, Pid),
     receive
         {Tag, Result} ->
             erlang:demonitor(MRef, [flush]),
             Result;
-        {'DOWN', MRef, process, Pid, Reason} when Reason =:= killed; Reason =:= stopped ->
-            {error, stopped_error()};
         {'DOWN', MRef, process, Pid, Reason} ->
-            ?LOG_ERROR("test run ~ts failed: ~p", [RunId, Reason], #{
-                domain => [beamtalk, runtime]
-            }),
-            {error,
-                beamtalk_repl_errors:make(
-                    runtime_error,
-                    'TestRunner',
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Test run failed: ~tp", [Reason])
-                    )
-                )}
+            %% Only a recorded stop makes this a Stop; anything else that ended
+            %% the run is a failure. The stop is consumed, so the id is free again.
+            case consume_stop(RunId) of
+                true -> {error, stopped_error()};
+                false -> {error, failed_error(RunId, Reason)}
+            end
     end.
 
+%% The run must not outlive the request that started it (before BT-5728 the
+%% work ran in that process and died with it). A watcher kills the run when the
+%% request process goes, and ends when the run does.
+-spec stop_with(pid(), pid()) -> ok.
+stop_with(Parent, Run) ->
+    _ = spawn(fun() ->
+        PRef = monitor(process, Parent),
+        RRef = monitor(process, Run),
+        receive
+            {'DOWN', PRef, process, _, _} -> exit(Run, kill);
+            {'DOWN', RRef, process, _, _} -> ok
+        end
+    end),
+    ok.
+
 %% Record the stop for a run that has not registered yet (see the moduledoc).
+%% Each stop gets a marker of its own, so a later stop is remembered for its own
+%% full period.
 -spec mark_stopped(binary()) -> ok.
 mark_stopped(RunId) ->
-    Group = stop_group(RunId),
-    case beamtalk_local_pg:local_members(Group) of
+    Mark = spawn(fun() ->
+        receive
+        after ?STOP_MARK_TTL_MS -> ok
+        end
+    end),
+    beamtalk_local_pg:join(stop_group(RunId), Mark).
+
+%% Whether a stop was recorded for `RunId`; clears it if so.
+-spec consume_stop(binary()) -> boolean().
+consume_stop(RunId) ->
+    case beamtalk_local_pg:local_members(stop_group(RunId)) of
         [] ->
-            Mark = spawn(fun() ->
-                receive
-                after ?STOP_MARK_TTL_MS -> ok
-                end
-            end),
-            beamtalk_local_pg:join(Group, Mark);
-        [_ | _] ->
-            ok
+            false;
+        Marks ->
+            lists:foreach(fun(M) -> exit(M, kill) end, Marks),
+            true
     end.
+
+-spec failed_error(binary(), term()) -> #beamtalk_error{}.
+failed_error(RunId, Reason) ->
+    ?LOG_ERROR("test run ~ts failed: ~p", [RunId, Reason], #{domain => [beamtalk, runtime]}),
+    beamtalk_repl_errors:make(
+        runtime_error,
+        'TestRunner',
+        beamtalk_error:chars_to_binary(io_lib:format("Test run failed: ~tp", [Reason]))
+    ).
 
 -spec run_group(binary()) -> {?MODULE, run, binary()}.
 run_group(RunId) -> {?MODULE, run, RunId}.

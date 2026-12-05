@@ -983,8 +983,8 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       assert Workspace.cancel_tests("r1") == {:ok, 1}
       assert_received {:sent, ["cancel-tests", %{"run" => "r1"}, _pid], timeout}
-      # The single-lookup bound, not the 10-minute test-run one.
-      assert timeout <= 10_000
+      # The interactive bound, not the 10-minute test-run one.
+      assert timeout <= 5_000
     end
 
     test "cancel_tests/1 surfaces errors and unexpected replies" do
