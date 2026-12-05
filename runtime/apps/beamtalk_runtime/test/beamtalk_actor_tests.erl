@@ -1952,6 +1952,85 @@ propagated_ctx_carries_the_session_author_test() ->
         erase(beamtalk_session_meta)
     end.
 
+%% BT-5842: the author covers one dispatch: `restore_dispatch_pdict/1`, run in
+%% the `after` of every generated handle_call/handle_cast, clears it, so a later
+%% `handle_info` or `terminate` never runs under it.
+propagated_author_ends_with_the_dispatch_test() ->
+    Self = self(),
+    spawn(fun() ->
+        beamtalk_actor:restore_propagated_ctx(#{author => <<"liveview:alice@example.com">>}),
+        During = beamtalk_refactor_support:current_author_context(),
+        ok = beamtalk_actor:restore_dispatch_pdict(undefined),
+        After = beamtalk_refactor_support:current_author_context(),
+        Self ! {authors, During, After}
+    end),
+    receive
+        {authors, During, After} ->
+            ?assertEqual({<<"liveview:alice@example.com">>, human}, During),
+            ?assertEqual({<<"repl">>, human}, After)
+    after 5000 -> ?assert(false)
+    end.
+
+%% BT-5842: an author that arrives in a message (possibly from another node) gets
+%% the bound every client-named author gets; anything else is dropped.
+propagated_author_is_bounded_test() ->
+    Self = self(),
+    Long = binary:copy(<<"a">>, 1000),
+    spawn(fun() ->
+        beamtalk_actor:restore_propagated_ctx(#{author => Long}),
+        Bounded = beamtalk_refactor_support:session_author(),
+        beamtalk_actor:restore_propagated_ctx(#{author => <<255, 254>>}),
+        Invalid = beamtalk_refactor_support:session_author(),
+        beamtalk_actor:restore_propagated_ctx(#{author => 42}),
+        NotText = beamtalk_refactor_support:session_author(),
+        Self ! {authors, Bounded, Invalid, NotText}
+    end),
+    receive
+        {authors, Bounded, Invalid, NotText} ->
+            ?assertEqual(binary:part(Long, 0, 256), Bounded),
+            ?assertEqual(undefined, Invalid),
+            ?assertEqual(undefined, NotText)
+    after 5000 -> ?assert(false)
+    end.
+
+%% BT-5842: a process-bound class method carries the author into the class
+%% process in the session context it sends, so an actor's class-side edit
+%% records it too.
+class_call_context_carries_the_author_test() ->
+    Self = self(),
+    spawn(fun() ->
+        Before = beamtalk_class_dispatch:local_session_context(),
+        ok = beamtalk_refactor_support:set_propagated_author(<<"liveview:alice@example.com">>),
+        After = beamtalk_class_dispatch:local_session_context(),
+        Self ! {ctx, Before, After}
+    end),
+    receive
+        {ctx, Before, After} ->
+            ?assertEqual({undefined, undefined, undefined, undefined}, Before),
+            ?assertEqual(
+                {undefined, undefined, #{author => <<"liveview:alice@example.com">>}, undefined},
+                After
+            )
+    after 5000 -> ?assert(false)
+    end.
+
+%% BT-5842: the spawn wrapper `fork`, timers and `Parallel` use hands the
+%% author to the new process, and is the plain fun when there is none.
+with_session_author_test() ->
+    Self = self(),
+    Report = fun() -> Self ! {author, beamtalk_refactor_support:session_author()} end,
+    ?assertEqual(Report, beamtalk_refactor_support:with_session_author(Report)),
+    put(beamtalk_session_meta, #{author => <<"liveview:alice@example.com">>}),
+    try
+        spawn(beamtalk_refactor_support:with_session_author(Report)),
+        receive
+            {author, A} -> ?assertEqual(<<"liveview:alice@example.com">>, A)
+        after 5000 -> ?assert(false)
+        end
+    after
+        erase(beamtalk_session_meta)
+    end.
+
 %%% ============================================================================
 %%% restore_propagated_ctx tests
 %%% ============================================================================

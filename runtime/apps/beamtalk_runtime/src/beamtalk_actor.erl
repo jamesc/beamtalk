@@ -834,13 +834,17 @@ sync_send(ActorPid, Selector, Args, Timeout) ->
 -doc """
 Restore pdict entries after a dispatch completes.
 Called in the `after` block of handle_call/handle_cast to clean up
-both the stashed actor state and the call stack.
+the stashed actor state, the call stack and the session author the message
+carried in (BT-5842).
 """.
 -spec restore_dispatch_pdict(term()) -> ok.
 restore_dispatch_pdict(OldState) ->
     ok = beamtalk_actor_state:uninstall(OldState),
     _ = erase(?CALL_FROM_KEY),
     erase(?BT_CALL_STACK_KEY),
+    %% BT-5842: the session author a message carried in covers that dispatch
+    %% only, never a later `handle_info', `terminate' or message.
+    ok = beamtalk_refactor_support:set_propagated_author(undefined),
     ok.
 
 -doc """

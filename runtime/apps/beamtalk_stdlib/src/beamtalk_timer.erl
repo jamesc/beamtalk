@@ -94,19 +94,22 @@ The delay is Integer milliseconds or a Duration.
 'after'(#{?BT_CLASS_TAG_KEY := 'Duration'} = D, Block) ->
     'after'(beamtalk_duration:'asMilliseconds'(D), Block);
 'after'(Ms, Block) when is_integer(Ms), Ms >= 0, is_function(Block, 0) ->
-    Pid = spawn_link(fun() ->
-        receive
-            {cancel, From, Ref} ->
-                From ! {Ref, canceled},
-                ok
-        after Ms ->
-            try
-                Block()
-            catch
-                _:_ -> ok
+    %% BT-5842: the timer runs `Block` for the session author that set it.
+    Pid = spawn_link(
+        beamtalk_refactor_support:with_session_author(fun() ->
+            receive
+                {cancel, From, Ref} ->
+                    From ! {Ref, canceled},
+                    ok
+            after Ms ->
+                try
+                    Block()
+                catch
+                    _:_ -> ok
+                end
             end
-        end
-    end),
+        end)
+    ),
     make_timer(Pid);
 'after'(Ms, _Block) when is_integer(Ms) ->
     beamtalk_error:raise_type_error(
@@ -130,7 +133,10 @@ The interval is Integer milliseconds or a Duration.
 every(#{?BT_CLASS_TAG_KEY := 'Duration'} = D, Block) ->
     every(beamtalk_duration:'asMilliseconds'(D), Block);
 every(Ms, Block) when is_integer(Ms), Ms > 0, is_function(Block, 0) ->
-    Pid = spawn_link(fun() -> repeat_loop(Ms, Block) end),
+    %% BT-5842: each tick runs `Block` for the session author that set it.
+    Pid = spawn_link(
+        beamtalk_refactor_support:with_session_author(fun() -> repeat_loop(Ms, Block) end)
+    ),
     make_timer(Pid);
 every(Ms, _Block) when is_integer(Ms) ->
     beamtalk_error:raise_type_error(

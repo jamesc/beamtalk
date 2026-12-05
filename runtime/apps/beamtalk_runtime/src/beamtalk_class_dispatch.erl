@@ -24,6 +24,11 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 %% structured init-timeout reply reaches an instantiating caller first (ms).
 -define(BT_INSTANTIATION_CALL_MARGIN, 2000).
 
+%% White-box test of the session context a class-method call carries (BT-5842).
+-ifdef(TEST).
+-export([local_session_context/0]).
+-endif.
+
 -export([
     class_send/3,
     class_send/4,
@@ -1388,9 +1393,21 @@ local_session_context() ->
     {
         get(beamtalk_session_pid),
         get(beamtalk_session_id),
-        get(beamtalk_session_meta),
+        session_meta_with_author(),
         get(beamtalk_entry_group_leader)
     }.
+
+%% BT-5842: the session metadata, carrying the session author this process acts
+%% for, so a process-bound class method an actor or forked block calls records
+%% that author too. A process with session metadata already carries its own.
+-spec session_meta_with_author() -> map() | undefined.
+session_meta_with_author() ->
+    Meta = get(beamtalk_session_meta),
+    case beamtalk_refactor_support:session_author() of
+        undefined -> Meta;
+        Author when is_map(Meta) -> Meta#{author => Author};
+        Author -> #{author => Author}
+    end.
 
 -doc """
 Unwrap a class gen_server call result for use in class_send.
