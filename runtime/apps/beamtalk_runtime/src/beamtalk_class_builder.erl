@@ -147,21 +147,33 @@ register(BuilderState) when is_map(BuilderState) ->
 
 %% A class built by a Beamtalk `ClassBuilder` (`register` sends the builder's
 %% own pid as `builderPid`) is registered holding the class's workspace edit
-%% lock, as a loaded class is: a `renameTo:` that holds the name as its new
-%% name, or a `removeFromSystem` of the class, then runs wholly before or after
-%% the registration, never between its collision check and its install
-%% (BT-5844). A compiled module's `on_load` registration (no `builderPid`)
-%% takes no lock: it runs in its own process while the loader that loads the
-%% module already holds the class's lock, so waiting for it would deadlock.
+%% lock: a `renameTo:` that holds the name as its new name, or an edit of the
+%% class, then runs wholly before or after the registration, never between its
+%% collision check and its install (BT-5844). The lock is taken only if it is
+%% free: the registration runs inside the builder actor's call, which times
+%% out, so it is refused with the workspace's busy error ("nothing changed, try
+%% again") rather than waiting behind an edit, and a registration queued behind
+%% a rename never lands on the class the rename just installed.
+%%
+%% A compiled module's `on_load` registration (no `builderPid`) takes no lock
+%% here. Loaded by the workspace loader, it runs in its own process while the
+%% loader already holds the class's lock, so taking it would deadlock. Other
+%% loads (boot, the code path) take no lock at all; see BT-5844's follow-up.
 %% With no workspace running there is no lock and the registration just runs.
 -spec register_locked(atom(), map(), pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
 register_locked(ClassName, ClassInfo, undefined) ->
     do_register(ClassName, ClassInfo);
 register_locked(ClassName, ClassInfo, _BuilderPid) ->
-    beamtalk_workspace_callback:with_class_edit_lock(ClassName, fun() ->
-        do_register(ClassName, ClassInfo)
-    end).
+    try
+        beamtalk_workspace_callback:with_free_class_edit_lock(ClassName, fun() ->
+            do_register(ClassName, ClassInfo)
+        end)
+    catch
+        %% The busy refusal is answered, like every refusal here, as
+        %% `{error, _}`.
+        error:#{error := #beamtalk_error{} = Busy} -> {error, Busy}
+    end.
 
 -doc "Attempt to start or update the class gen_server.".
 -spec do_register(atom(), map()) -> {ok, pid()} | {error, #beamtalk_error{}}.

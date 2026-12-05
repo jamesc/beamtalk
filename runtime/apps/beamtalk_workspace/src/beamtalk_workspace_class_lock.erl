@@ -72,6 +72,7 @@ overlap one still in flight (the holder's release just logs).
     with_class/2,
     with_classes/2,
     with_available/2,
+    with_free/2,
     with_discovered/2,
     with_discovered_payload/2,
     held/0,
@@ -136,6 +137,31 @@ with_available(ClassNames, Fun) ->
             mark_held(Tried),
             try
                 run_holding(Late, Fun)
+            after
+                unmark_held(Tried),
+                lists:foreach(fun release/1, Tried)
+            end
+    end.
+
+-doc """
+Run `Fun` holding the locks for `ClassNames`, taking each one the caller does
+not already hold only if it is free now. If one is held by another process,
+this raises `{class_lock_busy, Key}` before running `Fun`, never waits. For a
+change that must not wait behind an edit, because its caller has a deadline
+(a `ClassBuilder` registration runs inside the builder actor's 5-second call,
+BT-5844).
+""".
+-spec with_free([binary() | atom() | string()], fun(() -> T)) -> T.
+with_free(ClassNames, Fun) ->
+    Missing = [K || K <- keys(ClassNames), not lists:member(K, held())],
+    case whereis(?MODULE) of
+        undefined ->
+            Fun();
+        _ ->
+            Tried = try_acquire_all(lists:sort(Missing), []),
+            mark_held(Tried),
+            try
+                Fun()
             after
                 unmark_held(Tried),
                 lists:foreach(fun release/1, Tried)

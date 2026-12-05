@@ -956,20 +956,22 @@ rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
 
 %%====================================================================
 %% BT-5844: a Beamtalk `ClassBuilder` registration takes the class's edit
-%% lock, so it cannot land between a rename's collision check under its
-%% locks and its install. Before the fix it took no lock: it registered while
-%% the rename held the name, which the rename then refused or overwrote.
+%% lock if it is free, and is refused with the busy error if an edit holds
+%% it. A registration of a name a rename holds as its new name then cannot
+%% land between the rename's collision check and its install, nor overwrite
+%% the class the rename installs. Before the fix it took no lock: it registered
+%% at once, and the rename was refused as a collision.
 %%====================================================================
 
-class_builder_registration_waits_for_a_rename_holding_the_name_test_() ->
+class_builder_registration_refused_while_a_rename_holds_the_name_test_() ->
     {setup, fun setup_with_changelog_and_class_lock/0,
         fun(Fixture) ->
             stop_class('Bt3278WidgetAaa'),
             teardown_with_changelog_and_class_lock(Fixture)
         end,
-        fun class_builder_registration_waits_for_a_rename_holding_the_name/1}.
+        fun class_builder_registration_refused_while_a_rename_holds_the_name/1}.
 
-class_builder_registration_waits_for_a_rename_holding_the_name(_Fixture) ->
+class_builder_registration_refused_while_a_rename_holds_the_name(_Fixture) ->
     %% `Bt3278WidgetAaa` sorts before `Bt3278WidgetUser`, so the rename takes
     %% the new name's lock and then waits for the held site's lock.
     Holder = hold_class_lock(<<"Bt3278WidgetUser">>),
@@ -984,54 +986,32 @@ class_builder_registration_waits_for_a_rename_holding_the_name(_Fixture) ->
                     error:Raised -> {raised, Raised}
                 end}
     end),
-    RegisteredDuringRename =
+    Built =
         try
             ok = await_waiting_for_lock(Renamer),
-            Builder = spawn_link(fun() ->
-                Parent !
-                    {bt5844_built,
-                        beamtalk_repl_eval:do_eval(
-                            "Object classBuilder name: #Bt3278WidgetAaa; register",
-                            beamtalk_repl_state:new(undefined, 0)
-                        )}
-            end),
-            %% Either the registration went through or it is waiting for a
-            %% class lock.
-            ok = beamtalk_test_wait:until(fun() ->
-                beamtalk_class_registry:whereis_class('Bt3278WidgetAaa') =/= undefined orelse
-                    other_waiting_for_lock([Renamer, Holder, Builder])
-            end),
-            beamtalk_class_registry:whereis_class('Bt3278WidgetAaa') =/= undefined
+            beamtalk_repl_eval:do_eval(
+                "Object classBuilder name: #Bt3278WidgetAaa; register",
+                beamtalk_repl_state:new(undefined, 0)
+            )
         after
             Holder ! release
         end,
     Outcome = receive_tagged(bt5844_renamed),
-    _ = receive_tagged(bt5844_built),
     [
-        ?_assertNot(RegisteredDuringRename),
-        ?_assertMatch({returned, #beamtalk_object{class = 'Bt3278WidgetAaa class'}}, Outcome)
+        %% Refused at once, not registered: the eval is an error.
+        ?_assertNotMatch({ok, _, _, _, _}, Built),
+        ?_assertNotEqual(
+            nomatch, string:find(io_lib:format("~p", [Built]), "being changed by another edit")
+        ),
+        %% The rename went through, and the class it installed is the widget.
+        ?_assertMatch({returned, #beamtalk_object{class = 'Bt3278WidgetAaa class'}}, Outcome),
+        ?_assertMatch(
+            {ok, _, _, _, _},
+            beamtalk_repl_eval:do_eval(
+                "Bt3278WidgetAaa new greet", beamtalk_repl_state:new(undefined, 0)
+            )
+        )
     ].
-
-%% Whether a process not in `Exclude` is waiting to take a class lock (the
-%% ClassBuilder gen_server runs the registration, not the evaluating process).
-other_waiting_for_lock(Exclude) ->
-    lists:any(
-        fun(Pid) ->
-            not lists:member(Pid, Exclude) andalso
-                case erlang:process_info(Pid, current_stacktrace) of
-                    {current_stacktrace, Stack} ->
-                        lists:any(
-                            fun({M, F, _, _}) ->
-                                M =:= beamtalk_workspace_class_lock andalso F =:= acquire_all
-                            end,
-                            Stack
-                        );
-                    undefined ->
-                        false
-                end
-        end,
-        erlang:processes()
-    ).
 
 %% A site's lock that the rename of an ordinary class cannot take in order
 %% (the rename runs inside another edit) is refused before anything changes,

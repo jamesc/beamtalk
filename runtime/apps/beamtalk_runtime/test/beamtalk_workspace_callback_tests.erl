@@ -37,6 +37,7 @@ wrapper fails the test.
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
+    with_free_class_edit_lock/2,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -55,6 +56,7 @@ emit_remove_class_change_entry(A, B, C, D) ->
 
 report_late_hot_reload_failure(A, B, C) -> {echo, report_late_hot_reload_failure, [A, B, C]}.
 with_class_edit_lock(C, F) -> {echo, with_class_edit_lock, [C, F()]}.
+with_free_class_edit_lock(C, F) -> {echo, with_free_class_edit_lock, [C, F()]}.
 with_discovered_classes_edit_lock(D, F) ->
     {Cs, Payload} = D(),
     {echo, with_discovered_classes_edit_lock, [Cs, F(Payload)]}.
