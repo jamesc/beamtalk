@@ -388,6 +388,37 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
   end
 
   describe "changes pane" do
+    test "says so when the workspace cut the change history (BT-5791)", %{conn: conn} do
+      StubWorkspaceClient.seed_change_row(change_row(%{class: "Counter", selector: "tick"}))
+      StubWorkspaceClient.set_changes_truncated(true)
+
+      view = mount_cockpit(conn)
+      html = render_hook(view, "dock_tab", %{"tab" => "changes"})
+
+      assert html =~ "changes-truncated"
+      assert html =~ "is incomplete"
+      assert html =~ "tick"
+    end
+
+    test "shows no cut notice over an empty pending list", %{conn: conn} do
+      StubWorkspaceClient.set_changes_truncated(true)
+
+      view = mount_cockpit(conn)
+      html = render_hook(view, "dock_tab", %{"tab" => "changes"})
+
+      assert html =~ "No pending changes."
+      refute html =~ "changes-truncated"
+    end
+
+    test "shows no cut notice for a complete change history", %{conn: conn} do
+      StubWorkspaceClient.seed_change_row(change_row(%{class: "Counter", selector: "tick"}))
+
+      view = mount_cockpit(conn)
+      html = render_hook(view, "dock_tab", %{"tab" => "changes"})
+
+      refute html =~ "changes-truncated"
+    end
+
     test "each ChangeLog kind gets its own label and destructive affordance", %{conn: conn} do
       for row <- [
             change_row(%{class: "Counter", selector: nil, kind: "class-def"}),

@@ -16,7 +16,7 @@ defmodule BtAttach.FacadeTest do
     def eval(pid, code), do: record({:eval, pid, code}) && {:ok, :term, "", []}
     def inspect_value(term), do: record({:inspect, term}) && {:ok, %{a: 1}}
     def list_bindings(pid), do: record({:bindings, pid}) && [{"x", 1}]
-    def change_history, do: record({:changes}) && []
+    def change_history, do: record({:changes}) && {:ok, [], false}
 
     # BT-5199: the wire `kill`, `actors` and `sessions` operations.
     def kill_actor(term), do: record({:kill, term}) && :ok
@@ -250,7 +250,7 @@ defmodule BtAttach.FacadeTest do
                {:ok, %{a: 1}}
 
       assert Facade.dispatch(:bindings, %{session_pid: self()}) == [{"x", 1}]
-      assert Facade.dispatch(:changes, %{}) == []
+      assert Facade.dispatch(:changes, %{}) == {:ok, [], false}
       assert Facade.dispatch(:flush, %{}) == {:ok, %{}}
       assert Facade.dispatch(:save, %{class: "C", selector: "m", source: "m => 1"}) == {:ok, "C"}
       assert Facade.dispatch(:subscribe_transcript, %{pid: self()}) == :ok
