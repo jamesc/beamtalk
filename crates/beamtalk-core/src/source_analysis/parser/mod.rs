@@ -1180,17 +1180,21 @@ pub(super) struct Parser {
 
 /// The [`Comment`] one trivia item holds, with its delimiters stripped
 /// (`// `, `/// `), or `None` for whitespace. `span` is the span
-/// recorded on the comment (its token's).
+/// recorded on the comment (its token's). A line comment whose text is glued
+/// to its `//` ([`crate::ast::comment_body_is_glued`]: `//// banner`, `//!`)
+/// keeps that text whole and is marked [`Comment::glued`] (BT-5726).
 pub(super) fn comment_from_trivia(trivia: &Trivia, span: Span) -> Option<Comment> {
     match trivia {
         Trivia::Whitespace(_) => None,
         Trivia::LineComment(text) => {
             let s = text.as_str();
-            let content = s
-                .strip_prefix("// ")
-                .or_else(|| s.strip_prefix("//"))
-                .unwrap_or(s);
-            Some(Comment::line(content, span))
+            let body = s.strip_prefix("//").unwrap_or(s);
+            if crate::ast::comment_body_is_glued(body) {
+                let mut comment = Comment::line(body, span);
+                comment.glued = true;
+                return Some(comment);
+            }
+            Some(Comment::line(body.strip_prefix(' ').unwrap_or(body), span))
         }
         Trivia::DocComment(text) => {
             let s = text.as_str();

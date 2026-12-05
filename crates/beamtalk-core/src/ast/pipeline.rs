@@ -151,6 +151,7 @@ mod tests {
             span: Span::new(start, start + 1),
             kind: CommentKind::Line,
             preceding_blank_line: false,
+            glued: false,
         }
     }
 
