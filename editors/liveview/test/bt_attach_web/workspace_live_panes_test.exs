@@ -387,6 +387,78 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
     end
   end
 
+  # ── processes pane (BT-5825, ADR 0092) ─────────────────────────────────────
+
+  describe "processes pane" do
+    defp tree_row(pid, parent, extra) do
+      Map.merge(
+        %{
+          "pid" => pid,
+          "parentPid" => parent,
+          "registeredName" => nil,
+          "kind" => "worker",
+          "class" => nil,
+          "childCount" => 0,
+          "isSupervisor" => false
+        },
+        extra
+      )
+    end
+
+    defp open_processes(conn) do
+      view = mount_cockpit(conn)
+      render_hook(view, "dock_tab", %{"tab" => "processes"})
+      render_async(view, 5_000)
+      view
+    end
+
+    test "opening the tab shows the supervision tree, indented, and the connected nodes",
+         %{conn: conn} do
+      StubWorkspaceClient.put_tree("default", [
+        tree_row("<0.10.0>", nil, %{
+          "registeredName" => "beamtalk_sup",
+          "kind" => "supervisor",
+          "isSupervisor" => true,
+          "childCount" => 1
+        }),
+        tree_row("<0.11.0>", "<0.10.0>", %{"class" => "Counter", "kind" => "actor"})
+      ])
+
+      StubWorkspaceClient.put_nodes([%{"name" => "peer@host", "skewCount" => 2}])
+
+      html = render(open_processes(conn))
+
+      assert html =~ "bt-processes-table"
+      assert html =~ "beamtalk_sup"
+      assert html =~ "Counter"
+      # The child is indented one level below its supervisor.
+      assert html =~ ~r/padding-left: 1\.75rem"[^>]*>\s*Counter/
+      assert html =~ "peer@host"
+      assert html =~ "2 class shape skew(s)"
+      refute html =~ "processes-truncated"
+      assert {:supervision_tree, "default"} in StubWorkspaceClient.calls()
+    end
+
+    test "a cut tree says so", %{conn: conn} do
+      StubWorkspaceClient.put_tree("default", [tree_row("<0.10.0>", nil, %{})], true)
+      assert render(open_processes(conn)) =~ "processes-truncated"
+    end
+
+    test "an Owner can switch to every process on the node", %{conn: conn} do
+      StubWorkspaceClient.put_tree("system", [
+        tree_row("<0.1.0>", nil, %{"registeredName" => "kernel_sup"})
+      ])
+
+      view = open_processes(conn)
+      render_click(view, "processes_scope", %{"scope" => "system"})
+      html = render_async(view, 5_000)
+
+      assert html =~ "kernel_sup"
+      assert html =~ "Workspace only"
+      assert {:supervision_tree, "system"} in StubWorkspaceClient.calls()
+    end
+  end
+
   describe "changes pane" do
     test "says so when the workspace cut the change history (BT-5791)", %{conn: conn} do
       StubWorkspaceClient.seed_change_row(change_row(%{class: "Counter", selector: "tick"}))

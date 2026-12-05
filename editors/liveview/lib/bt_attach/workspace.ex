@@ -2165,6 +2165,52 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
+  Snapshot the live supervision tree (ADR 0092) for the dock's Processes pane
+  (BT-5825).
+
+  This is the `default` scope: the workspace tree with runtime plumbing
+  filtered, the `process-tree` operation. `system_supervision_tree/0` is the
+  whole node, which the facade gates to Owners. The rows
+  are the ones MCP's `supervision_tree` shows: binary-keyed maps with `pid`,
+  `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and
+  `parentPid`. The workspace answers at most 500 (BT-5821).
+
+  Returns `{:ok, rows, truncated}`, where `truncated` is the workspace's own
+  flag, or `{:error, reason}`.
+  """
+  @spec supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
+  def supervision_tree, do: tree_result(dispatch_browse("process-tree", %{}))
+
+  @doc """
+  `supervision_tree/0` for the `system` scope: every process on the node,
+  runtime internals included, through the `process-tree-system` operation
+  (ADR 0092). The facade gates it to Owners.
+  """
+  @spec system_supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
+  def system_supervision_tree, do: tree_result(dispatch_browse("process-tree-system", %{}))
+
+  @doc """
+  The connected visible cluster nodes with their shape-skew counts (ADR 0126
+  §8/§10), through the `nodes` operation, for the Processes pane (BT-5825).
+  Returns `{:ok, rows}` (`%{"name" => _, "skewCount" => _}` maps) or
+  `{:error, reason}`.
+  """
+  @spec nodes() :: {:ok, [map()]} | {:error, term()}
+  def nodes do
+    case dispatch_browse("nodes", %{}) do
+      {:value, rows} when is_list(rows) -> {:ok, rows}
+      {:error, _} = error -> error
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  defp tree_result({:value, %{"nodes" => rows} = reply}) when is_list(rows),
+    do: {:ok, rows, Map.get(reply, "truncated", false) == true}
+
+  defp tree_result({:error, _} = error), do: error
+  defp tree_result(other), do: {:error, {:unexpected_reply, other}}
+
+  @doc """
   The workspace's identity and settings, through the `info` operation: its
   version report, node name, workspace id and the settings a client needs.
 

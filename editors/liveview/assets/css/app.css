@@ -1297,6 +1297,12 @@ body.col-resizing .cockpit { transition: none; }
 .test-detail { color: var(--err); font-family: var(--code-font, ui-monospace, monospace); font-size: 11.5px; }
 .test-row.st-pass .test-detail { color: var(--muted); }
 
+/* processes pane (BT-5825) */
+.processes-pane { padding: var(--panel-pad); gap: 10px; }
+.processes-toolbar { display: flex; align-items: center; gap: 8px; flex: none; }
+.processes-nodes-head { font-size: 12px; font-weight: 600; color: var(--muted); margin: 8px 0 4px; }
+.processes-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+
 /* transcript */
 .transcript {
   padding: 10px 14px; font-family: var(--code-font, ui-monospace, monospace);
