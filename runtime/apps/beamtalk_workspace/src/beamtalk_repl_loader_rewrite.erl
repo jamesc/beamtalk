@@ -276,9 +276,8 @@ rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
     %% last install, so a method save of one of them runs before or after the
     %% whole rewrite, never between its read and its install (where it used to
     %% be lost, or fail the batch as a stale snapshot).
-    %% (An `undefined` definition site matches no `#{class := _}` and is skipped.)
     %% Each site's class and the other classes of its module, all reloaded.
-    Classes = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
+    Classes = beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites),
     beamtalk_repl_loader_support:with_module_classes_locked(
         Classes,
         fun() ->
@@ -1035,12 +1034,31 @@ classes' sources rather than one file. Ordinary method-patch revert
 -spec revert_rename_sites(beamtalk_workspace_changelog:entry()) ->
     {ok, binary()} | {error, term()}.
 revert_rename_sites(Entry) ->
-    case build_revert_sites(Entry) of
-        {ok, {DefinitionSite, ReferenceSites}} ->
-            revert_rename_sites(Entry, DefinitionSite, ReferenceSites);
-        {error, _} = Err ->
-            Err
-    end.
+    %% The sites' classes are locked around the whole revert, and the sites
+    %% are built under those locks (BT-5798 for a dynamic class, BT-5824 for
+    %% every other shape): their current spans, and the drift check that they
+    %% still hold what the rename wrote (`verify_current_spans/1`), then
+    %% reflect any edit that landed while the revert waited for the locks,
+    %% rather than being spliced from a stale read. A lock refused in order is
+    %% answered before anything moves, as the busy "nothing changed, try
+    %% again" error.
+    beamtalk_repl_loader_support:with_discovered_module_classes_locked(
+        fun() ->
+            case build_revert_sites(Entry) of
+                {ok, {DefinitionSite, ReferenceSites}} = Ok ->
+                    {beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites), Ok};
+                {error, _} = Err ->
+                    {[], Err}
+            end
+        end,
+        fun
+            ({ok, {DefinitionSite, ReferenceSites}}) ->
+                revert_rename_sites(Entry, DefinitionSite, ReferenceSites);
+            ({error, _} = Err) ->
+                Err
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 %% `DefinitionSite =:= undefined` with a NON-empty `ReferenceSites` is the
 %% dynamic-class `'rename-class'` signature (ADR 0114's `sites[0] = null`
@@ -1060,61 +1078,38 @@ revert_rename_sites(Entry) ->
 %% splice the reference sites (now expected to succeed) last. Every other
 %% shape — an ordinary-class `'rename-class'` (`DefinitionSite` defined) or
 %% any `'rename-method'` (identity never changes) — keeps the original
-%% splice-then-finish order.
+%% splice-then-finish order. Every shape runs holding its sites' locks, on
+%% sites built under them (`revert_rename_sites/1`).
 -spec revert_rename_sites(
     beamtalk_workspace_changelog:entry(), rewrite_site() | undefined, [rewrite_site()]
 ) -> {ok, binary()} | {error, term()}.
 revert_rename_sites(Entry, undefined, [_ | _] = ReferenceSites) ->
     case beamtalk_workspace_changelog:entry_kind(Entry) of
-        'rename-class' -> revert_dynamic_class_rename_sites(Entry);
+        'rename-class' -> revert_dynamic_class_rename_sites(Entry, ReferenceSites);
         'rename-method' -> revert_rename_sites_splice_first(Entry, undefined, ReferenceSites)
     end;
 revert_rename_sites(Entry, DefinitionSite, ReferenceSites) ->
     revert_rename_sites_splice_first(Entry, DefinitionSite, ReferenceSites).
 
--spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry()) ->
+-spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry(), [rewrite_site()]) ->
     {ok, binary()} | {error, term()}.
-revert_dynamic_class_rename_sites(Entry) ->
-    %% The sites' classes are locked around all three steps, as the forward
-    %% rename does (BT-5777): a lock refused in order is then answered before
-    %% the identity moves back, as the busy "nothing changed, try again" error.
-    %% The sites are built again under those locks (BT-5798), so their current
-    %% spans, and the drift check that they still hold what the rename wrote
-    %% (`verify_current_spans/1`), reflect any edit that landed while the
-    %% revert waited for the locks, rather than being spliced from a stale read.
-    beamtalk_repl_loader_support:with_discovered_module_classes_locked(
-        fun() ->
-            case build_revert_sites(Entry) of
-                {ok, {undefined, ReferenceSites}} ->
-                    {[Class || #{class := Class} <- ReferenceSites], {ok, ReferenceSites}};
-                {ok, {_DefinitionSite, _ReferenceSites}} ->
-                    %% Unreachable: a dynamic class's entry has no definition
-                    %% site (`sites[0] = null`), and the entry does not change.
-                    {[], {error, revert_site_unexpectedly_defined}};
+revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
+    %% Validated, identity moved back, then spliced, all under the sites'
+    %% locks (BT-5777), so a lock the splice could not take in order was
+    %% already refused before the identity moved.
+    case validate_sites(undefined, ReferenceSites) of
+        ok ->
+            case finish_rename_revert(Entry) of
+                {ok, RevertedClassNameBin} = Ok ->
+                    revert_rewrite_after_identity_move(
+                        Entry, RevertedClassNameBin, ReferenceSites, Ok
+                    );
                 {error, _} = Err ->
-                    {[], Err}
-            end
-        end,
-        fun
-            ({ok, ReferenceSites}) ->
-                case validate_sites(undefined, ReferenceSites) of
-                    ok ->
-                        case finish_rename_revert(Entry) of
-                            {ok, RevertedClassNameBin} = Ok ->
-                                revert_rewrite_after_identity_move(
-                                    Entry, RevertedClassNameBin, ReferenceSites, Ok
-                                );
-                            {error, _} = Err ->
-                                Err
-                        end;
-                    {error, _} = Err ->
-                        Err
-                end;
-            ({error, _} = Err) ->
-                Err
-        end,
-        fun(Busy) -> {error, Busy} end
-    ).
+                    Err
+            end;
+        {error, _} = Err ->
+            Err
+    end.
 
 %% The reference-site splice once the identity has moved back. It goes
 %% through the forward rename's own post-move rewrite, so any failure here,
