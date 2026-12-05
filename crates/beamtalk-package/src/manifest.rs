@@ -640,11 +640,42 @@ pub fn parse_dependency_manifest_full(path: &Utf8Path) -> Result<ParsedManifest>
     let (manifest, ignored) = deserialize_ignoring_unknown_keys(&content)
         .wrap_err_with(|| format!("Failed to parse manifest '{path}'"))?;
     for key in ignored {
-        if first_unknown_key_warning(path, &key) {
-            tracing::warn!("Ignoring unknown key `{key}` in dependency manifest '{path}'");
-        }
+        warn_once(
+            path,
+            &key,
+            &format!("Ignoring unknown key `{key}` in dependency manifest '{path}'"),
+        );
     }
     parsed_from_raw(manifest, path, true)
+}
+
+/// Where dependency-manifest leniency warnings go (BT-5785): by default a
+/// `tracing::warn!` event, which a long-lived host (LSP, MCP server) routes
+/// through its own logging setup. The `beamtalk` CLI installs a sink that
+/// prints a plain `warning:` line on stderr ([`set_manifest_warning_sink`]),
+/// because it installs a `tracing` subscriber only under `-v`/`RUST_LOG`, and
+/// docs/beamtalk-packages.md promises a visible warning per dependency and
+/// key.
+static WARNING_SINK: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Route this process's dependency-manifest leniency warnings (unknown keys,
+/// an ignored invalid section) to `sink` instead of `tracing`. Only the first
+/// call takes effect; call it once, at startup, before any manifest is read.
+pub fn set_manifest_warning_sink(sink: fn(&str)) {
+    let _ = WARNING_SINK.set(sink);
+}
+
+/// Emit `message` through the warning sink, unless the warning for `key` in
+/// the dependency manifest at `path` was already emitted by this process
+/// (see [`first_unknown_key_warning`]).
+fn warn_once(path: &Utf8Path, key: &str, message: &str) {
+    if first_unknown_key_warning(path, key) {
+        if let Some(sink) = WARNING_SINK.get() {
+            sink(message);
+        } else {
+            tracing::warn!("{message}");
+        }
+    }
 }
 
 /// Whether the unknown-key warning for `key` in the dependency manifest at
@@ -722,7 +753,7 @@ fn deserialize_ignoring_unknown_keys(content: &str) -> Result<(Manifest, Vec<Str
             }
             line_end
         };
-        dropped.push(key.to_string());
+        dropped.push(key_bare.to_string());
         text.replace_range(line_start..remove_end, "");
     }
 }
@@ -737,9 +768,16 @@ fn lenient_section<T: Default>(
 ) -> Result<T> {
     match parsed {
         Err(e) if dependency => {
-            if first_unknown_key_warning(path, section) {
-                tracing::warn!("Ignoring {section} in dependency manifest '{path}': {e:?}");
-            }
+            warn_once(
+                path,
+                section,
+                // The root cause alone, on one line: `{e:?}` would render
+                // miette's multi-line graphical report into a warning.
+                &format!(
+                    "Ignoring {section} in dependency manifest '{path}': {}",
+                    e.root_cause().to_string().replace('\n', " ")
+                ),
+            );
             Ok(T::default())
         }
         other => other,
