@@ -776,7 +776,8 @@ actor_edit_records_session_author() ->
                 <<"Actor subclass: EditOpsAuthorPatcher\n  run => ", Name/binary,
                     " removeSelector: #v. 1">>
             ),
-            eval_ok(Session, <<"EditOpsAuthorPatcher spawn run">>),
+            %% Stopped afterwards, so no later test sees a leftover actor.
+            eval_ok(Session, <<"p := EditOpsAuthorPatcher spawn. p run. p stop">>),
             ?assertEqual([Author], recorded_authors(Name))
         end)
     end).
