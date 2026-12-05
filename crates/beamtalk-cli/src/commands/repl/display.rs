@@ -108,6 +108,7 @@ pub(crate) fn print_help() {
     println!("Multi-line input:");
     println!("  Expressions with unclosed brackets, strings, trailing operators,");
     println!("  keywords (e.g. at:), or := continue on the next line (..> prompt).");
+    println!("  While a string is open the prompt is ..\"> ; close it with \".");
     println!("  Press Ctrl+C to cancel multi-line input.");
     println!();
     println!("Node introspection:");

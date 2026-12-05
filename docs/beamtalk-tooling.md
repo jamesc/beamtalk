@@ -728,7 +728,16 @@ Multi-line expressions work naturally with blocks, collections, and keyword mess
 Alice
 ```
 
-Use **Ctrl+C** to cancel multi-line input without submitting.
+While the input leaves a string literal open, the continuation prompt is `.."> `. The string may hold lines that look like a class definition; the input waits until the closing `"` (BT-5778):
+
+```beamtalk
+> s := "doc
+.."> Object subclass: Foo
+.."> bar => 1
+.."> "
+```
+
+Use **Ctrl+C** to cancel multi-line input without submitting, for example after a missing `"`.
 
 ### Interactive Class Definitions
 

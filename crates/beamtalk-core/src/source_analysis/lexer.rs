@@ -136,6 +136,39 @@ pub(crate) fn is_unterminated_error(message: &str) -> bool {
     message.starts_with(UNTERMINATED_PREFIX)
 }
 
+/// The message prefix of the error for a string literal the header recovery
+/// of [`Lexer::lex_string`] stopped at a definition line (BT-5726); see
+/// [`is_header_stopped_string_error`].
+const HEADER_STOPPED_PREFIX: &str = "string literal starting at line ";
+
+/// `true` if a [`TokenKind::Error`] message reports a string literal stopped
+/// at a definition header (`string literal starting at line L, column C is
+/// not closed before the definition on line M`).
+///
+/// That recovery runs only when the input, read as written, leaves a string
+/// open at its end ([`leaves_string_open`]), so a closing quote typed later
+/// can still close the string: the REPL reads such input as incomplete and
+/// asks for another line, as for an unterminated string (BT-5778).
+#[must_use]
+pub(crate) fn is_header_stopped_string_error(message: &str) -> bool {
+    message.starts_with(HEADER_STOPPED_PREFIX)
+}
+
+/// `true` if `source`, read as written (a string literal reads over every
+/// definition-header line, with no recovery), leaves a top-level string
+/// literal open at its end: a later closing `"` would close it.
+///
+/// The REPL shows its open-string continuation prompt while this holds
+/// (BT-5778); [`Lexer::file_closes_every_string`] is its negation for a whole
+/// file.
+#[must_use]
+pub fn leaves_string_open(source: &str) -> bool {
+    let mut probe = Lexer::new(source);
+    probe.header_mode = HeaderMode::AsWritten;
+    while !probe.lex_token().kind().is_eof() {}
+    probe.left_string_open
+}
+
 /// The character the escape `\c` stands for in a string or character
 /// literal: the one escape table both share (ADR 0138, BT-5182). `\r` (CR),
 /// `\n` (LF), `\t` (TAB), `\\` (backslash), `\"` (quote), `\0` (exactly
@@ -879,12 +912,9 @@ impl<'src> Lexer<'src> {
     /// both to it.
     fn file_closes_every_string(&mut self) -> bool {
         let origin = self.origin;
-        *self.closes_every_string.get_or_insert_with(|| {
-            let mut probe = Lexer::new(origin);
-            probe.header_mode = HeaderMode::AsWritten;
-            while !probe.lex_token().kind().is_eof() {}
-            !probe.left_string_open
-        })
+        *self
+            .closes_every_string
+            .get_or_insert_with(|| !leaves_string_open(origin))
     }
 
     /// The error for the open string literal left unclosed, after rewinding
@@ -908,9 +938,10 @@ impl<'src> Lexer<'src> {
         if !stopped_at_definition {
             return self.unterminated_error("string literal", string_start, "\"");
         }
-        // Stopped by a definition header, not end of input: no later line
-        // can close it (the header always comes first), so this is a
-        // complete-but-invalid error, not a request for more input.
+        // Stopped by a definition header, not end of input. Recovery runs
+        // only when the input read as written leaves a string open at its
+        // end, so the REPL still reads this as incomplete input (BT-5778,
+        // `is_header_stopped_string_error`); a whole file reports it.
         let (line, column) = self.line_col(string_start);
         #[expect(
             clippy::cast_possible_truncation,
@@ -918,7 +949,7 @@ impl<'src> Lexer<'src> {
         )]
         let (definition_line, _) = self.line_col(definition_at as u32);
         TokenKind::Error(EcoString::from(format!(
-            "string literal starting at line {line}, column {column} is not closed \
+            "{HEADER_STOPPED_PREFIX}{line}, column {column} is not closed \
              before the definition on line {definition_line}: add a closing \""
         )))
     }
