@@ -705,6 +705,42 @@ skip_test_ffi_with_string_test() ->
         beamtalk_test_case:skipTest({beamtalk_string, <<"later">>})
     ).
 
+%% BT-5837: a bare binary that is not valid UTF-8 (a Binary, not a String)
+%% gives a valid UTF-8 reason, so the `test` op can still JSON-encode it.
+skip_test_ffi_with_non_utf8_binary_test() ->
+    {Msg, _} = raised_message(fun() -> beamtalk_test_case:skipTest(<<255, 254>>) end),
+    assert_encodable(Msg).
+
+fail_with_non_utf8_binary_test() ->
+    {Msg, _} = raised_message(fun() -> beamtalk_test_case:fail(<<255, 254>>) end),
+    assert_encodable(Msg).
+
+skip_with_non_utf8_binary_test() ->
+    Reason =
+        try
+            beamtalk_test_case:skip(<<255, 254>>)
+        catch
+            throw:{bunit_skip, R} -> R
+        end,
+    assert_encodable(Reason).
+
+%% A valid UTF-8 bare binary is still its own text.
+skip_with_utf8_binary_test() ->
+    ?assertThrow({bunit_skip, <<"later">>}, beamtalk_test_case:skip(<<"later">>)).
+
+raised_message(Fun) ->
+    try Fun() of
+        Other -> error({no_raise, Other})
+    catch
+        error:#{error := #beamtalk_error{message = {beamtalk_string, Msg}, kind = Kind}} ->
+            {Msg, Kind}
+    end.
+
+assert_encodable(Text) ->
+    ?assert(is_binary(Text)),
+    ?assertEqual(Text, unicode:characters_to_binary(Text)),
+    ?assert(is_binary(iolist_to_binary(json:encode(#{<<"reason">> => Text})))).
+
 %% BT-5806: the Erlang-side `skip/1` takes a tagged String the same way.
 skip_with_string_test() ->
     ?assertThrow(
