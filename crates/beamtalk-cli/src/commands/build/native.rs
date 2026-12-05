@@ -1289,6 +1289,23 @@ fn compile_with_rebar3(
     })
 }
 
+/// The root package's own `native/` directory, if it has one: where
+/// [`compile_native_erlang_with_deps`] reads the package's `native/*.erl`.
+pub(crate) fn own_native_dir(project_root: &Utf8Path) -> Option<Utf8PathBuf> {
+    let dir = project_root.join("native");
+    dir.is_dir().then_some(dir)
+}
+
+/// Whether [`compile_native_erlang_with_deps`] over `project_root` with no
+/// dependencies writes `_build/`: it compiles the root's `native/*.erl` into
+/// `_build/dev/native/ebin`, or, with no sources left, prunes that directory's
+/// stale beams. Outside a package `check` takes the project build lock, and
+/// runs the native step, exactly when this holds (BT-5815).
+pub(crate) fn own_native_step_writes_build(project_root: &Utf8Path) -> bool {
+    own_native_dir(project_root).is_some()
+        || BuildLayout::new(project_root).native_ebin_dir().is_dir()
+}
+
 /// Compile native `.erl` files from the root package and transitive BT
 /// dependencies via `erlc`, after rebar3 has compiled hex deps.
 ///
@@ -1307,8 +1324,7 @@ pub(crate) fn compile_native_erlang_with_deps(
     let mut include_dirs: Vec<Utf8PathBuf> = Vec::new();
 
     // Root package
-    let native_dir = project_root.join("native");
-    if native_dir.exists() && native_dir.is_dir() {
+    if let Some(native_dir) = own_native_dir(project_root) {
         erl_files.extend(beamtalk_cli::path_util::erl_files_in(&native_dir)?);
         let include_dir = native_dir.join("include");
         if include_dir.exists() && include_dir.is_dir() {

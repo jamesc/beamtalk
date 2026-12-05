@@ -28,7 +28,7 @@ use tracing::{debug, error, info, instrument};
 use crate::beam_compiler::{analyse_source_with_bindings, diagnostics_are_errors};
 use crate::commands::build::{
     Pass2Inputs, build_class_index, compile_own_native_for_check, compute_file_module_pairs,
-    lock_package_build, new_compile_context, pass2_inputs, prepare_options,
+    lock_check_build, new_compile_context, pass2_inputs, prepare_options,
     resolve_and_validate_dependencies, setup_build_environment, warn_if_otp_out_of_window,
 };
 
@@ -92,8 +92,10 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // package's own native `.beam`s), so it serialises with `build`, `test`
     // and the rest under the project build lock for its whole run, as
     // `build` does (BT-5813: a `check` beside a `test`'s build raced it on
-    // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`).
-    let _project_lock = lock_package_build(path)?;
+    // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`). Outside
+    // a package the native step runs only under the lock, which is taken
+    // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
+    let project_lock = lock_check_build(path)?;
 
     let env = setup_build_environment(path)?;
 
@@ -116,7 +118,9 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // exists. Only `erlc` over `native/*.erl`, writing under `_build`: no
     // rebar3, no network, no `beamtalk.lock` rewrite, and failures are
     // warnings so every `.bt` file is still checked.
-    compile_own_native_for_check(&env, &dep_ctx, &index.class_module_index);
+    if project_lock.run_native_step() {
+        compile_own_native_for_check(&env, &dep_ctx, &index.class_module_index);
+    }
 
     // Same Pass 2 inputs as `build`: project-known Erlang modules for the
     // `unresolved_ffi` check, plus the ADR 0075 FFI type registry (read from

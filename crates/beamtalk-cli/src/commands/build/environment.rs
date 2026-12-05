@@ -101,8 +101,10 @@ pub(crate) fn project_root_of(path: &str) -> Utf8PathBuf {
     if source_path.is_dir() {
         source_path
     } else {
+        // A bare file name's parent is the empty path: that is `.`.
         source_path
             .parent()
+            .filter(|p| !p.as_str().is_empty())
             .map_or_else(|| Utf8PathBuf::from("."), Utf8Path::to_path_buf)
     }
 }
@@ -114,10 +116,11 @@ pub(crate) fn is_package_build(path: &str) -> bool {
     project_root_of(path).join("beamtalk.toml").exists()
 }
 
-/// Take the project build lock for a command over `path` that writes `_build/`
-/// (`build`, and `check`, which resolves dependencies and `erlc`-compiles the
-/// package's own `native/*.erl` there): `None` when `path` is not a package
-/// build. Held by the caller to its end; released on every exit path.
+/// Take the project build lock for `build` over `path`: `None` when `path` is
+/// not a package build. Outside a package `build` writes `build/`, never
+/// `_build/` (it skips dependency resolution and the native step), so there is
+/// nothing under the project lock to serialise with. Held by the caller to its
+/// end; released on every exit path.
 ///
 /// # Errors
 ///
@@ -130,6 +133,76 @@ pub(crate) fn lock_package_build(
         crate::commands::dir_lock::lock_project_build(&project_root_of(path)).map(Some)
     } else {
         Ok(None)
+    }
+}
+
+/// The project build lock `check` holds for its run, and whether it may run
+/// the native step under it.
+pub(crate) struct CheckBuildLock {
+    /// Held for its `Drop`, which releases the lock at the end of `check`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    lock: Option<crate::commands::dir_lock::ProjectBuildLock>,
+    run_native_step: bool,
+}
+
+impl CheckBuildLock {
+    /// Whether `check` runs the native step: always in a package, and outside
+    /// one only when it holds the project lock, so the step never writes
+    /// `_build/` unlocked however `native/` changes during the run.
+    pub(crate) fn run_native_step(&self) -> bool {
+        self.run_native_step
+    }
+
+    /// Whether the project build lock is held.
+    #[cfg(test)]
+    pub(crate) fn is_locked(&self) -> bool {
+        self.lock.is_some()
+    }
+}
+
+/// Take the project build lock for `check` over `path` whenever its native
+/// step would write `_build/` (BT-5815), so it serialises with `build`,
+/// `test` and the rest in or out of a package.
+///
+/// In a package the lock is always taken, as for `build`. Outside one it is
+/// taken only when [`super::native::own_native_step_writes_build`] holds, and
+/// the native step runs only then. That step is non-fatal, so failing to take
+/// the lock outside a package is a warning that skips it, not an error.
+///
+/// # Errors
+///
+/// Returns an error if the lock cannot be taken for a package build (see
+/// [`crate::commands::dir_lock::lock_project_build`]).
+pub(crate) fn lock_check_build(path: &str) -> Result<CheckBuildLock> {
+    if is_package_build(path) {
+        return Ok(CheckBuildLock {
+            lock: lock_package_build(path)?,
+            run_native_step: true,
+        });
+    }
+    let root = project_root_of(path);
+    if !super::native::own_native_step_writes_build(&root) {
+        return Ok(CheckBuildLock {
+            lock: None,
+            run_native_step: false,
+        });
+    }
+    match crate::commands::dir_lock::lock_project_build(&root) {
+        Ok(lock) => Ok(CheckBuildLock {
+            lock: Some(lock),
+            run_native_step: true,
+        }),
+        Err(e) => {
+            eprintln!(
+                "warning: could not take the project build lock ({e:#}); skipping native \
+                 Erlang sources for check, so FFI types from native/ modules may be \
+                 inferred as Dynamic"
+            );
+            Ok(CheckBuildLock {
+                lock: None,
+                run_native_step: false,
+            })
+        }
     }
 }
 
