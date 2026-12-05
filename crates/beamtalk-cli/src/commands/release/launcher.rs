@@ -175,11 +175,13 @@ mod tests {
     /// `#[serial(cwd)]` test (`with_cwd`) can hold the process cwd in a temp
     /// directory it is about to delete; a shell spawned then inherits it and
     /// reports `getcwd() failed` on stderr (BT-5780, seen in
-    /// `test-hermetic-home`).
+    /// `test-hermetic-home`; BT-5813; BT-5820). The one helper every launcher
+    /// test spawns its shell through; `launcher_tests_ignore_a_deleted_process_cwd`
+    /// fails if a shell inherits the cwd.
     #[cfg(unix)]
     fn shell(program: &str) -> std::process::Command {
         let mut cmd = std::process::Command::new(program);
-        cmd.current_dir(env!("CARGO_MANIFEST_DIR"));
+        cmd.current_dir(crate::commands::test_support::stable_project_dir());
         cmd
     }
 
@@ -1230,6 +1232,50 @@ mod tests {
             &tmpdir,
             "",
             &[("INT", 2), ("TERM", 15)],
+        );
+    }
+
+    /// BT-5820: the launcher tests must not depend on the test process's
+    /// cwd. `#[serial(cwd)]` tests elsewhere in this binary move the process
+    /// cwd into a temp directory and delete it, and they run while these
+    /// (unserialised) tests spawn `sh`. A `sh` started in a deleted directory
+    /// prints `sh: 0: getcwd() failed` (dash), which the signal tests'
+    /// no-stderr check caught as a flake. This re-runs every other test in
+    /// this module in a child copy of this test binary whose cwd has been
+    /// deleted, so the cwd of this process is never touched, and fails if
+    /// any of them starts a shell that inherits the cwd.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_tests_ignore_a_deleted_process_cwd() {
+        let temp = TempDir::new().unwrap();
+        let doomed = temp.path().join("doomed-cwd");
+        std::fs::create_dir(&doomed).unwrap();
+        // Test paths are relative to the crate root: drop the crate name.
+        let module = module_path!().split_once("::").unwrap().1;
+        // `sh` enters the directory, removes it and then execs the test
+        // binary, which therefore starts with a deleted cwd.
+        let out = shell("sh")
+            .arg("-c")
+            .arg("cd \"$1\" && rmdir \"$1\" && shift && exec \"$@\"")
+            .arg("sh")
+            .arg(&doomed)
+            .arg(std::env::current_exe().unwrap())
+            .arg(format!("{module}::"))
+            .args(["--skip", "launcher_tests_ignore_a_deleted_process_cwd"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let passed = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("test result: ok. "))
+            .and_then(|l| l.split_once(" passed"))
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        assert!(
+            out.status.success() && passed >= 10,
+            "the launcher tests failed with a deleted cwd: {:?}\n{stdout}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 
