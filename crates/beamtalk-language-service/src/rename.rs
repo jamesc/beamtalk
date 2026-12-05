@@ -866,12 +866,27 @@ fn validate_new_selector(old: &str, new: &str) -> Result<(), RenameRefusal> {
     } else if new.is_empty() || !new.chars().all(|c| "+-*/\\<>=~@%|&?,".contains(c)) {
         return bad("a binary selector must be made of operator characters");
     }
-    Ok(())
+    // The checks above keep the old selector's shape and arity. Whether `new`
+    // is a selector at all is the rule the definition-site resolver refuses
+    // by (`=>` passes the operator-character check but lexes as an arrow),
+    // so ask it here and refuse with a clear message rather than at the
+    // resolver (BT-5728).
+    beamtalk_core::method_source_walker::validate_rename_selector(new)
+        .map_err(|why| RenameRefusal::new(format!("Cannot rename #{old}: {why}.")))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::whole_word_offset;
+    use super::{validate_new_selector, whole_word_offset};
+
+    #[test]
+    fn validate_new_selector_refuses_what_the_resolver_refuses() {
+        assert!(validate_new_selector("+", "-").is_ok());
+        assert!(validate_new_selector("<", "<=").is_ok());
+        for bad in ["=>", "->"] {
+            assert!(validate_new_selector("+", bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn whole_word_offset_requires_exactly_one_whole_word_match() {

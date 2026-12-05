@@ -50,7 +50,10 @@ verbatim.
     raise_if_colliding/2,
     rename_collision_error/3,
     rename_rewrite_failed_error/5,
-    log_rename_change/2
+    log_rename_change/2,
+    %% The new-name check of `renameTo:` and `renameSelector:to:` (BT-5728).
+    is_valid_class_name/1,
+    invalid_new_name_error/4
 ]).
 
 %% BT-4262: a primitive that changes the receiving class has to message it
@@ -428,6 +431,36 @@ rename_collision_error(selector, ClassName, NewSelector) ->
             NewBin,
             <<" first, or choose a different target name">>
         ])
+    ).
+
+%% BT-5728: whether `Name` is a class name: an ASCII uppercase letter, then
+%% ASCII letters, digits or underscores. This is the compiler's
+%% `beamtalk_core::source_analysis::is_valid_class_name` (which MCP and LSP
+%% use); `class_name_conformance.json` pins the two together, read by
+%% `beamtalk_refactor_support_tests` and by that Rust function's tests. It is
+%% checked here rather than through the compiler port so `renameTo:` works
+%% where no compiler server runs (`beamtalk test`, a dynamic class).
+-spec is_valid_class_name(atom() | binary()) -> boolean().
+is_valid_class_name(Name) when is_atom(Name) ->
+    is_valid_class_name(atom_to_binary(Name, utf8));
+is_valid_class_name(<<First, Rest/binary>>) when First >= $A, First =< $Z ->
+    lists:all(fun is_class_name_char/1, binary_to_list(Rest));
+is_valid_class_name(_) ->
+    false.
+
+-spec is_class_name_char(byte()) -> boolean().
+is_class_name_char(C) when C >= $a, C =< $z -> true;
+is_class_name_char(C) when C >= $A, C =< $Z -> true;
+is_class_name_char(C) when C >= $0, C =< $9 -> true;
+is_class_name_char($_) -> true;
+is_class_name_char(_) -> false.
+
+%% The `invalid_argument` a rename raises for a new name that is not a name.
+-spec invalid_new_name_error(atom(), atom(), binary(), binary()) -> #beamtalk_error{}.
+invalid_new_name_error(ClassName, Sent, Message, Hint) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(beamtalk_error:new(invalid_argument, ClassName, Sent), Message),
+        Hint
     ).
 
 %% The `rewrite_class_sites/5` failure shared by `renameTo:` and

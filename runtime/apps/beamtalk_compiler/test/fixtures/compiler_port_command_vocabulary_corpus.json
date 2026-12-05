@@ -17,7 +17,6 @@
   "resolve_method_span",
   "reindent_method_source",
   "resolve_class_span",
-  "validate_class_name",
   "validate_selector",
   "categorize_methods",
   "class_state_field_defaults",

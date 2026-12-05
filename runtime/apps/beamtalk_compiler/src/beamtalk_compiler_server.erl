@@ -60,7 +60,6 @@ to avoid temp files on disk.
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
-    validate_class_name/1,
     validate_selector/1,
     categorize_methods/2,
     class_state_field_defaults/2,
@@ -103,7 +102,6 @@ to avoid temp files on disk.
     {find_announce_sites_in_source, 2},
     {resolve_method_span, 5},
     {resolve_class_span, 3},
-    {validate_class_name, 2},
     {validate_selector, 2},
     {find_selector_send_spans, 4},
     {find_definition_selector_spans, 6},
@@ -643,20 +641,6 @@ the bytes currently occupying it. Resolution failures return
 resolve_class_span(Source, ClassName) ->
     safe_call(
         {port_call, resolve_class_span, [Source, ClassName]},
-        ?CALL_TIMEOUT_MS,
-        ?SPAN_DOWN,
-        ?SPAN_TIMEOUT
-    ).
-
--doc """
-Check that `Name' is a class name (BT-5728) — see
-`beamtalk_compiler_port:validate_class_name/2'. Returns `ok' or
-`{error, Reason, Message}'.
-""".
--spec validate_class_name(atom() | binary()) -> ok | {error, atom(), binary()}.
-validate_class_name(Name) ->
-    safe_call(
-        {port_call, validate_class_name, [Name]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

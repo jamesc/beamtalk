@@ -32,7 +32,6 @@ verification that BEAM can invoke the Rust compiler via a port.
     find_announce_sites_in_source/2,
     resolve_method_span/5,
     resolve_class_span/3,
-    validate_class_name/2,
     validate_selector/2,
     categorize_methods/3,
     class_state_field_defaults/3,
@@ -708,27 +707,6 @@ resolve_class_span(_Port, _Source, _ClassName) ->
     {error, bad_argument, <<"resolve_class_span: source/class must be binary or atom">>}.
 
 -doc """
-Check that `Name' is a class name (BT-5728), by the compiler's one rule
-(`beamtalk_core::source_analysis::is_valid_class_name', which the MCP and LSP
-surfaces also use). `Behaviour>>renameTo:' asks before it splices the new name
-into any source. Returns `ok', `{error, invalid_class_name, Message}', or a
-transport error.
-""".
--spec validate_class_name(port(), atom() | binary()) -> ok | {error, atom(), binary()}.
-validate_class_name(Port, Name) when is_atom(Name); is_binary(Name) ->
-    Request = #{command => validate_class_name, name => to_binary(Name)},
-    port_roundtrip(
-        Port,
-        Request,
-        validate_class_name,
-        ?PORT_TIMEOUT_MS,
-        fun handle_validate_name_response/1,
-        port
-    );
-validate_class_name(_Port, _Name) ->
-    {error, bad_argument, <<"validate_class_name: name must be binary or atom">>}.
-
--doc """
 Check that `Selector' is a rename's new selector (BT-5728), by the rule the
 selector resolvers refuse by
 (`beamtalk_core::method_source_walker::validate_rename_selector'). The
@@ -743,20 +721,19 @@ validate_selector(Port, Selector) when is_atom(Selector); is_binary(Selector) ->
         Request,
         validate_selector,
         ?PORT_TIMEOUT_MS,
-        fun handle_validate_name_response/1,
+        fun handle_validate_selector_response/1,
         port
     );
 validate_selector(_Port, _Selector) ->
     {error, bad_argument, <<"validate_selector: selector must be binary or atom">>}.
 
-%% The answer to `validate_class_name' and `validate_selector'.
--spec handle_validate_name_response(map()) -> ok | {error, atom(), binary()}.
-handle_validate_name_response(#{status := ok}) ->
+-spec handle_validate_selector_response(map()) -> ok | {error, atom(), binary()}.
+handle_validate_selector_response(#{status := ok}) ->
     ok;
-handle_validate_name_response(#{status := error, reason := _} = Resp) ->
+handle_validate_selector_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
-handle_validate_name_response(Other) ->
-    unexpected_port_response("Unexpected name-validation response", Other).
+handle_validate_selector_response(Other) ->
+    unexpected_port_response("Unexpected validate-selector response", Other).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of
@@ -1275,7 +1252,6 @@ reply_atoms() ->
         field_defaults,
         hint,
         instance,
-        invalid_class_name,
         invalid_path_segment,
         invalid_selector,
         invalid_span,

@@ -36,8 +36,7 @@ use handlers::{
     handle_find_references_to_in_source, handle_find_selector_send_spans,
     handle_find_senders_in_source, handle_module_name_for_path, handle_reindent_method_source,
     handle_resolve_class_span, handle_resolve_completion_type, handle_resolve_method_span,
-    handle_scan_source_dependencies, handle_validate_class_name, handle_validate_selector,
-    handle_version,
+    handle_scan_source_dependencies, handle_validate_selector, handle_version,
 };
 use respond::error_response;
 
@@ -90,7 +89,6 @@ fn handle_request(request_term: &Term) -> Term {
         "resolve_method_span" => handle_resolve_method_span(map),
         "reindent_method_source" => handle_reindent_method_source(map),
         "resolve_class_span" => handle_resolve_class_span(map),
-        "validate_class_name" => handle_validate_class_name(map),
         "validate_selector" => handle_validate_selector(map),
         "find_selector_send_spans" => handle_find_selector_send_spans(map),
         "find_definition_selector_spans" => handle_find_definition_selector_spans(map),

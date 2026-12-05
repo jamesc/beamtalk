@@ -438,6 +438,33 @@ mod completion_word_boundary_tests {
     }
 }
 
+/// The class-name corpus shared with the Erlang runtime (BT-5728):
+/// `beamtalk_refactor_support:is_valid_class_name/1` checks `renameTo:`'s new
+/// name without the compiler port, so both sides read
+/// `class_name_conformance.json` and a change to either rule fails the other
+/// side's test.
+#[cfg(test)]
+mod class_name_conformance_tests {
+    use super::is_valid_class_name;
+
+    #[test]
+    fn is_valid_class_name_matches_the_corpus() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/apps/beamtalk_runtime/test/fixtures/class_name_conformance.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
+        let corpus: serde_json::Value =
+            serde_json::from_str(&raw).expect("class_name_conformance.json is JSON");
+        let cases = corpus.as_array().expect("an array of cases");
+        assert!(cases.len() > 10);
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let valid = case["valid"].as_bool().expect("valid");
+            assert_eq!(is_valid_class_name(name), valid, "{name:?}");
+        }
+    }
+}
+
 /// The selector-shape corpus shared with the Erlang runtime (BT-4901):
 /// `beamtalk_class_builder:selector_arity/1` keeps its own copy of the
 /// binary-selector character set, so both sides read

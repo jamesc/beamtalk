@@ -214,7 +214,7 @@ handle_term(<<"rename-class">>, Params, _Msg, _SessionPid) ->
                 %% refused name leaves none behind; the primitive checks it
                 %% again (that covers eval).
                 ok = beamtalk_class_refactor:ensure_valid_class_name(
-                    class_name(ClassObject), NewName
+                    class_atom(Class), NewName
                 ),
                 _ = beamtalk_class_refactor:classRenameTo(
                     ClassObject, name_atom(Op, <<"new_name">>, NewName)
@@ -243,7 +243,7 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
                     %% covers eval).
                     OldAtom = existing_selector(Receiver, Selector),
                     ok = beamtalk_selector_refactor:ensure_valid_new_selector(
-                        class_name(Receiver), NewSelector
+                        class_atom(Class), NewSelector
                     ),
                     NewAtom = name_atom(Op, <<"new_selector">>, NewSelector),
                     _ = beamtalk_selector_refactor:classRenameSelector(
@@ -399,11 +399,14 @@ class_object(Class) ->
 side_receiver(ClassObject, instance) -> ClassObject;
 side_receiver(ClassObject, class) -> beamtalk_behaviour_intrinsics:classClass(ClassObject).
 
-%% The class a class object (either side) names, as the refactor primitives
-%% read it for their errors.
--spec class_name(#beamtalk_object{}) -> atom().
-class_name(#beamtalk_object{pid = ClassPid}) ->
-    beamtalk_object_class_read:class_name_safe(ClassPid).
+%% The name of a class `refactor/4` has already resolved, for the errors
+%% the new-name check raises. Its atom exists (`class_object/1` found the
+%% class by it), and asking the binary rather than the class process means a
+%% class removed meanwhile still gets the primitive's structured refusal.
+-spec class_atom(binary()) -> atom().
+class_atom(Class) ->
+    {ok, Name} = beamtalk_text:to_existing_atom(Class),
+    Name.
 
 %% The highest ChangeLog seq so far (0 for an empty log): entries appended
 %% after this call have a higher one.

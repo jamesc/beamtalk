@@ -529,40 +529,28 @@ do_rename_and_rewrite(
 
 %% BT-5728: the new name is spliced into source (the declaration header, every
 %% subclass header and reference site), so a name that is not a class name
-%% could add code. The compiler's one rule decides (`is_valid_class_name`, the
-%% rule the MCP and LSP surfaces use), after the workspace classification and
-%% before any side effect. If the compiler cannot answer, the rename is refused
-%% rather than spliced unchecked; with no compiler at all, that is the same
-%% no-workspace refusal the classification gives. The workspace `rename-class`
-%% op calls this with the new name as a binary, before making its atom, so a
-%% refused name creates no atom.
+%% could add code. `beamtalk_refactor_support:is_valid_class_name/1` decides
+%% (the compiler's rule, pinned by a shared fixture), with no compiler needed,
+%% after the workspace classification and before any side effect. The
+%% workspace `rename-class` op calls this with the new name as a binary, before
+%% making its atom, so a refused name creates no atom.
 -spec ensure_valid_class_name(atom(), atom() | binary()) -> ok.
 ensure_valid_class_name(OldName, NewName) ->
-    Result =
-        try
-            erlang:apply(beamtalk_compiler, validate_class_name, [NewName])
-        catch
-            error:undef -> beamtalk_capability:raise_no_workspace('renameTo:', OldName)
-        end,
-    case Result of
-        ok ->
+    case beamtalk_refactor_support:is_valid_class_name(NewName) of
+        true ->
             ok;
-        {error, invalid_class_name, Message} ->
+        false ->
+            NewNameBin =
+                case is_atom(NewName) of
+                    true -> atom_to_binary(NewName, utf8);
+                    false -> NewName
+                end,
             beamtalk_error:raise(
-                beamtalk_error:with_hint(
-                    beamtalk_error:with_message(
-                        beamtalk_error:new(invalid_argument, OldName, 'renameTo:'), Message
-                    ),
+                beamtalk_refactor_support:invalid_new_name_error(
+                    OldName,
+                    'renameTo:',
+                    iolist_to_binary([<<"'">>, NewNameBin, <<"' is not a class name">>]),
                     <<"A class name starts with an uppercase letter, then letters, digits or underscores.">>
-                )
-            );
-        {error, _Reason, Message} ->
-            beamtalk_error:raise(
-                beamtalk_error:with_message(
-                    beamtalk_error:new(runtime_error, OldName, 'renameTo:'),
-                    iolist_to_binary([
-                        <<"Cannot rename: the new class name could not be checked: ">>, Message
-                    ])
                 )
             )
     end.

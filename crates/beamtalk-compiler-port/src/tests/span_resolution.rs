@@ -286,24 +286,6 @@ fn find_selector_send_spans_refuses_an_injected_new_selector() {
 }
 
 #[test]
-fn validate_class_name_accepts_an_identifier_and_refuses_anything_else() {
-    let ok = handle_validate_class_name(&Map::from([(atom("name"), binary("Accumulator"))]));
-    let Term::Map(ref m) = ok else {
-        panic!("Expected map response, got: {ok:?}");
-    };
-    assert_eq!(map_get(m, "status"), Some(&atom("ok")), "{ok:?}");
-
-    for bad in ["foo bar", "Foo. Object", "lower", "", "Foo\nbar"] {
-        let response = handle_validate_class_name(&Map::from([(atom("name"), binary(bad))]));
-        assert_eq!(
-            error_reason(&response),
-            Some(atom("invalid_class_name")),
-            "{bad:?}"
-        );
-    }
-}
-
-#[test]
 fn validate_selector_accepts_a_selector_and_refuses_anything_else() {
     for good in ["greet", "at:put:", "+", "=:="] {
         let ok = handle_validate_selector(&Map::from([(atom("selector"), binary(good))]));

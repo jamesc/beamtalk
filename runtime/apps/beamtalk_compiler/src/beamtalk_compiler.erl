@@ -45,7 +45,6 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
-    validate_class_name/1,
     validate_selector/1,
     categorize_methods/2,
     class_state_field_defaults/2,
@@ -480,16 +479,6 @@ resolve_class_span(Source, ClassName) ->
     beamtalk_compiler_server:resolve_class_span(Source, ClassName).
 
 -doc """
-Check that `Name' is a class name (BT-5728), by the compiler's one rule — the
-check `Behaviour>>renameTo:' makes before it splices the new name into source.
-Returns `ok', `{error, invalid_class_name, Message}', or `{error, Reason,
-Message}' when the compiler cannot be reached.
-""".
--spec validate_class_name(atom() | binary()) -> ok | {error, atom(), binary()}.
-validate_class_name(Name) ->
-    beamtalk_compiler_server:validate_class_name(Name).
-
--doc """
 Check that `Selector' is a rename's new selector (BT-5728), by the rule the
 selector resolvers refuse by (`validate_selector_input' plus "lexes as one
 selector"). The workspace `rename-method' op asks before it turns the
@@ -553,6 +542,8 @@ differ in keyword arity — never a panic). Resolution failures
 (`class_not_found' / `selector_not_found' / `ambiguous') and transport
 failures (`port_error' / `noproc' / `timeout') both return
 `{error, Reason, Message}', mirroring `resolve_method_span/4' exactly.
+`{error, invalid_selector, Message}' means `NewSelector' is not a selector
+(`validate_selector/1''s rule, BT-5728), checked before anything resolves.
 """.
 -spec find_definition_selector_spans(
     binary(), atom() | binary(), atom() | binary(), atom() | binary(), instance | class

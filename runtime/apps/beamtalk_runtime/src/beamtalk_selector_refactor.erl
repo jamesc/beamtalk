@@ -30,6 +30,8 @@ workspace layer dynamically (see that module's moduledoc).
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+-define(SELECTOR_HINT, <<"Pass a unary (name), keyword (at:put:) or binary (+) selector.">>).
+
 -export([
     classRenameSelector/3,
     classRenameSelectorIfAbsent/4,
@@ -679,11 +681,8 @@ ensure_valid_new_selector(ClassName, NewSelector) ->
 
 -spec invalid_selector_error(atom(), binary()) -> #beamtalk_error{}.
 invalid_selector_error(ClassName, Message) ->
-    beamtalk_error:with_hint(
-        beamtalk_error:with_message(
-            beamtalk_error:new(invalid_argument, ClassName, 'renameSelector:to:'), Message
-        ),
-        <<"Pass a unary (name), keyword (at:put:) or binary (+) selector.">>
+    beamtalk_refactor_support:invalid_new_name_error(
+        ClassName, 'renameSelector:to:', Message, ?SELECTOR_HINT
     ).
 
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
