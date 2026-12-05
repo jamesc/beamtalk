@@ -737,7 +737,7 @@ While the input leaves a string literal open, the continuation prompt is `.."> `
 .."> "
 ```
 
-Each line is added as typed while a string is open, so indentation and trailing spaces inside the string are kept; other lines are trimmed (BT-5836).
+Each line is added as typed while a string is open, so indentation and trailing spaces inside the string are kept; other lines are trimmed (BT-5836), except that a line ending in the space character literal `$ ` keeps its space (BT-5846).
 
 Use **Ctrl+C** to cancel multi-line input without submitting, for example after a missing `"`.
 

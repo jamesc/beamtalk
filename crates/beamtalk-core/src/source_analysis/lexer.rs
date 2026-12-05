@@ -178,6 +178,8 @@ pub fn leaves_string_open(source: &str) -> bool {
 /// else is trimmed, as REPL input always was. Commands and blank lines are
 /// still recognised on the trimmed line by the caller. Only `"` strings
 /// count: whitespace inside an open quoted symbol (`#'...'`) is trimmed.
+/// The whitespace character of a trailing space character literal (`$ `)
+/// is kept too (BT-5846).
 #[must_use]
 pub fn entry_line<'a>(entry_so_far: &str, line: &'a str) -> &'a str {
     let in_string = !entry_so_far.is_empty() && leaves_string_open(entry_so_far);
@@ -188,10 +190,31 @@ pub fn entry_line<'a>(entry_so_far: &str, line: &'a str) -> &'a str {
         format!("{entry_so_far}\n{line}")
     };
     if leaves_string_open(&entry) {
-        line
-    } else {
-        line.trim_end()
+        return line;
     }
+    let trimmed = line.trim_end();
+    // `$ ` is the space character literal: trimmed to a bare `$` it would
+    // read the next line's newline as its character (BT-5846), so the one
+    // whitespace character after a bare `$` is kept.
+    if trimmed.ends_with('$') && trimmed.len() < line.len() {
+        let entry = format!("{}{trimmed}", &entry[..entry.len() - line.len()]);
+        if ends_with_bare_character_literal(&entry) {
+            let literal_len = line[trimmed.len()..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8);
+            return &line[..trimmed.len() + literal_len];
+        }
+    }
+    trimmed
+}
+
+/// `true` if `source` ends in a `$` with no character after it (the lexer's
+/// `$` error token at end of input).
+fn ends_with_bare_character_literal(source: &str) -> bool {
+    lex(source)
+        .last()
+        .is_some_and(|token| matches!(token.kind(), TokenKind::Error(text) if text == "$"))
 }
 
 /// The character the escape `\c` stands for in a string or character
