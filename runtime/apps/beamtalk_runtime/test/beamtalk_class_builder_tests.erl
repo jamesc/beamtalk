@@ -32,6 +32,9 @@ Tests:
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
 
+%% Stub workspace callback (BT-5850).
+-export([with_free_class_edit_lock/2]).
+
 %%====================================================================
 %% Setup / Teardown
 %%====================================================================
@@ -952,6 +955,46 @@ classbuilder_methods_appear_in_xref_test_() ->
             gen_server:stop(Pid, normal, 5000)
         end)
     ]}.
+
+%%====================================================================
+%% BT-5850: the superclass is resolved again under the class lock
+%%====================================================================
+
+%% `with_free_class_edit_lock/2` of the stub workspace callback below: the
+%% superclass is removed after `register/1` resolved it and before the
+%% registration runs, as a `removeFromSystem` of the superclass would.
+with_free_class_edit_lock(_ClassName, Fun) ->
+    case persistent_term:get({?MODULE, bt5850_remove}, undefined) of
+        undefined -> ok;
+        Name -> beamtalk_test_proc:stop(beamtalk_class_registry:whereis_class(Name))
+    end,
+    Fun().
+
+register_refused_when_superclass_removed_before_lock_test_() ->
+    {setup,
+        fun() ->
+            setup(),
+            beamtalk_workspace_callback:install(?MODULE)
+        end,
+        fun(_) ->
+            persistent_term:erase({?MODULE, bt5850_remove}),
+            beamtalk_workspace_callback:uninstall(),
+            teardown(['BT5850Super', 'BT5850Child'])
+        end,
+        ?_test(begin
+            {ok, _} = beamtalk_class_builder:register(#{
+                className => 'BT5850Super', superclassRef => 'Object'
+            }),
+            persistent_term:put({?MODULE, bt5850_remove}, 'BT5850Super'),
+            Result = beamtalk_class_builder:register(#{
+                className => 'BT5850Child',
+                superclassRef => 'BT5850Super',
+                builderPid => self()
+            }),
+            ?assertMatch({error, #beamtalk_error{kind = class_not_found}}, Result),
+            %% Nothing was installed.
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT5850Child'))
+        end)}.
 
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
 %%% class processes; with no runtime app to own them they would outlive this suite.
