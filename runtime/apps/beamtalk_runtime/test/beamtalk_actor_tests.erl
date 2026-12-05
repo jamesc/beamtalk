@@ -4525,6 +4525,6 @@ bt5729_proxy_name_registered_to_port_names_no_actor_test() ->
         %% A node-qualified ref naming this node resolves locally the same way.
         ?assertEqual(false, beamtalk_actor:sync_send({registered, Name, node()}, isAlive, []))
     after
-        catch unregister(Name),
+        true = unregister(Name),
         port_close(Port)
     end.
