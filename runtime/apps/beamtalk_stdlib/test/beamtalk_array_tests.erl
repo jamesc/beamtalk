@@ -484,3 +484,16 @@ slice_from_unsliceable_test() ->
     ?assertBtError(type_error, beamtalk_array:slice_from(42, 1)),
     ?assertBtError(type_error, beamtalk_array:slice_from(<<"abc">>, 1)),
     ?assertBtError(type_error, beamtalk_array:slice_from(nil, 1)).
+
+%% BT-5831: destructure_size/1 answers the element count of a List or an
+%% Array, and -1 for anything else (an improper list included), so a
+%% positional destructure's length check rejects it.
+destructure_size_test() ->
+    ?assertEqual(3, beamtalk_array:destructure_size(make_array([1, 2, 3]))),
+    ?assertEqual(0, beamtalk_array:destructure_size(make_array([]))),
+    ?assertEqual(2, beamtalk_array:destructure_size([a, b])),
+    ?assertEqual(0, beamtalk_array:destructure_size([])),
+    ?assertEqual(-1, beamtalk_array:destructure_size([a | b])),
+    ?assertEqual(-1, beamtalk_array:destructure_size({a, b})),
+    ?assertEqual(-1, beamtalk_array:destructure_size(<<"ab">>)),
+    ?assertEqual(-1, beamtalk_array:destructure_size(42)).

@@ -47,6 +47,7 @@ maps.
     includes/2,
     print_string/1,
     slice_from/2,
+    destructure_size/1,
     reversed/1,
     'indexOf'/2,
     take/2,
@@ -376,6 +377,21 @@ slice_from(Seq, _From) ->
         'sliceFrom:',
         <<"Rest pattern (...rest) needs a List or an Array">>
     ).
+
+-doc """
+The element count of a List or an Array, or `-1` for any other value.
+
+Used by codegen for the length check of a positional destructure (BT-5831):
+`#(a, b) := xs` and `#[a, b] := xs` need exactly two elements, and
+`#(a, b, ...rest) := xs` at least two, the same as a `match:` arm. A value
+that is neither a List nor an Array answers `-1`, which no length check
+accepts, so it raises the same `#pattern_mismatch` a wrong length does.
+""".
+-spec destructure_size(term()) -> integer().
+destructure_size(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) -> maps:size(Data);
+%% `length/1` in a guard fails, rather than raises, on an improper list.
+destructure_size(List) when length(List) >= 0 -> length(List);
+destructure_size(_) -> -1.
 
 -spec slice_class(term()) -> atom().
 slice_class(#{?BT_CLASS_TAG_KEY := 'Array'}) -> 'Array';

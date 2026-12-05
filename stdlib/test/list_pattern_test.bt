@@ -157,10 +157,10 @@ TestCase subclass: ListPatternTest
 
   testEmptyDestructure =>
     #() := #()
-    self should: [#() := #(1)] raise: #pattern_mismatch
+    self should: [#() := (self opaque: #(1))] raise: #pattern_mismatch
 
   testConsDestructureOfEmptyListRaises =>
-    self should: [#(_h | _t) := #()] raise: #pattern_mismatch
+    self should: [#(_h | _t) := (self opaque: #())] raise: #pattern_mismatch
 
   testConsDestructureOfNonListRaises =>
     self should: [#(_h | _t) := #[1, 2]] raise: #pattern_mismatch
@@ -169,13 +169,17 @@ TestCase subclass: ListPatternTest
   testNestedConsDestructureTooShortRaises =>
     self should: [#(_a | #(_b | _t)) := #(1)] raise: #pattern_mismatch
 
-  testFixedListDestructureStaysPositional =>
-    // A fixed-length `#(a, b) := xs` reads `at: 1`, `at: 2` (BT-1251's
-    // positional form), annotated or not, so extra elements are ignored.
-    #(a, b) := #(1, 2, 3)
+  opaque: x => x
+
+  testFixedListDestructureNeedsExactLength =>
+    // A fixed-length `#(a, b) := xs` needs exactly two elements, annotated
+    // or not, like a `match:` arm (BT-5831); `..._` keeps a prefix.
+    #(a, b, ..._) := #(1, 2, 3)
     self assert: a + b equals: 3
-    #(c :: Integer, d) := #(4, 5, 6)
+    #(c :: Integer, d) := #(4, 5)
     self assert: c + d equals: 9
+    xs := self opaque: #(4, 5, 6)
+    self should: [#(_e :: Integer, _f) := xs] raise: #pattern_mismatch
 
   testAnnotatedPositionalDestructureKeepsRest =>
     // The positional form reads any sequence; `...rest` slices an Array.

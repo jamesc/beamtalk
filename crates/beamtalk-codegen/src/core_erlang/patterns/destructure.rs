@@ -182,6 +182,11 @@ impl CoreErlangGenerator {
 
         match pattern {
             Pattern::Array { elements, rest, .. } => {
+                docs.push(docvec![
+                    indent,
+                    self.positional_length_check_doc(rhs_var, elements.len(), rest.is_some()),
+                    terminator,
+                ]);
                 for (idx, elem) in elements.iter().enumerate() {
                     let one_based = index_lit(idx + 1);
                     match elem {
@@ -463,6 +468,62 @@ impl CoreErlangGenerator {
         }
 
         Ok((docs, bound_pairs))
+    }
+
+    /// BT-5831: the length check of a positional destructure
+    /// (`#[a, b] := xs`, `#(a, b) := xs`), the same rule as a `match:` arm.
+    ///
+    /// Without a rest element the value must hold exactly `count` elements;
+    /// with `...rest` at least `count`. A value that is neither a List nor
+    /// an Array has size `-1` (`beamtalk_array:destructure_size/1`), so it
+    /// fails the check too. A failure raises `#pattern_mismatch`, before
+    /// any element is read:
+    ///
+    /// `SizeOk = case call 'beamtalk_array':'destructure_size'(Rhs) of
+    ///   <N> when 'true' -> 'ok' <Other> when 'true' -> raise end`
+    /// (with rest, the first clause is `<S> when S >= N`).
+    fn positional_length_check_doc(
+        &mut self,
+        rhs_var: &str,
+        count: usize,
+        has_rest: bool,
+    ) -> Document<'static> {
+        let ok_var = self.fresh_temp_var("SizeOk");
+        let other_var = self.fresh_temp_var("BadSize");
+        let size = form::call(
+            "beamtalk_array",
+            "destructure_size",
+            [leaf::var(rhs_var.to_string())],
+        );
+        let accept = if has_rest {
+            let size_var = self.fresh_temp_var("Size");
+            form::clause(
+                [leaf::var(size_var.clone())],
+                Some(form::call(
+                    "erlang",
+                    ">=",
+                    [leaf::var(size_var), index_lit(count)],
+                )),
+                leaf::atom("ok"),
+                Layout::Flat,
+            )
+        } else {
+            form::clause([index_lit(count)], None, leaf::atom("ok"), Layout::Flat)
+        };
+        let raise = self.pattern_mismatch_raise_doc(
+            rhs_var,
+            "destructure",
+            "value does not match the destructuring pattern",
+        );
+        let check = form::case_of(
+            size,
+            [
+                accept,
+                form::clause([leaf::var(other_var)], None, raise, Layout::Flat),
+            ],
+            Layout::Flat,
+        );
+        docvec![leaf::var(ok_var), " = ", check]
     }
 
     /// BT-5301: `<Vars> = case Rhs of <ListPattern> when 'true' -> <Vars>
