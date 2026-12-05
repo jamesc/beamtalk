@@ -26,7 +26,10 @@ release is a long-running service.
 
 The output lands at `_build/release/<name>-<vsn>/` (override with
 `--output`), plus a `<name>-<vsn>.tar.gz` tarball next to it — the artifact
-you `COPY` into a container or copy to a server. An existing
+you `COPY` into a container or copy to a server. The tarball is the same
+release as the directory: unpack it anywhere and start it with
+`bin/<name> foreground`. Only `releases/RELEASES`, whose paths name the build
+host's directory, and the `.beamtalk-release` marker stay out. An existing
 `--output` directory is replaced only if it carries the `.beamtalk-release`
 marker the command writes (or an older release's provenance manifest); the
 previous output is kept until the new release is assembled, and restored if
@@ -126,6 +129,13 @@ RELEASE_COOKIE=$(cat /run/secrets/orders_cookie) bin/orders foreground
 RELEASE_COOKIE=$(cat /run/secrets/orders_cookie) bin/orders stop
 ```
 
+Every verb, `version` and `eval` included, checks a set `RELEASE_COOKIE`
+before it does anything else, and exits 2 with an error if the cookie breaks
+a rule. A cookie must be at most 255 printable ASCII characters, with no
+whitespace, quotes or backslashes, and must not start with `-` or `+` (nor
+with `=` on Windows). These are the cookies OTP itself accepts and the
+launchers can pass on safely.
+
 The launcher never puts the cookie on `erl`'s command line. It writes it to a
 private directory under `$TMPDIR` (`%TEMP%` on Windows), starts `erl` with that
 directory as its home, and clears `RELEASE_COOKIE` so processes the node starts
@@ -139,6 +149,12 @@ writable temp directory: with a read-only root filesystem (Kubernetes
 point `TMPDIR` at it. Applications the boot script starts before
 `beamtalk_runtime` still see the private `HOME`, so they should not resolve
 paths from it while starting.
+
+On Unix, a client verb (`ping`, `rpc`, `stop`, …) that gets INT, TERM or HUP
+stops its `erl` before it exits: it sends TERM again while `erl` is still up,
+and KILL after about 5 s. A supervisor that stops a client verb should allow
+it that long before it sends KILL itself, or the private cookie directory can
+be left behind.
 
 ## Clustering across hosts
 
@@ -155,23 +171,50 @@ distribution off the host is not offered.
 | `RELEASE_DIST_INTERFACE` | The IP address to listen on, for distribution and epmd. There is no default; `0.0.0.0` listens on every interface only if you name it. An IPv6 address selects `inet6_tls`. |
 | `RELEASE_SSL_DIST_OPTFILE` | The `-ssl_dist_optfile` file: this node's certificate, key and CA. |
 
-The launcher checks all of this before it starts any node, and refuses with an
-explanation unless the option file sets `{verify, verify_peer}` on **both** the
-server and client sides and `{fail_if_no_peer_cert, true}` on the server side.
-Without them TLS only encrypts the link: any client is let in. `Node connect:`
-uses the same check before it connects off-host. It also refuses `verify_fun`
-and `partial_chain`, which can accept a peer the CA did not sign.
+The LiveView attach front (ADR 0097) connects with short names over plain TCP,
+so it cannot attach to a node started this way and says so (`long_name_target`;
+see [the remote IDE guide](../deployment/remote-liveview-ide.md#tls-distributed-nodes-are-not-supported-bt-5729)).
+Use `remote_console` there.
 
-Two things the check cannot see are yours to get right:
+The launcher checks all of this before it starts any node, and refuses with an
+explanation unless the option file:
+
+- sets `{verify, verify_peer}` on **both** the server and client sides and
+  `{fail_if_no_peer_cert, true}` on the server side. Without them TLS only
+  encrypts the link: any client is let in;
+- names a CA on both sides (a non-empty `cacertfile` or `cacerts`). With
+  `verify_peer` and no CA every handshake fails, so the launcher says so up
+  front;
+- keeps host-name checking on. When the option file leaves the client's
+  `server_name_indication` unset, OTP's TLS distribution sets it on each
+  connection to the host part of the node it dials (the `RELEASE_HOST` of the
+  other node) and, with `verify_peer`, checks that the peer's certificate names
+  that host. Any `server_name_indication` in the file replaces that per-dial
+  name, so it is refused: `disable` turns the check off, and a fixed name lets
+  any certificate for that one name pass for every node.
+  `customize_hostname_check`, which can loosen the match, is refused too;
+- allows only TLS 1.2 or later. With no `versions` set, OTP's distribution
+  default is TLS 1.2; a `versions` list that includes `tlsv1` or `tlsv1.1` is
+  refused;
+- sets neither `verify_fun` nor `partial_chain`, which can accept a peer the
+  CA did not sign.
+
+On Linux and macOS it also refuses a private key file (`keyfile`, or
+`certfile` when that file holds the key, also inside `certs_keys`) that other
+users can read, or that its group can read unless root owns it (the Debian
+`root:ssl-cert` 0640 layout is fine): `chmod 600` it. `Node connect:` runs the same option checks (not the
+file-mode one) before it connects off-host.
+
+One thing the check cannot see is yours to get right:
 
 - **Trust only your own CA.** Point `cacertfile` at a private CA that signs
   nothing but your nodes. An option file that trusts public CAs (for example
   `{cacerts, public_key:cacerts_get()}`) would let in any holder of a publicly
   issued certificate.
-- **Keep host-name checking on.** By default each node checks that the peer's
-  certificate names the host it dialled. `{server_name_indication, disable}` or
-  a permissive `customize_hostname_check` turns that off, so any certificate
-  from your CA could stand in for any node.
+
+Issue each node a certificate whose subjectAltName is its `RELEASE_HOST` (a DNS
+name, or an IP address entry if `RELEASE_HOST` is an IP address): that is the
+name its peers check.
 
 A two-host recipe, with `web1.example.com` (10.0.0.5) and `web2.example.com`
 (10.0.0.6). Issue each host a certificate for its own name from one private CA,
@@ -214,6 +257,13 @@ named: 'orders@web2.example.com') connect`. `stop`, `ping`, `rpc` and
 local node over TLS. Each of them first runs the TLS check in a short-lived VM,
 so a `ping` takes about twice as long as on loopback: allow for that in health
 check timeouts.
+
+`ping` is a readiness check, not just a liveness check: it answers `pong`
+(exit 0) only once the release has finished booting and its classes are
+registered, and exits 1 with "is starting" before that. A container
+`HEALTHCHECK` or systemd watchdog needs a start period (grace window) at least
+as long as the release's boot, or it will restart a node that is starting
+normally. An `rpc` sent during that window waits for boot to finish.
 
 **Unauthenticated clients and the distribution port.** A client that does
 not speak TLS (for example a plain `erl -sname` node) is turned away in a few

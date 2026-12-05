@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-5074: two sources deriving one module are a build error naming both,
-//! the module index and class infos agree on precedence, and the `.app`
-//! alias `source_file` does not depend on how the path was spelled.
+//! and the `.app` alias `source_file` does not depend on how the path was
+//! spelled. BT-5786: a project class sharing a dependency class's name is a
+//! build error naming the project file and the dependency.
 
 use super::*;
 use crate::commands::deps::path::{OtpTypeSpecs, ResolvedDependency, compile_dependency_at};
@@ -75,7 +76,7 @@ fn test_dependency_build_rejects_two_files_with_one_module() {
 }
 
 #[test]
-fn test_project_class_wins_module_index_over_dependency_class() {
+fn test_project_class_with_a_dependency_class_name_is_a_build_error() {
     let temp = TempDir::new().unwrap();
     let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
     let env = setup_build_environment(project.as_str()).unwrap();
@@ -97,11 +98,64 @@ fn test_project_class_wins_module_index_over_dependency_class() {
         resolved_deps: vec![dep],
         has_native_deps: false,
     };
-    let index = build_class_index(&env, &dep_ctx, &default_options(), true).unwrap();
-    assert_eq!(
-        index.class_module_index.get("Thing").map(String::as_str),
-        Some("bt@mine@thing"),
-        "the project's class must win, as it does in collect_all_class_infos"
+    // BT-5786: a project class sharing a dependency class's name is no
+    // longer resolved by precedence (project first, BT-5074) — at runtime one
+    // class per name loads, so it is a build error naming both sides.
+    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+        panic!("a project class named like a dependency's class must fail the build");
+    };
+    // Normalise path separators so the assertion holds on Windows.
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains(
+            "Class 'Thing' in src/thing.bt is also defined by dependency 'other' (other@Thing)"
+        ),
+        "{msg}"
+    );
+}
+
+/// BT-5786: end to end through `build`, with a real path dependency. Before
+/// the fix the build succeeded silently and the dependency's `Shared`
+/// replaced the project's at runtime.
+#[test]
+fn test_build_rejects_project_class_with_a_dependency_class_name() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+
+    let dep = root.join("other_dep");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    write_test_file(
+        &dep.join("beamtalk.toml"),
+        "[package]\nname = \"other_dep\"\nversion = \"0.1.0\"\n",
+    );
+    write_test_file(
+        &dep.join("src/shared.bt"),
+        "Object subclass: Shared\n  class who => \"other_dep\"\n",
+    );
+
+    let app = root.join("own_app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    write_test_file(
+        &app.join("beamtalk.toml"),
+        "[package]\nname = \"own_app\"\nversion = \"0.1.0\"\n\n\
+         [dependencies]\nother_dep = { path = \"../other_dep\" }\n",
+    );
+    write_test_file(
+        &app.join("src/shared.bt"),
+        "Object subclass: Shared\n  class who => \"own_app\"\n",
+    );
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("a project class named like a dependency's class must fail the build");
+    };
+    // Normalise path separators so the assertion holds on Windows.
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains(
+            "Class 'Shared' in src/shared.bt is also defined by dependency 'other_dep' \
+             (other_dep@Shared)"
+        ),
+        "{msg}"
     );
 }
 

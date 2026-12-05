@@ -330,10 +330,10 @@ mod tests {
     /// Where a probe class's method runs.
     #[derive(Clone, Copy, Debug)]
     enum Probe {
-        /// `class sealed` in a `sealed` class without class variables: the
+        /// `class sealed` in a `sealed` class: the
         /// caller (ADR 0129 already direct-called it).
         SealedStateless,
-        /// An open class without class variables: the caller (ADR 0142 §1,
+        /// An open class: the caller (ADR 0142 §1,
         /// BT-4301).
         OpenStateless,
     }

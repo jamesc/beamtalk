@@ -66,6 +66,23 @@ pub struct Lexer<'src> {
     /// The open string literal's start and the lexer position just after its
     /// opening quote, so an unterminated string can rewind (BT-5182).
     open_string: Option<(u32, SavedPosition<'src>)>,
+    /// Whether a string literal stops at a definition header (the recovery
+    /// in [`Self::lex_string`]); [`HeaderMode::AsWritten`] for the probe of
+    /// [`Self::file_closes_every_string`].
+    header_mode: HeaderMode,
+    /// Set when the last string literal was stopped by a definition header.
+    string_stopped_at_header: bool,
+    /// Set when the string literal just lexed was read over a definition
+    /// header; [`Self::lex_token`] marks its token
+    /// ([`Token::spans_definition_line`]).
+    string_read_over_header: bool,
+    /// Set when a top-level string literal (not one inside an interpolation
+    /// body) reached end of input still open: the answer of the probe in
+    /// [`Self::file_closes_every_string`].
+    left_string_open: bool,
+    /// Memo for [`Self::file_closes_every_string`]; a sub-lexer starts with
+    /// its parent's answer.
+    closes_every_string: Option<bool>,
     /// The whole file this lexer's source is a slice of, and the slice's
     /// offset in it: a sub-lexer for an interpolation body reports line and
     /// column numbers in the file, not in the body.
@@ -75,6 +92,18 @@ pub struct Lexer<'src> {
     /// line, and that line's start offset. Lookups usually move forward, so
     /// counting resumes from here instead of from the start of the file.
     line_memo: (usize, usize, usize),
+}
+
+/// How a string literal reads over a line that starts a top-level
+/// definition (BT-5726). Mirrored by `header_mode()` in
+/// `beamtalk_repl_editor_context.erl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeaderMode {
+    /// Stop there first: the recovery for a missing closing quote
+    /// ([`Lexer::lex_string`]).
+    Recover,
+    /// Read on, as written: the probe of [`Lexer::file_closes_every_string`].
+    AsWritten,
 }
 
 /// A saved lexer position: the byte offset and the character iterator.
@@ -128,7 +157,7 @@ fn escaped_char(c: char) -> Option<char> {
 }
 
 /// The byte-order mark a UTF-8 file may begin with; the lexer skips it.
-const BYTE_ORDER_MARK: char = '\u{FEFF}';
+pub(crate) const BYTE_ORDER_MARK: char = '\u{FEFF}';
 
 /// `true` if `line` (the text of one source line, from column 1) starts a
 /// top-level class or protocol definition: optional `abstract` / `sealed` /
@@ -136,8 +165,8 @@ const BYTE_ORDER_MARK: char = '\u{FEFF}';
 /// package-qualified, `json@Parser`, and with type arguments, `Collection(E)`),
 /// then `subclass:`; or `Protocol define:`. The textual twin of the parser's
 /// `is_at_class_definition` / `is_at_protocol_definition`, used where no
-/// tokens exist yet: an unterminated string stops at such a
-/// line so the definitions after it still parse (BT-5182). Only a header at
+/// tokens exist yet: a string missing its closing quote stops at such a
+/// line so the definitions after it still parse (BT-5182, BT-5726). Only a header at
 /// column 1 counts, which is where every definition in a file starts.
 /// `parser::tests::lexer_recovery_tests::definition_header_agrees_with_parser`
 /// holds the two predicates to the same verdict on a table of lines and on
@@ -229,6 +258,11 @@ impl<'src> Lexer<'src> {
             fence: source.len(),
             definition_headers: None,
             open_string: None,
+            header_mode: HeaderMode::Recover,
+            string_stopped_at_header: false,
+            string_read_over_header: false,
+            left_string_open: false,
+            closes_every_string: None,
             origin: source,
             origin_offset: 0,
             line_memo: (0, 0, 0),
@@ -246,6 +280,8 @@ impl<'src> Lexer<'src> {
     fn sub_lexer(&self, source: &'src str, offset: u32) -> Self {
         let mut sub = Self::new(source);
         sub.interpolation_depth = self.interpolation_depth + 1;
+        sub.header_mode = self.header_mode;
+        sub.closes_every_string = self.closes_every_string;
         sub.origin = self.origin;
         sub.origin_offset = self.origin_offset + offset as usize;
         sub
@@ -493,7 +529,18 @@ impl<'src> Lexer<'src> {
         self.collect_trailing_trivia();
         let trailing_trivia = std::mem::take(&mut self.pending_trivia);
 
-        Token::with_trivia(kind, span, leading_trivia, trailing_trivia)
+        let mut token = Token::with_trivia(kind, span, leading_trivia, trailing_trivia);
+        // Only a string literal's first token is marked: a re-read string
+        // that comes back as an error already carries its diagnostic.
+        let read_over_header = std::mem::take(&mut self.string_read_over_header);
+        token.set_spans_definition_line(
+            read_over_header
+                && matches!(
+                    token.kind(),
+                    TokenKind::String(_) | TokenKind::StringStart(_)
+                ),
+        );
+        token
     }
 
     /// Collects trailing trivia (same-line whitespace and comments).
@@ -618,7 +665,7 @@ impl<'src> Lexer<'src> {
                     self.advance(); // =
                     self.advance(); // :
                     self.advance(); // =
-                    TokenKind::BinarySelector(EcoString::from("=:="))
+                    TokenKind::BinarySelector(EcoString::from(STRICT_EQUALITY_SELECTOR))
                 } else if self.peek_char_n(1) == Some('/') && self.peek_char_n(2) == Some('=') {
                     // `=/=` — strict inequality (ADR 0002)
                     self.advance(); // =
@@ -778,17 +825,40 @@ impl<'src> Lexer<'src> {
     /// (exactly NUL, no octal continuation). Any other `\x` is an
     /// unknown-escape compile error whose span covers the backslash.
     ///
-    /// A string may span lines, but never a line that starts a top-level
-    /// definition ([`is_definition_header`]): the lexer reads no further than
-    /// the next such line. A string still open there, or at end of input, is
+    /// A string may span lines. A string still open at end of input is
     /// unterminated: its error token ends at the end of the line it opened
-    /// on, and lexing resumes on the next line, so one missing `"` cannot
-    /// swallow the definitions after it (BT-5182).
+    /// on, and lexing resumes on the next line (BT-5182).
+    ///
+    /// So that one missing `"` cannot swallow the definitions after it, a
+    /// string is first read no further than the next line that starts a
+    /// top-level definition ([`is_definition_header`]); still open there, it
+    /// is reported as not closed before that definition. That recovery
+    /// applies only to a file that does not close every string
+    /// ([`Self::file_closes_every_string`]); in a file that does, the string
+    /// is read again as written, so a valid string may embed class source
+    /// (BT-5726). The answer is one per file, so once recovery has shifted
+    /// the pairing of later quotes no later string is read differently.
     fn lex_string(&mut self) -> TokenKind {
         let string_start = self.current_position();
-        let fence = self
-            .next_definition_header_after(string_start as usize)
-            .map_or(self.fence, |header| header.min(self.fence));
+        let before_quote = self.save_position();
+        let header_fence = if self.header_mode == HeaderMode::Recover {
+            self.next_definition_header_after(string_start as usize)
+                .map_or(self.fence, |header| header.min(self.fence))
+        } else {
+            self.fence
+        };
+        let kind = self.lex_string_within(string_start, header_fence);
+        if self.string_stopped_at_header && self.file_closes_every_string() {
+            self.restore_position(before_quote);
+            self.string_read_over_header = true;
+            return self.lex_string_within(string_start, self.fence);
+        }
+        kind
+    }
+
+    /// [`Self::lex_string`] with the lexer reading no further than `fence`.
+    fn lex_string_within(&mut self, string_start: u32, fence: usize) -> TokenKind {
+        self.string_stopped_at_header = false;
         let outer_fence = std::mem::replace(&mut self.fence, fence);
         self.advance(); // opening quote
         self.open_string = Some((string_start, self.save_position()));
@@ -796,6 +866,25 @@ impl<'src> Lexer<'src> {
         self.open_string = None;
         self.fence = outer_fence;
         kind
+    }
+
+    /// `true` if the whole file lexes, as written, with no top-level string
+    /// literal left open at end of input (a string inside an interpolation
+    /// body does not count): then no string is seen to be missing its
+    /// closing quote, and the header recovery of [`Self::lex_string`] would
+    /// only misread a valid string. Computed once per file, and only once a
+    /// string has reached a definition header. Mirrored by
+    /// `string_mode/1` in `beamtalk_repl_editor_context.erl`; the
+    /// shared corpus `string_and_character_literal_span_corpus.json` holds
+    /// both to it.
+    fn file_closes_every_string(&mut self) -> bool {
+        let origin = self.origin;
+        *self.closes_every_string.get_or_insert_with(|| {
+            let mut probe = Lexer::new(origin);
+            probe.header_mode = HeaderMode::AsWritten;
+            while !probe.lex_token().kind().is_eof() {}
+            !probe.left_string_open
+        })
     }
 
     /// The error for the open string literal left unclosed, after rewinding
@@ -811,6 +900,8 @@ impl<'src> Lexer<'src> {
         };
         let stopped_at_definition = self.fence < self.source.len();
         let definition_at = self.fence;
+        self.string_stopped_at_header = stopped_at_definition;
+        self.left_string_open |= !stopped_at_definition && self.interpolation_depth == 0;
         self.restore_position(after_quote);
         self.advance_to_line_end();
         self.override_span = None;
@@ -1016,7 +1107,10 @@ impl<'src> Lexer<'src> {
                         // skip_nested_string hit EOF — the `"` was likely the
                         // outer string's closing quote, not a nested string start.
                         // Rewind to just after the `"` so the outer lexer can
-                        // continue lexing from there.
+                        // continue lexing from there. Stopped by a definition
+                        // header rather than end of input, the string may
+                        // still read as written (BT-5726, see `lex_string`).
+                        self.string_stopped_at_header |= self.fence < self.source.len();
                         self.restore_position(saved);
                         self.advance(); // consume the `"` (the outer string's closing quote)
                         return Err(TokenKind::Error(EcoString::from(
@@ -1493,6 +1587,11 @@ impl Iterator for Lexer<'_> {
 pub fn lex(source: &str) -> Vec<Token> {
     Lexer::new(source).collect()
 }
+
+/// `=:=`, the one binary selector the lexer builds from a character outside
+/// the binary-selector set (`:`, ADR 0002). Shared with
+/// [`super::is_valid_selector`] so the two agree.
+pub(crate) const STRICT_EQUALITY_SELECTOR: &str = "=:=";
 
 /// Convenience function to lex source into a vector of tokens including EOF.
 #[must_use]

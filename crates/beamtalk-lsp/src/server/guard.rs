@@ -28,6 +28,19 @@ pub(in crate::server) fn panic_message(payload: &(dyn Any + Send)) -> String {
         .unwrap_or_else(|| "non-string panic payload".to_string())
 }
 
+/// Runs `fut`, catching a panic: `Err` carries the panic message (the
+/// republish pass, BT-5774). The handler guards below inline the same step,
+/// since an extra future layer around a whole handler trips
+/// `clippy::large_futures`.
+pub(in crate::server) async fn catch_panic<T>(
+    fut: impl Future<Output = T>,
+) -> std::result::Result<T, String> {
+    AssertUnwindSafe(fut)
+        .catch_unwind()
+        .await
+        .map_err(|payload| panic_message(payload.as_ref()))
+}
+
 /// Runs a request handler, converting a panic into an LSP internal error.
 pub(in crate::server) async fn guard_request<T>(
     method: &'static str,

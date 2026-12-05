@@ -291,6 +291,11 @@ impl TypeChecker {
     /// `x :: T` binds `T` intersected with the position. A destructure passes
     /// `false`: its annotations are declarations, applied afterwards by
     /// `bind_annotated_destructure_vars`.
+    ///
+    /// The walk also emits the map-pattern key warning (BT-5361): each
+    /// `Pattern::Map` with a known `position` is checked by
+    /// `warn_map_pattern_keys`, so every caller must pass `Some(position)`.
+    /// Array elements have no position type and are not checked.
     fn narrow_in_position(
         &mut self,
         pattern: &Pattern,
@@ -350,6 +355,11 @@ impl TypeChecker {
                 }
             }
             Pattern::Map { pairs, .. } => {
+                // ADR 0147 / BT-5361: warn on a key no closed shape at this
+                // position names, top-level or nested alike.
+                if let Some(p) = position {
+                    self.warn_map_pattern_keys(pattern, p);
+                }
                 for pair in pairs {
                     let pos = match (&pair.key, position) {
                         (crate::ast::MapPatternKey::Symbol(key), Some(p)) => {
@@ -884,6 +894,9 @@ impl TypeChecker {
             self.check_asserted_match_exhaustiveness(&scrutinee_ty, arms, span, hierarchy);
         } else {
             self.check_singleton_match_exhaustiveness(&scrutinee_ty, arms, span, hierarchy);
+            // BT-5725: a `Result` variant matched only by a type pattern the
+            // scrutinee's type does not guarantee is not covered.
+            self.check_result_type_pattern_coverage(&scrutinee_ty, arms, span, hierarchy);
         }
 
         // ADR 0107 Phase A: a `nil` arm narrows the
@@ -906,10 +919,9 @@ impl TypeChecker {
             .map(|arm| {
                 let mut arm_env = env.child();
                 Self::bind_pattern_vars(&arm.pattern, &mut arm_env);
-                // ADR 0147: warn on a map-pattern key no closed shape of the
-                // scrutinee names; the variables are typed by the position
-                // walk in `type_nested_pattern_positions` (BT-5351).
-                self.warn_map_pattern_keys(&arm.pattern, &residual_scrutinee_ty);
+                // ADR 0147: map-pattern keys no closed shape names are warned,
+                // and the variables typed, by the position walk in
+                // `type_nested_pattern_positions` (BT-5351, BT-5361).
 
                 // ADR 0107 Phase A: a `binding :: ClassName`
                 // arm narrows `binding` to `ClassName`, computed the

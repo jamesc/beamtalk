@@ -109,3 +109,41 @@ refuses_empty_nul_and_non_strings_test_() ->
         ?_assertEqual({error, not_a_string}, beamtalk_repl_paths:check_relative(undefined)),
         ?_assertEqual({error, not_a_string}, beamtalk_repl_paths:check_relative(7))
     ].
+
+%%====================================================================
+%% resolve/2 (BT-5727): the text policy plus the file system
+%%====================================================================
+
+resolve_joins_inside_paths_test() ->
+    Root = list_to_binary(beamtalk_test_fs:tmp_dir("bt5727_resolve")),
+    try
+        ?assertEqual(
+            {ok, filename:join(Root, <<"src/a.bt">>)},
+            beamtalk_repl_paths:resolve(Root, <<"src/a.bt">>)
+        ),
+        ?assertEqual({error, parent_segment}, beamtalk_repl_paths:resolve(Root, <<"../x.bt">>)),
+        ?assertEqual({error, absolute}, beamtalk_repl_paths:resolve(Root, <<"/etc/passwd">>)),
+        ?assertEqual({error, not_a_string}, beamtalk_repl_paths:resolve(Root, 42))
+    after
+        _ = file:del_dir_r(Root)
+    end.
+
+resolve_refuses_a_symlink_out_of_the_root_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt5727_resolve_link"),
+    Root = filename:join(Dir, "proj"),
+    ok = filelib:ensure_path(Root),
+    ok = filelib:ensure_path(filename:join(Dir, "outside")),
+    try
+        case file:make_symlink(filename:join(Dir, "outside"), filename:join(Root, "link")) of
+            ok ->
+                ?assertEqual(
+                    {error, outside},
+                    beamtalk_repl_paths:resolve(list_to_binary(Root), <<"link/x.bt">>)
+                );
+            {error, _} ->
+                %% No symlink privilege (Windows without developer mode).
+                ok
+        end
+    after
+        _ = file:del_dir_r(Dir)
+    end.

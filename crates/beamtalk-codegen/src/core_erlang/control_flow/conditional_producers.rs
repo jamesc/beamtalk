@@ -149,12 +149,17 @@ impl CoreErlangGenerator {
         // BT-4244: a non-Boolean receiver sends the message, as the pure
         // path does; the clause also keeps the `case` statically exhaustive
         // (see `case_clause_fallback`'s doc comment).
-        let no_match_fallback = self.mutation_boolean_fallback_clause(
-            &cond_var,
-            sel.selector_atom(),
-            &[block],
-            &base_state,
-        )?;
+        let provable = self.condition_is_provably_boolean(receiver);
+        let no_match_fallback = if provable {
+            Document::Str("")
+        } else {
+            self.mutation_boolean_fallback_clause(
+                &cond_var,
+                sel.selector_atom(),
+                &[block],
+                &base_state,
+            )?
+        };
         // The taken arm threads from the seeded base state; the non-taken
         // arm's `{<answer>, <state>}` tuple goes through the shared family
         // emission helper with [State] (ADR 0122 Decision 3/BT-3514), its
@@ -183,7 +188,7 @@ impl CoreErlangGenerator {
             leaf::var(cond_var),
             " of <'true'> when 'true' -> ",
             true_doc,
-            " <'false'> when 'true' -> ",
+            Self::false_clause_head(provable),
             false_doc,
             no_match_fallback,
             " end",
@@ -378,12 +383,17 @@ impl CoreErlangGenerator {
         // BT-4244: a non-Boolean receiver sends the message, as the pure
         // path does; the clause also keeps the `case` statically exhaustive
         // (see `case_clause_fallback`'s doc comment).
-        let no_match_fallback = self.mutation_boolean_fallback_clause(
-            &cond_var,
-            IF_TRUE_IF_FALSE,
-            &[true_block, false_block],
-            &base_state,
-        )?;
+        let provable = self.condition_is_provably_boolean(receiver);
+        let no_match_fallback = if provable {
+            Document::Str("")
+        } else {
+            self.mutation_boolean_fallback_clause(
+                &cond_var,
+                IF_TRUE_IF_FALSE,
+                &[true_block, false_block],
+                &base_state,
+            )?
+        };
 
         Ok(docvec![
             cond_preamble,
@@ -398,7 +408,8 @@ impl CoreErlangGenerator {
             leaf::var(base_state.clone()),
             " in ",
             true_branch_doc,
-            " <'false'> when 'true' -> let StateAcc = ",
+            Self::false_clause_head(provable),
+            "let StateAcc = ",
             leaf::var(base_state.clone()),
             " in ",
             false_branch_doc,
@@ -620,8 +631,14 @@ impl CoreErlangGenerator {
         let cond_var = self.fresh_temp_var("Cond");
         let true_doc = self.pure_arm_doc(true_arm, &cond_var)?;
         let false_doc = self.pure_arm_doc(false_arm, &cond_var)?;
-        let fallback = self.boolean_fallback_send(&cond_var, selector_atom, blocks, false)?;
-        let no_match_var = self.fresh_temp_var("CondNoMatch");
+        let provable = self.condition_is_provably_boolean(receiver);
+        let no_match = if provable {
+            Document::Str("")
+        } else {
+            let fallback = self.boolean_fallback_send(&cond_var, selector_atom, blocks, false)?;
+            let no_match_var = self.fresh_temp_var("CondNoMatch");
+            docvec![" <", leaf::var(no_match_var), "> when 'true' -> ", fallback]
+        };
 
         Ok(docvec![
             recv_preamble,
@@ -633,12 +650,9 @@ impl CoreErlangGenerator {
             leaf::var(cond_var),
             " of <'true'> when 'true' -> ",
             true_doc,
-            " <'false'> when 'true' -> ",
+            Self::false_clause_head(provable),
             false_doc,
-            " <",
-            leaf::var(no_match_var),
-            "> when 'true' -> ",
-            fallback,
+            no_match,
             " end",
         ])
     }
@@ -765,8 +779,7 @@ impl CoreErlangGenerator {
     /// block as the closure the fully dynamic send would pass
     /// ([`Self::generate_block`]), so ADR 0133's escaping-block rules apply to
     /// it once a non-Boolean receiver's method runs it: an actor field write
-    /// goes through the cell (ADR 0137) and a class-variable write is in place
-    /// (ADR 0130).
+    /// goes through the cell (ADR 0137).
     ///
     /// A block that writes what no escaping block can write (a captured local,
     /// ADR 0133, or a value-type field, [`Self::check_closure_field_writes`])
@@ -868,6 +881,80 @@ impl CoreErlangGenerator {
             "> when 'true' -> ",
             body,
         ])
+    }
+
+    /// BT-5590: whether a conditional's condition is `true` or `false`
+    /// whatever it evaluates, so its inline `case` needs no non-Boolean
+    /// dispatch clause (`sys_core_fold` proves such a clause unreachable and
+    /// warns on every compile). The one predicate every inline boolean
+    /// lowering reads, and [`Self::guard_condition_doc`] too, which leaves
+    /// such a condition unwrapped. A Boolean literal or structural comparison
+    /// ([`is_boolean_by_construction`]), an ordering comparison lowered to a
+    /// bare BIF ([`comparison_is_bare`]), or the inlined nil test
+    /// `isNil`/`notNil` (`try_generate_nil_protocol`; a `self` or `super`
+    /// receiver is a real send). Anything else keeps its runtime check and
+    /// the shared send fallback ([`Self::boolean_fallback_send`]).
+    pub(in crate::core_erlang) fn condition_is_provably_boolean(
+        &self,
+        condition: &Expression,
+    ) -> bool {
+        use super::super::guard_returns::is_boolean_by_construction;
+        use super::super::operators::{comparison_is_bare, is_ordering_comparison};
+        use beamtalk_core::ast::{MessageSelector, WellKnownSelector};
+        if is_boolean_by_construction(condition) {
+            return true;
+        }
+        match condition {
+            Expression::MessageSend {
+                receiver,
+                selector: selector @ MessageSelector::Unary(_),
+                is_cast: false,
+                ..
+            } => {
+                !receiver.is_self_or_super()
+                    && matches!(
+                        selector.well_known(),
+                        Some(WellKnownSelector::IsNil | WellKnownSelector::NotNil)
+                    )
+            }
+            Expression::MessageSend {
+                receiver,
+                selector: MessageSelector::Binary(op),
+                arguments,
+                is_cast: false,
+                ..
+            } => match arguments.as_slice() {
+                [right] => {
+                    is_ordering_comparison(op)
+                        && comparison_is_bare(
+                            receiver,
+                            right,
+                            self.self_instance_class().as_deref(),
+                        )
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// BT-5590: the head of a boolean `case`'s second clause. A provably
+    /// Boolean condition ([`Self::condition_is_provably_boolean`]) has no
+    /// third clause, so the second is the catch-all `<_>`: exhaustive to the
+    /// Core Erlang compiler (see `case_clause_fallback`) and never shadowed.
+    /// Otherwise it is `<'false'>`, followed by the non-Boolean clause.
+    pub(in crate::core_erlang) fn false_clause_head(provable: bool) -> Document<'static> {
+        docvec![
+            " <",
+            if provable {
+                leaf::var("_")
+            } else {
+                leaf::atom("false")
+            },
+            "> when ",
+            leaf::atom("true"),
+            " -> ",
+        ]
     }
 
     /// BT-4070: one arm's document of [`Self::generate_pure_boolean_case`].

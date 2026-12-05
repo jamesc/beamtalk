@@ -165,7 +165,7 @@ impl NameResolver {
     fn resolve_class(&mut self, class: &ClassDefinition) {
         self.scope.push(); // Enter class scope (depth 1)
 
-        // BT-5026: resolve state and class-variable defaults *before* the
+        // BT-5026: resolve state defaults *before* the
         // state names are defined. A default is evaluated at construction, so
         // it sees neither `self` nor sibling fields — only built-ins and
         // literals — and a name in it is undefined, not a field.
@@ -417,7 +417,7 @@ impl NameResolver {
                 }
                 // ADR 0084: in a `classBuilder … classMethods: #{…};
                 // register` cascade, resolve each `classMethods:` block value as a
-                // class-method body so `super`/`self` and class-var access resolve
+                // class-method body so `super`/`self` resolve
                 // (they would otherwise be plain blocks at the enclosing depth).
                 let is_builder = Self::cascade_is_class_builder(receiver, messages);
                 self.resolve_expression(receiver);
@@ -568,8 +568,8 @@ impl NameResolver {
 
     /// Resolve the arguments of an incremental
     /// `addClassMethod: #sel body: [block]` setter — the selector symbol normally
-    /// and the block body as a class-method body (so `super`/`self` and
-    /// class-variable access resolve, matching `classMethods:`).
+    /// and the block body as a class-method body (so `super`/`self`
+    /// resolve, matching `classMethods:`).
     ///
     /// The block is only resolved as a class-method body when the
     /// selector is a **literal symbol** — that is exactly when codegen lowers it
@@ -637,7 +637,7 @@ impl NameResolver {
                 } => (inner.as_ref(), Some((selector, arguments.as_slice()))),
                 other => (other, None),
             };
-        if !Self::is_class_builder_construction(underlying) {
+        if !underlying.is_class_builder_construction() {
             return false;
         }
         if messages
@@ -661,38 +661,6 @@ impl NameResolver {
             }
         }
         last_name_is_literal
-    }
-
-    /// Returns `true` if `expr` constructs a `ClassBuilder`: `<receiver>
-    /// classBuilder` or `ClassBuilder new`.
-    fn is_class_builder_construction(expr: &Expression) -> bool {
-        match expr {
-            Expression::Parenthesized { expression, .. } => {
-                Self::is_class_builder_construction(expression)
-            }
-            Expression::MessageSend {
-                receiver,
-                selector,
-                arguments,
-                ..
-            } => match selector {
-                MessageSelector::Unary(name) if name == "classBuilder" => true,
-                MessageSelector::Unary(name) if name == "new" => {
-                    arguments.is_empty() && Self::is_class_builder_name(receiver)
-                }
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// Returns `true` if `expr` names the `ClassBuilder` class.
-    fn is_class_builder_name(expr: &Expression) -> bool {
-        match expr {
-            Expression::ClassReference { name, .. } => name.name == "ClassBuilder",
-            Expression::Identifier(id) => id.name == "ClassBuilder",
-            _ => false,
-        }
     }
 
     /// Resolves a match arm, entering arm scope and defining pattern variables.

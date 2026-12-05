@@ -140,7 +140,10 @@ fn build_clean_project_produces_beam_artefacts() {
     assert!(
         beam.is_some(),
         "expected a .beam under _build/; tree:\n{:#?}",
-        list_tree(&build_dir, 4)
+        cli_common::tree_snapshot(&build_dir, &[])
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>()
     );
 }
 
@@ -724,27 +727,6 @@ fn find_first_beam(root: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
-fn list_tree(root: &std::path::Path, depth: usize) -> Vec<std::path::PathBuf> {
-    fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
-        if depth == 0 {
-            return;
-        }
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            out.push(path.clone());
-            if path.is_dir() {
-                walk(&path, depth - 1, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(root, depth, &mut out);
-    out
-}
-
 // ---------------------------------------------------------------------------
 // ADR 0070 Phase 2: `pkg@Class` qualifiers must name a known package
 // ---------------------------------------------------------------------------
@@ -1153,4 +1135,99 @@ fn build_accepts_value_subclass_of_dependency_native_class_that_redeclares_nativ
         .arg("build")
         .assert()
         .success();
+}
+
+/// BT-5561 (beamtalk-uat `clean --all removes the whole _build directory,
+/// never source`): after a real build, `clean --all` exits 0 with nothing on
+/// stderr, `_build/` is gone (its lock file included, on Windows too), and
+/// every source file is untouched.
+#[test]
+fn clean_all_after_build_removes_the_whole_build_dir_and_no_source() {
+    let project = cli_common::fixture_project();
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .arg("build")
+        .assert()
+        .success();
+    let build_dir = project.path().join("_build");
+    assert!(build_dir.is_dir(), "build made no _build/");
+    let sources = cli_common::tree_snapshot(project.path(), &["_build"]);
+
+    let out = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["clean", "--all"])
+        .output()
+        .expect("run beamtalk clean --all");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "clean --all failed: {stderr}");
+    assert_eq!(stderr, "", "clean --all wrote to stderr");
+    assert!(
+        !build_dir.exists(),
+        "_build/ should be gone; left: {:?}",
+        cli_common::tree_snapshot(&build_dir, &[])
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        cli_common::tree_snapshot(project.path(), &[]) == sources,
+        "clean --all changed something outside _build/"
+    );
+}
+
+/// BT-5785: unknown keys in a *dependency's* `beamtalk.toml` are ignored
+/// with one user-visible warning per dependency and key
+/// (docs/beamtalk-packages.md) — on a default `beamtalk build`'s stderr, not
+/// only under `-v` — naming the dependency's manifest, even though a build
+/// reads that manifest several times. stdout stays empty.
+#[test]
+fn build_warns_once_per_unknown_key_in_a_dependency_manifest() {
+    let root = tempfile::tempdir().expect("create tempdir");
+    let dep = root.path().join("newer_dep");
+    std::fs::create_dir_all(dep.join("src")).unwrap();
+    std::fs::write(
+        dep.join("beamtalk.toml"),
+        "[package]\nname = \"newer_dep\"\nversion = \"0.1.0\"\n\
+         future-package-key = \"from a newer beamtalk\"\n\n\
+         [future-table]\nsetting = 1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dep.join("src/newer_thing.bt"),
+        "Object subclass: NewerThing\n",
+    )
+    .unwrap();
+
+    let app = root.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(
+        app.join("beamtalk.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+         [dependencies]\nnewer_dep = { path = \"../newer_dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("src/app_thing.bt"), "Object subclass: AppThing\n").unwrap();
+
+    let output = cli_common::beamtalk()
+        .current_dir(&app)
+        .arg("build")
+        .output()
+        .expect("run beamtalk build");
+    let stderr = String::from_utf8_lossy(&output.stderr).replace('\\', "/");
+    assert!(output.status.success(), "build failed:\n{stderr}");
+    assert!(output.stdout.is_empty(), "stdout must stay empty");
+    for key in ["future-package-key", "future-table"] {
+        let warned = stderr
+            .lines()
+            .filter(|l| {
+                l.starts_with("warning:")
+                    && l.contains(key)
+                    && l.contains("newer_dep/beamtalk.toml")
+            })
+            .count();
+        assert_eq!(
+            warned, 1,
+            "expected one warning about `{key}` naming newer_dep/beamtalk.toml:\n{stderr}"
+        );
+    }
 }

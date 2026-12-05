@@ -28,6 +28,77 @@ pub use beamtalk_core::ffi_type_specs::{
     find_runtime_dir, find_runtime_dir_with_layout, has_beam_files,
 };
 
+/// Where a distributed `erl` the CLI starts for a project is spawned, and
+/// how its node then enters the project (BT-5756, BT-5757).
+///
+/// A distributed `erl` starts `epmd -daemon` when no epmd answers, and that
+/// daemon inherits `erl`'s working directory and outlives every node. On
+/// Unix epmd `chdir`s to `/` itself; on Windows it does not, and a process's
+/// working directory is an open handle there, so the project directory of
+/// whichever node happened to start epmd could not be removed until epmd
+/// was killed. So `erl` is spawned in a directory that is nobody's project
+/// ([`ErlSpawnDir::cwd`]: the system drive's root on Windows, `/` elsewhere),
+/// and the node moves into the project first thing
+/// ([`ErlSpawnDir::enter_fragment`]), so its own relative paths are
+/// unchanged.
+///
+/// A project path the node cannot be handed as an Erlang string (not UTF-8)
+/// or that is not a directory keeps the old spawn: in the project itself, so
+/// such a path still fails, or works, exactly as before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErlSpawnDir {
+    cwd: std::path::PathBuf,
+    enter_fragment: String,
+}
+
+impl ErlSpawnDir {
+    /// The spawn location for a node whose working directory is `project_root`.
+    pub fn for_project(project_root: &std::path::Path) -> Self {
+        let absolute =
+            std::path::absolute(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        match absolute.to_str() {
+            Some(dir) if absolute.is_dir() => Self {
+                cwd: neutral_spawn_dir(),
+                enter_fragment: format!(
+                    "ok = file:set_cwd(\"{}\"), ",
+                    beamtalk_codegen::core_erlang::escape_erlang_string(dir)
+                ),
+            },
+            _ => Self {
+                cwd: project_root.to_path_buf(),
+                enter_fragment: String::new(),
+            },
+        }
+    }
+
+    /// The directory to spawn `erl` in (`Command::current_dir`).
+    pub fn cwd(&self) -> &std::path::Path {
+        &self.cwd
+    }
+
+    /// The `-eval` prefix (`ok = file:set_cwd("<project>"), `, or empty) that
+    /// goes before anything else the node runs, so nothing reads the spawn
+    /// directory as its cwd.
+    pub fn enter_fragment(&self) -> &str {
+        &self.enter_fragment
+    }
+}
+
+/// A directory that is nobody's project and is never removed or unmounted
+/// while the machine runs: the root of the drive Windows is on (not the
+/// project's drive, which may be removable), or `/`.
+fn neutral_spawn_dir() -> std::path::PathBuf {
+    let system_root = if cfg!(windows) {
+        std::env::var_os("SystemRoot").map(std::path::PathBuf::from)
+    } else {
+        Some(std::path::PathBuf::from("/"))
+    };
+    system_root
+        .and_then(|dir| dir.ancestors().last().map(std::path::Path::to_path_buf))
+        .filter(|root| root.has_root() && root.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 /// Build the Erlang `-eval` command that starts the REPL backend.
 ///
 /// The returned string is suitable for passing as `erl -eval <cmd>`.
@@ -96,6 +167,61 @@ pub fn root_package_fragment(root_package: Option<&str>) -> String {
         ),
         None => String::new(),
     }
+}
+
+/// Build the Erlang fragment that sets a workspace's per-evaluation limits
+/// (BT-5418) from the project's `[eval]` section: the
+/// `eval_max_heap_mb` and `eval_max_output_mb` application env of
+/// `beamtalk_workspace`, in MB, `0` meaning unlimited. A limit the project
+/// leaves unset is not written, so the workspace's default applies.
+/// `persistent` keeps the values when the application is loaded afterwards.
+pub fn eval_limits_fragment(heap_mb: Option<u32>, output_mb: Option<u32>) -> String {
+    [
+        ("eval_max_heap_mb", heap_mb),
+        ("eval_max_output_mb", output_mb),
+    ]
+    .into_iter()
+    .filter_map(|(key, mb)| {
+        mb.map(|mb| {
+            format!(
+                "application:set_env(beamtalk_workspace, {key}, {mb}, [{{persistent, true}}]), "
+            )
+        })
+    })
+    .collect()
+}
+
+/// The `[eval]` settings of the project at `project_path` (BT-5418): the
+/// defaults when it has no `beamtalk.toml` (a REPL started outside a
+/// project). A manifest that cannot be read is warned about and the defaults
+/// used: a broken manifest must not keep the REPL, where it gets fixed, from
+/// starting.
+pub fn project_eval_settings(
+    project_path: &std::path::Path,
+) -> beamtalk_package::manifest::EvalSettings {
+    let defaults = beamtalk_package::manifest::EvalSettings::default();
+    let Ok(manifest) = camino::Utf8PathBuf::from_path_buf(project_path.join("beamtalk.toml"))
+    else {
+        return defaults;
+    };
+    if !manifest.is_file() {
+        return defaults;
+    }
+    beamtalk_package::manifest::read_eval_settings(&manifest).unwrap_or_else(|e| {
+        eprintln!(
+            "warning: using the default evaluation limits; could not read [eval] from \
+             '{manifest}': {e}"
+        );
+        defaults
+    })
+}
+
+/// [`eval_limits_fragment`] for the project at `project_path`: every launcher
+/// that starts a workspace node (detached or foreground) sets the limits
+/// through this one function (BT-5418).
+pub fn project_eval_limits_fragment(project_path: &std::path::Path) -> String {
+    let settings = project_eval_settings(project_path);
+    eval_limits_fragment(settings.max_heap_mb, settings.max_output_mb)
 }
 
 /// Build the Erlang fragment that marks the root package ambiguous
@@ -289,6 +415,72 @@ pub fn discover_beam_paths() -> miette::Result<DiscoveredRuntime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5756: a project directory is entered from a root directory outside
+    /// it; a path that is not a directory keeps the old spawn in place.
+    #[test]
+    fn erl_spawn_dir_enters_an_existing_project_from_outside_it() {
+        let project = tempfile::TempDir::new().unwrap();
+        let spawn = ErlSpawnDir::for_project(project.path());
+        assert!(!spawn.cwd().starts_with(project.path()), "{spawn:?}");
+        assert!(
+            spawn.cwd().has_root() && spawn.cwd().parent().is_none(),
+            "{spawn:?}"
+        );
+        let expected =
+            beamtalk_codegen::core_erlang::escape_erlang_string(project.path().to_str().unwrap());
+        assert_eq!(
+            spawn.enter_fragment(),
+            format!("ok = file:set_cwd(\"{expected}\"), ")
+        );
+
+        let missing = project.path().join("gone");
+        let fallback = ErlSpawnDir::for_project(&missing);
+        assert_eq!(fallback.cwd(), missing.as_path());
+        assert_eq!(fallback.enter_fragment(), "");
+    }
+
+    /// BT-5418: the project's `[eval]` section is read; no manifest, or
+    /// one that cannot be read, gives the defaults.
+    #[test]
+    fn project_eval_settings_reads_the_section_and_defaults_otherwise() {
+        use beamtalk_package::manifest::EvalSettings;
+        let dir = tempfile::TempDir::new().unwrap();
+        assert_eq!(project_eval_settings(dir.path()), EvalSettings::default());
+
+        let manifest = dir.path().join("beamtalk.toml");
+        let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n";
+        std::fs::write(
+            &manifest,
+            format!("{package}[eval]\nmax-heap-mb = 64\nmax-output-mb = 0\n"),
+        )
+        .unwrap();
+        let settings = project_eval_settings(dir.path());
+        assert_eq!(settings.max_heap_mb, Some(64));
+        assert_eq!(settings.max_output_mb, Some(0));
+        assert!(project_eval_limits_fragment(dir.path()).contains("eval_max_heap_mb, 64"));
+
+        // A bad value must not keep the workspace from starting.
+        std::fs::write(
+            &manifest,
+            format!("{package}[eval]\nmax-heap-mb = \"lots\"\n"),
+        )
+        .unwrap();
+        assert_eq!(project_eval_settings(dir.path()), EvalSettings::default());
+    }
+
+    /// BT-5418: a configured limit is set (persistently) before the workspace
+    /// starts; an unset one is left to the workspace default.
+    #[test]
+    fn eval_limits_fragment_sets_only_the_configured_limits() {
+        assert_eq!(eval_limits_fragment(None, None), "");
+        assert_eq!(
+            eval_limits_fragment(Some(0), Some(4)),
+            "application:set_env(beamtalk_workspace, eval_max_heap_mb, 0, [{persistent, true}]), \
+             application:set_env(beamtalk_workspace, eval_max_output_mb, 4, [{persistent, true}]), "
+        );
+        assert!(!eval_limits_fragment(None, Some(1)).contains("eval_max_heap_mb"));
+    }
     use std::path::PathBuf;
 
     #[test]

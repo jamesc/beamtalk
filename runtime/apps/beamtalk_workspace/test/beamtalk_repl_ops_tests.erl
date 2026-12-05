@@ -27,11 +27,64 @@ the same JSON the WebSocket transport returns via `handle_op/4`.
 %% dispatch/4 — term shapes (no JSON in the core path)
 %%====================================================================
 
+%% BT-5727: the one access check. An op runs only for a grant holding its
+%% class; an op the table does not name is unknown, never permitted.
+check_access_test_() ->
+    [
+        ?_assertEqual(ok, beamtalk_repl_ops:check_access(<<"git-status">>, [read])),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = permission_denied}},
+            beamtalk_repl_ops:check_access(<<"git-commit">>, [read])
+        ),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = permission_denied}},
+            beamtalk_repl_ops:check_access(<<"kill">>, [read, execute])
+        ),
+        ?_assertEqual(ok, beamtalk_repl_ops:check_access(<<"kill">>, [admin])),
+        ?_assertMatch(
+            {error, #beamtalk_error{kind = unknown_op}},
+            beamtalk_repl_ops:check_access(<<"no-such-op">>, [read, execute, admin])
+        )
+    ].
+
+%% `request/4` refuses an op outside the caller's grant before it runs.
+request_with_read_grant_refuses_execute_op_test() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = permission_denied}},
+        beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"1 + 1">>}, self(), [read])
+    ).
+
+parse_grant_test_() ->
+    [
+        ?_assertEqual({ok, [read, execute, admin]}, beamtalk_repl_ops:parse_grant(undefined)),
+        ?_assertEqual({ok, [read]}, beamtalk_repl_ops:parse_grant([<<"read">>, <<"read">>])),
+        ?_assertEqual(error, beamtalk_repl_ops:parse_grant([])),
+        ?_assertEqual(error, beamtalk_repl_ops:parse_grant([<<"write">>])),
+        ?_assertEqual(error, beamtalk_repl_ops:parse_grant(<<"read">>))
+    ].
+
 dispatch_eval_empty_code_returns_error_term_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
     %% Empty code short-circuits before touching the session pid.
     Result = beamtalk_repl_ops:dispatch(<<"eval">>, #{<<"code">> => <<>>}, Msg, self()),
     ?assertMatch({error, #beamtalk_error{}}, Result).
+
+%% BT-5728: `dispatch_async/5` routes through the op table to an op's
+%% `handle_async/5`; eval streams, an op without one is refused as unknown.
+dispatch_async_routes_eval_and_refuses_non_streaming_ops_test() ->
+    Msg = beamtalk_test_repl:make_msg(<<"eval">>, <<"id-1">>, undefined),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = empty_expression}},
+        beamtalk_repl_ops:dispatch_async(<<"eval">>, #{<<"code">> => <<>>}, Msg, self(), self())
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = unknown_op}},
+        beamtalk_repl_ops:dispatch_async(<<"actors">>, #{}, Msg, self(), self())
+    ),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = unknown_op}},
+        beamtalk_repl_ops:dispatch_async(<<"no-such-op">>, #{}, Msg, self(), self())
+    ).
 
 dispatch_actors_returns_actors_term_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"actors">>, <<"id-1">>, undefined),

@@ -184,6 +184,24 @@ new_class_compile(Source, TargetPath, AbsPath, Mode) ->
     string(), string(), string(), binary(), [map()], atom(), log | no_log
 ) -> {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
 new_class_validate_and_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode) ->
+    %% BT-5724: the "not loaded yet" check, the install and the source write
+    %% under the classes' edit locks, so two creates of one class (or a create
+    %% racing a file load of it) run one after the other.
+    beamtalk_workspace_class_lock:with_classes(
+        beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+        fun() ->
+            new_class_validate_and_install_locked(
+                Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
+            )
+        end
+    ).
+
+-spec new_class_validate_and_install_locked(
+    string(), string(), string(), binary(), [map()], atom(), log | no_log
+) -> {ok, [#beamtalk_object{}]} | {error, #beamtalk_error{}}.
+new_class_validate_and_install_locked(
+    Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, Mode
+) ->
     case declared_class_name(ClassNames) of
         {error, _} = NameErr ->
             NameErr;
@@ -229,10 +247,7 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
                     %% against the new class resolve their span (mirrors the file-load path).
                     lists:foreach(
                         fun(#{name := Name}) ->
-                            beamtalk_workspace_meta:set_class_source(
-                                beamtalk_repl_loader_support:normalize_class_source_key(Name),
-                                Source
-                            )
+                            beamtalk_repl_loader_support:store_class_source(Name, Source)
                         end,
                         ClassNames
                     ),
@@ -260,6 +275,9 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
                     {error, StructuredError};
+                [] when is_record(LoadReason, beamtalk_error) ->
+                    %% A load error that explains itself (BT-5724).
+                    {error, LoadReason};
                 [] ->
                     {error,
                         new_class_error(

@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 
 use crate::commands::cookie_env;
 
-use beamtalk_cli::repl_startup::{BeamPaths, beam_pa_args, pa_args};
+use beamtalk_cli::repl_startup::{BeamPaths, ErlSpawnDir, beam_pa_args, pa_args};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -31,7 +31,10 @@ use std::os::unix::process::CommandExt as _;
 /// # Security hardening
 ///
 /// - **Environment allowlist**: `env_clear()` prevents leaking sensitive env vars
-///   (`AWS_*`, `DATABASE_URL`, `SSH_AUTH_SOCK`, etc.) to the BEAM node.
+///   (`AWS_*`, `DATABASE_URL`, `SSH_AUTH_SOCK`, etc.) to the BEAM node. With
+///   `caller_env` (`beamtalk run .`, BT-5389) the node is the user's own
+///   service and gets the caller's environment instead, less the variables
+///   that change how it boots ([`is_node_boot_var`]).
 /// - **Cookie from a private home** (BT-5126, BT-5185): `-setcookie`,
 ///   `ERL_AFLAGS` and `-args_file` all expand into the emulator's argv, so the
 ///   node boots with its cookie read from `cookie_home` (a private directory
@@ -47,6 +50,7 @@ pub(super) fn build_detached_node_command(
     extra_code_paths: &[PathBuf],
     eval_cmd: &str,
     project_root: &Path,
+    caller_env: bool,
 ) -> Command {
     let (node_flag, node_arg) = if let Some((_local, host)) = node_name.split_once('@') {
         if host.contains('.') {
@@ -84,11 +88,32 @@ pub(super) fn build_detached_node_command(
     // Add extra code paths (e.g. package ebin from auto-compile)
     cmd.args(pa_args(extra_code_paths));
 
-    cmd.arg("-eval").arg(cookie_env::restore_then(eval_cmd));
+    // BT-5756: the node is spawned outside the project and moves into it
+    // first thing, so an epmd it starts does not hold the project directory
+    // open on Windows (`ErlSpawnDir`).
+    let spawn_dir = ErlSpawnDir::for_project(project_root);
+    cmd.arg("-eval").arg(cookie_env::restore_then(&format!(
+        "{}{eval_cmd}",
+        spawn_dir.enter_fragment()
+    )));
 
     // Security: clear inherited environment, then allowlist only required vars.
     // Prevents leaking AWS_*, DATABASE_URL, SSH_AUTH_SOCK, etc.
     cmd.env_clear();
+
+    // BT-5389: a `run .` service is configured through its environment
+    // (`PORT=8080 beamtalk run .`), as a script run is. The allowlisted
+    // variables below are set again on top, to the same values. The node is
+    // the project's persistent workspace, so whoever attaches to it later
+    // (only the same user, with its cookie) can read these through
+    // `System getEnv:`, as the service itself can.
+    if caller_env {
+        for (name, value) in std::env::vars_os() {
+            if !is_node_boot_var(&name) {
+                cmd.env(name, value);
+            }
+        }
+    }
 
     // Erlang needs PATH to find epmd and other tools
     if let Ok(path) = std::env::var("PATH") {
@@ -98,17 +123,9 @@ pub(super) fn build_detached_node_command(
     if let Ok(home) = std::env::var("HOME") {
         cmd.env("HOME", home);
     }
-    // BT-5027: the CLI derives the workspace directory from `BEAMTALK_HOME`
-    // (`beamtalk_env::beamtalk_root_dir`), and the node resolves its `port`
-    // file the same way (`beamtalk_platform:beamtalk_root_dir/0`). Without this
-    // the node falls back to `$HOME/.beamtalk`, writes the port file somewhere
-    // the CLI never looks, and startup times out. A path, not a secret. An
-    // empty value is treated as unset by both resolvers, so it is not forwarded.
-    if let Ok(root) = std::env::var("BEAMTALK_HOME")
-        && !root.is_empty()
-    {
-        cmd.env("BEAMTALK_HOME", root);
-    }
+    // BT-5027, BT-5658: the node writes its `port` file where the CLI waits
+    // for it only if both resolve the same `~/.beamtalk`; hand it ours.
+    cookie_env::pin_beamtalk_root(&mut cmd);
     // Keep Erlang distribution off untrusted networks by default (ADR 0091
     // Decision 5) — see `beamtalk_workspace::pin_epmd_loopback`'s doc
     // comment for the full rationale, shared with
@@ -150,7 +167,7 @@ pub(super) fn build_detached_node_command(
         }
     }
 
-    cmd.current_dir(project_root)
+    cmd.current_dir(spawn_dir.cwd())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -168,16 +185,23 @@ pub(super) fn build_detached_node_command(
     // Security: set umask and create new session for proper daemon behavior
     #[cfg(unix)]
     {
-        // SAFETY: setsid() and umask() are async-signal-safe per POSIX.
-        // They are safe to call in pre_exec (between fork and exec).
+        // Computed here, in the parent: listing `/dev/fd` allocates, which
+        // the forked child must not do.
+        let highest_fd = highest_open_fd();
+        // SAFETY: setsid(), umask() and fcntl() are async-signal-safe per
+        // POSIX, and getrlimit() is a plain system call that does not
+        // allocate. They are safe to call in pre_exec (between fork and exec).
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 // Restrictive umask: workspace files are owner-only (0077)
                 libc::umask(0o077);
                 // New session: fully detach from controlling terminal.
                 // Note: -detached already calls setsid() internally; this is
                 // harmless (returns EPERM) but we need pre_exec for umask anyway.
                 libc::setsid();
+                // BT-5739: the node outlives this CLI, so it must not keep
+                // any descriptor the CLI inherited from its caller.
+                mark_inherited_fds_cloexec(highest_fd);
                 Ok(())
             });
         }
@@ -199,6 +223,118 @@ pub(super) fn build_detached_node_command(
     cmd
 }
 
+/// Descriptor numbers [`mark_inherited_fds_cloexec`] checks at least, in
+/// the child, whatever the parent saw: up to the descriptor limit, capped.
+#[cfg(unix)]
+const FD_SCAN_CAP: libc::c_int = 65_536;
+
+/// The highest file descriptor open in this process when the command is
+/// built, so an inherited descriptor above [`FD_SCAN_CAP`] is still marked.
+///
+/// Reads the live descriptor table (`/proc/self/fd` on Linux, `/dev/fd`
+/// elsewhere; on macOS `/dev/fd` is the live fdescfs). Returns 2 when the
+/// listing cannot be read or shows nothing above stderr (a static devfs
+/// `/dev/fd` lists only 0-2); the child's own limit-based bound covers that.
+#[cfg(unix)]
+fn highest_open_fd() -> libc::c_int {
+    let dir = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
+                .max()
+        })
+        .unwrap_or(2)
+}
+
+/// The soft `RLIMIT_NOFILE`, capped at [`FD_SCAN_CAP`]: no descriptor can be
+/// opened at or above the soft limit, so this bounds any descriptor another
+/// thread opened after [`highest_open_fd`] ran. Called in the forked child:
+/// `getrlimit` is a plain system call and does not allocate.
+#[cfg(unix)]
+fn fd_limit_in_child() -> libc::c_int {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only to `lim`, which is a valid rlimit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+        return FD_SCAN_CAP;
+    }
+    libc::c_int::try_from(lim.rlim_cur).map_or(FD_SCAN_CAP, |n| n.min(FD_SCAN_CAP))
+}
+
+/// Mark every descriptor from 3 up close-on-exec, so the detached node starts
+/// with only stdin, stdout and stderr (BT-5739). The bound is the larger of
+/// `highest_fd` (what the parent saw open) and [`fd_limit_in_child`], taken
+/// in the child after the fork, so a pipe another thread opened in between,
+/// not yet close-on-exec, is covered too.
+///
+/// A descriptor this CLI inherited without `FD_CLOEXEC` would otherwise stay
+/// open in the node for its whole life. The case that hung macOS CI: the
+/// caller's `Command::output()` stdout pipe. On macOS Rust's std creates a
+/// pipe with `pipe()` and sets `FD_CLOEXEC` in a second call, so another
+/// thread's concurrent spawn can inherit the write end. When that spawn is
+/// `workspace create --background`, the node held the write end and the
+/// caller's `output()` never saw EOF until the node stopped.
+///
+/// Marks the descriptors rather than closing them: std's exec-error pipe
+/// (already close-on-exec) must stay usable if the exec fails. Runs in the
+/// forked child, so it calls only `getrlimit` and `fcntl`, neither of which
+/// allocates or takes a lock; on a
+/// descriptor that is not open `fcntl` fails with `EBADF`, which is ignored.
+#[cfg(unix)]
+fn mark_inherited_fds_cloexec(highest_fd: libc::c_int) {
+    for fd in 3..=highest_fd.max(fd_limit_in_child() - 1) {
+        // SAFETY: fcntl on any integer is defined; an unopened fd is EBADF.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+}
+
+/// Variables a node started with `caller_env` still does not inherit: they
+/// decide how the node boots, which the CLI sets itself (BT-5389).
+///
+/// - [`beamtalk_workspace::ERL_ARGV_ENV_VARS`] expand into the emulator's
+///   argv, where a `-setcookie` or `-sname` would replace the workspace's
+///   private cookie or name (BT-5126; `cookie_env`);
+/// - `ERL_LIBS` and `ERL_COMPILER_OPTIONS` would put other code on the
+///   node's path and change how it compiles REPL and hot-reloaded code, which
+///   no other workspace sees;
+/// - `ERL_ROOTDIR` picks the runtime the `erl` script starts, and
+///   `ERL_INETRC` its inet configuration (`ROOTDIR`, `BINDIR`, `EMU` and
+///   `PROGNAME` need no filtering: the script always sets them itself);
+/// - `BEAMTALK_COOKIE_HOME` and `BEAMTALK_ORIG_*` belong to the private
+///   cookie home; [`cookie_env::CookieHome::apply_cleared`] sets them.
+pub(super) fn is_node_boot_var(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    // Windows environment names are case-insensitive.
+    let name = if cfg!(windows) {
+        std::borrow::Cow::Owned(name.to_ascii_uppercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    let name = name.as_ref();
+    beamtalk_workspace::ERL_ARGV_ENV_VARS.contains(&name)
+        || matches!(
+            name,
+            "ERL_LIBS" | "ERL_COMPILER_OPTIONS" | "ERL_ROOTDIR" | "ERL_INETRC"
+        )
+        || name == cookie_env::COOKIE_HOME_ENV
+        || name.starts_with(cookie_env::ORIG_PREFIX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +344,10 @@ mod tests {
 
     /// Helper: build a test command and return its env vars and args.
     fn build_test_command() -> Command {
+        build_test_command_with(false)
+    }
+
+    fn build_test_command_with(caller_env: bool) -> Command {
         let tmp = std::env::temp_dir();
         let beam_dir = tmp.join("test_beam");
         let paths = beamtalk_cli::repl_startup::BeamPaths {
@@ -229,7 +369,98 @@ mod tests {
             &[],
             "ok.",
             &tmp,
+            caller_env,
         )
+    }
+
+    /// BT-5756 / BT-5757 (uat repl.startup EBUSY on Windows): the node is not
+    /// spawned in the project, so an epmd it starts (which keeps the spawn's
+    /// cwd on Windows and outlives the node) does not hold the project
+    /// directory; the node moves into the project before anything else.
+    #[test]
+    fn node_is_spawned_outside_the_project_and_enters_it_at_boot() {
+        let project = tempfile::TempDir::new().unwrap();
+        let beam_dir = project.path().join("beam");
+        let paths = beamtalk_cli::repl_startup::beam_paths(&beam_dir);
+        let cmd = build_detached_node_command(
+            "test_node@localhost",
+            &cookie_env::CookieHome::new("test-cookie").unwrap(),
+            &paths,
+            &[],
+            "ok.",
+            project.path(),
+            false,
+        );
+        let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
+        assert!(
+            !cwd.starts_with(project.path()),
+            "erl must not be spawned inside the project: {}",
+            cwd.display()
+        );
+        assert_eq!(
+            cwd.parent(),
+            None,
+            "spawned at a filesystem root: {}",
+            cwd.display()
+        );
+        let eval = cmd
+            .get_args()
+            .skip_while(|a| *a != OsStr::new("-eval"))
+            .nth(1)
+            .expect("an -eval argument")
+            .to_string_lossy()
+            .into_owned();
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(project.path());
+        assert!(
+            !enter.enter_fragment().is_empty()
+                && eval.contains(&format!("{}ok.", enter.enter_fragment())),
+            "the node must enter the project before its startup code: {eval}"
+        );
+    }
+
+    /// BT-5389 (uat J3): `beamtalk run .` starts its service in a node that
+    /// sees the caller's environment (`PORT=4517 beamtalk run .`), less the
+    /// variables that would change how the node boots. Any other workspace
+    /// keeps the allowlist.
+    #[test]
+    #[serial_test::serial(env_var)]
+    fn caller_env_reaches_a_run_service_but_not_boot_vars() {
+        // SAFETY: serialized via #[serial(env_var)]; removed before returning.
+        unsafe {
+            std::env::set_var("PORT", "4517");
+            std::env::set_var("ERL_AFLAGS", "-setcookie leaked");
+            std::env::set_var("ERL_ROOTDIR", "/elsewhere/erlang");
+            std::env::set_var("BEAMTALK_ORIG_HOME", "set:/elsewhere");
+        }
+        let service = build_test_command_with(true);
+        let workspace = build_test_command_with(false);
+        // SAFETY: see above.
+        unsafe {
+            std::env::remove_var("PORT");
+            std::env::remove_var("ERL_AFLAGS");
+            std::env::remove_var("ERL_ROOTDIR");
+            std::env::remove_var("BEAMTALK_ORIG_HOME");
+        }
+
+        assert_eq!(env_of(&service, "PORT").as_deref(), Some("4517"));
+        assert_eq!(env_of(&workspace, "PORT"), None, "the allowlist holds");
+        for cmd in [&service, &workspace] {
+            assert_eq!(env_of(cmd, "ERL_AFLAGS"), None, "argv flags never pass");
+            assert_eq!(env_of(cmd, "ERL_ROOTDIR"), None, "nor the runtime choice");
+            // The cookie home records the real HOME, not the caller's
+            // `BEAMTALK_ORIG_HOME`.
+            assert_ne!(
+                env_of(cmd, "BEAMTALK_ORIG_HOME").as_deref(),
+                Some("set:/elsewhere")
+            );
+            assert!(env_of(cmd, cookie_env::COOKIE_HOME_ENV).is_some());
+        }
+        #[cfg(unix)]
+        assert_eq!(
+            env_of(&service, "ERL_EPMD_ADDRESS"),
+            env_of(&workspace, "ERL_EPMD_ADDRESS"),
+            "the epmd pin is unchanged"
+        );
     }
 
     #[test]
@@ -298,9 +529,16 @@ mod tests {
             args.contains(&OsStr::new("-eval")),
             "must include -eval arg"
         );
+        // The home restore, then the move into the project (BT-5756), then
+        // the eval command.
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(&std::env::temp_dir());
+        let expected = format!(
+            "beamtalk_cookie_home:restore(), {}ok.",
+            enter.enter_fragment()
+        );
         assert!(
-            args.contains(&OsStr::new("beamtalk_cookie_home:restore(), ok.")),
-            "must include the eval command, prefixed by the home restore"
+            args.contains(&OsStr::new(&expected)),
+            "must include the eval command, prefixed by the home restore: {args:?}"
         );
     }
 
@@ -355,6 +593,7 @@ mod tests {
             &[],
             "ok.",
             &tmp,
+            false,
         )
     }
 
@@ -431,6 +670,7 @@ mod tests {
             &extra,
             "ok.",
             &tmp,
+            false,
         );
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
 
@@ -497,28 +737,38 @@ mod tests {
             build_test_command()
         };
 
-        assert_eq!(
-            env_of(&cmd, "BEAMTALK_HOME").as_deref(),
-            Some("/opt/custom/beamtalk-home")
-        );
+        let expected = std::path::absolute("/opt/custom/beamtalk-home").unwrap();
+        assert_eq!(env_of(&cmd, "BEAMTALK_HOME").as_deref(), expected.to_str());
     }
 
     #[test]
     #[serial_test::serial(env_var)]
-    fn unset_or_empty_beamtalk_home_is_not_forwarded() {
-        // Empty is treated as unset by both resolvers (conformance fixture), so
-        // forwarding it would only add noise. See the note above on why this
-        // goes through `BeamtalkHomeOverride` (BT-5272).
-        let unset = {
+    fn unset_or_empty_beamtalk_home_hands_the_node_the_cli_resolved_root() {
+        // BT-5658: with no override the node still gets the root the CLI
+        // resolved (`<home>/.beamtalk`), so a node whose own home resolution
+        // differs (Windows: Erlang reads `HOME`, Rust the profile folder)
+        // writes its port file where the CLI waits for it. Empty is treated
+        // as unset by both resolvers (conformance fixture). See the note
+        // above on why this goes through `BeamtalkHomeOverride` (BT-5272).
+        let (unset, expected) = {
             let _home = BeamtalkHomeOverride::with_value(None);
-            build_test_command()
+            (
+                build_test_command(),
+                beamtalk_env::beamtalk_root_dir().map(|p| {
+                    std::path::absolute(p)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                }),
+            )
         };
         let empty = {
             let _home = BeamtalkHomeOverride::with_value(Some(std::ffi::OsStr::new("")));
             build_test_command()
         };
 
-        assert_eq!(env_of(&unset, "BEAMTALK_HOME"), None);
-        assert_eq!(env_of(&empty, "BEAMTALK_HOME"), None);
+        assert!(expected.is_some(), "test machine has a home directory");
+        assert_eq!(env_of(&unset, "BEAMTALK_HOME"), expected);
+        assert_eq!(env_of(&empty, "BEAMTALK_HOME"), expected);
     }
 }

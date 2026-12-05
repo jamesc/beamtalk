@@ -2028,7 +2028,7 @@ do_eval_standalone_method_definition() ->
 %%====================================================================
 %% do_dispatch/5 (connected-mode `beamtalk run` entry
 %% dispatch): success (unary + keyword), Program exit:, a wrapped runtime
-%% exception, and resolve_entry/2's remaining error branches.
+%% exception, and resolve_entry/3's remaining error branches.
 %%====================================================================
 
 do_dispatch_unary_success() ->
@@ -2093,7 +2093,7 @@ do_dispatch_runtime_exception() ->
 
 do_dispatch_class_not_loaded() ->
     %% `ok` already exists as an atom (it is used everywhere in this test
-    %% suite) but names no loaded class — resolve_entry/2's whereis_class
+    %% suite) but names no loaded class — resolve_entry/3's whereis_class
     %% `undefined` branch, distinct from an atom that does not exist at all.
     Result = beamtalk_repl_eval:do_dispatch(<<"ok">>, <<"run">>, [], undefined, state0()),
     ?assertMatch({error, #beamtalk_error{kind = class_not_found}, <<>>, [], _}, Result).
@@ -2281,8 +2281,8 @@ emit_remove_change_entry_delegates() ->
     ?assertMatch({warning, <<"The change is live", _/binary>>}, Result).
 
 %%====================================================================
-%% reload_file/1 (disk-revert reload): the success path,
-%% which also exercises repopulate_class_sources/2 and class_name_binaries/1.
+%% reload_file/1 (disk-revert reload): the success path, which also exercises
+%% class_name_binaries/1. The reload itself records the class source (BT-5724).
 %%====================================================================
 
 reload_file_success() ->
@@ -2291,7 +2291,7 @@ reload_file_success() ->
     Result = beamtalk_repl_eval:reload_file(Path),
     file:delete(Path),
     ?assertMatch({ok, [<<"EvalReloadFileCls">>]}, Result),
-    %% repopulate_class_sources/2 recorded the freshly-read source text.
+    %% The reload recorded the compiled file as the stored source.
     ?assertMatch(
         Src when is_list(Src),
         beamtalk_workspace_meta:get_class_source(<<"EvalReloadFileCls">>)
@@ -2322,42 +2322,6 @@ class_name_binaries_filters_unrecognised_test() ->
             #{name => 'Foo'}, #{}, #{name => <<"Bar">>}
         ])
     ).
-
-%%====================================================================
-%% repopulate_class_sources/2: a read failure is
-%% non-fatal, and a successful read seeds the workspace_meta source cache
-%% for each named class, skipping entries with no recognisable name.
-%%====================================================================
-
-repopulate_class_sources_read_failure_is_noop_test() ->
-    ?assertEqual(
-        ok,
-        beamtalk_repl_eval:repopulate_class_sources(
-            "/nonexistent/bt3337_repopulate.bt", [#{name => 'DoesNotMatter'}]
-        )
-    ).
-
-repopulate_class_sources_success_test() ->
-    %% A standalone workspace_meta instance, mirroring
-    %% handle_method_definition_with_source_compile_fail_test/0 above — this
-    %% test does not run inside the eval_success_test_/0 fixture.
-    beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
-    {ok, WsPid} = beamtalk_workspace_meta:start_link(#{
-        workspace_id => <<"repopulate_test_ws">>,
-        project_path => undefined,
-        created_at => erlang:system_time(second)
-    }),
-    Path = filename:join(beamtalk_test_fs:base_dir(), "bt3337_repopulate_sources_test.bt"),
-    ok = file:write_file(Path, <<"Actor subclass: RepopulatedCls\n  v => 1\n">>),
-    Result = beamtalk_repl_eval:repopulate_class_sources(
-        Path, [#{name => 'RepopulatedCls'}, #{}]
-    ),
-    file:delete(Path),
-    ?assertEqual(ok, Result),
-    Src = beamtalk_workspace_meta:get_class_source(<<"RepopulatedCls">>),
-    gen_server:stop(WsPid),
-    ?assert(is_list(Src)),
-    ?assertNotEqual(nomatch, string:find(Src, "RepopulatedCls")).
 
 %%====================================================================
 %% announce_binding_changed payload (ADR 0093 §2)
@@ -2458,19 +2422,19 @@ do_dispatch_class_not_found_test() ->
     {error, #beamtalk_error{message = Msg}, _, _, _} = Result,
     ?assert(binary:match(element(2, Msg), <<"NoSuchClassBT2691">>) =/= nomatch).
 
-%% resolve_entry/2 against the live image: a loaded class + an existing selector
+%% resolve_entry/3 against the live image: a loaded class + an existing selector
 %% yields `{ok, {class, ClassPid}, SelectorAtom}` (the inputs `class_send/3`
 %% consumes).
 resolve_entry_loaded_class() ->
     ?assert(beamtalk_runtime_api:whereis_class('ErlangModule') =/= undefined),
     Result = beamtalk_repl_eval:resolve_entry(
-        <<"ErlangModule">>, <<"doesNotUnderstand:args:">>
+        <<"ErlangModule">>, <<"doesNotUnderstand:args:">>, connect
     ),
     ?assertMatch({ok, {class, Pid}, 'doesNotUnderstand:args:'} when is_pid(Pid), Result),
     %% An unknown class is still a structured class_not_found error here.
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found}},
-        beamtalk_repl_eval:resolve_entry(<<"NoSuchClassBT2691">>, <<"main:">>)
+        beamtalk_repl_eval:resolve_entry(<<"NoSuchClassBT2691">>, <<"main:">>, connect)
     ).
 
 %% BT-3612 / ADR 0125 §1.1's headline example, verbatim: `rpc "Beamtalk
@@ -2480,7 +2444,7 @@ resolve_entry_loaded_class() ->
 dispatch_sync_beamtalk_singleton() ->
     ?assertMatch(
         {ok, {class, _}, releaseInfo},
-        beamtalk_repl_eval:resolve_entry(<<"Beamtalk">>, <<"releaseInfo">>)
+        beamtalk_repl_eval:resolve_entry(<<"Beamtalk">>, <<"releaseInfo">>, connect)
     ),
     ?assertMatch(
         {ok, #{release := nil}},

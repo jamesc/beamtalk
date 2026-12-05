@@ -540,9 +540,9 @@ on a finite stream. The fold drains the stream before the block runs, so an earl
 `^` exit or a raise partway, or an infinite stream, differs from the pure send
 (which stops pulling); only `Stream` is exempt, as the one stdlib class known to
 be eager here.
-The allowlist's limit: it is checked only for a map-backed object (a `Collection`
-or a class instance); a receiver that is a raw List, tuple or other primitive
-never gets here (`guard_species_rebuild/3` passes it).
+`beamtalk_collection:guard_species_rebuild/3` checks it for every receiver kind
+(BT-5770), map-backed or not, except a raw List (folded directly) and an Array
+or Set (rebuilt by `from_list_like/2`).
 """.
 -spec foldsOverDoFromName(atom(), atom()) -> boolean().
 foldsOverDoFromName('Stream', 'inject:into:') ->
@@ -1416,6 +1416,16 @@ classRemoveFromSystemByName(ClassName) ->
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
+    %% BT-5743: the whole removal, through dropping the stored source, holds
+    %% the class's workspace edit lock, so a method save or load of it runs
+    %% wholly before (and is removed) or after (and finds no class), never
+    %% re-installing the class after it was removed.
+    beamtalk_workspace_callback:with_class_edit_lock(ClassName, fun() ->
+        remove_from_system_locked(ClassName)
+    end).
+
+-spec remove_from_system_locked(atom()) -> 'nil'.
+remove_from_system_locked(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),

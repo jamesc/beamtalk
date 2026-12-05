@@ -21,6 +21,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "SPDX-License-Identifier: Apache-2.0",
@@ -30,6 +31,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Test future feature: pattern matching",
@@ -39,6 +41,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Match expressions with destructuring and guards",
@@ -48,6 +51,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "NOTE: This feature is not yet implemented - test documents expected behavior",
@@ -57,6 +61,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Simple value matching",
@@ -66,6 +71,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,

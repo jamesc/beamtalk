@@ -119,3 +119,15 @@ to_existing_atom_never_creates_an_atom_test() ->
         lists:seq(1, 200)
     ),
     ?assert(erlang:system_info(atom_count) - Before < 50).
+
+utf8_prefix_keeps_short_valid_text_test() ->
+    ?assertEqual(<<"abc">>, beamtalk_text:utf8_prefix(<<"abc">>, 3)),
+    ?assertEqual(<<>>, beamtalk_text:utf8_prefix(<<>>, 4)).
+
+utf8_prefix_cuts_on_a_character_boundary_test() ->
+    %% "é" is two bytes: a 4-byte cut of "aéé" keeps "aé" and drops the half "é".
+    ?assertEqual(<<"aé"/utf8>>, beamtalk_text:utf8_prefix(<<"aéé"/utf8>>, 4)),
+    ?assertEqual(<<"a">>, beamtalk_text:utf8_prefix(<<"aéé"/utf8>>, 2)).
+
+utf8_prefix_stops_before_an_invalid_byte_test() ->
+    ?assertEqual(<<"ab">>, beamtalk_text:utf8_prefix(<<"ab", 255, "cd">>, 10)).

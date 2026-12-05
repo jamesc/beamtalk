@@ -49,6 +49,11 @@ beamtalk-language-service = { workspace = true, features = ["serde"] }
 # tools use its project-root discovery directly.
 beamtalk-project.workspace = true
 
+# why: BT-5411 — `--start` runs the `beamtalk` beside this binary (same
+# install) rather than the first on PATH; the shared leaf's `sibling_binary`
+# is the one rule for that.
+beamtalk-env.workspace = true
+
 # why: shares manifest parsing / build-layout / dependency-class resolution
 # with `beamtalk lint` so the offline `lint` and `diagnostic_summary` tools
 # resolve git/path dependency classes the same way (BT-2823)
@@ -62,6 +67,9 @@ camino.workspace = true
 
 # Shared workspace utilities (ID generation, port/cookie file I/O)
 beamtalk-workspace.workspace = true
+# why: BT-5376 -- keep our stdio out of the `beamtalk repl` / workspace node
+# that `--start` launches, so a caller's pipe never stays open after us (Windows)
+beamtalk-process.workspace = true
 
 # why: the platform home directory (`USERPROFILE` on Windows, not only `HOME`)
 # for the path policy's refuse-home guard (BT-5185)
@@ -82,9 +90,6 @@ beamtalk-examples.workspace = true
 # why: SHA-256 hashing for search telemetry query_hash field
 sha2.workspace = true
 
-# why: BT-5188 — a fresh random challenge per connection for the workspace
-# identity check (`handshake::identify_request`) made before the cookie is sent
-rand.workspace = true
 
 [dev-dependencies]
 # why: RAII temp-dir cleanup for test fixtures (auto-removes on panic, unlike

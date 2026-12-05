@@ -19,7 +19,8 @@ mod native;
 
 pub use git_url::{
     ALLOW_INSECURE_GIT_ENV, check_git_transport, insecure_git_allowed, is_plaintext_git_url,
-    redact_url_credentials, validate_git_url, validate_registry_release_url,
+    redact_url_credentials, validate_git_reference, validate_git_url,
+    validate_registry_release_url,
 };
 pub use hex::hex_constraint_matches;
 pub use native::{
@@ -90,6 +91,44 @@ pub struct Manifest {
     /// Use [`parse_manifest_full`] to get a validated [`ReleaseConfig`].
     #[serde(default)]
     release: Option<toml::Value>,
+    /// The optional `[eval]` section: limits a workspace started for
+    /// this project applies to each evaluation (BT-5418).
+    #[serde(default)]
+    eval: Option<EvalSettings>,
+}
+
+/// The `[eval]` section of `beamtalk.toml` (BT-5418).
+///
+/// Per-evaluation resource limits for a workspace started for this project.
+/// A limit that is reached stops that evaluation with a `resource_limit`
+/// error; the workspace keeps running. `0` means unlimited. The workspace
+/// reads them when it starts, so a change takes effect at its next start.
+///
+/// ```toml
+/// [eval]
+/// max-heap-mb = 512
+/// max-output-mb = 16
+/// ```
+#[derive(Debug, Deserialize, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct EvalSettings {
+    /// The heap (and stack) one evaluation's process may grow to, in MB.
+    /// `None` uses the workspace default (512 MB).
+    pub max_heap_mb: Option<u32>,
+    /// The output (Transcript and stdout) one evaluation may write, in MB.
+    /// `None` uses the workspace default (16 MB).
+    pub max_output_mb: Option<u32>,
+}
+
+/// The `[eval]` settings of the manifest at `path` (BT-5418); the
+/// defaults when the section is absent.
+///
+/// # Errors
+///
+/// Returns an error if the manifest cannot be read or parsed, including a
+/// key in `[eval]` that is unknown or not a non-negative integer.
+pub fn read_eval_settings(path: &Utf8Path) -> Result<EvalSettings> {
+    Ok(parse_manifest_raw(path)?.eval.unwrap_or_default())
 }
 
 /// The `[registry]` section of `beamtalk.toml`.
@@ -601,11 +640,42 @@ pub fn parse_dependency_manifest_full(path: &Utf8Path) -> Result<ParsedManifest>
     let (manifest, ignored) = deserialize_ignoring_unknown_keys(&content)
         .wrap_err_with(|| format!("Failed to parse manifest '{path}'"))?;
     for key in ignored {
-        if first_unknown_key_warning(path, &key) {
-            tracing::warn!("Ignoring unknown key `{key}` in dependency manifest '{path}'");
-        }
+        warn_once(
+            path,
+            &key,
+            &format!("Ignoring unknown key `{key}` in dependency manifest '{path}'"),
+        );
     }
     parsed_from_raw(manifest, path, true)
+}
+
+/// Where dependency-manifest leniency warnings go (BT-5785): by default a
+/// `tracing::warn!` event, which a long-lived host (LSP, MCP server) routes
+/// through its own logging setup. The `beamtalk` CLI installs a sink that
+/// prints a plain `warning:` line on stderr ([`set_manifest_warning_sink`]),
+/// because it installs a `tracing` subscriber only under `-v`/`RUST_LOG`, and
+/// docs/beamtalk-packages.md promises a visible warning per dependency and
+/// key.
+static WARNING_SINK: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Route this process's dependency-manifest leniency warnings (unknown keys,
+/// an ignored invalid section) to `sink` instead of `tracing`. Only the first
+/// call takes effect; call it once, at startup, before any manifest is read.
+pub fn set_manifest_warning_sink(sink: fn(&str)) {
+    let _ = WARNING_SINK.set(sink);
+}
+
+/// Emit `message` through the warning sink, unless the warning for `key` in
+/// the dependency manifest at `path` was already emitted by this process
+/// (see [`first_unknown_key_warning`]).
+fn warn_once(path: &Utf8Path, key: &str, message: &str) {
+    if first_unknown_key_warning(path, key) {
+        if let Some(sink) = WARNING_SINK.get() {
+            sink(message);
+        } else {
+            tracing::warn!("{message}");
+        }
+    }
 }
 
 /// Whether the unknown-key warning for `key` in the dependency manifest at
@@ -683,7 +753,7 @@ fn deserialize_ignoring_unknown_keys(content: &str) -> Result<(Manifest, Vec<Str
             }
             line_end
         };
-        dropped.push(key.to_string());
+        dropped.push(key_bare.to_string());
         text.replace_range(line_start..remove_end, "");
     }
 }
@@ -698,9 +768,16 @@ fn lenient_section<T: Default>(
 ) -> Result<T> {
     match parsed {
         Err(e) if dependency => {
-            if first_unknown_key_warning(path, section) {
-                tracing::warn!("Ignoring {section} in dependency manifest '{path}': {e:?}");
-            }
+            warn_once(
+                path,
+                section,
+                // The root cause alone, on one line: `{e:?}` would render
+                // miette's multi-line graphical report into a warning.
+                &format!(
+                    "Ignoring {section} in dependency manifest '{path}': {}",
+                    e.root_cause().to_string().replace('\n', " ")
+                ),
+            );
             Ok(T::default())
         }
         other => other,

@@ -968,8 +968,8 @@ fn extract_specs_from_child(
 ///
 /// Returns an error if the `erl` process fails to spawn.
 pub fn spawn_build_worker_node(pa_args: &[String]) -> Result<std::process::Child> {
-    Command::new("erl")
-        .arg("-noshell")
+    let mut cmd = Command::new("erl");
+    cmd.arg("-noshell")
         .arg("-mode")
         .arg("minimal")
         .arg("-boot")
@@ -986,9 +986,9 @@ pub fn spawn_build_worker_node(pa_args: &[String]) -> Result<std::process::Child
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .into_diagnostic()
+        .stderr(Stdio::piped());
+    // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
+    beamtalk_process::spawn_gate::spawn(&mut cmd).into_diagnostic()
 }
 
 /// Spawns a `beamtalk_build_worker` BEAM node for spec extraction.
@@ -1235,15 +1235,15 @@ pub fn discover_otp_version() -> Option<String> {
     // polluted by that noise would never match a recorded stamp — turning every
     // build into a full rebuild.
     let probe = "io:format(\"otp-version:~s-~s~n\", [erlang:system_info(otp_release), erlang:system_info(version)]), halt().";
-    let output = Command::new("erl")
-        .arg("-noshell")
+    let mut cmd = Command::new("erl");
+    cmd.arg("-noshell")
         .arg("-noinput")
         .arg("-boot")
         .arg("no_dot_erlang")
         .arg("-eval")
-        .arg(probe)
-        .output()
-        .ok()?;
+        .arg(probe);
+    // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
+    let output = beamtalk_process::spawn_gate::output(&mut cmd).ok()?;
 
     if !output.status.success() {
         return None;
@@ -1315,14 +1315,15 @@ fn probe_otp_installation() -> Result<OtpDiscovery> {
          lists:foreach(fun(M) -> io:format(\"known-mod:~s~n\", [M]) end, erlang:pre_loaded()), halt()."
     );
 
-    let output = Command::new("erl")
-        .arg("-noshell")
+    let mut cmd = Command::new("erl");
+    cmd.arg("-noshell")
         .arg("-noinput")
         .arg("-boot")
         .arg("no_dot_erlang")
         .arg("-eval")
-        .arg(&probe)
-        .output()
+        .arg(&probe);
+    // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
+    let output = beamtalk_process::spawn_gate::output(&mut cmd)
         .into_diagnostic()
         .wrap_err("Failed to run erl to discover OTP ebin directories")?;
 

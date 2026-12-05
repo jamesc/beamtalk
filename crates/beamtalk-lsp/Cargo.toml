@@ -39,7 +39,17 @@ beamtalk-repl-protocol = { workspace = true, features = ["ws-client"] }
 # used to locate installed stdlib sources under `{sysroot}/share/beamtalk/`.
 beamtalk-env = { workspace = true }
 beamtalk-workspace = { workspace = true }
+# why: BT-5641 — every exit path kills and reaps the `erl` probes and
+# build-worker nodes still running (`descendants`), so none outlives the
+# server.
+beamtalk-process.workspace = true
 tower-lsp = { workspace = true }
+# why: BT-5413 — `exit_watch` wraps `LspService` in a `tower::Service` to see
+# the `exit` notification, which `tower-lsp`'s `Server::serve` only acts on
+# once stdin closes. Tests also drive `LspService` through this trait
+# (BT-3285). Already pinned via `tower-lsp`'s own dependency tree
+# (Cargo.lock), so this adds no new resolved version.
+tower = { version = "0.4", default-features = false }
 tokio = { workspace = true }
 tokio-tungstenite = { workspace = true }
 camino = { workspace = true }
@@ -61,13 +71,6 @@ tempfile.workspace = true
 # why: BT-3331 — `test_support`'s shared loopback WS auth-handshake double,
 # consolidating this crate's own hand-rolled `FakeWorkspace`/`spawn_workspace`.
 beamtalk-repl-protocol = { workspace = true, features = ["test"] }
-# Drives a raw `initialize` JSON-RPC request through `LspService`'s
-# `tower::Service` impl in tests, so `Client::send_notification` (gated on
-# `ServerState::Initialized`) actually sends instead of silently no-opping —
-# see `apply_rename_class_move_sends_document_moved_notification` (BT-3285).
-# Already pinned via `tower-lsp`'s own dependency tree (Cargo.lock), so this
-# adds no new resolved version.
-tower = { version = "0.4", default-features = false }
 
 [lints]
 workspace = true

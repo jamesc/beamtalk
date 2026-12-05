@@ -93,7 +93,7 @@ teardown(#{
             end
         end,
         try
-            pg:get_members(beamtalk_classes)
+            beamtalk_local_pg:local_members(beamtalk_classes)
         catch
             _:_ -> []
         end
@@ -226,7 +226,9 @@ eager_restart_test_() ->
                             {ok, 'SupTest3236C'},
                             beamtalk_class_registry:class_name_for_pid(NewPid)
                         ),
-                        ?assert(lists:member(NewPid, pg:get_members(beamtalk_classes))),
+                        ?assert(
+                            lists:member(NewPid, beamtalk_local_pg:local_members(beamtalk_classes))
+                        ),
                         %% The restarted child is supervised again.
                         Children = [
                             P

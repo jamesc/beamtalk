@@ -20,7 +20,7 @@ Commands:
   transcript  Stream Transcript output from a running workspace
   logs        View workspace log files
   create      Create a new named workspace
-  prune       Delete on-disk state for stopped workspaces
+  prune       Delete on-disk state for stopped and stale workspaces
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -36,11 +36,31 @@ List all workspaces
 Usage: beamtalk workspace list [OPTIONS]
 
 Options:
-      --format <FORMAT>    Output format (`text` or `json` for machine-readable consumption) [default: text]
-  -v, --verbose...         Increase logging verbosity (-v: debug, -vv+: trace)
-      --status <STATUS>    Only show workspaces with this status (`running` or `stopped`)
-      --project <PROJECT>  Only show workspaces whose project path or ID contains this substring (case-insensitive)
-  -h, --help               Print help
+      --format <FORMAT>
+          Output format (`text` or `json` for machine-readable consumption)
+          
+          [default: text]
+
+  -v, --verbose...
+          Increase logging verbosity (-v: debug, -vv+: trace)
+
+      --status <STATUS>
+          Only show workspaces with this status (`running`, `stopped`, `stale` or `unresponsive`)
+
+          Possible values:
+          - running:      The workspace BEAM node is alive and reachable
+          - stopped:      The workspace has no running BEAM node
+          - stale:        The node exited without `workspace stop` (killed or crashed); `prune` removes it
+          - unresponsive: The node's process is alive but not answering; `stop --force` kills it
+
+      --project <PROJECT>
+          Only show workspaces whose project path or ID contains this substring (case-insensitive). A path to an existing directory, such as `.`, names the project that contains it: the nearest enclosing directory with a `beamtalk.toml` or `.beamtalk`, else the directory itself
+
+      --nested
+          With a directory `--project`, also match every project at or below that directory, not only the project that contains it
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## `beamtalk workspace stop`
@@ -90,6 +110,8 @@ Options:
       --cookie <COOKIE>  Erlang cookie for authentication (required with --port)
       --no-color         Disable colored output (also respects `NO_COLOR` environment variable)
   -h, --help             Print help
+
+Bindings: this shell has its own session, so `x := ...` stays here. To share a value with other shells, use `Workspace bind: x as: #name`.
 ```
 
 ## `beamtalk workspace transcript`
@@ -167,9 +189,9 @@ Options:
 ## `beamtalk workspace prune`
 
 ```text
-Delete on-disk state for stopped workspaces
+Delete on-disk state for stopped and stale workspaces
 
-`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`. Prune removes them. Running workspaces and releases are never touched.
+`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`, as do stale ones (their node exited without `stop`). Prune removes them, including a stopped workspace whose `metadata.json` is corrupt. Running workspaces and releases are never touched.
 
 Usage: beamtalk workspace prune [OPTIONS]
 
@@ -181,7 +203,10 @@ Options:
           Increase logging verbosity (-v: debug, -vv+: trace)
 
       --project <PROJECT>
-          Only prune workspaces whose project path or ID contains this substring (case-insensitive)
+          Only prune workspaces whose project path or ID contains this substring (case-insensitive). A path to an existing directory, such as `.`, names the project that contains it: the nearest enclosing directory with a `beamtalk.toml` or `.beamtalk`, else the directory itself. A path that does not exist is an error
+
+      --nested
+          With a directory `--project`, also prune every project at or below that directory, not only the project that contains it
 
   -h, --help
           Print help (see a summary with '-h')

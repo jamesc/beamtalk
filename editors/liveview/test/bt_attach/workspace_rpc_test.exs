@@ -114,7 +114,7 @@ defmodule BtAttach.WorkspaceRpcTest do
     }
   end
 
-  describe "save_method/3 ChangeLog warnings (BT-5206)" do
+  describe "save_method/4 ChangeLog warnings (BT-5206)" do
     test "a clean save is {:ok, class}" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"class" => "Counter"}}))
       assert Workspace.save_method("Counter", "inc", "1") == {:ok, "Counter"}
@@ -209,9 +209,20 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "start_session/2 wraps any other reply as-is" do
-      mock_rpc(%{{:beamtalk_repl_ops, :start_session} => {:error, :quota_exceeded}})
-      assert Workspace.start_session("sess-1", %{}) == {:error, {:error, :quota_exceeded}}
+    test "start_session/2 passes a structured error through, wrapped once (BT-5728)" do
+      err =
+        {:beamtalk_error, :session_limit, :REPL, :undefined,
+         {:beamtalk_string, "Too many sessions"}, :undefined, %{}}
+
+      mock_rpc(%{{:beamtalk_repl_ops, :start_session} => {:error, err}})
+      assert Workspace.start_session("sess-1", %{}) == {:error, err}
+    end
+
+    test "start_session/2 names an off-contract reply as unexpected" do
+      mock_rpc(%{{:beamtalk_repl_ops, :start_session} => :surprise})
+
+      assert Workspace.start_session("sess-1", %{}) ==
+               {:error, {:unexpected_reply, :surprise}}
     end
   end
 
@@ -257,7 +268,7 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "session_alive?/1 and session_count/0 (the session API, BT-5202)" do
+  describe "session_alive?/1 (the session API, BT-5202)" do
     test "session_alive?/1 returns the boolean the workspace reports for that pid" do
       pid = self()
       mock_rpc(%{{:beamtalk_repl_ops, :session_alive} => fn [^pid] -> true end})
@@ -270,16 +281,6 @@ defmodule BtAttach.WorkspaceRpcTest do
     test "session_alive?/1 treats a badrpc as not-alive" do
       mock_rpc(%{{:beamtalk_repl_ops, :session_alive} => {:badrpc, :mock_scripted}})
       assert Workspace.session_alive?(self()) == false
-    end
-
-    test "session_count/0 reads the active session count" do
-      mock_rpc(%{{:beamtalk_repl_ops, :session_count} => 3})
-      assert Workspace.session_count() == 3
-    end
-
-    test "session_count/0 surfaces a badrpc as an unreachable error" do
-      mock_rpc(%{{:beamtalk_repl_ops, :session_count} => {:badrpc, :mock_scripted}})
-      assert Workspace.session_count() == {:error, {:unreachable, :mock_scripted}}
     end
   end
 
@@ -343,15 +344,80 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "supervision_tree/2" do
-    test "success returns the ProcessNavigation tree value" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:ok, [%{name: "root"}], ~c"", []}))
-      assert Workspace.supervision_tree(self(), "default") == {:ok, [%{name: "root"}]}
+  describe "structural refactors (BT-5728)" do
+    test "remove_method sends remove-method with the names and side as params" do
+      mock_rpc(
+        decode_asserting(
+          fn decoded ->
+            assert decoded == %{
+                     "op" => "remove-method",
+                     "class" => "Counter",
+                     "selector" => "at:put:",
+                     "side" => "class",
+                     "author" => "liveview",
+                     "author_kind" => "human"
+                   }
+          end,
+          {:value, %{"class" => "Counter"}}
+        )
+      )
+
+      assert Workspace.remove_method("Counter", "at:put:", "class") == {:ok, []}
     end
 
-    test "an eval error propagates as the tree error" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :boom, ~c"", []}))
-      assert Workspace.supervision_tree(self(), "system") == {:error, :boom}
+    test "remove_class, rename_class and rename_method send their ops" do
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          case op do
+            "remove-class" ->
+              assert %{"class" => "Counter"} = params
+
+            "rename-class" ->
+              assert %{"class" => "Counter", "new_name" => "Acc"} = params
+
+            "rename-method" ->
+              assert %{
+                       "class" => "Counter",
+                       "selector" => "a",
+                       "new_selector" => "b",
+                       "side" => "instance"
+                     } = params
+          end
+
+          {:value, %{"warnings" => ["not recorded"]}}
+        end
+      })
+
+      assert Workspace.remove_class("Counter") == {:ok, ["not recorded"]}
+      assert Workspace.rename_class("Counter", "Acc") == {:ok, ["not recorded"]}
+      assert Workspace.rename_method("Counter", "a", "b") == {:ok, ["not recorded"]}
+    end
+
+    test "each refactor op sends the author it is given, kind human" do
+      me = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          send(me, {:sent, op, params["author"], params["author_kind"]})
+          {:value, %{}}
+        end
+      })
+
+      author = "liveview:alice@example.com"
+      assert Workspace.remove_method("C", "m", "instance", author) == {:ok, []}
+      assert Workspace.remove_class("C", author) == {:ok, []}
+      assert Workspace.rename_class("C", "D", author) == {:ok, []}
+      assert Workspace.rename_method("C", "m", "n", "instance", author) == {:ok, []}
+
+      for op <- ["remove-method", "remove-class", "rename-class", "rename-method"] do
+        assert_received {:sent, ^op, ^author, "human"}
+      end
+    end
+
+    test "a structured refusal is the error" do
+      err = {:beamtalk_error, :selector_not_found}
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
+      assert Workspace.remove_method("Counter", "nope") == {:error, err}
     end
   end
 
@@ -724,18 +790,16 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "actors/0 and sessions/0 unwrap their op terms; the pid text comes from the op" do
+    test "actors/0 unwraps its op term; the pid text comes from the op" do
       actor = %{pid: self(), class: :Counter, pid_text: "<0.77.0>"}
 
       mock_rpc(
         decode_ok({:beamtalk_repl_ops, :request}, fn
           ["actors", _, _] -> {:actors, [actor]}
-          ["sessions", _, _] -> {:sessions, [%{id: "s1"}]}
         end)
       )
 
       assert Workspace.actors() == {:ok, [actor]}
-      assert Workspace.sessions() == {:ok, [%{id: "s1"}]}
     end
 
     test "actors/0 makes one operation call and no pid formatting call" do
@@ -750,29 +814,9 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert_received {:called, :beamtalk_repl_ops, :request, "actors"}
       refute_received {:called, _, _, _}
     end
-
-    test "subscribe_actors/1 and unsubscribe_actors/1 use the `actors` stream (BT-5205)" do
-      pid = self()
-
-      mock_rpc(%{
-        {:beamtalk_repl_subscriptions, :subscribe} => fn [stream, ^pid] ->
-          send(pid, {:subscribed, stream})
-          :ok
-        end,
-        {:beamtalk_repl_subscriptions, :unsubscribe} => fn [stream, ^pid] ->
-          send(pid, {:unsubscribed, stream})
-          :ok
-        end
-      })
-
-      assert Workspace.subscribe_actors(pid) == :ok
-      assert_received {:subscribed, :actors}
-      assert Workspace.unsubscribe_actors(pid) == :ok
-      assert_received {:unsubscribed, :actors}
-    end
   end
 
-  describe "test-runner surface: list_tests/0, run_tests/1, load_tests/0 (BT-2557)" do
+  describe "test-runner surface: list_tests/0, run_tests/2, load_tests/1, cancel_tests/1 (BT-2557)" do
     test "list_tests/0 returns the discovered classes" do
       mock_rpc(
         decode_ok(
@@ -921,10 +965,63 @@ defmodule BtAttach.WorkspaceRpcTest do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
       assert Workspace.load_tests() == {:error, {:unexpected_reply, :odd}}
     end
+
+    # BT-5728: a run id rides each run/load as the `run` param, and Stop is the
+    # `cancel-tests` op naming it.
+    test "run_tests/2 and load_tests/1 send the run id as `run`" do
+      test_pid = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          send(test_pid, {:sent, op, params})
+
+          case op do
+            "load-tests" -> {:value, %{"classes" => []}}
+            _ -> {:test_results, %{tests: []}}
+          end
+        end
+      })
+
+      assert {:ok, _} = Workspace.run_tests(nil, "r1")
+      assert {:ok, _} = Workspace.run_tests("CounterTest", "r2")
+      assert {:ok, _} = Workspace.load_tests("r3")
+      assert {:ok, _} = Workspace.run_tests(nil)
+
+      assert_received {:sent, "test-all", %{"run" => "r1"}}
+      assert_received {:sent, "test", %{"class" => "CounterTest", "run" => "r2"}}
+      assert_received {:sent, "load-tests", %{"run" => "r3"}}
+      assert_received {:sent, "test-all", params}
+      refute Map.has_key?(params, "run")
+    end
+
+    test "cancel_tests/1 sends cancel-tests with the run id, on the short timeout" do
+      test_pid = self()
+
+      :meck.expect(:erpc, :call, fn _node, :beamtalk_repl_ops, :request, args, timeout ->
+        send(test_pid, {:sent, args, timeout})
+        {:value, %{"stopped" => 1}}
+      end)
+
+      assert Workspace.cancel_tests("r1") == {:ok, 1}
+      assert_received {:sent, ["cancel-tests", %{"run" => "r1"}, _pid], timeout}
+      # The interactive bound, not the 10-minute test-run one.
+      assert timeout <= 5_000
+    end
+
+    test "cancel_tests/1 surfaces errors and unexpected replies" do
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :denied}))
+      assert Workspace.cancel_tests("r1") == {:error, :denied}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
+      assert Workspace.cancel_tests("r1") == {:error, {:unreachable, :mock_scripted}}
+
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
+      assert Workspace.cancel_tests("r1") == {:error, {:unexpected_reply, :odd}}
+    end
   end
 
-  describe "write-surface: save_method/3, new_class/2, revert/3, reload_file/1, flush/0" do
-    test "save_method/3 dispatches save-method with structured params and returns the class" do
+  describe "write-surface: save_method/4, new_class/2, revert/3, reload_file/1, flush/0" do
+    test "save_method/4 dispatches save-method with structured params and returns the class" do
       mock_rpc(
         decode_asserting(
           fn request ->
@@ -933,6 +1030,7 @@ defmodule BtAttach.WorkspaceRpcTest do
                      "class" => "Counter",
                      "selector" => "at:put:",
                      "source" => "\"quoted\" {braces} \\ ^self",
+                     "side" => "instance",
                      "author" => "liveview",
                      "author_kind" => "human"
                    }
@@ -945,20 +1043,36 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "Counter"}
     end
 
-    test "save_method/3 returns the operation's structured error as is" do
+    test "save_method/4 sends a class-side save as side class (BT-5421)" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request["op"] == "save-method"
+            assert request["side"] == "class"
+            assert request["source"] == "class motto => 2"
+          end,
+          {:value, %{"class" => "Greeter", "selector" => "motto"}}
+        )
+      )
+
+      assert Workspace.save_method("Greeter", "motto", "class motto => 2", "class") ==
+               {:ok, "Greeter"}
+    end
+
+    test "save_method/4 returns the operation's structured error as is" do
       err = {:beamtalk_error, :compile_failed}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
       assert Workspace.save_method("Counter", "increment", "bad(") == {:error, err}
     end
 
-    test "save_method/3 surfaces a badrpc as unreachable" do
+    test "save_method/4 surfaces a badrpc as unreachable" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
 
       assert Workspace.save_method("Counter", "increment", "^self") ==
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "save_method/3 degrades an unrecognised reply to unexpected_reply" do
+    test "save_method/4 degrades an unrecognised reply to unexpected_reply" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
 
       assert Workspace.save_method("Counter", "increment", "^self") ==
@@ -972,7 +1086,9 @@ defmodule BtAttach.WorkspaceRpcTest do
             assert request == %{
                      "op" => "save-class",
                      "source" => "Object subclass: Greeter",
-                     "path" => "src/greeter.bt"
+                     "path" => "src/greeter.bt",
+                     "author" => "liveview",
+                     "author_kind" => "human"
                    }
           end,
           {:value, %{"path" => "src/greeter.bt"}}
@@ -981,6 +1097,30 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt") ==
                {:ok, "src/greeter.bt"}
+    end
+
+    test "save_method/5 and new_class/3 send the author they are given (BT-5728)" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request["author"] == "liveview:alice@example.com"
+            assert request["author_kind"] == "human"
+          end,
+          {:value, %{"class" => "Counter", "path" => "src/c.bt"}}
+        )
+      )
+
+      assert Workspace.save_method(
+               "Counter",
+               "inc",
+               "1",
+               "instance",
+               "liveview:alice@example.com"
+             ) ==
+               {:ok, "Counter"}
+
+      assert Workspace.new_class("Object subclass: C", "src/c.bt", "liveview:alice@example.com") ==
+               {:ok, "src/c.bt"}
     end
 
     test "new_class/2 returns the ChangeLog warnings the operation reports" do
@@ -1093,37 +1233,6 @@ defmodule BtAttach.WorkspaceRpcTest do
     test "reload_file/1 degrades an unrecognised reply to unexpected_reply" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
       assert Workspace.reload_file("src/counter.bt") == {:error, {:unexpected_reply, :odd}}
-    end
-
-    test "load_source/2 dispatches load-source in the caller's session" do
-      pid = self()
-
-      mock_rpc(%{
-        {:beamtalk_repl_ops, :request} => fn [
-                                               "load-source",
-                                               %{"source" => "Object subclass: Foo"},
-                                               ^pid
-                                             ] ->
-          {:loaded, [%{"name" => "Foo"}], [%{message: "unused", hint: nil}, "plain"]}
-        end
-      })
-
-      assert Workspace.load_source(pid, "Object subclass: Foo") ==
-               {:ok, [%{"name" => "Foo"}],
-                [%{message: "unused", hint: nil}, %{message: "plain", hint: nil}]}
-    end
-
-    test "load_source/2 returns the structured error, unreachable and unexpected replies" do
-      pid = self()
-      err = {:beamtalk_error, :compile_error}
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
-      assert Workspace.load_source(pid, "bad") == {:error, err}
-
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
-      assert Workspace.load_source(pid, "x") == {:error, {:unreachable, :mock_scripted}}
-
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
-      assert Workspace.load_source(pid, "x") == {:error, {:unexpected_reply, :odd}}
     end
 
     test "flush/0 dispatches `flush` with no params and returns the summary" do
@@ -1572,18 +1681,21 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.render_term(:some_value) == inspect(:some_value)
     end
 
-    test "render_error/1 returns the formatted message on success" do
-      mock_rpc(%{
-        {:beamtalk_repl_ops, :render} =>
-          {{:beamtalk_error, :dnu}, "Counter does not understand #foo"}
-      })
+    test "render_error/1 renders a structured error locally, with no remote call (BT-5728)" do
+      # Any rpc here would be a remote call on the error path: fail the test.
+      :meck.expect(:erpc, :call, fn _node, mod, fun, args, _timeout ->
+        flunk("render_error/1 made a remote call: #{mod}:#{fun}/#{length(args)}")
+      end)
 
-      assert Workspace.render_error({:beamtalk_error, :dnu}) == "Counter does not understand #foo"
-    end
+      err =
+        {:beamtalk_error, :does_not_understand, :Counter, :foo,
+         {:beamtalk_string, "Counter does not understand #foo"},
+         {:beamtalk_string, "Check spelling"}, %{}}
 
-    test "render_error/1 falls back to inspect/1 for a non-binary / unreachable reply" do
-      mock_rpc(%{{:beamtalk_repl_ops, :render} => {:badrpc, :mock_scripted}})
-      assert Workspace.render_error(:some_reason) == inspect(:some_reason)
+      assert Workspace.render_error(err) ==
+               "Counter does not understand #foo\nHint: Check spelling"
+
+      assert Workspace.render_error({:unreachable, :nodedown}) =~ "not reachable"
     end
   end
 
@@ -1811,7 +1923,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         :erlang.error({:erpc, :timeout})
       end)
 
-      assert Workspace.session_count() == {:error, {:unreachable, :timeout}}
+      assert Workspace.actors() == {:error, {:unreachable, :timeout}}
       assert Workspace.eval(self(), "1 + 1") == {:error, {:unreachable, :timeout}, "", []}
       assert Workspace.complete(self(), "Int") == {:error, {:unreachable, :timeout}}
     end
@@ -1900,7 +2012,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         :erlang.error({:exception, :boom, []})
       end)
 
-      assert {:error, {:unreachable, {:EXIT, {:boom, []}}}} = Workspace.session_count()
+      assert {:error, {:unreachable, {:EXIT, {:boom, []}}}} = Workspace.actors()
     end
   end
 end

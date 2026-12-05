@@ -33,8 +33,31 @@ the count is exact without any sleep.
 
 setup() ->
     {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt5271_registered"),
-    {ok, _Started} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    try
+        {ok, _Started} = beamtalk_test_boot:start_app(beamtalk_runtime),
+        ok = dispatch_events_off()
+    catch
+        %% A raise in setup skips cleanup/1: never leak the peer.
+        Class:Reason:Stack ->
+            beamtalk_dist_test_helper:stop_peer(Peer),
+            erlang:raise(Class, Reason, Stack)
+    end,
     {Peer, PeerNode}.
+
+%% The no-whereis tests need dispatch events off: while they are on a send
+%% resolves the pid first (one `whereis`). This suite shares a node with every
+%% other one, so recompute the cached flag from its real sources (a suite that
+%% poked a source's `persistent_term` directly can leave it stale, BT-5760),
+%% then require it off. A source still on (tracing, an app env, a Beamtalk
+%% dispatch handler, an unmatched `enable_dispatch_events/0`; see the
+%% beamtalk_telemetry module doc) is another suite's leak: fail here rather
+%% than as a `whereis` count.
+dispatch_events_off() ->
+    ok = beamtalk_telemetry:refresh_dispatch_events(),
+    case beamtalk_telemetry:dispatch_events_enabled() of
+        false -> ok;
+        true -> error(dispatch_events_left_on_by_an_earlier_suite)
+    end.
 
 cleanup({Peer, PeerNode}) ->
     %% A failed test can leave the partition in place; never leak it.

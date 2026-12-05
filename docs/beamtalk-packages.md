@@ -150,6 +150,23 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 
 See [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) for the full policy rationale.
 
+### `[eval]` Section
+
+Limits that a workspace started for this project applies to each evaluation, from the REPL or MCP `evaluate`. When an evaluation reaches one, it stops with a `resource_limit` error that names the limit and how to raise it. The workspace keeps running and answers the next evaluation. A program run with `beamtalk run --connect` is not an evaluation and is not limited.
+
+```toml
+[eval]
+max-heap-mb = 512    # heap and stack of one evaluation's process
+max-output-mb = 16   # Transcript and stdout one evaluation may write
+```
+
+| Key | Default | What it limits |
+|---|---|---|
+| `max-heap-mb` | 512 | The memory one evaluation allocates in its process, stack included, on top of the session's own variables. Workspace-level variables the evaluation reads are copied into its process, so they count. Deep recursion that is not a tail call reaches it, as does building a very large list or map. Binaries (large strings) are stored outside the process heap and do not count. |
+| `max-output-mb` | 16 | What one evaluation writes to `Transcript` (`show:`, `showCr:`, `cr`) and to stdout. 16 MB is also the largest message MCP can return. Each of the two is held to the limit on its own. At most the limit is kept, and the whole writes made before the limit are returned with the error. |
+
+Both are whole megabytes, and `0` means unlimited. The limits apply to the evaluation's own process. An actor it starts runs in its own process and is not limited: its stdout never fails the evaluation, but it shares what is kept, and once that is full the rest is dropped and the output ends with an `[output truncated …]` note. The workspace reads the section when it starts, so after changing it, restart the workspace with `beamtalk workspace stop`. If the manifest cannot be read, the workspace starts with the defaults and prints a warning.
+
 ## Dependency Management CLI
 
 The `beamtalk deps` subcommand manages dependencies declared in `beamtalk.toml`.
@@ -176,7 +193,7 @@ beamtalk deps add http --git https://github.com/someone/beamtalk-http --branch m
 beamtalk deps add crypto_utils --git https://github.com/someone/bt-crypto --rev abc1234
 ```
 
-`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
+`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. The lockfile then pins the dependency's whole closure: every git or registry package it pulls in that the lock does not pin yet is resolved and locked too, so a project committed straight after `deps add` builds the same everywhere. Packages already in the lock keep their pins. If any part of that fails, `deps add` leaves `beamtalk.toml` and `beamtalk.lock` as they were. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
 
 ### Listing Dependencies
 
@@ -213,10 +230,10 @@ Your own `beamtalk.toml` is checked strictly: an unknown key or table is an erro
 
 A CLI build, `beamtalk test`, a `deps` command and an editor-triggered build can run against one project at once. They share `_build/` and `beamtalk.lock`, so every operation that writes either takes one exclusive OS file lock, `_build/.build.lock`:
 
-- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `lint`/`check` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
+- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `check` (for its whole run: it compiles `native/*.erl` into `_build/`), `lint` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
 - **Reads without it:** `deps list`, the LSP and MCP servers. Every file they read (`beamtalk.lock`, the cache sidecars, the `.app`, the corpus) is replaced by writing a temp file in the same directory and renaming it, so a reader sees the whole old file or the whole new one.
 
-A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `version set`/`bump` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (`clean --all` keeps it on Windows, where an open file cannot be deleted). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
+A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `version set`/`bump` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (on Windows `clean --all` keeps it, and `_build/`, while another beamtalk process has it open). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
 
 Lock order, outermost first: project build lock (`_build/.build.lock`), then the registry cache lock (`~/.beamtalk/registry/<hash>/.lock`), then the native build lock (`_build/dev/native/.lock`). A workspace lock (the single-writer workspace metadata lock) is taken only after a build has returned, never while the build lock is held.
 
@@ -496,10 +513,17 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 
 ## Collision Detection
 
-Beamtalk prevents silent class name shadowing. The compiler checks for collisions at two levels:
+Beamtalk prevents silent class name shadowing. The compiler checks for collisions at three levels:
 
 1. **Cross-package collisions:** Two dependencies exporting the same class name is an error at the use site, resolvable with qualified names.
 2. **Stdlib reservation:** Dependency classes cannot shadow stdlib names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.). A dependency exporting a reserved name triggers a compile error.
+3. **Project vs. dependency:** A class your package defines cannot share its name with a class any dependency (direct or transitive) exports. A running system has one class per name, so one would silently replace the other. This is checked eagerly — `beamtalk build`, `check` and `test` fail even if no code references the name:
+
+   ```text
+   error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+     help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+   ```
 
 ## Transitive Dependencies
 

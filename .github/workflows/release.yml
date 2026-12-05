@@ -9,7 +9,8 @@
 #   1. `prepare` creates the GitHub release for the tag as a PRE-RELEASE (never
 #      latest), or reuses the one already there.
 #   2. Every target is built and attached to that pre-release: the four
-#      platform bundles with their `.sha256` files, the `.vsix`
+#      platform bundles with their `.sha256` files, `install.sh` with its
+#      `.sha256` (BT-5375), the `.vsix`
 #      (release-vscode.yml), the LiveView IDE archives (liveview-release.yml)
 #      and the desktop installers (desktop-release.yml).
 #   3. The IDE image is pushed as ghcr.io/<owner>/beamtalk-ide:rc-<sha>
@@ -19,17 +20,17 @@
 #
 # Nothing above publishes. The publish halves (Marketplace, the ghcr
 # <version>/latest retag, the desktop and IDE-archive publish) and marking the
-# release latest belong to promote.yml, which runs only after uat passes
-# (BT-5315). Each channel workflow exposes its publish half as a `publish`
-# input for promote.yml to call (see the `interim-*` jobs below for the exact
-# calls); scripts/ci/publish-guard.sh refuses any other caller once the
-# repository variable RELEASE_PUBLISH_MODE is `promote`.
-#
-# Until promote.yml lands, RELEASE_PUBLISH_MODE is unset (= `legacy`) and the
-# `interim-*` jobs keep today's behaviour on a tag push: they publish every
-# channel and mark the release latest, as publishing the release by hand used
-# to. BT-5315 sets RELEASE_PUBLISH_MODE=promote, which skips them, and moves
-# those calls into promote.yml.
+# release latest belong to promote.yml, which runs when uat's `uat-gate`
+# dispatch says the gate passed and it has verified that claim (BT-5315).
+# Each channel workflow exposes its publish half as a `publish` input;
+# scripts/ci/publish-guard.sh refuses any caller but promote.yml (and
+# nightly.yml for the rolling `nightly` IDE archives), and refuses everything
+# unless RELEASE_PUBLISH_MODE is exactly `promote`. release.yml
+# has no publish path of its own: the `interim-*` jobs that published on the
+# tag push without the uat gate (RELEASE_PUBLISH_MODE=legacy) were removed once
+# v0.7.0 had been promoted end to end (BT-5394), and so was the `legacy` mode.
+# The only `packages: write` grants here are the rc-<sha> push (`ide-image`)
+# and the dry-run `discard`.
 #
 # workflow_dispatch is a DRY RUN of the tag flow for a TEST tag (one not
 # starting with `v`, so it never starts the real flow and never collides with a
@@ -170,6 +171,32 @@ jobs:
               --notes "Release candidate built from ${SHA}. It stays a pre-release until the beamtalk-uat gate passes and it is promoted (ADR 0154 § 10). See CHANGELOG.md for what changed."
             echo "Created pre-release ${TAG}."
           fi
+
+  # ─── Installer (BT-5375) ──────────────────────────────────────────────
+  # The tagged commit's own install.sh and its checksum, so a candidate can be
+  # installed with the installer that ships with it (beamtalk-uat J1).
+  installer:
+    needs: prepare
+    permissions:
+      contents: write # gh release upload
+    # Pinned, not floating: ADR 0154 § 3.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Stage and attach install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          scripts/ci/stage-installer.sh dist-installer
+          gh release upload "${TAG}" dist-installer/install.sh dist-installer/install.sh.sha256 --clobber
 
   # ─── Full distribution (Linux x86_64) ─────────────────────────────────
   linux-x86_64:
@@ -532,9 +559,9 @@ jobs:
   # accepts `beamtalk-artifact` (BT-5303), and ADR 0154 § 3 drops the old type
   # with this switch.
   notify-uat:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
+    needs: [prepare, installer, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app]
     if: >-
-      ${{ !cancelled() && needs.prepare.result == 'success'
+      ${{ !cancelled() && needs.prepare.result == 'success' && needs.installer.result == 'success'
       && needs.linux-x86_64.result == 'success' && needs.macos-x86_64.result == 'success'
       && needs.macos-arm64.result == 'success' && needs.windows-x86_64.result == 'success' }}
     # Pinned, not floating: ADR 0154 § 3.
@@ -583,93 +610,6 @@ jobs:
           repository: jamesc/beamtalk-uat
           event-type: beamtalk-artifact
           client-payload: ${{ steps.uat.outputs.payload }}
-
-  # ═══ Interim publish, until promote.yml (BT-5315) ═══════════════════════
-  # Today's behaviour, behind RELEASE_PUBLISH_MODE: on a tag push, while the
-  # variable is not `promote`, publish every channel and mark the release
-  # latest, as publishing the release by hand used to. Never on a dry run, and
-  # only once all four platform bundles are attached: no channel goes out for a
-  # release users cannot install.
-  # These are exactly the calls promote.yml makes once uat passes; BT-5315
-  # moves them there and sets RELEASE_PUBLISH_MODE=promote.
-
-  interim-publish-vscode:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
-    # write, not read: GitHub checks a called workflow's job permissions
-    # statically, including its (skipped here) attach job.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release-vscode.yml
-    with:
-      publish: true
-      tag: ${{ needs.prepare.outputs.tag }}
-    secrets:
-      VSCE_PAT: ${{ secrets.VSCE_PAT }}
-
-  interim-publish-ide-image:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, ide-image]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
-    permissions:
-      contents: read
-      packages: write # retag <version> and latest
-    uses: ./.github/workflows/liveview-docker.yml
-    with:
-      publish: true
-      image: ${{ needs.ide-image.outputs.image }}
-      version: ${{ needs.prepare.outputs.version }}
-
-  interim-publish-liveview-ide:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, liveview-ide]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
-    # write, not read: GitHub checks a called workflow's job permissions
-    # statically, including its (skipped here) attach job.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/liveview-release.yml
-    with:
-      publish: true
-      tag: ${{ needs.prepare.outputs.tag }}
-
-  interim-publish-desktop:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, desktop-app]
-    if: ${{ github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote' }}
-    # write, not read: GitHub checks a called workflow's job permissions
-    # statically, including its (skipped here) attach job.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/desktop-release.yml
-    with:
-      publish: true
-      tag: ${{ needs.prepare.outputs.tag }}
-
-  # After the uat dispatch, and only when everything is attached: every platform
-  # bundle and every lane, so a release never goes latest with missing assets
-  # (a failed lane is fixed by re-running failed jobs, which re-runs this). It
-  # does not wait on the interim publishes: a Marketplace or ghcr problem must
-  # not keep the toolchain from installers.
-  interim-make-latest:
-    needs: [prepare, linux-x86_64, macos-x86_64, macos-arm64, windows-x86_64, vscode-extension, liveview-ide, ide-image, desktop-app, notify-uat]
-    if: >-
-      ${{ !cancelled() && github.event_name == 'push' && vars.RELEASE_PUBLISH_MODE != 'promote'
-      && needs.prepare.result == 'success'
-      && needs.linux-x86_64.result == 'success' && needs.macos-x86_64.result == 'success'
-      && needs.macos-arm64.result == 'success' && needs.windows-x86_64.result == 'success'
-      && needs.vscode-extension.result == 'success' && needs.liveview-ide.result == 'success'
-      && needs.ide-image.result == 'success' && needs.desktop-app.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write # gh release edit
-    steps:
-      - name: Mark the release latest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          echo "::notice::RELEASE_PUBLISH_MODE is not 'promote', so ${TAG} is promoted without the uat gate (interim, until BT-5315)."
-          gh release edit "${TAG}" --prerelease=false --latest
 
   # ═══ Dry-run cleanup ════════════════════════════════════════════════════
   # `discard` on a test tag: record what the pre-release held, then delete it,

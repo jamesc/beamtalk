@@ -76,17 +76,26 @@ pub enum GitReference {
     Rev(String),
 }
 
+impl GitReference {
+    /// The reference's kind as written in a manifest (`"tag"`, `"branch"`
+    /// or `"rev"`) and its value.
+    #[must_use]
+    pub fn kind_and_value(&self) -> (&'static str, &str) {
+        match self {
+            Self::Tag(tag) => ("tag", tag),
+            Self::Branch(branch) => ("branch", branch),
+            Self::Rev(rev) => ("rev", rev),
+        }
+    }
+}
+
 impl fmt::Display for DependencySource {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Path { path } => write!(f, "path: {}", path.display()),
             Self::Git { url, reference } => {
-                write!(f, "git: {url}")?;
-                match reference {
-                    GitReference::Tag(tag) => write!(f, " (tag: {tag})"),
-                    GitReference::Branch(branch) => write!(f, " (branch: {branch})"),
-                    GitReference::Rev(rev) => write!(f, " (rev: {rev})"),
-                }
+                let (kind, value) = reference.kind_and_value();
+                write!(f, "git: {url} ({kind}: {value})")
             }
             Self::Registry { version } => write!(f, "registry: {version}"),
         }

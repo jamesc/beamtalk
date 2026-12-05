@@ -224,7 +224,7 @@ impl CoreErlangGenerator {
 
     /// Whether the expression just produced may be wrapped in a
     /// source-line annotation — only a CLOSED expression can be; an open
-    /// let-chain (a class-method send, a class-var assignment, a
+    /// let-chain (a class-method send, a
     /// direct-params list op) ends in a dangling `in ` that `( expr -|
     /// [annotation] )` would break. The single predicate behind
     /// `generate_expression`'s `MessageSend` arm and
@@ -567,12 +567,15 @@ impl CoreErlangGenerator {
     /// BT-5339: whether evaluating the field read `receiver.field` may raise:
     /// a read of a `late` field of `self` ([`Self::is_late_state_field`])
     /// raises `uninitialized_state_error` while the slot is unassigned
-    /// (ADR 0124 §3). Any other field read answers a value.
+    /// (ADR 0124 §3). Any other field read answers a value, and so does one
+    /// the method definitely assigned earlier (BT-5352, `late_assigned`).
     fn field_read_may_raise(&self, receiver: &Expression, field: &Identifier) -> bool {
         if fault!(LateFieldReadsStable) {
             return false;
         }
-        receiver.is_self() && self.is_late_state_field(&self.class_name(), field.name.as_str())
+        receiver.is_self()
+            && self.is_late_state_field(&self.class_name(), field.name.as_str())
+            && !self.definitely_assigned_reads.contains(&field.span)
     }
 
     /// The racing point [`Self::sequence_children`] extends its hoisting point

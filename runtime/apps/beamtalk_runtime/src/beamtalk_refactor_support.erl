@@ -22,7 +22,9 @@ into it. It holds only what two or more of those modules need:
 * the rename pipeline shared by class rename (`beamtalk_class_refactor`) and
   method rename (`beamtalk_selector_refactor`): `raise_if_colliding/2`,
   `rename_collision_error/3`, `rename_rewrite_failed_error/5` and
-  `log_rename_change/2`, each parameterised by class-or-selector.
+  `log_rename_change/2`, each parameterised by class-or-selector, and
+  `invalid_new_name_error/4`, the refusal of a new name that is not a name
+  (BT-5728).
 
 Extracted from `beamtalk_behaviour_intrinsics` (BT-4703); the code moved
 verbatim.
@@ -50,7 +52,9 @@ verbatim.
     raise_if_colliding/2,
     rename_collision_error/3,
     rename_rewrite_failed_error/5,
-    log_rename_change/2
+    log_rename_change/2,
+    %% The new-name check of `renameTo:` and `renameSelector:to:` (BT-5728).
+    invalid_new_name_error/4
 ]).
 
 %% BT-4262: a primitive that changes the receiving class has to message it
@@ -430,6 +434,14 @@ rename_collision_error(selector, ClassName, NewSelector) ->
         ])
     ).
 
+%% The `invalid_argument` a rename raises for a new name that is not a name.
+-spec invalid_new_name_error(atom(), atom(), binary(), binary()) -> #beamtalk_error{}.
+invalid_new_name_error(ClassName, Sent, Message, Hint) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(beamtalk_error:new(invalid_argument, ClassName, Sent), Message),
+        Hint
+    ).
+
 %% The `rewrite_class_sites/5` failure shared by `renameTo:` and
 %% `renameSelector:to:`. `Op` names the message in the "requires a running
 %% workspace" text, `Noun` (`<<"class">>` | `<<"selector">>`) the generic
@@ -445,6 +457,9 @@ rename_rewrite_failed_error(ErrClass, Op, _Noun, _NoSitesMsg, Reason) when
         Error0,
         <<"Workspace not available; ", Op/binary, " requires a running workspace">>
     );
+rename_rewrite_failed_error(_ErrClass, _Op, _Noun, _NoSitesMsg, #beamtalk_error{} = Error) ->
+    %% Already structured (a busy class, BT-5749): keep its message and hint.
+    Error;
 rename_rewrite_failed_error(ErrClass, _Op, _Noun, NoSitesMsg, no_sites) ->
     Error0 = beamtalk_error:new(runtime_error, ErrClass),
     beamtalk_error:with_message(Error0, NoSitesMsg);

@@ -16,7 +16,7 @@ the MCP `flush` tool and any wire client share, where each used to reach
 | Op | Chokepoint |
 |----|------------|
 | `flush` | `beamtalk_workspace_flush` (`flush/0`, `flush/2`, `flush_including_destructive/0`) |
-| `changes` | `beamtalk_workspace_changelog_views:change_entries/0` |
+| `changes` | `beamtalk_workspace_changelog_views:change_entries/1` |
 | `info` | `beamtalk_version:get/0`, `beamtalk_workspace_meta` |
 
 The findings snapshot is the existing `reload-findings` op.
@@ -44,9 +44,11 @@ entries are in the summary, which is `{value, Summary}`:
 
 ## `changes`
 
-`{value, #{<<"entries">> => [Entry]}}`: every ChangeLog entry, oldest first,
-with the `active` / `shadowed` / `clean` flags a client uses to pick the
-pending view. Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
+`{value, #{<<"entries">> => [Entry], <<"truncated">> => boolean()}}`: at
+most 500 ChangeLog entries, oldest first, with the `active` / `shadowed` /
+`clean` flags a client uses to pick the pending view. Past 500, pending
+(active) entries are kept first, then the newest others; `truncated` says
+whether any were left out, and only the kept entries are built. Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 `intent`, `flushable`, `authorKind`, `sourceFile`, `orphan`, `priorEpoch`,
 `flushed`, `active`, `shadowed`, `clean`, `diff`, `oldClass`, `oldSelector`.
 
@@ -61,6 +63,9 @@ pending view. Entry keys are `seq`, `className`, `selector`, `kind`, `side`,
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
+
+%% Most ChangeLog entries a `changes` reply carries (BT-5728).
+-define(MAX_CHANGES, 500).
 
 %% Exported for white-box tests of the wire projection.
 -ifdef(TEST).
@@ -78,8 +83,10 @@ handle(Op, Params, Msg, SessionPid) ->
 handle_term(<<"flush">>, Params, _Msg, _SessionPid) ->
     handle_flush(Params);
 handle_term(<<"changes">>, _Params, _Msg, _SessionPid) ->
+    {Entries, Truncated} = beamtalk_workspace_changelog_views:change_entries(?MAX_CHANGES),
     {value, #{
-        <<"entries">> => [wire(E) || E <- beamtalk_workspace_changelog_views:change_entries()]
+        <<"entries">> => [wire(E) || E <- Entries],
+        <<"truncated">> => Truncated
     }};
 handle_term(<<"info">>, _Params, _Msg, _SessionPid) ->
     {value, #{

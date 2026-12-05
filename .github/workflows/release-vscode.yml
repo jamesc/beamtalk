@@ -12,12 +12,16 @@
 #   publish           (`publish`) push a .vsix to the VS Code Marketplace. With
 #                     `tag` it publishes the .vsix ATTACHED to that release (the
 #                     tested bytes) and does not rebuild; without `tag` it
-#                     packages a fresh one (an independent, LSP-only release).
-#                     Callable only from promote.yml once RELEASE_PUBLISH_MODE=
-#                     promote (scripts/ci/publish-guard.sh); until then
-#                     release.yml's interim-publish job calls it after a tag
-#                     push, as the release used to. A publish without the
-#                     VSCE_PAT secret fails the run.
+#                     would package a fresh one, but promote.yml always passes
+#                     `tag`, so that branch is unreachable today.
+#                     Callable only from promote.yml, and only while
+#                     RELEASE_PUBLISH_MODE=promote (scripts/ci/publish-guard.sh;
+#                     release.yml no longer publishes, BT-5394). A publish without the
+#                     VSCE_PAT secret fails the run. The repository variable
+#                     VSCODE_MARKETPLACE (scripts/ci/vscode-marketplace.sh) is
+#                     the owner switch: `on` publishes, `off` or unset skips
+#                     the publish job with a notice (BT-5740). The .vsix is
+#                     built and attached either way.
 #
 # The extension no longer bundles a platform-specific beamtalk-lsp binary.
 # Instead, it discovers beamtalk-lsp at runtime via `beamtalk --print-sysroot`,
@@ -29,10 +33,12 @@
 #   3. LSP-only bugfixes can ship without a full compiler release
 #
 # Trigger modes:
-#   - workflow_call: release.yml (build-and-attach; interim publish) and, from
-#     BT-5315, promote.yml (publish)
-#   - workflow_dispatch: manual build, attach or publish (e.g. an LSP-only
-#     bugfix without a full compiler release)
+#   - workflow_call: release.yml (build-and-attach) and
+#     promote.yml (publish, with `vsix_sha256` and `environment:
+#     release-promotion`, BT-5315)
+#   - workflow_dispatch: manual build or attach. A manual publish is refused
+#     by publish-guard.sh (only promote.yml may publish); an LSP-only bugfix
+#     ships through a release tag and promote.yml.
 #
 # Inside a called workflow `github.event_name` is the CALLER's event, so no
 # condition here may test for 'workflow_call' (BT-5094). What runs is decided by
@@ -80,6 +86,16 @@ on:
         default: false
       tag:
         description: 'Release tag to attach the .vsix to, or to publish the attached .vsix from'
+        required: false
+        type: string
+        default: ''
+      vsix_sha256:
+        description: 'With publish + tag: the sha256 the attached .vsix must have (the bytes uat tested); refused if it differs'
+        required: false
+        type: string
+        default: ''
+      environment:
+        description: 'GitHub Environment for the publish job (promote.yml: release-promotion, which holds VSCE_PAT); empty for none'
         required: false
         type: string
         default: ''
@@ -170,15 +186,46 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --clobber
 
+  # ─── The owner switch for the Marketplace publish (BT-5740) ───────────
+  # A job of its own, before publish-vscode, so that `off` skips the publish
+  # without waiting on the release-promotion Environment's approval, and a
+  # misspelt value fails this job, so the Marketplace publish does not run.
+  # It reads the repository-level variable (this job has no Environment).
+  marketplace-switch:
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.switch.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/vscode-marketplace.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Read VSCODE_MARKETPLACE
+        id: switch
+        env:
+          VSCODE_MARKETPLACE: ${{ vars.VSCODE_MARKETPLACE }}
+        run: scripts/ci/vscode-marketplace.sh
+
   # ─── Publish: the .vsix to the VS Code Marketplace ────────────────────
   publish-vscode:
-    needs: [package-vscode, attach-vscode]
+    needs: [package-vscode, attach-vscode, marketplace-switch]
     # After attach when both are asked for; on its own for a publish of an
     # attached .vsix (package-vscode skipped).
     if: >-
       ${{ !cancelled() && inputs.publish
+      && needs.marketplace-switch.outputs.publish == 'true'
       && contains(fromJSON('["success","skipped"]'), needs.package-vscode.result)
       && contains(fromJSON('["success","skipped"]'), needs.attach-vscode.result) }}
+    # promote.yml passes `release-promotion` (BT-5315): the job then needs that
+    # Environment's approval, runs only from main, and VSCE_PAT is the
+    # Environment's secret, not one passed by the caller. Empty means none.
+    environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -189,6 +236,7 @@ jobs:
     env:
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
       RELEASE_TAG: ${{ inputs.tag }}
+      VSIX_SHA256: ${{ inputs.vsix_sha256 }}
     steps:
       # setup-node reads the Node version from .tool-versions, and `vsce` is the
       # pinned devDependency of editors/vscode (BT-5137), so fetch just those
@@ -202,6 +250,7 @@ jobs:
             editors/vscode/package.json
             editors/vscode/package-lock.json
             scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -232,8 +281,15 @@ jobs:
             echo "::error::expected exactly one beamtalk-vscode-*.vsix on $RELEASE_TAG, found ${#files[@]}"
             exit 1
           fi
+          got="$(sha256sum "${files[0]}" | cut -d' ' -f1)"
+          # promote.yml passes the hash uat tested: the attached file may have
+          # been replaced (uploads use --clobber) since it was verified.
+          if [ -n "${VSIX_SHA256}" ] && [ "${got}" != "${VSIX_SHA256}" ]; then
+            echo "::error::${files[0]} on $RELEASE_TAG is sha256 ${got}, not the tested ${VSIX_SHA256}; not publishing"
+            exit 1
+          fi
           echo "vsix_name=${files[0]}" >> "$GITHUB_OUTPUT"
-          echo "Publishing ${files[0]} from $RELEASE_TAG, sha256 $(sha256sum "${files[0]}" | cut -d' ' -f1)"
+          echo "Publishing ${files[0]} from $RELEASE_TAG, sha256 ${got}"
 
       # Without a tag: the .vsix this run just packaged.
       - name: Download the packaged VSIX

@@ -191,8 +191,8 @@ fn method_def_to_meta(
 /// Synthesize auto-generated getter, functional-updater, and keyword constructor
 /// methods for Value subclasses with state declarations.
 ///
-/// This mirrors the logic in `add_value_auto_methods` in the semantic analyzer
-/// (`class_hierarchy/mod.rs`) and ensures the type checker can resolve
+/// Delegates to `synthetic_selectors::synthesized_value_methods`, the same
+/// rule `add_value_auto_methods` in the semantic analyzer uses, and ensures the type checker can resolve
 /// state-based accessors without having to process the source `.bt` file first.
 #[allow(clippy::too_many_lines)] // synthesizes getter + updater + constructor metadata inline
 /// Synthesizes auto getters, `with*` setters and the keyword constructor for
@@ -203,7 +203,6 @@ fn method_def_to_meta(
 /// synthesis from a user collision).
 pub(super) fn synthesize_value_auto_methods(
     class: &beamtalk_core::ast::ClassDefinition,
-    class_name: &str,
     methods: &mut Vec<MethodMeta>,
     class_methods: &mut Vec<MethodMeta>,
 ) -> Option<String> {
@@ -212,100 +211,28 @@ pub(super) fn synthesize_value_auto_methods(
     let user_class_selectors: std::collections::HashSet<String> =
         class_methods.iter().map(|m| m.selector.clone()).collect();
 
-    for slot in &class.state {
-        let slot_name = slot.name.name.as_str();
-
-        // Auto getter: `fieldName` → slot type (or Object if unannotated)
-        if !user_selectors.contains(slot_name) {
-            let default_str = slot.default_value.as_ref().map_or_else(
-                || "nil".to_string(),
-                beamtalk_core::semantic_analysis::class_hierarchy::format_default_value,
-            );
-            let getter_doc = format!(
-                "Returns the `{slot_name}` field value. Default: `{default_str}`.\n\n*(compiler-generated)*"
-            );
-            methods.push(MethodMeta {
-                selector: slot_name.to_string(),
-                arity: 0,
-                is_sealed: false,
-                is_internal: false,
-                spawns_block: false,
-                return_type: beamtalk_core::synthetic_selectors::synthesized_getter_return_type(
-                    slot,
-                ),
-                param_types: vec![],
-                doc: Some(getter_doc),
-                primitive: None,
-                constant_value: None,
-                answers_receiver: false,
-            });
-        }
-
-        // Auto functional updater: `withFieldName:` → Self type
-        let with_sel = beamtalk_core::synthetic_selectors::with_star_selector(slot_name);
-        if !user_selectors.contains(&with_sel) {
-            let param_type = beamtalk_core::synthetic_selectors::synthesized_copy_param_type(slot);
-            let setter_doc = format!(
-                "Returns a new `{class_name}` with `{slot_name}` set to the given value.\n\n*(compiler-generated)*"
-            );
-            methods.push(MethodMeta {
-                selector: with_sel,
-                arity: 1,
-                is_sealed: false,
-                is_internal: false,
-                spawns_block: false,
-                return_type: Some(
-                    beamtalk_core::synthetic_selectors::synthesized_copy_return_type(),
-                ),
-                param_types: vec![param_type],
-                doc: Some(setter_doc),
-                primitive: None,
-                constant_value: None,
-                answers_receiver: false,
-            });
-        }
-    }
-
-    // Auto keyword constructor on the class side: `field1:field2:...`
-    let kw_sel: String = beamtalk_core::synthetic_selectors::synthesized_keyword_constructor(
-        class.state.iter().map(|s| s.name.name.as_str()),
+    let synthesized = beamtalk_core::synthetic_selectors::synthesized_value_methods(
+        class,
+        |sel| user_selectors.contains(sel),
         |sel| user_class_selectors.contains(sel),
-    )?;
-    let arity = class.state.len();
-    let param_types = class
-        .state
-        .iter()
-        .map(beamtalk_core::synthetic_selectors::synthesized_constructor_param_type)
-        .collect();
-    let args_desc: String = class
-        .state
-        .iter()
-        .map(|s| {
-            let dv = s.default_value.as_ref().map_or_else(
-                || "nil".to_string(),
-                beamtalk_core::semantic_analysis::class_hierarchy::format_default_value,
-            );
-            format!("{} (default: {})", s.name.name, dv)
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let ctor_doc =
-        format!("Creates a new `{class_name}`. Args: {args_desc}.\n\n*(compiler-generated)*");
-    class_methods.push(MethodMeta {
-        selector: kw_sel.clone(),
-        arity,
+    );
+    let to_meta = |m: beamtalk_core::synthetic_selectors::SynthesizedMethod| MethodMeta {
+        selector: m.selector,
+        arity: m.param_types.len(),
         is_sealed: false,
         is_internal: false,
         spawns_block: false,
-        return_type: Some(
-            beamtalk_core::synthetic_selectors::synthesized_constructor_return_type(class_name),
-        ),
-        param_types,
-        doc: Some(ctor_doc),
+        return_type: m.return_type,
+        param_types: m.param_types,
+        doc: Some(m.doc),
         primitive: None,
         constant_value: None,
         answers_receiver: false,
-    });
+    };
+    methods.extend(synthesized.instance.into_iter().map(to_meta));
+    let ctor = synthesized.constructor?;
+    let kw_sel = ctor.selector.clone();
+    class_methods.push(to_meta(ctor));
     Some(kw_sel)
 }
 
@@ -755,7 +682,7 @@ pub(super) fn extract_class_metadata(
     // indirect Value subclass is only known once all files are read.
     let auto_kw =
         if class.class_kind == beamtalk_core::ast::ClassKind::Value && !class.state.is_empty() {
-            synthesize_value_auto_methods(class, &class_name, &mut methods, &mut class_methods)
+            synthesize_value_auto_methods(class, &mut methods, &mut class_methods)
         } else {
             beamtalk_core::synthetic_selectors::synthesized_keyword_constructor(
                 class.state.iter().map(|s| s.name.name.as_str()),

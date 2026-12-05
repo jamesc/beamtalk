@@ -9,7 +9,7 @@
 //! parser that validates them. Moved out of `manifest.rs` (BT-4700); the public
 //! types are re-exported from `manifest` so existing paths are unchanged.
 
-use super::git_url::validate_git_url;
+use super::git_url::{validate_git_reference, validate_git_url};
 use super::hex::validate_hex_constraint;
 use super::{git_reference_from_fields, value_type_name};
 use beamtalk_core::compilation::GitReference;
@@ -273,6 +273,8 @@ fn parse_native_git_source(name: &str, fields: &toml::Table) -> Result<NativeSou
         dep.branch.as_ref(),
         dep.rev.as_ref(),
     )?;
+    // rebar3 hands the reference to git too (BT-5405).
+    validate_git_reference(name, &reference)?;
 
     Ok(NativeSource::Git {
         url: url.to_string(),

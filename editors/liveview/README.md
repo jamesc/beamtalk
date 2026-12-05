@@ -100,15 +100,15 @@ just web demo
 ```
 
 `just web <name>` resolves the workspace node via `beamtalk workspace status`,
-reads its cookie from `~/.beamtalk/workspaces/<id>/cookie`, exports
-`BT_WORKSPACE_NODE` / `BT_WORKSPACE_COOKIE`, then runs `mix phx.server`
+points the front at its cookie file `~/.beamtalk/workspaces/<id>/cookie`, exports
+`BT_WORKSPACE_NODE` / `BT_WORKSPACE_COOKIE_FILE`, then runs `mix phx.server`
 (http://localhost:4000).
 
 To run it by hand instead:
 
 ```bash
 export BT_WORKSPACE_NODE=beamtalk_workspace_demo@localhost
-export BT_WORKSPACE_COOKIE=$(cat ~/.beamtalk/workspaces/demo/cookie)
+export BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/demo/cookie
 mix phx.server
 ```
 
@@ -119,7 +119,7 @@ mix test
 ```
 
 The workspace-attach tests are tagged `:workspace` and are **excluded
-automatically** unless `BT_WORKSPACE_COOKIE` is set, so a bare `mix test` passes
+automatically** unless `BT_WORKSPACE_COOKIE_FILE` (or `BT_WORKSPACE_COOKIE`) is set, so a bare `mix test` passes
 without a running workspace. To run them, start a workspace and export the node
 + cookie (as in *Run* above) first.
 
@@ -154,7 +154,7 @@ npm --prefix assets install            # the Playwright CLI
 npx --prefix assets playwright install chromium --with-deps
 
 export BT_WORKSPACE_NODE=beamtalk_workspace_e2e@localhost
-export BT_WORKSPACE_COOKIE=$(cat ~/.beamtalk/workspaces/e2e/cookie)
+export BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/e2e/cookie
 export PHX_PLAYWRIGHT=1
 mix test --only playwright
 ```

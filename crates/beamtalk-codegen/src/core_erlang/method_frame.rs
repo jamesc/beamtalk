@@ -71,6 +71,8 @@ pub(in crate::core_erlang) struct MethodFrame<'a> {
     prev_literal_comments: beamtalk_core::ast::LiteralComments,
     /// The method identity current before `enter` (BT-4415 guard keys).
     prev_guard_method: Option<super::guard_returns::MethodKey>,
+    /// BT-5352: the definitely-assigned read set current before `enter`.
+    prev_assigned_reads: std::collections::HashSet<beamtalk_core::source_analysis::Span>,
     boundary: MethodBoundary,
     /// `(source_text, source_path)` in effect before `enter` swapped in a
     /// flattened provision's protocol source (ADR 0127 §3); `None` when the
@@ -127,6 +129,12 @@ impl<'a> MethodFrame<'a> {
             &mut generator.current_literal_comments,
             method.literal_comments.clone(),
         );
+        let assigned_reads =
+            super::late_assigned::definitely_assigned_reads(&method.body, &|receiver, selector| {
+                generator.is_no_user_code_send(receiver, selector)
+            });
+        let prev_assigned_reads =
+            std::mem::replace(&mut generator.definitely_assigned_reads, assigned_reads);
         let guard_method = super::guard_returns::MethodKey::of(method);
         let prev_guard_method = generator.current_guard_method.replace(guard_method);
 
@@ -188,6 +196,7 @@ impl<'a> MethodFrame<'a> {
                 prev_pipeline_sends,
                 prev_literal_comments,
                 prev_guard_method,
+                prev_assigned_reads,
                 boundary,
                 prev_source,
                 outer_body: Some(outer_body),
@@ -228,6 +237,7 @@ impl Drop for MethodFrame<'_> {
         self.generator.current_pipeline_sends = std::mem::take(&mut self.prev_pipeline_sends);
         self.generator.current_literal_comments = std::mem::take(&mut self.prev_literal_comments);
         self.generator.current_guard_method = self.prev_guard_method.take();
+        self.generator.definitely_assigned_reads = std::mem::take(&mut self.prev_assigned_reads);
         if let Some((text, path)) = self.prev_source.take() {
             self.generator.source_text = text;
             self.generator.source_path = path;

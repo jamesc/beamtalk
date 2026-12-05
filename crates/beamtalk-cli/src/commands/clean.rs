@@ -19,7 +19,8 @@
 //!   `~/.beamtalk/registry/` lives outside `_build/` entirely and is cleared
 //!   by deleting that directory directly).
 //! - `--all`: the entire `_build/` directory, including any shared caches
-//!   (on Windows the empty `_build/.build.lock` stays: see `clean_all_holding`).
+//!   (on Windows the empty `_build/.build.lock`, and so `_build/`, stays only
+//!   while another process has it open: see `clean_all_holding`).
 //! - `--dry-run`: list what would be removed without deleting anything.
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -85,9 +86,12 @@ pub fn run(deps: bool, all: bool, dry_run: bool) -> Result<()> {
 /// under the lock, a waiter only wakes once the path no longer names its file,
 /// and `open_and_lock` sends it to the new one.
 ///
-/// Windows cannot unlink a file another process has open, and has no cheap way
-/// for a waiter to notice it holds a deleted file, so there the lock file (and
-/// with it `_build/`) is kept; it is an empty, harmless file.
+/// Windows has no cheap way for a waiter to notice it holds a deleted file, so
+/// there the lock file is only deleted when nobody else has it open: after the
+/// release, `remove_unopened_lock_file` opens it without sharing and deletes
+/// it on close. A waiter or newcomer that has it open keeps it (and with it
+/// `_build/`), an empty, harmless file; one that opens it in that window gets
+/// a sharing violation, and `open_and_lock` retries (BT-5561).
 ///
 /// `before_unlink` runs just before the lock file is unlinked; tests use it to
 /// widen the window a release-then-unlink ordering would leave open.
@@ -118,15 +122,49 @@ fn clean_all_holding(
         }
     }
     before_unlink();
-    if first_error.is_none() && cfg!(unix) && std::fs::remove_file(&keep).is_ok() {
-        // Best effort: a newcomer that arrived after the unlink has already
-        // created a fresh lock file here, and `_build/` then simply stays.
-        if std::fs::remove_dir(&build_root).is_ok() {
-            println!("Removed {build_root}");
-        }
+    if first_error.is_none() && cfg!(unix) && remove_file_or_absent(&keep) {
+        remove_empty_build_root(&build_root);
     }
     lock.release();
+    #[cfg(windows)]
+    if first_error.is_none() && super::dir_lock::remove_unopened_lock_file(keep.as_std_path()) {
+        remove_empty_build_root(&build_root);
+    }
     first_error.map_or(Ok(()), Err)
+}
+
+/// Unlink `path`; a file that is already gone (no lock was ever taken, as
+/// under `BEAMTALK_NO_BUILD_LOCK`) counts as removed.
+fn remove_file_or_absent(path: &Utf8Path) -> bool {
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Remove `_build/` once `clean --all` has emptied it and unlinked the lock
+/// file. Best effort: a newcomer that arrived after the unlink has already
+/// created a fresh lock file here, and `_build/` then simply stays. Windows
+/// gets a few short retries: a just-deleted entry can keep the directory
+/// non-empty for a moment.
+fn remove_empty_build_root(build_root: &Utf8Path) {
+    let attempts = if cfg!(windows) { 10 } else { 1 };
+    for attempt in 1..=attempts {
+        match std::fs::remove_dir(build_root) {
+            Ok(()) => {
+                println!("Removed {build_root}");
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => {
+                debug!(error = %e, "keeping {build_root}");
+                if attempt < attempts {
+                    // sleep: let a just-deleted entry leave the directory
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+        }
+    }
 }
 
 /// Resolve the artifact paths for `scope` and remove (or, when `dry_run`,
@@ -318,6 +356,34 @@ mod tests {
         drop(newcomer);
         release_tx.send(()).unwrap();
         waiter.join().unwrap();
+    }
+
+    /// BT-5561: with nobody else holding the build lock, `clean --all` removes
+    /// `_build/` entirely, its lock file included, on Windows as on Unix.
+    #[test]
+    fn clean_all_uncontended_removes_the_whole_build_root() {
+        let temp = TempDir::new().unwrap();
+        let layout = layout_in(&temp);
+        touch(&layout.ebin_dir().join("foo.beam"));
+        touch(&layout.dep_ebin_dir("utils").join("utils.beam"));
+        let source = layout.project_root().join("src").join("Main.bt");
+        touch(&source);
+
+        let lock = crate::commands::dir_lock::lock_project_build(layout.project_root()).unwrap();
+        clean_all_holding(&layout, lock, || {}).unwrap();
+
+        let left: Vec<_> = fs::read_dir(layout.build_root())
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok().map(|e| e.file_name()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            !layout.build_root().exists(),
+            "_build/ should be gone, still holds {left:?}"
+        );
+        assert!(source.exists(), "source must survive clean --all");
     }
 
     #[test]

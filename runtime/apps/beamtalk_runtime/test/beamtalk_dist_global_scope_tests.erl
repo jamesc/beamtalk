@@ -30,9 +30,8 @@ exercise) — covered by the BUnit suite `ActorGlobalScopeTest`
 
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include("beamtalk_supervisor_internal.hrl").
 
-%% `supervisor` callback for the supervised heal-conflict tests (BT-5231).
--export([init/1]).
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %%====================================================================
@@ -226,9 +225,15 @@ setup_conflict() ->
     %% needs to drive the peer afterwards — `peer:call/4` uses this separate
     %% channel, so it keeps working while distribution is down (see
     %% beamtalk_dist_test_helper:start_peer/2's doc).
+    %% The peer's name is chosen to sort below this node's, whatever the
+    %% runner named it: the conflict resolver keeps the pid on the lower-named
+    %% node (BT-5729), so the peer's registrant wins every conflict below,
+    %% whichever started first.
     {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer(
-        "bt3603_global_conflict", #{connection => standard_io}
+        beamtalk_dist_test_helper:peer_prefix_below_this_node("bt3603_global_conflict"),
+        #{connection => standard_io}
     ),
+    ?assert(PeerNode < node()),
     %% The announcements bus (this test observes the loser's ActorStopped
     %% announcement) comes from the full runtime application (idempotent,
     %% never stopped). Starting it standalone via
@@ -247,7 +252,8 @@ netsplit_heal_conflict_test_() ->
             [
                 {
                     "a simulated netsplit heal resolves a global name conflict to "
-                    "the older registrant, gracefully STOPS the loser (not "
+                    "the registrant on the lower-named node even when it is the "
+                    "younger, gracefully STOPS the loser (not "
                     "exit(Pid, kill)), and its ActorStopped announcement carries "
                     "reason: #globalNameConflict",
                     %% BT-5252: EUnit gives each test inside a group its own 5 s
@@ -303,15 +309,30 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
     %% real partitions that both kept taking traffic.
     ok = sever(Peer, PeerNode),
 
-    %% Register the OLDER registrant on the peer side first — via
-    %% `peer:call/4`'s own control channel (ordinary `rpc:call/4` would fail;
-    %% distribution to PeerNode is down). `'spawnAsGlobal'/3` stays LINKED
-    %% to its caller by design (ADR 0079/§4: it doubles as the
-    %% `SupervisionSpec withName:scope:` child start MFA, which needs that
-    %% link) — `peer:call/4` runs the MFA in a throwaway worker process on
-    %% the peer, so without an explicit unlink here (mirroring
-    %% `remote_spawn_target/2`'s own unlink-after-start dance) PeerPid would
-    %% die the moment that worker exits.
+    %% Register the OLDER registrant here, on the origin node (the
+    %% higher-named one), first. `'spawnAsGlobal'/3` stays LINKED to its
+    %% caller by design (ADR 0079/§4: it doubles as the `SupervisionSpec
+    %% withName:scope:` child start MFA, which needs that link); unlink, or
+    %% this test process would die when the conflict resolver later stops
+    %% OriginPid with a non-`normal` reason (a linked, non-trapping process is
+    %% killed by ANY non-`normal` exit signal from its link partner).
+    {ok, OriginPid} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 200),
+    unlink(OriginPid),
+    OriginMon = erlang:monitor(process, OriginPid),
+    OriginStartedAt = beamtalk_actor_registry:started_at_from_dictionary(OriginPid),
+    ?assert(is_integer(OriginStartedAt)),
+
+    %% Register the YOUNGER registrant on the peer side, once its clock
+    %% (the same host's) is past the origin's marker, so the start times say
+    %% the origin is older. Before BT-5729 the resolver compared those
+    %% wall-clock markers and kept the origin's; it now keeps the lower-named
+    %% node's, the peer's, whatever the clocks say. Via `peer:call/4`'s own
+    %% control channel (ordinary `rpc:call/4` would fail: distribution to
+    %% PeerNode is down); `peer:call/4` runs the MFA in a throwaway worker
+    %% process on the peer, so unlink as above or PeerPid would die with it.
+    ok = beamtalk_test_wait:until(fun() ->
+        peer:call(Peer, erlang, system_time, [microsecond]) > OriginStartedAt
+    end),
     {ok, PeerPid} = peer:call(Peer, erlang, apply, [
         fun() ->
             {ok, P} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 100),
@@ -320,27 +341,10 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
         end,
         []
     ]),
-
-    %% resolve_global_conflict/3 compares microsecond start-time markers:
-    %% wait until this node's clock is past the peer registrant's marker, so
-    %% the two registrants' ages are unambiguously ordered (no
-    %% same-microsecond tie on a fast host).
     PeerStartedAt = peer:call(Peer, beamtalk_actor_registry, started_at_from_dictionary, [
         PeerPid
     ]),
-    ?assert(is_integer(PeerStartedAt)),
-    ok = beamtalk_test_wait:until(fun() ->
-        erlang:system_time(microsecond) > PeerStartedAt
-    end),
-
-    %% Register the YOUNGER registrant here, on the origin node. Same
-    %% link-then-unlink reasoning as PeerPid above — this test process would
-    %% otherwise die when the conflict resolver later stops OriginPid with a
-    %% non-`normal` reason (a linked, non-trapping process is killed by
-    %% ANY non-`normal` exit signal from its link partner).
-    {ok, OriginPid} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 200),
-    unlink(OriginPid),
-    OriginMon = erlang:monitor(process, OriginPid),
+    ?assert(OriginStartedAt < PeerStartedAt),
 
     %% Heal: reconnect distribution. `global`'s mesh sync now discovers
     %% `Name` registered on both (previously partitioned) sides and invokes
@@ -352,10 +356,11 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
     %% time this returns.
     ok = global:sync(),
 
-    %% The OLDER registrant (the peer's, registered first) survives.
+    %% The registrant on the lower-named node (the peer's, the younger)
+    %% survives (BT-5729: before, the older origin registrant did).
     ?assertEqual(PeerPid, global:whereis_name(Name)),
 
-    %% The younger (origin's) actor was gracefully STOPPED, not killed: the
+    %% The origin's actor was gracefully STOPPED, not killed: the
     %% DOWN reason is the specific `{shutdown, global_name_conflict}` tuple
     %% `resolve_global_conflict/3` uses — never bare `killed`, which is what
     %% OTP's own default resolver (`random_exit_name/3`) would have produced.
@@ -391,14 +396,16 @@ netsplit_heal_resolves_conflict(Peer, PeerNode) ->
 -doc """
 ADR 0126 BT-5193 amendment D1. A `one_for_one` supervisor (intensity 3 per
 5 s) runs a sibling and a `{global, Name}` actor child started through
-`beamtalk_supervisor:start_actor_child/3`. The peer registers `Name` first
-during a netsplit; the heal stops this node's younger child with
+`beamtalk_supervisor:start_global_child/4`. The peer (the lower-named node)
+registers `Name` during a netsplit; the heal stops this node's child with
 `{shutdown, global_name_conflict}`. Before BT-5231 a `permanent` child's
 restart answered `{error, _}` in a loop until the supervisor died with its
 sibling; now the restart answers `ignore`, so the supervisor keeps the spec
-with no pid. A `transient` child is not restarted; `restartChild` then answers
-`ignore` (`Result ok: nil`) and logs the warning. Also run for a `native:`
-child (`beamtalk_test_native_counter_facade`).
+with no pid, logs the warning and announces `SupervisionChildNameHeld`
+(BT-5729). A `transient` child is not restarted. `restartChild` then answers a
+`name_registered` error naming the holder's node (BT-5729: before, `Result ok:
+nil`) and announces again. Also run for a `native:` child
+(`beamtalk_test_native_counter_facade`).
 """.
 supervised_global_child_heal_conflict_test_() ->
     {timeout, 120,
@@ -419,14 +426,12 @@ supervised_global_child_heal_conflict_test_() ->
             ]
         end}}.
 
-init(ChildSpecs) ->
-    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
-
 child_args(test_counter) -> 0;
 child_args(_NativeFacade) -> #{}.
 
 supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
     _Sub = subscribe_self('ActorStopped'),
+    _HeldSub = subscribe_self('SupervisionChildNameHeld'),
     Name = beamtalk_test_unique:atom("bt5231_supervised"),
     Args = child_args(Mod),
     ok = sever(Peer, PeerNode),
@@ -440,16 +445,11 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
         end,
         []
     ]),
-    PeerStartedAt = peer:call(Peer, beamtalk_actor_registry, started_at_from_dictionary, [
-        PeerPid
-    ]),
-    ?assert(is_integer(PeerStartedAt)),
-    ok = beamtalk_test_wait:until(fun() -> erlang:system_time(microsecond) > PeerStartedAt end),
-    {ok, Sup} = supervisor:start_link(?MODULE, [
+    {ok, Sup} = beamtalk_dist_test_helper:start_test_supervisor([
         #{id => sibling, start => {beamtalk_supervisor, start_actor_child, [test_counter, 0]}},
         #{
             id => child,
-            start => {beamtalk_supervisor, start_actor_child, [Mod, Args, {global, Name}]},
+            start => {beamtalk_supervisor, start_global_child, [Mod, Args, Name, child]},
             restart => Restart
         }
     ]),
@@ -478,7 +478,8 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
                     %% The supervisor restarts the child at once; the start
                     %% answers `ignore` and logs the warning (before the fix:
                     %% {error, _}, a restart loop and a dead supervisor).
-                    ok = await_holder_warning(Name, PeerNode, SupMon);
+                    ok = await_holder_warning(Name, PeerNode, SupMon),
+                    ok = await_name_held(Name, PeerNode, SupMon);
                 transient ->
                     %% `{shutdown, _}` is a normal exit for a transient child:
                     %% no restart, so no start and no warning yet.
@@ -490,9 +491,11 @@ supervised_child_loses_heal_conflict(Peer, PeerNode, Mod, Restart) ->
             ok = beamtalk_test_wait:until(fun() -> child_pid(Sup, child) =:= undefined end),
             ?assertEqual(undefined, child_pid(Sup, child)),
             %% A later restartChild: retries; the name is still held, so
-            %% the start is ignored again: `Result ok: nil`, not an error.
-            ?assertEqual({ok, nil}, beamtalk_supervisor:restartChild(Self, child)),
-            ok = await_holder_warning(Name, PeerNode, SupMon)
+            %% the start is ignored again, announced, and the answer says so
+            %% (BT-5729: before, `Result ok: nil`).
+            assert_name_held_error(Name, PeerNode, beamtalk_supervisor:restartChild(Self, child)),
+            ok = await_holder_warning(Name, PeerNode, SupMon),
+            ok = await_name_held(Name, PeerNode, SupMon)
         end),
         %% No restart loop: the supervisor and the sibling are unaffected.
         ?assert(is_process_alive(Sup)),
@@ -523,6 +526,243 @@ await_holder_warning(Name, PeerNode, SupMon) ->
             ?assertEqual(supervisor_alive, {supervisor_died, Reason})
     after 10000 ->
         ?assertEqual(warning_logged, timeout)
+    end.
+
+%% The `SupervisionChildNameHeld` announcement for `Name`, carrying the child
+%% id and the holder's node (BT-5729). Fails at once if the supervisor dies.
+await_name_held(Name, PeerNode, SupMon) ->
+    receive
+        {got, 'SupervisionChildNameHeld', #{name := Name} = Event} ->
+            ?assertEqual(child, maps:get(childId, Event)),
+            ?assertEqual(beamtalk_node:from_atom(PeerNode), maps:get(holderNode, Event)),
+            ok;
+        {'DOWN', SupMon, process, _, Reason} ->
+            ?assertEqual(supervisor_alive, {supervisor_died, Reason})
+    after 10000 ->
+        ?assertEqual(name_held_announced, timeout)
+    end.
+
+%% `restartChild:`'s answer while another node holds the name (BT-5729).
+assert_name_held_error(Name, PeerNode, Result) ->
+    ?assertMatch({error, #beamtalk_error{kind = name_registered}}, Result),
+    {error, #beamtalk_error{details = Details}} = Result,
+    ?assertEqual(#{id => child, name => Name, node => beamtalk_node:from_atom(PeerNode)}, Details).
+
+%%====================================================================
+%% A supervised #global child whose name is held at boot (BT-5729)
+%%====================================================================
+
+-doc """
+BT-5729: the cluster-boot case, with no netsplit. The peer already holds
+`Name` when this node's supervisor starts its `{global, Name}` child: the
+start answers `ignore` (the supervisor starts, the child does not), announces
+`SupervisionChildNameHeld`, and `restartChild` answers `name_registered`
+naming the holder's node. Before BT-5729 only a warning was logged and
+`restartChild` answered `Result ok: nil`.
+""".
+supervised_global_child_name_held_at_boot_test_() ->
+    {timeout, 120,
+        {setup, fun setup_conflict/0, fun cleanup_conflict/1, fun({Peer, PeerNode}) ->
+            [
+                {timeout, 60, fun() -> supervised_child_name_held_at_boot(Peer, PeerNode) end}
+            ]
+        end}}.
+
+supervised_child_name_held_at_boot(Peer, PeerNode) ->
+    _HeldSub = subscribe_self('SupervisionChildNameHeld'),
+    Name = beamtalk_test_unique:atom("bt5729_boot"),
+    ok = global:sync(),
+    {ok, PeerPid} = peer:call(Peer, erlang, apply, [
+        fun() ->
+            {ok, P} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 0),
+            unlink(P),
+            {ok, P}
+        end,
+        []
+    ]),
+    ok = global:sync(),
+    ?assertEqual(PeerPid, global:whereis_name(Name)),
+    {ok, Sup} = beamtalk_dist_test_helper:start_test_supervisor([
+        #{
+            id => child,
+            start =>
+                {beamtalk_supervisor, start_global_child, [test_counter, 0, Name, child]},
+            restart => permanent
+        }
+    ]),
+    unlink(Sup),
+    SupMon = erlang:monitor(process, Sup),
+    Self = {beamtalk_supervisor, 'BT5729Sup', ?MODULE, Sup},
+    try
+        beamtalk_test_log:with_capture(warning, fun() ->
+            ok = await_name_held(Name, PeerNode, SupMon),
+            ?assertEqual(undefined, child_pid(Sup, child)),
+            assert_name_held_error(Name, PeerNode, beamtalk_supervisor:restartChild(Self, child)),
+            ok = await_name_held(Name, PeerNode, SupMon)
+        end),
+        ?assertEqual(PeerPid, global:whereis_name(Name)),
+        %% The start reason restartChild answers from lives in the
+        %% supervisor's dictionary; deleting the spec drops it (BT-5729).
+        ReasonKey = ?GLOBAL_CHILD_IGNORED_KEY(Name),
+        ?assertMatch({_, {name_held, _}}, process_info(Sup, {dictionary, ReasonKey})),
+        ?assertEqual({ok, nil}, beamtalk_supervisor:deleteChild(Self, child)),
+        ?assertEqual(
+            {{dictionary, ReasonKey}, undefined}, process_info(Sup, {dictionary, ReasonKey})
+        )
+    after
+        erlang:demonitor(SupMon, [flush]),
+        is_process_alive(Sup) andalso beamtalk_test_proc:stop(Sup),
+        ok = peer:call(Peer, gen_server, stop, [PeerPid])
+    end.
+
+%%====================================================================
+%% An ignored start's reason survives a later start of the name (BT-5817)
+%%====================================================================
+
+-doc """
+BT-5817: `restartChild:` reads the reason its ignored start recorded in a
+step of its own, after `supervisor:restart_child/2` answers. Here two specs
+of one supervisor register the same `#global` name, which the peer holds at
+boot, so both starts are ignored. The peer then frees the name and
+`restartChild: #other` starts its child. Reading `#child`'s answer after that
+is the interleaving the issue describes (caller A's start ignored, caller
+B's start of the same name succeeds, then A reads): A must still answer
+`name_registered` naming the node that held the name at its start. Before the
+fix B's successful start erased the record and A answered `{ok, nil}`.
+""".
+ignored_start_reason_survives_a_later_start_test_() ->
+    {timeout, 120,
+        {setup, fun setup_conflict/0, fun cleanup_conflict/1, fun({Peer, PeerNode}) ->
+            [
+                {timeout, 60, fun() ->
+                    ignored_start_reason_survives_a_later_start(Peer, PeerNode)
+                end}
+            ]
+        end}}.
+
+ignored_start_reason_survives_a_later_start(Peer, PeerNode) ->
+    Name = beamtalk_test_unique:atom("bt5817_restart"),
+    ok = global:sync(),
+    {ok, PeerPid} = peer:call(Peer, erlang, apply, [
+        fun() ->
+            {ok, P} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 0),
+            unlink(P),
+            {ok, P}
+        end,
+        []
+    ]),
+    ok = global:sync(),
+    ?assertEqual(PeerPid, global:whereis_name(Name)),
+    Spec = fun(Id) ->
+        #{
+            id => Id,
+            start => {beamtalk_supervisor, start_global_child, [test_counter, 0, Name, Id]},
+            restart => permanent
+        }
+    end,
+    {ok, Sup} = beamtalk_test_log:with_capture(warning, fun() ->
+        beamtalk_dist_test_helper:start_test_supervisor([Spec(child), Spec(other)])
+    end),
+    unlink(Sup),
+    Self = {beamtalk_supervisor, 'BT5817Sup', ?MODULE, Sup},
+    try
+        ?assertEqual(undefined, child_pid(Sup, child)),
+        ?assertEqual(undefined, child_pid(Sup, other)),
+        ok = peer:call(Peer, gen_server, stop, [PeerPid]),
+        ok = beamtalk_test_wait:until(fun() -> global:whereis_name(Name) =:= undefined end),
+        %% Caller B: its start of the same name succeeds.
+        {ok, _Other} = beamtalk_supervisor:restartChild(Self, other),
+        ?assertEqual(child_pid(Sup, other), global:whereis_name(Name)),
+        %% B's start left A's record in place.
+        ?assertMatch(
+            {_, {name_held, PeerNode}},
+            process_info(Sup, {dictionary, ?GLOBAL_CHILD_IGNORED_KEY(Name)})
+        ),
+        %% Caller A reads the answer for its own (ignored) start.
+        assert_name_held_error(
+            Name, PeerNode, beamtalk_supervisor:ignored_restart_result(Self, 'restartChild:', child)
+        )
+    after
+        beamtalk_test_proc:stop(Sup)
+    end.
+
+%%====================================================================
+%% A #global named DynamicSupervisor pool child held on another node (BT-5729)
+%%====================================================================
+
+-doc """
+BT-5729: a DynamicSupervisor pool whose child class names its child
+`withName:scope: #global`, on both nodes, `maxChildren` 1. The peer's pool
+starts the child first; this node's `startChild` is then ignored. It answers
+the `name_registered` error `restartChild` gives (details `id` the child
+class), announces `SupervisionChildNameHeld`, announces no
+`SupervisionChildAdded`, counts no child and holds no `maxChildren` slot: once
+the peer's pool is gone, the same pool starts its child. Before the fix the
+ignored start (`{ok, undefined}` from OTP) was answered as a started child
+with pid `undefined`, and announced as added.
+""".
+global_pool_child_name_held_test_() ->
+    {timeout, 120,
+        {setup, fun setup_conflict/0, fun cleanup_conflict/1, fun({Peer, PeerNode}) ->
+            [{timeout, 60, fun() -> global_pool_child_name_held(Peer, PeerNode) end}]
+        end}}.
+
+global_pool_child_name_held(Peer, PeerNode) ->
+    _HeldSub = subscribe_self('SupervisionChildNameHeld'),
+    _AddedSub = subscribe_self('SupervisionChildAdded'),
+    Name = beamtalk_test_unique:atom("bt5729_pool"),
+    ok = global:sync(),
+    {ok, PeerPool} = peer:call(Peer, erlang, apply, [
+        fun() ->
+            {ok, P} = beamtalk_dist_test_helper:start_test_global_pool('Counter', Name, 1),
+            unlink(P),
+            {ok, P}
+        end,
+        []
+    ]),
+    PeerSelf = {beamtalk_supervisor, 'BT5729Pool', beamtalk_dist_test_helper, PeerPool},
+    ?assertMatch({ok, _}, peer:call(Peer, beamtalk_supervisor, startChild, [PeerSelf])),
+    ok = global:sync(),
+    Holder = global:whereis_name(Name),
+    ?assertEqual(PeerNode, node(Holder)),
+    {ok, Pool} = beamtalk_dist_test_helper:start_test_global_pool('Counter', Name, 1),
+    Self = {beamtalk_supervisor, 'BT5729Pool', beamtalk_dist_test_helper, Pool},
+    try
+        Result = beamtalk_test_log:with_capture(warning, fun() ->
+            beamtalk_supervisor:startChild(Self)
+        end),
+        ?assertMatch({error, #beamtalk_error{kind = name_registered}}, Result),
+        {error, #beamtalk_error{details = Details}} = Result,
+        ?assertEqual(
+            #{id => 'Counter', name => Name, node => beamtalk_node:from_atom(PeerNode)}, Details
+        ),
+        ?awaitMessage(
+            {got, 'SupervisionChildNameHeld', #{name := Name, childId := pool_child}}
+        ),
+        ?assertEqual({ok, 0}, beamtalk_supervisor:countChildren(Self)),
+        receive
+            {got, 'SupervisionChildAdded', Added} ->
+                ?assertEqual(no_child_added, {child_added, Added})
+        after 500 ->
+            ok
+        end,
+        %% No `maxChildren` slot was taken: once the name is free, the same
+        %% pool (limit 1) starts its child.
+        ok = peer:call(Peer, gen_server, stop, [PeerPool]),
+        ok = beamtalk_test_wait:until(fun() -> global:whereis_name(Name) =:= undefined end),
+        {ok, Child} = beamtalk_supervisor:startChild(Self),
+        ?assert(is_pid(element(4, Child))),
+        ?assertEqual({ok, 1}, beamtalk_supervisor:countChildren(Self)),
+        %% BT-5817: the ignored start's answer, read after this later start of
+        %% the same name succeeded (another caller's, interleaved between the
+        %% ignored start and its read), is still its own `name_registered`.
+        %% Before the fix the success erased the record: `{ok, nil}`.
+        ?assertEqual(
+            Result, beamtalk_supervisor:ignored_pool_start_result(Self, startChild, 'Counter')
+        )
+    after
+        unlink(Pool),
+        beamtalk_test_proc:stop(Pool)
     end.
 
 %%====================================================================

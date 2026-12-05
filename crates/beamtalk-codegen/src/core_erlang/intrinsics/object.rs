@@ -224,9 +224,9 @@ impl CoreErlangGenerator {
     ///
     /// `self`/`super` and class-literal receivers keep their own lowering
     /// (the same exclusion as [`Self::try_generate_pure_boolean_conditional`]):
-    /// an actor's `self`, or a class literal inside a class method of a class
-    /// with class variables, would make the fallback send a call back into
-    /// the process the method is running in.
+    /// an actor's `self`, or a class literal inside a class method, may make
+    /// the fallback send a call back into the process the method is running
+    /// in.
     fn try_generate_builtin_is_kind_of(
         &mut self,
         receiver: &Expression,

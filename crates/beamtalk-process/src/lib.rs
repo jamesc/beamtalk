@@ -15,8 +15,27 @@
 //! - [`exit_code`]: the shell convention for a child's exit status.
 //! - `winjob` (Windows only): a kill-on-close Job Object and a suspended
 //!   start that assigns the child before it runs.
+//! - [`std_handles`]: keep the handles a binary was started with (its
+//!   caller's pipes) out of the children it spawns (Windows), so a detached
+//!   node never holds a caller's pipe.
+//! - [`bounded_output`]: a child's output with one deadline covering the
+//!   child *and* its pipes, which a descendant may hold open.
+//! - [`descendants`]: kill and reap every process a binary started before
+//!   it exits, on any OS (BT-5641).
+//! - [`spawn_gate`]: refuse new children once shutdown starts, so the
+//!   `descendants` walk is final (BT-5629).
+//! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
+//! - `winproc` (Windows only): the process table, a process's executable
+//!   path and the TCP ports it listens on.
 
+pub mod bounded_output;
+pub mod descendants;
 pub mod escalate;
 pub mod exit_code;
+pub mod proc_stat;
+pub mod spawn_gate;
+pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;
+#[cfg(windows)]
+pub mod winproc;

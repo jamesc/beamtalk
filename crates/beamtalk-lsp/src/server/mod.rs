@@ -254,6 +254,10 @@ pub struct Backend {
     preload_config: Mutex<Option<PreloadConfig>>,
     /// Startup preload attempts that panicked (BT-5188); bounds the retries.
     startup_preload_failures: std::sync::atomic::AtomicU32,
+    /// Failed loads per package root discovered from an open file (BT-5731);
+    /// bounds the retries as `startup_preload_failures` does for the startup
+    /// preload.
+    root_preload_failures: Mutex<core::RootPreloadFailures>,
     /// Paths of stdlib files loaded during preload; used to emit `beamtalk-stdlib://` URIs.
     stdlib_paths: Arc<Mutex<HashSet<Utf8PathBuf>>>,
     /// What the client declared about `WorkspaceEdit` support (for rename).
@@ -293,9 +297,10 @@ pub struct Backend {
     /// preload, after its guards are armed.
     #[cfg(test)]
     panic_next_preload: std::sync::atomic::AtomicBool,
-    /// Test seam (BT-5188): make the next watched-files batch task fail.
+    /// Test seam (BT-5188, BT-5774): make this many of the next
+    /// watched-files batch tasks fail.
     #[cfg(test)]
-    fail_next_watched_batch: std::sync::atomic::AtomicBool,
+    fail_watched_batches: std::sync::atomic::AtomicUsize,
     /// Test seam (BT-4383): every root `load_type_cache` actually extracted,
     /// in order, so tests can assert each root is extracted once.
     #[cfg(test)]

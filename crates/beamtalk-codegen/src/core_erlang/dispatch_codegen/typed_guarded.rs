@@ -1236,7 +1236,6 @@ impl CoreErlangGenerator {
         fallback_doc: Document<'static>,
     ) -> Document<'static> {
         let no_match_inner = self.fresh_temp_var("TTaggedNoMatch");
-        let no_match_outer = self.case_clause_fallback("TTaggedOuterNoMatch");
         let arm_docs: Vec<Document<'static>> = arms
             .into_iter()
             .map(|(class_name, direct_doc)| {
@@ -1249,11 +1248,7 @@ impl CoreErlangGenerator {
                 ]
             })
             .collect();
-        docvec![
-            "case call 'erlang':'is_map'(",
-            leaf::var(receiver_var.to_string()),
-            ") of ",
-            "<'true'> when 'true' -> ",
+        let tag_case = docvec![
             "case call 'maps':'get'(",
             leaf::atom(sentinel_tags::CLASS_TAG),
             ", ",
@@ -1264,12 +1259,17 @@ impl CoreErlangGenerator {
             leaf::var(no_match_inner),
             "> when 'true' -> ",
             fallback_doc.clone(),
-            " end ",
-            "<'false'> when 'true' -> ",
-            fallback_doc,
-            no_match_outer,
             " end",
-        ]
+        ];
+        Self::type_test_case(
+            docvec![
+                "call 'erlang':'is_map'(",
+                leaf::var(receiver_var.to_string()),
+                ")",
+            ],
+            tag_case,
+            fallback_doc,
+        )
     }
 
     /// `call 'beamtalk_primitive':'class_of_object'(Receiver)`: the dynamic

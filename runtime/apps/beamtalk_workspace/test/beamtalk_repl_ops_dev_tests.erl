@@ -2231,16 +2231,36 @@ handle_test_all_returns_response_test() ->
     ?assert(is_map(Decoded)),
     ?assert(maps:is_key(<<"status">>, Decoded)).
 
-handle_test_file_returns_response_test() ->
-    %% A file path with no matching TestCase subclasses returns a well-formed
-    %% response (empty results or structured error), exercising run_test_op_file/2.
+handle_test_missing_file_is_an_error_test() ->
+    %% BT-5412: a test file that does not exist is an error naming the file,
+    %% never a green run of zero tests.
     Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"tf-1">>, undefined),
     Result = beamtalk_repl_ops_dev:handle(
-        <<"test">>, #{<<"file">> => <<"no_such_file_xyz99999.bt">>}, Msg, self()
+        <<"test">>, #{<<"file">> => <<"test/no_such_test_xyz99999.bt">>}, Msg, self()
     ),
     Decoded = json:decode(Result),
-    ?assert(is_map(Decoded)),
-    ?assert(maps:is_key(<<"status">>, Decoded)).
+    ?assertNot(maps:is_key(<<"results">>, Decoded)),
+    ErrMsg = maps:get(<<"error">>, Decoded),
+    ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"Test file not found">>)),
+    ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"no_such_test_xyz99999.bt">>)).
+
+handle_test_unloaded_file_is_an_error_test() ->
+    %% BT-5412: a test file that exists but whose TestCase classes are not
+    %% loaded is an error that says to load it, never a green run of zero.
+    File = <<"bt5412_unloaded_test.bt">>,
+    ok = file:write_file(File, <<"TestCase subclass: Bt5412UnloadedTest\n">>),
+    try
+        Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"tf-2">>, undefined),
+        Result = beamtalk_repl_ops_dev:handle(<<"test">>, #{<<"file">> => File}, Msg, self()),
+        Decoded = json:decode(Result),
+        ?assertNot(maps:is_key(<<"results">>, Decoded)),
+        ErrMsg = maps:get(<<"error">>, Decoded),
+        ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"No loaded TestCase class">>)),
+        ?assertNotEqual(nomatch, binary:match(ErrMsg, File)),
+        ?assertNotEqual(nomatch, binary:match(ErrMsg, <<"load the file">>))
+    after
+        file:delete(File)
+    end.
 
 handle_list_tests_returns_classes_term_test() ->
     %% list-tests discovers TestCase subclasses via the live registry.

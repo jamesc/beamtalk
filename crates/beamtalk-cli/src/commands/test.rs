@@ -765,6 +765,9 @@ struct TestPipeline {
     /// BT-4821: raw output (`beamtalk test --raw-mfa`): every frame for each
     /// failure, hidden ones included, with its raw MFA beside the display name.
     raw_mfa: bool,
+    /// `beamtalk test --format json`: stdout carries one JSON document, so the
+    /// human report moves to stderr.
+    format: super::OutputFormat,
     /// ADR 0072: Hex dependency names that need OTP app startup before tests.
     hex_dep_names: Vec<String>,
     /// Native `EUnit` test module names (modules ending in `_test` or `_tests`).
@@ -842,6 +845,7 @@ pub fn run_tests(
     jobs: usize,
     quiet: bool,
     raw_mfa: bool,
+    format: super::OutputFormat,
 ) -> Result<()> {
     info!("Starting BUnit test run");
     let start_time = Instant::now();
@@ -873,6 +877,7 @@ pub fn run_tests(
         jobs,
     )?;
     pipeline.raw_mfa = raw_mfa;
+    pipeline.format = format;
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
     // compiling fixtures and test sources, as `beamtalk build` orders native
@@ -897,10 +902,13 @@ pub fn run_tests(
     // now; the corpus `.core` diff harness's snapshot-only mode stops here
     // rather than building packages and running the suite.
     if pipeline.snapshot_only {
-        println!(
-            "Snapshotted {} test file(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
-             skipped package build and test execution",
-            pipeline.test_files.len()
+        super::human_line(
+            format,
+            &format!(
+                "Snapshotted {} test file(s) to .core only (BEAMTALK_CORE_SNAPSHOT_ONLY=1); \
+                 skipped package build and test execution",
+                pipeline.test_files.len()
+            ),
         );
         return Ok(());
     }
@@ -909,7 +917,13 @@ pub fn run_tests(
         && pipeline.compiled_doc_test_classes == 0
         && pipeline.native_test_modules.is_empty()
     {
-        println!("No tests found");
+        super::human_line(format, "No tests found");
+        if format == super::OutputFormat::Json {
+            println!(
+                "{}",
+                test_report_json(&pipeline, None, start_time.elapsed().as_secs_f64())
+            );
+        }
         return Ok(());
     }
 
@@ -1293,6 +1307,7 @@ fn initialize_pipeline(
         package_ebin_dirs: Vec::new(),
         jobs,
         raw_mfa: false,
+        format: super::OutputFormat::Text,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
     })
@@ -1738,7 +1753,10 @@ fn build_packages(pipeline: &mut TestPipeline) -> Result<()> {
     for (pkg_root, pkg) in &pipeline.discovered_packages {
         let pkg_layout = BuildLayout::new(pkg_root);
         let ebin_dir = pkg_layout.ebin_dir();
-        println!("Building package '{}'...", pkg.name);
+        super::human_line(
+            pipeline.format,
+            &format!("Building package '{}'...", pkg.name),
+        );
         let build_options = beamtalk_core::CompilerOptions {
             stdlib_mode: false,
             allow_primitives: false,
@@ -1911,11 +1929,111 @@ fn summary_line(
     )
 }
 
+/// The `beamtalk test --format json` document (see `docs/cli-json-output.md`).
+///
+/// `classes` lists every test class that ran, in compile order, then any
+/// other class the runner reported (doc tests), then one `kind: "native"`
+/// entry per `EUnit` module. `results` is `None` when no tests were found.
+fn test_report_json(
+    pipeline: &TestPipeline,
+    results: Option<&TestResults>,
+    duration_secs: f64,
+) -> serde_json::Value {
+    let mut classes: Vec<serde_json::Value> = Vec::new();
+    let (mut total, mut passed, mut failed, mut skipped) = (0usize, 0usize, 0usize, 0usize);
+
+    if let Some(bunit) = results.and_then(|r| r.bunit.as_ref()) {
+        let mut order: Vec<String> = pipeline
+            .compiled_tests
+            .iter()
+            .map(|c| c.test_class.class_name.clone())
+            .collect();
+        for t in &bunit.tests {
+            let class = t.class.clone().unwrap_or_else(|| t.name.clone());
+            if !order.contains(&class) {
+                order.push(class);
+            }
+        }
+        for class in order {
+            let tests: Vec<serde_json::Value> = bunit
+                .tests
+                .iter()
+                .filter(|t| t.class.as_ref().unwrap_or(&t.name) == &class)
+                .map(|t| {
+                    let status = match t.status.as_str() {
+                        "pass" => "passed",
+                        "fail" => "failed",
+                        "skip" => "skipped",
+                        other => other,
+                    };
+                    serde_json::json!({
+                        "name": t.name,
+                        "status": status,
+                        "message": t.error,
+                        "frames": t.frames.clone().unwrap_or_else(|| serde_json::json!([])),
+                    })
+                })
+                .collect();
+            let count = |status: &str| tests.iter().filter(|t| t["status"] == status).count();
+            classes.push(serde_json::json!({
+                "name": class,
+                "kind": "bunit",
+                "total": tests.len(),
+                "passed": count("passed"),
+                "failed": count("failed"),
+                "skipped": count("skipped"),
+                "tests": tests,
+            }));
+        }
+        total += bunit.total;
+        passed += bunit.passed;
+        failed += bunit.failed;
+        skipped += bunit.tests.iter().filter(|t| t.status == "skip").count();
+    }
+
+    let mut native_output = serde_json::Value::Null;
+    if let Some(native) = results.and_then(|r| r.native.as_ref()) {
+        for (module, p, f, sk) in &native.modules {
+            classes.push(serde_json::json!({
+                "name": module,
+                "kind": "native",
+                "total": p + f + sk,
+                "passed": p,
+                "failed": f,
+                "skipped": sk,
+                "tests": [],
+            }));
+            skipped += sk;
+        }
+        if native.failed > 0 && !native.output.is_empty() {
+            native_output = native.output.clone().into();
+        }
+        total += native.total;
+        passed += native.passed;
+        failed += native.failed;
+    }
+
+    serde_json::json!({
+        "success": failed == 0,
+        "classes": classes,
+        "native_output": native_output,
+        "summary": {
+            "files": pipeline.test_files.len() + pipeline.native_test_modules.len(),
+            "total": total,
+            "passed": passed,
+            "failed": failed,
+            "skipped": skipped,
+            "duration_secs": duration_secs,
+        },
+    })
+}
+
 /// Phase 4: Aggregate and report test results.
 ///
 /// Displays results from `beamtalk_test_runner:run_classes/2` with
 /// Beamtalk class names (not Erlang module names) and per-class summary.
 /// Also reports native `EUnit` test results when present.
+#[allow(clippy::too_many_lines)] // one linear report: BUnit, native, summary
 fn report_results(
     pipeline: &TestPipeline,
     results: &TestResults,
@@ -1961,15 +2079,24 @@ fn report_results(
             if let Some(&(passed, failed, skipped)) = class_results.get(class_name) {
                 let total = passed + failed + skipped;
                 if failed > 0 {
-                    println!(
-                        "  {class_name}: {total} tests, {passed} passed, {failed} failed \u{2717}"
+                    super::human_line(
+                        pipeline.format,
+                        &format!(
+                            "  {class_name}: {total} tests, {passed} passed, {failed} failed \u{2717}"
+                        ),
                     );
                 } else if skipped > 0 {
-                    println!(
-                        "  {class_name}: {total} tests, {passed} passed, {skipped} skipped \u{2713}"
+                    super::human_line(
+                        pipeline.format,
+                        &format!(
+                            "  {class_name}: {total} tests, {passed} passed, {skipped} skipped \u{2713}"
+                        ),
                     );
                 } else if !quiet {
-                    println!("  {class_name}: {total} tests, {total} passed \u{2713}");
+                    super::human_line(
+                        pipeline.format,
+                        &format!("  {class_name}: {total} tests, {total} passed \u{2713}"),
+                    );
                 }
             }
         }
@@ -1984,15 +2111,24 @@ fn report_results(
         for (module, passed, failed, skipped) in &native.modules {
             let total = passed + failed + skipped;
             if *failed > 0 {
-                println!(
-                    "  {module} (native): {total} tests, {passed} passed, {failed} failed \u{2717}"
+                super::human_line(
+                    pipeline.format,
+                    &format!(
+                        "  {module} (native): {total} tests, {passed} passed, {failed} failed \u{2717}"
+                    ),
                 );
             } else if *skipped > 0 {
-                println!(
-                    "  {module} (native): {total} tests, {passed} passed, {skipped} skipped \u{2713}"
+                super::human_line(
+                    pipeline.format,
+                    &format!(
+                        "  {module} (native): {total} tests, {passed} passed, {skipped} skipped \u{2713}"
+                    ),
                 );
             } else if !quiet {
-                println!("  {module} (native): {total} tests, {total} passed \u{2713}");
+                super::human_line(
+                    pipeline.format,
+                    &format!("  {module} (native): {total} tests, {total} passed \u{2713}"),
+                );
             }
         }
 
@@ -2017,9 +2153,15 @@ fn report_results(
         elapsed_secs,
     );
 
-    println!();
+    if pipeline.format == super::OutputFormat::Json {
+        println!(
+            "{}",
+            test_report_json(pipeline, Some(results), elapsed_secs)
+        );
+    }
+    super::human_line(pipeline.format, "");
     if total_failed == 0 {
-        println!("{summary}");
+        super::human_line(pipeline.format, &summary);
     } else {
         for detail in &failed_details {
             eprintln!("{detail}");

@@ -141,9 +141,9 @@ TestCase subclass: StreamTest
   // BT-2998: a Stream is beamtalk_stream's generator closure, so the inherited
   // `basicNew` had nothing to build it from and produced a hollow instance.
   // (`Stream` is Object-kind, so BT-1540 already rejected this at compile time
-  // — what is new is that the dynamic path no longer returns a broken value.)
+  // — what is new is that the dynamic path no longer returns a broken value,
+  // exercised through `perform:`: `@expect` cannot suppress an error, BT-5725.)
   testBareNewIsDisabled =>
-    @expect type
-    self should: [Stream new] raise: #instantiation_error
+    self should: [Stream perform: #new] raise: #instantiation_error
     // The keyword form has refused all along; both now agree.
     self should: [Stream new: 5] raise: #user_error

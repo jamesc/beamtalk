@@ -23,7 +23,7 @@
 //!   collection message ([`crate::state_threading_selectors`], the one list,
 //!   which `threading_constructs_note` also reads). A block literal that
 //!   does so and **escapes** (is stored in a local, returned, stored in a
-//!   field or class variable, placed in a collection literal, passed to any
+//!   field, placed in a collection literal, passed to any
 //!   other method, a cascade message included, passed as an Erlang FFI
 //!   argument (BT-3917: Erlang calls it as a plain fun and drops the write;
 //!   ADR 0041 §Erlang Interop Boundary), or sent a message other than

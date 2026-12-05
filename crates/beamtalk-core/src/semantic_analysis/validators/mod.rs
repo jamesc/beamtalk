@@ -25,9 +25,7 @@
 //! - `operator_validators` — non-dispatchable operator declaration checks
 //! - `package_validators` — package qualifiers name a known package
 //!   (ADR 0070)
-//! - `reserved_name_validators` — reserved internal-namespace name checks,
-//!   and class-side methods shadowed by the class process's class-variable
-//!   reflection selectors (BT-4422)
+//! - `reserved_name_validators` — reserved internal-namespace name checks
 //! - `sendability_validators` — sendability checks that need data the type
 //!   checker does not carry (ADR 0103)
 //! - `structural_validators` — unresolved classes and FFI modules, Erlang
@@ -85,7 +83,8 @@ pub(crate) use lint_validators::{
 pub(crate) use match_arm_block_validators::check_match_arm_block;
 pub use match_validators::STATIC_ONLY_HANDLE_CLASSES;
 pub(crate) use match_validators::{
-    check_match_exhaustiveness, check_type_pattern_classes, is_concrete_leaf_class,
+    ConstructorArmCoverage, check_match_exhaustiveness, check_type_pattern_classes,
+    constructor_arm_coverage, has_unguarded_catch_all, is_concrete_leaf_class,
     sealed_type_all_constructors, warn_assignment_in_match_arms,
 };
 pub(crate) use native_validators::{

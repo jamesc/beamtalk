@@ -4,6 +4,8 @@
 Implemented (2026-09-19) — via Epic BT-3533 (Phases 0–5,
 BT-3531…BT-3540).
 
+> **Scope clarified (2026-12-02, owner decision; BT-5282, BT-5287).** The intended audience is actors whose new slots need values derived from old slots; ephemeral OTP-style services can rely on slot defaults and need no migration. Persisted `Value` state (`Binary serialize:` / `Binary deserialize:`) is out of scope: the versioned envelope is runtime-only, so a `Value` read from disk is not migrated. Revisit if a package needs it.
+
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), the migration-hook rule on class variables.** The rule that `migrateFromVN:` may not access class variables is moot: a class has no class variables, and class-side `self.x` is a compile error everywhere.
 
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** Hot-reload migration enumerates a class's actors with one process scan (`beamtalk_runtime_api:all_instances/1`, by marker) instead of `beamtalk_object_instances:all/1`, so supervised and named actors are included. A migration that fails leaves a supervised actor suspended, and a supervisor shutdown waits out its timeout.
@@ -515,6 +517,11 @@ validator enforces.
   belongs to the backing Erlang module in whatever shape it chose.
   `shapeVersion:` on such a class is a compile error, and the §4 checks
   skip classes whose meta carries `native`.
+- **Persisted `Value` state is out of scope** (owner decision, 2026-12-02,
+  BT-5282). `Binary serialize:` / `Binary deserialize:` write and read a
+  `Value` without the versioned envelope, so a `Value` read from disk carries no
+  shape version and is not migrated. A package that persists `Value`s owns its
+  on-disk format; revisit this ADR if one needs migration.
 
 **Envelope** (`pack/1`, `unpack/1`) — the contract BT-3527 and the
 persistence ADR consume:
@@ -1042,15 +1049,15 @@ Evidence from the downstream adoption epic (BT-5221; full report in
   `state:` slots. A hot reload that adds a slot is already served by the slot
   default. Writing a migration there would have added code only to raise a
   usage count (BT-5287).
-- **Gap, open (BT-5282).** `shapeVersion:` does not reach persisted `Value`
+- **Gap, closed as out of scope (BT-5282, 2026-12-02).** `shapeVersion:` does not reach persisted `Value`
   state. exdura persists `StoredSnapshot` and `ReplaySnapshot` with `Binary
   serialize:` and reads them back with `Binary deserialize:`. The versioned
   envelope (`pack/1`, `unpack/1`) is runtime-only, so a `Value` read from disk
   is never migrated and carries no shape version.
-- **Suggested narrowing (BT-5287, open).** State the intended audience as
+- **Narrowing, adopted (BT-5287, 2026-12-02).** The intended audience is
   actors whose new slots need values derived from old slots. Ephemeral OTP-style
-  services will not use it. Until BT-5282 is settled, the ADR should say that
-  persisted `Value`s are out of scope.
+  services will not use it, and persisted `Value`s are out of scope (see the
+  scope note under Status and the out-of-scope list).
 - **Verdict.** Niche but justified.
 
 ## References

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 pub use beamtalk_repl_protocol::ReplResponse;
+use beamtalk_repl_protocol::frame_limit;
 use beamtalk_repl_protocol::handshake;
 use beamtalk_repl_protocol::ws_client;
 use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
@@ -33,6 +34,24 @@ const MCP_SAVE_METHOD_AUTHOR: Author<'static> = Author {
 /// The `ChangeLog` author of an MCP `save_class`.
 const MCP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
     name: "mcp:save_class",
+    kind: AuthorKind::Agent,
+};
+
+/// The `ChangeLog` authors of the MCP refactor tools (BT-5728).
+const MCP_REMOVE_METHOD_AUTHOR: Author<'static> = Author {
+    name: "mcp:remove_method",
+    kind: AuthorKind::Agent,
+};
+const MCP_REMOVE_CLASS_AUTHOR: Author<'static> = Author {
+    name: "mcp:remove_class",
+    kind: AuthorKind::Agent,
+};
+const MCP_RENAME_CLASS_AUTHOR: Author<'static> = Author {
+    name: "mcp:rename_class",
+    kind: AuthorKind::Agent,
+};
+const MCP_RENAME_METHOD_AUTHOR: Author<'static> = Author {
+    name: "mcp:rename_method",
     kind: AuthorKind::Agent,
 };
 
@@ -442,6 +461,9 @@ impl ReplClient {
     pub async fn send(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
         let request_str =
             serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&request_str)?;
 
         // Attempt once, and on failure try to reconnect and retry exactly once.
         for attempt in 0..2 {
@@ -478,8 +500,12 @@ impl ReplClient {
             match tokio::time::timeout(REPL_IO_TIMEOUT, io_future).await {
                 Ok(Ok(resp)) => return Ok(resp),
                 Ok(Err(e)) => {
-                    // Don't retry on parse/deserialization errors — reconnecting won't help
-                    if e.starts_with("Failed to parse") || e.starts_with("Failed to deserialize") {
+                    // Don't retry on parse/deserialization errors, or a 1009 close
+                    // (BT-5780) — reconnecting won't help.
+                    if e.starts_with("Failed to parse")
+                        || e.starts_with("Failed to deserialize")
+                        || e == frame_limit::request_too_large_message(None)
+                    {
                         return Err(e);
                     }
                     if attempt == 0 {
@@ -622,6 +648,69 @@ impl ReplClient {
             eval_io_timeout(),
         )
         .await
+    }
+
+    /// Send a `remove-method` operation: remove an instance-side method
+    /// (BT-5728). Uses [`send_once`] (no retry): a retry after the removal
+    /// landed would answer `selector_not_found`. Recorded as an agent's.
+    pub async fn remove_method(&self, class: &str, selector: &str) -> Result<ReplResponse, String> {
+        self.send_once_with_timeout(
+            &RequestBuilder::remove_method_by(class, selector, MCP_REMOVE_METHOD_AUTHOR),
+            eval_io_timeout(),
+        )
+        .await
+    }
+
+    /// Send a `remove-class` operation: remove a class from memory (BT-5728).
+    /// Uses [`send_once`] (no retry), like [`remove_method`](Self::remove_method).
+    pub async fn remove_class(&self, class: &str) -> Result<ReplResponse, String> {
+        self.send_once_with_timeout(
+            &RequestBuilder::remove_class_by(class, MCP_REMOVE_CLASS_AUTHOR),
+            eval_io_timeout(),
+        )
+        .await
+    }
+
+    /// Send a `rename-class` operation (BT-5728). Uses [`send_once`] (no
+    /// retry): a retry after the rename landed would find no class to rename.
+    pub async fn rename_class(&self, class: &str, new_name: &str) -> Result<ReplResponse, String> {
+        self.send_once_with_timeout(
+            &RequestBuilder::rename_class_by(class, new_name, MCP_RENAME_CLASS_AUTHOR),
+            eval_io_timeout(),
+        )
+        .await
+    }
+
+    /// Send a `rename-method` operation for an instance-side method (BT-5728).
+    /// Uses [`send_once`] (no retry), like [`rename_class`](Self::rename_class).
+    pub async fn rename_method(
+        &self,
+        class: &str,
+        selector: &str,
+        new_selector: &str,
+    ) -> Result<ReplResponse, String> {
+        self.send_once_with_timeout(
+            &RequestBuilder::rename_method_by(
+                class,
+                selector,
+                new_selector,
+                MCP_RENAME_METHOD_AUTHOR,
+            ),
+            eval_io_timeout(),
+        )
+        .await
+    }
+
+    /// Send a supervision-tree operation (BT-5728): `process-tree`, or
+    /// `process-tree-system` when `system` is set.
+    pub async fn process_tree(&self, system: bool) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::process_tree(system)).await
+    }
+
+    /// Send a `nodes` operation: the connected nodes and their shape-skew
+    /// counts (BT-5728).
+    pub async fn nodes(&self) -> Result<ReplResponse, String> {
+        self.send(&RequestBuilder::nodes()).await
     }
 
     /// Send a `flush` operation: write pending `ChangeLog` entries to disk
@@ -856,6 +945,9 @@ impl ReplClient {
     ) -> Result<ReplResponse, String> {
         let request_str =
             serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&request_str)?;
 
         for attempt in 0..2 {
             let mut inner = self.inner.lock().await;
@@ -1055,7 +1147,16 @@ where
             .map_err(|e| e.to_string())
     };
     let recv = async |ws: &mut tokio_tungstenite::WebSocketStream<S>| {
-        read_text_message_with_timeout(ws, REPL_IO_TIMEOUT).await
+        read_text_message_with_timeout(ws, REPL_IO_TIMEOUT)
+            .await
+            .map_err(|e| {
+                // A 1009 here is the pre-auth frame cap, not the request limit.
+                if e == frame_limit::request_too_large_message(None) {
+                    HANDSHAKE_FRAME_TOO_BIG.to_string()
+                } else {
+                    e
+                }
+            })
     };
     match nonce {
         Some(nonce) => {
@@ -1075,40 +1176,7 @@ where
     }
 }
 
-/// A fresh, unpredictable identity challenge: 16 random bytes, hex.
-fn fresh_challenge() -> String {
-    use rand::Rng;
-    let mut bytes = [0u8; 16];
-    rand::rng().fill_bytes(&mut bytes);
-    beamtalk_workspace::hex_encode(&bytes)
-}
-
-/// The nonce a server on `port` must prove it knows before it gets the
-/// cookie (BT-5188).
-///
-/// `Ok(None)` without a workspace id (an explicit `--port`: nothing to check
-/// against). With one, the port file must name `port` and carry a nonce;
-/// otherwise this is an error and the cookie is not sent — the workspace
-/// moved or stopped, and whatever now listens on `port` is unverified.
-pub fn expected_nonce(workspace_id: Option<&str>, port: u16) -> Result<Option<String>, String> {
-    let Some(id) = workspace_id else {
-        return Ok(None);
-    };
-    match beamtalk_workspace::read_port_file(id).ok().flatten() {
-        Some((file_port, Some(nonce))) if file_port == port => Ok(Some(nonce)),
-        Some((file_port, _)) if file_port != port => Err(format!(
-            "Workspace '{id}' is no longer on port {port} (its port file names {file_port}); \
-             the cookie was not sent."
-        )),
-        Some(_) => Err(format!(
-            "Workspace '{id}' has no nonce in its port file, so it cannot be verified; the \
-             cookie was not sent. Restart it with `beamtalk workspace stop {id}`."
-        )),
-        None => Err(format!(
-            "Workspace '{id}' has no port file (it is not running); the cookie was not sent."
-        )),
-    }
-}
+pub use handshake::{expected_nonce, fresh_challenge};
 
 /// What an identity probe found on a port (BT-5188).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1196,6 +1264,11 @@ where
     .await
 }
 
+/// A 1009 close during the auth handshake: the workspace's pre-auth frame cap
+/// (BT-5066), not the post-auth request limit.
+const HANDSHAKE_FRAME_TOO_BIG: &str =
+    "the workspace refused an auth handshake frame as too big (close 1009)";
+
 /// Read the next text message from a WebSocket stream.
 async fn read_text_message<S>(
     ws: &mut tokio_tungstenite::WebSocketStream<S>,
@@ -1207,6 +1280,7 @@ where
         ws_client::ReadError::Closed => "REPL WebSocket connection closed (the server may have \
              restarted or the connection timed out)"
             .to_string(),
+        ws_client::ReadError::TooLarge => frame_limit::request_too_large_message(None),
         ws_client::ReadError::Ended => "WebSocket stream ended".to_string(),
         ws_client::ReadError::Failed(e) => format!("WebSocket read error: {e}"),
     })
@@ -2122,14 +2196,12 @@ mod tests {
 
     // --- ADR 0112 Phase 4: remove_method MCP tool round-trip ---
     //
-    // These exercise the same `evaluate` seam and expression shape the
-    // `remove_method` MCP tool builds (`crates/beamtalk-mcp::server::remove_method_expr`
-    // / `remove_method_if_absent_expr`) against a live workspace — the
+    // These exercise the `remove-method` operation the `remove_method` MCP
+    // tool sends (BT-5728), and the `removeSelector:ifAbsent:` expression its
+    // `if_absent` form still evaluates, against a live workspace — the
     // underlying `removeSelector:` / `removeSelector:ifAbsent:` primitive
     // itself has full E2E coverage in
-    // `tests/repl-protocol/cases/remove_selector.btscript`; these
-    // tests pin that the MCP tool's constructed expression round-trips
-    // correctly through the same `evaluate` path the tool uses.
+    // `tests/repl-protocol/cases/remove_selector.btscript`.
 
     #[tokio::test]
     #[ignore = "integration test"]
@@ -2156,16 +2228,18 @@ mod tests {
         // BT-4167: Strings display quoted.
         assert_eq!(resp.value_string(), "\"hi\"");
 
-        // Mirrors `remove_method_expr("McpRemoveMethodTarget", "greet")`.
         let resp = client
-            .evaluate_with_options("McpRemoveMethodTarget removeSelector: #greet", false)
+            .remove_method("McpRemoveMethodTarget", "greet")
             .await?;
         assert!(
             !resp.is_error(),
-            "removeSelector: should succeed: {:?}",
+            "remove-method should succeed: {:?}",
             resp.error
         );
-        assert_eq!(resp.value_string(), "McpRemoveMethodTarget");
+        assert_eq!(
+            resp.value.as_ref().and_then(|v| v.get("class")),
+            Some(&serde_json::json!("McpRemoveMethodTarget"))
+        );
 
         let resp = client
             .eval("McpRemoveMethodTarget includesSelector: #greet")
@@ -2188,9 +2262,8 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "class definition should succeed");
 
-        // Mirrors `remove_method_expr("McpRemoveMethodAbsentTarget", "bogus")`.
         let resp = client
-            .evaluate_with_options("McpRemoveMethodAbsentTarget removeSelector: #bogus", false)
+            .remove_method("McpRemoveMethodAbsentTarget", "bogus")
             .await?;
         assert!(resp.is_error(), "removing an absent selector should error");
         assert!(
@@ -2243,11 +2316,9 @@ mod tests {
     // --- ADR 0113 Phase 4: remove_class + destructive-flush MCP
     // tool round-trip ---
     //
-    // These exercise the same `evaluate` seam and expression shapes the
-    // `remove_class` MCP tool (`crates/beamtalk-mcp::server::remove_class`,
-    // via `beamtalk_core::tool_expr::remove_class_expr`) and the `flush`
-    // tool's `confirm_destructive` argument
-    // (`flush_expr_with_confirm_destructive`) build against a live
+    // These exercise the `remove-class` operation the `remove_class` MCP
+    // tool sends (BT-5728) and the destructive flush expressions
+    // (`flush_expr_with_confirm_destructive`) against a live
     // workspace — the underlying `removeFromSystem` ChangeLog-logging and
     // `flushIncludingDestructive`/`confirmDestructive:` staged-delete
     // mechanics have full E2E coverage in
@@ -2280,23 +2351,19 @@ mod tests {
         assert!(!resp.is_error());
         assert_eq!(resp.value_string(), "true");
 
-        // Mirrors `remove_class_expr("McpRemoveClassTarget")`.
-        let resp = client
-            .evaluate_with_options(
-                "McpRemoveClassTarget removeFromSystem. \
-                 (Workspace changes select: [:e | e isRemoveClass and: [e className =:= #McpRemoveClassTarget]]) last",
-                false,
-            )
-            .await?;
+        let resp = client.remove_class("McpRemoveClassTarget").await?;
         assert!(
             !resp.is_error(),
-            "removeFromSystem + entry lookup should succeed: {:?}",
+            "remove-class should succeed: {:?}",
             resp.error
         );
-        let text = resp.value_string();
         assert!(
-            text.contains("remove-class"),
-            "result should report the remove-class ChangeEntry: {text}"
+            resp.value
+                .as_ref()
+                .and_then(|v| v.get("flushable"))
+                .is_some_and(serde_json::Value::is_boolean),
+            "result should report the remove-class entry's flushable flag: {:?}",
+            resp.value
         );
 
         let resp = client
@@ -2315,16 +2382,9 @@ mod tests {
         let (port, cookie) = test_port_and_cookie()?;
         let client = ReplClient::connect(port, &cookie, None).await?;
 
-        // Mirrors `remove_class_expr("Integer")` — `removeFromSystem` raises
-        // before the ChangeLog lookup ever runs, same refusal `remove_method`
+        // `removeFromSystem` refuses a stdlib class, a refusal `remove_method`
         // does not have (unchanged by ADR 0113).
-        let resp = client
-            .evaluate_with_options(
-                "Integer removeFromSystem. \
-                 (Workspace changes select: [:e | e isRemoveClass and: [e className =:= #Integer]]) last",
-                false,
-            )
-            .await?;
+        let resp = client.remove_class("Integer").await?;
         assert!(resp.is_error(), "removing a stdlib class should error");
         assert!(
             resp.error_message().is_some(),
@@ -2338,20 +2398,16 @@ mod tests {
     // --- ADR 0114 Phase 5: rename_class/rename_method MCP tool
     // round-trip ---
     //
-    // These exercise the same `evaluate` seam and expression shapes the
-    // `rename_class`/`rename_method` MCP tools
-    // (`crates/beamtalk-mcp::server::{rename_class,rename_method}`, via
-    // `beamtalk_core::tool_expr::{rename_class_expr,rename_method_expr}`)
-    // build against a live workspace — the underlying `renameTo:`/
+    // These exercise the `rename-class` / `rename-method` operations the
+    // `rename_class`/`rename_method` MCP tools send (BT-5728) against a live
+    // workspace — the underlying `renameTo:`/
     // `renameSelector:to:` mutation + xref-driven site discovery +
     // ChangeLog-logging mechanics have full unit/e2e coverage in
     // `stdlib/test/rename_to_test.bt`/`rename_selector_to_test.bt`
     // and `tests/repl-protocol/cases/rename_class_flush_roundtrip
     // .btscript`/`rename_method_flush_roundtrip.btscript`;
-    // these tests pin that the MCP tools' constructed expressions round-trip
-    // correctly through the same `evaluate` path the tools use, and that the
-    // resulting ChangeLog entry has the expected `rename-class`/
-    // `rename-method` kind.
+    // these tests pin that the operations round-trip and that the resulting
+    // ChangeLog entry has the expected `rename-class`/`rename-method` kind.
 
     #[tokio::test]
     #[ignore = "integration test"]
@@ -2364,19 +2420,18 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "class definition should succeed");
 
-        // Mirrors `rename_class_expr("McpRenameClassTarget", "McpRenameClassRenamed")`.
         let resp = client
-            .evaluate_with_options(
-                "McpRenameClassTarget renameTo: #McpRenameClassRenamed",
-                false,
-            )
+            .rename_class("McpRenameClassTarget", "McpRenameClassRenamed")
             .await?;
         assert!(
             !resp.is_error(),
-            "renameTo: should succeed: {:?}",
+            "rename-class should succeed: {:?}",
             resp.error
         );
-        assert_eq!(resp.value_string(), "McpRenameClassRenamed");
+        assert_eq!(
+            resp.value.as_ref().and_then(|v| v.get("class")),
+            Some(&serde_json::json!("McpRenameClassRenamed"))
+        );
 
         let resp = client
             .eval("Object allSubclasses includes: McpRenameClassRenamed")
@@ -2407,10 +2462,7 @@ mod tests {
         let (port, cookie) = test_port_and_cookie()?;
         let client = ReplClient::connect(port, &cookie, None).await?;
 
-        // Mirrors `rename_class_expr("Integer", "Whole")`.
-        let resp = client
-            .evaluate_with_options("Integer renameTo: #Whole", false)
-            .await?;
+        let resp = client.rename_class("Integer", "Whole").await?;
         assert!(resp.is_error(), "renaming a stdlib class should error");
         assert!(
             resp.error_message().is_some(),
@@ -2434,19 +2486,18 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "class definition should succeed");
 
-        // Mirrors `rename_method_expr("McpRenameMethodTarget", "greet", "sayHi")`.
         let resp = client
-            .evaluate_with_options(
-                "McpRenameMethodTarget renameSelector: #greet to: #sayHi",
-                false,
-            )
+            .rename_method("McpRenameMethodTarget", "greet", "sayHi")
             .await?;
         assert!(
             !resp.is_error(),
-            "renameSelector:to: should succeed: {:?}",
+            "rename-method should succeed: {:?}",
             resp.error
         );
-        assert_eq!(resp.value_string(), "McpRenameMethodTarget");
+        assert_eq!(
+            resp.value.as_ref().and_then(|v| v.get("selector")),
+            Some(&serde_json::json!("sayHi"))
+        );
 
         let resp = client.eval("McpRenameMethodTarget new sayHi").await?;
         assert!(
@@ -2486,12 +2537,8 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "class definition should succeed");
 
-        // Mirrors `rename_method_expr("McpRenameMethodAbsentTarget", "bogus", "stillBogus")`.
         let resp = client
-            .evaluate_with_options(
-                "McpRenameMethodAbsentTarget renameSelector: #bogus to: #stillBogus",
-                false,
-            )
+            .rename_method("McpRenameMethodAbsentTarget", "bogus", "stillBogus")
             .await?;
         assert!(resp.is_error(), "renaming an absent selector should error");
         assert!(

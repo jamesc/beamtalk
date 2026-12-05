@@ -42,9 +42,16 @@ defmodule BtAttach.Workspace do
   Configuration comes from the environment so this stays decoupled from the
   workspace's own config:
 
-    * `BT_WORKSPACE_NODE`   — e.g. `beamtalk_workspace_spike@localhost`
-    * `BT_WORKSPACE_COOKIE` — contents of `~/.beamtalk/workspaces/<id>/vm.args`
-                              (`-setcookie <token>`), token only
+    * `BT_WORKSPACE_NODE`        — e.g. `beamtalk_workspace_spike@localhost`
+    * `BT_WORKSPACE_COOKIE_FILE` — path of a file holding the workspace
+      cookie, normally the workspace's own `~/.beamtalk/workspaces/<id>/cookie`
+      (what `bin/server <id>` and the desktop broker pass), or a mounted
+      secret such as `/run/secrets/bt_cookie`
+    * `BT_WORKSPACE_COOKIE`      — the cookie itself; still accepted for
+      deployments that provision it this way, but the application moves it out
+      of the OS environment when it starts, so no process it starts inherits it
+      (BT-5730); processes started before the application (the release
+      scripts) still see it. Prefer the file.
 
   ## Self node name (ADR 0097 Implementation §1a)
 
@@ -57,6 +64,23 @@ defmodule BtAttach.Workspace do
   (the OS pid) is *always* appended on top of that id so two separate front
   processes attached to the **same** workspace can never collide on epmd —
   an id-only seed would collide deterministically in exactly that scenario.
+
+  ## Short names over plain TCP only (BT-5729)
+
+  This front starts its own distribution with short names over plain TCP on
+  this host (`dist_start_options/0`), so it can only reach a node whose name
+  is `name@host` with a short host part. A node started with a long name
+  (`-name name@host.example.com` or `name@10.0.0.5`) cannot be reached that
+  way, and every `RELEASE_DISTRIBUTION=tls` release is such a node: its
+  `RELEASE_HOST` must be fully qualified or an IP address (ADR 0126 §9 item 2).
+  `connect/0` refuses such a target before starting distribution, with
+  `{:error, {:long_name_target, node}}` (`describe_connect_error/1` words it,
+  `readiness/0` reports it too), rather than failing the handshake later as a
+  misleading bad cookie. Attaching to a TLS node is not supported; use the
+  release's own `remote_console` there. The refusal applies only while this
+  front is not distributed yet or runs with short names: a front an operator
+  started with long names (`RELEASE_DISTRIBUTION=name`) can still reach a
+  long-named plain-TCP workspace, so it is not refused.
 
   ## Readiness handshake (ADR 0097 Implementation §1c)
 
@@ -73,7 +97,7 @@ defmodule BtAttach.Workspace do
 
   require Logger
 
-  @epmd_port 4369
+  @default_epmd_port 4369
 
   # Every call into the workspace is bounded (BT-5081): `:rpc.call/4` waits
   # forever, so one hung workspace call froze the whole LiveView process.
@@ -135,21 +159,66 @@ defmodule BtAttach.Workspace do
   Ensure this Phoenix node is distributed, shares the workspace cookie, and is
   connected to the workspace node. Idempotent — safe to call on every mount.
 
-  Returns `:ok`, or `{:error, :epmd_absent}` if this node could not even
-  publish itself to the local epmd (ADR 0097 Implementation §1c), or
+  Returns `:ok`, or `{:error, {:long_name_target, node}}` if the target node
+  has a long name and this front is not distributed yet or uses short names,
+  so cannot reach it, such as a `RELEASE_DISTRIBUTION=tls` release (BT-5729;
+  checked first, so nothing is started or sent), `{:error, :epmd_absent}` if this node could not even
+  publish itself to the local epmd (ADR 0097 Implementation §1c),
+  `{:error, {:cookie_unreadable, path, reason}}` if `BT_WORKSPACE_COOKIE_FILE`
+  names a file that cannot be read or is empty (BT-5730), or
   `{:error, {:connect_failed, node, reason}}` if distribution started fine but
   the target workspace node didn't accept the connection.
   """
   def connect do
-    with :ok <- ensure_distributed() do
-      set_cookie()
+    target = node_name()
 
-      case Node.connect(node_name()) do
-        true -> :ok
-        reason -> {:error, {:connect_failed, node_name(), reason}}
+    if long_name_node?(target) and not long_names_self?() do
+      {:error, {:long_name_target, target}}
+    else
+      with :ok <- ensure_distributed(),
+           :ok <- set_cookie() do
+        case Node.connect(target) do
+          true -> :ok
+          reason -> {:error, {:connect_failed, target, reason}}
+        end
       end
     end
   end
+
+  @doc """
+  Whether `node`'s host part is a long name: fully qualified (it has a `.`,
+  which an IPv4 address also has) or an IPv6 address (it has a `:`). This
+  front, a short-names node, cannot connect to such a node, and every
+  `RELEASE_DISTRIBUTION=tls` release node is one (BT-5729).
+  """
+  @spec long_name_node?(node()) :: boolean()
+  def long_name_node?(node) when is_atom(node) do
+    case String.split(Atom.to_string(node), "@", parts: 2) do
+      [_name, host] -> String.contains?(host, [".", ":"])
+      _ -> false
+    end
+  end
+
+  # Whether this node already runs distribution with long names
+  # (`:net_kernel.longnames/0` is `true`; it is `false` for short names and
+  # `:ignored` when distribution is off, in which case `ensure_distributed/0`
+  # would start short names).
+  defp long_names_self?, do: Node.alive?() and :net_kernel.longnames() == true
+
+  @doc """
+  A sentence for the user explaining a `connect/0` error. The long-name case
+  says why the front cannot attach and what to do instead; others fall back
+  to `inspect/1` of the reason.
+  """
+  @spec describe_connect_error(term()) :: String.t()
+  def describe_connect_error({:long_name_target, node}) do
+    "#{node} uses a long node name (as every RELEASE_DISTRIBUTION=tls release does). " <>
+      "This attach front connects only with short names over plain TCP distribution " <>
+      "on this host, so it cannot attach to that node. Attach to a workspace on this " <>
+      "host, or use the release's own `remote_console` for a TLS-distributed node."
+  end
+
+  def describe_connect_error(reason), do: inspect(reason)
 
   @doc """
   Full connectivity check for the desktop-attach `/readiness` endpoint (ADR
@@ -161,6 +230,14 @@ defmodule BtAttach.Workspace do
     * `{:error, :epmd_absent}`   — no local dist name server to publish to.
     * `{:error, :bad_cookie}`    — epmd knows the target node; dist handshake
                                    rejected (mismatched cookie).
+    * `{:error, :cookie_unreadable}` — `BT_WORKSPACE_COOKIE_FILE` names a file
+                                   this front cannot read, or an empty one
+                                   (BT-5730); nothing was sent to the workspace.
+    * `{:error, {:long_name_target, node}}` — `BT_WORKSPACE_NODE` (`node`) has
+                                   a long name, such as a `RELEASE_DISTRIBUTION=tls`
+                                   release, which this short-names, plain-TCP
+                                   front cannot reach (BT-5729); nothing was
+                                   started or sent.
     * `{:error, :workspace_too_old}` — the workspace is running but predates the
                                     operation layer this front calls
                                     (`beamtalk_repl_ops:request/3` is `undef`, or
@@ -184,6 +261,12 @@ defmodule BtAttach.Workspace do
         readiness_rpc()
 
       {:error, :epmd_absent} = err ->
+        err
+
+      {:error, {:cookie_unreadable, _path, _reason}} ->
+        {:error, :cookie_unreadable}
+
+      {:error, {:long_name_target, _node}} = err ->
         err
 
       {:error, {:connect_failed, node, false}} ->
@@ -223,7 +306,8 @@ defmodule BtAttach.Workspace do
     case rpc(:beamtalk_repl_ops, :start_session, [session_id, meta]) do
       {:ok, pid} when is_pid(pid) -> pid
       {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, other}
+      {:error, reason} -> {:error, reason}
+      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -309,19 +393,6 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  List the workspace's resumable sessions through the `sessions` operation
-  (BT-5199). Answers `{:ok, [%{id: id}]}` or `{:error, reason}`.
-  """
-  def sessions do
-    case dispatch_simple("sessions", %{}) do
-      {:sessions, sessions} when is_list(sessions) -> {:ok, sessions}
-      {:error, reason} -> {:error, reason}
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
-    end
-  end
-
-  @doc """
   Check whether a workspace session pid is still alive (BT-2410 Wave 4).
 
   Used by the resume path: before re-binding a reconnecting LiveView to a session
@@ -339,23 +410,6 @@ defmodule BtAttach.Workspace do
     case rpc(:beamtalk_repl_ops, :session_alive, [session_pid]) do
       alive when is_boolean(alive) -> alive
       _ -> false
-    end
-  end
-
-  @doc """
-  Count the workspace-supervised sessions currently alive (BT-2410 Wave 4).
-
-  A read-only count of the session supervisor's active children
-  (`beamtalk_repl_ops:session_count/0`, BT-5202), used by the session-teardown
-  tests to assert that closing a LiveView (after the resume grace window) leaves
-  no orphaned session, even one whose shell is wedged. Returns the count for a
-  reachable workspace, or `{:error, {:unreachable, _}}` otherwise.
-  """
-  def session_count do
-    case rpc(:beamtalk_repl_ops, :session_count, []) do
-      count when is_integer(count) -> count
-      {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -424,50 +478,6 @@ defmodule BtAttach.Workspace do
 
   defp optional_string(nil), do: nil
   defp optional_string(value), do: to_string(value)
-
-  @doc """
-  Snapshot the live supervision tree (ADR 0092) as a list of node maps.
-
-  `scope` is `"default"` (the workspace tree with runtime plumbing filtered — the
-  safe Read view) or `"system"` (everything, including runtime internals — the
-  privileged whole-node view; RBAC gates the `processes_system` op to Owners).
-  Surfaced through the shared eval seam so the structured node data is identical
-  to every other surface. Returns `{:ok, nodes}` (a list of node maps) or
-  `{:error, reason}`.
-  """
-  @spec supervision_tree(pid(), String.t()) :: {:ok, term()} | {:error, term()}
-  def supervision_tree(session_pid, scope)
-      when is_pid(session_pid) and scope in ["default", "system"] do
-    expression = "ProcessNavigation #{scope} tree asDictionaries"
-
-    case eval(session_pid, expression) do
-      {:ok, value, _output, _warnings} -> {:ok, value}
-      {:error, reason, _output, _warnings} -> {:error, reason}
-    end
-  end
-
-  @doc """
-  Connected visible cluster nodes with shape-skew counts (ADR 0126 §8/§10,
-  BT-3605). Built from `Node connected` and `Node>>shapeSkew` (backed by
-  `beamtalk_node_monitor:skew_count/1`, BT-3633), reached through the
-  same eval seam as `supervision_tree/2` above, so the structured node/skew
-  data is identical to the REPL and MCP surfaces. Returns `{:ok, rows}` (a
-  list of `%{"name" => ..., "skewCount" => ...}` maps) or `{:error, reason}`.
-
-  Deliberately distinct from `actors/1` (not defined here — `Node current
-  actors` stays local-node-only by design, see
-  docs/development/surface-parity.md).
-  """
-  @spec nodes(pid()) :: {:ok, term()} | {:error, term()}
-  def nodes(session_pid) when is_pid(session_pid) do
-    case eval(
-           session_pid,
-           "Node connected collect: [:n | \#{#name => n name, #skewCount => (n shapeSkew ifOk: [:c | c] ifError: [:e | 0])}]"
-         ) do
-      {:ok, value, _output, _warnings} -> {:ok, value}
-      {:error, reason, _output, _warnings} -> {:error, reason}
-    end
-  end
 
   # ── browse-surface: the System Browser data source (ADR 0096, BT-2488) ──────
 
@@ -1045,16 +1055,20 @@ defmodule BtAttach.Workspace do
   entry is `%{"name","class","status","detail"}` (`detail` is the assertion
   message for a failure, the reason for a skip, or `""`). Returns `{:error,
   reason}` on a dispatch failure or a structured test-run error.
+
+  `run` (BT-5728) is an id the run can be stopped by (`cancel_tests/1`), or
+  `nil` for a run that cannot be stopped.
   """
-  @spec run_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
-  def run_tests(class) when is_binary(class) or is_nil(class) do
-    {op, params} =
+  @spec run_tests(String.t() | nil, String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def run_tests(class, run \\ nil)
+      when (is_binary(class) or is_nil(class)) and (is_binary(run) or is_nil(run)) do
+    reply =
       case class do
-        nil -> {"test-all", %{}}
-        name -> {"test", %{"class" => name}}
+        nil -> dispatch_simple("test-all", %{} |> maybe_put_param("run", run))
+        name -> dispatch_simple("test", %{"class" => name} |> maybe_put_param("run", run))
       end
 
-    case dispatch_simple(op, params) do
+    case reply do
       {:test_results, result} when is_map(result) ->
         {:ok, normalize_test_result(result)}
 
@@ -1080,11 +1094,12 @@ defmodule BtAttach.Workspace do
   it `:execute` (Owner-only) — the same gate `run_tests` uses.
 
   Returns `{:ok, %{"classes" => [binary], "errors" => [map], "summary" =>
-  binary}}` on success, or `{:error, reason}` on a dispatch failure.
+  binary}}` on success, or `{:error, reason}` on a dispatch failure. `run`
+  (BT-5728) is an id the load can be stopped by, as for `run_tests/2`.
   """
-  @spec load_tests() :: {:ok, map()} | {:error, term()}
-  def load_tests do
-    case dispatch_simple("load-tests", %{}) do
+  @spec load_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
+  def load_tests(run \\ nil) when is_binary(run) or is_nil(run) do
+    case dispatch_simple("load-tests", %{} |> maybe_put_param("run", run)) do
       {:value, %{"classes" => _} = result} ->
         {:ok, result}
 
@@ -1099,6 +1114,24 @@ defmodule BtAttach.Workspace do
 
       other ->
         {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  @doc """
+  Stop the test run or load started with id `run` (`run_tests/2`,
+  `load_tests/1`) through the `cancel-tests` operation (BT-5728): the workspace
+  kills the process running it, and the waiting request answers an
+  `interrupted` error. A run that has not reached the workspace yet never
+  starts. Answers `{:ok, stopped}` (how many running processes were stopped, 0
+  when the run had already finished) or `{:error, reason}`.
+  """
+  @spec cancel_tests(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def cancel_tests(run) when is_binary(run) do
+    case dispatch_simple("cancel-tests", %{"run" => run}) do
+      {:value, %{"stopped" => stopped}} when is_integer(stopped) -> {:ok, stopped}
+      {:error, reason} -> {:error, reason}
+      {:badrpc, reason} -> {:error, {:unreachable, reason}}
+      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -1157,7 +1190,7 @@ defmodule BtAttach.Workspace do
   # `dispatch_browse/2`. Unlike `dispatch_browse/2`, which normalises everything
   # to `{:value, _} | {:error, _}`, this returns the op-result term VERBATIM (no
   # JSON edge): **callers own the op-specific term-shape match** (`list_tests/0`
-  # matches `{:value, _}`, `run_tests/1` matches `{:test_results, _}`). A new
+  # matches `{:value, _}`, `run_tests/2` matches `{:test_results, _}`). A new
   # caller must match its op's own result tag, not assume browse-style normalising.
   # A whole test run is bounded by the suite, not a lookup (BT-5129); the other
   # simple ops (list/load) stay on the long tier.
@@ -1167,6 +1200,8 @@ defmodule BtAttach.Workspace do
   defp simple_op_timeout("close"), do: @rpc_interactive_timeout
   # BT-5202: interrupt keeps the single-lookup timeout it had as a direct call.
   defp simple_op_timeout("interrupt"), do: @rpc_timeout
+  # BT-5728: Stop runs on the LiveView process and must not hang it.
+  defp simple_op_timeout("cancel-tests"), do: @rpc_interactive_timeout
   defp simple_op_timeout(_op), do: @rpc_long_timeout
 
   # `session_pid` is `request/3`'s SessionPid: `self()` for the workspace-global
@@ -1346,20 +1381,10 @@ defmodule BtAttach.Workspace do
   def format_value(json), do: inspect(json)
 
   @doc """
-  Render an error *term* (`#beamtalk_error{}`) as a user-facing message,
-  surface-consistent with the browser. Reuses the message half of
-  `beamtalk_repl_ops:render(:error, reason)` so the message text matches what
-  the browser shows; falls back to `inspect/1` for non-structured reasons.
+  Render an error reason as a user-facing message. Local, never a remote call:
+  see `BtAttach.ErrorMessage` (BT-5728).
   """
-  def render_error({:unreachable, :timeout}),
-    do: "The workspace did not respond in time. The operation may still be running."
-
-  def render_error(reason) do
-    case rpc(:beamtalk_repl_ops, :render, [:error, reason]) do
-      {structured, msg} when is_binary(msg) and structured != :badrpc -> msg
-      _ -> inspect(reason)
-    end
-  end
+  defdelegate render_error(reason), to: BtAttach.ErrorMessage, as: :render
 
   @doc """
   Subscribe the given `pid` (the LiveView process) to the workspace's Transcript
@@ -1414,26 +1439,6 @@ defmodule BtAttach.Workspace do
   @doc "Unsubscribe `pid` from the bindings-changed push stream via the facade."
   def unsubscribe_bindings(pid) when is_pid(pid) do
     rpc(:beamtalk_repl_subscriptions, :unsubscribe, [:bindings, pid])
-  end
-
-  @doc """
-  Subscribe the given `pid` (the LiveView process) to the workspace's actor
-  lifecycle push stream through the BT-2399 subscription facade (BT-5205).
-
-  Like the other streams this uses the facade's explicit-pid form. The `actors`
-  stream rides the SystemAnnouncer bus and pushes the native
-  `{:beamtalk_announcement, sub_ref, :ActorSpawned | :ActorStopped, handler,
-  event}` message when an actor starts or stops: a *refresh trigger*, after which
-  the subscriber re-reads `actors/0`. The bus prunes the subscription on dist
-  disconnect.
-  """
-  def subscribe_actors(pid) when is_pid(pid) do
-    rpc(:beamtalk_repl_subscriptions, :subscribe, [:actors, pid])
-  end
-
-  @doc "Unsubscribe `pid` from the actor lifecycle push stream via the facade."
-  def unsubscribe_actors(pid) when is_pid(pid) do
-    rpc(:beamtalk_repl_subscriptions, :unsubscribe, [:actors, pid])
   end
 
   @doc """
@@ -1816,28 +1821,39 @@ defmodule BtAttach.Workspace do
   criterion) in one step.
 
   `selector` is the method selector (e.g. `"increment"` or `"at:put:"`), `source`
-  the method definition body. Author metadata is stamped as `liveview` / `human`
-  for the audit trail.
+  the method definition body, and `side` the side it belongs to: `"instance"`
+  (the default) or `"class"` (BT-5421 — a class-side tab must say so, or the
+  method compiles onto the instance side). `author` is the ChangeLog author, kind
+  `human`: the facade sets it from the signed-in user (`BtAttach.AuditAuthor`,
+  BT-5728); it defaults to `"liveview"`.
 
   Returns:
 
     * success → `{:ok, class}` where `class` is the class-name binary the install
       confirmed, or `{:ok, class, warnings}` when the method is live but its
       ChangeLog entry could not be recorded, so `flush` will not write it
-      (BT-5206, as `new_class/2` does)
+      (BT-5206, as `new_class/3` does)
     * error   → `{:error, reason_term}` where `reason_term` is the structured
       `#beamtalk_error{}` for a failed compile/save (rendered via
       `render_error/1`), or `{:unreachable, _}` if the workspace is gone
 
   The term contract is the only coupling: no JSON crosses the Attach path.
   """
-  def save_method(class, selector, source)
-      when is_binary(class) and is_binary(selector) and is_binary(source) do
+  def save_method(
+        class,
+        selector,
+        source,
+        side \\ "instance",
+        author \\ BtAttach.AuditAuthor.anonymous()
+      )
+      when is_binary(class) and is_binary(selector) and is_binary(source) and
+             side in ["instance", "class"] and is_binary(author) do
     params = %{
       "class" => class,
       "selector" => selector,
       "source" => source,
-      "author" => "liveview",
+      "side" => side,
+      "author" => author,
       "author_kind" => "human"
     }
 
@@ -1862,7 +1878,8 @@ defmodule BtAttach.Workspace do
 
   Dispatches the `save-class` operation. `source` is the class definition (e.g.
   `"Object subclass: Greeter"`), `path` the in-project target (e.g.
-  `"src/Greeter.bt"`, as the LiveView derives from the class name).
+  `"src/Greeter.bt"`, as the LiveView derives from the class name). `author` is
+  the ChangeLog author, kind `human`, as for `save_method/5`.
 
   Returns:
 
@@ -1874,8 +1891,16 @@ defmodule BtAttach.Workspace do
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone
   """
-  def new_class(source, path) when is_binary(source) and is_binary(path) do
-    case dispatch_browse("save-class", %{"source" => source, "path" => path}) do
+  def new_class(source, path, author \\ BtAttach.AuditAuthor.anonymous())
+      when is_binary(source) and is_binary(path) and is_binary(author) do
+    params = %{
+      "source" => source,
+      "path" => path,
+      "author" => author,
+      "author_kind" => "human"
+    }
+
+    case dispatch_browse("save-class", params) do
       {:value, %{"path" => path_bin, "warnings" => [_ | _] = warnings}} ->
         {:ok, to_string(path_bin), Enum.map(warnings, &to_string/1)}
 
@@ -1951,31 +1976,108 @@ defmodule BtAttach.Workspace do
     end
   end
 
+  # ── Structural refactors (BT-5728) ───────────────────────────────────────
+
   @doc """
-  Compile Beamtalk source (class and method definitions) into the live image
-  through the `load-source` operation, in the caller's session.
+  Remove a method from a class (`removeSelector:`, ADR 0112) through the
+  `remove-method` operation: `side` `"class"` removes the class-side method. The
+  names are params, never spliced into Beamtalk source; the workspace looks the
+  class up and runs the primitive `removeSelector:` runs, so the refusal
+  (`selector_not_found`, …) and the ChangeLog entry are the message's.
 
-  This is the facade's `load_source` capability. `source` is passed as a value,
-  never spliced into an expression. Returns `{:ok, classes, warnings}` where
-  `classes` are the loaded-class maps the operation answers and `warnings` are
-  `%{message, hint}` maps like `eval/2`'s, or `{:error, reason_term}` (a
-  structured `#beamtalk_error{}`, or `{:unreachable, _}`).
+  `author` is the ChangeLog author, kind `human`, as for `save_method/5`.
+
+  Returns `{:ok, warnings}` — `warnings` lists why the removal's ChangeLog entry
+  could not be recorded (empty when it was) — or `{:error, reason_term}`.
   """
-  def load_source(session_pid, source) when is_pid(session_pid) and is_binary(source) do
-    case request_op("load-source", %{"source" => source}, session_pid, @rpc_long_timeout) do
-      {:loaded, classes, warnings} ->
-        {:ok, classes, Enum.map(warnings, &normalize_warning/1)}
-
-      {:error, reason} ->
-        {:error, reason}
-
-      {:badrpc, reason} ->
-        {:error, {:unreachable, reason}}
-
-      other ->
-        {:error, {:unexpected_reply, other}}
-    end
+  @spec remove_method(String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def remove_method(
+        class,
+        selector,
+        side \\ "instance",
+        author \\ BtAttach.AuditAuthor.anonymous()
+      )
+      when is_binary(class) and is_binary(selector) and side in ["instance", "class"] and
+             is_binary(author) do
+    refactor_result(
+      dispatch_browse("remove-method", %{
+        "class" => class,
+        "selector" => selector,
+        "side" => side,
+        "author" => author,
+        "author_kind" => "human"
+      })
+    )
   end
+
+  @doc """
+  Remove a class from memory (`removeFromSystem`, ADR 0113) through the
+  `remove-class` operation; its file is deleted by a later confirmed flush.
+  Returns as `remove_method/3` does.
+  """
+  @spec remove_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def remove_class(class, author \\ BtAttach.AuditAuthor.anonymous())
+      when is_binary(class) and is_binary(author) do
+    refactor_result(
+      dispatch_browse("remove-class", %{
+        "class" => class,
+        "author" => author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Rename a class (`renameTo:`, ADR 0114) through the `rename-class` operation.
+  Returns as `remove_method/3` does.
+  """
+  @spec rename_class(String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def rename_class(class, new_name, author \\ BtAttach.AuditAuthor.anonymous())
+      when is_binary(class) and is_binary(new_name) and is_binary(author) do
+    refactor_result(
+      dispatch_browse("rename-class", %{
+        "class" => class,
+        "new_name" => new_name,
+        "author" => author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Rename a method (`renameSelector:to:`, ADR 0114) through the `rename-method`
+  operation: `side` `"class"` renames the class-side method. Returns as
+  `remove_method/3` does.
+  """
+  @spec rename_method(String.t(), String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def rename_method(
+        class,
+        selector,
+        new_selector,
+        side \\ "instance",
+        author \\ BtAttach.AuditAuthor.anonymous()
+      )
+      when is_binary(class) and is_binary(selector) and is_binary(new_selector) and
+             side in ["instance", "class"] and is_binary(author) do
+    refactor_result(
+      dispatch_browse("rename-method", %{
+        "class" => class,
+        "selector" => selector,
+        "new_selector" => new_selector,
+        "side" => side,
+        "author" => author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  defp refactor_result({:value, %{} = value}),
+    do: {:ok, value |> Map.get("warnings", []) |> Enum.map(&to_string/1)}
+
+  defp refactor_result(other), do: edit_error(other)
 
   # The runtime accepts `:instance` / `:class` as well as the wire binaries.
   defp side_param(side) when is_nil(side), do: nil
@@ -1994,7 +2096,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Flush the workspace's pending durable changes to disk (ADR 0082 `Workspace
   flush`). This is the "Save All to Disk" action — it replays the ChangeLog
-  entries written by `save_method/3` into their `.bt` source files.
+  entries written by `save_method/5` into their `.bt` source files.
 
   Dispatches the `flush` operation, the one implementation of flush that the
   wire protocol and MCP's `flush` tool share, so the destructive-flush
@@ -2106,11 +2208,11 @@ defmodule BtAttach.Workspace do
   @doc """
   List the workspace's active change history (ADR 0082 `Workspace changes`) — the
   per-method ChangeLog entries that are dirty (installed in memory, not yet
-  flushed to disk). This is the ChangeLog-coherence view: after `save_method/3`,
+  flushed to disk). This is the ChangeLog-coherence view: after `save_method/5`,
   the saved `(class, selector)` should appear here.
 
-  Dispatches the `changes` operation: every ChangeLog entry in a **single round
-  trip**, the same entries that back the `change_log.bt` / `change_entry.bt`
+  Dispatches the `changes` operation: up to 500 ChangeLog entries (pending ones
+  kept first, BT-5728) in a **single round trip**, the same entries that back the `change_log.bt` / `change_entry.bt`
   value objects, as wire-shaped maps (binary keys, `null` for an absent value).
   Each is read into an atom-keyed map by field name, then we keep only the
   entries flagged `active` (current epoch, not orphaned, not yet flushed — the
@@ -2681,11 +2783,117 @@ defmodule BtAttach.Workspace do
   def dist_start_options, do: %{name_domain: :shortnames, hidden: true}
 
   defp set_cookie do
-    case System.get_env("BT_WORKSPACE_COOKIE") do
-      nil -> Logger.warning("BT_WORKSPACE_COOKIE not set; relying on ~/.erlang.cookie")
-      "" -> :ok
-      token -> Node.set_cookie(node_name(), String.to_atom(token))
+    case workspace_cookie() do
+      {:ok, token} ->
+        Node.set_cookie(node_name(), String.to_atom(token))
+        :ok
+
+      :empty ->
+        :ok
+
+      :unset ->
+        Logger.warning(
+          "Neither BT_WORKSPACE_COOKIE_FILE nor BT_WORKSPACE_COOKIE is set; relying on ~/.erlang.cookie"
+        )
+
+        :ok
+
+      {:error, path, reason} ->
+        Logger.error(
+          "Cannot use the workspace cookie file #{path}: #{describe_cookie_error(reason)}"
+        )
+
+        {:error, {:cookie_unreadable, path, reason}}
     end
+  end
+
+  defp describe_cookie_error(:empty), do: "it is empty"
+  defp describe_cookie_error(reason), do: to_string(:file.format_error(reason))
+
+  @cookie_key {__MODULE__, :env_cookie}
+
+  @doc """
+  The cookie to present to the workspace (BT-5730).
+
+  `BT_WORKSPACE_COOKIE_FILE` names a file holding it (trailing whitespace is
+  ignored; a leading `~` is expanded, since not every shell expands it in an
+  assignment). Without it, a `BT_WORKSPACE_COOKIE` value is used, after
+  `adopt_cookie_env/0` has moved it out of the OS environment. Returns
+  `{:ok, token}`, `:empty` for an explicitly empty `BT_WORKSPACE_COOKIE`,
+  `:unset`, or `{:error, path, reason}` when the file cannot be read or is
+  empty (`reason` is then `:empty`).
+  """
+  @spec workspace_cookie() ::
+          {:ok, String.t()} | :empty | :unset | {:error, String.t(), File.posix() | :empty}
+  def workspace_cookie do
+    adopt_cookie_env()
+
+    case System.get_env("BT_WORKSPACE_COOKIE_FILE") do
+      path when path not in [nil, ""] ->
+        path = Path.expand(path)
+
+        case File.read(path) do
+          {:ok, body} ->
+            case String.trim(body) do
+              "" -> {:error, path, :empty}
+              token -> {:ok, token}
+            end
+
+          {:error, reason} ->
+            {:error, path, reason}
+        end
+
+      _ ->
+        case :persistent_term.get(@cookie_key, nil) do
+          nil -> :unset
+          "" -> :empty
+          token -> {:ok, token}
+        end
+    end
+  end
+
+  @doc """
+  Move a `BT_WORKSPACE_COOKIE` value from the OS environment into this node's
+  memory, so no process this front starts (a port, `System.cmd/3`) inherits
+  the cookie (BT-5730). Called at application start and before each cookie
+  read; a no-op when the variable is unset.
+  """
+  @spec adopt_cookie_env() :: :ok
+  def adopt_cookie_env do
+    case System.get_env("BT_WORKSPACE_COOKIE") do
+      nil ->
+        :ok
+
+      token ->
+        :persistent_term.put(@cookie_key, token)
+        System.delete_env("BT_WORKSPACE_COOKIE")
+    end
+  end
+
+  @doc """
+  Whether a workspace cookie is configured, from either source. For the test
+  helper, which runs after `adopt_cookie_env/0` has cleared the variable.
+  """
+  @spec cookie_configured?() :: boolean()
+  def cookie_configured? do
+    match?({:ok, _}, workspace_cookie())
+  end
+
+  @doc false
+  # Tests only: the cookie adopted from the environment (or `nil`), so a test
+  # can restore it with `restore_adopted_cookie/1` after changing it.
+  def adopted_cookie, do: :persistent_term.get(@cookie_key, nil)
+
+  @doc false
+  # Tests only: put back what `adopted_cookie/0` returned.
+  def restore_adopted_cookie(nil) do
+    :persistent_term.erase(@cookie_key)
+    :ok
+  end
+
+  def restore_adopted_cookie(token) do
+    :persistent_term.put(@cookie_key, token)
+    :ok
   end
 
   @doc """
@@ -2714,12 +2922,33 @@ defmodule BtAttach.Workspace do
     :"bt_attach_#{suffix}_#{os_pid}@localhost"
   end
 
+  @doc """
+  The epmd port this front talks to: `ERL_EPMD_PORT` when it holds a valid
+  non-zero port, else epmd's default 4369 (BT-5652).
+
+  A workspace started under a private epmd (`ERL_EPMD_PORT=<n>`) registers
+  there, so the readiness probe must look at the same port or the front never
+  attaches. Same rule as Rust `beamtalk_workspace::epmd::parse_epmd_port`: a
+  blank, non-numeric, zero or out-of-range value falls back to the default.
+  """
+  def epmd_port, do: parse_epmd_port(System.get_env("ERL_EPMD_PORT"))
+
+  @doc false
+  def parse_epmd_port(value) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {port, ""} when port in 1..65_535 -> port
+      _ -> @default_epmd_port
+    end
+  end
+
+  def parse_epmd_port(_), do: @default_epmd_port
+
   # Raw TCP probe of the local epmd port — cheaper and more reliable than
   # inferring epmd absence from :net_kernel.start/2's opaque error reasons.
   # Exposed (not `defp`) with injectable host/port so tests can point it at a
   # throwaway listener/closed port instead of the real system epmd.
   @doc false
-  def epmd_reachable?(host \\ ~c"localhost", port \\ @epmd_port) do
+  def epmd_reachable?(host \\ ~c"localhost", port \\ epmd_port()) do
     case :gen_tcp.connect(host, port, [:binary, active: false], 500) do
       {:ok, socket} ->
         :gen_tcp.close(socket)

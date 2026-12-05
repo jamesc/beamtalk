@@ -84,7 +84,7 @@ if defined RELEASE_NODE (
 
 rem BT-5077: reject a RELEASE_COOKIE containing whitespace, quotes or
 rem backslashes (see :export_cookie below), exactly as launcher.sh's
-rem `export_cookie` does. Delayed
+rem `check_cookie` does. Delayed
 rem expansion only, for the same reason as the RELEASE_NODE check above: the
 rem value is never expanded where cmd.exe tokenizes operators. Each
 rem character is stripped with a substitution and the result compared with
@@ -111,7 +111,29 @@ if "!RELEASE_COOKIE:~0,1!"=="-" goto :cookie_dash
 if "!RELEASE_COOKIE:~0,1!"=="+" goto :cookie_dash
 rem `set /p "=..."` (export_cookie) cannot write a value starting with `=`.
 if "!RELEASE_COOKIE:~0,1!"=="=" goto :cookie_equals
+rem BT-5744: OTP's `auth` turns the cookie file into an atom, which holds at
+rem most 255 characters; a longer cookie crashes the node at boot (and the
+rem crash report prints it). A 256th character means it is too long.
+if not "!RELEASE_COOKIE:~255,1!"=="" goto :cookie_long
+rem BT-5769: OTP's `auth` accepts only printable ASCII in the cookie file;
+rem anything else fails at boot ("Bad characters in cookie"). Each of the at
+rem most 255 characters is compared with `==` (exact, unlike the
+rem case-insensitive `!VAR:x=!` substitution, which can fold a non-ASCII
+rem letter such as U+0131 onto an ASCII one) against every printable ASCII
+rem character the checks above still allow, in :cookie_char_check, which
+rem returns at the first match. The list is written with `^!` and `^^`
+rem (delayed expansion turns them into `!` and `^`) and `%%`.
+set "CK_ALLOWED=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789^!#$%%&()*+,-./:;<=>?@[]^^_`{|}~"
+set "CK_BAD="
+for /l %%I in (0,1,254) do if not defined CK_BAD if not "!RELEASE_COOKIE:~%%I,1!"=="" call :cookie_char_check %%I
+if defined CK_BAD goto :cookie_not_ascii
 goto :cookie_ok
+:cookie_not_ascii
+echo error: RELEASE_COOKIE must contain only printable ASCII characters 1>&2
+exit /b 2
+:cookie_long
+echo error: RELEASE_COOKIE must be at most 255 characters 1>&2
+exit /b 2
 :cookie_dash
 echo error: RELEASE_COOKIE must not start with '-' or '+' 1>&2
 exit /b 2
@@ -119,6 +141,12 @@ exit /b 2
 echo error: RELEASE_COOKIE must not start with '=' on Windows 1>&2
 exit /b 2
 :cookie_ok
+rem BT-5769: CK_CHECK holds a copy of the cookie. :export_cookie unsets
+rem RELEASE_COOKIE so that no process erl starts inherits it; clear the
+rem copy and the other check helpers for the same reason.
+set "CK_CHECK="
+set "CK_ALLOWED="
+set "CK_BAD="
 
 set "VERB=%~1"
 if "%VERB%"=="" set "VERB=foreground"
@@ -132,6 +160,13 @@ if /I "%VERB%"=="eval" goto :eval
 if /I "%VERB%"=="rpc" goto :rpc
 if /I "%VERB%"=="version" goto :version
 goto :usage
+
+rem BT-5769: sets CK_BAD unless the cookie character at the index passed in is one of
+rem CK_ALLOWED (exact `==`); `goto :eof` returns at the first match.
+:cookie_char_check
+for /l %%J in (0,1,90) do if "!RELEASE_COOKIE:~%1,1!"=="!CK_ALLOWED:~%%J,1!" goto :eof
+set "CK_BAD=1"
+goto :eof
 
 :check_otp_window
 if /I not "%USING_HOST_ERTS%"=="true" exit /b 0
@@ -387,20 +422,118 @@ if /I "%INCLUDE_ERTS%"=="true" if exist "%ROOT%\erts-%ERTS_VSN%\bin\start_clean.
 )
 exit /b 0
 
+:epmd_args
+rem BT-5381: epmd outlives the node that started it. erl starts it from its
+rem own bin directory (with the bundled ERTS, %ROOT%\erts-*\bin) and in erl's
+rem working directory (often %ROOT%: operators run the launcher from there).
+rem Windows will not move a directory while a process runs an executable from
+rem it or works in it, so `beamtalk release --output` could not replace a
+rem stopped release in place. Sets EPMD_ARGS to erl's `-epmd "<command>"`, the
+rem command line erl runs to start epmd, or leaves it empty when there is no
+rem epmd.exe outside %ROOT% (erl uses its own, as before). The command is a
+rem cmd.exe whose `start /d` runs that epmd.exe in its own directory, so
+rem neither the program nor its working directory is in %ROOT%. (`start /d`
+rem rather than `cd ... &&`: an `&` here would be a cmd.exe operator.)
+rem erl still decides whether to start epmd (`-start_epmd`, vm.args), and runs
+rem the command as it would its own epmd: a detached process that inherits
+rem none of our handles, so neither cmd.exe nor epmd holds a caller's pipe.
+rem epmd reads ERL_EPMD_PORT and ERL_EPMD_ADDRESS itself, so it listens where
+rem the node looks for it. Quotes inside the value are \" (erl.exe's own
+rem argument parsing turns them into "), and `%%~dpI.` names the directory
+rem without a trailing backslash, which would escape the quote after it.
+set "EPMD_ARGS="
+call :epmd_outside_root
+if not defined EPMD_EXE exit /b 0
+for %%I in ("!EPMD_EXE!") do set "EPMD_CWD=%%~dpI."
+rem A supervisor may start the launcher with a bare environment (no ComSpec).
+set "EPMD_CMD=!ComSpec!"
+if not defined EPMD_CMD set "EPMD_CMD=!SystemRoot!\System32\cmd.exe"
+if not defined SystemRoot if not defined ComSpec set "EPMD_CMD=cmd.exe"
+set "EPMD_ARGS= -epmd "\"!EPMD_CMD!\" /d /c start \"\" /d \"!EPMD_CWD!\" /b \"!EPMD_EXE!\" -daemon""
+exit /b 0
+
+rem BT-5381: set EPMD_EXE to an epmd.exe outside %ROOT%, or leave it empty.
+rem A host ERTS is already outside %ROOT%: erl.exe's own epmd.exe, else
+rem PATH's. With the bundled ERTS: the host's epmd.exe on PATH, else the
+rem bundled epmd.exe copied to %LOCALAPPDATA%\beamtalk\epmd\erts-<vsn>\
+rem (%TEMP% when LOCALAPPDATA is unset). In every case an epmd.exe inside a
+rem beamtalk release (this one or another) is refused: it would lock that
+rem directory the same way (:epmd_drop_if_in_release).
+:epmd_outside_root
+set "EPMD_EXE="
+if /I not "%USING_HOST_ERTS%"=="true" goto :epmd_bundled
+rem Not a parenthesised block: a close-paren in the path would end it (BT-5134).
+for %%I in ("!ERL!") do if exist "%%~dpIepmd.exe" set "EPMD_EXE=%%~dpIepmd.exe"
+call :epmd_drop_if_in_release
+if defined EPMD_EXE exit /b 0
+for %%E in (epmd.exe) do set "EPMD_EXE=%%~$PATH:E"
+call :epmd_drop_if_in_release
+exit /b 0
+:epmd_bundled
+for %%E in (epmd.exe) do set "EPMD_EXE=%%~$PATH:E"
+call :epmd_drop_if_in_release
+if defined EPMD_EXE exit /b 0
+set "BUNDLED_EPMD=%ROOT%\erts-%ERTS_VSN%\bin\epmd.exe"
+if not exist "!BUNDLED_EPMD!" exit /b 0
+call :epmd_copy
+if defined EPMD_EXE exit /b 0
+echo warning: could not copy epmd.exe out of the release; epmd will run from "%ROOT%", and on Windows that keeps `beamtalk release --output` from replacing this directory until it is stopped 1>&2
+exit /b 0
+
+rem A beamtalk release keeps its ERTS at <root>\erts-<vsn>\bin, beside the
+rem .beamtalk-release marker.
+:epmd_drop_if_in_release
+if not defined EPMD_EXE exit /b 0
+for %%E in ("!EPMD_EXE!") do if exist "%%~dpE..\..\.beamtalk-release" set "EPMD_EXE="
+exit /b 0
+
+rem The per-user copy of the bundled epmd.exe, per ERTS version. A cached copy
+rem is reused when it is the same size as the bundled one. Otherwise the file
+rem is copied into a directory only this launcher made (mkdir is atomic and
+rem fails on an existing path; %RANDOM% alone collides between launchers
+rem started together, see :check_otp_window), then moved into place, so no
+rem launcher runs a half-written file. A move over a copy that a running epmd
+rem holds fails, and that copy is used.
+:epmd_copy
+set "EPMD_BASE=%LOCALAPPDATA%"
+if not defined LOCALAPPDATA set "EPMD_BASE=%TEMP%"
+set "EPMD_DIR=!EPMD_BASE!\beamtalk\epmd\erts-%ERTS_VSN%"
+set "EPMD_CACHED=!EPMD_DIR!\epmd.exe"
+for %%A in ("!BUNDLED_EPMD!") do set "EPMD_SIZE=%%~zA"
+set "CACHED_SIZE="
+if exist "!EPMD_CACHED!" for %%A in ("!EPMD_CACHED!") do set "CACHED_SIZE=%%~zA"
+if "!CACHED_SIZE!"=="!EPMD_SIZE!" (
+    set "EPMD_EXE=!EPMD_CACHED!"
+    exit /b 0
+)
+if not exist "!EPMD_DIR!" mkdir "!EPMD_DIR!" >nul 2>&1
+set "EPMD_TMP_DIR="
+for /l %%N in (1,1,50) do if not defined EPMD_TMP_DIR (
+    set "EPMD_TRY=!EPMD_DIR!\tmp_!RANDOM!!RANDOM!!RANDOM!"
+    mkdir "!EPMD_TRY!" >nul 2>&1 && set "EPMD_TMP_DIR=!EPMD_TRY!"
+)
+set "EPMD_TRY="
+if not defined EPMD_TMP_DIR goto :epmd_copy_done
+copy /b /y "!BUNDLED_EPMD!" "!EPMD_TMP_DIR!\epmd.exe" >nul 2>&1
+if not errorlevel 1 move /y "!EPMD_TMP_DIR!\epmd.exe" "!EPMD_CACHED!" >nul 2>&1
+rmdir /s /q "!EPMD_TMP_DIR!" >nul 2>&1
+:epmd_copy_done
+if exist "!EPMD_CACHED!" set "EPMD_EXE=!EPMD_CACHED!"
+exit /b 0
+
 :client_epmd_args
 rem BT-5264: a client verb (stop, ping, rpc, remote_console) must not start an
 rem epmd while one already answers on the port; see launcher.sh's
 rem `client_epmd_args` for why (a second epmd shadows the first on macOS).
-rem Sets EPMD_ARGS to " -start_epmd false" when `epmd -names`, which only asks
-rem and never starts one, reaches an epmd on ERL_EPMD_PORT; otherwise empty
-rem (no epmd.exe beside erl.exe or on PATH: erl starts one, as before).
-set "EPMD_ARGS="
-for %%I in ("%ERL%") do set "EPMD_EXE=%%~dpIepmd.exe"
-if not exist "!EPMD_EXE!" for %%E in (epmd.exe) do set "EPMD_EXE=%%~$PATH:E"
-if not defined EPMD_EXE exit /b 0
-if not exist "!EPMD_EXE!" exit /b 0
-"!EPMD_EXE!" -names >nul 2>&1
-if not errorlevel 1 set "EPMD_ARGS= -start_epmd false"
+rem Adds " -start_epmd false" to EPMD_ARGS (:epmd_args) when `epmd -names`,
+rem which only asks and never starts one, reaches an epmd on ERL_EPMD_PORT.
+rem The probe may run the bundled epmd.exe: `-names` exits straight away.
+call :epmd_args
+set "EPMD_PROBE=!EPMD_EXE!"
+if not defined EPMD_PROBE for %%I in ("!ERL!") do set "EPMD_PROBE=%%~dpIepmd.exe"
+if not exist "!EPMD_PROBE!" exit /b 0
+"!EPMD_PROBE!" -names >nul 2>&1
+if not errorlevel 1 set "EPMD_ARGS=!EPMD_ARGS! -start_epmd false"
 exit /b 0
 
 :foreground
@@ -418,9 +551,11 @@ rem -noshell -noinput: see launcher.sh's foreground comment — no
 rem interactive shell attaches stdin, so a supervisor with no tty
 rem (a Windows service, a container) does not make the node see EOF
 rem and terminate right after boot. Console output is unaffected.
+rem BT-5381: erl starts epmd from outside the release directory (:epmd_args).
+call :epmd_args
 if /I "%DIST_MODE%"=="tls" goto :foreground_tls
 "%ERL%" -noshell -noinput -boot "%CONFIG_DIR%\start" -boot_var RELEASE_DIR "%ROOT%" ^
-    -sname "%THIS_NODE%" ^
+    -sname "%THIS_NODE%"!EPMD_ARGS! ^
     -config "%CONFIG_DIR%\sys" -args_file "%CONFIG_DIR%\vm.args"
 set "RC=!errorlevel!"
 call :cleanup_cookie
@@ -429,7 +564,7 @@ exit /b !RC!
 rem -kernel flags are first-wins, so this interface, ahead of -args_file,
 rem replaces vm.args's loopback one.
 "%ERL%" -noshell -noinput -boot "%CONFIG_DIR%\start" -boot_var RELEASE_DIR "%ROOT%" ^
-    -name "%THIS_NODE%" -proto_dist !TLS_PROTO! -ssl_dist_optfile "!TLS_OPTFILE!" ^
+    -name "%THIS_NODE%" -proto_dist !TLS_PROTO! -ssl_dist_optfile "!TLS_OPTFILE!"!EPMD_ARGS! ^
     -kernel inet_dist_use_interface "!TLS_INTERFACE!" ^
     -config "%CONFIG_DIR%\sys" -args_file "%CONFIG_DIR%\vm.args"
 set "RC=!errorlevel!"
@@ -465,8 +600,7 @@ if /I "%DIST_MODE%"=="tls" (
     set "DIST_ARGS=-hidden -sname "%SNAME%" -kernel inet_dist_use_interface "{127,0,0,1}""
 )
 call :client_epmd_args
-set "DIST_ARGS=!DIST_ARGS!!EPMD_ARGS!"
-"%ERL%" -noshell %DIST_ARGS% %BOOT_ARGS% %PA_ARGS% ^
+"%ERL%" -noshell %DIST_ARGS%!EPMD_ARGS! %BOOT_ARGS% %PA_ARGS% ^
     -eval "__RESTORE_HOME_EVAL__." ^
     -eval "beamtalk_release_launcher:stop_client_main()." -extra "%NODE%"
 set "RC=!errorlevel!"
@@ -496,8 +630,7 @@ if /I "%DIST_MODE%"=="tls" (
     set "DIST_ARGS=-hidden -sname "%SNAME%" -kernel inet_dist_use_interface "{127,0,0,1}""
 )
 call :client_epmd_args
-set "DIST_ARGS=!DIST_ARGS!!EPMD_ARGS!"
-"%ERL%" -noshell %DIST_ARGS% %BOOT_ARGS% %PA_ARGS% ^
+"%ERL%" -noshell %DIST_ARGS%!EPMD_ARGS! %BOOT_ARGS% %PA_ARGS% ^
     -eval "__RESTORE_HOME_EVAL__." ^
     -eval "beamtalk_release_launcher:ping_client_main()." -extra "%NODE%"
 set "RC=!errorlevel!"
@@ -529,45 +662,119 @@ if /I "%DIST_MODE%"=="tls" (
     set "DIST_ARGS=-hidden -sname "%SNAME%" -kernel inet_dist_use_interface "{127,0,0,1}""
 )
 call :client_epmd_args
-set "DIST_ARGS=!DIST_ARGS!!EPMD_ARGS!"
-"%ERL%" -noshell %DIST_ARGS% %BOOT_ARGS% %PA_ARGS% ^
+"%ERL%" -noshell %DIST_ARGS%!EPMD_ARGS! %BOOT_ARGS% %PA_ARGS% ^
     -eval "__RESTORE_HOME_EVAL__, shell:start_interactive({'%NODE%', {shell, start, []}})."
 set "RC=!errorlevel!"
 call :cleanup_cookie
 exit /b !RC!
 
 :eval
+:rpc
 call :check_otp_window
 if errorlevel 1 exit /b 1
-if "%~1"=="" goto :usage
-set "ENTRY=%~1"
-for /f "tokens=1,2,*" %%A in ("%ENTRY%") do (
-    set "CLASS=%%A"
-    set "SELECTOR=%%B"
-    set "ENTRY_REST=%%C"
+rem The entry ("ClassName selector [args...]") is the user's text and must
+rem reach erl unchanged (BT-5560). Any `%1`/`%~1`/`%*` on a line cmd.exe
+rem parses is re-scanned for `& | < > ^ ( )`, and a quote inside the
+rem argument flips cmd.exe's quoting, so the text could split into commands,
+rem redirect, or lose characters. Instead the raw argument text is echoed by
+rem a REM line (cmd.exe parses nothing after REM) into a file and read back
+rem with FOR /F, with delayed expansion off so `!` survives, and from then on
+rem is only used as `!ENTRY!`: delayed expansion runs after cmd.exe's
+rem parsing, so the value is never parsed. erl gets it as it was given,
+rem quoting included, and splits it into argv by the usual rules;
+rem beamtalk_release_launcher then word-splits each piece, as launcher.sh
+rem does. The file lives in a directory made with `mkdir` (see
+rem check_otp_window for why).
+set "ENTRY_DIR="
+for /l %%N in (1,1,50) do if not defined ENTRY_DIR (
+    set "ENTRY_TRY=%TEMP%\beamtalk_entry_!RANDOM!!RANDOM!!RANDOM!"
+    mkdir "!ENTRY_TRY!" >nul 2>&1 && set "ENTRY_DIR=!ENTRY_TRY!"
 )
-if not defined CLASS goto :usage
-if not defined SELECTOR goto :usage
+if not defined ENTRY_DIR (
+    echo error: cannot create a temporary directory under %%TEMP%% 1>&2
+    exit /b 1
+)
+rem The FOR variables are `#` and `$`, not letters: cmd.exe substitutes an
+rem active FOR variable inside the expanded `%*` too, so `%Y-%m-%d` would lose
+rem its `%Y` to a `%%Y`. The markers are `@`, not a FOR variable, so an
+rem argument ending in `%` cannot form one with them. The file is written and
+rem read in UTF-8 (`chcp 65001`), so no character is lost to the console code
+rem page; the code page is restored before erl runs.
+setlocal DisableDelayedExpansion
+set "ENTRY_CP="
+for /f "tokens=2 delims=:." %%C in ('chcp') do set /a "ENTRY_CP=%%C" >nul 2>&1
+chcp 65001 >nul
+setlocal
+set "prompt=$_"
+for %%# in (1) do (
+    echo on
+    for %%$ in (1) do rem * @%*@
+    @echo off
+) >"%ENTRY_DIR%\entry.txt"
+endlocal
+set "ENTRY="
+set "ENTRY_LINES=0"
+for /f "usebackq delims=" %%L in ("%ENTRY_DIR%\entry.txt") do (
+    set "ENTRY=%%L"
+    set /a ENTRY_LINES+=1
+)
+if defined ENTRY_CP chcp %ENTRY_CP% >nul
+del "%ENTRY_DIR%\entry.txt" >nul 2>&1
+rmdir "%ENTRY_DIR%" >nul 2>&1
+setlocal EnableDelayedExpansion
+if not defined ENTRY goto :usage
+rem A line feed in the argument would split the echoed line; refuse it
+rem rather than run part of it.
+if not "!ENTRY_LINES!"=="1" goto :usage
+rem The echoed line is `rem * @<verb> <entry>@`, maybe with trailing spaces.
+set "ENTRY=!ENTRY:*@=!"
+:entry_trim_tail
+if not defined ENTRY goto :usage
+if "!ENTRY:~-1!"==" " (
+    set "ENTRY=!ENTRY:~0,-1!"
+    goto :entry_trim_tail
+)
+if "!ENTRY:~-1!"=="@" set "ENTRY=!ENTRY:~0,-1!"
+call :entry_trim_head
+if not defined ENTRY goto :usage
+rem Drop the verb (`eval` or `rpc`, maybe quoted); VERB already holds it.
+set "ENTRY_N=3"
+if /I "%VERB%"=="eval" set "ENTRY_N=4"
+set "ENTRY_C=!ENTRY:~0,1!"
+set "ENTRY_C=!ENTRY_C:"=Q!"
+if "!ENTRY_C!"=="Q" set /a ENTRY_N+=2
+for %%N in (!ENTRY_N!) do set "ENTRY=!ENTRY:~%%N!"
+call :entry_trim_head
+if not defined ENTRY goto :usage
+rem "ClassName selector [args...]" is at least two words; refuse one before
+rem starting anything (as launcher.sh does).
+set "ENTRY_W=!ENTRY: =!"
+set "ENTRY_W=!ENTRY_W:%TAB%=!"
+if "!ENTRY_W!"=="!ENTRY!" goto :usage
+if /I "%VERB%"=="rpc" goto :rpc_entry
 call :lib_pa_args
 call :minimal_boot_args
 "%ERL%" -noshell %BOOT_ARGS% %PA_ARGS% ^
     -config "%CONFIG_DIR%\sys" -beamtalk_workspace console false ^
     -eval "beamtalk_release_launcher:eval_main()." ^
-    -extra "%CLASS%" "%SELECTOR%" %ENTRY_REST%
-exit /b %errorlevel%
+    -extra !ENTRY!
+exit /b !errorlevel!
 
-:rpc
-call :check_otp_window
-if errorlevel 1 exit /b 1
-if "%~1"=="" goto :usage
-set "ENTRY=%~1"
-for /f "tokens=1,2,*" %%A in ("%ENTRY%") do (
-    set "CLASS=%%A"
-    set "SELECTOR=%%B"
-    set "ENTRY_REST=%%C"
-)
-if not defined CLASS goto :usage
-if not defined SELECTOR goto :usage
+:entry_trim_head
+if not defined ENTRY exit /b 0
+rem What cmd.exe takes as an argument separator: space, tab, `,`, `;`, `=`.
+set "ENTRY_C=!ENTRY:~0,1!"
+if "!ENTRY_C!"==" " goto :entry_trim_head_drop
+if "!ENTRY_C!"=="!TAB!" goto :entry_trim_head_drop
+if "!ENTRY_C!"=="," goto :entry_trim_head_drop
+if "!ENTRY_C!"==";" goto :entry_trim_head_drop
+if "!ENTRY_C!"=="=" goto :entry_trim_head_drop
+exit /b 0
+:entry_trim_head_drop
+set "ENTRY=!ENTRY:~1!"
+goto :entry_trim_head
+
+:rpc_entry
 call :select_distribution
 if errorlevel 1 exit /b !errorlevel!
 call :lib_pa_args
@@ -588,11 +795,10 @@ if /I "%DIST_MODE%"=="tls" (
     set "DIST_ARGS=-hidden -sname "%SNAME%" -kernel inet_dist_use_interface "{127,0,0,1}""
 )
 call :client_epmd_args
-set "DIST_ARGS=!DIST_ARGS!!EPMD_ARGS!"
-"%ERL%" -noshell %DIST_ARGS% %BOOT_ARGS% %PA_ARGS% ^
+"%ERL%" -noshell %DIST_ARGS%!EPMD_ARGS! %BOOT_ARGS% %PA_ARGS% ^
     -eval "__RESTORE_HOME_EVAL__." ^
     -eval "beamtalk_release_launcher:rpc_client_main()." ^
-    -extra "%NODE%" "%CLASS%" "%SELECTOR%" %ENTRY_REST%
+    -extra "%NODE%" !ENTRY!
 set "RC=!errorlevel!"
 call :cleanup_cookie
 exit /b !RC!

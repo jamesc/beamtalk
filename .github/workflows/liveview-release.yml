@@ -15,8 +15,8 @@
 #                     latest. Publishing them is therefore the last check before
 #                     that, re-hashing every attached `beamtalk-ide-*` archive
 #                     against its sidecar (scripts/ci/verify-release-assets.sh).
-#                     Callable only from promote.yml once RELEASE_PUBLISH_MODE=
-#                     promote (scripts/ci/publish-guard.sh).
+#                     Callable only from promote.yml, and only while
+#                     RELEASE_PUBLISH_MODE=promote (scripts/ci/publish-guard.sh).
 #
 # The IDE ships on its OWN release lane — separate from the compiler/runtime
 # bundle (release.yml) and the VS Code extension (release-vscode.yml) — because:
@@ -26,16 +26,19 @@
 #   3. It can ship fixes without a full compiler release.
 #
 # Trigger modes (mirrors release-vscode.yml):
-#   - workflow_call: release.yml (build-and-attach; interim publish) and, from
-#     BT-5315, promote.yml (publish).
-#   - workflow_dispatch: manual build (artifacts only unless `attach`/`publish`).
+#   - workflow_call: release.yml (build-and-attach) and
+#     promote.yml (publish, BT-5315).
+#   - workflow_dispatch: manual build (artifacts only unless `attach`); a manual
+#     `publish` is refused by publish-guard.sh (only promote.yml may publish).
 #
 # Nightly (BT-5325): nightly.yml calls the build-and-attach half with
 # `tag: nightly`, `version: nightly` and `rolling: true`. The rolling `nightly`
 # release has no promotion step, so attaching there IS publishing: with
 # `rolling` the build job runs scripts/ci/publish-guard.sh first, before it
 # builds or uploads anything. The archives are named
-# beamtalk-ide-nightly-<platform>.tar.gz (ADR 0154 § 13).
+# beamtalk-ide-nightly-<platform>.tar.gz (ADR 0154 § 13). It also passes
+# `channel: nightly`, so the release embeds `<VERSION>-nightly+<sha>`, the
+# version the core nightly reports, not the unreleased VERSION (BT-5767).
 #
 # Windows is out of scope: per ADR 0091 the remote IDE host is Linux/macOS;
 # Windows is a browser-only client.
@@ -73,6 +76,11 @@ on:
         required: false
         type: boolean
         default: false
+      channel:
+        description: 'Build channel (`nightly`): embeds `<VERSION>-<channel>+<sha>` in the release, as the core toolchain does (BEAMTALK_BUILD_CHANNEL). Empty: the plain VERSION'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       ref:
@@ -105,6 +113,11 @@ on:
         required: false
         type: boolean
         default: false
+      channel:
+        description: 'Build channel (`nightly`): embeds `<VERSION>-<channel>+<sha>` in the release, as the core toolchain does (BEAMTALK_BUILD_CHANNEL). Empty: the plain VERSION'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   # Keyed by tag/commit too: two release.yml runs from one branch must not
@@ -156,7 +169,8 @@ jobs:
       # The IDE version tracks the repo VERSION file (BT-2514), matching the
       # version mix.exs embeds in the release — so the archive name agrees with
       # what `bin/bt_attach version` reports. `version` overrides only the
-      # archive label (nightly), not what is embedded.
+      # archive label (nightly), not what is embedded; `channel` sets what is
+      # embedded (see the build steps' BEAMTALK_BUILD_CHANNEL).
       - name: Determine version
         id: version
         shell: bash
@@ -208,6 +222,9 @@ jobs:
       # Same recipe devs run locally (BT-2513) — single definition of the
       # release build. Produces dist-liveview/ at the repo root.
       - name: Build release
+        env:
+          # mix.exs embeds `<VERSION>-<channel>+<sha>` when set (BT-5767).
+          BEAMTALK_BUILD_CHANNEL: ${{ inputs.channel }}
         run: just dist-liveview
 
       # Boot the ERTS-embedded release without binding a socket — proves the
@@ -219,10 +236,24 @@ jobs:
           # `eval` runs the prod config provider (runtime.exs), which requires a
           # signing secret. A throwaway one suffices — we never bind a socket.
           SECRET_KEY_BASE: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+          CHANNEL: ${{ inputs.channel }}
+        shell: bash # pipefail: a release that fails to boot fails here, not as a version mismatch
         run: |
           test -x dist-liveview/bin/server  # launcher overlay present + executable
           dist-liveview/bin/bt_attach version
-          dist-liveview/bin/bt_attach eval 'IO.puts("boot-ok " <> to_string(Application.spec(:bt_attach, :vsn)))'
+          vsn="$(dist-liveview/bin/bt_attach eval 'IO.puts(Application.spec(:bt_attach, :vsn))' | tail -n 1)"
+          echo "boot-ok ${vsn}"
+          # A channel build must not claim to be the bare VERSION (BT-5767).
+          # scripts/version.escript owns the channel rule mix.exs applies.
+          if [ -n "${CHANNEL}" ]; then
+            want="$(BEAMTALK_BUILD_CHANNEL="${CHANNEL}" escript scripts/version.escript)"
+          else
+            want="$(tr -d '[:space:]' < VERSION)"
+          fi
+          if [ "${vsn}" != "${want}" ]; then
+            echo "::error::the release embeds version '${vsn}', expected '${want}'"
+            exit 1
+          fi
 
       - name: Package archive
         id: package
@@ -266,6 +297,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
             scripts/ci/verify-release-assets.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false

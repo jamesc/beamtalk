@@ -38,12 +38,21 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
 
     # BT-5189: a test run that blocks until the test releases it (or the task
     # running it is killed by Stop).
-    def run_tests(_class) do
-      send(Application.fetch_env!(:bt_attach, :eval_async_test_pid), {:tests_started, self()})
+    def run_tests(_class, run) do
+      send(
+        Application.fetch_env!(:bt_attach, :eval_async_test_pid),
+        {:tests_started, self(), run}
+      )
 
       receive do
         {:finish, reply} -> reply
       end
+    end
+
+    # BT-5728: Stop stops the run through the `cancel-tests` op.
+    def cancel_tests(run) do
+      send(Application.fetch_env!(:bt_attach, :eval_async_test_pid), {:cancel_tests, run})
+      {:ok, 1}
     end
 
     def list_bindings(_pid) do
@@ -287,12 +296,16 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
     view = mount_cockpit(conn)
 
     render_click(view, "run_tests", %{})
-    assert_receive {:tests_started, task}, 1_000
+    assert_receive {:tests_started, task, run}, 1_000
+    assert is_binary(run) and run != ""
     ref = Process.monitor(task)
     html = render(view)
     assert html =~ ~s(id="tests-stop")
 
     html = view |> element("#tests-stop") |> render_click()
+    # BT-5728: Stop is the `cancel_tests` op naming this run, not a signal to a
+    # workspace process.
+    assert_receive {:cancel_tests, ^run}, 1_000
     assert_receive {:DOWN, ^ref, :process, ^task, _}, 1_000
     refute html =~ ~s(id="tests-stop")
     assert html =~ "Test run stopped."

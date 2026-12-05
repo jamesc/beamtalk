@@ -9,6 +9,7 @@
 //! calls lost a manifest or `beamtalk.lock` entry.
 
 use crate::cli_common;
+use crate::cli_common::git;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command as StdCommand, Output, Stdio};
@@ -17,20 +18,6 @@ use std::time::{Duration, Instant};
 
 const WAITING: &str = "waiting for another beamtalk process in";
 const HEADER: &str = "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n";
-
-fn git(dir: &Path, args: &[&str]) {
-    let output = StdCommand::new("git")
-        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 /// A git repo holding a one-class Beamtalk package `name`.
 fn make_dep_repo(parent: &Path, name: &str) -> String {
@@ -278,5 +265,131 @@ fn build_waits_with_message_while_lock_is_held_then_proceeds() {
         stderr.matches(WAITING).count(),
         1,
         "expected the waiting message exactly once, got: {stderr}"
+    );
+}
+
+/// BT-5813: `check` writes `_build/` too (it `erlc`-compiles the package's own
+/// `native/*.erl` into `_build/dev/native/ebin`), so it must hold the project
+/// build lock while it does. Before the fix it held the lock only for
+/// dependency resolution, and a `check` beside a `test`'s build raced it on
+/// erlc's `<mod>.bea#` → `<mod>.beam` rename ("failed to rename … no such file").
+///
+/// Deterministic: the native module's parse transform runs `cat` on a FIFO, so
+/// erlc stays mid-compile from the moment `cat` opens the FIFO (our blocking
+/// open for writing returns then) until we close our end. The lock is probed
+/// in between, while the compile is provably still running.
+#[cfg(unix)]
+#[test]
+fn check_holds_the_project_lock_while_compiling_native_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("proj");
+    write_project(&project, "");
+    assert_check_holds_lock_while_compiling_native(tmp.path(), &project);
+}
+
+/// BT-5815: outside a package (no `beamtalk.toml`) `check` still
+/// `erlc`-compiles `native/*.erl` into `_build/dev/native/ebin`, so it must
+/// hold the project build lock there too. Before the fix the lock was taken
+/// only for package builds, and this probe found it free mid-compile.
+#[cfg(unix)]
+#[test]
+fn manifestless_check_holds_the_project_lock_while_compiling_native_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("proj");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(
+        project.join("src/c1.bt"),
+        format!("{HEADER}Object subclass: C1\n  run => 1\n"),
+    )
+    .unwrap();
+    assert_check_holds_lock_while_compiling_native(tmp.path(), &project);
+}
+
+/// Run `beamtalk check` in `project` with a `native/` module whose parse
+/// transform blocks on a FIFO, and assert the project build lock is held
+/// while that compile is provably running. `scratch` holds the transform and
+/// the FIFO.
+#[cfg(unix)]
+fn assert_check_holds_lock_while_compiling_native(scratch: &Path, project: &Path) {
+    use fs2::FileExt;
+    let project = project.to_path_buf();
+
+    // The parse transform, compiled where erlc's `-pa` (via ERL_FLAGS) finds it.
+    let transform_dir = scratch.join("transform");
+    std::fs::create_dir_all(&transform_dir).unwrap();
+    let fifo = scratch.join("gate");
+    std::fs::write(
+        transform_dir.join("bt5813_gate.erl"),
+        "-module(bt5813_gate).\n-export([parse_transform/2]).\n\
+         parse_transform(Forms, _Options) ->\n    \
+         _ = os:cmd(\"cat '\" ++ os:getenv(\"BT5813_GATE\") ++ \"'\"),\n    Forms.\n",
+    )
+    .unwrap();
+    let erlc = StdCommand::new("erlc")
+        .current_dir(&transform_dir)
+        .arg("bt5813_gate.erl")
+        .status()
+        .expect("run erlc");
+    assert!(erlc.success(), "compiling the parse transform failed");
+    let made = StdCommand::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo failed");
+
+    std::fs::create_dir_all(project.join("native")).unwrap();
+    std::fs::write(
+        project.join("native/gated_native.erl"),
+        "-module(gated_native).\n-compile({parse_transform, bt5813_gate}).\n\
+         -export([answer/0]).\nanswer() -> 42.\n",
+    )
+    .unwrap();
+
+    let mut cmd = cli_common::beamtalk_std();
+    cmd.current_dir(&project)
+        .arg("check")
+        .env("BT5813_GATE", &fifo)
+        .env("ERL_FLAGS", format!("-pa {}", transform_dir.display()));
+    let check = std::thread::spawn(move || cli_common::output_within(cmd, Duration::from_mins(3)));
+
+    // Returns once the parse transform's `cat` has opened the FIFO.
+    let (tx, rx) = mpsc::channel();
+    let fifo_writer = fifo.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo_writer));
+    });
+    let writer = rx
+        .recv_timeout(Duration::from_mins(2))
+        .expect("check never compiled native/gated_native.erl")
+        .expect("open the FIFO for writing");
+
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(project.join("_build/.build.lock"))
+        .unwrap();
+    let free = lock.try_lock_exclusive().is_ok();
+    if free {
+        lock.unlock().unwrap();
+    }
+
+    // Closing our end gives `cat` end of file, and the compile goes on.
+    drop(writer);
+    let out = check
+        .join()
+        .unwrap()
+        .unwrap_or_else(|e| panic!("check: {e}"));
+    assert!(
+        !free,
+        "the project build lock was free while `check` compiled native sources\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_ok("check", &out);
+    assert!(
+        project
+            .join("_build/dev/native/ebin/gated_native.beam")
+            .is_file(),
+        "check compiled the native module"
     );
 }

@@ -93,6 +93,7 @@ timeout-guarded `sys:get_status/1` fetch — never called during snapshotting.
     %% stdlib classes.
     enrich/1,
     child_handles/1,
+    child_handles/2,
     rootOf/1,
     children/1,
     parent/1,
@@ -1079,13 +1080,32 @@ best-effort per ADR 0092 §4; the difference is display-only.)
 -spec child_handles(string() | binary() | beamtalk_string:t()) ->
     {ok, [#{binary() => term()}]} | {error, #beamtalk_error{}}.
 child_handles(SupPidStr) ->
+    case child_handles(SupPidStr, infinity) of
+        {ok, Rows, _Truncated} -> {ok, Rows};
+        {error, _} = Err -> Err
+    end.
+
+-doc """
+`child_handles/1` building at most `Limit` rows (BT-5728).
+
+Returns `{ok, Rows, Truncated}`: the first `Limit` rows in `which_children`
+order, and whether a further child would have had a row. A row is built only
+for a child that is kept, so a supervisor with many children costs `Limit`
+classifications, not one per child. `Limit` `infinity` builds every row.
+""".
+-spec child_handles(string() | binary() | beamtalk_string:t(), non_neg_integer() | infinity) ->
+    {ok, [#{binary() => term()}], boolean()} | {error, #beamtalk_error{}}.
+child_handles(SupPidStr, Limit) ->
     case parse_pid(SupPidStr) of
         {ok, SupPid} ->
             %% A pid of another node is not ours to ask: `is_process_alive/1`
             %% raises `badarg` for it (BT-5205).
             case node(SupPid) =:= node() andalso erlang:is_process_alive(SupPid) of
-                true -> {ok, child_handle_rows(SupPid)};
-                false -> {error, child_handles_dead_error(SupPidStr)}
+                true ->
+                    {Rows, Truncated} = child_handle_rows(SupPid, Limit),
+                    {ok, Rows, Truncated};
+                false ->
+                    {error, child_handles_dead_error(SupPidStr)}
             end;
         error ->
             {error, child_handles_bad_pid_error(SupPidStr)}
@@ -1114,18 +1134,33 @@ parse_pid(_) ->
 %% child supervisor is tagged `#beamtalkSupervisor`/`#otpSupervisor`, an actor
 %% `#beamtalkActor`, and a foreign process `#otpProcess` — uniformly for static
 %% and DynamicSupervisor children (which both come back through `which_children`).
--spec child_handle_rows(pid()) -> [#{binary() => term()}].
-child_handle_rows(SupPid) ->
-    lists:filtermap(
-        fun(ChildTuple) -> child_handle_row(ChildTuple) end, safe_which_children(SupPid)
-    ).
+%% Only the first `Limit` children that have a row are classified: the rest
+%% are counted as a cut, never built (BT-5728).
+-spec child_handle_rows(pid(), non_neg_integer() | infinity) ->
+    {[#{binary() => term()}], boolean()}.
+child_handle_rows(SupPid, Limit) ->
+    Shown = [C || C <- safe_which_children(SupPid), has_child_row(C)],
+    {Kept, Rest} =
+        case Limit of
+            infinity -> {Shown, []};
+            _ when length(Shown) > Limit -> lists:split(Limit, Shown);
+            _ -> {Shown, []}
+        end,
+    {[child_handle_row(C) || C <- Kept], Rest =/= []}.
 
-%% One child tuple → an optional row. `restarting` and `undefined` children are
-%% handled explicitly; a running child pid is classified and given a live handle.
--spec child_handle_row(tuple()) -> {true, #{binary() => term()}} | false.
+%% Whether a child tuple is shown as a row: a running or restarting child is;
+%% an `undefined` (not started) child or a malformed tuple is not.
+-spec has_child_row(term()) -> boolean().
+has_child_row({_Id, restarting, _Type, _Mods}) -> true;
+has_child_row({_Id, Pid, _Type, _Mods}) when is_pid(Pid) -> true;
+has_child_row(_Other) -> false.
+
+%% One shown child tuple → its row. A `restarting` child has no pid; a running
+%% child pid is classified and given a live handle.
+-spec child_handle_row(tuple()) -> #{binary() => term()}.
 child_handle_row({Id, restarting, _Type, _Mods}) ->
     Label = restarting_label(Id),
-    {true, #{
+    #{
         <<"label">> => Label,
         <<"className">> => maybe_binary(restarting_class_name(Id)),
         <<"kind">> => <<"restarting">>,
@@ -1134,9 +1169,7 @@ child_handle_row({Id, restarting, _Type, _Mods}) ->
         <<"childCount">> => 0,
         <<"isSupervisor">> => false,
         <<"handle">> => null
-    }};
-child_handle_row({_Id, undefined, _Type, _Mods}) ->
-    false;
+    };
 child_handle_row({Id, ChildPid, Type, _Mods}) when is_pid(ChildPid) ->
     {Kind, BClass} = classify(ChildPid, Id, Type),
     IsSup = is_supervisor_kind(Kind),
@@ -1146,7 +1179,7 @@ child_handle_row({Id, ChildPid, Type, _Mods}) when is_pid(ChildPid) ->
             false -> {0, 0}
         end,
     RegName = registered_name(ChildPid),
-    {true, #{
+    #{
         <<"label">> => child_label(BClass, RegName),
         <<"className">> => maybe_binary(class_name_of(BClass)),
         <<"kind">> => atom_to_binary(Kind, utf8),
@@ -1155,9 +1188,7 @@ child_handle_row({Id, ChildPid, Type, _Mods}) when is_pid(ChildPid) ->
         <<"childCount">> => Active,
         <<"isSupervisor">> => IsSup,
         <<"handle">> => child_handle(Kind, BClass, ChildPid)
-    }};
-child_handle_row(_Other) ->
-    false.
+    }.
 
 %% A live, drillable handle for a child whose Beamtalk class is resolvable; `null`
 %% for a foreign OTP process (no Beamtalk wrapper) so the row renders but is not

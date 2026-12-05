@@ -5,7 +5,7 @@
 //! directory) and dependency resolution/validation.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use miette::{Context, IntoDiagnostic, Result};
+use miette::{Context, Result};
 use tracing::{debug, error, info};
 
 use beamtalk_core::build_layout::BuildLayout;
@@ -35,6 +35,17 @@ impl BuildEnvironment {
     /// Convenience accessor for the package manifest, if present.
     pub(crate) fn pkg_manifest(&self) -> Option<&manifest::PackageManifest> {
         self.full_manifest.as_ref().map(|m| &m.package)
+    }
+
+    /// The build scope's provenance stamp (ADR 0098): `_build/dev/` for a
+    /// package, the `build/` output directory for a manifest-less build
+    /// (BT-5794), so both get the same toolchain/flags/OTP gate.
+    pub(crate) fn stamp_path(&self) -> Utf8PathBuf {
+        if self.full_manifest.is_some() {
+            self.layout.stamp_path()
+        } else {
+            beamtalk_core::build_layout::stamp_path_in(&self.build_dir)
+        }
     }
 }
 
@@ -90,8 +101,10 @@ pub(crate) fn project_root_of(path: &str) -> Utf8PathBuf {
     if source_path.is_dir() {
         source_path
     } else {
+        // A bare file name's parent is the empty path: that is `.`.
         source_path
             .parent()
+            .filter(|p| !p.as_str().is_empty())
             .map_or_else(|| Utf8PathBuf::from("."), Utf8Path::to_path_buf)
     }
 }
@@ -101,6 +114,96 @@ pub(crate) fn project_root_of(path: &str) -> Utf8PathBuf {
 /// lock can be taken before the manifest is parsed.
 pub(crate) fn is_package_build(path: &str) -> bool {
     project_root_of(path).join("beamtalk.toml").exists()
+}
+
+/// Take the project build lock for `build` over `path`: `None` when `path` is
+/// not a package build. Outside a package `build` writes `build/`, never
+/// `_build/` (it skips dependency resolution and the native step), so there is
+/// nothing under the project lock to serialise with. Held by the caller to its
+/// end; released on every exit path.
+///
+/// # Errors
+///
+/// Returns an error if the lock cannot be taken (see
+/// [`crate::commands::dir_lock::lock_project_build`]).
+pub(crate) fn lock_package_build(
+    path: &str,
+) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
+    if is_package_build(path) {
+        crate::commands::dir_lock::lock_project_build(&project_root_of(path)).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// The project build lock `check` holds for its run, and whether it may run
+/// the native step under it.
+pub(crate) struct CheckBuildLock {
+    /// Held for its `Drop`, which releases the lock at the end of `check`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    lock: Option<crate::commands::dir_lock::ProjectBuildLock>,
+    run_native_step: bool,
+}
+
+impl CheckBuildLock {
+    /// Whether `check` runs the native step: always in a package, and outside
+    /// one only when it holds the project lock, so the step never writes
+    /// `_build/` unlocked however `native/` changes during the run.
+    pub(crate) fn run_native_step(&self) -> bool {
+        self.run_native_step
+    }
+
+    /// Whether the project build lock is held.
+    #[cfg(test)]
+    pub(crate) fn is_locked(&self) -> bool {
+        self.lock.is_some()
+    }
+}
+
+/// Take the project build lock for `check` over `path` whenever its native
+/// step would write `_build/` (BT-5815), so it serialises with `build`,
+/// `test` and the rest in or out of a package.
+///
+/// In a package the lock is always taken, as for `build`. Outside one it is
+/// taken only when [`super::native::own_native_step_writes_build`] holds, and
+/// the native step runs only then. That step is non-fatal, so failing to take
+/// the lock outside a package is a warning that skips it, not an error.
+///
+/// # Errors
+///
+/// Returns an error if the lock cannot be taken for a package build (see
+/// [`crate::commands::dir_lock::lock_project_build`]).
+pub(crate) fn lock_check_build(path: &str) -> Result<CheckBuildLock> {
+    if is_package_build(path) {
+        return Ok(CheckBuildLock {
+            lock: lock_package_build(path)?,
+            run_native_step: true,
+        });
+    }
+    let root = project_root_of(path);
+    if !super::native::own_native_step_writes_build(&root) {
+        return Ok(CheckBuildLock {
+            lock: None,
+            run_native_step: false,
+        });
+    }
+    match crate::commands::dir_lock::lock_project_build(&root) {
+        Ok(lock) => Ok(CheckBuildLock {
+            lock: Some(lock),
+            run_native_step: true,
+        }),
+        Err(e) => {
+            eprintln!(
+                "warning: could not take the project build lock ({e:#}); skipping native \
+                 Erlang sources for check, so FFI types from native/ modules may be \
+                 inferred as Dynamic"
+            );
+            Ok(CheckBuildLock {
+                lock: None,
+                run_native_step: false,
+            })
+        }
+    }
 }
 
 /// Phase 1-3: Discover source files, resolve the project root and manifest,
@@ -142,9 +245,13 @@ pub(crate) fn setup_build_environment(path: &str) -> Result<BuildEnvironment> {
     };
 
     debug!("Creating build directory: {}", build_dir);
-    std::fs::create_dir_all(&build_dir)
-        .into_diagnostic()
-        .wrap_err("Failed to create build directory")?;
+    std::fs::create_dir_all(&build_dir).map_err(|e| {
+        crate::diagnostic::write_error(
+            e,
+            build_dir.as_std_path(),
+            format!("Failed to create build directory '{build_dir}'"),
+        )
+    })?;
 
     // Determine the source root for computing relative module paths
     let src_dir = project_root.join("src");

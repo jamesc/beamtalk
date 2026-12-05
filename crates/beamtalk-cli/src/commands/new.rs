@@ -252,8 +252,9 @@ fn write_sample_test(path: &Utf8Path, name: &str, kind: ProjectKind) -> Result<(
             (format!("{cn}Test"), assertion)
         }
         ProjectKind::Application => {
-            // Main is a value object, so `new` returns an instance
-            let assertion = "self assert: (Main new class name) equals: #Main".to_string();
+            // `Main` is an `Object subclass:` with a class-side entry point,
+            // so it is not instantiable (BT-5370): check the class side.
+            let assertion = "self assert: (Main respondsTo: #run)".to_string();
             ("MainTest".to_string(), assertion)
         }
     };

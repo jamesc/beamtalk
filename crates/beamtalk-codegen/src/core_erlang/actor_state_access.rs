@@ -170,7 +170,7 @@ impl CoreErlangGenerator {
     }
 
     /// Whether the body being compiled threads no actor `State`: a class method
-    /// (class variables live in the class process, ADR 0130) or an actor
+    /// (a class has no state of its own, ADR 0153) or an actor
     /// closure (the cell, ADR 0137 §3). Locals thread through a fresh scratch
     /// map and fields are accessed in place.
     pub(in crate::core_erlang) fn threads_no_actor_state(&self) -> bool {

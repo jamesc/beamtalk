@@ -27,6 +27,9 @@ pub enum ConnectError {
 pub enum ReadError {
     /// The peer sent a close frame.
     Closed,
+    /// The peer closed with 1009 ([`crate::frame_limit::CLOSE_MESSAGE_TOO_BIG`]):
+    /// the last request was over the workspace's frame limit (BT-5780).
+    TooLarge,
     /// The stream ended without a close frame.
     Ended,
     /// The transport reported an error.
@@ -51,7 +54,8 @@ pub async fn connect_with_timeout(
 /// Read the next text frame, skipping ping / pong / binary frames.
 ///
 /// # Errors
-/// [`ReadError::Closed`], [`ReadError::Ended`] or [`ReadError::Failed`].
+/// [`ReadError::Closed`], [`ReadError::TooLarge`], [`ReadError::Ended`] or
+/// [`ReadError::Failed`].
 pub async fn read_text<S>(ws: &mut S) -> Result<String, ReadError>
 where
     S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
@@ -59,7 +63,14 @@ where
     loop {
         match ws.next().await {
             Some(Ok(Message::Text(text))) => return Ok(text.to_string()),
-            Some(Ok(Message::Close(_))) => return Err(ReadError::Closed),
+            Some(Ok(Message::Close(frame))) => {
+                let code = frame.map(|f| u16::from(f.code));
+                return Err(if crate::frame_limit::is_message_too_big(code) {
+                    ReadError::TooLarge
+                } else {
+                    ReadError::Closed
+                });
+            }
             Some(Ok(_)) => {}
             Some(Err(e)) => return Err(ReadError::Failed(e.to_string())),
             None => return Err(ReadError::Ended),

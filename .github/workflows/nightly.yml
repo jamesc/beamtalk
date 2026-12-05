@@ -94,6 +94,33 @@ jobs:
           echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
+  # ─── VERSION is ahead of the latest release (BT-5767) ───────────────
+  # Nightly builds report `<VERSION>-nightly+<sha>`, a pre-release of VERSION.
+  # If main was not bumped after a promotion (releasing.md step 6), that sorts
+  # before the release it follows, so publish-nightly waits on this check.
+  # A release-prep VERSION passes: the release is a pre-release, which the
+  # check does not count, until promotion. edge.yml runs the same check.
+  # scripts/ci/test_check_version_ahead.py pins the rule.
+  version-ahead:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            VERSION
+            scripts/ci/check_version_ahead.py
+            scripts/ci/promote_verify.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check VERSION is ahead of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/check_version_ahead.py --repo "${GITHUB_REPOSITORY}"
+
   # ─── macOS ARM64 (Apple Silicon) ────────────────────────────────────
   macos:
     needs: check-activity
@@ -603,7 +630,7 @@ jobs:
 
   # ─── Publish nightly release ────────────────────────────────────────
   publish-nightly:
-    needs: [check-activity, macos, macos-x86_64, windows, linux]
+    needs: [check-activity, version-ahead, macos, macos-x86_64, windows, linux]
     # A workflow_dispatch on a branch (e.g. to time a CI change) builds and
     # tests but must not replace the `nightly` release, which says it is from main.
     if: github.ref == 'refs/heads/main'
@@ -666,9 +693,12 @@ jobs:
           > curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh -s -- --nightly
           > \`\`\`
           NOTES
+          # install.sh + checksum from this commit, as edge does (BT-5375).
+          scripts/ci/stage-installer.sh dist-installer
           scripts/ci/publish-rolling-release.sh nightly "${GITHUB_SHA}" \
             "Nightly Build (${NIGHTLY_DATE}, ${NIGHTLY_SHA})" nightly-notes.md \
-            dist-artifacts/*
+            dist-artifacts/* \
+            dist-installer/install.sh dist-installer/install.sh.sha256
 
   # ─── LiveView IDE archives (ADR 0154 § 13, BT-5325) ─────────────────
   # Build-and-attach (liveview-release.yml) onto the rolling `nightly` release,
@@ -691,6 +721,8 @@ jobs:
       rolling: true
       tag: nightly
       version: nightly
+      # Embed `<VERSION>-nightly+<sha>`, as the core nightly does (BT-5767).
+      channel: nightly
 
   # ─── uat dispatch (ADR 0154 § 3, BT-5306) ───────────────────────────
   # Hands uat the exact published bytes: every asset's sha256 plus the OTP window.

@@ -12,7 +12,7 @@ mod rename;
 mod symbols;
 mod watched_files;
 
-pub(super) use lifecycle::InterfaceBaseline;
+pub(super) use lifecycle::{InterfaceBaseline, MAX_PRELOAD_FAILURES};
 pub(super) use rename::RenameClientCaps;
 #[cfg(test)]
 pub(super) use rename::build_rename_edit;

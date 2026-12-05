@@ -33,9 +33,9 @@ type CascadeSelfMessage<'e> = (&'e MessageSelector, &'e [Expression], Span);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreludeProbe {
     /// Everything `threaded_expression` produces a prelude for, including a
-    /// class-side in-place effect (a class-variable write or a same-class
-    /// self-send, ADR 0130), which must pin its evaluation order against its
-    /// siblings.
+    /// class-side effect (a same-class self-send or a reflective write sent to
+    /// the class, `is_class_side_effect`), which must pin its evaluation order
+    /// against its siblings.
     Sequencing,
     /// As [`Self::Sequencing`] without the class-side effects: they thread
     /// nothing, so they do not make a conditional need its mutation-threaded
@@ -201,8 +201,8 @@ impl CoreErlangGenerator {
             return Ok(tv);
         }
 
-        // ADR 0130: a class-method context's own producer — a class-variable
-        // write or a same-class self-send — threads nothing, but pins its
+        // A class-method context's own producer — a same-class self-send or a
+        // reflective write sent to the class — threads nothing, but pins its
         // evaluation order against its siblings (see
         // `class_method_prelude_producer`).
         if self.in_class_method()
@@ -217,7 +217,7 @@ impl CoreErlangGenerator {
         // sequence. Compiled as a plain sub-expression it was a closed
         // document that scoped the rebind away (`unbound variable 'State1'`).
         // (`is_field_assignment` is `false` in a class method, where the write
-        // is an in-place class-variable `put`, ADR 0130 §2.)
+        // is a compile error: a class has no slots, ADR 0153.)
         if self.is_field_assignment(inner) {
             let mut prelude = Vec::new();
             let val_var = self.lower_field_assignment_bind(inner, frame, span, &mut prelude)?;
@@ -755,15 +755,14 @@ impl CoreErlangGenerator {
         })
     }
 
-    /// ADR 0130: compiles `expr` (already paren-unwrapped) through the
+    /// Compiles `expr` (already paren-unwrapped) through the
     /// class-method-context producer when it is, at its own top level, a
-    /// class-variable write or a same-class class-method self-send
-    /// ([`Self::is_class_side_effect`]) — `None` for anything else. Called
+    /// same-class class-method self-send or a reflective write sent to the
+    /// class ([`Self::is_class_side_effect`]) — `None` for anything else. Called
     /// from [`Self::threaded_expression`] (falls through to its generic paths
     /// on `None`), gated to `self.in_class_method()`.
     ///
-    /// Nothing is threaded (a write is an in-place `put`, a send rebinds
-    /// nothing), but a class variable is shared mutable state and Core Erlang
+    /// Nothing is threaded (a send rebinds nothing), but Core Erlang
     /// leaves the evaluation order of call arguments and tuple/list elements
     /// unspecified, so the effect is bound in an ordered `let` of its own to
     /// pin its order against its siblings.
@@ -777,13 +776,13 @@ impl CoreErlangGenerator {
     /// handlers — a selector the class itself declares as a class method can
     /// never collide with one of those reserved well-known names.
     ///
-    /// ADR 0131 Phase 2d (BT-3795): the value of a class-variable write is a
-    /// sequenced operand site (`sequenced_operand_sites`), so a local-threading
-    /// producer in it (`self.n := (xs collect: [...]) size`) is sequenced
-    /// ahead of the write and its prelude spliced before it. BT-4014: so are
-    /// the arguments of a same-class self-send (also sequenced operand
-    /// sites). Only an effect that holds a producer is sequenced, so every
-    /// other class-variable write and self-send compiles exactly as before.
+    /// BT-4014: the arguments of a same-class self-send are sequenced operand
+    /// sites (`sequenced_operand_sites`; ADR 0131 Phase 2d, BT-3795, made a
+    /// class-variable write's value one too, before ADR 0153 removed class
+    /// variables), so a local-threading producer in them is sequenced ahead of
+    /// the send and its prelude spliced before it. Only an effect that holds a
+    /// producer is sequenced, so every other self-send compiles exactly as
+    /// before.
     fn class_method_prelude_producer(
         &mut self,
         expr: &Expression,
@@ -791,8 +790,8 @@ impl CoreErlangGenerator {
     ) -> Result<Option<ThreadedValue>> {
         if self.is_class_side_effect(expr) {
             // BT-4014: the operands of either kind of effect are sequenced
-            // alike: a class-variable write's value, and a self-send's
-            // arguments (`self take: ([n > 0] whileTrue: [n := n - 1])`). The
+            // alike: its arguments
+            // (`self take: ([n > 0] whileTrue: [n := n - 1])`). The
             // effect itself is closed into the `let` below, so a producer left
             // to compile inside it would scope its `LocalRebind`s there and
             // every later read of the local would be unbound
@@ -1112,7 +1111,7 @@ impl CoreErlangGenerator {
         }
         // ADR 0118 phase 5b: mirrors `threaded_expression`'s
         // `class_method_prelude_producer` branch — a same-class self-send
-        // or a direct class-var assignment, in class-method context, needs
+        // or a reflective write to the class, in class-method context, needs
         // a prelude regardless of nesting depth (a message argument, a
         // binary operand, a cascade message, ...). A pure predicate check
         // (not the mutating producer call itself) so this stays a probe.
@@ -1232,7 +1231,7 @@ impl CoreErlangGenerator {
     /// [`Self::inline_control_flow_needs_threading`], so this function needs
     /// no `and:`/`or:` carve-out of its own — the signal is never lost in
     /// the first place. This predicate special-cases no remaining
-    /// class-var/actor-state receiver positions — kept as a thin wrapper
+    /// actor-state receiver positions — kept as a thin wrapper
     /// for its own call sites' sake.
     pub(in crate::core_erlang) fn conditional_receiver_needs_threading(
         &self,

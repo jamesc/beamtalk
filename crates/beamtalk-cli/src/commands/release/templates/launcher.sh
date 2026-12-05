@@ -177,6 +177,40 @@ client_sname() {
     printf '%s_%s_%s' "$RELEASE_NAME" "$1" "$$"
 }
 
+# BT-5077 / BT-5744 / BT-5769: the rules a RELEASE_COOKIE must meet, checked
+# once at top level before any verb runs (`launcher.cmd` does the same), so
+# every verb, `version` and `eval` included, refuses the same cookies. A
+# rejected cookie exits 2 before erl starts.
+check_cookie() {
+    [ -n "${RELEASE_COOKIE:-}" ] || return 0
+    case "$RELEASE_COOKIE" in
+        -* | +*)
+            echo "error: RELEASE_COOKIE must not start with '-' or '+'" >&2
+            exit 2
+            ;;
+        *[[:space:]\"\'\\]*)
+            echo "error: RELEASE_COOKIE must not contain whitespace, quotes or backslashes" >&2
+            exit 2
+            ;;
+    esac
+    # BT-5744: OTP's `auth` turns the cookie file into an atom as the kernel
+    # boots, and an atom holds at most 255 characters; a longer cookie crashes
+    # the node with a crash dump that prints the cookie.
+    if [ "${#RELEASE_COOKIE}" -gt 255 ]; then
+        echo "error: RELEASE_COOKIE must be at most 255 characters (it has ${#RELEASE_COOKIE})" >&2
+        exit 2
+    fi
+    # BT-5769: OTP's `auth` accepts only printable ASCII in the cookie file
+    # (`check_cookie/2`: `$\s..$~`); anything else fails at boot with "Bad
+    # characters in cookie". Byte-wise in the C locale, so a UTF-8 character
+    # is caught whatever the caller's locale (a bracket range in `case`
+    # follows the locale's collation).
+    if [ -n "$(printf '%s' "$RELEASE_COOKIE" | LC_ALL=C tr -d '\041-\176')" ]; then
+        echo "error: RELEASE_COOKIE must contain only printable ASCII characters" >&2
+        exit 2
+    fi
+}
+
 # BT-5126 / BT-5185: the cookie never goes on erl's command line (a cookie
 # flag, `ERL_AFLAGS` and `-args_file` all expand into the emulator's argv,
 # which any local user can read from `ps`), and the node never runs
@@ -198,29 +232,16 @@ client_sname() {
 COOKIE_HOME_DIR=""
 export_cookie() {
     [ -n "${RELEASE_COOKIE:-}" ] || return 0
-    case "$RELEASE_COOKIE" in
-        -* | +*)
-            echo "error: RELEASE_COOKIE must not start with '-' or '+'" >&2
-            exit 2
-            ;;
-        *[[:space:]\"\'\\]*)
-            echo "error: RELEASE_COOKIE must not contain whitespace, quotes or backslashes" >&2
-            exit 2
-            ;;
-    esac
-    cookie_home=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/__COOKIE_DIR_PREFIX__XXXXXX") || {
+    # From here on a signal (Ctrl-C, `timeout`, a supervisor) removes the
+    # directory, and stops a client `run_client` started. The traps go in
+    # before the directory is made, and `COOKIE_HOME_DIR` is set by the same
+    # command that makes it, so no signal falls between the two (BT-5769).
+    install_signal_traps
+    COOKIE_HOME_DIR=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/__COOKIE_DIR_PREFIX__XXXXXX") || {
         echo "error: could not create a private directory for the cookie" >&2
         exit 1
     }
-    COOKIE_HOME_DIR="$cookie_home"
-    # From here on a signal (Ctrl-C, `timeout`, a supervisor) removes the
-    # directory, and stops a client `run_client` started. A `kill` of an
-    # exited client must not abort the trap under `set -e`. `exec` (the
-    # foreground node, `remote_console`) drops these traps.
-    erl_pid=
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 130' INT
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 143' TERM
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 129' HUP
+    cookie_home="$COOKIE_HOME_DIR"
     if ! (umask 277 && printf '%s' "$RELEASE_COOKIE" > "$cookie_home/.erlang.cookie"); then
         rm -rf "$cookie_home"
         echo "error: could not write the cookie file" >&2
@@ -248,6 +269,75 @@ export_cookie() {
     unset RELEASE_COOKIE
 }
 
+# BT-5185 / BT-5744: on INT, TERM or HUP, stop the client `run_client`
+# started (once `erl_pid` is set; `stop_client` waits until it has exited, up
+# to about 5 s), remove the private cookie home (if any),
+# then die of the same signal (default action restored, re-raised at
+# ourselves), so a calling shell sees a signal death and stops too: a script
+# looping on `bin/<name> ping` ends on Ctrl-C. Installed by whichever comes
+# first, `export_cookie` or `run_client`, so a client verb forwards signals
+# with or without `RELEASE_COOKIE`. A `kill` of an exited client must not
+# abort the trap under `set -e`. `exec` (the foreground node,
+# `remote_console`, `eval`) drops these traps: signals go straight to erl.
+# BT-5769: while `run_client` is starting erl (`client_starting` set, from
+# just before the `&` until `erl_pid` holds its pid) the signal is only
+# recorded in `pending_signal`; `run_client` handles it as soon as it has the
+# pid. Handling it there and then would exit without the pid and leave erl
+# running.
+# BT-5792: `stop_client` makes sure erl has stopped before the launcher dies,
+# instead of sending one TERM. A signal that reaches the forked child before
+# it has reset our traps runs no trap there and is lost when the child execs
+# erl. bash before 5.2 does this (macOS's /bin/sh and /bin/bash; 5.2 gives
+# the signal its default action instead), and other shells may too. So a TERM
+# sent just after the `&` can leave erl running. A watchdog sends TERM again
+# every 0.1 s while erl is up, and KILL after about 5 s (inside the common
+# 10 s supervisor grace), while we `wait` for erl: `wait` reaps it in every
+# shell, so a zombie never counts as running. Once erl is reaped we KILL the
+# watchdog (KILL: it cannot be lost the same way). The watchdog holds none of
+# our output open, and the `wait`s' job-death reports are discarded. Further
+# INT/TERM/HUP are ignored while we stop: we are already stopping, and a
+# nested trap would leave this one half done.
+erl_pid=
+client_starting=
+pending_signal=
+stop_client() {
+    [ -n "$erl_pid" ] || return 0
+    kill "$erl_pid" 2>/dev/null || return 0
+    (
+        waited=0
+        while [ "$waited" -lt 50 ]; do
+            if sleep 0.1 2>/dev/null; then
+                waited=$((waited + 1))
+            else
+                sleep 1 || :
+                waited=$((waited + 10))
+            fi
+            kill "$erl_pid" 2>/dev/null || exit 0
+        done
+        kill -s KILL "$erl_pid" 2>/dev/null || :
+    ) </dev/null >/dev/null 2>&1 &
+    stop_watchdog=$!
+    wait "$erl_pid" 2>/dev/null || :
+    kill -s KILL "$stop_watchdog" 2>/dev/null || :
+    wait "$stop_watchdog" 2>/dev/null || :
+}
+on_signal() {
+    if [ -n "$client_starting" ] && [ -z "$erl_pid" ]; then
+        pending_signal=${pending_signal:-$1}
+        return 0
+    fi
+    trap '' INT TERM HUP
+    stop_client
+    cleanup_cookie_home
+    trap - "$1"
+    kill -s "$1" $$
+}
+install_signal_traps() {
+    trap 'on_signal INT' INT
+    trap 'on_signal TERM' TERM
+    trap 'on_signal HUP' HUP
+}
+
 # Run a short-lived client node (`stop`/`ping`/`rpc`) without `exec`, so the
 # private cookie home is removed even if the node dies before its first
 # `-eval` restores it (BT-5185). The foreground node and `remote_console`
@@ -257,12 +347,21 @@ run_client() {
     status=0
     # Background plus `wait`, so a signal to the launcher (Ctrl-C, `timeout`,
     # a supervisor's TERM/HUP) runs the trap at once: it stops the client and
-    # cleans up. These verbs are `-noshell` and read no stdin.
-    # The cleanup traps are already installed (`export_cookie`); they stop the
-    # client once `erl_pid` is set.
+    # cleans up. A non-interactive shell starts a background job with SIGINT
+    # ignored, so without the trap a Ctrl-C would kill the launcher and leave
+    # the client running. These verbs are `-noshell` and read no stdin.
+    install_signal_traps
+    # A trap runs between commands, so one can run after the `&` has started
+    # erl but before `erl_pid=$!`; `on_signal` defers it until here (BT-5769).
+    client_starting=1
     "$ERL" "$@" &
     erl_pid=$!
+    client_starting=
+    [ -z "$pending_signal" ] || on_signal "$pending_signal"
     wait "$erl_pid" || status=$?
+    # Reaped: its pid may now be another process's, so a signal from here on
+    # must not send it TERM.
+    erl_pid=
     cleanup_cookie_home
     exit "$status"
 }
@@ -297,8 +396,9 @@ node_sname() {
 # flags in Erlang (`vm_args_dist_flags/1`), so every one the node will see
 # still counts and nothing else in the file does. It refuses (exit 2, each problem and its fix on stderr)
 # unless RELEASE_HOST and RELEASE_DIST_INTERFACE are set and valid and the
-# RELEASE_SSL_DIST_OPTFILE file sets `{verify, verify_peer}` on both sides and
-# `{fail_if_no_peer_cert, true}` on the server side; otherwise it prints the
+# RELEASE_SSL_DIST_OPTFILE file passes `beamtalk_dist_tls:check_optfile/2` (peer
+# verification and a CA on both sides, `{fail_if_no_peer_cert, true}` on the
+# server side, host-name checking on, TLS 1.2+, a private key file); otherwise it prints the
 # values below, one `tls-<key>=<value>` line each. The rules live in Erlang (`beamtalk_dist_tls`,
 # `beamtalk_dist_address`), shared with `launcher.cmd` and with
 # `Node`'s own TLS check, so this script parses nothing itself. epmd then
@@ -390,6 +490,8 @@ usage() {
     echo "  an individual argument containing whitespace is not supported." >&2
     exit 2
 }
+
+check_cookie
 
 VERB="${1:-foreground}"
 if [ $# -gt 0 ]; then

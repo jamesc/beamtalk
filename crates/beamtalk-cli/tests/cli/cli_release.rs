@@ -49,6 +49,135 @@ fn make_releasable(project: &std::path::Path) {
     .expect("write src/FixtureSup.bt");
 }
 
+/// A releasable fixture project at a long path (see
+/// [`cli_common::long_path_dir`]), so an error quoting a path under it
+/// would wrap at miette's default 80 columns. Returns the guard and the root.
+fn long_path_releasable_project() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, long) = cli_common::long_path_dir();
+    let project = long.join("hello_release");
+    std::fs::create_dir(&project).unwrap();
+    cli_common::write_fixture_project(&project);
+    make_releasable(&project);
+    (tmp, project)
+}
+
+/// BT-5472 (uat `cli/release.test.ts::release --output refuses a non-empty
+/// directory it did not write`): exit 1, stdout empty, the reason on stderr
+/// in one piece even when the project path is long, and nothing deleted.
+#[test]
+fn release_output_busy_dir_is_refused_with_an_unwrapped_reason_test() {
+    let (_tmp, project) = long_path_releasable_project();
+    let busy = project.join("busy");
+    std::fs::create_dir(&busy).unwrap();
+    std::fs::write(busy.join("keep.txt"), "mine\n").unwrap();
+
+    let out = cli_common::beamtalk()
+        .current_dir(&project)
+        .args(["release", "--no-include-erts", "--output", "busy"])
+        .timeout(std::time::Duration::from_mins(3))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    // The quoted path's tail and the reason on one line: true only if miette
+    // did not wrap it. (Not the whole path: on macOS the CLI quotes the cwd's
+    // `/private/var/…` form of the tempdir's `/var/…`.)
+    let quoted_tail = format!(
+        "{sep}{}{sep}hello_release{sep}busy' already exists and was not written by `beamtalk release`",
+        cli_common::LONG_DIR_NAME,
+        sep = std::path::MAIN_SEPARATOR
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l.contains("'--output ") && l.contains(&quoted_tail)),
+        "the path and reason must not be wrapped:\n{stderr}"
+    );
+    assert!(out.stdout.is_empty(), "stdout not empty");
+    assert_eq!(
+        std::fs::read_to_string(busy.join("keep.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+/// BT-5494 (uat `adversarial/path-traversal.test.ts::release --output refuses
+/// ~, /, the project root and src/`): each protected `--output`, with and
+/// without `--force-output`, exits 1 saying `refusing to use it` in one
+/// piece, and leaves the directory untouched. `~` is a temp `HOME`, on
+/// Windows too (BT-5674: the CLI resolves home as `beamtalk_env::home_dir`,
+/// `HOME` first); `/` is never run here — the unit tests of
+/// `is_protected_output_with` cover it.
+#[test]
+fn release_output_protected_dirs_are_refused_and_untouched_test() {
+    let (tmp, project) = long_path_releasable_project();
+    let home = tmp.path().join(cli_common::LONG_DIR_NAME).join("home");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("precious.txt"), "the user's own file\n").unwrap();
+    let home_before = cli_common::tree_snapshot(&home, &[]);
+    let sources_before = cli_common::tree_snapshot(&project, &["_build"]);
+
+    let targets: Vec<std::path::PathBuf> = vec![
+        home.clone(),
+        project.clone(),
+        ".".into(),
+        "src".into(),
+        project.join("src"),
+    ];
+    // A version-manager shim for `erl` (mise, asdf, scoop) can read its
+    // config from HOME, so resolve the real OTP `bin/` first and put it on
+    // PATH, on every platform.
+    let otp_root = beamtalk_workspace::erl_command()
+        .args([
+            "-noshell",
+            "-eval",
+            "io:format(\"~s\", [code:root_dir()]), halt().",
+        ])
+        .output()
+        .expect("run erl");
+    let otp_bin = std::path::PathBuf::from(String::from_utf8(otp_root.stdout).unwrap()).join("bin");
+    let path = std::env::join_paths(
+        std::iter::once(otp_bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let fake_home_env: Vec<(&str, std::ffi::OsString)> =
+        vec![("HOME", home.clone().into_os_string()), ("PATH", path)];
+    for target in &targets {
+        for force in [&[][..], &["--force-output"][..]] {
+            let out = cli_common::beamtalk()
+                .current_dir(&project)
+                .envs(fake_home_env.iter().cloned())
+                .args(["release", "--no-include-erts", "--output"])
+                .arg(target)
+                .args(force)
+                .timeout(std::time::Duration::from_mins(3))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let label = format!("--output {} {force:?}", target.display());
+            assert_eq!(out.status.code(), Some(1), "{label}: {stderr}");
+            assert!(
+                // The whole sentence, from the quoted path to the refusal,
+                // on one line: true only if miette did not wrap it, at any
+                // path length.
+                stderr.lines().any(|l| l.contains("'--output ")
+                    && l.contains("refusing to use it, even with --force-output")),
+                "{label}: the refusal must not be wrapped:\n{stderr}"
+            );
+            assert!(out.stdout.is_empty(), "{label}: stdout not empty");
+            assert_eq!(
+                cli_common::tree_snapshot(&home, &[]),
+                home_before,
+                "{label}: HOME touched"
+            );
+            assert_eq!(
+                cli_common::tree_snapshot(&project, &["_build"]),
+                sources_before,
+                "{label}: project sources touched"
+            );
+        }
+    }
+}
+
 #[test]
 fn release_requires_application_supervisor() {
     // The unmodified library fixture has no [application] section.
@@ -79,16 +208,9 @@ fn release_output_with_only_lib_dir_is_refused_and_untouched_test() {
         .timeout(std::time::Duration::from_mins(3))
         .assert()
         .failure()
-        // miette wraps at 80 columns and may break inside the marker name
-        // (at its hyphen) when the temp path is long, as on Windows
-        // (BT-5119): match with the gutter and all whitespace removed.
-        .stderr(predicates::function::function(|stderr: &str| {
-            let flat: String = stderr
-                .chars()
-                .filter(|c| *c != '│' && !c.is_whitespace())
-                .collect();
-            flat.contains("'.beamtalk-release'markerfile") && flat.contains("refusingtodelete")
-        }));
+        // Not wrapped when stderr is not a terminal (BT-5119, BT-5472).
+        .stderr(contains("'.beamtalk-release' marker file"))
+        .stderr(contains("refusing to delete"));
 
     assert!(out.join("sentinel.txt").is_file(), "sentinel must survive");
     assert!(out.join("lib").is_dir());
@@ -720,9 +842,22 @@ fn add_smoke_class(project: &std::path::Path) {
          \n\
          Object subclass: Smoke\n\
          \n\
-         \x20\x20class run => 21 + 21\n",
+         \x20\x20class run => 21 + 21\n\
+         \n\
+         \x20\x20class greeting => \"hello\"\n",
     )
     .expect("write src/Smoke.bt");
+    // BT-5377: an actor for `rpc "Ticker spawn"` to print.
+    std::fs::write(
+        project.join("src/Ticker.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Actor subclass: Ticker\n\
+         \n\
+         \x20\x20tick => 1\n",
+    )
+    .expect("write src/Ticker.bt");
 }
 
 /// Add an `Exiter` class whose `run` entry calls `Program exit: 3` — used to
@@ -771,6 +906,99 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// BT-5783: the tarball is the same release as the directory. An operator
+/// copies `<name>-<vsn>.tar.gz` to a server and unpacks it; before the fix it
+/// held only `erts-*/`, `lib/` and `releases/` (what `systools:make_tar/2`
+/// archives) — no `bin/<name>` launcher, no `vm.args` — so the unpacked
+/// release could not be started.
+#[test]
+fn release_tarball_unpacks_to_the_whole_startable_release_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    make_releasable(project.path());
+    add_exiter_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    // A fresh directory well away from the build, as on a server.
+    let server = tempfile::tempdir().expect("tempdir");
+    let unpacked = server.path().join("app");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    let tarball = project.path().join("cli_subprocess_fixture-0.1.0.tar.gz");
+    tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(&tarball).expect("release tarball"),
+    ))
+    .unpack(&unpacked)
+    .expect("unpack the release tarball");
+
+    for wanted in [
+        "bin/cli_subprocess_fixture",
+        "bin/cli_subprocess_fixture.cmd",
+        "releases/0.1.0/vm.args",
+    ] {
+        assert!(
+            unpacked.join(wanted).is_file(),
+            "the unpacked tarball has no {wanted}"
+        );
+    }
+    // Every file of the release directory is in the tarball, except the two
+    // that describe the build host's directory: `RELEASES` (absolute lib
+    // paths under it) and the output marker.
+    let host_only = [
+        std::path::Path::new("releases").join("RELEASES"),
+        std::path::PathBuf::from(".beamtalk-release"),
+    ];
+    for f in &host_only {
+        assert!(
+            !unpacked.join(f).exists(),
+            "{f:?} must not be in the tarball"
+        );
+    }
+    let missing: Vec<std::path::PathBuf> = walk_files(&output_dir)
+        .into_iter()
+        .filter(|rel| !host_only.contains(rel) && !unpacked.join(rel).is_file())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "files of {output_dir:?} not in the tarball: {missing:#?}"
+    );
+
+    // And the unpacked launcher boots the release.
+    let out = isolated_launcher(&unpacked, "cli_subprocess_fixture", "t5783")
+        .args(["eval", "Exiter run"])
+        .output()
+        .expect("spawn the unpacked bin/<name> eval");
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "eval from the unpacked tarball: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Every regular file under `root`, relative to it.
+fn walk_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path.strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+    }
+    files
 }
 
 /// Add a `Quitter` actor and a `Trigger` entry class (BT-3634): `Trigger
@@ -827,26 +1055,6 @@ fn release_foreground_actor_program_exit_and_system_halt_test() {
     ] {
         let node = format!("bt3634_{tag}_{}", std::process::id());
         let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
-        // `ping` answers before the project's classes are activated, so wait
-        // until an rpc can resolve them (spawning an idle actor is harmless).
-        let ready_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            let probe = launcher_command(&output_dir, name)
-                .args(["rpc", "Quitter spawn"])
-                .env("RELEASE_NODE", &node)
-                .env("RELEASE_COOKIE", &cookie)
-                .output()
-                .expect("spawn bin/<name> rpc");
-            if probe.status.success() {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < ready_deadline,
-                "project classes never became available: stderr={}",
-                String::from_utf8_lossy(&probe.stderr)
-            );
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
         // The rpc client sees the node go away mid-call; only the foreground
         // node's own exit status is the contract here.
         let rpc = launcher_command(&output_dir, name)
@@ -953,7 +1161,28 @@ fn spawn_foreground_and_wait_for_ping_with_env(
     cookie: &str,
     env: &[(&str, &std::ffi::OsStr)],
 ) -> ForegroundGuard {
-    let child = launcher_command(output_dir, name)
+    spawn_foreground_and_wait_for_ping_in(output_dir, name, node, cookie, env, None)
+}
+
+/// [`spawn_foreground_and_wait_for_ping_with_env`] with the `foreground` and
+/// every `ping` run from `cwd` when given (BT-5381: an operator, and uat,
+/// run the launcher from inside the release directory).
+fn spawn_foreground_and_wait_for_ping_in(
+    output_dir: &std::path::Path,
+    name: &str,
+    node: &str,
+    cookie: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    cwd: Option<&std::path::Path>,
+) -> ForegroundGuard {
+    let launcher = || {
+        let mut cmd = launcher_command(output_dir, name);
+        if let Some(cwd) = cwd {
+            cmd.current_dir(cwd);
+        }
+        cmd
+    };
+    let child = launcher()
         .arg("foreground")
         .envs(env.iter().copied())
         .env("RELEASE_NODE", node)
@@ -990,7 +1219,7 @@ fn spawn_foreground_and_wait_for_ping_with_env(
                 "bin/<name> foreground exited early: {status:?}\nstdout={stdout}\nstderr={stderr}"
             );
         }
-        let ping = launcher_command(output_dir, name)
+        let ping = launcher()
             .arg("ping")
             .envs(env.iter().copied())
             .env("RELEASE_NODE", node)
@@ -1058,8 +1287,8 @@ fn spawn_foreground_and_wait_for_ping_with_env(
             .iter()
             .find_map(|v| v.strip_prefix("BEAMTALK_COOKIE_HOME="))
             .expect("the node booted from a private cookie home");
-        // `ping` answers once distribution is up, which can be before
-        // `beamtalk_runtime` starts and removes the directory.
+        // `ping` answers only after boot, so the directory should already be
+        // gone; the poll tolerates a slow filesystem.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::path::Path::new(home).exists() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: poll for the node's restore step
@@ -1095,7 +1324,24 @@ fn stop_and_wait_for_exit_with_env(
     cookie: &str,
     env: &[(&str, &std::ffi::OsStr)],
 ) {
-    let stop = launcher_command(output_dir, name)
+    stop_and_wait_for_exit_in(foreground, output_dir, name, node, cookie, env, None);
+}
+
+/// [`stop_and_wait_for_exit_with_env`] with `stop` run from `cwd` when given.
+fn stop_and_wait_for_exit_in(
+    foreground: &mut ForegroundGuard,
+    output_dir: &std::path::Path,
+    name: &str,
+    node: &str,
+    cookie: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    cwd: Option<&std::path::Path>,
+) {
+    let mut stop = launcher_command(output_dir, name);
+    if let Some(cwd) = cwd {
+        stop.current_dir(cwd);
+    }
+    let stop = stop
         .arg("stop")
         .envs(env.iter().copied())
         .env("RELEASE_NODE", node)
@@ -1243,6 +1489,34 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
         "expected `Smoke run`'s result (42) in rpc output: {rpc_stdout}"
     );
 
+    // BT-5377: `rpc` prints a Beamtalk value the way the REPL does (its
+    // print string), never the runtime's internal tuple.
+    let rpc_out = |entry: &str| {
+        let out = launcher_command(&output_dir, name)
+            .args(["rpc", entry])
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie)
+            .output()
+            .unwrap_or_else(|e| panic!("spawn bin/<name> rpc {entry:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "rpc {entry:?} failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    };
+    let greeting = rpc_out("Smoke greeting");
+    assert_eq!(
+        greeting, "\"hello\"",
+        "a String prints as its print string, not {{beamtalk_string,…}}"
+    );
+    let ticker = rpc_out("Ticker spawn");
+    assert!(
+        ticker.starts_with("Actor(Ticker, ") && ticker.ends_with(')'),
+        "an actor prints as its print string, not {{beamtalk_object,…}}: {ticker}"
+    );
+
     // BT-5126 / BT-5185: `remote_console` boots with the cookie from its
     // private cookie home and restores `HOME` before the shell connects. Feed
     // it one expression, then EOF, and expect the *remote* node's name back.
@@ -1336,22 +1610,175 @@ fn release_launcher_foreground_ping_eval_rpc_stop_lifecycle_test() {
     stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
 }
 
+/// BT-5406 / BT-5408: `ping` answers only once the release has booted, so an
+/// `rpc` straight after the first `pong` resolves the release's *own* classes
+/// (it used to say `Unknown class` for ~0.7 s), and a genuinely unknown class
+/// gets a hint that does not send the operator to a REPL.
+#[test]
+fn release_launcher_rpc_resolves_own_class_straight_after_ping_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt5406_test_cookie_{}", std::process::id());
+    let node = format!("bt5406_node_{}", std::process::id());
+    let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
+
+    // Straight after the first `pong`, no readiness probing: every rpc to the
+    // release's own class must succeed, first time.
+    for attempt in 0..3 {
+        let rpc = launcher_command(&output_dir, name)
+            .args(["rpc", "Smoke run"])
+            .env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie)
+            .output()
+            .expect("spawn bin/<name> rpc");
+        assert!(
+            rpc.status.success(),
+            "attempt {attempt}: `rpc \"Smoke run\"` straight after ping failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&rpc.stdout),
+            String::from_utf8_lossy(&rpc.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&rpc.stdout).contains("42"),
+            "attempt {attempt}: expected 42, got {}",
+            String::from_utf8_lossy(&rpc.stdout)
+        );
+    }
+
+    // A class that does not exist: still an error, but a release-appropriate one.
+    let missing = launcher_command(&output_dir, name)
+        .args(["rpc", "NoSuchReleaseClass run"])
+        .env("RELEASE_NODE", &node)
+        .env("RELEASE_COOKIE", &cookie)
+        .output()
+        .expect("spawn bin/<name> rpc");
+    assert_eq!(missing.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        stderr.contains("Unknown class: NoSuchReleaseClass"),
+        "stderr: {stderr}"
+    );
+    for banned in ["repl", "--connect", "beamtalk run", "workspace"] {
+        assert!(
+            !stderr.to_lowercase().contains(banned),
+            "a release's unknown-class hint must not mention `{banned}`: {stderr}"
+        );
+    }
+
+    stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
+}
+
+/// BT-5381: an in-place restart upgrade (beamtalk-uat J4 "restart upgrade").
+/// The release is built into a fixed directory, booted, pinged and stopped,
+/// then built into the same directory again. The node's epmd outlives the
+/// node. On Windows it used to run from `<dir>\erts-*\bin`, so the directory
+/// could not be moved aside ("os error 32"). epmd runs on a private port
+/// (`ERL_EPMD_PORT`), as in the uat test, so that no epmd already running on
+/// the host can serve the node, and the test stops it at the end. On Windows
+/// the launcher runs with no `epmd.exe` on PATH, as on a host with no Erlang
+/// installed: it must then start a per-user copy of the bundled one. Every
+/// launcher verb runs from inside the release directory, as in uat: epmd
+/// inherits erl's working directory, and on Windows a process's working
+/// directory keeps that directory from being moved, just as its executable
+/// does.
+#[test]
+fn release_output_in_place_after_stop_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("deploy");
+    build_release_fixture(project.path(), &output_dir);
+
+    let name = "cli_subprocess_fixture";
+    let cookie = format!("bt5381_test_cookie_{}", std::process::id());
+    let node = format!("bt5381_node_{}", std::process::id());
+    let epmd = cli_common::PrivateEpmd::new();
+    let epmd_port = epmd.0.to_string();
+    let path = path_without_epmd();
+    let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ERL_EPMD_PORT", epmd_port.as_ref())];
+    // A fresh LOCALAPPDATA, so every run makes the per-user epmd copy and
+    // leaves nothing behind.
+    let local_app_data = project.path().join("localappdata");
+    if cfg!(windows) {
+        env.push(("PATH", path.as_os_str()));
+        env.push(("LOCALAPPDATA", local_app_data.as_os_str()));
+    }
+
+    let mut foreground = spawn_foreground_and_wait_for_ping_in(
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+    stop_and_wait_for_exit_in(
+        &mut foreground,
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+
+    // The same output again, with epmd still running.
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .env("ERL_EPMD_PORT", &epmd_port)
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    // The new release boots in place and answers.
+    let mut foreground = spawn_foreground_and_wait_for_ping_in(
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+    stop_and_wait_for_exit_in(
+        &mut foreground,
+        &output_dir,
+        name,
+        &node,
+        &cookie,
+        &env,
+        Some(&output_dir),
+    );
+}
+
+/// `PATH` without the directories that hold an `epmd.exe` (BT-5381).
+fn path_without_epmd() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let kept: Vec<_> = std::env::split_paths(&path)
+        .filter(|dir| !dir.join("epmd.exe").is_file())
+        .collect();
+    std::env::join_paths(kept).expect("PATH entries rejoin")
+}
+
 /// Write TLS distribution option files for the BT-5233 tests into `dir`, with
 /// a throwaway CA, server and client certificate from
 /// `public_key:pkix_test_data/1` (no `openssl` needed, so this runs on every
 /// platform): `good.conf` sets everything the opt-in requires; each other file
-/// leaves out one setting. Host-name checking is off (`server_name_indication,
-/// disable`) because the test certificates do not name the test host.
+/// leaves out one setting. Host-name checking stays on (BT-5730 refuses
+/// any `server_name_indication`): each peer certificate carries an
+/// `iPAddress` subjectAltName for `127.0.0.1`, the test's `RELEASE_HOST`.
 fn write_tls_optfiles(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     let eval = r#"[Dir] = init:get_plain_arguments(),
         Cert = [{digest, sha256}, {key, {namedCurve, secp256r1}}],
-        Chain = #{root => Cert, intermediates => [], peer => Cert},
+        San = {'Extension', {2,5,29,17}, false, [{iPAddress, <<127,0,0,1>>}]},
+        Chain = #{root => Cert, intermediates => [], peer => Cert ++ [{extensions, [San]}]},
         #{server_config := S, client_config := C} =
             public_key:pkix_test_data(#{server_chain => Chain, client_chain => Chain}),
         Keep = fun(Opts) -> [O || {K, _} = O <- Opts, lists:member(K, [cert, key, cacerts])] end,
         Srv = Keep(S),
-        Cli = Keep(C) ++ [{server_name_indication, disable}],
+        Cli = Keep(C),
         Write = fun(File, Term) ->
             ok = file:write_file(filename:join(Dir, File), io_lib:format("~p.~n", [Term]))
         end,
@@ -1363,6 +1790,8 @@ fn write_tls_optfiles(dir: &std::path::Path) {
                                         {client, Cli ++ [{verify, verify_peer}]}]),
         Write("no_client_verify.conf", [{server, Srv ++ [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},
                                         {client, Cli}]),
+        Write("no_hostname_check.conf", [{server, Srv ++ [{verify, verify_peer}, {fail_if_no_peer_cert, true}]},
+                                         {client, Cli ++ [{verify, verify_peer}, {server_name_indication, disable}]}]),
         halt()."#;
     let status = beamtalk_workspace::erl_command()
         .args(["-noshell", "-eval", eval, "-extra"])
@@ -1370,38 +1799,6 @@ fn write_tls_optfiles(dir: &std::path::Path) {
         .status()
         .expect("spawn erl to write the TLS option files");
     assert!(status.success(), "writing the TLS option files failed");
-}
-
-/// An epmd port for one test, and on drop a kill request to whatever epmd
-/// listens there. epmd honours it only once no node is registered, so the
-/// request is retried briefly (a stopped node's registration closes a moment
-/// later), and an epmd that is still there afterwards is reported.
-struct PrivateEpmd(u16);
-impl PrivateEpmd {
-    fn new() -> Self {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("pick a free port");
-        Self(listener.local_addr().expect("local addr").port())
-    }
-}
-impl Drop for PrivateEpmd {
-    fn drop(&mut self) {
-        use std::io::{Read, Write};
-        for _ in 0..50 {
-            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.0)) else {
-                return; // nothing listening: no epmd was started, or it is gone
-            };
-            // EPMD_KILL_REQ: a 2-byte length, then 'k'; epmd answers OK or NO.
-            let mut reply = [0u8; 2];
-            if stream.write_all(&[0, 1, b'k']).is_ok()
-                && stream.read_exact(&mut reply).is_ok()
-                && &reply == b"OK"
-            {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: wait for the stopped node to deregister
-        }
-        eprintln!("warning: the test's epmd on port {} did not stop", self.0);
-    }
 }
 
 /// BT-5233 (ADR 0126 amendment D2): with `RELEASE_DISTRIBUTION=tls` the
@@ -1428,7 +1825,7 @@ fn release_launcher_tls_distribution_opt_in_test() {
     // follows the interface, so the test runs its own epmd on a private port
     // and stops it at the end: the host's shared epmd is never widened.
     let interface = if cfg!(unix) { "0.0.0.0" } else { "127.0.0.1" };
-    let epmd = PrivateEpmd::new();
+    let epmd = cli_common::PrivateEpmd::new();
     let epmd_port = epmd.0.to_string();
     let tls_env = |optfile: &std::path::Path| -> Vec<(&'static str, std::ffi::OsString)> {
         vec![
@@ -1454,6 +1851,10 @@ fn release_launcher_tls_distribution_opt_in_test() {
         (
             "no_client_verify.conf",
             "{verify, verify_peer} to the client list",
+        ),
+        (
+            "no_hostname_check.conf",
+            "remove server_name_indication from the client list",
         ),
     ] {
         let out = launcher_command(&output_dir, name)
@@ -1568,23 +1969,15 @@ fn release_launcher_tls_distribution_opt_in_test() {
         assert!(!args.iter().any(|a| a == "-sname"), "{args:?}");
     }
 
-    // `ping` answers once distribution is up, which can be before the
-    // project's application has registered `Smoke`; retry until it has.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-    let rpc = loop {
-        let rpc = launcher_command(&output_dir, name)
-            .args(["rpc", "Smoke run"])
-            .envs(env.iter().copied())
-            .env("RELEASE_NODE", &node)
-            .env("RELEASE_COOKIE", &cookie)
-            .output()
-            .expect("spawn bin/<name> rpc");
-        let booting = String::from_utf8_lossy(&rpc.stderr).contains("Unknown class: Smoke");
-        if rpc.status.success() || !booting || std::time::Instant::now() > deadline {
-            break rpc;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: poll for the project app to finish starting
-    };
+    // `ping` only answered once the release finished booting, so the first
+    // `rpc` resolves the project's `Smoke` (BT-5406).
+    let rpc = launcher_command(&output_dir, name)
+        .args(["rpc", "Smoke run"])
+        .envs(env.iter().copied())
+        .env("RELEASE_NODE", &node)
+        .env("RELEASE_COOKIE", &cookie)
+        .output()
+        .expect("spawn bin/<name> rpc");
     let rpc_stdout = String::from_utf8_lossy(&rpc.stdout);
     assert!(
         rpc.status.success() && rpc_stdout.contains("42"),
@@ -2172,9 +2565,17 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         "project native beam not staged into {}",
         project_ebin.display()
     );
+    // BT-5784: the dependency's native beam is staged into the dependency's
+    // own app `ebin`, once — never the project's.
+    let dep_ebin = lib.join("helper-0.1.0/ebin");
     assert!(
-        project_ebin.join("helper_native.beam").is_file(),
-        "dependency native beam not staged into {}",
+        dep_ebin.join("helper_native.beam").is_file(),
+        "dependency native beam not staged into its own app's {}",
+        dep_ebin.display()
+    );
+    assert!(
+        !project_ebin.join("helper_native.beam").exists(),
+        "dependency native beam staged into the project's {}",
         project_ebin.display()
     );
     let dep_priv = std::fs::read_dir(&lib)
@@ -2202,13 +2603,18 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         .collect();
     for wanted in [
         "lib/native_release_fixture-0.1.0/ebin/foo.beam",
-        "lib/native_release_fixture-0.1.0/ebin/helper_native.beam",
+        "lib/helper-0.1.0/ebin/helper_native.beam",
         "lib/helper-0.1.0/priv/data.txt",
     ] {
         assert!(
             entries.iter().any(|e| e.trim_start_matches("./") == wanted),
             "tarball is missing {wanted}; entries: {entries:#?}"
         );
+    }
+    // Each native beam is in the tarball once, in its own app (BT-5784).
+    for beam in ["/foo.beam", "/helper_native.beam"] {
+        let placed: Vec<&String> = entries.iter().filter(|e| e.ends_with(beam)).collect();
+        assert_eq!(placed.len(), 1, "{beam} in the tarball: {placed:#?}");
     }
     // Only the computed closure is staged: no test-support apps.
     for entry in std::fs::read_dir(&lib).unwrap().filter_map(Result::ok) {
@@ -2238,4 +2644,260 @@ fn release_stages_native_modules_and_dependency_priv_test() {
             "eval `{expr}`: stdout={stdout} stderr={stderr}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// BT-5560: `rpc` / `eval` pass shell and cmd.exe metacharacters through
+// ---------------------------------------------------------------------------
+
+/// Add an `Echo` entry class whose `echo:` answers the argument list it was
+/// handed, so `rpc` shows exactly what arrived.
+fn add_echo_class(project: &std::path::Path) {
+    std::fs::write(
+        project.join("src/Echo.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         /// Echoes an rpc argument back (BT-5560).\n\
+         Object subclass: Echo\n\
+         \x20\x20/// The arguments, unchanged.\n\
+         \x20\x20class echo: s => s\n\
+         \n\
+         \x20\x20/// Exit 7 unless the one argument is $BT5560_EXPECT (compared as print\n\
+         \x20\x20/// strings: an entry argument is a plain binary, a String is tagged).\n\
+         \x20\x20class check: s =>\n\
+         \x20\x20\x20\x20((s size =:= 1)\n\
+         \x20\x20\x20\x20\x20\x20and: [s first printString =:= (System getEnv: \"BT5560_EXPECT\") printString])\n\
+         \x20\x20\x20\x20\x20\x20\x20\x20ifFalse: [Program exit: 7]\n",
+    )
+    .expect("write src/Echo.bt");
+}
+
+/// Quote one argument for a `.cmd` file run by `cmd.exe /d /s /c "<line>"`
+/// the way cross-spawn (and beamtalk-uat's `escapeCmdArgument`) does: quote
+/// it for the program's own argv parser (MSVCRT rules), then `^`-escape
+/// every cmd.exe metacharacter, the quotes included, so the outer cmd.exe
+/// passes it to the launcher unchanged and expands nothing.
+#[cfg(windows)]
+fn escape_cmd_argument(arg: &str) -> String {
+    let mut quoted = String::from("\"");
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
+                quoted.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                quoted.push_str(&"\\".repeat(backslashes));
+                quoted.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    quoted.push_str(&"\\".repeat(backslashes * 2));
+    quoted.push('"');
+    let mut escaped = String::new();
+    for c in quoted.chars() {
+        if "()%!^\"<>&|".contains(c) {
+            escaped.push('^');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// `bin/<name> <verb> <entry>` the way a user on this platform runs it: the
+/// POSIX script directly, or the `.cmd` through `cmd.exe` with the entry
+/// escaped so that the outer cmd.exe hands it to the launcher unchanged
+/// (what is under test is the launcher's own handling of it).
+fn launcher_verb(release_dir: &std::path::Path, name: &str, verb: &str, entry: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let script = release_dir.join("bin").join(format!("{name}.cmd"));
+        let script = script.to_str().expect("UTF-8 release path");
+        assert!(
+            !script.contains(['%', '"']),
+            "cannot quote a launcher path holding % or \": {script}"
+        );
+        let line = format!(
+            "\"{script}\" {} {}",
+            escape_cmd_argument(verb),
+            escape_cmd_argument(entry)
+        );
+        let mut cmd = Command::new("cmd.exe");
+        cmd.raw_arg("/d /s /c").raw_arg(format!("\"{line}\""));
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = launcher_command(release_dir, name);
+        cmd.args([verb, entry]);
+        cmd
+    }
+}
+
+/// Arguments that run a command if a launcher hands them to `sh` or to
+/// cmd.exe unescaped (beamtalk-uat `adversarial/injection.test.ts`'s set,
+/// plus parentheses). None contains whitespace: the launcher splits the entry
+/// on whitespace, so `${IFS}` stands in for a space for sh, and `;` for
+/// cmd.exe. A payload that runs creates an entry under `marks`.
+fn hostile_args(marks: &std::path::Path) -> Vec<(&'static str, String)> {
+    let posix = marks.to_str().expect("UTF-8 temp path").replace('\\', "/");
+    let native = marks.to_str().expect("UTF-8 temp path");
+    assert!(
+        !native.contains(char::is_whitespace),
+        "the marks dir must not hold whitespace: {native}"
+    );
+    let sh = |tag: &str| format!("mkdir${{IFS}}{posix}/{tag}");
+    let cmd = |tag: &str| format!("md;{native}\\{tag}");
+    let mut args = vec![
+        ("command substitution", format!("$({})", sh("subst"))),
+        ("backticks", format!("`{}`", sh("backtick"))),
+        (
+            "sh ; | &&",
+            format!("x;{}|{}&&{}", sh("semi"), sh("pipe"), sh("and")),
+        ),
+        ("sh redirect", format!("x>{posix}/redirect")),
+        ("quotes and backslash", "a'b\"c\\d".to_string()),
+        ("cmd & |", format!("x&{}|{}", cmd("amp"), cmd("bar"))),
+        ("cmd variables", "%PATH%!PATH!%COMSPEC%".to_string()),
+        (
+            "cmd caret and quotes",
+            format!("^&{}\"&{}&\"", cmd("caret"), cmd("quote")),
+        ),
+        ("cmd redirect", format!("x>{native}\\cmdredirect")),
+        ("parentheses", format!("p(a)r)&{}", cmd("paren"))),
+        // cmd.exe substitutes active FOR variables inside expanded text.
+        ("percent sequences", "%Y-%m-%d_%Z%~dpY".to_string()),
+        ("trailing percent", "x%".to_string()),
+    ];
+    // launcher.cmd round-trips the entry through a file in UTF-8, whatever
+    // the console code page. (On POSIX, erl decodes argv by the locale, which
+    // the test environment does not set to UTF-8.)
+    if cfg!(windows) {
+        args.push(("non-ASCII", "日本語-é-€".to_string()));
+    }
+    args
+}
+
+/// What a payload left under `marks`, if anything ran.
+fn payloads_that_ran(marks: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(marks)
+        .expect("read marks dir")
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect()
+}
+
+/// BT-5560 (beamtalk-uat `launcher rpc and eval pass shell and cmd.exe
+/// metacharacters through verbatim and run nothing`): every hostile argument
+/// reaches the entry method as one unchanged argument, through `eval`
+/// (`Echo check:` compares it) and `rpc` (`Echo echo:` answers it), and none
+/// of them runs anything. On Windows this goes through
+/// `bin/<name>.cmd`, whose `%~1` expansion used to let cmd.exe re-parse it.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn release_launcher_rpc_and_eval_pass_metacharacters_verbatim_test() {
+    const VERB_LIMIT: std::time::Duration = std::time::Duration::from_mins(2);
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    make_releasable(project.path());
+    add_echo_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+    let name = "cli_subprocess_fixture";
+    let marks = tempfile::tempdir().expect("marks dir");
+    let args = hostile_args(marks.path());
+
+    for (what, arg) in &args {
+        // `Echo check:` exits 7 unless the argument arrived unchanged. It
+        // reads the expected value with `System getEnv:`, which raises a type
+        // error for a non-ASCII value on Windows; there only `rpc` below
+        // checks the argument (it runs the same capture in launcher.cmd).
+        let selector = if arg.is_ascii() { "check:" } else { "echo:" };
+        let mut eval = launcher_verb(&output_dir, name, "eval", &format!("Echo {selector} {arg}"));
+        eval.env(
+            "RELEASE_NODE",
+            format!("bt5560_eval_{}", std::process::id()),
+        )
+        .env("BT5560_EXPECT", arg);
+        // Bounded, so a launcher that hangs on an argument fails here, naming it.
+        let out = cli_common::output_within(eval, VERB_LIMIT)
+            .unwrap_or_else(|e| panic!("eval, {what} ({arg}): {e}"));
+        assert!(
+            out.status.success(),
+            "eval, {what} ({arg}): {}; stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            payloads_that_ran(marks.path()),
+            Vec::<String>::new(),
+            "eval, {what}"
+        );
+    }
+
+    let cookie = format!("bt5560_cookie_{}", std::process::id());
+    let node = format!("bt5560_node_{}", std::process::id());
+    let mut foreground = spawn_foreground_and_wait_for_ping(&output_dir, name, &node, &cookie);
+    let rpc = |entry: &str| {
+        let mut rpc = launcher_verb(&output_dir, name, "rpc", entry);
+        rpc.env("RELEASE_NODE", &node)
+            .env("RELEASE_COOKIE", &cookie);
+        cli_common::output_within(rpc, VERB_LIMIT).unwrap_or_else(|e| panic!("rpc {entry:?}: {e}"))
+    };
+    // `ping` answers before the release's own classes are loaded (BT-5406).
+    let ready_deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+    loop {
+        let probe = rpc("Echo echo: ready");
+        if probe.status.success() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < ready_deadline,
+            "Echo never became available: stderr={}",
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        // sleep: poll interval while the release loads its own classes
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+
+    for (what, arg) in &args {
+        let out = rpc(&format!("Echo echo: {arg}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "rpc, {what} ({arg}): stdout={stdout} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // BT-5377: the answer is the argument list's print string, `#("…")`.
+        // `escape_string_literal` spells a string's content as `printString`
+        // does for text without control characters (ADR 0138).
+        let want = format!(
+            "#(\"{}\")",
+            beamtalk_core::unparse::escape_string_literal(arg)
+        );
+        assert_eq!(
+            stdout.trim_end(),
+            want,
+            "rpc, {what}: the argument as the node got it"
+        );
+        assert_eq!(
+            payloads_that_ran(marks.path()),
+            Vec::<String>::new(),
+            "rpc, {what}"
+        );
+    }
+
+    stop_and_wait_for_exit(&mut foreground, &output_dir, name, &node, &cookie);
+    assert_eq!(payloads_that_ran(marks.path()), Vec::<String>::new());
 }

@@ -36,6 +36,25 @@ pub fn file_url(path: &Path) -> String {
     format!("file://{s}")
 }
 
+/// Run `git <args>` in `dir` with a fixed test identity, assert it succeeded,
+/// and return its trimmed stdout. The one git helper for subprocess tests
+/// that build local dependency repositories.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 /// Path to the `beamtalk` binary, for tests that spawn it via
 /// `std::process::Command` rather than `assert_cmd`.
 ///
@@ -56,20 +75,38 @@ pub fn beamtalk_binary() -> PathBuf {
 #[allow(dead_code)] // some test binaries don't call every helper
 pub fn beamtalk() -> Command {
     let mut cmd = Command::cargo_bin("beamtalk").expect("beamtalk binary built by cargo");
-    // Pin the compiler port binary so the runtime can find it (tests run against
-    // fixture projects in temp dirs that have no Cargo.toml or target/ directory).
-    // The runtime would normally search for it relative to the project root, but
-    // falls back to this explicit path if set.
-    cmd.env(
-        "BEAMTALK_COMPILER_PORT_BIN",
-        beamtalk_workspace::resolve_sibling_binary("beamtalk-compiler-port")
-            .expect("beamtalk-compiler-port binary not found; run `cargo build` first"),
-    );
-    // Pin the runtime/sysroot to this workspace so tests do not depend on a
-    // system-installed beamtalk. `repl_startup::find_runtime_dir_with_layout`
-    // honours `BEAMTALK_RUNTIME_DIR` first, which keeps `doctor`/`build`/`test`
-    // pointing at the in-repo `runtime/` directory.
-    cmd.env("BEAMTALK_RUNTIME_DIR", runtime_dir())
+    cmd.envs(test_env()).env_remove("RUST_LOG");
+    cmd
+}
+
+/// [`beamtalk`] as a plain `std::process::Command`, for a test that must own
+/// how the child's pipes are read (see [`output_within`]).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn beamtalk_std() -> std::process::Command {
+    let mut cmd = std::process::Command::new(beamtalk_binary());
+    cmd.envs(test_env()).env_remove("RUST_LOG");
+    cmd
+}
+
+/// The environment every `beamtalk` subprocess test runs with (`RUST_LOG`
+/// is removed as well: some tests assert on stderr content).
+fn test_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    vec![
+        // Pin the compiler port binary so the runtime can find it (tests run against
+        // fixture projects in temp dirs that have no Cargo.toml or target/ directory).
+        // The runtime would normally search for it relative to the project root, but
+        // falls back to this explicit path if set.
+        (
+            "BEAMTALK_COMPILER_PORT_BIN",
+            beamtalk_workspace::resolve_sibling_binary("beamtalk-compiler-port")
+                .expect("beamtalk-compiler-port binary not found; run `cargo build` first")
+                .into(),
+        ),
+        // Pin the runtime/sysroot to this workspace so tests do not depend on a
+        // system-installed beamtalk. `repl_startup::find_runtime_dir_with_layout`
+        // honours `BEAMTALK_RUNTIME_DIR` first, which keeps `doctor`/`build`/`test`
+        // pointing at the in-repo `runtime/` directory.
+        ("BEAMTALK_RUNTIME_DIR", runtime_dir().into()),
         // Pin the shared, OTP-version-keyed FFI type-spec cache
         // (`beamtalk_core::ffi_type_specs::shared_otp_cache_dir`) to a
         // fresh directory per invocation instead of letting it default to
@@ -102,21 +139,19 @@ pub fn beamtalk() -> Command {
         // binary exits), and a startup sweep mops up any directory a prior
         // *process* left behind (e.g. Ctrl-C/timeout kill skipped the
         // thread-local `Drop`).
-        .env("BEAMTALK_CACHE_DIR", thread_cache_dir())
+        ("BEAMTALK_CACHE_DIR", thread_cache_dir().into()),
         // Keep any git-backed registry clone in the same per-thread
         // directory rather than the real `~/.beamtalk/registry/`, where each
         // throwaway `file://` test registry would leave a directory behind
         // (BT-3900). The unit-test counterpart is
         // `registry::test_support::IsolatedRegistryCache`.
-        .env(
+        (
             "BEAMTALK_REGISTRY_CACHE_DIR",
-            thread_cache_dir().join("registry"),
-        )
+            thread_cache_dir().join("registry").into(),
+        ),
         // Disable colored output so assertions on text content are stable.
-        .env("NO_COLOR", "1")
-        // Quiet tracing — some tests assert on stderr content.
-        .env_remove("RUST_LOG");
-    cmd
+        ("NO_COLOR", "1".into()),
+    ]
 }
 
 /// Prefix shared by every `BEAMTALK_CACHE_DIR` this helper ever creates, so
@@ -213,9 +248,10 @@ fn runtime_dir() -> &'static Path {
 /// `just build` otherwise fails later with confusing
 /// `Class 'unknown' not found` subprocess errors; this names the missing
 /// prerequisite instead. Private: run-mode tests get it from
-/// [`beamtalk_run`], so a new run-mode test cannot forget it (BT-4379).
+/// [`beamtalk_run`], so a new run-mode test cannot forget it (BT-4379); a test
+/// that boots a workspace another way calls it itself.
 #[allow(dead_code)] // some test binaries don't call every helper
-fn require_built_stdlib() {
+pub fn require_built_stdlib() {
     let sentinel = runtime_dir().join("apps/beamtalk_stdlib/ebin/bt@stdlib@console.beam");
     assert!(
         sentinel.is_file(),
@@ -251,6 +287,19 @@ pub fn beamtalk_run() -> Command {
     cmd
 }
 
+/// [`beamtalk_run`] as a plain `std::process::Command` (see [`beamtalk_std`]).
+///
+/// # Panics
+///
+/// Panics if `just build` has not produced the stdlib beams.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn beamtalk_run_std() -> std::process::Command {
+    require_built_stdlib();
+    let mut cmd = beamtalk_std();
+    cmd.arg("run");
+    cmd
+}
+
 /// Create a fresh temp directory holding a minimal Beamtalk library project.
 ///
 /// The project has:
@@ -263,8 +312,60 @@ pub fn beamtalk_run() -> Command {
 #[allow(dead_code)] // some test binaries don't call every helper
 pub fn fixture_project() -> TempDir {
     let dir = tempfile::tempdir().expect("create tempdir");
-    let root = dir.path();
+    write_fixture_project(dir.path());
+    dir
+}
 
+/// A directory component long enough that any absolute path under it, quoted
+/// in an error message, runs past miette's 80-column wrap (as a macOS
+/// `/private/var/folders/…` temp path does). See [`long_path_dir`].
+#[allow(dead_code)]
+pub const LONG_DIR_NAME: &str = "a_directory_name_long_enough_to_pass_eighty_cols";
+
+/// A temp directory holding [`LONG_DIR_NAME`]; returns the guard and that
+/// long directory. Use it where a test asserts an error message quotes a path
+/// whole (BT-5472, BT-5493, BT-5494).
+#[allow(dead_code)]
+pub fn long_path_dir() -> (TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let long = dir.path().join(LONG_DIR_NAME);
+    std::fs::create_dir(&long).expect("mkdir long dir");
+    (dir, long)
+}
+
+/// Every entry under `root`, recursively, as `(path relative to root,
+/// contents)` sorted by path: `None` for a directory, `Some(bytes)` for a
+/// file. Top-level entries named in `skip` are left out. Compare two calls to
+/// prove a directory was left untouched, or print one to show a tree.
+#[allow(dead_code)]
+pub fn tree_snapshot(root: &Path, skip: &[&str]) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path.strip_prefix(root).expect("under root").to_path_buf();
+            if dir == root && skip.iter().any(|s| rel == Path::new(s)) {
+                continue;
+            }
+            if path.is_dir() {
+                out.push((rel, None));
+                stack.push(path);
+            } else {
+                out.push((rel, Some(std::fs::read(&path).expect("read file"))));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Write the [`fixture_project`] library project into an existing `root`.
+#[allow(dead_code)]
+pub fn write_fixture_project(root: &Path) {
     std::fs::create_dir_all(root.join("src")).expect("mkdir src");
     std::fs::create_dir_all(root.join("test")).expect("mkdir test");
 
@@ -303,8 +404,6 @@ pub fn fixture_project() -> TempDir {
          \x20\x20testHello => self assert: Greeter new hello equals: \"hello\"\n",
     )
     .expect("write test/GreeterTest.bt");
-
-    dir
 }
 
 /// Writes a trait (`Tagged`, with provided method `tag`) and a class that
@@ -336,4 +435,123 @@ pub fn write_cross_file_trait_sources(src_dir: &Path) {
          \x20\x20name -> String => \"w\"\n",
     )
     .expect("write Widget.bt");
+}
+
+/// Run `cmd` the way CI, scripts and editor integrations do — stdin closed,
+/// stdout and stderr piped and read to end of output — but give up after
+/// `limit` instead of hanging (BT-5376).
+///
+/// `Ok` once the child has exited *and* both pipes have reached end of
+/// output. `Err` (with whatever was read) otherwise, saying whether the child
+/// itself was still running or had exited with a descendant still holding its
+/// pipes; a descendant is the caller's to clean up (e.g. a
+/// [`WorkspaceStopGuard`]). `assert_cmd`'s own `.timeout()` cannot stand in
+/// for this: it bounds the wait for the child, then joins its pipe readers
+/// unbounded, so a descendant holding a pipe hangs the test anyway.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn output_within(
+    mut cmd: std::process::Command,
+    limit: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    let out = beamtalk_process::bounded_output::output_within(&mut cmd, limit)
+        .map_err(|e| format!("spawn failed: {e}"))?;
+    match out.status {
+        Some(status) if out.pipes_closed => Ok(std::process::Output {
+            status,
+            stdout: out.stdout,
+            stderr: out.stderr,
+        }),
+        _ => {
+            let state = match out.status {
+                Some(status) => format!(
+                    "the child exited ({status}) but its stdout/stderr never reached end of \
+                     output: a process it started still holds the caller's pipes"
+                ),
+                None => "the child was still running (killed)".to_string(),
+            };
+            Err(format!(
+                "no end of output within {limit:?}; {state}\n--- stdout ---\n{}\n--- stderr ---\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ))
+        }
+    }
+}
+
+/// The mise directories of this process's real `HOME`, for a `beamtalk`
+/// child given an isolated `HOME`: a mise-managed `erl` shim keeps its
+/// installs under the real home, and the isolated one would hide the
+/// toolchain. Only variables the caller has not already set; empty without
+/// a `HOME` (e.g. a Windows runner, whose toolchain is not behind mise).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn mise_dirs_of_real_home() -> Vec<(&'static str, std::ffi::OsString)> {
+    let Some(real_home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return Vec::new();
+    };
+    [
+        ("MISE_DATA_DIR", ".local/share/mise"),
+        ("MISE_CONFIG_DIR", ".config/mise"),
+        ("MISE_CACHE_DIR", ".cache/mise"),
+    ]
+    .into_iter()
+    .filter(|(var, _)| std::env::var_os(var).is_none())
+    .map(|(var, rel)| (var, real_home.join(rel).into_os_string()))
+    .collect()
+}
+
+/// Stops the fixture project's workspace (or the named one) on drop, so a
+/// failed assertion in the test body doesn't leak a detached BEAM node
+/// between test runs.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub struct WorkspaceStopGuard {
+    pub project_dir: PathBuf,
+    /// A named workspace (`workspace create <name>`); `None` for the
+    /// project's own.
+    pub name: Option<String>,
+}
+
+impl Drop for WorkspaceStopGuard {
+    fn drop(&mut self) {
+        let _ = beamtalk()
+            .current_dir(&self.project_dir)
+            .args(["workspace", "stop"])
+            .args(self.name.as_deref())
+            .timeout(std::time::Duration::from_mins(1))
+            .output();
+    }
+}
+
+/// An epmd port for one test, and on drop a kill request to whatever epmd
+/// listens there. epmd honours it only once no node is registered, so the
+/// request is retried briefly (a stopped node's registration closes a moment
+/// later), and an epmd that is still there afterwards is reported. Shared by
+/// the release launcher tests and the REPL project-directory tests (BT-5756).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub struct PrivateEpmd(pub u16);
+#[allow(dead_code)]
+impl PrivateEpmd {
+    pub fn new() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("pick a free port");
+        Self(listener.local_addr().expect("local addr").port())
+    }
+}
+impl Drop for PrivateEpmd {
+    fn drop(&mut self) {
+        use std::io::{Read, Write};
+        for _ in 0..50 {
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.0)) else {
+                return; // nothing listening: no epmd was started, or it is gone
+            };
+            // EPMD_KILL_REQ: a 2-byte length, then 'k'; epmd answers OK or NO.
+            let mut reply = [0u8; 2];
+            if stream.write_all(&[0, 1, b'k']).is_ok()
+                && stream.read_exact(&mut reply).is_ok()
+                && &reply == b"OK"
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: wait for the stopped node to deregister
+        }
+        eprintln!("warning: the test's epmd on port {} did not stop", self.0);
+    }
 }

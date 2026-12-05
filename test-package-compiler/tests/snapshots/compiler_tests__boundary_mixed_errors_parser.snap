@@ -21,6 +21,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "SPDX-License-Identifier: Apache-2.0",
@@ -30,6 +31,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Test boundary condition: mixed error scenarios",
@@ -39,6 +41,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Multiple errors in single expressions and compound statements",
@@ -48,6 +51,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Multiple syntax errors in one line",
@@ -57,6 +61,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -136,6 +141,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -239,6 +245,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,

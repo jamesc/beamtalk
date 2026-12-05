@@ -153,7 +153,7 @@ fn build(pkg: &Pkg) -> (Vec<String>, Vec<String>, Outputs) {
     for (_, module, _) in &pairs {
         write_test_file(&env.build_dir.join(format!("{module}.beam")), "BEAM");
     }
-    super::super::super::build_cache::save_beam_hash_cache(&env.build_dir, &changes.source_hashes);
+    save_as_build(&env.build_dir, &pairs, &changes.source_hashes);
     (
         names(&changes.changed_files),
         names(&changes.unchanged_files),

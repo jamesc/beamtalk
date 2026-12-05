@@ -19,15 +19,15 @@
 #                     into the uat dispatch payload as `ide_image`.
 #   publish           (`publish` + `image` + `version`) retags the given digest
 #                     as :<version> and :latest. No build. Callable only from
-#                     promote.yml once RELEASE_PUBLISH_MODE=promote
-#                     (scripts/ci/publish-guard.sh); until then release.yml's
-#                     interim-publish job calls it, as the release used to.
+#                     promote.yml, and only while RELEASE_PUBLISH_MODE=promote
+#                     (scripts/ci/publish-guard.sh; release.yml no longer
+#                     retags, BT-5394).
 #
 # Trigger modes:
 #   - pull_request (Dockerfile-related paths): build only, verifies the image
 #     builds. No registry push.
-#   - workflow_call: release.yml (build-and-attach, interim publish) and, from
-#     BT-5315, promote.yml (publish).
+#   - workflow_call: release.yml (build-and-attach) and
+#     promote.yml (publish, with `environment: release-promotion`, BT-5315).
 #   - workflow_dispatch: build, and push rc-<sha> only when `push_rc`; or
 #     publish a digest when `publish`.
 #
@@ -96,6 +96,11 @@ on:
         default: ''
       version:
         description: 'With publish: the version tag to give it (e.g. 0.6.0)'
+        required: false
+        type: string
+        default: ''
+      environment:
+        description: 'GitHub Environment for the publish job (promote.yml: release-promotion); empty for none'
         required: false
         type: string
         default: ''
@@ -205,6 +210,9 @@ jobs:
   # ─── Publish: retag a tested digest as <version> and latest ────────────
   publish:
     if: ${{ inputs.publish }}
+    # promote.yml passes `release-promotion` (BT-5315): the retag then needs
+    # that Environment's approval and runs only from main. Empty means none.
+    environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -213,7 +221,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci/publish-guard.sh
+          sparse-checkout: |
+            scripts/ci/publish-guard.sh
+            scripts/ci/publish-mode.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
 

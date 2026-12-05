@@ -1168,40 +1168,9 @@ handle_load(Other) ->
 handle_load_after_native(Path) ->
     case beamtalk_repl_loader_reload:reload_class_file(Path) of
         {ok, ClassNames} ->
-            %% Record class source so subsequent `Class >> selector => body`
-            %% method-patch syntax (which depends on workspace_meta:get_class_source/1)
-            %% keeps working. The deprecated `load-file` op's session-aware path
-            %% recorded sources via store_file_class_sources/3; the stateless
-            %% `Workspace load:` path now mirrors that.
-            case file:read_file(Path) of
-                {ok, SourceBin} ->
-                    SourceStr = binary_to_list(SourceBin),
-                    %% Defensive match: skip entries that don't follow the
-                    %% `#{name := ...}` shape (loaded_class_objects/1 already
-                    %% treats those as recoverable; we shouldn't crash on
-                    %% drifted reload payloads either).
-                    lists:foreach(
-                        fun
-                            (#{name := Atom}) when is_atom(Atom) ->
-                                beamtalk_workspace_meta:set_class_source(
-                                    atom_to_binary(Atom, utf8), SourceStr
-                                );
-                            (#{name := Bin}) when is_binary(Bin) ->
-                                beamtalk_workspace_meta:set_class_source(Bin, SourceStr);
-                            (#{name := Str}) when is_list(Str) ->
-                                beamtalk_workspace_meta:set_class_source(
-                                    list_to_binary(Str), SourceStr
-                                );
-                            (#{name := _Unsupported}) ->
-                                ok;
-                            (_Other) ->
-                                ok
-                        end,
-                        ClassNames
-                    );
-                {error, _} ->
-                    ok
-            end,
+            %% The reload recorded each class's stored source (the file it
+            %% compiled) under the class's edit lock (BT-5724), so subsequent
+            %% `Class >> selector => body` patches merge into it.
             loaded_class_objects(ClassNames);
         {error, {file_not_found, _}} ->
             Err0 = beamtalk_error:new(file_not_found, 'Workspace'),

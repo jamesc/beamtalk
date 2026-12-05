@@ -152,27 +152,38 @@ is_stdlib_module(Module) ->
     lists:prefix("bt@stdlib@", atom_to_list(Module)).
 
 -doc """
-Bring up just the class-registry prerequisites (the `pg` scope and every
+Bring up just the class-registry prerequisites (`pg`'s default scope, the
+node-local class scope `beamtalk_local_pg` and every
 `beamtalk_class_registry` ETS table) without starting the runtime
 application — the boot ~60 suites copy by hand (BT-4677). Idempotent.
 
-Returns a teardown handle: calling it stops `pg` only if this call started
-it. (The ETS tables are heir-owned and deliberately survive teardown, as the
-hand-written boots did.)
+Returns a teardown handle: calling it stops each scope only if this call
+started it. (The ETS tables are heir-owned and deliberately survive teardown,
+as the hand-written boots did.)
 """.
 -spec registry() -> fun(() -> ok).
 registry() ->
-    Started =
+    %% Unlinked: `start_link` would tie a scope to the short-lived EUnit
+    %% fixture process, and when that exits the scope dies with it, losing
+    %% every class registration made in this node while the class processes
+    %% and their loaded modules live on (BT-4934). Both scopes are owned by
+    %% `kernel_safe_sup`, started the way the runtime starts them (see
+    %% beamtalk_local_pg, BT-5816).
+    StartedDefault =
         case whereis(pg) of
             undefined ->
-                %% Unlinked: `start_link` would tie `pg` to the short-lived EUnit
-                %% fixture process, and when that exits `pg` dies with it, losing
-                %% every class registration made in this node while the class
-                %% processes and their loaded modules live on (BT-4934).
-                {ok, _} = pg:start(pg),
-                true;
+                ok = beamtalk_local_pg:ensure_default_started(),
+                %% With kernel's `start_pg` set this started nothing (kernel
+                %% owns that scope): only a scope this call started is ours
+                %% to stop.
+                beamtalk_local_pg:owns_default_scope();
             _ ->
                 false
+        end,
+    StartedLocal =
+        case beamtalk_local_pg:start() of
+            {ok, _} -> true;
+            {error, {already_started, _}} -> false
         end,
     beamtalk_class_metadata:new(),
     beamtalk_class_registry:ensure_class_warnings_table(),
@@ -182,14 +193,20 @@ registry() ->
     beamtalk_class_registry:ensure_backing_module_index_table(),
     beamtalk_class_registry:ensure_static_call_keys_table(),
     fun() ->
-        case Started andalso whereis(pg) of
-            Pid when is_pid(Pid) ->
-                unlink(Pid),
-                gen_server:stop(Pid);
-            _ ->
-                ok
-        end
+        StartedLocal andalso beamtalk_local_pg:stop(),
+        stop_scope(StartedDefault, pg)
     end.
+
+stop_scope(true, Name) ->
+    case whereis(Name) of
+        Pid when is_pid(Pid) ->
+            unlink(Pid),
+            gen_server:stop(Pid);
+        _ ->
+            ok
+    end;
+stop_scope(false, _Name) ->
+    ok.
 
 -doc """
 `application:ensure_all_started(App)` for a test setup: asserts the start, and

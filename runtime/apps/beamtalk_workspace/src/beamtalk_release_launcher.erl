@@ -10,7 +10,7 @@ Erlang-side entry points for `bin/<name>`/`bin/<name>.cmd`'s `eval` and `rpc`
 verbs (ADR 0125 §1.7, BT-3573). The shell/`.cmd` launcher scripts do only
 process/argument wiring (which `erl` to run, `-pa`/`-sname`/`-extra`); every
 verb that dispatches into Beamtalk code calls one function here, so there is
-exactly one dispatcher (`beamtalk_repl_eval:dispatch_sync/3`) behind both the
+exactly one dispatcher (`beamtalk_repl_eval:dispatch_sync/4`, `release` context) behind both the
 WebSocket `run-entry` op and these launcher verbs — never a second one.
 
 * `eval_main/0` runs in `eval`'s throwaway VM: starts the runtime closure
@@ -43,6 +43,13 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 %% is reported before the outer limit kills the client.
 -define(RPC_CALL_TIMEOUT_MS, 120000).
 
+%% How long `rpc_entry/3` waits for a booting node to finish starting its
+%% applications before dispatching anyway, and how often it re-checks.
+-define(BOOT_WAIT_MS, 60000).
+-define(BOOT_POLL_MS, 50).
+%% How long `ping` waits for the target's boot-complete answer.
+-define(PING_READY_TIMEOUT_MS, 5000).
+
 %% The flags erlexec handles itself, and so never hands to `init` (the `+`
 %% emulator flags are matched by their lead character). Words after one join
 %% the flag before it in `init:get_argument/1`, a rule the vm.args reader
@@ -74,8 +81,13 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 -export([
     eval_main/0,
     rpc_entry/3,
+    render_result/1,
+    boot_complete/0,
     rpc_client_main/0,
+    entry_words/1,
     ping_client_main/0,
+    ping_ready/2,
+    ping_readiness/2,
     stop_client_main/0,
     tls_preflight_main/0,
     tls_preflight/2,
@@ -90,9 +102,10 @@ WebSocket `run-entry` op and these launcher verbs — never a second one.
 -doc """
 `bin/<name> eval "Class selector [args…]"`'s Erlang-side entry point.
 
-Expects `init:get_plain_arguments/0` to be `[ClassStr, SelectorStr | Args]`
-(the launcher script word-splits the quoted `"Class selector [args]"` and
-passes the pieces after `-extra`). The release's workspace boots with
+Expects `init:get_plain_arguments/0` to be the entry `"Class selector
+[args]"`, as words (launcher.sh word-splits it) or as the user's text
+(launcher.cmd, BT-5560), after `-extra`; `entry_words/1` makes both
+`[ClassStr, SelectorStr | Args]`. The release's workspace boots with
 `node_owning = true` (a capability, BT-3634), so `Program exit: N` stops this
 throwaway VM gracefully with status `N` (`beamtalk_script_harness:stop_node/1`,
 the same contract the escript boot module uses). Starts the runtime closure
@@ -103,7 +116,7 @@ eval_main() ->
     %% eval VM has no sys.config logger redirect; route to stderr before any log call.
     _ = logger:update_handler_config(default, config, #{type => standard_error}),
     logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
-    case init:get_plain_arguments() of
+    case entry_words(init:get_plain_arguments()) of
         [ClassStr, SelectorStr | RestArgs] ->
             application:set_env(
                 beamtalk_runtime, program_name, <<"eval">>
@@ -188,6 +201,16 @@ activate_all_loaded_app_modules() ->
     {ok, _Errors} = beamtalk_module_activation:activate_modules(Modules, #{}),
     ok.
 
+-doc """
+The `"Class selector [args…]"` entry as words: every plain argument split on
+whitespace, as `launcher.sh` splits its one entry argument. `launcher.sh`
+passes the words already split (a no-op here); `launcher.cmd` passes the
+user's argument text whole, so cmd.exe never parses it (BT-5560).
+""".
+-spec entry_words([string()]) -> [string()].
+entry_words(Args) ->
+    lists:append([string:lexemes(A, [$\s, $\t, $\n, $\r, "\r\n"]) || A <- Args]).
+
 -spec do_eval_main(string(), string(), [string()]) -> no_return().
 do_eval_main(ClassStr, SelectorStr, RestArgs) ->
     ClassBin = unicode:characters_to_binary(ClassStr),
@@ -195,7 +218,7 @@ do_eval_main(ClassStr, SelectorStr, RestArgs) ->
     Argv = [unicode:characters_to_binary(A) || A <- RestArgs],
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
-            case beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv) of
+            case beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release) of
                 {ok, _Value} ->
                     beamtalk_script_harness:halt_unless_stopping(0);
                 {script_exit, Code} ->
@@ -228,32 +251,170 @@ do_eval_main(ClassStr, SelectorStr, RestArgs) ->
 -doc """
 Runs **on the foreground node**, invoked via `rpc:call/5` from
 `rpc_client_main/0`. Validates the run-entry shape, then dispatches through
-the same `beamtalk_repl_eval:dispatch_sync/3` `eval_main/0` uses. Never
+the same `beamtalk_repl_eval:dispatch_sync/4` `eval_main/0` uses. Never
 halts and never lets `Program exit:` propagate out of the `rpc:call` worker
-(`dispatch_sync/3` already catches it) — the result is always plain data the
-client can print.
+(`dispatch_sync/4` already catches it) — the result is always plain data the
+client can print. A success answers the rendered text (`render_result/1`),
+rendered here because printing an actor or class needs this node's classes.
 """.
 -spec rpc_entry(binary(), binary(), [binary()]) ->
-    {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
+    {ok, binary()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
 rpc_entry(ClassBin, SelectorBin, Argv) ->
+    case dispatch_rpc_entry(ClassBin, SelectorBin, Argv) of
+        {ok, Value} -> {ok, render_result(Value)};
+        Other -> Other
+    end.
+
+-spec dispatch_rpc_entry(binary(), binary(), [binary()]) ->
+    {ok, term()} | {script_exit, integer()} | {error, #beamtalk_error{} | term()}.
+dispatch_rpc_entry(ClassBin, SelectorBin, Argv) ->
     case beamtalk_repl_eval:validate_run_entry(ClassBin, SelectorBin, Argv) of
         {ok, ValidArgv} ->
-            beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv);
+            %% BT-5406/BT-5408: a node still booting has not yet activated its
+            %% classes, so wait it out rather than answering "Unknown class".
+            case await_boot_complete(?BOOT_WAIT_MS) of
+                true ->
+                    beamtalk_repl_eval:dispatch_sync(ClassBin, SelectorBin, ValidArgv, release);
+                false ->
+                    {error,
+                        beamtalk_repl_errors:make(
+                            release_starting,
+                            'Program',
+                            <<"The release is still starting; its applications have not all started">>,
+                            <<"Wait for `ping` to report the node running, then retry.">>
+                        )}
+            end;
         {error, Err} ->
             {error, Err}
     end.
 
 -doc """
+The text `rpc` prints for a result (BT-5377). A Beamtalk value prints the way
+the REPL shows it, its print string (`"hello"`, `#active`, `#(1, 2)`,
+`Actor(Counter, 0.123.0)`, `Counter`), so the output never exposes the
+runtime's internal tuples (`{beamtalk_string,…}`, `{beamtalk_object,…}`). A
+plain Erlang map or tuple with no Beamtalk value inside, such as
+`Beamtalk releaseInfo`'s map, keeps the Erlang term format (`~tp`). Rendering
+never fails the call: the entry has already run, so a raising `printString`
+falls back to `~tp`.
+""".
+-spec render_result(term()) -> binary().
+render_result(Value) ->
+    try
+        render_result_unsafe(Value)
+    catch
+        _:_ -> term_text(Value)
+    end.
+
+-spec render_result_unsafe(term()) -> binary().
+render_result_unsafe(Value) ->
+    case is_plain_erlang_term(Value) of
+        true ->
+            term_text(Value);
+        false when is_atom(Value); is_list(Value) ->
+            %% `#foo` / `true` / `nil`, and `#(…)` for a List (the REPL renders a
+            %% List as a JSON array and a printable one as bare text).
+            beamtalk_runtime_api:print_string(Value);
+        false ->
+            %% The REPL's own rendering: honours a value object's `printString`,
+            %% with the REPL's timeout fallback for an actor.
+            case beamtalk_repl_json:term_to_json(Value) of
+                Text when is_binary(Text) -> Text;
+                _ -> beamtalk_runtime_api:print_string(Value)
+            end
+    end.
+
+-spec term_text(term()) -> binary().
+term_text(Value) ->
+    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value])).
+
+%% An untagged map or a tuple holding no Beamtalk value: Erlang data an
+%% operator reads in Erlang term format.
+-spec is_plain_erlang_term(term()) -> boolean().
+is_plain_erlang_term(Value) when is_map(Value); is_tuple(Value) ->
+    not contains_beamtalk_value(Value);
+is_plain_erlang_term(_) ->
+    false.
+
+%% True when `Term` is, or contains, a value whose runtime representation is
+%% not what an operator reads as that value: a String, an actor, class or
+%% supervisor, a future, an error, a Block, or a tagged value object.
+-spec contains_beamtalk_value(term()) -> boolean().
+contains_beamtalk_value({beamtalk_string, Bin}) when is_binary(Bin) ->
+    true;
+contains_beamtalk_value(#beamtalk_object{}) ->
+    true;
+contains_beamtalk_value(#beamtalk_error{}) ->
+    true;
+contains_beamtalk_value({beamtalk_supervisor, _, _, _}) ->
+    true;
+contains_beamtalk_value({beamtalk_future, _}) ->
+    true;
+contains_beamtalk_value(Fun) when is_function(Fun) ->
+    true;
+contains_beamtalk_value(Map) when is_map(Map) ->
+    beamtalk_runtime_api:tagged_map_class_of(Map) =/= undefined orelse
+        lists:any(
+            fun({K, V}) -> contains_beamtalk_value(K) orelse contains_beamtalk_value(V) end,
+            maps:to_list(Map)
+        );
+contains_beamtalk_value(Tuple) when is_tuple(Tuple) ->
+    lists:any(fun contains_beamtalk_value/1, tuple_to_list(Tuple));
+contains_beamtalk_value([H | T]) ->
+    %% Not lists:any/2: an improper list's tail is a term too.
+    contains_beamtalk_value(H) orelse contains_beamtalk_value(T);
+contains_beamtalk_value(_) ->
+    false.
+
+-doc """
+True once the release boot script has finished (and the node is not shutting down): every application is started,
+so the workspace's `activate_release_modules/0` (which runs inside
+`beamtalk_workspace`'s own `start/2`) has registered every shipped class,
+the project's own among them (BT-5406). `bin/<name> ping` reports the node
+running only when this holds. `net_adm:ping/1` alone answers as soon as
+distribution is up, which is before any application has started.
+""".
+-spec boot_complete() -> boolean().
+boot_complete() ->
+    %% The second element is the status `init` *provides* (set when the boot
+    %% script's last instruction has run, i.e. every application is started);
+    %% the first is its internal status, which stays `starting` while a `-s`/
+    %% `-eval` start function is still running, as under `rebar3 eunit`.
+    init_status_ready(init:get_status()).
+
+%% Whether an `init:get_status/0` answer means the boot script has finished
+%% and the node is not shutting down. Shared by `boot_complete/0` and by
+%% `ping` against an older release that lacks it (`ping_ready/2`).
+-spec init_status_ready(term()) -> boolean().
+init_status_ready({stopping, _}) -> false;
+init_status_ready({_Internal, started}) -> true;
+init_status_ready(_) -> false.
+
+%% Poll `boot_complete/0` until it holds or `WaitMs` elapses.
+-spec await_boot_complete(non_neg_integer()) -> boolean().
+await_boot_complete(WaitMs) when WaitMs =< 0 ->
+    boot_complete();
+await_boot_complete(WaitMs) ->
+    case boot_complete() of
+        true ->
+            true;
+        false ->
+            timer:sleep(?BOOT_POLL_MS),
+            await_boot_complete(WaitMs - ?BOOT_POLL_MS)
+    end.
+
+-doc """
 `bin/<name> rpc "Class selector [args…]"`'s thin-client entry point. Expects
-`init:get_plain_arguments/0` to be `[NodeStr, ClassStr, SelectorStr | Args]`
-(the launcher script resolves the target node name and word-splits the quoted
-entry). Runs in a hidden, loopback-only node the launcher already started
+`init:get_plain_arguments/0` to be `[NodeStr | Entry]`, `Entry` being the
+entry as words (launcher.sh word-splits it) or as the user's text
+(launcher.cmd, BT-5560); `entry_words/1` makes both `[ClassStr, SelectorStr |
+Args]`. Runs in a hidden, loopback-only node the launcher already started
 with `-sname`/`-hidden`/the release cookie; this function only resolves the
 target and calls `rpc_entry/3` on it.
 """.
 -spec rpc_client_main() -> no_return().
 rpc_client_main() ->
-    case init:get_plain_arguments() of
+    case rpc_client_words(init:get_plain_arguments()) of
         [NodeStr, ClassStr, SelectorStr | RestArgs] ->
             Node = list_to_atom(NodeStr),
             ClassBin = unicode:characters_to_binary(ClassStr),
@@ -264,7 +425,13 @@ rpc_client_main() ->
                     Node, ?MODULE, rpc_entry, [ClassBin, SelectorBin, Argv], ?RPC_CALL_TIMEOUT_MS
                 )
             of
+                {ok, Text} when is_binary(Text) ->
+                    %% Rendered on the target node by `rpc_entry/3` (BT-5377).
+                    io:put_chars([Text, $\n]),
+                    erlang:halt(0);
                 {ok, Value} ->
+                    %% A node still running launcher code from before BT-5377
+                    %% answers the raw value.
                     io:format("~tp~n", [Value]),
                     erlang:halt(0);
                 {script_exit, Code} ->
@@ -298,6 +465,11 @@ rpc_client_main() ->
             erlang:halt(2)
     end.
 
+-doc "`rpc`'s plain arguments: the node name, then the entry's words (`entry_words/1`).".
+-spec rpc_client_words([string()]) -> [string()].
+rpc_client_words([NodeStr | Entry]) -> [NodeStr | entry_words(Entry)];
+rpc_client_words([]) -> [].
+
 %%% ============================================================================
 %%% ping / stop — liveness and graceful shutdown over distribution
 %%% ============================================================================
@@ -305,7 +477,10 @@ rpc_client_main() ->
 -doc """
 `bin/<name> ping`'s Erlang-side entry point. Expects
 `init:get_plain_arguments/0` to be `[NodeStr]`. Exit code reflects the
-result — `0` for `pong`, `1` for `pang` (ADR 0125 §1.7).
+result — `0` for `pong`, `1` for `pang` (ADR 0125 §1.7), and also `1` while the
+node answers distribution but has not finished booting (`boot_complete/0`).
+A node on an older release without `boot_complete/0` is judged by its
+`init:get_status/0` instead (`ping_ready/2`).
 """.
 -spec ping_client_main() -> no_return().
 ping_client_main() ->
@@ -314,8 +489,16 @@ ping_client_main() ->
             Node = list_to_atom(NodeStr),
             case net_adm:ping(Node) of
                 pong ->
-                    io:format("~s is running (pong)~n", [NodeStr]),
-                    erlang:halt(0);
+                    %% Distribution answers well before the release has
+                    %% booted; only report `pong` once its classes are
+                    %% registered (BT-5406).
+                    Ready = ping_ready(
+                        rpc:call(Node, ?MODULE, boot_complete, [], ?PING_READY_TIMEOUT_MS),
+                        fun() -> rpc:call(Node, init, get_status, [], ?PING_READY_TIMEOUT_MS) end
+                    ),
+                    {Code, Device, Message} = ping_readiness(NodeStr, Ready),
+                    io:put_chars(Device, Message),
+                    erlang:halt(Code);
                 pang ->
                     io:format(standard_error, "~s is not running (pang)~n", [NodeStr]),
                     erlang:halt(1)
@@ -323,6 +506,42 @@ ping_client_main() ->
         _ ->
             erlang:halt(2)
     end.
+
+-doc """
+A node's readiness for `ping`, from its answer to `boot_complete/0`. A node
+on an older release, from before `boot_complete/0` (BT-5406), answers
+`undef`; its `init:get_status/0` (via `GetStatus`) is then classified the
+way `boot_complete/0` would, so it is not reported running while it is
+still booting or shutting down (BT-5744).
+""".
+-spec ping_ready(term(), fun(() -> term())) -> term().
+ping_ready({badrpc, {'EXIT', {undef, [{?MODULE, boot_complete, [], _} | _]}}}, GetStatus) ->
+    case GetStatus() of
+        {badrpc, _} = Error -> Error;
+        Status -> init_status_ready(Status)
+    end;
+ping_ready(Answer, _GetStatus) ->
+    Answer.
+
+-doc """
+What `ping` reports for `NodeStr`, a node that answered distribution, given
+its answer to `boot_complete/0`: `{ExitCode, Device, Message}`.
+""".
+-spec ping_readiness(string(), term()) ->
+    {0 | 1, standard_io | standard_error, unicode:chardata()}.
+ping_readiness(NodeStr, true) ->
+    {0, standard_io, io_lib:format("~s is running (pong)~n", [NodeStr])};
+ping_readiness(NodeStr, false) ->
+    {1, standard_error,
+        io_lib:format(
+            "~s is starting (not ready yet; its applications are still booting)~n", [NodeStr]
+        )};
+ping_readiness(NodeStr, Other) ->
+    %% e.g. `{badrpc, _}`: the node went away between the two calls, or
+    %% answered without a readiness check. Say so rather than calling it
+    %% "starting".
+    {1, standard_error,
+        io_lib:format("~s answered but its boot status is unavailable: ~tp~n", [NodeStr, Other])}.
 
 -doc """
 `bin/<name> stop`'s Erlang-side entry point. Expects

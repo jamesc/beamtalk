@@ -108,6 +108,68 @@ pub fn dep_root_for_source<'s>(
     }
 }
 
+/// Whether `dep_root`, a path dependency declared by (or below) a package
+/// fetched from git or a registry, stays inside that package's checkout
+/// `checkout_root` (BT-5402).
+///
+/// A fetched package is third-party code: a path dependency of its own that
+/// leaves its checkout (`path = "/home/me/x"`, `path = "../../.."`) would make
+/// the consumer read and compile an arbitrary directory on the user's
+/// machine. The one rule for that, shared by `beamtalk build`'s resolver
+/// (which refuses) and the offline walk (which skips). Path dependencies the
+/// root project declares are the user's own choice and are never checked.
+///
+/// Lexical on the normalized paths and, when both exist, again on the real
+/// paths, so a symlink committed inside the checkout cannot point out of it.
+#[must_use]
+pub fn path_dep_within_checkout(checkout_root: &Utf8Path, dep_root: &Utf8Path) -> bool {
+    let lexically_inside = normalize_path(dep_root).starts_with(normalize_path(checkout_root));
+    let really_inside = match (dep_root.canonicalize(), checkout_root.canonicalize()) {
+        (Ok(dep), Ok(root)) => dep.starts_with(root),
+        _ => true,
+    };
+    lexically_inside && really_inside
+}
+
+/// The first symbolic link under a fetched package's `checkout_root` (its
+/// `.git` directory aside) that resolves outside the checkout, or dangles.
+///
+/// The file-level half of [`path_dep_within_checkout`] (BT-5402): a committed
+/// `src -> /home/me/project/src` would otherwise compile an outside directory
+/// into the consumer with no path dependency at all. Returns the link's path
+/// relative to `checkout_root`.
+#[must_use]
+pub fn escaping_symlink_in_checkout(checkout_root: &Utf8Path) -> Option<Utf8PathBuf> {
+    let real_root = checkout_root.canonicalize().ok()?;
+    let mut pending = vec![checkout_root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = dir.read_dir_utf8() else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                let inside = path
+                    .canonicalize()
+                    .is_ok_and(|target| target.starts_with(&real_root));
+                if !inside {
+                    return Some(
+                        path.strip_prefix(checkout_root)
+                            .unwrap_or(path)
+                            .to_path_buf(),
+                    );
+                }
+            } else if file_type.is_dir() && !(dir == checkout_root && entry.file_name() == ".git") {
+                pending.push(path.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
 /// The directory holding a dependency's Beamtalk source: its `src/`, or the
 /// checkout root itself when it has no `src/`. A `stubs/` directory under the
 /// checkout root holds FFI stubs, not source, and is not part of it.
@@ -197,6 +259,11 @@ pub struct WalkOutcome {
     pub complete: bool,
 }
 
+/// A package queued by [`walk_dependencies`]: its root, its dependencies, the
+/// via-chain that reached it, and the checkout of the fetched package it sits
+/// in, if any (which bounds its path dependencies, BT-5402).
+type Pending = (Utf8PathBuf, DependencyMap, Vec<String>, Option<Utf8PathBuf>);
+
 /// The one breadth-first walk of a package's transitive dependency graph
 /// without network I/O. A dependency reached twice (a diamond) is visited
 /// once, by name, the first time it is seen. Path dependencies resolve
@@ -217,11 +284,10 @@ pub fn walk_dependencies<P: WalkPolicy>(
         complete: true,
     };
     let mut visited: HashSet<String> = HashSet::new();
-    // (declaring root, its dependencies, via-chain of the declaring package)
-    let mut queue: VecDeque<(Utf8PathBuf, DependencyMap, Vec<String>)> =
-        VecDeque::from([(project_root.to_path_buf(), direct, Vec::new())]);
+    let mut queue: VecDeque<Pending> =
+        VecDeque::from([(project_root.to_path_buf(), direct, Vec::new(), None)]);
 
-    while let Some((declaring_root, deps, via_chain)) = queue.pop_front() {
+    while let Some((declaring_root, deps, via_chain, fetched_scope)) = queue.pop_front() {
         for (name, spec) in deps {
             if !visited.insert(name.clone()) {
                 continue;
@@ -235,6 +301,21 @@ pub fn walk_dependencies<P: WalkPolicy>(
                         continue;
                     }
                 };
+            let child_scope = match &spec.source {
+                DependencySource::Path { .. } => fetched_scope.clone(),
+                DependencySource::Git { .. } | DependencySource::Registry { .. } => {
+                    Some(root.clone())
+                }
+            };
+            if let (DependencySource::Path { .. }, Some(scope)) = (&spec.source, &fetched_scope)
+                && !path_dep_within_checkout(scope, &root)
+            {
+                // `beamtalk build` refuses this graph; never read the
+                // directory outside the fetched package's checkout (BT-5402).
+                tracing::warn!(dep = %name, %root, "Path dependency of a fetched package leaves its checkout; skipping");
+                outcome.complete = false;
+                continue;
+            }
             if policy.skip_missing_checkout() && !root.is_dir() {
                 outcome.complete = false;
                 continue;
@@ -247,7 +328,7 @@ pub fn walk_dependencies<P: WalkPolicy>(
             if let Some(own) = own_dependencies.as_ref().filter(|own| !own.is_empty()) {
                 let mut child_chain = via_chain.clone();
                 child_chain.push(name.clone());
-                queue.push_back((root.clone(), own.clone(), child_chain));
+                queue.push_back((root.clone(), own.clone(), child_chain, child_scope));
             }
             outcome.dependencies.push(WalkedDependency {
                 name,
@@ -300,9 +381,11 @@ impl WalkPolicy for OfflinePolicy {
 /// Breadth-first; a dependency reached twice (a diamond) is visited once, by
 /// name, matching the CLI's single-version policy. Path dependencies resolve
 /// against the package that declared them; git and registry dependencies
-/// against `project_root`'s `_build/deps/`. Not sandboxed: a path dependency
-/// may point outside `project_root`, the same trust model as `beamtalk build`
-/// (`beamtalk.toml` is authored by the project owner).
+/// against `project_root`'s `_build/deps/`. A path dependency the project
+/// (or one of its own path dependencies) declares may point outside
+/// `project_root`, the same trust model as `beamtalk build`; one declared
+/// inside a fetched git or registry package may not leave that package's
+/// checkout, and is skipped ([`path_dep_within_checkout`]).
 #[must_use]
 pub fn discover_dependency_graph(
     project_root: &Utf8Path,
@@ -458,6 +541,80 @@ mod tests {
         assert_eq!(graph.found[0].root, base.join("a"));
         assert_eq!(graph.found[0].dependencies, ["b"]);
         assert_eq!(graph.found[1].root, base.join("b"));
+    }
+
+    /// BT-5402: the offline walk does not follow a fetched package's path
+    /// dependency out of its checkout, but does follow one inside it.
+    #[test]
+    fn a_fetched_packages_path_dependency_stays_in_its_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = utf8(&temp);
+        write_package(&base.join("victim"), "victim", "");
+        let app = base.join("app");
+        write_package(&app, "app", "");
+        let checkout = dependency_checkouts_dir(&app).join("evil");
+        write_package(
+            &checkout,
+            "evil",
+            &format!(
+                "victim = {{ path = '{}' }}\nsub = {{ path = 'sub' }}\n",
+                base.join("victim")
+            ),
+        );
+        write_package(&checkout.join("sub"), "sub", "");
+        let evil = (
+            "evil".to_string(),
+            DependencySpec {
+                name: "evil".to_string(),
+                source: DependencySource::Registry {
+                    version: "0.1.0".into(),
+                },
+            },
+        );
+
+        let graph = discover_dependency_graph(&app, DependencyMap::from([evil]));
+        let names: Vec<_> = graph.found.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["evil", "sub"]);
+        assert!(!graph.all_found);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn escaping_symlinks_in_a_checkout_are_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = utf8(&temp);
+        let checkout = base.join("_build/deps/evil");
+        fs::create_dir_all(checkout.join("src/inner")).unwrap();
+        fs::create_dir_all(checkout.join(".git")).unwrap();
+        fs::create_dir_all(base.join("outside")).unwrap();
+        std::os::unix::fs::symlink(checkout.join("src"), checkout.join("alias")).unwrap();
+        // `.git` is git's own, never compiled.
+        std::os::unix::fs::symlink(&base, checkout.join(".git/x")).unwrap();
+        assert_eq!(escaping_symlink_in_checkout(&checkout), None);
+        std::os::unix::fs::symlink(base.join("outside"), checkout.join("src/inner/out")).unwrap();
+        assert_eq!(
+            escaping_symlink_in_checkout(&checkout),
+            Some(Utf8PathBuf::from("src/inner/out"))
+        );
+    }
+
+    #[test]
+    fn path_dep_within_checkout_is_lexical_and_real() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = utf8(&temp);
+        let checkout = base.join("_build/deps/evil");
+        fs::create_dir_all(checkout.join("sub")).unwrap();
+        assert!(path_dep_within_checkout(&checkout, &checkout.join("sub")));
+        assert!(!path_dep_within_checkout(
+            &checkout,
+            &checkout.join("../../../x")
+        ));
+        assert!(!path_dep_within_checkout(&checkout, &base));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&base, checkout.join("out")).unwrap();
+            assert!(!path_dep_within_checkout(&checkout, &checkout.join("out")));
+        }
     }
 
     #[test]

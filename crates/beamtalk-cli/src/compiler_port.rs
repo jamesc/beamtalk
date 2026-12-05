@@ -16,14 +16,16 @@ pub const COMPILER_PORT_BIN_ENV: &str = "BEAMTALK_COMPILER_PORT_BIN";
 /// File name of the compiler port binary on this platform.
 #[must_use]
 pub fn compiler_port_file_name() -> String {
-    format!("beamtalk-compiler-port{}", std::env::consts::EXE_SUFFIX)
+    beamtalk_env::binary_file_name(COMPILER_PORT_NAME)
 }
+
+/// The compiler port binary's name, without the platform suffix.
+const COMPILER_PORT_NAME: &str = "beamtalk-compiler-port";
 
 /// The compiler port binary sitting in `bin_dir`, if it is a file.
 #[must_use]
 pub fn compiler_port_in(bin_dir: &Path) -> Option<PathBuf> {
-    let candidate = bin_dir.join(compiler_port_file_name());
-    candidate.is_file().then_some(candidate)
+    beamtalk_env::binary_in(bin_dir, COMPILER_PORT_NAME)
 }
 
 /// Resolve the compiler port binary: the `BEAMTALK_COMPILER_PORT_BIN`

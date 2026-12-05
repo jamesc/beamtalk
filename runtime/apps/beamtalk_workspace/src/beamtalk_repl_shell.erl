@@ -28,7 +28,7 @@ bindings while sharing access to actors and loaded modules.
     start_link/2,
     stop/1,
     eval/2,
-    eval_async/3,
+    eval_async/4,
     dispatch_async/5,
     eval_trace/2,
     interrupt/1,
@@ -42,6 +42,8 @@ bindings while sharing access to actors and loaded modules.
     lifecycle_state/1,
     lifecycle_state/2,
     session_idle_seconds/0,
+    eval_max_heap_mb/0,
+    eval_max_output_mb/0,
     enqueue_mutation/2,
     load_file/2,
     load_file/3,
@@ -63,12 +65,19 @@ bindings while sharing access to actors and loaded modules.
 -ifdef(TEST).
 -export([
     clear_bindings/1,
-    unload_module/2
+    unload_module/2,
+    spawn_eval_worker/1,
+    worker_down_error/2
 ]).
 -endif.
 
 %% Default time a detached session stays resumable (4 hours, the workspace idle timeout).
 -define(DEFAULT_SESSION_IDLE_SECONDS, 14400).
+%% BT-5418: per-evaluation limits, in MB (0 = unlimited).
+-define(DEFAULT_EVAL_MAX_HEAP_MB, 512).
+-define(DEFAULT_EVAL_MAX_OUTPUT_MB, 16).
+%% The last worker `spawn_eval_worker/1` started, and its heap limit.
+-define(LIMITED_WORKER_KEY, '$beamtalk_limited_eval_worker').
 %% Process-dictionary key for client-attachment bookkeeping. Kept out of the gen_server
 %% state tuple (every clause matches `{SessionId, State, Worker}`) and out of
 %% `beamtalk_repl_state` (an eval worker's returned snapshot overwrites it).
@@ -132,10 +141,15 @@ message: `{eval_done, Value, Output, Warnings}`, `{eval_error, Reason, Output,
 Warnings}`, or — when the expression called `Program exit:` in this connected
 session — `{eval_script_exit, Code, Output, Warnings}`, after which the
 session shell stops.
+
+`#{trace => true}` evaluates in trace mode (the streaming counterpart of
+`eval_trace/2`): the successful terminal is then
+`{eval_trace_done, Steps, Output, Warnings}` instead of `{eval_done, …}`; the
+error and `Program exit:` terminals are unchanged.
 """.
--spec eval_async(pid(), string(), pid()) -> ok.
-eval_async(SessionPid, Expression, Subscriber) ->
-    gen_server:cast(SessionPid, {eval_async, Expression, Subscriber}).
+-spec eval_async(pid(), string(), pid(), #{trace => boolean()}) -> ok.
+eval_async(SessionPid, Expression, Subscriber, Opts) ->
+    gen_server:cast(SessionPid, {eval_async, Expression, Subscriber, Opts}).
 
 -doc """
 Dispatch a class entry method with streaming output (ADR 0099 §3).
@@ -145,7 +159,7 @@ than compiling an expression, run `ClassName selector` against the live image wi
 `Argv` (the program arguments as a `List(String)`) on a session eval worker.
 `SelectorBin` keeps its trailing `:` for the arity-1 keyword (`main:`) form.
 
-Streaming and termination mirror `eval_async/3` exactly — the `Subscriber`
+Streaming and termination mirror `eval_async/4` exactly — the `Subscriber`
 receives `{eval_out, Chunk}` chunks, then one terminal `{eval_done, …}`,
 `{eval_error, …}`, or `{eval_script_exit, Code, …}` message — so a connected
 `Program exit: N` ends this session while the shared node stays up, and the
@@ -304,6 +318,79 @@ session_idle_seconds() ->
             end
     end.
 
+-doc """
+Spawn a monitored evaluation worker running `Fun`, under the workspace's
+per-evaluation limits (BT-5418): a heap of `eval_max_heap_mb/0` beyond the
+session state the worker is spawned holding, and an output budget of
+`eval_max_output_mb/0` (`beamtalk_eval_limits`).
+""".
+-spec spawn_eval_worker(fun(() -> term())) -> {pid(), reference()}.
+spawn_eval_worker(Fun) ->
+    HeapMb = eval_max_heap_mb(),
+    OutputMb = eval_max_output_mb(),
+    {Pid, _Ref} =
+        Spawned = spawn_monitor(fun() ->
+            ok = beamtalk_eval_limits:limit_heap(HeapMb),
+            ok = beamtalk_eval_limits:start_output_budget(OutputMb),
+            Fun()
+        end),
+    %% Which worker runs under which heap limit, for `worker_down_error/2`: a
+    %% worker spawned any other way (a connected `run`) has none.
+    put(?LIMITED_WORKER_KEY, {Pid, HeapMb}),
+    Spawned.
+
+-doc """
+The error worker `Pid`'s exit `Reason` is reported as. An interrupt
+demonitors the worker before killing it, so a `killed` worker that
+`spawn_eval_worker/1` started under a heap limit was most likely stopped by
+it (BT-5418), and the error says so as a likelihood: a kill arriving through a
+link exits the same way. A worker with no heap limit (a connected `run`)
+gets the plain crash error. (The output limit does not end the worker; its
+result carries that error.)
+""".
+-spec worker_down_error(pid(), term()) -> #beamtalk_error{}.
+worker_down_error(Pid, killed) ->
+    case get(?LIMITED_WORKER_KEY) of
+        {Pid, HeapMb} when HeapMb > 0 -> beamtalk_eval_limits:heap_limit_error(HeapMb);
+        _ -> eval_crashed_error(killed)
+    end;
+worker_down_error(_Pid, Reason) ->
+    eval_crashed_error(Reason).
+
+-spec eval_crashed_error(term()) -> #beamtalk_error{}.
+eval_crashed_error(Reason) ->
+    Err0 = beamtalk_error:new(eval_crashed, 'REPL'),
+    beamtalk_error:with_message(
+        Err0,
+        beamtalk_error:chars_to_binary(io_lib:format("Evaluation crashed: ~tp", [Reason]))
+    ).
+
+-doc """
+The heap one evaluation may use, in MB; `0` is unlimited (BT-5418). Application
+env `eval_max_heap_mb` of `beamtalk_workspace`, which the CLI sets from the
+project's `[eval] max-heap-mb`; 512 by default.
+""".
+-spec eval_max_heap_mb() -> non_neg_integer().
+eval_max_heap_mb() ->
+    limit_env(eval_max_heap_mb, ?DEFAULT_EVAL_MAX_HEAP_MB).
+
+-doc """
+The output one evaluation may write, in MB; `0` is unlimited (BT-5418).
+Application env `eval_max_output_mb` of `beamtalk_workspace`, from the
+project's `[eval] max-output-mb`; 16 by default (the MCP message
+limit).
+""".
+-spec eval_max_output_mb() -> non_neg_integer().
+eval_max_output_mb() ->
+    limit_env(eval_max_output_mb, ?DEFAULT_EVAL_MAX_OUTPUT_MB).
+
+-spec limit_env(atom(), non_neg_integer()) -> non_neg_integer().
+limit_env(Key, Default) ->
+    case application:get_env(beamtalk_workspace, Key) of
+        {ok, N} when is_integer(N), N >= 0 -> N;
+        _ -> Default
+    end.
+
 -ifdef(TEST).
 -doc "Clear all variable bindings for this session.".
 -spec clear_bindings(pid()) -> ok.
@@ -383,10 +470,11 @@ init({SessionId, Meta}) when is_map(Meta) ->
 
     %% Join class-removed notification group so this session is notified
     %% when a class is removed via Beamtalk code (ClassName removeFromSystem).
-    %% ensure_pg_started/0 mirrors beamtalk_object_class.erl — guarantees pg is
-    %% running before join so failures are real errors, not startup-race artefacts.
-    beamtalk_class_registry:ensure_pg_started(),
-    pg:join(beamtalk_repl_shells, self()),
+    %% The group is in pg's default scope (BT-5729: the class group is not, see
+    %% beamtalk_local_pg), so start that scope before joining, so a failure
+    %% here is a real error, not a startup-race artefact.
+    ok = beamtalk_local_pg:ensure_default_started(),
+    ok = pg:join(beamtalk_repl_shells, self()),
 
     %% BT-5084: trap exits so a supervisor `shutdown` (the `close` op) runs
     %% terminate/2, which kills a running eval worker instead of orphaning it.
@@ -399,7 +487,7 @@ handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed the worker process context so primitives that
         %% read it (Session current / Workspace currentSession) see this session.
         seed_session_context(Self, SessionId, SessionMeta),
@@ -411,7 +499,7 @@ handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed worker process context (same as the eval path).
         seed_session_context(Self, SessionId, SessionMeta),
         Result = beamtalk_repl_eval:do_eval_trace(Expression, State),
@@ -585,20 +673,30 @@ handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
 -doc "Async eval with streaming subscriber".
-handle_cast({eval_async, Expression, Subscriber}, {SessionId, State, undefined}) ->
+handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undefined}) ->
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
+    Trace = maps:get(trace, Opts, false) =:= true,
     touch_unattached(),
-    {WorkerPid, MonRef} = spawn_monitor(fun() ->
+    {WorkerPid, MonRef} = spawn_eval_worker(fun() ->
         %% ADR 0081: seed worker process context on the streaming path too
         %% so Session current behaves identically to the synchronous eval path.
         seed_session_context(Self, SessionId, SessionMeta),
-        Result = beamtalk_repl_eval:do_eval(Expression, State, Subscriber),
+        Result =
+            case Trace of
+                true -> beamtalk_repl_eval:do_eval_trace(Expression, State, Subscriber);
+                false -> beamtalk_repl_eval:do_eval(Expression, State, Subscriber)
+            end,
         Self ! {eval_result, self(), Result}
     end),
-    {noreply, {SessionId, State, {WorkerPid, MonRef, {async, Subscriber}}}};
+    From =
+        case Trace of
+            true -> {async_trace, Subscriber};
+            false -> {async, Subscriber}
+        end,
+    {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
 handle_cast(
-    {eval_async, _Expression, Subscriber}, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
+    {eval_async, _Expression, Subscriber, _Opts}, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     %% Already evaluating — reject concurrent eval
     Err = beamtalk_repl_errors:make(
@@ -621,6 +719,9 @@ handle_cast(
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
     {WorkerPid, MonRef} = spawn_monitor(fun() ->
+        %% BT-5418: not under the evaluation limits. A connected `run` is a
+        %% program, not an evaluation: its entry runs in its class process
+        %% and may write output for as long as it runs.
         seed_session_context(Self, SessionId, SessionMeta),
         Result = beamtalk_repl_eval:do_dispatch(
             ClassNameBin, SelectorBin, Argv, Subscriber, State
@@ -692,12 +793,7 @@ handle_info(
     {'DOWN', MonRef, process, WorkerPid, Reason},
     {SessionId, State, {WorkerPid, MonRef, From}}
 ) ->
-    Err0 = beamtalk_error:new(eval_crashed, 'REPL'),
-    Err1 = beamtalk_error:with_message(
-        Err0,
-        beamtalk_error:chars_to_binary(io_lib:format("Evaluation crashed: ~tp", [Reason]))
-    ),
-    reply_eval(From, {eval_error, Err1, <<>>, []}),
+    reply_eval(From, {eval_error, worker_down_error(WorkerPid, Reason), <<>>, []}),
     %% Apply any pending module removals that arrived while the
     %% worker was running.  No WorkerState is returned on crash.
     CleanState0 = drain_pending_removals(State),
@@ -1067,8 +1163,19 @@ announce_bindings_cleared(SessionId, Keys) ->
         Keys
     ).
 
--doc "Dispatch eval result to sync caller or async subscriber.".
+-doc """
+Dispatch eval result to sync caller or async subscriber. A trace-mode
+subscriber (`{async_trace, Subscriber}`) gets its success as
+`{eval_trace_done, Steps, Output, Warnings}`, so it can tell trace steps from
+a plain value.
+""".
 reply_eval({async, Subscriber}, Msg) ->
+    Subscriber ! Msg,
+    ok;
+reply_eval({async_trace, Subscriber}, {eval_done, Steps, Output, Warnings}) ->
+    Subscriber ! {eval_trace_done, Steps, Output, Warnings},
+    ok;
+reply_eval({async_trace, Subscriber}, Msg) ->
     Subscriber ! Msg,
     ok;
 reply_eval(From, {eval_done, Value, Output, Warnings}) ->

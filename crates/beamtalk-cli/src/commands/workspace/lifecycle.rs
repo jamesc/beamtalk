@@ -18,7 +18,7 @@ use super::epmd::{
     EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, EPMD_CONFLICT_MAX_RETRIES,
     EPMD_CONFLICT_RETRY_INTERVAL_MS, is_epmd_name_conflict, wait_for_epmd_deregistration,
 };
-use super::node_state::{is_node_running, workspace_node_may_be_live};
+use super::node_state::{is_node_running, recorded_process_alive, workspace_node_may_be_live};
 use super::process::start_detached_node;
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
@@ -284,9 +284,37 @@ pub fn get_or_start_workspace(
         if is_node_running(&node_info, Some(&workspace_id)) {
             return Ok((node_info, false, workspace_id)); // Existing node
         }
+        // A node of this workspace whose process is still alive but does
+        // not answer: keep its node.info (prune relies on it to spare the
+        // directory) and say so, rather than starting a second node that
+        // epmd would reject.
+        if recorded_process_alive(&node_info) {
+            return Err(miette!(
+                "Workspace '{workspace_id}' has a node (PID {}) that is still running but \
+                 does not answer on port {}. Run `beamtalk workspace stop {workspace_id} \
+                 --force` or end that process, then try again.",
+                node_info.pid,
+                node_info.port
+            ));
+        }
         // Stale node.info file - orphaned workspace detected
         eprintln!("Cleaning up orphaned workspace: {workspace_id}");
         cleanup_stale_node_info(&workspace_id)?;
+    }
+
+    // BT-5396 / BT-5398: a node of this name may still hold its epmd
+    // registration — one still exiting (a `stop` that just returned, a node
+    // killed a moment ago), or a live node from another HOME/BEAMTALK_HOME
+    // sharing this epmd. Give a dying node time to go; if the name is still
+    // taken, say so instead of timing out waiting for a PID file.
+    let node_name = beamtalk_workspace::workspace_node_name(&workspace_id);
+    if beamtalk_workspace::epmd::is_registered(&node_name).unwrap_or(false)
+        && wait_for_epmd_deregistration(&node_name, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS).is_err()
+        // Only a positive answer blames another node: a wait that ended on
+        // epmd query errors proves nothing, so try the start instead.
+        && beamtalk_workspace::epmd::is_registered(&node_name).unwrap_or(false)
+    {
+        return Err(node_name_in_use_error(&workspace_id, &node_name));
     }
 
     // Start new detached node, retrying if epmd still holds a stale registration
@@ -302,7 +330,6 @@ pub fn get_or_start_workspace(
         if attempt > 0 {
             // Wait for epmd to release the old registration before retrying.
             // Best-effort: proceed even if the wait times out.
-            let node_name = format!("beamtalk_workspace_{workspace_id}@localhost");
             let _ = wait_for_epmd_deregistration(&node_name, EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS);
             std::thread::sleep(Duration::from_millis(EPMD_CONFLICT_RETRY_INTERVAL_MS));
         }
@@ -327,6 +354,20 @@ pub fn get_or_start_workspace(
     Err(last_err.unwrap_or_else(|| {
         miette!("Failed to start workspace node after {EPMD_CONFLICT_MAX_RETRIES} attempts")
     }))
+}
+
+/// The error for a workspace whose node name another node already holds in
+/// epmd (BT-5396): typically a same-named workspace started under another
+/// `HOME`/`BEAMTALK_HOME` by another user or CI job on the same epmd.
+fn node_name_in_use_error(workspace_id: &str, node_name: &str) -> miette::Report {
+    let port = beamtalk_workspace::epmd::epmd_port();
+    miette!(
+        "Node name '{node_name}' is already in use: another node registered it with epmd \
+         (port {port}) and it did not go away within {EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS}s.\n\
+         A workspace named '{workspace_id}' is probably running under another HOME or \
+         BEAMTALK_HOME. Stop it, pick a different workspace name, or give each user or CI \
+         job its own epmd with ERL_EPMD_PORT."
+    )
 }
 
 /// Summary of a workspace for listing purposes.
@@ -389,13 +430,23 @@ impl std::fmt::Display for WorkspaceKind {
 }
 
 /// Running status of a workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceStatus {
     /// The workspace BEAM node is alive and reachable.
     Running,
     /// The workspace has no running BEAM node.
     Stopped,
+    // BT-5401: a stale workspace still has its `node.info` but nothing
+    // answers on the recorded port and its process is gone. `workspace stop`
+    // removes `node.info`, so a cleanly stopped workspace is never stale.
+    /// The node exited without `workspace stop` (killed or crashed); `prune` removes it
+    Stale,
+    // The recorded process is alive (same PID and start time) but its port
+    // is silent: hung, or wedged mid-shutdown. Not pruned (its directory is
+    // in use) and not restartable until it exits.
+    /// The node's process is alive but not answering; `stop --force` kills it
+    Unresponsive,
 }
 
 impl std::fmt::Display for WorkspaceStatus {
@@ -403,6 +454,8 @@ impl std::fmt::Display for WorkspaceStatus {
         match self {
             Self::Running => write!(f, "running"),
             Self::Stopped => write!(f, "stopped"),
+            Self::Stale => write!(f, "stale"),
+            Self::Unresponsive => write!(f, "unresponsive"),
         }
     }
 }
@@ -423,20 +476,28 @@ fn workspace_id_from_path(path: &Path) -> Option<String> {
     Some(id)
 }
 
-/// Probe a workspace node's liveness and opportunistically clean up stale files.
+/// Probe a workspace node's liveness.
 ///
-/// Returns `(Running, Some(NodeInfo))` if the node is alive,
-/// or `(Stopped, None)` if the node is not running or has no `node.info`.
-/// Stale `node.info` files are removed when the node is detected as stopped.
+/// Returns `(Running, Some(NodeInfo))` if the node answers on its port;
+/// `(Unresponsive, Some(NodeInfo))` if it does not but its recorded process
+/// is still alive ([`recorded_process_alive`]); `(Stale, None)` if a
+/// `node.info` is left and its process is gone (it died without
+/// `workspace stop`, which removes the file); or `(Stopped, None)` when there
+/// is no readable `node.info`.
+///
+/// The stale `node.info` is deliberately kept (BT-5401): it is the only
+/// record that the node died rather than being stopped, so deleting it here
+/// turned a crash into an ordinary `stopped` on the next listing. `prune`
+/// and the next start of the workspace remove it.
 fn probe_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<NodeInfo>) {
     match get_node_info(workspace_id) {
         Ok(Some(info)) if is_node_running(&info, Some(workspace_id)) => {
             (WorkspaceStatus::Running, Some(info))
         }
-        Ok(Some(_)) => {
-            let _ = cleanup_stale_node_info(workspace_id);
-            (WorkspaceStatus::Stopped, None)
+        Ok(Some(info)) if recorded_process_alive(&info) => {
+            (WorkspaceStatus::Unresponsive, Some(info))
         }
+        Ok(Some(_)) => (WorkspaceStatus::Stale, None),
         _ => (WorkspaceStatus::Stopped, None),
     }
 }
@@ -481,6 +542,46 @@ fn probe_release_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<u16
     }
 }
 
+/// A dev workspace whose `metadata.json` exists but cannot be read or
+/// parsed (a torn write, a permissions slip). [`list_workspaces`] reports it
+/// here instead of dropping it, so `workspace list` can warn about it and
+/// never claim there are no workspaces while one exists (BT-5787).
+#[derive(Debug, Clone, Serialize)]
+pub struct UnreadableWorkspace {
+    /// The workspace's directory name.
+    pub workspace_id: String,
+    /// The `metadata.json` that could not be read.
+    pub metadata_path: PathBuf,
+    /// The rendered read/parse error; it names `metadata_path`.
+    pub error: String,
+    /// What to do about it, when the error carries a hint (the corrupt-file
+    /// hint `workspace status` also gives, BT-5416).
+    pub help: Option<String>,
+}
+
+impl UnreadableWorkspace {
+    /// The stderr warning `workspace list` and `prune` give for it: the
+    /// error, then its `help:` line.
+    pub fn warning(&self) -> String {
+        let mut text = format!("warning: {}", self.error);
+        if let Some(help) = &self.help {
+            text.push_str("\n  help: ");
+            text.push_str(help);
+        }
+        text
+    }
+}
+
+/// Everything [`list_workspaces`] found.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceListing {
+    /// Readable workspaces and releases, sorted by ID.
+    pub workspaces: Vec<WorkspaceSummary>,
+    /// Workspaces whose `metadata.json` exists but could not be read, sorted
+    /// by ID. Not in `workspaces`: their project and creation time are unknown.
+    pub unreadable: Vec<UnreadableWorkspace>,
+}
+
 /// List all workspaces found in `~/.beamtalk/workspaces/`.
 ///
 /// Recognizes two kinds of directory (see [`WorkspaceKind`]): a dev
@@ -488,15 +589,18 @@ fn probe_release_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<u16
 /// bare REPL port file. A directory with neither is some other, unrelated
 /// thing (or leftover lock-file cruft `workspace_dir`/`acquire_workspace_lock`
 /// itself may create) and is silently skipped, exactly as before this
-/// function knew about releases at all.
-pub fn list_workspaces() -> Result<Vec<WorkspaceSummary>> {
+/// function knew about releases at all. A workspace whose `metadata.json`
+/// cannot be read is never skipped silently: it goes in
+/// [`WorkspaceListing::unreadable`] (BT-5787).
+pub fn list_workspaces() -> Result<WorkspaceListing> {
     let workspaces_dir = workspaces_base_dir()?;
 
     if !workspaces_dir.exists() {
-        return Ok(Vec::new());
+        return Ok(WorkspaceListing::default());
     }
 
     let mut summaries = Vec::new();
+    let mut unreadable = Vec::new();
 
     let entries = fs::read_dir(&workspaces_dir).into_diagnostic()?;
     for entry in entries {
@@ -511,9 +615,19 @@ pub fn list_workspaces() -> Result<Vec<WorkspaceSummary>> {
             continue;
         };
 
-        if path.join("metadata.json").exists() {
-            let Ok(metadata) = get_workspace_metadata(&workspace_id) else {
-                continue;
+        let metadata_path = path.join("metadata.json");
+        if metadata_path.exists() {
+            let metadata = match get_workspace_metadata(&workspace_id) {
+                Ok(metadata) => metadata,
+                Err(err) => {
+                    unreadable.push(UnreadableWorkspace {
+                        workspace_id,
+                        metadata_path,
+                        error: err.to_string(),
+                        help: err.help().map(|help| help.to_string()),
+                    });
+                    continue;
+                }
             };
 
             let (status, node) = probe_node_status(&workspace_id);
@@ -546,8 +660,12 @@ pub fn list_workspaces() -> Result<Vec<WorkspaceSummary>> {
 
     // Sort by workspace_id for stable output
     summaries.sort_unstable_by(|a, b| a.workspace_id.cmp(&b.workspace_id));
+    unreadable.sort_unstable_by(|a, b| a.workspace_id.cmp(&b.workspace_id));
 
-    Ok(summaries)
+    Ok(WorkspaceListing {
+        workspaces: summaries,
+        unreadable,
+    })
 }
 
 /// Outcome of [`prune_workspaces`].
@@ -568,6 +686,17 @@ pub struct PruneReport {
     /// never stops the rest of the run, so `removed` stays an accurate
     /// account of what was deleted.
     pub failed: Vec<PruneFailure>,
+    /// Workspaces in `removed` whose `metadata.json` was unreadable
+    /// (BT-5787): stopped, so prune removed them like any other.
+    pub removed_unreadable: Vec<String>,
+    /// Unreadable workspaces prune left in place: not corrupt but unreadable
+    /// (a read error), running, of unknown liveness, or outside the
+    /// `--project` filter (see [`UnreadableWorkspace::matches_project_filter`]).
+    pub kept_unreadable: Vec<UnreadableWorkspace>,
+    /// Workspaces outside a single-project `--project` directory filter that
+    /// `--nested` would have included (BT-5731), so a caller that matched
+    /// nothing can say why.
+    pub only_with_nested: usize,
 }
 
 /// One workspace [`prune_workspaces`] could not remove.
@@ -579,24 +708,149 @@ pub struct PruneFailure {
     pub error: String,
 }
 
-impl WorkspaceSummary {
-    /// Whether this row matches a `--project` filter: `needle` (already
-    /// lowercased) is a substring of the project path or the workspace ID.
-    pub(crate) fn matches_project_filter(&self, needle: &str) -> bool {
-        let path_hit = self
-            .project_path
-            .as_ref()
-            .is_some_and(|p| p.to_string_lossy().to_lowercase().contains(needle));
-        path_hit || self.workspace_id.to_lowercase().contains(needle)
+/// A parsed `--project` filter for `workspace list` and `prune`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectFilter {
+    /// Case-insensitive substring of the project path or workspace ID (the
+    /// lowercased needle).
+    Substring(String),
+    /// One project (BT-5731): matches workspaces whose project path is
+    /// exactly `root`, the canonical project root enclosing the canonical
+    /// directory `dir` the user named.
+    Project { root: PathBuf, dir: PathBuf },
+    /// `--nested`: the enclosing project `root` plus every project at or
+    /// below `dir`, compared by path components, so `/u/app` never matches
+    /// `/u/app2`.
+    Under { root: PathBuf, dir: PathBuf },
+}
+
+impl ProjectFilter {
+    /// Parse a `--project` value (BT-5423, BT-5731).
+    ///
+    /// Stored project paths are canonical and absolute, so a relative path
+    /// (`.`, `..`, `./app`, `sub/dir`) never matched as a substring. A value
+    /// written as a path (`.`/`..`, absolute, or containing a separator)
+    /// that names an existing directory is resolved the way a workspace
+    /// records its project: [`beamtalk_project::discover_project_root`] walks
+    /// up from it (as typed, made absolute) to the nearest directory holding
+    /// `beamtalk.toml` or `.beamtalk` (else the directory itself), and that
+    /// root is canonicalized. It matches that project only, so `--project .`
+    /// from a subdirectory means "this project". With `nested`, it also
+    /// matches every project at or below the directory (a parent of several
+    /// projects). Anything else (a bare word such as `myapp`) stays the plain
+    /// substring it always was.
+    ///
+    /// A path-like value that is not an existing directory is a substring
+    /// too, except with `nested` (which needs a directory) or `strict_paths`
+    /// (`prune`, where a typo must not delete other projects' workspaces):
+    /// both are errors.
+    pub(crate) fn parse(raw: &str, nested: bool, strict_paths: bool) -> Result<Self> {
+        let path = Path::new(raw);
+        let looks_like_path = raw == "."
+            || raw == ".."
+            || path.is_absolute()
+            || raw.contains('/')
+            || raw.contains(std::path::MAIN_SEPARATOR);
+        let resolved = looks_like_path.then(|| Self::resolve_dir(path)).flatten();
+        match resolved {
+            Some((dir, root)) if nested => Ok(Self::Under { root, dir }),
+            Some((dir, root)) => Ok(Self::Project { root, dir }),
+            None if nested => Err(miette!(
+                "--nested needs --project to name an existing directory, got '{raw}'"
+            )),
+            None if looks_like_path && strict_paths => {
+                Err(miette!("--project '{raw}' is not an existing directory"))
+            }
+            None => Ok(Self::Substring(raw.to_lowercase())),
+        }
+    }
+
+    /// `(canonical dir, canonical enclosing project root)` for an existing
+    /// directory, or `None`. Walks up before canonicalizing, the order
+    /// workspace creation uses, so a symlinked or junctioned component
+    /// resolves to the same project. A path with `..` is canonicalized first,
+    /// since walking up from `a/..` lexically would go the wrong way.
+    fn resolve_dir(path: &Path) -> Option<(PathBuf, PathBuf)> {
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().ok()?.join(path)
+        };
+        let dir = beamtalk_core::paths::canonicalize(&absolute)
+            .ok()
+            .filter(|p| p.is_dir())?;
+        let start: PathBuf = if path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            dir.clone()
+        } else {
+            // Drops `.` components, so `cwd/.` walks up from `cwd`.
+            absolute.components().collect()
+        };
+        let root = beamtalk_project::discover_project_root(&start);
+        let root = beamtalk_core::paths::canonicalize(&root).unwrap_or(root);
+        Some((dir, root))
+    }
+
+    /// The `--nested` form of a single-project filter, to tell a user whose
+    /// directory filter matched nothing that `--nested` would match more.
+    pub(crate) fn widened(&self) -> Option<Self> {
+        match self {
+            Self::Project { root, dir } => Some(Self::Under {
+                root: root.clone(),
+                dir: dir.clone(),
+            }),
+            Self::Substring(_) | Self::Under { .. } => None,
+        }
     }
 }
 
-/// Delete on-disk state for stopped dev workspaces.
+impl WorkspaceSummary {
+    /// Whether this row matches a `--project` filter.
+    pub(crate) fn matches_project_filter(&self, filter: &ProjectFilter) -> bool {
+        match filter {
+            ProjectFilter::Project { root, .. } => self.project_path.as_ref() == Some(root),
+            ProjectFilter::Under { root, dir } => self
+                .project_path
+                .as_ref()
+                .is_some_and(|p| p == root || p.starts_with(dir)),
+            ProjectFilter::Substring(needle) => {
+                let path_hit = self
+                    .project_path
+                    .as_ref()
+                    .is_some_and(|p| p.to_string_lossy().to_lowercase().contains(needle));
+                path_hit || self.workspace_id.to_lowercase().contains(needle)
+            }
+        }
+    }
+}
+
+impl UnreadableWorkspace {
+    /// Whether this workspace matches a `--project` filter. Its project path
+    /// is unreadable, so a substring matches its ID only, and a directory
+    /// filter matches only the workspace whose ID its resolved project root
+    /// hashes to (a dev workspace's ID is a hash of its project path) — so
+    /// `prune --project .` still cleans up the current project's corrupt
+    /// workspace. `--nested` cannot reach the projects below that root: their
+    /// paths are what is unreadable.
+    pub(crate) fn matches_project_filter(&self, filter: &ProjectFilter) -> bool {
+        match filter {
+            ProjectFilter::Project { root, .. } | ProjectFilter::Under { root, .. } => {
+                beamtalk_workspace::generate_workspace_id(root)
+                    .is_ok_and(|id| id == self.workspace_id)
+            }
+            ProjectFilter::Substring(needle) => self.workspace_id.to_lowercase().contains(needle),
+        }
+    }
+}
+
+/// Delete on-disk state for stopped and stale dev workspaces.
 ///
 /// `stop` leaves the workspace directory behind, so stopped entries
-/// accumulate in `workspace list` forever. Prune removes the directory
-/// (metadata, cookie, logs, stale `node.info`) for every stopped
-/// [`WorkspaceKind::Workspace`].
+/// accumulate in `workspace list` forever, as do stale ones whose node died
+/// (BT-5401). Prune removes the directory (metadata, cookie, logs, stale
+/// `node.info`) for every such [`WorkspaceKind::Workspace`].
 ///
 /// The workspace's zero-byte `.lock` file is deliberately left in place.
 /// Prune holds that lock while deleting, and unlinking a held `flock` file
@@ -611,15 +865,72 @@ impl WorkspaceSummary {
 /// and releases are only counted, never touched. With `dry_run`, nothing
 /// is deleted and `removed` names what would be. A per-workspace failure
 /// is recorded in [`PruneReport::failed`] and the loop carries on.
-pub fn prune_workspaces(dry_run: bool, project_filter: Option<&str>) -> Result<PruneReport> {
-    let needle = project_filter.map(str::to_lowercase);
+///
+/// A workspace whose `metadata.json` is corrupt (BT-5787) is pruned too
+/// when it is within the filter and certainly stopped: deleting its
+/// directory is exactly what its corrupt-metadata hint asks for. See
+/// [`prune_unreadable_one`] for the stricter checks it gets. Any other
+/// unreadable workspace lands in [`PruneReport::kept_unreadable`], never
+/// dropped silently.
+/// `nested` widens a directory `project_filter` from its enclosing project
+/// to every project at or below it (see [`ProjectFilter::parse`]).
+pub fn prune_workspaces(
+    dry_run: bool,
+    project_filter: Option<&str>,
+    nested: bool,
+) -> Result<PruneReport> {
+    let filter = project_filter
+        .map(|raw| ProjectFilter::parse(raw, nested, true))
+        .transpose()?;
+    let widened = filter.as_ref().and_then(ProjectFilter::widened);
     let mut report = PruneReport::default();
+    let listing = list_workspaces()?;
 
-    for ws in list_workspaces()? {
-        if needle
-            .as_deref()
-            .is_some_and(|needle| !ws.matches_project_filter(needle))
+    for ws in listing.unreadable {
+        // Only a corrupt file (the error `corrupt_metadata` built, the one
+        // with the delete-the-directory hint) is grounds to delete. A plain
+        // read failure (EACCES, a Windows sharing violation) may be
+        // transient, and nothing told the user to delete anything.
+        let corrupt = ws.help.is_some();
+        if !corrupt
+            || filter
+                .as_ref()
+                .is_some_and(|filter| !ws.matches_project_filter(filter))
         {
+            report.kept_unreadable.push(ws);
+            continue;
+        }
+        match prune_unreadable_one(&ws.workspace_id, dry_run) {
+            Ok(UnreadablePrune::Removed) => {
+                report.removed_unreadable.push(ws.workspace_id.clone());
+                report.removed.push(ws.workspace_id);
+            }
+            Ok(UnreadablePrune::Running) => {
+                report.skipped_running += 1;
+                report.kept_unreadable.push(ws);
+            }
+            Ok(UnreadablePrune::NodeUnknown) => report.kept_unreadable.push(ws),
+            // Rewritten since it was listed: a readable workspace now, for
+            // the next prune to judge by the ordinary rules.
+            Ok(UnreadablePrune::Readable) => {}
+            Err(err) => report.failed.push(PruneFailure {
+                workspace_id: ws.workspace_id,
+                error: err.to_string(),
+            }),
+        }
+    }
+
+    for ws in listing.workspaces {
+        if filter
+            .as_ref()
+            .is_some_and(|filter| !ws.matches_project_filter(filter))
+        {
+            if widened
+                .as_ref()
+                .is_some_and(|w| ws.matches_project_filter(w))
+            {
+                report.only_with_nested += 1;
+            }
             continue;
         }
         if ws.kind != WorkspaceKind::Workspace {
@@ -648,7 +959,11 @@ fn prune_one(workspace_id: &str, dry_run: bool) -> Result<bool> {
     // listing and deletion re-probes as running here and is spared.
     let _lock = acquire_workspace_lock(workspace_id)?;
     let (status, _) = probe_node_status(workspace_id);
-    if status == WorkspaceStatus::Running {
+    // A hung node's directory is still in use: spared like a running one.
+    if matches!(
+        status,
+        WorkspaceStatus::Running | WorkspaceStatus::Unresponsive
+    ) {
         return Ok(false);
     }
     if !dry_run {
@@ -657,6 +972,47 @@ fn prune_one(workspace_id: &str, dry_run: bool) -> Result<bool> {
         remove_workspace_dir_metadata_last(&workspace_dir(workspace_id)?)?;
     }
     Ok(true)
+}
+
+/// Outcome of [`prune_unreadable_one`].
+enum UnreadablePrune {
+    /// Removed (or, with `dry_run`, removable).
+    Removed,
+    /// Its node is running or unresponsive: spared.
+    Running,
+    /// Its `node.info` could not be read either, so whether its node is alive
+    /// is unknown: spared.
+    NodeUnknown,
+    /// Its `metadata.json` reads fine now (a concurrent start rewrote it).
+    Readable,
+}
+
+/// Prune one workspace listed with a corrupt `metadata.json`, under its lock.
+///
+/// Stricter than [`prune_one`], whose probe reads an unreadable `node.info`
+/// as stopped: whatever corrupted `metadata.json` (a torn disk, wrong
+/// ownership) may have made `node.info` unreadable too, and a live node's
+/// directory must never be deleted. So this removes the directory only when
+/// `node.info` is absent or names a dead node, and only while
+/// `metadata.json` is still unreadable under the lock.
+fn prune_unreadable_one(workspace_id: &str, dry_run: bool) -> Result<UnreadablePrune> {
+    let _lock = acquire_workspace_lock(workspace_id)?;
+    if get_workspace_metadata(workspace_id).is_ok() {
+        return Ok(UnreadablePrune::Readable);
+    }
+    match get_node_info(workspace_id) {
+        Err(_) => return Ok(UnreadablePrune::NodeUnknown),
+        Ok(Some(info))
+            if is_node_running(&info, Some(workspace_id)) || recorded_process_alive(&info) =>
+        {
+            return Ok(UnreadablePrune::Running);
+        }
+        Ok(_) => {}
+    }
+    if !dry_run {
+        remove_workspace_dir_metadata_last(&workspace_dir(workspace_id)?)?;
+    }
+    Ok(UnreadablePrune::Removed)
 }
 
 /// Remove a workspace directory, deleting `metadata.json` only after
@@ -820,6 +1176,31 @@ pub(crate) fn resolve_workspace_id_or_cwd(name_or_id: Option<&str>) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5787: an unreadable workspace's project is unknown, so a
+    /// `--project` directory matches it only through the ID that directory
+    /// hashes to — `prune --project .` still reaches the current project's
+    /// corrupt workspace, and no other directory does.
+    #[test]
+    fn unreadable_workspace_matches_a_project_dir_by_its_hashed_id() {
+        let project = tempfile::TempDir::new().unwrap();
+        let other = tempfile::TempDir::new().unwrap();
+        let ws = UnreadableWorkspace {
+            workspace_id: beamtalk_workspace::generate_workspace_id(project.path()).unwrap(),
+            metadata_path: PathBuf::from("metadata.json"),
+            error: "corrupt".into(),
+            help: None,
+        };
+        let parse = |raw: &str, nested| ProjectFilter::parse(raw, nested, false).unwrap();
+        let dir = |p: &Path, nested| parse(p.to_str().unwrap(), nested);
+
+        assert!(ws.matches_project_filter(&dir(project.path(), false)));
+        assert!(ws.matches_project_filter(&dir(project.path(), true)));
+        assert!(!ws.matches_project_filter(&dir(other.path(), false)));
+        let id_prefix = ws.workspace_id[..6].to_uppercase();
+        assert!(ws.matches_project_filter(&parse(&id_prefix, false)));
+        assert!(!ws.matches_project_filter(&parse("no-such-id", false)));
+    }
 
     /// Regression test: without care, `beamtalk run .` could write workspace
     /// metadata with a bare relative `project_path` of `"."` (see
@@ -1164,7 +1545,7 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         let pruner = std::thread::spawn(move || {
-            let report = prune_workspaces(false, Some("prune-lock-race"));
+            let report = prune_workspaces(false, Some("prune-lock-race"), false);
             let _ = tx.send(());
             report
         });
@@ -1229,7 +1610,7 @@ mod tests {
         fs::write(stuck.join("held"), b"x").unwrap();
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
 
-        let report = prune_workspaces(false, Some("prune-partial-failure")).unwrap();
+        let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert!(
             workspace_exists(&ws_id).unwrap(),
@@ -1238,15 +1619,57 @@ mod tests {
         assert!(
             list_workspaces()
                 .unwrap()
+                .workspaces
                 .iter()
                 .any(|ws| ws.workspace_id == ws_id),
             "the half-pruned workspace must stay listed"
         );
 
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let report = prune_workspaces(false, Some("prune-partial-failure")).unwrap();
+        let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.removed, vec![ws_id.clone()], "{report:?}");
         assert!(!workspace_dir(&ws_id).unwrap().exists(), "retry removes it");
+    }
+
+    /// BT-5731: `prune --project <dir>` prunes the project containing `dir`
+    /// only — from its root or a subdirectory. A parent of several projects
+    /// prunes none of them (and says `--nested` would) unless `--nested`.
+    #[test]
+    fn prune_project_dir_prunes_the_enclosing_project_only() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let _home = crate::commands::test_support::BeamtalkHomeOverride::new(tmp.path());
+        let parent = tmp.path().join("code");
+        let project = |name: &str| {
+            let root = parent.join(name);
+            fs::create_dir_all(root.join("src")).unwrap();
+            fs::write(
+                root.join("beamtalk.toml"),
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+            )
+            .unwrap();
+            let root = beamtalk_core::paths::canonicalize(&root).unwrap();
+            create_workspace_impl(&format!("prune-dir-{name}"), &root).expect("seed");
+            root
+        };
+        let app = project("app");
+        project("other");
+        let dry_run = |dir: &Path, nested: bool| {
+            prune_workspaces(true, Some(dir.to_str().unwrap()), nested).unwrap()
+        };
+
+        assert_eq!(dry_run(&app, false).removed, ["prune-dir-app"]);
+        assert_eq!(dry_run(&app.join("src"), false).removed, ["prune-dir-app"]);
+        let from_parent = dry_run(&parent, false);
+        assert!(from_parent.removed.is_empty(), "{from_parent:?}");
+        assert_eq!(from_parent.only_with_nested, 2);
+        assert_eq!(
+            dry_run(&parent, true).removed,
+            ["prune-dir-app", "prune-dir-other"]
+        );
+        assert!(
+            prune_workspaces(true, Some("./no-such-dir-xyz"), false).is_err(),
+            "a path that does not exist is an error, never a substring match"
+        );
     }
 
     /// BT-4374: `skipped_releases` counts only release rows inside the
@@ -1264,10 +1687,10 @@ mod tests {
         )
         .unwrap();
 
-        let report = prune_workspaces(true, Some("no-such-project")).unwrap();
+        let report = prune_workspaces(true, Some("no-such-project"), false).unwrap();
         assert_eq!(report.skipped_releases, 0, "release is outside the filter");
 
-        let report = prune_workspaces(true, Some("prune-release")).unwrap();
+        let report = prune_workspaces(true, Some("prune-release"), false).unwrap();
         assert_eq!(report.skipped_releases, 1, "release is inside the filter");
         assert!(report.removed.is_empty());
     }

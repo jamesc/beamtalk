@@ -207,7 +207,17 @@ handle_io_request_put_chars_mfa_non_binary_returns_buffer_test() ->
 io_capture_loop_forwards_chunk_to_subscriber_test() ->
     Self = self(),
     ReplyAs = make_ref(),
-    LoopPid = spawn(fun() -> beamtalk_io_capture:io_capture_loop(<<>>, Self) end),
+    LoopPid = spawn(fun() ->
+        beamtalk_io_capture:io_capture_loop(<<>>, Self, #{
+            owner => undefined,
+            bytes => unlimited,
+            owner_bytes => 0,
+            dropped => false,
+            over => false,
+            ref => make_ref(),
+            old_gl => group_leader()
+        })
+    end),
     try
         LoopPid ! {io_request, Self, ReplyAs, {put_chars, unicode, <<"hello">>}},
         ?awaitMessage({io_reply, ReplyAs, ok}, 1000),

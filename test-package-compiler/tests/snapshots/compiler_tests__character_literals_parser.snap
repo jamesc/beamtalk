@@ -21,6 +21,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "SPDX-License-Identifier: Apache-2.0",
@@ -30,6 +31,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Test character literal codegen - $a compiles to integer codepoint",
@@ -39,6 +41,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "===== Basic Character Literals =====",
@@ -48,6 +51,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -160,6 +164,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,

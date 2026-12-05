@@ -126,10 +126,45 @@ ops() ->
             read
         ),
         %% --- Tests ---
-        e(<<"test">>, beamtalk_repl_ops_dev, [], [<<"class">>, <<"file">>], always, execute),
-        e(<<"test-all">>, beamtalk_repl_ops_dev, [], [], always, execute),
+        %% BT-5728: `run` names a run `cancel-tests` can stop.
+        e(
+            <<"test">>,
+            beamtalk_repl_ops_dev,
+            [],
+            [<<"class">>, <<"file">>, <<"run">>],
+            always,
+            execute,
+            <<"`run`: an id that `cancel-tests` can stop the run by.">>
+        ),
+        e(
+            <<"test-all">>,
+            beamtalk_repl_ops_dev,
+            [],
+            [<<"run">>],
+            always,
+            execute,
+            <<"`run`: an id that `cancel-tests` can stop the run by.">>
+        ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
-        e(<<"load-tests">>, beamtalk_repl_ops_dev, [], [], compiler, execute),
+        e(
+            <<"load-tests">>,
+            beamtalk_repl_ops_dev,
+            [],
+            [<<"run">>],
+            compiler,
+            execute,
+            <<"`run`: an id that `cancel-tests` can stop the load by.">>
+        ),
+        %% Whoever may start a run may stop it, so `execute` like `test`.
+        e(
+            <<"cancel-tests">>,
+            beamtalk_repl_ops_dev,
+            [<<"run">>],
+            [],
+            always,
+            execute,
+            <<"Stop the `test`, `test-all` or `load-tests` request started with this `run` id.">>
+        ),
         %% --- Loading and workspace mutation ---
         e(<<"load-source">>, beamtalk_repl_ops_load, [<<"source">>], [], compiler, execute),
         e(
@@ -167,7 +202,7 @@ ops() ->
             <<"save-method">>,
             beamtalk_repl_ops_edit,
             [<<"class">>, <<"selector">>, <<"source">>],
-            [<<"author">>, <<"author_kind">>],
+            [<<"side">>, <<"author">>, <<"author_kind">>],
             compiler,
             execute,
             <<"Durably install a method; `source` is the body right of `=>`.">>
@@ -190,6 +225,47 @@ ops() ->
             execute
         ),
         e(<<"reload-file">>, beamtalk_repl_ops_edit, [<<"path">>], [], compiler, execute),
+        %% Structural refactors (BT-5728): the class and selector names travel as
+        %% params and are looked up, never spliced into an `eval` expression. Each
+        %% calls the primitive behind `removeSelector:`, `removeFromSystem`,
+        %% `renameTo:` and `renameSelector:to:`, so the capability class is that
+        %% primitive's (a method removal recompiles the class).
+        e(
+            <<"remove-method">>,
+            beamtalk_repl_ops_edit,
+            [<<"class">>, <<"selector">>],
+            [<<"side">>, <<"author">>, <<"author_kind">>],
+            compiler,
+            execute,
+            <<"`removeSelector:` on the class, or its metaclass with `side: class`.">>
+        ),
+        e(
+            <<"remove-class">>,
+            beamtalk_repl_ops_edit,
+            [<<"class">>],
+            [<<"author">>, <<"author_kind">>],
+            workspace,
+            execute,
+            <<"`removeFromSystem`; the file is deleted by a confirmed `flush`.">>
+        ),
+        e(
+            <<"rename-class">>,
+            beamtalk_repl_ops_edit,
+            [<<"class">>, <<"new_name">>],
+            [<<"author">>, <<"author_kind">>],
+            workspace,
+            execute,
+            <<"`renameTo:`; files move on a confirmed `flush`.">>
+        ),
+        e(
+            <<"rename-method">>,
+            beamtalk_repl_ops_edit,
+            [<<"class">>, <<"selector">>, <<"new_selector">>],
+            [<<"side">>, <<"author">>, <<"author_kind">>],
+            workspace,
+            execute,
+            <<"`renameSelector:to:` on the class, or its metaclass with `side: class`.">>
+        ),
         %% Workspace state (BT-5204): the Changes pane, flush and the workspace
         %% facts a client needs, shared by LiveView, MCP and wire clients. The
         %% findings snapshot is the `reload-findings` op below.
@@ -274,6 +350,37 @@ ops() ->
             <<"List a supervisor's children as drillable rows.">>
         ),
         e(<<"process-info">>, beamtalk_repl_ops_process, [<<"pid">>], [], always, read),
+        %% The supervision-tree snapshot (ADR 0092) and the cluster node list
+        %% (ADR 0126) as reads (BT-5728). `process-tree-system` is the
+        %% privileged whole-node view, runtime internals included, so it is not
+        %% `read`.
+        e(
+            <<"process-tree">>,
+            beamtalk_repl_ops_process,
+            [],
+            [],
+            always,
+            read,
+            <<"`ProcessNavigation default tree asDictionaries`: runtime plumbing filtered.">>
+        ),
+        e(
+            <<"process-tree-system">>,
+            beamtalk_repl_ops_process,
+            [],
+            [],
+            always,
+            execute,
+            <<"`ProcessNavigation system tree asDictionaries`: every process on the node.">>
+        ),
+        e(
+            <<"nodes">>,
+            beamtalk_repl_ops_process,
+            [],
+            [],
+            always,
+            read,
+            <<"Visible connected nodes, each with its `name` and shape-skew `skewCount`.">>
+        ),
         %% --- Reflection ---
         e(<<"describe">>, beamtalk_repl_ops_dev, [], [], always, read),
         e(<<"methods">>, beamtalk_repl_ops_dev, [<<"class">>], [], always, read),

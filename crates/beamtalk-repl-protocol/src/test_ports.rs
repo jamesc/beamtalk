@@ -26,3 +26,25 @@
 pub const fn closed_port() -> u16 {
     1
 }
+
+/// The port-file nonce every fake workspace node proves when a client sends
+/// `identify` (BT-5188). Write it to a test port file to make the fake pass
+/// the client's identity check. Shared by the async double in
+/// [`crate::test_support`] and the CLI's synchronous fakes (BT-5731).
+pub const FAKE_NONCE: &str = "fake-workspace-nonce";
+
+/// The `identity` reply a fake node proving `nonce` sends to `frame`, or
+/// `None` when `frame` is not an `identify` (BT-5731): the one answer every
+/// fake node gives.
+#[must_use]
+pub fn identity_reply_to(frame: &serde_json::Value, nonce: &str) -> Option<serde_json::Value> {
+    use crate::handshake::{TYPE_IDENTIFY, TYPE_IDENTITY, identity_proof};
+    if frame.get("type").and_then(serde_json::Value::as_str) != Some(TYPE_IDENTIFY) {
+        return None;
+    }
+    let challenge = frame
+        .get("challenge")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    Some(serde_json::json!({"type": TYPE_IDENTITY, "proof": identity_proof(nonce, challenge)}))
+}

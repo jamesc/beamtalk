@@ -145,20 +145,47 @@ pub fn workspace_exists(workspace_id: &str) -> Result<bool> {
 
 /// Get workspace metadata.
 pub fn get_workspace_metadata(workspace_id: &str) -> Result<WorkspaceMetadata> {
-    let metadata_path = workspace_dir(workspace_id)?.join("metadata.json");
-    let content = fs::read_to_string(&metadata_path).into_diagnostic()?;
-    if content.trim().is_empty() {
-        return Err(miette!(
-            "workspace metadata file is empty or corrupt: {}",
+    let dir = workspace_dir(workspace_id)?;
+    let metadata_path = dir.join("metadata.json");
+    let content = fs::read_to_string(&metadata_path).map_err(|err| {
+        miette!(
+            "cannot read workspace metadata file {}: {err}",
             metadata_path.display()
+        )
+    })?;
+    if content.trim().is_empty() {
+        return Err(corrupt_metadata(
+            miette!(
+                "workspace metadata file is empty or corrupt: {}",
+                metadata_path.display()
+            ),
+            &dir,
         ));
     }
     serde_json::from_str(&content).map_err(|err| {
-        miette!(
-            "workspace metadata file is empty or corrupt: {} ({err})",
-            metadata_path.display()
+        corrupt_metadata(
+            miette!(
+                "workspace metadata file is empty or corrupt: {} ({err})",
+                metadata_path.display()
+            ),
+            &dir,
         )
     })
+}
+
+/// `report` about a corrupt `metadata.json`, with a hint saying how to start
+/// the workspace afresh (BT-5416). `workspace list` and `prune` warn about a
+/// workspace they cannot read with this same hint (BT-5787), so it names its
+/// directory.
+fn corrupt_metadata(report: miette::Report, dir: &Path) -> miette::Report {
+    crate::diagnostic::with_help(
+        report,
+        format!(
+            "delete the workspace directory '{}' once it is stopped; the next \
+             `beamtalk run` or `beamtalk repl` in the project starts it afresh",
+            dir.display()
+        ),
+    )
 }
 
 /// Save workspace metadata.
@@ -580,6 +607,27 @@ mod tests {
         assert!(
             msg.contains("empty or corrupt"),
             "expected 'empty or corrupt' in error message, got: {msg}"
+        );
+
+        let _ = fs::remove_dir_all(&ws_dir);
+    }
+
+    /// BT-5416: a `metadata.json` cut short (the uat case) is an error with a
+    /// hint naming the workspace directory to delete.
+    #[test]
+    fn test_get_workspace_metadata_truncated_file_has_a_hint() {
+        let _guard = crate::commands::test_support::real_home_guard();
+        let ws_id = format!("test_cut_metadata_{}", std::process::id());
+        let ws_dir = workspaces_base_dir().unwrap().join(&ws_id);
+        fs::create_dir_all(&ws_dir).unwrap();
+        fs::write(ws_dir.join("metadata.json"), b"{\n  \"project_path\": \"/x").unwrap();
+
+        let err = get_workspace_metadata(&ws_id).unwrap_err();
+        assert!(err.to_string().contains("metadata.json"), "{err}");
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(
+            help.starts_with("delete the workspace directory") && help.contains(&ws_id),
+            "{help}"
         );
 
         let _ = fs::remove_dir_all(&ws_dir);

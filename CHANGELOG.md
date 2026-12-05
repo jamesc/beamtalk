@@ -2,6 +2,162 @@
 
 ## Unreleased
 
+- **Packages: a project class with the same name as a dependency's class is a build error (BT-5786).** Before, `beamtalk build` succeeded silently and at runtime one of the two classes replaced the other, so the project's code could run the dependency's class. `build`, `check` and `test` now fail with `Class 'Shared' in src/shared.bt is also defined by dependency 'other_dep' (other_dep@Shared)`, even if no code uses the name. Behaviour change: a project with such a clash stops building; rename the project's class, or remove the dependency. See `docs/beamtalk-packages.md` § Collision Detection.
+
+- **Behaviour change: a supervised `scope: #global` child whose name another node holds is announced, and `restartChild:` says so (BT-5729, ADR 0126).** The child still stays down, but each start that finds the name held announces the new `SupervisionChildNameHeld` event (`supervisor`, `childId`, `childClass`, `name`, `holderNode`) on `SystemAnnouncer current`: when the supervisor starts, on every restart and on `restartChild:`. While the name is held, `restartChild:` answers `Result error:` with kind `#name_registered` (its `details` name the holder's `node`) instead of `Result ok: nil`. A DynamicSupervisor pool child in the same situation answers the same error from `startChild` and is not announced as `SupervisionChildAdded`.
+
+- **Behaviour change: a `scope: #global` name conflict after a netsplit keeps the actor on the lower-named node (BT-5729, ADR 0126).** The resolver no longer compares start times, which come from different hosts' clocks and could keep the younger actor after clock skew or an NTP step. The survivor is now the registrant on the node whose name sorts lower, not the older actor. A Beamtalk actor still beats a process that is not one. During a rolling upgrade, nodes still on an older runtime resolve by start time.
+
+- **Fix: a DynamicSupervisor whose child class names its child (`withName:`, with or without `scope: #global`) starts it with the no-arg `startChild` (BT-5729).** `startChild:` and `startChild:name:`, which would give every child that one name, answer `#child_start_failed` with a hint that the child takes no args, instead of crashing with `undef`.
+
+- **Breaking (small): `Collection max` / `min` answer the later of two equal numbers (BT-5770).** All-number collections used to keep the first, while `Number>>max:` / `min:` and the dispatched fold for mixed or user-type collections keep the later; now the collection paths agree, so `#(3, 3.0) max` answers `3.0`, as `3 max: 3.0` does. Collections of Strings or Symbols are unaffected (equal ones are the same term), and so are user types, which already took the dispatched fold. `Comparable>>max:` / `min:` still keep the receiver on a tie.
+
+- **Internal: compiler and runtime leftovers from BT-5732 (BT-5770).** The in-place writing-fold guard checks its allowlist for every receiver kind, not only map-backed objects. `beamtalk_erlang_proxy:ffi_call_raised/9` is removed (only modules from before ADR 0153 called it, and the ABI gate refuses those), and `/10` accepts only `none` in its former snapshot slot. `docs/development/debugging.md` records why `FieldWriteOnPrivateScratch` is reported from `note_field_write` rather than `verify()`. The BT-5177 `JsonMappable asJson` test now fails without its fix. Compiler comments no longer describe class variables as current.
+
+- **Fix: a `/*` line in a class or protocol body no longer ends the body (BT-5782, #6056).** The `/*` covers only its own line, so the declarations after it stay in the class and the LSP outline (documentSymbol) still lists them. The same holds for a stray character at the start of a member line. A `///` doc comment above the `/*` line still documents the next declaration, and `build` still reports the one error. A column-0 line after the `/*` still ends the body.
+
+- **Tooling: `beamtalk fmt` keeps a binary-selector symbol's spelling (BT-5781, #6053).** `#+` and `#<=` are no longer rewritten to `#'+'` and `#'<='`; a quoted `#'+'` stays quoted. A bare one that would land directly before a `,` (`#(#+ , 1)`, `{#a -> #+ , 2}`) still prints quoted, since `#+,` reads as the one symbol `+,`; so do `#\`, a map-pattern key and a `uses:` selector list. See `docs/beamtalk-tooling.md`.
+
+- **Breaking: default `sort` orders by `<`, and `between:and:` checks both bounds (BT-5732, ADR 0116 BT-5732 addendum).** `List` and `Array` `sort` follow the same rule as `Collection` `max` / `min` (BT-5214): a list of only numbers, only Strings or only Symbols sorts as before, and anything else is sorted with a dispatched `<`, so a user type's `<` is used. A mix that cannot be ordered now raises instead of answering in Erlang term order: `#(3, nil) sort` raises `does_not_understand`, `#("a", #b) sort` raises `type_error`, and a list of Lists, Tuples or Booleans (which have no `<`) raises `does_not_understand`. A `<` answering a non-Boolean raises `type_error`. `sort:` with a block, `Dictionary` and `Set` order are unchanged. `Number>>between:and:` and the `Comparable` provision now evaluate both comparisons, so `5 between: 10 and: nil` raises instead of answering `false`. Migration: to keep a term-order or mixed-kind order, or to sort elements with no `<`, pass a block (`pairs sort: [:a :b | a first <= b first]`). The 0.7.0 BT-5214 entry's advice to use default `sort` as a term-order escape hatch no longer applies.
+
+- **Tooling: `workspace list` and `workspace prune` match the enclosing project for `--project <dir>`; `--nested` widens it (BT-5731, #6019).** `--project .` now resolves like a workspace records its project (the nearest `beamtalk.toml` or `.beamtalk` directory above the path), so it works from a subdirectory and no longer matches every project below a parent directory. `--nested` also matches projects at or below the directory. Behaviour change: `prune --project <path>` for a path that does not exist is an error instead of a substring match.
+
+- **Tooling: `workspace attach` states that each shell has its own session (BT-5733, #6012).** It prints one line on connect (also in `--help`) saying `x := ...` stays in that shell, and that `Workspace bind: x as: #name` shares a value with other shells.
+
+- **Tooling: the LSP bounds package-root preload retries and rechecks other files when a broken file adds a class (BT-5731, #6015).** A root whose preload keeps failing is retried up to 3 times, then you get one warning and it is not walked again until a `.bt` file under it changes or is saved, or any `beamtalk.toml` changes. Adding a class to a file that does not parse now rechecks the other open files.
+
+- **Tooling: `beamtalk fmt` keeps a comment's exact prefix and a map-pattern default's number spelling (BT-5726, #6017, #6014).** `//// banner`, `//! note` and `//-----` are no longer rewritten to `// // banner`, `// ! note` and `// -----`; `//note` is still normalised to `// note`. `#{?#port => port = 16r50}` no longer makes `fmt` refuse the file with a changed number spelling.
+
+- **Language: `Result ok:` / `Result error:` arms cover their variant only when the nested pattern matches every value (BT-5725, #6018).** `r match: [Result ok: 0 -> ...; Result error: _ -> ...]` is now a non-exhaustive-match error; add `Result ok: v` or `_`. A type pattern such as `Result ok: n :: Integer` covers the variant only when the scrutinee's type guarantees it. The `matchExhaustive:` message now lists `List` and `Result`. See `docs/beamtalk-language-features.md`.
+
+- **Runtime: an actor that overrides `printString` shows that text in the REPL, MCP `evaluate` and a release's `rpc` (BT-5649, #6003).** An actor without an override still shows `Actor(Class, pid)`, as do dead actors, timeouts and errors.
+
+- **Fix: the REPL reads piped input consistently (BT-5753, BT-5764, #6002, #6008).** With piped stdin the answer is printed on its own line after the `> ` prompt (`> \n2`, not `> 2`), and `[y/N]` confirmations and `Console readLine` prompts read from the same line reader, so `\r\n` and `\r` line endings no longer produce an empty answer or swallow later input.
+
+- **Fix: the REPL node and the detached workspace node start outside the project directory (BT-5756, BT-5757, #6009).** On Windows an epmd started by the node held the project directory open and blocked removing it. The node switches into the project first, so relative paths behave as before.
+
+- **Fix: a detached workspace node no longer inherits the caller's file descriptors (BT-5739, #6011).** This fixes an intermittent hang of a piping caller on macOS.
+
+- **Fix: the registry index swap retries on transient Windows errors (BT-5651, #6004).** A handle open in the cache no longer makes `beamtalk repl` or `beamtalk-mcp --start` fail with "Access is denied".
+
+- **Fix: release launcher `bin/<name>` signal handling, cookie length and `ping` (BT-5744, #6013).** `stop`, `ping` and `rpc` forward Ctrl-C/TERM/HUP to `erl` with or without `RELEASE_COOKIE`, then die of the signal. A `RELEASE_COOKIE` over 255 characters is refused with exit 2. `ping` against a release built before `boot_complete/0` asks `init:get_status/0` instead of failing. A WebSocket whose pre-auth slot was evicted while it authenticated is still promoted. See `docs/development/remote-access.md`.
+
+- **Fix: `install.sh` resolves `latest` from the github.com redirect, not the rate-limited API (BT-5761, #5999).** The GitHub API remains the fallback. `install.sh` also stops recording other packages' files for a bare directory entry in an older manifest (BT-5744, #6013). See `docs/beamtalk-installation.md`.
+
+- **Internal: release publishing goes only through `promote.yml` (BT-5394, #6000).** The `interim-*` jobs and the `legacy` `RELEASE_PUBLISH_MODE` are removed; any value other than `promote` still stops every publish. See `docs/development/releasing.md`.
+
+## 0.7.0 — 2026-12-03
+
+### Highlights
+
+0.7.0 removes class-side state, tightens ordering and extension rules, and hardens Windows, the workspace and the release pipeline. The headline changes:
+
+- **Class-side state is gone (ADR 0153).** `classState:`, class-side `self.x`, `classVarNames` and `ClassBuilder classVars:` are removed. A class method runs in the caller unless its selector is process-bound. `PersistentTerm` is the stdlib helper for values that are expensive to build.
+- **Stricter rules.** Cross-file `>>` extension methods are removed (ADR 0152), block comments (`/* */`) are removed, and a number or a `String`/`Symbol` is no longer ordered against another kind (ADR 0116 addendum).
+- **Richer patterns and type checks.** List patterns (`#(h | t)`), optional map keys (`?key => v`), nested type patterns, a check of every `^` return path, and enforced `\` / `&` parameter types and type-parameter bounds.
+- **Clusters over TLS (ADR 0126).** Release nodes can cluster across hosts over TLS distribution with peer verification; the launcher and `Node connect:` check the setup (CA on each side, no hostname-check override, TLS 1.2 or 1.3 only).
+- **Safer workspace and LiveView.** Git and reload operations are confined to the project root, access classes are enforced on every transport, the LiveView front reads the workspace cookie from a file, and class installs and `save_method` take a per-class lock so concurrent edits no longer lose methods.
+- **Windows.** The CLI honours `HOME`. A detached workspace node no longer holds a piping caller's stdout and stderr, the node reports its port under any `HOME`, and `beamtalk release --output` can replace a stopped release because epmd starts outside it. `rpc` and `eval` arguments with `& | < > " ; !` pass through verbatim, `clean --all` removes `_build/`, and `install.sh` checks `--prefix` before downloading.
+- **Tooling.** `--format json` for `beamtalk test`, `build`, `deps list` and `check`; per-evaluation heap and output limits in the workspace; `beamtalk agents refresh` / `check`; `beamtalk-lsp` and `beamtalk-mcp` fixes, including no leaked BEAM processes when the LSP exits; a release's `rpc` prints Beamtalk values as the REPL does, and edge and nightly builds report their real version.
+- **Release pipeline.** Publishing fails closed, promotion is bound to the tested bytes, the VS Code Marketplace publish has an owner switch (`VSCODE_MARKETPLACE`), and the rolling `nightly`/`edge` tag moves even when workflows changed.
+
+### Breaking changes
+
+Each entry under "All changes" carries the detail, the migration and the BT/ADR references. Search for these prefixes: `Breaking`, `Breaking (native API)`, `Removed`, `Behaviour change`, `Changed`. The main ones:
+
+- Class-side state: `classState:`, `late classState:`, class-side `self.x`, `performLocally:withArguments:`, `classVarNames`, `ClassBuilder classVars:` and the class-variable runtime modules are removed (ADR 0153).
+- Cross-file `>>` extension methods are removed (ADR 0152). Block comments are removed. Protocol `extending:` is removed.
+- A number is not ordered against a non-number, and a `String` or `Symbol` is not ordered against another kind; `Collection` `max` / `min` honour comparison hooks.
+- Class methods that are ADR 0084 runtime funs run in the caller.
+- `-proto_dist inet_tls` alone no longer counts as TLS distribution, and `RELEASE_DISTRIBUTION=tls` is stricter.
+- Wire ops: `clone` is removed. Git, reload and access-class checks now apply on every transport.
+- The `PersistentTerm` / `JsonMappable` changes (BT-5191), and the removed `beamtalk fmt --check` stub and `beamtalk test --full-traces` alias.
+- On Windows the CLI uses `HOME` for `~/.beamtalk`; stop workspaces started by an older CLI first, or set `BEAMTALK_HOME`.
+
+### All changes
+
+- **Fix: `beamtalk repl` and `workspace attach` read piped stdin on every platform (BT-5562, BT-5563, BT-5661, BT-5702, #5995).** Input that is not a terminal is read line by line: a line ends at `\n`, `\r\n` or a lone `\r`, and end of input acts as Ctrl-D. Behaviour change: `echo expr | beamtalk repl` now evaluates `expr` on every platform; before, it started the workspace and exited without evaluating. This fixes Windows sessions driven without a pty that printed only the banner.
+
+- **Fix: a file-scoped test run matches a loaded class across drive-letter spellings on Windows (BT-5664, #5993).** `c:/proj/test/x.bt` and `C:\proj\test\x.bt` now name the same file, so the MCP `test` tool's `file` argument finds the class. A different drive still does not match.
+
+- **Fix: `beamtalk release --output` refuses a home directory set through `HOME` on Windows too (BT-5674, #5992).** Both `HOME` and the OS profile directory are protected, so neither can be named as a release directory.
+
+- **Fix: `install.sh` names a `--prefix` below a regular file in native Windows form (BT-5751, #5994).** The "cannot create install prefix" error now shows the full prefix as a Windows path, including a prefix typed with backslashes.
+
+- **Fix: `removeFromSystem`, a user's first class load and a module that gains a class take the class edit lock (BT-5743, #5989).** A method save that was already past its source read can no longer load a removed class back. A first load that races a protocol reload is recompiled from its stored source against the reloaded protocol, so it ends with the new provisions. A recompile that fails leaves the class on its loaded provisions and logs a warning.
+
+- **Fix: `beamtalk_fifo_lock` admits one holder at a time (BT-5745, #5988).** A caller descheduled between taking its queue position and inserting could enter while another held the lock. This was the intermittent `PersistentTerm at:ifAbsentPut:` double store, and it also affected the supervisor, class-registry and shadow-flag locks.
+
+- **Fix: a damaged reused build output or registry cache is rebuilt or re-cloned (BT-5730, #5984).** Before `rebar3 compile`, a native dependency's `ebin/` file that no longer matches the digest recorded after the last good build is removed so rebar3 rebuilds it (a truncated dependency `.beam` used to survive and fail to load with `badfile`). A Beamtalk `.beam` with no recorded digest is trusted only if it is a whole, well-formed BEAM container. Every registry cache read (`deps`, `registry site`, `publish`) recovers from a corrupt entry by re-cloning; a permission error is reported as is.
+
+- **Fix: `workspace logs --follow` prints the last 10 existing lines before streaming, like `tail -f` (BT-5734, #5983).** A quiet workspace used to print nothing.
+
+- **Fix: every class install path takes the class edit lock (BT-5724, #5985).** File load, REPL class definitions, `save-class`, new class, reload (`Workspace load:`, `reload-file`, `:reload`, `:sync`, flush), protocol load and fan-out, protocol provision, and rename/move/rewrite now serialise per class, so a save that lands during a reload is no longer overwritten. A persistent `not_purged` after a racing load is reported as a `load_error` naming the class, module and processes still running the old code.
+
+- **Changed: git and reload ops are confined to the project root, and access classes are enforced on every transport (BT-5727, #5981).** For a project in a subdirectory of a larger repository, `git-status` and `git-log` are limited to the project, client paths are relative to the project root and checked symlink-aware, `git-diff` and `git-revert-file` accept only a path `git-status` reports, and `git-commit` is refused while a change outside the project is staged. `reload-file` resolves against the project root, not the node's cwd. The WebSocket `auth` message may narrow the grant with `"access": [...]`, and the check runs on every op. See `docs/repl-protocol.md`.
+
+- **Changed: the LiveView front reads the workspace cookie from a file (BT-5730, #5982).** `BT_WORKSPACE_COOKIE_FILE` names the file (`bin/server <id>` and the desktop broker point it at the workspace's private `cookie`); `BT_WORKSPACE_COOKIE` is still accepted but moved out of the OS environment at startup. An unusable cookie file fails the attach and `/readiness` reports `cookie_unreadable`. See `docs/development/environment-variables.md`.
+
+- **Fix: LiveView attach honours `ERL_EPMD_PORT` (BT-5652, #5974).** The readiness probe checked port 4369 only, so it reported `epmd_absent` under a private epmd.
+
+- **Fix: `beamtalk doctor --dev` cannot hang (BT-5700, #5979).** The `rustc --version` probe is bounded by a timeout.
+
+- **Changed: stricter TLS distribution check (BT-5730, #5980).** `RELEASE_DISTRIBUTION=tls` and `Node connect:` now require a CA on each side, refuse a client `server_name_indication` or `customize_hostname_check` override, allow only `tlsv1.2` and `tlsv1.3` in `versions`, and (launcher preflight, Unix) refuse a private key file readable by other users. The launcher reports every problem in one run. See `docs/development/deploying.md`.
+
+- **Fix: `System getEnv:` and `getEnv:default:` round-trip non-ASCII values (BT-5737, #5975).** A value above U+00FF raised a type error (seen on Windows), and names and values reached the OS as UTF-8 bytes read as Latin-1.
+
+- **Fix: Windows (BT-5560, BT-5561, BT-5549, #5973, #5972, #5971).** The release `bin/<name>.cmd` passes `rpc` and `eval` arguments containing `& | < > " ; !` through verbatim. `clean --all` removes the whole `_build/` when no other process holds its lock. `install.sh` checks `--prefix` is writable before downloading and names it in native and Git Bash form.
+
+- **Fix: `beamtalk-lsp` leaves no late BEAM behind on exit (BT-5629, #5970).** A spawn gate is closed before the exit kill, so a probe thread that is slow to start its next `erl` cannot outlive the server.
+
+- **Internal: release publishing (BT-5714, BT-5713, BT-5740, BT-5742, #5968, #5969, #5978, #5986).** `RELEASE_PUBLISH_MODE` fails closed (legacy is an explicit opt-in), `promote` checks the release against the uat Gate run's own manifest, the VS Code Marketplace publish has an owner switch (`VSCODE_MARKETPLACE`), and the rolling release is published when `GITHUB_TOKEN` cannot move the tag. See `docs/development/releasing.md`.
+
+- **Changed: on Windows the CLI honours `HOME` for `~/.beamtalk`.** The CLI, MCP and LSP now resolve the home directory the same way as the runtime on every platform: `HOME`, then `USERPROFILE`, then the OS profile folder. Before, the Windows CLI used the profile folder and ignored `HOME`, so under Git Bash or an isolated `HOME` its workspace registry, `list`, `prune` and `logs` used a different `.beamtalk` from the one you pointed it at. If you set `HOME` on Windows, workspaces started by an older CLI stay under `%USERPROFILE%\.beamtalk`: stop them first, or set `BEAMTALK_HOME` to that folder to keep it. An empty `HOME` now falls back to `USERPROFILE` in the runtime too.
+
+- **Fix: a warning for a nested map-pattern key no closed shape names (BT-5361, #5960).** A map pattern nested in a tuple, list or `Result` position now warns "can never match" for a key the closed shape does not name, as a top-level map pattern already did. Open shapes and valid keys stay silent.
+
+- **Fix: no spurious "this clause cannot match" compile warnings (BT-5420, BT-5590, #5950, #5962).** A typed send to a tagged-map receiver, an operator guard on an untyped receiver and an inlined conditional on a provably-Boolean condition no longer emit an unreachable clause, so a live compile does not print `no_file: Warning: this clause cannot match` and 15 stdlib modules compile without `beam_core_to_ssa` shadow warnings. A live node (workspace, or a release with `include-compiler = true`) logs compile warnings through OTP logger naming the module instead of printing to its console.
+
+- **Fix: `beamtalk new --app` passes its own `beamtalk test` (BT-5370, #5950).** The scaffolded `MainTest` checks `Main respondsTo: #run` instead of calling `Main new` on an `Object subclass:`.
+
+- **Fix: the LiveView IDE saves a class-side method on the class side (BT-5421, #5950).** The `save-method` op takes an optional `side` (`instance` by default, or `class`; anything else is `invalid_argument`), and the method editor sends the open tab's side. A `class`-headed source without `side` `class` is refused instead of being installed on the instance side. See `docs/repl-protocol.md`.
+
+- **New: `--format json` for `beamtalk test`, `build`, `deps list` and `check` (BT-5386, BT-5387, BT-5388, BT-5511, #5944, #5949).** JSON goes to stdout only, human text to stderr, exit codes unchanged. Schemas are in `docs/cli-json-output.md`. Every diagnostic record in `build --format json` gains a `notes` array (`[]` when none), and provision diagnostics now carry their real `code` with the "while flattening into …" note kept out of `message` (BT-5512).
+
+- **Fix: CLI contract bugs found by uat (BT-5371, BT-5392, BT-5395, BT-5400, BT-5472, BT-5493, BT-5494, #5937, #5946).** `-v`/`-vv` tracing goes to stderr, so it no longer corrupts `--format json`. `workspace logs --level` filters JSON log lines without `--log-format json`. `workspace list --status` and `workspace logs --level` reject a bad value as a usage error (exit 2). `registry site` validates the index before creating `--output`. Error messages are not wrapped at 80 columns when stderr is not a terminal.
+
+- **Fix: workspace lifecycle (BT-5396, BT-5398, BT-5401, BT-5422, BT-5423, #5943).** A detached workspace node honours `ERL_EPMD_PORT`, and `start` fails fast with "Node name … is already in use" when the name is still held. `workspace stop` waits (up to 30s) until the node has exited and epmd has dropped its name, so `create` straight after `stop` works. A crashed workspace is reported `stale` (`workspace list --status stale`, removed by `prune`), and one whose process is alive but whose port does not answer is `unresponsive` (spared by `prune`; `stop --force` kills it). `bin/server <id>` no longer fails with "Could not read node_name". `workspace list --project .` matches a path that names a directory. See `docs/cli-workspace.md`.
+
+- **Fix: `workspace logs` after `create --background` shows the startup lines, and `logs | head` no longer panics (BT-5507, #5951, #5957).** The REPL `health` op syncs the file log before it answers, so every line logged before a healthy answer is in `workspace.log` (see `docs/repl-protocol.md`). A closed stdout is a quiet exit 0.
+
+- **New: per-evaluation heap and output limits in the workspace (BT-5418, #5952).** An evaluation that exceeds the heap limit (default 512 MB) or the output limit (default 16 MB) stops with a structured `resource_limit` error naming the limit and how to raise it, and the workspace keeps answering. `beamtalk run --connect` is unlimited. The limits are configurable in `beamtalk.toml` (see `docs/beamtalk-packages.md`).
+
+- **Fix: corrupt or unwritable build state is recovered or explained (BT-5416, BT-5417, BT-5447, #5945).** `build` rebuilds a `.beam` in `_build` whose hash no longer matches. A corrupt `beamtalk.lock`, git-registry cache entry or workspace `metadata.json`, and a read-only project, each get an error with a hint naming what to delete or make writable.
+
+- **Fix: `beamtalk run .` passes the caller's environment, `deps add` pins the dependency closure, and `run .` and `build` share the build cache (BT-5389, BT-5390, BT-5391, #5947).** `PORT=4517 beamtalk run .` reaches the service (boot variables such as `ERL_FLAGS`, `ERL_LIBS` and the cookie-home variables are held back; see `docs/beamtalk-tooling.md`). `deps add` locks every git or registry package in the closure, restoring `beamtalk.toml` and `beamtalk.lock` if anything fails. The incremental sidecars no longer miss each other's entries.
+
+- **Fix: `deps` and `build` harden git URL, git ref and path-dependency inputs (BT-5399, BT-5402, BT-5403, BT-5405, BT-5425, #5942).** A package fetched from git or a registry cannot declare a path dependency outside its own checkout (including through a symlink), and a `-`-leading `ssh://` or scp-style host or user is refused before git runs.
+
+- **Fix: concurrent `save_method` on one class no longer loses methods (BT-5415, #5941).** Edits to one class are serialised per class (`beamtalk_workspace_class_lock`). A flush's staging files are cleaned up on SIGTERM (BT-5409) and are kept under `_build/flush-staging/` rather than in the source tree (BT-5648, #5961).
+
+- **Fix: a release's `ping` waits for boot, and `rpc` resolves the release's own classes (BT-5406, BT-5408, #5940).** `bin/<name> ping` exits 1 with "is starting" until the release's classes are registered, and `rpc` waits (up to 60 s) for the same condition. An unknown class in a release no longer gets the REPL hint. See `docs/beamtalk-tooling.md`.
+
+- **Fix: Windows (BT-5376, BT-5381, BT-5658, #5939, #5958, #5963).** A detached workspace node no longer holds a piping caller's stdout and stderr, so `beamtalk run .` and `beamtalk-mcp --start` return. `beamtalk release --output` can replace a stopped release in place because epmd starts from outside the release directory. The workspace node reports its port under any `HOME`.
+
+- **Fix: `beamtalk-lsp` kills and reaps its child BEAMs on every exit path (BT-5641, #5956).** No `beam.smp` is left behind after `exit`, stdin EOF, SIGTERM, SIGINT or SIGHUP.
+
+- **Internal: `install.sh` and `install.sh.sha256` are attached to nightly and tagged releases (BT-5375, #5936).**
+
+- **Fix: a release's `rpc` prints Beamtalk values as the REPL does (BT-5377).** `bin/<name> rpc "Beamtalk version"` prints `"0.6.0"`, not `{beamtalk_string,<<"0.6.0">>}`, and `rpc "Counter spawn"` prints the actor's label, not `{beamtalk_object,…}`. A plain Erlang term with no Beamtalk value inside, such as `Beamtalk releaseInfo`'s map, still prints in Erlang term format.
+
+- **Fix: an edge or nightly toolchain's release reports its real version (BT-5378).** A release built by `0.6.0-edge+<sha>` now says `0.6.0-edge+<sha>` in `beamtalk-provenance.json`, `Beamtalk releaseInfo`, `Beamtalk version`, `bin/<name> version` and its bundled app names, the same string as `beamtalk --version`, instead of `0.6.0-dev+<sha>`. Tagged releases are unchanged.
+
+- **Fix: MCP `test` returns structured results, and a test file with no loaded tests is an error (BT-5410, BT-5412).** `test` now returns its run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), the same document as its text, and declares an `outputSchema`. `test {file}` on a file that does not exist, or whose `TestCase` classes are not loaded yet, answers an error naming the file instead of a green run of 0 tests.
+
+- **Fix: `beamtalk-mcp --start` runs its own install's `beamtalk` (BT-5411).** It starts the workspace with the `beamtalk` beside it, not one earlier on `PATH`, so a second install no longer gives a version-mismatched workspace.
+
+- **Fix: `beamtalk-lsp` exits on the `exit` notification (BT-5413).** After `shutdown` and `exit` the server exits with code 0 (1 without a `shutdown`), even while the client keeps its stdin open.
+
 - **Fix: `\` / `&` members inside unions and protocol aliases inside `&` are enforced (BT-5363, BT-5364).** A parameter, annotated local or state slot typed `(Symbol \ #north) | Nil` or `(Integer & Comparable) | Nil` (also through a `type` alias) now warns when a value does not fit; a union value fits as a whole or not at all. An intersection with a union operand, such as `(A | B) & P`, is checked too, and a protocol alias inside `&` (`type Noisy = Barker`, then `Animal & Noisy`) is expanded and checked. `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.
 
 - **Fix: `\` and `&` parameter types are enforced at call sites (BT-5360).** A parameter typed `Symbol \ #north` or `Integer & Comparable` (or an alias to one) used to accept anything. `self notNorth: #north` and `self both: "seven"` now warn, a guard-narrowed `Symbol \ #north` is accepted, and a send to an intersection-typed receiver dispatches to the member that answers the selector (or is a does-not-understand if none does). `Dynamic` arguments are still accepted. See `docs/beamtalk-language-features.md` § When to write `&` or `\`.

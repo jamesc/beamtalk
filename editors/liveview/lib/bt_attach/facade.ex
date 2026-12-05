@@ -31,7 +31,7 @@ defmodule BtAttach.Facade do
   @type capability :: :execute | :read | :admin
 
   # The authorized op vocabulary and its capability class (ADR 0091 Decision 3/4).
-  # `eval`/`load_source`/`save`/`flush`/`reload` inject or run code (execute);
+  # `eval`/`save`/`flush`/`reload` inject or run code (execute);
   # the read ops trigger no user code; `kill` is admin. Every op here has an
   # `invoke/3` clause: there is no reserved vocabulary (BT-5206 removed
   # `rotate_cookie`, which belongs in the release tooling, not the editor).
@@ -42,7 +42,6 @@ defmodule BtAttach.Facade do
     # Stop control). Same capability as `eval` — whoever may start code may
     # stop it, and an Observer has nothing running to stop.
     interrupt: :execute,
-    load_source: :execute,
     save: :execute,
     # ADR 0082 Phase 5 (BT-2293): the System Browser save/flush affordances.
     # `new_class` creates a brand-new class from source at a target path
@@ -51,6 +50,14 @@ defmodule BtAttach.Facade do
     # ChangeLog mutation), so they are `:execute` — Owner-only, like `save`.
     new_class: :execute,
     revert: :execute,
+    # BT-5728: the editor's Remove Method / Remove Class / Rename actions, each
+    # the structural-refactor wire op of the same name. They change the image
+    # and append a ChangeLog entry, so they are `:execute` — Owner-only, like
+    # `save`.
+    remove_method: :execute,
+    remove_class: :execute,
+    rename_class: :execute,
+    rename_method: :execute,
     flush: :execute,
     # BT-2590: read the workspace `autoflush` setting (ADR 0082 Phase 4) so the
     # cockpit can skip a redundant post-save git refresh when autoflush is off
@@ -61,29 +68,9 @@ defmodule BtAttach.Facade do
     # content-mutating git op (revert) so image == disk (BT-2585). It re-installs
     # code via hot redefinition, so it is `:execute` — Owner-only, like `save`.
     reload: :execute,
-    info: :read,
     inspect: :read,
     bindings: :read,
     actors: :read,
-    # ADR 0092: the `default`-scope supervision-tree snapshot
-    # (`Node current processes`) is a Read op, scoped exactly like `actors` — it
-    # adds supervision structure but no new power, safe for the Observer role.
-    processes: :read,
-    # ADR 0092: the `system`-scope snapshot (`ProcessNavigation system`) is NOT
-    # a plain Observer read. It exposes the whole-node process map (runtime
-    # internals, other sessions' supervisors, foreign processes) and is a
-    # lateral-movement aid in the compromised-Phoenix scenario ADR 0091 flags,
-    # so it is gated to a privileged (`:execute`-holding, i.e. Owner) role: it
-    # grants no reconnaissance a code-running caller couldn't already perform.
-    processes_system: :execute,
-    # ADR 0126 §8/§10 (BT-3605): the cluster-wide `nodes` op — connected
-    # visible nodes with their shape-skew counts. Triggers no user code (pure
-    # reflection over `beamtalk_node_monitor`'s queryable tally), so it is
-    # `:read`, safe for the Observer role, scoped exactly like `processes`.
-    # Deliberately distinct from `actors`/`processes`, which stay
-    # local-node-only by design — see docs/development/surface-parity.md.
-    nodes: :read,
-    sessions: :read,
     complete: :read,
     # BT-2555: live-image hover docs for the cockpit editors. Like `complete`,
     # it triggers no user code (pure reflection over the live class registry +
@@ -178,7 +165,6 @@ defmodule BtAttach.Facade do
     symbols: :read,
     subscribe_transcript: :read,
     subscribe_bindings: :read,
-    subscribe_actors: :read,
     # BT-2598: wired — registers the LiveView pid on the `classes` push stream so
     # a `ClassLoaded`/`ClassRemoved` (any source change, including the disk→image
     # reload after a git revert) pushes a refresh. A subscription runs no user
@@ -210,6 +196,9 @@ defmodule BtAttach.Facade do
     # `eval`), so it is `:execute` — Owner-only, the same gate the eval form uses.
     list_tests: :read,
     run_tests: :execute,
+    # BT-5728: the pane's Stop. Whoever may start a run may stop it, so
+    # `:execute` like `run_tests`.
+    cancel_tests: :execute,
     # BT-2557: load the project's test/ files into the live image (compiles +
     # loads user test code, mutating the image), so it is `:execute` — Owner-only,
     # the same gate `run_tests`/`eval` use. Populates the test-runner catalogue
@@ -243,29 +232,31 @@ defmodule BtAttach.Facade do
   #   * a list: the wire operations the op sends;
   #   * `:local`: no wire operation, so nothing to check. A push-stream
   #     subscription (the subscription facade), or a term API that is not a wire
-  #     op (session bindings, BT-2369);
-  #   * `:fixed_eval`: `eval` of an expression this module builds, with no
-  #     caller text in it (`ProcessNavigation ... tree`, `Node connected ...`).
-  #     It is not `eval`'s class: the caller cannot run code through it, and
-  #     `processes_system` is held to `:execute` on its own account (ADR 0092).
+  #     op (session bindings, BT-2369).
+  #
+  # The entries are not taken on trust: `facade_parity_test.exs` derives the
+  # same map from the code (each `invoke/3` clause's `client()` calls, followed
+  # into `BtAttach.Workspace` down to the op names it sends) and fails when it
+  # differs from this one (BT-5728).
+  #
+  # No op evaluates Beamtalk source built here (BT-5728): the remove/rename
+  # actions are wire ops of their own.
   @wire_ops %{
     eval: ["eval"],
     interrupt: ["interrupt"],
-    load_source: ["load-source"],
     save: ["save-method"],
     new_class: ["save-class"],
     revert: ["revert-method"],
+    remove_method: ["remove-method"],
+    remove_class: ["remove-class"],
+    rename_class: ["rename-class"],
+    rename_method: ["rename-method"],
     flush: ["flush"],
     autoflush: ["info"],
     reload: ["reload-file"],
-    info: ["info"],
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     actors: ["actors"],
-    processes: :fixed_eval,
-    processes_system: :fixed_eval,
-    nodes: :fixed_eval,
-    sessions: ["sessions"],
     complete: ["complete"],
     hover: ["hover"],
     diagnostics: ["diagnostics"],
@@ -291,7 +282,6 @@ defmodule BtAttach.Facade do
     symbols: ["nav-symbols"],
     subscribe_transcript: :local,
     subscribe_bindings: :local,
-    subscribe_actors: :local,
     subscribe_classes: :local,
     subscribe_reload_check: :local,
     subscribe_object: :local,
@@ -300,6 +290,7 @@ defmodule BtAttach.Facade do
     pid_stats: ["pid-stats"],
     list_tests: ["list-tests"],
     run_tests: ["test", "test-all"],
+    cancel_tests: ["cancel-tests"],
     load_tests: ["load-tests"],
     git_status: ["git-status"],
     git_diff: ["git-diff"],
@@ -312,11 +303,10 @@ defmodule BtAttach.Facade do
   }
 
   @doc """
-  What `op` dispatches in the runtime: the wire operations it sends, `:local` (no
-  wire operation) or `:fixed_eval` (an expression this module builds). `nil` for an
-  op outside the vocabulary. See `@wire_ops`.
+  What `op` dispatches in the runtime: the wire operations it sends, or `:local`
+  (no wire operation). `nil` for an op outside the vocabulary. See `@wire_ops`.
   """
-  @spec wire_ops(atom()) :: [String.t()] | :local | :fixed_eval | nil
+  @spec wire_ops(atom()) :: [String.t()] | :local | nil
   def wire_ops(op), do: Map.get(@wire_ops, op)
 
   @doc "The full authorized op vocabulary (catalog keys)."
@@ -369,49 +359,30 @@ defmodule BtAttach.Facade do
     end
   end
 
+  # A test run's optional stop id (BT-5728).
+  defp run_id?(run), do: is_nil(run) or (is_binary(run) and run != "")
+
   # Route each op to the workspace client. Every op in `@ops` has a clause
   # (`facade_parity_test.exs`); the catch-all below answers `:unsupported_op` for
   # an op called with params no clause accepts, rather than silently no-op'ing.
   defp invoke(:eval, %{session_pid: pid, code: code}, _ctx), do: client().eval(pid, code)
   defp invoke(:interrupt, %{session_pid: pid}, _ctx), do: client().interrupt(pid)
 
-  # BT-5203: compile source into the live image through the `load-source`
-  # operation, in the caller's session. The source is a value, never spliced
-  # into an expression.
-  defp invoke(:load_source, %{session_pid: pid, source: source}, _ctx) do
-    if is_binary(source),
-      do: client().load_source(pid, source),
-      else: {:error, :invalid_params}
-  end
-
   defp invoke(:inspect, %{term: term}, _ctx), do: client().inspect_value(term)
   defp invoke(:bindings, %{session_pid: pid}, _ctx), do: client().list_bindings(pid)
   defp invoke(:changes, _params, _ctx), do: client().change_history()
 
-  # BT-5199: the Inspector's "Kill actor" action and the actor/session lists,
-  # each the wire operation of the same name through `beamtalk_repl_ops`.
-  # `kill` is `:admin` (Owner-only); `actors`/`sessions` are Observer reads.
+  # BT-5199: the Inspector's "Kill actor" action and the actor list, each the
+  # wire operation of the same name through `beamtalk_repl_ops`. `kill` is
+  # `:admin` (Owner-only); `actors` is an Observer read.
   defp invoke(:kill, %{term: term}, _ctx), do: client().kill_actor(term)
   defp invoke(:actors, _params, _ctx), do: client().actors()
-  defp invoke(:sessions, _params, _ctx), do: client().sessions()
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings — the workspace/cockpit UI's initial-load / manual-refresh
   # counterpart to the `reload_check` push stream (`subscribe_reload_check`
   # below), same relationship `changes` has to `subscribe_classes`.
   defp invoke(:reload_findings, _params, _ctx), do: client().reload_findings()
-
-  # ADR 0092: the supervision-tree snapshot. `processes` is the default-scope
-  # Read view (runtime plumbing filtered); `processes_system` is the privileged
-  # whole-node view, gated to Owners by the :execute capability above.
-  defp invoke(:processes, %{session_pid: pid}, _ctx),
-    do: client().supervision_tree(pid, "default")
-
-  defp invoke(:processes_system, %{session_pid: pid}, _ctx),
-    do: client().supervision_tree(pid, "system")
-
-  # ADR 0126 §8/§10 (BT-3605): connected visible nodes + shape-skew counts.
-  defp invoke(:nodes, %{session_pid: pid}, _ctx), do: client().nodes(pid)
 
   # ADR 0096 (BT-2488): the four System Browser browse ops. Each returns a
   # `{:value, json_value}` live term (the wire-shaped browse rows) verbatim —
@@ -655,19 +626,31 @@ defmodule BtAttach.Facade do
   # (no args, pure reflection). `run_tests` runs all tests (`class` is nil) or a
   # single class (`class` is a binary). A non-binary, non-nil class is a bad
   # shape → `:invalid_params` with no dist call, matching the browse ops.
+  # BT-5728: an optional binary `run` id lets `cancel_tests` stop the run or
+  # load; anything else is `:invalid_params`.
   defp invoke(:list_tests, _params, _ctx), do: client().list_tests()
 
-  defp invoke(:run_tests, %{class: class}, _ctx) do
-    if is_nil(class) or is_binary(class),
-      do: client().run_tests(class),
+  defp invoke(:run_tests, params, _ctx) do
+    class = Map.get(params, :class)
+    run = Map.get(params, :run)
+
+    if (is_nil(class) or is_binary(class)) and run_id?(run),
+      do: client().run_tests(class, run),
       else: {:error, :invalid_params}
   end
 
-  defp invoke(:run_tests, _params, _ctx), do: client().run_tests(nil)
-
   # BT-2557: load the project's test/ files into the live image so the runner
-  # catalogue + System Browser "Tests" group are populated (no args).
-  defp invoke(:load_tests, _params, _ctx), do: client().load_tests()
+  # catalogue + System Browser "Tests" group are populated.
+  defp invoke(:load_tests, params, _ctx) do
+    run = Map.get(params, :run)
+    if run_id?(run), do: client().load_tests(run), else: {:error, :invalid_params}
+  end
+
+  # BT-5728: Stop. The workspace stops the run started with this `run` id.
+  defp invoke(:cancel_tests, %{run: run}, _ctx) when is_binary(run) and run != "",
+    do: client().cancel_tests(run)
+
+  defp invoke(:cancel_tests, _params, _ctx), do: {:error, :invalid_params}
 
   # BT-5204: `flush` dispatches the `flush` operation. The optional scope
   # (`:class`, `:file`, `:kind` or `:selector`) and `:confirm_destructive` ride through as the
@@ -679,24 +662,25 @@ defmodule BtAttach.Facade do
         Keyword.new(Map.take(params, [:class, :file, :kind, :selector, :confirm_destructive]))
       )
 
-  # BT-5204: the workspace's version, node, workspace id and settings, through
-  # the `info` operation.
-  defp invoke(:info, _params, _ctx), do: client().info()
-
   # BT-2590: the workspace `autoflush` boolean. Returns the flag directly (never a
   # `{:ok, _}` tuple — the client defaults a degraded read to `false`), so the
   # caller can branch on it without unwrapping.
   defp invoke(:autoflush, _params, _ctx), do: client().autoflush()
 
-  defp invoke(:save, %{class: class, selector: selector, source: source}, _ctx),
-    do: client().save_method(class, selector, source)
+  # `side` is the editor tab's side (BT-5421); a payload without one is the
+  # instance side. The ChangeLog author is the signed-in user in `ctx`, never a
+  # value from `params` (BT-5728).
+  defp invoke(:save, %{class: class, selector: selector, source: source} = params, ctx) do
+    side = Map.get(params, :side, "instance")
+    client().save_method(class, selector, source, side, audit_author(ctx))
+  end
 
   # ADR 0082 Phase 5 (BT-2293): create a new class from source at a path
   # (`Workspace newClass:at:`). Both args are required binaries; a bad shape is
   # `:invalid_params` with no dist call, matching the browse ops.
-  defp invoke(:new_class, %{source: source, path: path}, _ctx) do
+  defp invoke(:new_class, %{source: source, path: path}, ctx) do
     if is_binary(source) and is_binary(path),
-      do: client().new_class(source, path),
+      do: client().new_class(source, path, audit_author(ctx)),
       else: {:error, :invalid_params}
   end
 
@@ -711,13 +695,52 @@ defmodule BtAttach.Facade do
       else: {:error, :invalid_params}
   end
 
+  # BT-5728: the editor's Remove / Rename actions, recorded in the ChangeLog under
+  # the signed-in user (`audit_author/1`), as saves are. The class and selector names
+  # travel as params of the matching wire op; nothing is spliced into Beamtalk
+  # source. `side` is `"instance"` (the default) or `"class"`; anything else, or
+  # a non-binary name, is `:invalid_params` with no dist call.
+  defp invoke(:remove_method, %{class: class, selector: selector} = params, ctx) do
+    side = Map.get(params, :side, "instance")
+
+    if is_binary(class) and is_binary(selector) and side in ["instance", "class"],
+      do: client().remove_method(class, selector, side, audit_author(ctx)),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:remove_class, %{class: class}, ctx) do
+    if is_binary(class),
+      do: client().remove_class(class, audit_author(ctx)),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(:rename_class, %{class: class, new_name: new_name}, ctx) do
+    if is_binary(class) and is_binary(new_name),
+      do: client().rename_class(class, new_name, audit_author(ctx)),
+      else: {:error, :invalid_params}
+  end
+
+  defp invoke(
+         :rename_method,
+         %{class: class, selector: selector, new_selector: new_selector} = params,
+         ctx
+       ) do
+    side = Map.get(params, :side, "instance")
+
+    if is_binary(class) and is_binary(selector) and is_binary(new_selector) and
+         side in ["instance", "class"],
+       do: client().rename_method(class, selector, new_selector, side, audit_author(ctx)),
+       else: {:error, :invalid_params}
+  end
+
+  # A refactor op missing a required name is a bad request too, not an
+  # unsupported op.
+  defp invoke(op, _params, _ctx)
+       when op in [:remove_method, :remove_class, :rename_class, :rename_method],
+       do: {:error, :invalid_params}
+
   defp invoke(:subscribe_transcript, %{pid: pid}, _ctx), do: client().subscribe_transcript(pid)
   defp invoke(:subscribe_bindings, %{pid: pid}, _ctx), do: client().subscribe_bindings(pid)
-
-  # BT-5205: the actor-lifecycle push stream. Registers the LiveView pid on the
-  # `actors` stream so an `ActorSpawned`/`ActorStopped` pushes a refresh trigger;
-  # the subscriber then re-reads `actors`. `:read`: a subscription runs no user code.
-  defp invoke(:subscribe_actors, %{pid: pid}, _ctx), do: client().subscribe_actors(pid)
 
   # BT-2598: the class-lifecycle push stream. Registers the LiveView pid on the
   # `classes` stream so a `ClassLoaded`/`ClassRemoved` (including any hot
@@ -793,4 +816,6 @@ defmodule BtAttach.Facade do
   defp invoke(op, _params, _ctx), do: {:error, {:unsupported_op, op}}
 
   defp client, do: Application.get_env(:bt_attach, :workspace_client, BtAttach.Workspace)
+
+  defp audit_author(ctx), do: BtAttach.AuditAuthor.for_user(Map.get(ctx, :user))
 end

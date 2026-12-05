@@ -35,9 +35,9 @@ accepting any protocol operations.
 
 %% BT-5066: an unauthenticated connection is dropped after this long, and may
 %% only send a frame this big (an `auth` message is a few hundred bytes).
+%% After auth the cap is ?WS_MAX_FRAME_BYTES (beamtalk.hrl, BT-5780).
 -define(AUTH_DEADLINE_MS, 10000).
 -define(PRE_AUTH_MAX_FRAME, 4096).
--define(POST_AUTH_MAX_FRAME, 1048576).
 
 -doc """
 HTTP upgrade to WebSocket.
@@ -216,9 +216,12 @@ First message must be auth; subsequent messages are protocol ops.
 websocket_handle({text, Data}, State = #ws_state{authenticated = false}) ->
     case handle_auth(Data, State) of
         {Cmds, NewState = #ws_state{authenticated = true}} ->
-            %% Lift the pre-auth deadline and frame cap (BT-5066).
+            %% Lift the pre-auth deadline and frame cap (BT-5066). cowboy only
+            %% honours `max_frame_size` here from 2.13 on: on 2.12 the 4 KiB
+            %% pre-auth cap stayed, and every larger request was closed with
+            %% 1009 (BT-5780).
             Lift =
-                {set_options, #{idle_timeout => infinity, max_frame_size => ?POST_AUTH_MAX_FRAME}},
+                {set_options, #{idle_timeout => infinity, max_frame_size => ?WS_MAX_FRAME_BYTES}},
             {[Lift | Cmds], NewState};
         Other ->
             Other
@@ -279,22 +282,23 @@ websocket_info(
 %% Late need_input after eval completed — drop silently
 websocket_info({need_input, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-%% Eval completed successfully
+%% Eval completed successfully — encoded by the op layer's one encoder, so the
+%% reply is the same as a synchronous `eval` (`beamtalk_repl_ops:dispatch/4`).
 websocket_info(
     {eval_done, Value, Output, Warnings},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
     Msg =/= undefined
 ->
-    Response = beamtalk_repl_protocol:encode_result(
-        Value,
-        Msg,
-        fun beamtalk_repl_json:term_to_json/1,
-        Output,
-        Warnings,
-        fun beamtalk_repl_json:value_type/1
-    ),
-    finish_eval(Response, State);
+    finish_eval(beamtalk_repl_ops:encode({ok, Value, Output, Warnings}, Msg), State);
+%% Trace-mode eval completed successfully (BT-5728)
+websocket_info(
+    {eval_trace_done, Steps, Output, Warnings},
+    State = #ws_state{authenticated = true, pending_eval = Msg}
+) when
+    Msg =/= undefined
+->
+    finish_eval(beamtalk_repl_ops:encode({trace, Steps, Output, Warnings}, Msg), State);
 %% BindingChanged system announcement (SystemAnnouncer bus), re-encoded
 %% to the byte-identical `bindings`/`changed` push frame the legacy
 %% `beamtalk_bindings_events` broadcast produced. The frame carries only the
@@ -343,12 +347,13 @@ websocket_info(
 ) when
     Msg =/= undefined
 ->
-    Response = beamtalk_repl_protocol:encode_script_exit(Code, Msg, Output, Warnings),
-    finish_eval(Response, State);
+    finish_eval(beamtalk_repl_ops:encode({script_exit, Code, Output, Warnings}, Msg), State);
 %% Late streaming messages after eval completed — drop silently
 websocket_info({eval_out, _Chunk}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
 websocket_info({eval_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+    {ok, State};
+websocket_info({eval_trace_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
 websocket_info({eval_error, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
@@ -680,8 +685,32 @@ handle_auth_message(Decoded, State) ->
                     ClientSurface = maps:get(<<"client">>, AuthMsg, undefined),
                     ShutdownOnly = ClientSurface =:= <<"shutdown">>,
                     VersionCheck = check_client_versions(ClientSurface, AuthMsg),
-                    case VersionCheck of
-                        ok ->
+                    %% BT-5727: an optional `access` list narrows what this
+                    %% connection may do; absent, the cookie grants every class.
+                    Grant = beamtalk_repl_ops:parse_grant(
+                        maps:get(<<"access">>, AuthMsg, undefined)
+                    ),
+                    case {VersionCheck, Grant} of
+                        {ok, error} ->
+                            ?LOG_WARNING("WebSocket auth failed: invalid access grant", #{
+                                peer => State#ws_state.peer,
+                                domain => [beamtalk, runtime]
+                            }),
+                            GrantReply = iolist_to_binary(
+                                json:encode(#{
+                                    <<"type">> => <<"auth_error">>,
+                                    <<"message">> =>
+                                        <<
+                                            "access must be a non-empty list of "
+                                            "\"read\", \"execute\" and \"admin\""
+                                        >>
+                                })
+                            ),
+                            {
+                                [{text, GrantReply}, {close, 1008, <<"Invalid access grant">>}],
+                                State
+                            };
+                        {ok, {ok, Classes}} ->
                             %% Check for session resume request
                             ResumeId = maps:get(<<"resume">>, AuthMsg, undefined),
                             %% Origin/debug metadata for a freshly-created session: the
@@ -694,9 +723,11 @@ handle_auth_message(Decoded, State) ->
                                 connected_at => erlang:system_time(microsecond)
                             },
                             admit_and_start(
-                                ResumeId, Meta, State#ws_state{shutdown_only = ShutdownOnly}
+                                ResumeId, Meta, State#ws_state{
+                                    shutdown_only = ShutdownOnly, grant = Classes
+                                }
                             );
-                        {error, VersionMessage} ->
+                        {{error, VersionMessage}, _} ->
                             ?LOG_WARNING("WebSocket auth failed: version mismatch", #{
                                 peer => State#ws_state.peer,
                                 domain => [beamtalk, runtime]
@@ -739,7 +770,9 @@ handle_auth_message(Decoded, State) ->
 -doc """
 Take an authenticated connection slot, then start or resume the session
 (BT-5185). The slot comes first, so a socket refused at the authenticated cap
-(or evicted from the pre-auth budget meanwhile) never starts a session.
+never starts a session. A socket evicted from the pre-auth budget while this
+auth was in flight is still admitted (BT-5744); the eviction notice that
+follows finds it authenticated and is ignored.
 """.
 -spec admit_and_start(binary() | undefined, map(), #ws_state{}) -> {list(), #ws_state{}}.
 admit_and_start(ResumeId, Meta, State) ->
@@ -752,10 +785,7 @@ admit_and_start(ResumeId, Meta, State) ->
                 limit => beamtalk_ws_conn_cap:limit(),
                 domain => [beamtalk, runtime]
             }),
-            {[{close, 1013, <<"Too many connections">>}], State};
-        {error, evicted} ->
-            %% Evicted from the pre-auth budget while this auth was in flight.
-            {[{close, 1013, <<"Too many unauthenticated connections">>}], State}
+            {[{close, 1013, <<"Too many connections">>}], State}
     end.
 
 -doc """
@@ -889,8 +919,10 @@ display_vsn(_) -> <<"<invalid>">>.
 -doc """
 Dispatch a protocol message after authentication.
 
-Connections on the version-exempt `shutdown` admin surface (BT-4327) may
-only issue the `shutdown` op — anything else is rejected and the
+Every op is checked against the connection's access grant
+(`beamtalk_repl_ops:check_access/2`, BT-5727): the classes its `auth` message
+asked for, or all of them. Connections on the version-exempt `shutdown` admin
+surface (BT-4327) may only issue the `shutdown` op — anything else is rejected and the
 connection closed, so the exemption grants no compilation or eval
 capability to a version-mismatched client.
 """.
@@ -917,7 +949,14 @@ handle_protocol(Data, SessionPid, State) ->
                     ),
                     {[{text, Restricted}, {close, 1008, <<"Restricted session">>}], State};
                 false ->
-                    dispatch_protocol_op(Op, Msg, SessionPid, State)
+                    %% BT-5727: every op, table-routed or served here, is
+                    %% checked against this connection's access grant.
+                    case beamtalk_repl_ops:check_access(Op, State#ws_state.grant) of
+                        ok ->
+                            dispatch_protocol_op(Op, Msg, SessionPid, State);
+                        {error, Refusal} ->
+                            {[{text, beamtalk_repl_json:encode_error(Refusal, Msg)}], State}
+                    end
             end;
         {error, DecodeError} ->
             ErrorJson = beamtalk_repl_json:format_error(DecodeError),
@@ -927,12 +966,10 @@ handle_protocol(Data, SessionPid, State) ->
 dispatch_protocol_op(<<"shutdown">>, Msg, _SessionPid, State) ->
     handle_shutdown(Msg, State);
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
-    %% Use async eval for streaming output. The async path
-    %% bypasses beamtalk_repl_ops:dispatch/4, so it consults
-    %% the capability check itself (ADR 0125 §1.5).
-    with_capability(<<"eval">>, Msg, State, fun() ->
-        handle_eval_async(Msg, SessionPid, State)
-    end);
+    %% Streaming eval through the op layer (BT-5728):
+    %% `beamtalk_repl_ops:dispatch_async/5` makes the capability check
+    %% and validates the params exactly as the synchronous path does.
+    handle_eval_async(Msg, SessionPid, State);
 dispatch_protocol_op(<<"run-entry">>, Msg, SessionPid, State) ->
     %% Connected-mode `beamtalk run` — dispatch a class
     %% entry method with argv, streaming output like async
@@ -1105,41 +1142,19 @@ format_peer({IpAddr, Port}) when is_integer(Port) ->
 format_peer(_) ->
     undefined.
 
--doc "Start async eval with this handler as the streaming subscriber.".
+-doc """
+Start a streaming eval through the op layer
+(`beamtalk_repl_ops:dispatch_async/5`) with this handler as the subscriber.
+One eval at a time per connection: its terminal message is correlated with
+`pending_eval`.
+""".
 handle_eval_async(Msg, SessionPid, State = #ws_state{pending_eval = undefined}) ->
     Params = beamtalk_repl_protocol:get_params(Msg),
-    case maps:get(<<"code">>, Params, <<>>) of
-        CodeBin when is_binary(CodeBin) ->
-            Code = binary_to_list(CodeBin),
-            case Code of
-                [] ->
-                    Err = beamtalk_error:new(empty_expression, 'REPL'),
-                    Err1 = beamtalk_error:with_message(Err, <<"Empty expression">>),
-                    Err2 = beamtalk_error:with_hint(Err1, <<"Enter an expression to evaluate.">>),
-                    Response = beamtalk_repl_json:encode_error(
-                        Err2, Msg
-                    ),
-                    {[{text, Response}], State};
-                _ ->
-                    case is_process_alive(SessionPid) of
-                        true ->
-                            beamtalk_repl_shell:eval_async(SessionPid, Code, self()),
-                            {ok, State#ws_state{pending_eval = Msg}};
-                        false ->
-                            Response = session_down_reply(
-                                <<"Reconnect and retry the evaluation.">>, Msg
-                            ),
-                            {[{text, Response}], State}
-                    end
-            end;
-        _ ->
-            Err = beamtalk_error:new(invalid_code, 'REPL'),
-            Err1 = beamtalk_error:with_message(Err, <<"Invalid code type">>),
-            Err2 = beamtalk_error:with_hint(Err1, <<"Code must be a string.">>),
-            Response = beamtalk_repl_json:encode_error(
-                Err2, Msg
-            ),
-            {[{text, Response}], State}
+    case beamtalk_repl_ops:dispatch_async(<<"eval">>, Params, Msg, SessionPid, self()) of
+        ok ->
+            {ok, State#ws_state{pending_eval = Msg}};
+        {error, Err} ->
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
     end;
 handle_eval_async(Msg, _SessionPid, State) ->
     %% Already have a pending eval — reject to prevent mis-correlation
@@ -1176,7 +1191,8 @@ handle_run_entry_async(Msg, SessionPid, State = #ws_state{pending_eval = undefin
                     ),
                     {ok, State#ws_state{pending_eval = Msg}};
                 false ->
-                    {[{text, session_down_reply(<<"Reconnect and retry.">>, Msg)}], State}
+                    Err = beamtalk_repl_errors:session_down(<<"Reconnect and retry.">>),
+                    {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
             end;
         {error, Err} ->
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
@@ -1322,14 +1338,6 @@ push_frame(Channel, Event, Data) ->
             <<"data">> => Data
         })
     ).
-
--doc "The `session_down` error reply for a request whose session process has died.".
--spec session_down_reply(binary(), term()) -> binary().
-session_down_reply(Hint, Msg) ->
-    Err = beamtalk_error:new(session_down, 'REPL'),
-    Err1 = beamtalk_error:with_message(Err, <<"REPL session is not running">>),
-    Err2 = beamtalk_error:with_hint(Err1, Hint),
-    beamtalk_repl_json:encode_error(Err2, Msg).
 
 -doc "Encode actor metadata for push message JSON.".
 encode_actor_metadata(#{pid := Pid, class := Class} = Meta) ->

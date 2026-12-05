@@ -535,8 +535,9 @@ pub const STATEMENT_PROBE_CONTAINERS: &[(&str, &str)] = &[
 /// then sets `t := u`; `direct` first writes `t := t + 0` in the block;
 /// `dlocal` writes `u` and then `t := t + u`; `fresh` binds a local `u` of
 /// the construct's own block and writes no `t` (BT-3909); `cvar`, `selfsend` and
-/// `cvarOuter` write `t` with a class-variable write or a self-send inside
-/// the construct's block, or a class-variable write before it.
+/// `cvarOuter` write `t` with a `self.n := 1` write (a class-variable write
+/// before ADR 0153) or a self-send inside the construct's block, or a
+/// `self.n := 1` write before it.
 ///
 /// # Panics
 ///

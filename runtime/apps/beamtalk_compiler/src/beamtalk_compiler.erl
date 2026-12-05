@@ -495,11 +495,14 @@ per matched self/super send (a keyword selector contributes one
 `#{start := S, 'end' := E, new_text := NewText}' map per keyword part; a
 unary/binary selector contributes a single-element inner list). An empty
 outer list means no matching send was found, `MethodSource' didn't parse,
-or a match's keyword arity mismatched `NewSelector''s — never an error;
-this resolver has no failure mode beyond "found nothing" (see
+or a match's keyword arity mismatched `NewSelector''s (see
 `crates/beamtalk-core/src/method_source_walker.rs`'s
 `find_selector_send_spans' doc for the full "why not regex" rationale).
-Transport failures return `{error, port_error | noproc | timeout, Message}'.
+
+Returns `{error, invalid_selector, Message}' when `NewSelector' is not a
+selector (`beamtalk_core::method_source_walker::validate_rename_selector', BT-5728): it would be spliced into
+source as the replacement text. Transport failures return
+`{error, port_error | noproc | timeout, Message}'.
 """.
 -spec find_selector_send_spans(binary(), atom() | binary(), atom() | binary()) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
@@ -527,6 +530,8 @@ differ in keyword arity — never a panic). Resolution failures
 (`class_not_found' / `selector_not_found' / `ambiguous') and transport
 failures (`port_error' / `noproc' / `timeout') both return
 `{error, Reason, Message}', mirroring `resolve_method_span/4' exactly.
+`{error, invalid_selector, Message}' means `NewSelector' is not a selector
+(`beamtalk_core::method_source_walker::validate_rename_selector', BT-5728), checked before anything resolves.
 """.
 -spec find_definition_selector_spans(
     binary(), atom() | binary(), atom() | binary(), atom() | binary(), instance | class

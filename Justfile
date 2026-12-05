@@ -32,6 +32,13 @@ export ERL_EPMD_ADDRESS := env_var_or_default("ERL_EPMD_ADDRESS", "127.0.0.1")
 # Set to 0 to run without it.
 export BEAMTALK_CHECK_NLR_COMMIT := env_var_or_default("BEAMTALK_CHECK_NLR_COMMIT", "1")
 
+# BT-5729: the EUnit recipes give the two-node tests a private epmd, never the
+# host's shared one on 4369 (`erl` maps ERL_EPMD_PORT to `-epmd_port`, and the
+# harness starts its `epmd -daemon` on that port; see
+# beamtalk_dist_test_helper:ensure_distribution/0, which refuses 4369). An
+# ERL_EPMD_PORT already set wins; BEAMTALK_TEST_EPMD_PORT picks another default.
+test_epmd_port := env_var_or_default("BEAMTALK_TEST_EPMD_PORT", "4373")
+
 # Default recipe (list all tasks)
 default:
     @just --list
@@ -361,8 +368,9 @@ web-setup:
     @echo "   install the esbuild + tailwind binaries (downloaded on first use)."
 
 # Run the LiveView IDE against a running workspace (Attach topology).
-# Discovers the workspace's node name + cookie via the CLI, exports
-# BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE, then starts Phoenix on :4000.
+# Discovers the workspace's node name + cookie file via the CLI, exports
+# BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE_FILE (a path, never the cookie:
+# BT-5730), then starts Phoenix on :4000.
 #   just web <workspace-name>
 [unix]
 web name:
@@ -385,7 +393,8 @@ web name:
       exit 1
     fi
     export BT_WORKSPACE_NODE="${node}"
-    export BT_WORKSPACE_COOKIE="$(cat "${cookie_file}")"
+    export BT_WORKSPACE_COOKIE_FILE="${cookie_file}"
+    unset BT_WORKSPACE_COOKIE
     export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
     echo "🌐 LiveView IDE → ${node}  (http://localhost:4000)"
     cd editors/liveview
@@ -393,7 +402,7 @@ web name:
 
 # Run the LiveView IDE as a NON-LOCALHOST authenticated front (ADR 0091).
 # Like `web`, but starts the server in prod mode behind OIDC + HTTPS, with the
-# dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (env), never
+# dist cookie provisioned to Phoenix as an INFRASTRUCTURE SECRET (a file), never
 # exposed to a browser. Distribution stays internal (co-located/loopback by
 # default; see docs/deployment/remote-liveview-ide.md for the private-interface
 # option). Prereqs (fail fast if missing):
@@ -419,11 +428,13 @@ web-remote name:
       echo "❌ Workspace cookie not found at ${cookie_file}" >&2
       exit 1
     fi
-    # The cookie is an infra secret shared between the two trusted hosts — it is
-    # set in the server's env and used ONLY for the Phoenix↔workspace dist link;
+    # The cookie is an infra secret shared between the two trusted hosts — the
+    # server reads it from the file (never from its env, which its children
+    # would inherit) and uses it ONLY for the Phoenix↔workspace dist link;
     # it is never placed in a page, assign, or URL (browser ↔ Phoenix is HTTPS).
     export BT_WORKSPACE_NODE="${node}"
-    export BT_WORKSPACE_COOKIE="$(cat "${cookie_file}")"
+    export BT_WORKSPACE_COOKIE_FILE="${cookie_file}"
+    unset BT_WORKSPACE_COOKIE
     export ELIXIR_ERL_OPTIONS="${ELIXIR_ERL_OPTIONS:-+fnu}"
     export PHX_SERVER=true
     export MIX_ENV=prod
@@ -498,7 +509,7 @@ dist-liveview:
     mix phx.digest.clean --all
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Output "✅ LiveView IDE release ready in dist-liveview/"
-    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
+    Write-Output "   Run: PORT=... BT_ATTACH_BIND_IP=... BT_ATTACH_NODE_SUFFIX=... BT_WORKSPACE_NODE=... BT_WORKSPACE_COOKIE_FILE=... SECRET_KEY_BASE=... PHX_SERVER=true dist-liveview\bin\bt_attach.bat start"
     Write-Output "   (no bin\server equivalent — beamtalk-desktop-broker's Windows spawn path sets these directly, BT-2988)"
 
 # Usage: just dist-desktop-platform appimage,deb
@@ -999,6 +1010,7 @@ lint-repo: \
     lint-banned-patterns \
     lint-beamtalk-stdlib \
     lint-binary-literal-encoding \
+    lint-cluster-gate \
     lint-compiler-made-names \
     lint-coverage-skips \
     lint-duplicate-erlang-modules \
@@ -1013,13 +1025,16 @@ lint-repo: \
     test-determine-version \
     test-install-script \
     test-lint-stamp \
+    test-promote-verify \
     test-publish-guard \
     test-publish-rolling-release \
     test-refresh-edge \
     test-setup-cloud \
     test-sign-macos-nested-binaries \
     test-uat-dispatch-payload \
+    test-version-ahead \
     test-vs-elixir-nightly \
+    test-vscode-marketplace \
     test-workflow-paths
 
 # Lint (BT-5089): every `just <recipe>` and repo path named in the contributor docs
@@ -1063,9 +1078,11 @@ test-cache-keys:
 # listed as one that cannot be required.
 # test_dependabot_auto (BT-5254): dependabot-auto.yml runs no PR code with its write token
 # and only approves and auto-merges patch/minor dependabot PRs.
+# test_ci_platforms (BT-5771): ci-platforms.yml's macOS platform-check shards are
+# nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1120,6 +1137,29 @@ test-publish-guard:
 test-publish-guard:
     @echo "test-publish-guard: skipped on Windows (covered by Linux CI)"
 
+# Test (BT-5740): vscode-marketplace.sh parses the VSCODE_MARKETPLACE owner switch
+# exactly, and the workflows honour `off` on the legacy and promote paths.
+[unix]
+test-vscode-marketplace:
+    @bash scripts/ci/test-vscode-marketplace.sh
+
+[windows]
+test-vscode-marketplace:
+    @echo "test-vscode-marketplace: skipped on Windows (covered by Linux CI)"
+
+# Test (BT-5315): promote_verify.py refuses a uat-gate dispatch whose assets,
+# tag, rc image or uat run do not match what uat tested, or whose result is not
+# success, against a fake GitHub.
+test-promote-verify:
+    @cd scripts/ci && python3 -m unittest -q test_promote_verify
+
+# Test (BT-5767): check_version_ahead.py fails when VERSION is not strictly
+# greater than the latest published release (the missed post-release bump,
+# releasing.md step 6) and passes for the next minor, a release-prep VERSION and
+# a patch for an older minor. nightly.yml runs the check before it publishes.
+test-version-ahead:
+    @cd scripts/ci && python3 -m unittest -q test_check_version_ahead
+
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
 [unix]
 test-uat-dispatch-payload:
@@ -1131,13 +1171,16 @@ test-uat-dispatch-payload:
 
 # Test (BT-5087): scripts/install.sh needs a verified checksum unless
 # --insecure-skip-checksum, replaces rather than overlays, and --uninstall works.
+# On Windows (Git Bash, named explicitly so a WSL `bash.exe` on PATH is never
+# picked, BT-5549) only the unwritable-prefix cases run: the fixture-release
+# cases need a tar.gz target.
 [unix]
 test-install-script:
     @bash scripts/ci/test-install.sh
 
 [windows]
 test-install-script:
-    @echo "test-install-script: skipped on Windows (covered by Linux CI)"
+    $git = Get-Command git -ErrorAction SilentlyContinue; $bash = if ($git) { Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe' } else { '' }; if (-not $bash -or -not (Test-Path $bash)) { $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe' }; if (-not (Test-Path $bash)) { Write-Error "test-install-script: Git Bash not found (looked beside git.exe and in $env:ProgramFiles\Git)"; exit 1 }; & $bash scripts/ci/test-install.sh; if ($LASTEXITCODE -ne 0) { exit 1 }
 
 # Test (BT-5194): sign-macos-nested-binaries.sh gives the BEAM entitlements to
 # beam*.smp only (stubbed `file`/`codesign`, so it runs on Linux).
@@ -1275,6 +1318,19 @@ lint-banned-patterns:
 [windows]
 lint-banned-patterns:
     @echo "lint-banned-patterns: skipped on Windows (covered by Linux CI)"
+
+# Guard (BT-5729): ci.yml's `cluster` path filter (which gates the three-node
+# test-cluster job) matches every runtime module the distribution tests call
+# (runtime/apps/*/test/beamtalk_dist_*_tests.erl, examples/cluster) and every
+# module in scripts/ci/cluster-gate-modules.txt (those reached only indirectly).
+# Unix-only (bash); Linux CI covers it.
+[unix]
+lint-cluster-gate:
+    @bash scripts/ci/check-cluster-gate.sh
+
+[windows]
+lint-cluster-gate:
+    @echo "lint-cluster-gate: skipped on Windows (covered by Linux CI)"
 
 # Guard (BT-4671): every Erlang module name under runtime/apps/*/{src,test} is
 # unique — the BEAM loads one module per name, so a second copy's tests silently
@@ -1712,8 +1768,64 @@ test-fixture-readers:
 platform_independent_crates := "beamtalk-codegen beamtalk-repl"
 platform_skip_filterset := replace(replace_regex(platform_independent_crates, '(\S+)', 'package(=${1})'), " ", " | ")
 platform_skip_cargo_args := "--workspace " + replace_regex(platform_independent_crates, '(\S+)', '--exclude ${1}')
+# The nextest filtersets `test-rust` and `test-rust-platform` run, shared with
+# `check-rust-platform-partition` so the shard check lists the same tests.
+fast_filterset := "not (" + corpus_tests + ")"
+platform_filterset := fast_filterset + " & not (" + platform_skip_filterset + ")"
 
-test-rust-platform: (_test-rust "" platform_skip_filterset platform_skip_cargo_args)
+test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
+
+# The lint set ci-platforms.yml's platform-check runs on macOS and Windows after
+# `just build` (BT-5771 moved it here from the workflow so the unsharded Windows
+# leg and the macOS lint shard run one list).
+# On Windows, fmt-check skips Erlang/JS checks (platform-agnostic, Linux covers them).
+# lint-workaround-comments (BT-2347 ratchet) is a no-op on Windows and enforces
+# the same allowlist gate here that `just ci` enforces locally (BT-2841).
+# lint-binary-literal-encoding (BT-3026) likewise no-ops on Windows; it rejects
+# non-ASCII in Erlang binary literals lacking /utf8, which the compiler silently
+# truncates to a control character.
+# test-grammar (BT-3261) also no-ops on Windows (JS-only, Linux covers it): keeps
+# the TextMate section-divider grammar and parse_divider_name from silently
+# drifting apart, via a shared fixture run through the real Oniguruma engine.
+# lint-removed-facade-names (BT-3646, ADR 0129) also no-ops on Windows; it keeps the
+# retired injected-singleton names (see scripts/ci/lint-removed-facade-names.sh) out.
+# lint-nlr-tuple-matches (BT-3758) also no-ops on Windows; it rejects hand-rolled
+# `{'$bt_nlr', ...}` patterns in runtime sources (use the ?IS_NLR guard instead).
+# test-lint-stamp (BT-3926) also no-ops on Windows; the pre-push hook's lint
+# stamps must not depend on the cwd or the GIT_* variables a hook inherits.
+# test-install-script runs scripts/ci/test-install.sh; on Windows only its
+# unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
+platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
+
+# One shard of `test-rust-platform` (BT-5771): the macOS platform-check leg runs
+# the subset across jobs so it stays inside its step limit. PARTITION is a nextest
+# `--partition` spec such as `count:1/2`; nextest's partitions of one filterset
+# are disjoint and together cover it, and `check-rust-platform-partition` proves
+# that for this filterset. The doctests, which nextest cannot partition, run in
+# shard 1 only, so every test still runs exactly once. Run it on its own (not
+# chained after other recipes): its parameter would swallow the next recipe name.
+test-rust-platform-shard PARTITION: (_test-rust "" platform_filterset platform_skip_cargo_args PARTITION)
+
+# Fail unless the N `count:i/N` shards of `test-rust-platform` together list
+# exactly the tests the unsharded run lists, each in one shard only (BT-5771).
+# Needs nextest; lists (and so builds) the test binaries but runs no test.
+[unix]
+check-rust-platform-partition N:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    filter='{{ platform_filterset }}'
+    # stdout is the JSON listing; build errors and warnings stay on stderr.
+    list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    list > "$tmp/full.json"
+    shards=()
+    for i in $(seq 1 {{ N }}); do list --partition "count:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
+    python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
+
+[windows]
+check-rust-platform-partition N:
+    @echo "check-rust-platform-partition: Unix-only (the macOS leg runs it)"
 
 # The cargo target kinds `--lib` and `--doc` select (a `[lib]` with a
 # `crate-type` list reports those types instead of `lib`).
@@ -1721,17 +1833,24 @@ lib_target_kinds := "^(lib|rlib|dylib|cdylib|staticlib|proc-macro)$"
 
 # CRATE is one package to test (`-p <crate>`), or empty for the workspace. A
 # crate without a `lib` target gets neither `--lib` nor the `--doc` pass, which
-# cargo rejects for it (BT-4419). SKIP_FILTERSET is a
-# nextest filterset of tests not to run, and SKIP_CARGO_ARGS the same packages
-# as cargo-test arguments for the no-nextest fallback (see `test-rust-platform`).
+# cargo rejects for it (BT-4419). FILTERSET is the nextest filterset of tests to
+# run, and SKIP_CARGO_ARGS the packages it leaves out as cargo-test arguments for
+# the no-nextest fallback (see `test-rust-platform`). PARTITION is an optional
+# nextest `--partition` spec (see `test-rust-platform-shard`).
 # `cargo test --doc` runs the doctests nextest does not. The criterion bench
 # smoke is not here: see `test-benches-smoke` (nightly only, BT-3886).
 [unix]
-_test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
+_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
     #!/usr/bin/env bash
     set -o pipefail
-    echo "🧪 Running Rust tests (fast)..."
-    pkg=() lib=(--lib) doc=(--doc) lib_kinds='{{ lib_target_kinds }}'
+    echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
+    pkg=() lib=(--lib) doc=(--doc) part=() lib_kinds='{{ lib_target_kinds }}'
+    if [ -n "{{ PARTITION }}" ]; then
+        command -v cargo-nextest >/dev/null 2>&1 || { echo "❌ a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1; }
+        part=(--partition "{{ PARTITION }}")
+        # nextest cannot partition the doctests: shard 1 runs them all.
+        [[ "{{ PARTITION }}" =~ ^[a-z]+:1/ ]] || doc=()
+    fi
     if [ -n "{{ CRATE }}" ]; then
         pkg=(-p "{{ CRATE }}")
         command -v jq >/dev/null 2>&1 || { echo "❌ jq is required to inspect {{ CRATE }}'s targets"; exit 1; }
@@ -1740,7 +1859,7 @@ _test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
         grep -qxE "$lib_kinds" <<<"$kinds" || { lib=(); doc=(); }
     fi
     if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run "${lib[@]}" --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }}){{ if SKIP_FILTERSET == "" { "" } else { " & not (" + SKIP_FILTERSET + ")" } }}' "${pkg[@]}" || exit $?
+        cargo nextest run "${lib[@]}" --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' "${part[@]}" "${pkg[@]}" || exit $?
         rest=()
     else
         echo "⚠️  cargo-nextest not found; falling back to cargo test (serial per binary, slower; runs the corpus tier and the bench smoke too)"
@@ -1754,10 +1873,10 @@ _test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
     echo "✅ Rust tests complete"
 
 [windows]
-_test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
-    @echo "🧪 Running Rust tests (fast)..."
-    @$pkg = @(); $lib = @('--lib'); $doc = $true; if ('{{ CRATE }}' -ne '') { $pkg = @('-p', '{{ CRATE }}'); $meta = cargo metadata --no-deps --format-version 1 | Out-String; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $p = ($meta | ConvertFrom-Json).packages | Where-Object { $_.name -eq '{{ CRATE }}' }; if (-not $p) { Write-Output "no workspace package named {{ CRATE }}"; exit 1 }; if (-not ($p.targets | Where-Object { $_.kind -match '{{ lib_target_kinds }}' })) { $lib = @(); $doc = $false } }; \
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run @lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }}){{ if SKIP_FILTERSET == "" { "" } else { " & not (" + SKIP_FILTERSET + ")" } }}' @pkg; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found; falling back to cargo test (serial per binary, slower)"; $output = cargo test --all-targets --quiet @pkg {{ SKIP_CARGO_ARGS }} 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }; \
+_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
+    @echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
+    @$pkg = @(); $lib = @('--lib'); $doc = $true; $part = @(); if ('{{ PARTITION }}' -ne '') { if (-not (Get-Command cargo-nextest -ErrorAction SilentlyContinue)) { Write-Output "a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1 }; $part = @('--partition', '{{ PARTITION }}'); if ('{{ PARTITION }}' -notmatch '^[a-z]+:1/') { $doc = $false } }; if ('{{ CRATE }}' -ne '') { $pkg = @('-p', '{{ CRATE }}'); $meta = cargo metadata --no-deps --format-version 1 | Out-String; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $p = ($meta | ConvertFrom-Json).packages | Where-Object { $_.name -eq '{{ CRATE }}' }; if (-not $p) { Write-Output "no workspace package named {{ CRATE }}"; exit 1 }; if (-not ($p.targets | Where-Object { $_.kind -match '{{ lib_target_kinds }}' })) { $lib = @(); $doc = $false } }; \
+    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run @lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' @part @pkg; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found; falling back to cargo test (serial per binary, slower)"; $output = cargo test --all-targets --quiet @pkg {{ SKIP_CARGO_ARGS }} 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }; \
     if ($doc) { $output = cargo test --doc --quiet @pkg 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }
     @echo "✅ Rust tests complete"
 
@@ -2408,6 +2527,7 @@ gen-op-table-fixture: build-erlang
 test-runtime: build-stdlib
     #!/usr/bin/env bash
     set -eo pipefail
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     echo "🧪 Running Erlang runtime unit tests..."
     if OUTPUT=$(BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false 2>&1); then
         echo "$OUTPUT" | tail -2
@@ -2432,9 +2552,25 @@ test-runtime: build-stdlib
 [working-directory: 'runtime']
 test-runtime: build-stdlib
     @echo "🧪 Running Erlang runtime unit tests..."
-    @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
+    @if (-not $env:ERL_EPMD_PORT) { $env:ERL_EPMD_PORT = "{{test_epmd_port}}" }; $ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
     @echo "✅ Runtime tests complete"
+
+# The EUnit modules for path confinement and git ops on the project root
+# (BT-5727): canonical paths, case folding, symlinks and line endings are
+# platform-specific, so `ci-platforms.yml`'s platform-check runs these on macOS
+# and Windows, where the full `test-runtime` runs only nightly (BT-5746).
+# Run the path-confinement and git EUnit modules
+[unix]
+[working-directory: 'runtime']
+test-runtime-paths: build-stdlib
+    BEAMTALK_NO_FILE_LOG=1 BEAMTALK_NO_FOREGROUND_PRUNE=1 rebar3 eunit --cover=false \
+        --module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests
+
+[windows]
+[working-directory: 'runtime']
+test-runtime-paths: build-stdlib
+    @$env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; rebar3 eunit '--cover=false' '--module=beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_workspace_staging_tests,beamtalk_git_tests,beamtalk_repl_ops_git_tests,beamtalk_test_runner_paths_tests'; exit $LASTEXITCODE
 
 # EUnit test-isolation check (BT-4934): catches test modules that rely on state
 # another module left behind. MODE is one of:
@@ -2451,7 +2587,7 @@ test-runtime: build-stdlib
 [unix]
 [working-directory: 'runtime']
 test-isolation MODE="alone" *ARGS: build-stdlib
-    escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
+    ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}" escript ../scripts/ci/eunit-isolation.escript {{MODE}} {{ARGS}}
 
 # Every isolation mode in turn (alone, reverse, random); exits non-zero if any fails.
 [unix]
@@ -2459,6 +2595,7 @@ test-isolation MODE="alone" *ARGS: build-stdlib
 test-isolation-all *ARGS: build-stdlib
     #!/usr/bin/env bash
     set -uo pipefail
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     rc=0
     for mode in alone reverse random; do
         escript ../scripts/ci/eunit-isolation.escript "$mode" {{ARGS}} || rc=1
@@ -2661,6 +2798,7 @@ coverage-runtime: coverage-build
     #!/usr/bin/env bash
     set -euo pipefail
     cd runtime
+    export ERL_EPMD_PORT="${ERL_EPMD_PORT:-{{test_epmd_port}}}"
     echo "📊 Generating Erlang runtime coverage..."
     # Run 1: runtime + workspace + compiler tests (the generated `eunit_tests` set).
     # bt@*.beam files are findable via apps/beamtalk_stdlib/ebin/ (project app ebin

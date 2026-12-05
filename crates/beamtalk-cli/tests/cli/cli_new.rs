@@ -5,6 +5,7 @@
 
 use crate::cli_common;
 
+use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 #[test]
@@ -97,6 +98,46 @@ fn new_rejects_invalid_package_name() {
         .args(["new", "1bad-name"])
         .assert()
         .failure();
+}
+
+/// BT-5493 (uat `adversarial/path-traversal.test.ts::new ../escape`): a path
+/// given as the project name — `..`-relative or absolute — exits 1 with
+/// `Invalid package name '<name>'` on stderr, the name quoted whole even when
+/// it is long (miette used to wrap it across `│` gutters), nothing on stdout,
+/// and creates nothing anywhere.
+#[test]
+fn new_refuses_a_path_as_name_and_creates_nothing() {
+    let (tmp, long) = cli_common::long_path_dir();
+    let work = long.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let abs = long.join("abs_escape");
+    let names = [
+        "../escape".to_string(),
+        "../../escape".to_string(),
+        "a/../../escape".to_string(),
+        abs.to_str().unwrap().to_string(),
+    ];
+    let before = cli_common::tree_snapshot(tmp.path(), &[]);
+    for name in &names {
+        let out = cli_common::beamtalk()
+            .current_dir(&work)
+            .args(["new", name])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "new {name}: {stderr}");
+        assert!(
+            stderr.contains(&format!("Invalid package name '{name}'")),
+            "new {name}: stderr must quote the name whole:\n{stderr}"
+        );
+        assert!(out.stdout.is_empty(), "new {name}: stdout not empty");
+    }
+    assert_eq!(
+        cli_common::tree_snapshot(tmp.path(), &[]),
+        before,
+        "a refused `new` created something"
+    );
+    assert!(!abs.exists());
 }
 
 /// `PascalCase` class name to the `snake_case` file stem the compiler requires.
@@ -276,4 +317,26 @@ fn example_agent_guides_match_the_template() {
         checked >= 7,
         "expected the example packages, found {checked}"
     );
+}
+
+/// BT-5370: a freshly scaffolded application passes its own `beamtalk test`.
+/// The template's `MainTest` once called `Main new` on an `Object subclass:`,
+/// which the compiler rejects, so the scaffold failed out of the box.
+#[test]
+fn new_app_passes_its_own_tests() {
+    let dir = tempfile::tempdir().unwrap();
+
+    cli_common::beamtalk()
+        .current_dir(dir.path())
+        .args(["new", "my_app", "--app"])
+        .assert()
+        .success();
+
+    cli_common::beamtalk()
+        .current_dir(dir.path().join("my_app"))
+        .args(["test"])
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success()
+        .stdout(contains("1 passed").and(contains("0 failed")));
 }

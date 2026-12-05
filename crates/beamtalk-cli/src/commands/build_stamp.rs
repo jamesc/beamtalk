@@ -50,6 +50,15 @@ fn current_dirty_tag() -> &'static str {
     env!("BEAMTALK_DIRTY_TAG")
 }
 
+/// BT-5788: the compiler that produced a cached result: the Beamtalk version
+/// and the dirty tag, the two compiler fields the provenance stamp compares.
+/// A cache whose entries a different compiler wrote must not be replayed,
+/// even if the cache file was copied in from a scope whose stamp still
+/// matches.
+pub(crate) fn compiler_identity() -> String {
+    format!("{} {}", current_beamtalk_version(), current_dirty_tag())
+}
+
 /// BT-5074: the build-mode flags that change what the compiler emits or
 /// rejects, in a canonical form for the stamp. Empty for a default build, so
 /// stamps written before this field existed still match a default build.

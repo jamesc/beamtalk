@@ -65,14 +65,20 @@ never partial. The ChangeEntries for that file are marked flushed only *after*
 the rename returns ok.
 
 `<file>.tmp` throughout this doc is shorthand: the real staging name is
-unique per write, `<file>.bt-staging.<unique>.tmp` (`beamtalk_workspace_file:write_temp/2`,
-BT-4683). Flush runs in its caller's process, so two flushes (an autoflush and
+unique per write, `<file>.bt-staging.<unique>.tmp` (`beamtalk_workspace_file:temp_path/1`,
+BT-4683), and for a file of the workspace's project it lives in the project's
+`_build/flush-staging/`, not next to the file, so the source tree never holds
+one (BT-5648, `beamtalk_workspace_staging`). Flush runs in its caller's process, so two flushes (an autoflush and
 a manual `Workspace flush`, say) can stage the same file at once; a shared
 fixed name would let one rename the other's half-written body into place. A
 crash between Phase A and Phase B can therefore leave a stray
 `<file>.bt-staging.<unique>.tmp` behind instead of one that the next attempt overwrites.
-It is never read back. The next successful commit to `<file>` deletes any such
-leftover more than an hour old (`beamtalk_workspace_file:sweep_stale_temps/2`);
+It is never read back. While the workspace runs, every staging file is
+recorded by `beamtalk_workspace_staging` until it is renamed or deleted, and
+a workspace that stops (SIGTERM, or an orderly stop) deletes whatever is still
+recorded, so an interrupted flush leaves no staging file in the source tree
+(BT-5409). For a leftover that escaped that (SIGKILL, power loss), the next
+successful commit to `<file>` deletes any such leftover more than an hour old (`beamtalk_workspace_file:sweep_stale_temps/2`);
 a younger one may belong to a flush still in flight, so it is left alone. The
 sweep matches only the `.bt-staging.` marker, so it never deletes another
 tool's `<file>.<digits>.tmp` from the user's source tree.
@@ -1267,7 +1273,27 @@ splice(Body, Span, Replacement) ->
 -spec phase_b([#prepared{}], [term()], [map()], #{non_neg_integer() => sets:set(binary())}) ->
     {ok, map()}.
 phase_b(Prepared, Shadowed, Skipped, RenameExpectedFiles) ->
-    phase_b_loop(Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles).
+    %% BT-5409: claim every staged file for this commit pass first, so a
+    %% SIGTERM arriving partway through lets the pass finish instead of
+    %% deleting the files it has not renamed yet (a torn multi-file flush).
+    %% Refused once the workspace is stopping: commit nothing, undo Phase A.
+    Staged = [T || #prepared{op = Op, tmp = T} <- Prepared, Op =:= write orelse Op =:= move],
+    case beamtalk_workspace_staging:begin_commit(Staged) of
+        ok ->
+            phase_b_loop(Prepared, Shadowed, [], [], Skipped, RenameExpectedFiles);
+        {error, workspace_stopping} ->
+            beamtalk_workspace_flush_support:cleanup_tmps(Prepared),
+            Failed = [
+                #{
+                    file => P#prepared.file,
+                    reason => <<"rename_failed">>,
+                    seqs => [beamtalk_workspace_flush_support:seq(E) || E <- P#prepared.entries],
+                    detail => <<"workspace_stopping">>
+                }
+             || P <- Prepared
+            ],
+            phase_b_loop([], Shadowed, [], Failed, Skipped, RenameExpectedFiles)
+    end.
 
 phase_b_loop([], Shadowed, Committed, Failed, Skipped, RenameExpectedFiles) ->
     Files = lists:reverse([P#prepared.file || P <- Committed]),
@@ -1347,13 +1373,13 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
 %%     marker-failed attempt; no I/O.
 -spec commit(#prepared{}) -> ok | {error, term()}.
 commit(#prepared{op = write, tmp = Tmp, file = File}) ->
-    after_rename(file:rename(Tmp, binary_to_list(File)), File);
+    after_rename(beamtalk_workspace_staging:commit(Tmp, binary_to_list(File)), File);
 commit(#prepared{op = delete, tmp = Tmp}) ->
     file:delete(Tmp);
 commit(#prepared{op = noop}) ->
     ok;
 commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
-    case after_rename(file:rename(Tmp, binary_to_list(NewPath)), NewPath) of
+    case after_rename(beamtalk_workspace_staging:commit(Tmp, binary_to_list(NewPath)), NewPath) of
         ok -> file:delete(binary_to_list(OldPath));
         {error, _} = Err -> Err
     end;

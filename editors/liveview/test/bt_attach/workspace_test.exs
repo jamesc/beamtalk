@@ -619,6 +619,21 @@ defmodule BtAttach.WorkspaceTest do
       # Every test above passes both args explicitly; this exercises the
       # default-value expressions themselves. This sandbox has no epmd running
       # on the real port, so the 0-arity form takes the same false branch.
+      # Pin ERL_EPMD_PORT to a port nothing listens on, so an ambient private
+      # epmd (BT-5652) cannot flip the result.
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+      {:ok, closed_port} = :inet.port(listener)
+      :ok = :gen_tcp.close(listener)
+
+      previous = System.get_env("ERL_EPMD_PORT")
+
+      on_exit(fn ->
+        if previous,
+          do: System.put_env("ERL_EPMD_PORT", previous),
+          else: System.delete_env("ERL_EPMD_PORT")
+      end)
+
+      System.put_env("ERL_EPMD_PORT", Integer.to_string(closed_port))
       refute Workspace.epmd_reachable?()
     end
   end

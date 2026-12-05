@@ -238,7 +238,7 @@ fn self_slot_accesses_sees_reads_in_nested_blocks_and_cascade_messages() {
     assert_eq!(acc.reads, names(&["n"]));
     let acc = cv_accesses("[[:y | y + self.m]]");
     assert_eq!(acc.reads, names(&["m"]));
-    // An instance field of the same spelling is not a class variable.
+    // Another object's field of the same spelling is not a slot of `self`.
     let acc = cv_accesses("[self.other + other.n]");
     assert!(!acc.reads_slots(), "{acc:?}");
 }
@@ -255,7 +255,7 @@ fn self_slot_accesses_has_field_probe_is_a_read_unless_cascaded() {
         acc.reads.is_empty(),
         "a probe is not a variable read: {acc:?}"
     );
-    // An undeclared name is still a probe of the class-variable home.
+    // An undeclared name is still a probe of `self`'s slots.
     let acc = cv_accesses("[self hasField: #nope]");
     assert_eq!(
         acc.has_field_probes,
@@ -265,7 +265,7 @@ fn self_slot_accesses_has_field_probe_is_a_read_unless_cascaded() {
     assert_eq!(acc.has_field_probes, [HasFieldProbe::Computed].into());
     let acc = cv_accesses("[self hasField: #n; hasField: #m]");
     assert!(!acc.reads_slots(), "{acc:?}");
-    // Not to `self`: not a probe of the class-variable home.
+    // Not to `self`: not a probe of `self`'s slots.
     let acc = cv_accesses("[:o | o hasField: #n]");
     assert!(!acc.reads_slots(), "{acc:?}");
 }

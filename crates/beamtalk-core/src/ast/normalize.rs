@@ -67,8 +67,8 @@
 //! `semantic_analysis` that starts from a parsed module goes through
 //! [`normalised`] (BT-4238): the type checker's module entries
 //! (`TypeChecker::check_module`, so `infer_types` and the LSP's hover and
-//! completion), `local_threading_diagnostics`, `beamtalk-lint`'s pass runner,
-//! the FFI-site query and the class-variable census. The formatter, the LSP's
+//! completion), `local_threading_diagnostics`, `beamtalk-lint`'s pass runner
+//! and the FFI-site query. The formatter, the LSP's
 //! position lookups, the `unnecessary_parens` lint, the raw parse and the
 //! module a driver hands to codegen keep the parenthesised tree.
 //! It is idempotent.
@@ -992,7 +992,7 @@ fn restore_operand(operand: &mut Expression, scope: PeelScope, peeled: &PeeledPa
 }
 
 /// Calls `f` on every root expression of `module`, with its [`PeelScope`]:
-/// module-level statements and every instance- and class-variable initialiser
+/// module-level statements and every state initialiser
 /// ([`PeelScope::Module`]), and every method body statement (class,
 /// class-side, standalone and protocol provisions) under its method.
 fn for_each_root(module: &Module, f: &mut dyn FnMut(PeelScope, &Expression)) {

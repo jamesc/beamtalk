@@ -388,6 +388,31 @@ impl CoreErlangGenerator {
         )
     }
 
+    /// `case Test of <'true'> -> OnTrue <_> -> Otherwise end` for a `Test`
+    /// that is a type-test BIF (`is_map/1`, `is_number/1`, `is_record/3`, …)
+    /// or an `and`/`or` of them — a boolean the Core Erlang compiler knows.
+    ///
+    /// The second arm is the catch-all, so the `case` is statically
+    /// exhaustive (what [`Self::case_clause_fallback`] guarantees elsewhere)
+    /// without an unreachable clause. A `<'false'>` arm plus that fallback is
+    /// a clause `sys_core_fold` proves can never match and warns about on
+    /// every compile (BT-5420); use this for every boolean type-test `case`.
+    pub(super) fn type_test_case(
+        test: beamtalk_cerl_doc::Document<'static>,
+        on_true: beamtalk_cerl_doc::Document<'static>,
+        otherwise: beamtalk_cerl_doc::Document<'static>,
+    ) -> beamtalk_cerl_doc::Document<'static> {
+        use beamtalk_cerl_doc::{form, leaf};
+        form::case_of(
+            test,
+            [
+                form::clause([leaf::atom("true")], None, on_true, form::Layout::Flat),
+                form::clause([leaf::var("_")], None, otherwise, form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        )
+    }
+
     /// Returns the class name for the currently compiled class.
     ///
     /// Prefers the AST-derived class identity when available (set during class

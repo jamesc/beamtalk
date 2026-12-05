@@ -417,10 +417,10 @@ const FIELD_CONDITION_BODIES: &[&str] = &[
 /// structured error, and the condition's write must be rejected the same way.
 const TWIN_CONDITION: &str = "self.f < 3";
 
-/// The method contexts with a field (or, class-side, a class variable) `f`:
-/// value type, `TestCase` (with and without a prior field write), actor, and
-/// class-side methods of a plain and an actor class (a class-variable write
-/// is in place, ADR 0130, so nothing is threaded).
+/// The method contexts: value type, `TestCase` (with and without a prior
+/// field write) and actor, each with a field `f`, and class-side methods of a
+/// plain and an actor class, which have no `f` (a class has no slots,
+/// ADR 0153), so a row's `self.f` is rejected there.
 const FIELD_CONTEXTS: &[Context] = &[
     Context {
         name: "value_field",
@@ -594,7 +594,7 @@ fn check_field_context(ctx: &Context) -> Vec<String> {
             // thread (a loop's in a position no producer lowers) and, in a
             // class method, any assignment in a condition block (BT-3782: a
             // class-method condition has no state effect, so its loop threads
-            // nothing out of it, class-variable writes included). An
+            // nothing out of it). An
             // instance-side row that writes only the field is never one of
             // them.
             (Ok(FieldCodegen::Phase0Rejected), _)

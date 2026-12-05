@@ -15,7 +15,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 
 | Variable | Meaning |
 |---|---|
-| `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. |
+| `BEAMTALK_HOME` | Root for workspace state; default `~/.beamtalk`. The CLI, the detached BEAM node, `beamtalk workspace` and the VS Code extension all honour it (`crates/beamtalk-env/src/home.rs`). An empty value counts as unset. The CLI always sets it on the BEAM nodes it starts, to the absolute root it resolved itself, so a node never resolves its own (BT-5658). Without it, both sides use `<home>/.beamtalk`, with `<home>` = `HOME`, then `USERPROFILE` (empty counts as unset), then the OS profile folder (Rust only), on every platform: `beamtalk_env::home_dir` and `beamtalk_platform:home_dir/0`, pinned by `beamtalk_root_dir_conformance.json`. Code running in a workspace therefore sees `BEAMTALK_HOME` set, and any `beamtalk` it starts inherits that root. |
 | `BEAMTALK_WORKSPACE` | Name of an explicit workspace session; highest priority when the CLI picks a workspace (`crates/beamtalk-cli/src/paths.rs`). |
 | `BEAMTALK_WORKSPACE_TIMEOUT` | Overrides the workspace idle timeout, in seconds (`IDLE_TIMEOUT_ENV_VAR`, `crates/beamtalk-workspace/src/lib.rs`). |
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |
@@ -67,20 +67,20 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `RELEASE_NODE` | Release launcher's `-sname` override (the name part of `-name` under `RELEASE_DISTRIBUTION=tls`); the workspace node uses it as its `workspace_id`. |
 | `RELEASE_HOST` | Release launcher, under `RELEASE_DISTRIBUTION=tls` (the cross-host opt-in, ADR 0126 amendment D2; see `docs/development/deploying.md` § Clustering across hosts): this host's name, fully qualified (at least one '.') or an IP address, the host part of `-name`. Checked by `beamtalk_release_launcher:tls_preflight/2`. |
 | `RELEASE_DIST_INTERFACE` | Release launcher, under `RELEASE_DISTRIBUTION=tls`: the one IP address distribution and epmd listen on (no default; `0.0.0.0` only when named). Parsed by `beamtalk_dist_address:parse/1`, the shared loopback rule. |
-| `RELEASE_SSL_DIST_OPTFILE` | Release launcher, under `RELEASE_DISTRIBUTION=tls`: the `-ssl_dist_optfile`; it must set `{verify, verify_peer}` on both sides and `{fail_if_no_peer_cert, true}` on the server side. |
+| `RELEASE_SSL_DIST_OPTFILE` | Release launcher, under `RELEASE_DISTRIBUTION=tls`: the `-ssl_dist_optfile`; it must set `{verify, verify_peer}` and a CA (`cacertfile` or `cacerts`) on both sides and `{fail_if_no_peer_cert, true}` on the server side, keep host-name checking on, allow only TLS 1.2 or later, and its key file must not be readable by other users. See `docs/development/deploying.md` § Clustering across hosts. |
 | `ERL_EPMD_ADDRESS` | Erlang's epmd address (a comma-separated list). The REPL sets a loopback value unless an operator exported one. A node's distribution listener stays on loopback unless an entry is a non-loopback IP address; `localhost`, `::1`, any `127.x.x.x` and unparseable values keep it pinned (`tests/conformance/loopback_dist_conformance.json`). |
-| `ERL_EPMD_PORT` | Non-default epmd port (`crates/beamtalk-workspace/src/epmd.rs`). |
+| `ERL_EPMD_PORT` | Non-default epmd port (`crates/beamtalk-workspace/src/epmd.rs`). The CLI's epmd queries use it, and every `erl` it spawns, including detached workspace nodes, gets it (`pin_epmd_loopback`), so setting it gives a user or CI job its own node-name namespace. |
 | `GIT_ALLOW_PROTOCOL` | Set by the build on the rebar3 it runs for native dependencies (`https:ssh`, plus `http:git` with `BEAMTALK_ALLOW_INSECURE_GIT=1` and `file` when a declared or locked dependency uses `file://`), so git refuses any other transport before connecting, transitive dependencies included (`crates/beamtalk-cli/src/commands/build/native.rs`). An inherited value is not passed through. |
 | `RUST_LOG` | Enables tracing in the CLI when set; default is no logs. |
 | `NO_COLOR` | Disables REPL colour output. |
 | `TERM` | `dumb` disables REPL colour output. |
-| `HOME` | Forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
+| `HOME` | Home directory for `~/.beamtalk` on every platform, Windows included (then `USERPROFILE`). Also forwarded to the workspace node for `~/.erlang.cookie` and epmd. |
 | `PATH` | Read by `crates/beamtalk-cli/src/commands/release/launcher.rs` (launcher tests prepend a fake directory). |
 | `COMSPEC` | Windows shell used by `beamtalk_os.erl`; default `cmd.exe`. |
 | `TMPDIR` | First choice for `File tempDirectory`; then `TMP`, then `TEMP` (`beamtalk_file.erl`), then a platform default. |
 | `TMP` | Second choice for `File tempDirectory`; see `TMPDIR`. |
 | `TEMP` | Third choice for `File tempDirectory`; see `TMPDIR`. |
-| `USERPROFILE` | Read only by `beamtalk_platform_tests.erl` (Windows home-directory fallback test). |
+| `USERPROFILE` | Home directory for `~/.beamtalk` when `HOME` is unset or empty (step 2 of `beamtalk_env::home_dir` and `beamtalk_platform:home_dir/0`); the native Windows profile folder. |
 
 ## LiveView IDE (`editors/liveview`)
 
@@ -102,7 +102,8 @@ Read by `config/runtime.exs` and the `bt_attach` application.
 | `BT_IDE_DEV_AUTH` | `1`, `true` or `yes` enables development authentication. |
 | `BT_IDE_CONFIG` | Path of the IDE config file (`ide.toml`) read by the desktop broker. |
 | `BT_WORKSPACE_NODE` | Workspace node to attach to; default `beamtalk_workspace_spike@localhost`. |
-| `BT_WORKSPACE_COOKIE` | Cookie for the workspace node. |
+| `BT_WORKSPACE_COOKIE_FILE` | LiveView front: path of a file holding the workspace node's cookie (normally `~/.beamtalk/workspaces/<id>/cookie`, or a mounted secret). Preferred over `BT_WORKSPACE_COOKIE`. |
+| `BT_WORKSPACE_COOKIE` | LiveView front: the workspace node's cookie itself. Still accepted; the front moves it out of its OS environment when the application starts, so the processes it starts after that do not inherit it (ones started earlier, such as the release scripts, do). Prefer `BT_WORKSPACE_COOKIE_FILE`. |
 | `BT_WORKSPACE_ID_ARG` | Workspace id handed to the `beamtalk_home` eval, never interpolated into the eval string. |
 | `BT_OIDC_ISSUER` | OIDC override of the config file's issuer. |
 | `BT_OIDC_CLIENT_ID` | OIDC client id override. |
@@ -123,6 +124,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `BEAMTALK_TEST_PORT` | MCP client tests: port of a shared REPL. |
 | `BEAMTALK_TEST_COOKIE` | MCP client tests: cookie of the shared REPL. |
 | `BEAMTALK_EXEC_TEST_BIN` | `beamtalk-exec` end-to-end tests (`crates/beamtalk-exec/tests/port_protocol.rs`): binary to test instead of the one Cargo built, e.g. an older build to show what a test catches. |
+| `BT_DESCENDANTS_HELPER` | `beamtalk-process` unit tests (`descendants.rs`): set by the kill-and-reap test on the copy of the test binary it re-runs, so the copy runs the helper that kills its own children; not for manual use. |
 | `BEAMTALK_BIN` | `desktop/e2e/attach-cycle.sh`: path of the `beamtalk` CLI; default `target/debug/beamtalk`. |
 | `BT_ATTACH_LAUNCHER` | `desktop/e2e/attach-cycle.sh`: path of the LiveView release launcher; default `dist-liveview/bin/server`. (The desktop shell's own override is `BEAMTALK_ATTACH_LAUNCHER`.) |
 | `BT_E2E_WORKSPACE_ID` | `desktop/e2e/attach-cycle.sh`: workspace id the e2e run creates; default `bt2989_desktop_e2e`. |

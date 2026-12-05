@@ -20,6 +20,11 @@ layer into two halves:
   directly over Erlang distribution, where JSON is both overhead and *lossy*
   (a live `{beamtalk_object, Class, Module, Pid}` carries a real remote pid
   that JSON would flatten to a dead display string).
+* `dispatch_async/5` — the streaming variant of `dispatch/4` for the
+  WebSocket transport (BT-5728): the same capability check, then the op's
+  streaming handler, whose result reaches a subscriber as messages. Only
+  `eval` streams; `run-entry` and `stdin` are WebSocket-only ops served by
+  `beamtalk_ws_handler` itself.
 * `request/3` — the entry point for a dist-attached caller: builds the
   request from an op name and a flat params map, then calls `dispatch/4`.
 * `render/2` — the one rendering function for such a caller (display text for
@@ -58,9 +63,9 @@ leak compiler/runtime internals.
 | inspect | `{inspect, map() \| binary()}` | `inspect` |
 | status | `{status, ok}` | `kill`, `interrupt`, `close`, `shutdown` |
 | value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings` |
-| loaded | `{loaded, Classes, Warnings}` | `load-source` |
+| loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
-| sessions | `{sessions, [SessionMeta]}` | `sessions` |
+| sessions | `{sessions, [SessionMeta]}` (`SessionMeta` = `#{id}`) | `sessions` |
 | health | `{health, WorkspaceId, Nonce}` | `health` |
 | completions | `{completions, [binary()]}` | `complete`, `erlang-complete` |
 | diagnostics | `{diagnostics, [map()]}` | `diagnostics` |
@@ -73,6 +78,11 @@ leak compiler/runtime internals.
 | describe | `{describe, Ops, Versions}` | `describe` |
 | error | `{error, #beamtalk_error{}}` | any op |
 | error+io | `{error, #beamtalk_error{}, Output, Warnings}` | `eval`, `show-codegen` |
+
+The keys and value types of the maps inside these terms (`SessionMeta`,
+`ActorMeta`, `LoadedClass`, `TestResult` and its `TestEntry` rows) are
+tabulated once, in `docs/repl-protocol.md` § "Inner shapes";
+`beamtalk_repl_op_term_contract_tests` checks live replies against that table.
 
 `Value` and `inspect` payloads are live terms — over distribution they retain
 messageable pids and structure; only `encode/2` flattens them to JSON. The
@@ -101,7 +111,12 @@ dist-attached clients consume the live terms directly without any JSON step.
 
 -export([
     dispatch/4,
+    dispatch_async/5,
     request/3,
+    request/4,
+    check_access/2,
+    parse_grant/1,
+    full_grant/0,
     render/2,
     encode/2,
     start_session/2,
@@ -165,7 +180,28 @@ keys), so a handler cannot tell this entry point from the WebSocket. The
 envelope keys `op`, `id` and `session` are not params and are dropped.
 """.
 -spec request(binary(), map(), pid()) -> op_result().
-request(Op, Params, SessionPid) when is_binary(Op), is_map(Params), is_pid(SessionPid) ->
+request(Op, Params, SessionPid) ->
+    request(Op, Params, SessionPid, full_grant()).
+
+-doc """
+`request/3` for a caller holding only `Grant`, a list of access classes
+(`beamtalk_repl_op_table:access_class()`): an op whose class is not in it is
+refused by `check_access/2` before it runs (BT-5727). A dist-attached front that
+serves several users can pass the signed-in user's grant, so the workspace
+enforces the class as well as the front. (LiveView's `BtAttach.Facade` still
+checks the role itself, before any dist call, and calls `request/3`.)
+""".
+-spec request(binary(), map(), pid(), [beamtalk_repl_op_table:access_class()]) -> op_result().
+request(Op, Params, SessionPid, Grant) when
+    is_binary(Op), is_map(Params), is_pid(SessionPid), is_list(Grant)
+->
+    case check_access(Op, Grant) of
+        ok -> request_granted(Op, Params, SessionPid);
+        {error, _} = Refusal -> Refusal
+    end.
+
+-spec request_granted(binary(), map(), pid()) -> op_result().
+request_granted(Op, Params, SessionPid) ->
     case beamtalk_repl_protocol:decode_map(Params#{<<"op">> => Op}) of
         {ok, Msg} ->
             dispatch(Op, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid);
@@ -349,6 +385,39 @@ dispatch(Op, Params, Msg, SessionPid) ->
     end.
 
 -doc """
+Start a streaming op: the same capability check as `dispatch/4`, then the op's
+streaming handler, which sends `Subscriber` the streamed output and one
+terminal message (see `beamtalk_repl_ops_eval:handle_async/5`). Returns `ok`
+once the op has started, or `{error, #beamtalk_error{}}` — in which case
+nothing is sent to `Subscriber`. The op table names the handler; an op whose
+handler exports no `handle_async/5` is refused as unknown.
+""".
+-spec dispatch_async(binary(), map(), protocol_msg(), pid(), pid()) ->
+    ok | {error, #beamtalk_error{}}.
+dispatch_async(Op, Params, Msg, SessionPid, Subscriber) ->
+    case beamtalk_capability:check(Op) of
+        ok -> route_async(Op, Params, Msg, SessionPid, Subscriber);
+        {error, Err} -> {error, Err}
+    end.
+
+-spec route_async(binary(), map(), protocol_msg(), pid(), pid()) ->
+    ok | {error, #beamtalk_error{}}.
+route_async(Op, Params, Msg, SessionPid, Subscriber) ->
+    %% The op table names the handler, as for `route/4`; an op streams when its
+    %% handler exports `handle_async/5`.
+    case beamtalk_repl_op_table:handler(Op) of
+        {ok, Handler} ->
+            %% `function_exported/3` is false for a module not yet loaded.
+            _ = code:ensure_loaded(Handler),
+            case erlang:function_exported(Handler, handle_async, 5) of
+                true -> Handler:handle_async(Op, Params, Msg, SessionPid, Subscriber);
+                false -> unknown_op(Op)
+            end;
+        error ->
+            unknown_op(Op)
+    end.
+
+-doc """
 Route `Op` to the module the op table (`beamtalk_repl_op_table`) names for it.
 Ops served by the WebSocket transport itself (`beamtalk_ws_handler`) are not
 routed here and, like any op the table does not name, are refused as unknown.
@@ -364,12 +433,88 @@ route(Op, Params, Msg, SessionPid) ->
             unknown_op(Op)
     end.
 
--spec unknown_op(binary()) -> op_result().
+-doc """
+Every access class: what a WebSocket client holding the workspace cookie gets
+unless its `auth` message asks for less, and what `request/3` assumes.
+""".
+-spec full_grant() -> [beamtalk_repl_op_table:access_class()].
+full_grant() ->
+    [read, execute, admin].
+
+-doc """
+The one access check (ADR 0091 Decisions 3 and 4, BT-5727): `ok` when the
+caller's `Grant` holds `Op`'s access class (`beamtalk_repl_op_table:access/1`),
+else a structured `permission_denied` error. An op the table does not name is
+refused as unknown, never read as permitted. Every transport calls it before an
+op runs: the WebSocket handler per connection, `request/4` per call.
+""".
+-spec check_access(term(), [beamtalk_repl_op_table:access_class()]) ->
+    ok | {error, #beamtalk_error{}}.
+check_access(Op, _Grant) when not is_binary(Op) ->
+    unknown_op(Op);
+check_access(Op, Grant) ->
+    case beamtalk_repl_op_table:access(Op) of
+        {ok, Class} ->
+            case lists:member(Class, Grant) of
+                true ->
+                    ok;
+                false ->
+                    {error,
+                        beamtalk_error:with_hint(
+                            beamtalk_error:with_message(
+                                beamtalk_error:new(permission_denied, 'REPL'),
+                                iolist_to_binary([
+                                    <<"Operation ">>,
+                                    Op,
+                                    <<" needs ">>,
+                                    atom_to_binary(Class),
+                                    <<" access, which this connection does not hold">>
+                                ])
+                            ),
+                            <<"Reconnect with an access grant that includes it.">>
+                        )}
+            end;
+        error ->
+            unknown_op(Op)
+    end.
+
+-doc """
+Read a client's requested grant: absent (`undefined`) is `full_grant/0`; a
+non-empty list of class names (`<<"read">>`, `<<"execute">>`, `<<"admin">>`) is
+that set. Anything else is `error`, so a malformed request is refused rather
+than widened.
+""".
+-spec parse_grant(term()) -> {ok, [beamtalk_repl_op_table:access_class()]} | error.
+parse_grant(undefined) ->
+    {ok, full_grant()};
+parse_grant(Names) when is_list(Names), Names =/= [] ->
+    Classes = [grant_class(N) || N <- Names],
+    case lists:member(error, Classes) of
+        true -> error;
+        false -> {ok, lists:usort(Classes)}
+    end;
+parse_grant(_Other) ->
+    error.
+
+-spec grant_class(term()) -> beamtalk_repl_op_table:access_class() | error.
+grant_class(<<"read">>) -> read;
+grant_class(<<"execute">>) -> execute;
+grant_class(<<"admin">>) -> admin;
+grant_class(_) -> error.
+
+%% A decoded frame's `op` can be any JSON value, so a non-String op is named
+%% with `~p` rather than crashing the caller.
+-spec unknown_op(term()) -> op_result().
 unknown_op(Op) ->
     Err0 = beamtalk_error:new(unknown_op, 'REPL'),
+    Name =
+        case is_binary(Op) of
+            true -> Op;
+            false -> unicode:characters_to_binary(io_lib:format("~p", [Op]))
+        end,
     Err1 = beamtalk_error:with_message(
         Err0,
-        iolist_to_binary([<<"Unknown operation: ">>, Op])
+        iolist_to_binary([<<"Unknown operation: ">>, Name])
     ),
     {error, Err1}.
 

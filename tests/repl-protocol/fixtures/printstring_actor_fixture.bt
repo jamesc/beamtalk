@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5649: an actor that overrides printString, for REPL display tests.
+
+Actor subclass: LabelledTicker
+  state: n = 1
+
+  printString => "Ticker#{self.n}"
+
+  bump => self.n := self.n + 1

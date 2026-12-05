@@ -478,8 +478,8 @@ impl CoreErlangGenerator {
         let right_is_statically_numeric = self.receiver_is_statically_numeric(&arguments[0]);
 
         // Capture both operands in evaluation order. When either
-        // operand needs a real prelude (e.g., a class method self-send
-        // mutating a class var), `thread_subexprs` force-hoists BOTH
+        // operand needs a real prelude (e.g., a class-side self-send),
+        // `thread_subexprs` force-hoists BOTH
         // operands into that preamble so left-to-right evaluation order is
         // preserved. When neither needs one, both operands stay inline and
         // there is no hoisting overhead.
@@ -841,10 +841,6 @@ impl CoreErlangGenerator {
         let send_branch =
             self.runtime_send_call(var(left_var.clone()), op, vec![var(right_var.clone())]);
         let predicate = guard.predicate_doc(&left_var);
-        // Explicit wildcard so this boolean `case` is statically
-        // exhaustive — see this function's doc comment and
-        // `case_clause_fallback`'s doc comment.
-        let no_match_fallback = self.case_clause_fallback("BinOpNoMatch");
 
         // BT-4279: the fast path, a test under which the send runs no user
         // code and the value then. The bare BIF under the guard's own test;
@@ -870,16 +866,7 @@ impl CoreErlangGenerator {
         };
         GuardedOpParts {
             bindings,
-            case_doc: docvec![
-                "case ",
-                predicate.clone(),
-                " of <'true'> when 'true' -> ",
-                bif_branch,
-                " <'false'> when 'true' -> ",
-                send_branch,
-                no_match_fallback,
-                " end",
-            ],
+            case_doc: Self::type_test_case(predicate.clone(), bif_branch, send_branch),
             fast_path,
         }
     }
@@ -969,16 +956,7 @@ impl CoreErlangGenerator {
         let mut case_doc = dispatch;
         let mut fast_test: Option<Document<'static>> = None;
         for (receiver_test, arm, fast) in arms.into_iter().rev() {
-            let fallback = self.fresh_temp_var("BinOpNoMatch");
-            case_doc = form::case_of(
-                receiver_test,
-                [
-                    form::clause([atom("true")], None, arm, form::Layout::Flat),
-                    form::clause([atom("false")], None, case_doc, form::Layout::Flat),
-                    Self::case_clause_fallback_clause(fallback),
-                ],
-                form::Layout::Flat,
-            );
+            case_doc = Self::type_test_case(receiver_test, arm, case_doc);
             fast_test = Some(match fast_test {
                 Some(rest) => form::call("erlang", "or", [fast, rest]),
                 None => fast,
@@ -1043,8 +1021,7 @@ impl CoreErlangGenerator {
             var(right_var.to_string()),
             var(left_var.to_string()),
         ));
-        let fallback = self.fresh_temp_var("BinOpNoMatch");
-        right_tested_comparison(OrderingKind::Number, right_var, bare_bif, hook, fallback)
+        right_tested_comparison(OrderingKind::Number, right_var, bare_bif, hook)
     }
 
     /// The arm of a right-tested `String` comparison (BT-5213): the bare BIF
@@ -1063,8 +1040,7 @@ impl CoreErlangGenerator {
             var(left_var.to_string()),
             var(right_var.to_string()),
         ));
-        let fallback = self.fresh_temp_var("BinOpNoMatch");
-        right_tested_comparison(OrderingKind::String, right_var, bare_bif, raise, fallback)
+        right_tested_comparison(OrderingKind::String, right_var, bare_bif, raise)
     }
 }
 
@@ -1084,17 +1060,8 @@ pub(in crate::core_erlang) fn right_tested_comparison(
     right_var: &str,
     bare_bif: Document<'static>,
     wrong_kind: Document<'static>,
-    fallback_var: String,
 ) -> Document<'static> {
-    form::case_of(
-        kind.test_doc(right_var),
-        [
-            form::clause([atom("true")], None, bare_bif, form::Layout::Flat),
-            form::clause([atom("false")], None, wrong_kind, form::Layout::Flat),
-            CoreErlangGenerator::case_clause_fallback_clause(fallback_var),
-        ],
-        form::Layout::Flat,
-    )
+    CoreErlangGenerator::type_test_case(kind.test_doc(right_var), bare_bif, wrong_kind)
 }
 
 /// What [`CoreErlangGenerator::guarded_op_doc`] knows of the right operand.
@@ -1209,9 +1176,6 @@ impl CoreErlangGenerator {
         let error_var = self.fresh_temp_var("BinCoerceError");
         let stack_var = self.fresh_temp_var("BinCoerceStack");
         let other_pair_var = self.fresh_temp_var("BinCoerceOther");
-        // Explicit wildcard for the inner is_number boolean case —
-        // see this function's doc comment and `case_clause_fallback`'s own.
-        let inner_no_match = self.case_clause_fallback("BinCoerceNoMatch");
 
         // BT-4836: the guarded BIF inside the `try` carries the send's line.
         let guarded_bif = self.annotate_current_send_call(form::call(
@@ -1221,17 +1185,11 @@ impl CoreErlangGenerator {
         ));
         let raise = Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone());
         let flat_clause = |pattern, body| form::clause([pattern], None, body, form::Layout::Flat);
-        let coercion = docvec![
-            reflected_hook_call(reflected, op, right_doc.clone(), left_doc),
-            inner_no_match,
-        ];
-        let is_number_case = form::case_of(
+        let coercion = reflected_hook_call(reflected, op, right_doc.clone(), left_doc);
+        let is_number_case = Self::type_test_case(
             form::call("erlang", "is_number", [right_doc]),
-            [
-                flat_clause(atom("true"), raise.clone()),
-                flat_clause(atom("false"), coercion),
-            ],
-            form::Layout::Flat,
+            raise.clone(),
+            coercion,
         );
         let handler = form::case_of(
             form::tuple([var(type_var.clone()), var(error_var.clone())]),

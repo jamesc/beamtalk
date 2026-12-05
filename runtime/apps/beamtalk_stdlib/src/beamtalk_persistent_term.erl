@@ -51,8 +51,11 @@ a second process that misses while the first is building waits for it and
 then answers the stored value without running its own block, so the block
 runs once and there is no replacing `put` (no global GC). Hits take no lock.
 A raising block stores nothing and releases the lock; if the building process
-dies, the next waiter builds. A block that calls `getOrPut/2` on its own key
-raises a structured `runtime_error` (it would wait for itself). A wait is
+dies, the next waiter builds. A block that calls `getOrPut/2` on its own key,
+or on a key further out in a cycle (A's block asks for B, whose block asks for
+A), raises a structured `runtime_error` at that innermost request (it would
+wait for itself): the lock is per process, so the innermost frame is the one
+whose key is re-entered, and the error carries that key. A wait is
 bounded (60 s by default): a build that needs another process which itself
 waits on the same key (a cycle the lock cannot see) raises a `runtime_error`
 in the waiter instead of hanging both.
@@ -150,7 +153,8 @@ build_locked(Key, Block, Miss) ->
                         runtime_error,
                         'PersistentTerm',
                         'at:ifAbsentPut:',
-                        <<"The ifAbsentPut: block asked for its own key, which it is still building.">>
+                        <<"An ifAbsentPut: block asked for a key this process is still building: ",
+                            "its own key, or one further out in a cycle of ifAbsentPut: blocks.">>
                     ),
                     #{key => Key}
                 )

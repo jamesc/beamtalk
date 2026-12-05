@@ -5,7 +5,9 @@
 # Tests for scripts/install.sh (BT-5087): the checksum is mandatory unless
 # --insecure-skip-checksum is given, an install replaces the previous one
 # instead of extracting over it, and --uninstall removes it. BT-5307: --edge
-# installs on every target edge.yml builds, and only on those.
+# installs on every target edge.yml builds, and only on those. BT-5761: the
+# latest release is resolved from the github.com redirect, not the rate-limited
+# GitHub API.
 #
 # install.sh downloads with `curl --proto '=https'`, so the tests put a fake
 # `curl` first on PATH that serves a local fixture directory. The --edge tests
@@ -28,12 +30,98 @@ no_entries() { # dir, name-prefix: true when no entry of dir starts with the pre
     return 0
 }
 
+# ── fake curl ──
+# BT-5761: the "latest release" lookup is also faked. The web URL
+# .../releases/latest answers a `-w '%{redirect_url}'` with $FAKE_REDIRECT, and
+# the API URL answers with the body $FAKE_API_BODY.
+mkdir -p "$T/fakebin"
+cat > "$T/fakebin/curl" <<'FAKE'
+#!/bin/sh
+echo "$*" >> "${FAKE_CURL_LOG:-/dev/null}"
+out=""; url=""; wfmt=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out="$2"; shift 2 ;;
+        -w) wfmt="$2"; shift 2 ;;
+        -H|--proto|--proto-redir) shift 2 ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+case "$url" in
+    https://api.github.com/repos/*/releases/latest)
+        printf '%s' "${FAKE_API_BODY:-}"; exit 0 ;;
+    https://github.com/*/releases/latest)
+        [ "$wfmt" = '%{redirect_url}' ] && printf '%s' "${FAKE_REDIRECT:-}"
+        exit 0 ;;
+esac
+src="$FAKE_RELEASE_DIR/$(basename "$url")"
+[ -f "$src" ] || exit 22
+cp "$src" "$out"
+FAKE
+chmod +x "$T/fakebin/curl"
+
+# ── an unwritable --prefix (BT-5318, BT-5549) ──
+# These run on every host, Windows (Git Bash) included, before the fixture
+# release below, which needs a supported tar.gz target. The check happens
+# before any download, so the fake curl serves nothing here.
+# A path as the user typed it: Git Bash sees /c/..., the user C:\... .
+# The expected name is built here from a directory known to exist plus the
+# rest, not by the installer's own fallback (BT-5751): an independent oracle.
+# Never empty: an empty expected name would match any output.
+expected_native() { # existing-dir, rest-or-empty
+    if command -v cygpath >/dev/null 2>&1; then
+        n=$(cygpath -w "$1") || n=""
+        [ -n "$n" ] || { echo "expected_native: cygpath -w '$1' failed" >&2; return 1; }
+        if [ -n "$2" ]; then printf '%s\\%s' "$n" "$2"; else printf '%s' "$n"; fi
+    elif [ -n "$2" ]; then
+        printf '%s/%s' "$1" "$2"
+    else
+        printf '%s' "$1"
+    fi
+}
+expect_prefix_refused() { # name, prefix, reason-regex, the prefix as the user spells it
+    PATH="$T/fakebin:$PATH" FAKE_RELEASE_DIR="$T/none" FAKE_CURL_LOG="$T/curl.log" \
+        sh "$SCRIPT" --version 9.9.9 --prefix "$2" >"$T/out" 2>&1; rc=$?
+    # The whole name: followed by " (" (its Git Bash form) or ":" (the reason).
+    [ $rc -ne 0 ] && [ -n "$4" ] \
+        && { grep -qF -- "cannot create install prefix $4 (" "$T/out" \
+            || grep -qF -- "cannot create install prefix $4:" "$T/out"; } \
+        && grep -qiE "$3" "$T/out" && [ ! -e "$2/bin" ] && [ ! -s "$T/curl.log" ]
+    status=$?
+    [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
+    rm -f "$T/curl.log"
+    check "$1" $status
+}
+echo 'not a directory' > "$T/a-file"
+expect_prefix_refused "a --prefix below a regular file names the prefix, the problem, and downloads nothing" \
+    "$T/a-file/bt" 'cannot create.*not a directory' "$(expected_native "$T/a-file" bt)"
+# The same prefix typed the Windows way, with backslashes.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*)
+    expect_prefix_refused "a backslash --prefix below a regular file is named in native form" \
+        "$(expected_native "$T/a-file" bt)" 'cannot create.*not a directory' \
+        "$(expected_native "$T/a-file" bt)" ;;
+esac
+# chmod models a read-only directory only for a non-root user on a POSIX host,
+# and only there is `ln -s` a real symbolic link.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
+    ln -s "$T/nowhere" "$T/dangling"
+    expect_prefix_refused "a --prefix below a broken symbolic link names the prefix and the link" \
+        "$T/dangling/bt" 'cannot create.*broken symbolic link' "$T/dangling/bt"
+    if [ "$(id -u)" != 0 ]; then
+        mkdir -p "$T/locked" && chmod 555 "$T/locked"
+        expect_prefix_refused "a --prefix in a read-only directory names the prefix and says it is not writable" \
+            "$T/locked/bt" 'cannot create.*not writable' "$T/locked/bt"
+        chmod 755 "$T/locked"
+    fi ;;
+esac
+
 # ── fixture release: beamtalk-9.9.9-<platform>.tar.gz ──
 case "$(uname -s)-$(uname -m)" in
     Linux-x86_64) PLAT=linux-x86_64 ;;
     Darwin-x86_64) PLAT=macos-x86_64 ;;
     Darwin-arm64) PLAT=macos-arm64 ;;
-    *) echo "skip - unsupported platform for install.sh tests"; exit 0 ;;
+    *) echo "skip - the fixture-release tests need a tar.gz target"; exit $FAILED ;;
 esac
 mkdir -p "$T/stage/beamtalk-9.9.9/bin" "$T/stage/beamtalk-9.9.9/lib/beamtalk/lib" "$T/release"
 printf '#!/bin/sh\necho beamtalk\n' > "$T/stage/beamtalk-9.9.9/bin/beamtalk"
@@ -48,26 +136,6 @@ ARCHIVE="beamtalk-9.9.9-${PLAT}.tar.gz"
 (cd "$T/stage" && tar -czf "$T/release/$ARCHIVE" beamtalk-9.9.9)
 if command -v sha256sum >/dev/null 2>&1; then SUM="$(sha256sum "$T/release/$ARCHIVE" | awk '{print $1}')"
 else SUM="$(shasum -a 256 "$T/release/$ARCHIVE" | awk '{print $1}')"; fi
-
-# ── fake curl ──
-mkdir -p "$T/fakebin"
-cat > "$T/fakebin/curl" <<'FAKE'
-#!/bin/sh
-echo "$*" >> "${FAKE_CURL_LOG:-/dev/null}"
-out=""; url=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -o) out="$2"; shift 2 ;;
-        --proto|--proto-redir) shift 2 ;;
-        -*) shift ;;
-        *) url="$1"; shift ;;
-    esac
-done
-src="$FAKE_RELEASE_DIR/$(basename "$url")"
-[ -f "$src" ] || exit 22
-cp "$src" "$out"
-FAKE
-chmod +x "$T/fakebin/curl"
 
 run_install() { # prefix, extra args...
     prefix="$1"; shift
@@ -220,15 +288,133 @@ PATH="$T/nocurl" BEAMTALK_PREFIX="$T/p11" sh "$SCRIPT" --version 9.9.9 >"$T/out"
 [ $rc -ne 0 ] && grep -q "does not support --https-only" "$T/out" && [ ! -e "$T/p11/bin/beamtalk" ]
 check "BusyBox wget gets a clear error, nothing installed" $?
 
-# 12. BT-5185: a bare top-level directory an older install.sh recorded is
-# carried forward as its children, so --uninstall still removes them
+# 12. BT-5744: a bare top-level directory an older install.sh recorded
+# (include, from a wholesale install into a shared prefix) is not migrated as
+# "every current child": a file another package added there later is never
+# recorded, so --uninstall keeps it. What this release installs is removed.
 P="$T/p12"
-mkdir -p "$P/legacy"
-echo old > "$P/legacy/old.txt"
-printf 'legacy\n' > "$P/.beamtalk-installed"
-run_install "$P" && PATH="$T/fakebin:$PATH" BEAMTALK_PREFIX="$P" sh "$SCRIPT" --uninstall >/dev/null 2>&1
-[ ! -e "$P/legacy/old.txt" ]
-check "--uninstall removes what a legacy bare manifest entry installed" $?
+mkdir -p "$P/include"
+echo old > "$P/include/beamtalk.h"
+echo theirs > "$P/include/other.h"
+printf 'include\n' > "$P/.beamtalk-installed"
+run_install "$P"; rc=$?
+[ $rc -eq 0 ] && ! grep -qxF include/other.h "$P/.beamtalk-installed" \
+    && ! grep -qxF include "$P/.beamtalk-installed" \
+    && grep -qxF include/beamtalk.h "$P/.beamtalk-installed"
+check "a legacy bare manifest entry does not claim other packages' files" $?
+PATH="$T/fakebin:$PATH" BEAMTALK_PREFIX="$P" sh "$SCRIPT" --uninstall >/dev/null 2>&1
+[ -f "$P/include/other.h" ] && [ ! -e "$P/include/beamtalk.h" ]
+check "--uninstall after a legacy manifest keeps other packages' files" $?
+
+# 12b. BT-5761: with no --version, the latest release is resolved from the
+# redirect of github.com/<repo>/releases/latest, not the GitHub API. The API is
+# stubbed with its rate-limit body (as on a shared runner IP).
+RATE_LIMITED='{"message":"API rate limit exceeded for 203.0.113.7. (But here'"'"'s the good news: Authenticated requests get a higher rate limit.)","documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting"}'
+REDIRECT_OK="https://github.com/jamesc/beamtalk/releases/tag/v9.9.9"
+run_latest() { # prefix, redirect, api-body
+    : > "$T/latest-curl.log"
+    PATH="$T/fakebin:$PATH" FAKE_RELEASE_DIR="$T/release" FAKE_CURL_LOG="$T/latest-curl.log" \
+        FAKE_REDIRECT="$2" FAKE_API_BODY="$3" BEAMTALK_PREFIX="$1" \
+        BEAMTALK_VERSION= BEAMTALK_NIGHTLY= BEAMTALK_EDGE= GITHUB_TOKEN= GH_TOKEN= \
+        sh "$SCRIPT" >"$T/out" 2>&1
+}
+P="$T/p12b"
+run_latest "$P" "$REDIRECT_OK" "$RATE_LIMITED"; rc=$?
+[ $rc -eq 0 ] && [ -x "$P/bin/beamtalk" ] \
+    && grep -q "/releases/download/v9.9.9/beamtalk-9.9.9-${PLAT}.tar.gz " "$T/latest-curl.log" \
+    && ! grep -q "api.github.com" "$T/latest-curl.log"
+status=$?; [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
+check "a rate-limited GitHub API does not stop the latest-release install (redirect)" $status
+
+# The redirect is validated against ^v[0-9]+\.[0-9]+\.[0-9]+$; anything else
+# (no release yet -> the releases list, a pre-release-shaped or hostile tag,
+# another host) falls back to the API, which then names the tag.
+for bad in "" "https://github.com/jamesc/beamtalk/releases" \
+    "https://github.com/jamesc/beamtalk/releases/tag/v9.9" \
+    "https://github.com/jamesc/beamtalk/releases/tag/v9.9.9-rc.1" \
+    "https://github.com/jamesc/beamtalk/releases/tag/v9..9" \
+    "https://github.com/jamesc/beamtalk/releases/tag/v9.9.9/../../x" \
+    "https://github.com/jamesc/beamtalk/releases/tag/9.9.9" \
+    "https://evil.example/jamesc/beamtalk/releases/tag/v1.2.3"; do
+    P="$T/p12b-fallback"; rm -rf "$P"
+    run_latest "$P" "$bad" '{"tag_name": "v9.9.9", "name": "v9.9.9"}'; rc=$?
+    [ $rc -eq 0 ] && [ -x "$P/bin/beamtalk" ] && grep -q "api.github.com" "$T/latest-curl.log" \
+        && grep -q "/releases/download/v9.9.9/beamtalk-9.9.9-${PLAT}.tar.gz " "$T/latest-curl.log"
+    status=$?; [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
+    check "redirect '${bad:-<none>}' is not trusted; the API fallback names the tag" $status
+done
+
+# Both failing keeps the existing error: GitHub's message and the way out.
+P="$T/p12b-fail"
+run_latest "$P" "" "$RATE_LIMITED"; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] \
+    && grep -q "Could not determine the latest version" "$T/out" \
+    && grep -q "GitHub API: API rate limit exceeded" "$T/out" && grep -q "Set GITHUB_TOKEN" "$T/out"
+check "no redirect and a rate-limited API is the existing clear error" $?
+
+# A hostile tag from the API fallback is refused like a hostile --version.
+P="$T/p12b-hostile"
+run_latest "$P" "" '{"tag_name": "v1/../../x"}'; rc=$?
+[ $rc -ne 0 ] && [ ! -e "$P/bin/beamtalk" ] && grep -q "invalid latest version" "$T/out" \
+    && ! grep -q "/releases/download/" "$T/latest-curl.log"
+check "a tag with path metacharacters from the API fallback is refused" $?
+
+# The redirect probe ignores ~/.curlrc (-q first) and never follows the 302.
+run_latest "$T/p12b-flags" "$REDIRECT_OK" "$RATE_LIMITED" >/dev/null 2>&1
+grep "https://github.com/jamesc/beamtalk/releases/latest" "$T/latest-curl.log" | grep -q -- "^-q .*--max-redirs 0"
+check "the redirect probe ignores ~/.curlrc and follows no redirect" $?
+
+# A token goes to the API fallback only, never to github.com.
+P="$T/p12b-token"
+: > "$T/latest-curl.log"
+PATH="$T/fakebin:$PATH" FAKE_RELEASE_DIR="$T/release" FAKE_CURL_LOG="$T/latest-curl.log" \
+    FAKE_REDIRECT="" FAKE_API_BODY='{"tag_name":"v9.9.9"}' BEAMTALK_PREFIX="$P" \
+    BEAMTALK_VERSION= BEAMTALK_NIGHTLY= BEAMTALK_EDGE= GITHUB_TOKEN=test-token GH_TOKEN= \
+    sh "$SCRIPT" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep "api.github.com" "$T/latest-curl.log" | grep -q "Authorization: Bearer test-token" \
+    && ! grep "https://github.com/" "$T/latest-curl.log" | grep -q "Authorization"
+check "GITHUB_TOKEN authenticates the API fallback only" $?
+
+# The same lookup with only GNU wget: the Location header of the 302.
+mkdir -p "$T/wgetonly"
+for f in "$T"/nocurl/*; do
+    n="$(basename "$f")"; [ "$n" = wget ] && continue
+    ln -s "$(readlink "$f")" "$T/wgetonly/$n"
+done
+cat > "$T/wgetonly/wget" <<'FAKEWGET'
+#!/bin/sh
+echo "$*" >> "${FAKE_CURL_LOG:-/dev/null}"
+case "$*" in *--help*) echo "  --https-only   only follow secure HTTPS links"; exit 0 ;; esac
+out=""; url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -qO|-O) out="$2"; shift 2 ;;
+        --header=*|-*) shift ;;
+        *) url="$1"; shift ;;
+    esac
+done
+case "$url" in
+    https://api.github.com/repos/*/releases/latest) printf '%s' "${FAKE_API_BODY:-}"; exit 0 ;;
+    https://github.com/*/releases/latest)
+        printf 'HTTP request sent, awaiting response... \n  HTTP/1.1 302 Found\n  Server: github.com\n  Location: %s\nLocation: %s [following]\n0 redirections exceeded.\n' \
+            "$FAKE_REDIRECT" "$FAKE_REDIRECT" >&2
+        exit 8 ;;
+esac
+src="$FAKE_RELEASE_DIR/$(basename "$url")"
+[ -f "$src" ] || exit 8
+cp "$src" "$out"
+FAKEWGET
+chmod +x "$T/wgetonly/wget"
+P="$T/p12b-wget"
+: > "$T/latest-curl.log"
+PATH="$T/wgetonly" FAKE_RELEASE_DIR="$T/release" FAKE_CURL_LOG="$T/latest-curl.log" \
+    FAKE_REDIRECT="$REDIRECT_OK" FAKE_API_BODY="$RATE_LIMITED" BEAMTALK_PREFIX="$P" \
+    BEAMTALK_VERSION= BEAMTALK_NIGHTLY= BEAMTALK_EDGE= GITHUB_TOKEN= GH_TOKEN= \
+    sh "$SCRIPT" >"$T/out" 2>&1; rc=$?
+[ $rc -eq 0 ] && [ -x "$P/bin/beamtalk" ] && ! grep -q "api.github.com" "$T/latest-curl.log" \
+    && grep -q "/releases/download/v9.9.9/beamtalk-9.9.9-${PLAT}.tar.gz" "$T/latest-curl.log"
+status=$?; [ $status -eq 0 ] || sed 's/^/    | /' "$T/out"
+check "with only wget, the latest release is resolved from the redirect's Location" $status
 
 # 13. BT-5307: --edge (and BEAMTALK_EDGE=1) installs on exactly the targets
 # edge.yml builds. The list is read from the workflow's matrix, so a target

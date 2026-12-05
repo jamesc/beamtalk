@@ -65,6 +65,9 @@ state_ops_test_() ->
             {"changes lists entries wire-shaped", fun() -> changes_entries(Ctx) end}
         end,
         fun(_Ctx) -> {"changes of an empty log is an empty list", fun changes_empty/0} end,
+        fun(_Ctx) ->
+            {"changes carries at most 500 entries", fun changes_capped/0}
+        end,
         fun(_Ctx) -> {"info answers version, node, workspace id, settings", fun info_shape/0} end,
         fun(_Ctx) -> {"info reads the autoflush setting", fun info_autoflush/0} end,
         fun(_Ctx) -> {"results encode as JSON at the edge", fun results_encode_as_json/0} end,
@@ -354,7 +357,33 @@ changes_entries(#{proj_dir := ProjDir}) ->
     ?assertEqual(false, maps:get(<<"active">>, After)).
 
 changes_empty() ->
-    ?assertEqual({value, #{<<"entries">> => []}}, request(<<"changes">>, #{})).
+    ?assertEqual(
+        {value, #{<<"entries">> => [], <<"truncated">> => false}}, request(<<"changes">>, #{})
+    ).
+
+%% BT-5728: past the cap the reply keeps 500 entries (all pending, so the
+%% newest) and says it cut.
+changes_capped() ->
+    lists:foreach(
+        fun(N) ->
+            {ok, _} = beamtalk_workspace_changelog:append(#{
+                class => <<"Counter">>,
+                selector => <<"m", (integer_to_binary(N))/binary>>,
+                kind => instance,
+                source => <<"m ^ 1">>,
+                intent => durable,
+                flushable => true,
+                author => <<"sess-1">>,
+                author_kind => human,
+                source_file => <<"counter.bt">>
+            })
+        end,
+        lists:seq(0, 500)
+    ),
+    {value, #{<<"entries">> := Entries, <<"truncated">> := true}} =
+        request(<<"changes">>, #{}),
+    ?assertEqual(500, length(Entries)),
+    ?assertEqual(lists:seq(1, 500), [maps:get(<<"seq">>, E) || E <- Entries]).
 
 %%% info
 

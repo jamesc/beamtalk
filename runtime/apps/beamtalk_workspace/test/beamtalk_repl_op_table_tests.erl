@@ -74,6 +74,13 @@ mutating_ops_are_not_read_test() ->
             <<"flush">>,
             <<"revert-method">>,
             <<"reload-file">>,
+            <<"remove-method">>,
+            <<"remove-class">>,
+            <<"rename-class">>,
+            <<"rename-method">>,
+            <<"process-tree-system">>,
+            <<"test">>,
+            <<"cancel-tests">>,
             <<"git-stage">>,
             <<"git-commit">>,
             <<"kill">>,
@@ -251,7 +258,7 @@ every_op_is_pinned_or_explained_test() ->
 %%% * a literal key is read by `maps:get/find/is_key/take(<<"k">>, P, …)`, by a
 %%%   map pattern on the params, `binary_param(<<"k">>, P)`, and by the
 %%%   `beamtalk_repl_params` helpers (`nonempty_binary(P, <<"k">>)`,
-%%%   `process_pid(P, <<"k">>)`, `actor_pid(P)`).
+%%%   `process_pid(P, <<"k">>)`, `actor_pid(P)`, `side(P)`).
 %%%
 %%% Any other use that hands the params out of the scan's sight (a computed key,
 %%% `maps:with/2`, a remote call it does not know) is reported as `opaque`: the
@@ -607,6 +614,13 @@ call_use(
 ) ->
     case IsParams(P) of
         true -> [{read, <<"actor">>}];
+        false -> []
+    end;
+call_use(
+    {remote, _, {atom, _, beamtalk_repl_params}, {atom, _, side}}, [P], #{is_params := IsParams}
+) ->
+    case IsParams(P) of
+        true -> [{read, <<"side">>}];
         false -> []
     end;
 call_use({atom, _, Name}, Args, #{module := Module} = Ctx) ->

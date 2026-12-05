@@ -133,7 +133,11 @@ defmodule BtAttachWeb.Live.SystemBrowser.NavQuery do
     if is_binary(module) and module != "" do
       kind = :callers_of_native_module
 
-      case Facade.dispatch(kind, %{module: module}, RequestContext.build(socket)) do
+      case Facade.dispatch(
+             :callers_of_native_module,
+             %{module: module},
+             RequestContext.build(socket)
+           ) do
         {:value, %{"sites" => sites}} when is_list(sites) ->
           assign(socket, nav_popover: %{kind: kind, selector: module, sites: sites})
 

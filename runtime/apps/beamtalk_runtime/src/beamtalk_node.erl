@@ -27,9 +27,11 @@ Membership changes are observed through `beamtalk_node_monitor`'s
 
 `connect` (and `ping`, which auto-connects) to a host that is not this host
 succeeds only when this node runs TLS distribution with peer verification
-(`-proto_dist inet_tls` or `inet6_tls`, with `{verify, verify_peer}` on both
-sides and `{fail_if_no_peer_cert, true}` on the server side; ADR 0126
-amendment D2, `beamtalk_dist_tls:enabled/0`); otherwise it answers
+(`-proto_dist inet_tls` or `inet6_tls`, with options that pass
+`beamtalk_dist_tls`'s check: `{verify, verify_peer}` and a CA on both sides,
+`{fail_if_no_peer_cert, true}` on the server side, host-name checking left
+on and TLS 1.2 or later; ADR 0126 amendment D2, BT-5730,
+`beamtalk_dist_tls:enabled/0`); otherwise it answers
 `#beamtalk_error{kind = insecure_distribution}`. "This host" means the host
 part names `localhost` or this machine's own hostname, or every address it
 resolves to is a loopback address or one of this machine's interface
@@ -535,10 +537,12 @@ connect_policy(Node, false) ->
 
 -doc """
 Whether this node runs TLS distribution with peer verification: `-proto_dist
-inet_tls` (or `inet6_tls`), and TLS options that set `{verify, verify_peer}`
-on both sides and `{fail_if_no_peer_cert, true}` on the server side (ADR 0126
-amendment D2, BT-5233). `-proto_dist inet_tls` alone authenticates nothing,
-so it does not count. See `beamtalk_dist_tls:enabled/0`.
+inet_tls` (or `inet6_tls`), and TLS options that pass the check in
+`beamtalk_dist_tls` (peer verification and a CA on both sides,
+`{fail_if_no_peer_cert, true}` on the server side, host-name checking left on,
+TLS 1.2 or later; ADR 0126 amendment D2, BT-5233, BT-5730). `-proto_dist
+inet_tls` alone authenticates nothing, so it does not count. See
+`beamtalk_dist_tls:enabled/0`.
 """.
 -spec tls_distribution() -> boolean().
 tls_distribution() ->

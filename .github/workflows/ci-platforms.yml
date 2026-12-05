@@ -59,13 +59,30 @@ jobs:
   # ─── macOS / Windows fast checks ───────────────────────────────────────
   platform-check:
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci:all-platforms') && (github.event.action != 'labeled' || github.event.label.name == 'ci:all-platforms'))
+    # One job per OS, except macOS, whose Rust tests are sharded (below).
+    name: platform-check (${{ matrix.os }}${{ matrix.shard && format(', shard {0}/{1}', matrix.shard, matrix.shards) || '' }})
     strategy:
       fail-fast: false
       matrix:
         # macOS and Windows only: Linux build, lint and tests are ci.yml's
         # lint / test-rust / test-corpus jobs.
         # Pin Windows to 2022: erlef/setup-beam@v1 doesn't support win25 (windows-2025) yet
-        os: [macos-latest, windows-2022]
+        #
+        # macOS runs `test-rust-platform` in `shards` nextest partitions (BT-5771):
+        # unsharded, the test run alone took 9-21 min on macos-latest and the
+        # 45-minute step limit was hit with every test passing. Each shard builds;
+        # the last also lints; shard 1 runs the doctests and the EUnit/drift steps,
+        # and checks that the shards together list every test exactly once
+        # (`just check-rust-platform-partition`). scripts/ci/test_ci_platforms.py
+        # pins the shard set.
+        include:
+          - os: macos-latest
+            shard: 1
+            shards: 2
+          - os: macos-latest
+            shard: 2
+            shards: 2
+          - os: windows-2022
     runs-on: ${{ matrix.os }}
     # 60 (BT-5273). A cold Rust cache costs 12-15 min of dependency build on top of
     # a ~20 min warm run, and the 40 min limit was being hit on Windows and macOS. A
@@ -105,7 +122,11 @@ jobs:
           # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
           # it never helps another PR and only crowds main's entries out (BT-4609).
           # PR runs restore main's entry.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The macOS shards share one key (the matrix is not part of it), so only
+          # the last shard saves: it lints too, so its target dir has everything
+          # (each shard builds every test binary), and two shards racing to save
+          # would keep whichever ended first.
+          save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.shard || matrix.shard == matrix.shards) }}
           cache-on-failure: true
 
       - name: Cache Erlang/rebar3 artifacts (Unix)
@@ -139,33 +160,74 @@ jobs:
           echo "$TOOLCHAIN_BIN" >> "$GITHUB_PATH"
           "$TOOLCHAIN_CARGO" --version
 
+      # build first so the lints and tests reuse its artifacts.
+      # Full test-stdlib/test-bunit/test-runtime run only in the Linux-only 'test' job.
+      # The full Rust suite (`test-rust`) runs on Linux only; macOS and Windows run
+      # `test-rust-platform`, which skips the two pure compiler crates whose
+      # platform-independent corpus tests were ~15 of the step's ~21 minutes per OS
+      # (a nextest filterset, so the test build reuses `just build`'s artifacts).
+      # `just platform-lint` is the lint set this job runs (see its Justfile comment).
+      # Both steps' limits are well inside the job limit, which also covers setup and
+      # the cache save, so the post step still runs (BT-5273).
       - name: Build, lint, and fast tests
-        # Well inside the job limit, which also covers setup and the cache save, so the post step still runs (BT-5273).
+        if: ${{ !matrix.shard }}
         timeout-minutes: 45
-        # build first so clippy and test-rust reuse its artifacts.
-        # Full test-stdlib/test-bunit/test-runtime run only in the Linux-only 'test' job.
-        # The full Rust suite (`test-rust`) runs on Linux only; macOS and Windows run
-        # `test-rust-platform`, which skips the two pure compiler crates whose
-        # platform-independent corpus tests were ~15 of the step's ~21 minutes per OS
-        # (a nextest filterset, so the test build reuses `just build`'s artifacts).
-        # On Windows, fmt-check skips Erlang/JS checks (platform-agnostic, Linux covers them).
-        # lint-workaround-comments (BT-2347 ratchet) is a no-op on Windows and enforces
-        # the same allowlist gate here that `just ci` enforces locally (BT-2841).
-        # lint-binary-literal-encoding (BT-3026) likewise no-ops on Windows; it rejects
-        # non-ASCII in Erlang binary literals lacking /utf8, which the compiler silently
-        # truncates to a control character.
-        # test-grammar (BT-3261) also no-ops on Windows (JS-only, Linux covers it): keeps
-        # the TextMate section-divider grammar and parse_divider_name from silently
-        # drifting apart, via a shared fixture run through the real Oniguruma engine.
-        # lint-removed-facade-names (BT-3646, ADR 0129) also no-ops on Windows; it keeps the
-        # retired injected-singleton names (see scripts/ci/lint-removed-facade-names.sh) out.
-        # lint-nlr-tuple-matches (BT-3758) also no-ops on Windows; it rejects hand-rolled
-        # `{'$bt_nlr', ...}` patterns in runtime sources (use the ?IS_NLR guard instead).
-        # test-lint-stamp (BT-3926) also no-ops on Windows; the pre-push hook's lint
-        # stamps must not depend on the cwd or the GIT_* variables a hook inherits.
-        run: just build clippy fmt-check test-rust-platform lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp
+        env:
+          # .config/nextest.toml's `platform` profile: the default one plus a
+          # JUnit report, summarised by the "Slowest tests" step.
+          NEXTEST_PROFILE: platform
+        run: just build platform-lint test-rust-platform
+
+      # One nextest partition of `test-rust-platform` per shard (BT-5771). The last
+      # shard also lints; shard 1 runs the doctests (in the shard recipe) and the
+      # partition, EUnit and drift checks below, so the two shards' loads are close.
+      - name: Build, lint, and fast tests (shard)
+        if: ${{ matrix.shard }}
+        timeout-minutes: 45
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          NEXTEST_PROFILE: platform
+        run: |
+          just build
+          if [ "$SHARD" = "$SHARDS" ]; then
+            just platform-lint
+          fi
+          just test-rust-platform-shard "count:$SHARD/$SHARDS"
+
+      - name: Shards cover every test once (BT-5771)
+        if: matrix.shard == 1
+        timeout-minutes: 10
+        run: just check-rust-platform-partition ${{ matrix.shards }}
+
+      - name: Slowest tests (nextest JUnit)
+        # Where the test run's time goes, so the next trim or shard is chosen
+        # from a measurement (BT-5771). Never fails the leg.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          junit=target/nextest/platform/junit.xml
+          if [ ! -f "$junit" ]; then
+            echo "No nextest JUnit report found"
+            exit 0
+          fi
+          # The Windows image's Python is `python`; `python3` there can be the Store alias stub.
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" -I scripts/ci/nextest_slowest.py "$junit" "Rust tests (test-rust-platform)" --binaries 10 --tests 20 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Path-confinement and git EUnit tests (BT-5746)
+        if: ${{ !matrix.shard || matrix.shard == 1 }}
+        # The full test-runtime runs on macOS/Windows only nightly. These modules
+        # pin the project-root confinement (BT-5727), whose canonical-path, case,
+        # symlink and line-ending behaviour differs per OS, so a PR changing it
+        # meets Windows before it merges when it carries `ci:all-platforms`.
+        timeout-minutes: 15
+        run: just test-runtime-paths
 
       - name: Surface parity drift check (BT-2082)
+        if: ${{ !matrix.shard || matrix.shard == 1 }}
         # Verifies REPL ops × CLI × MCP × LSP coverage matches
         # docs/development/surface-parity.md. Fails fast on inventory drift.
         run: just check-surface-drift

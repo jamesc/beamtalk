@@ -185,6 +185,7 @@ pub fn is_same_file_extension(module: &Module, class_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source_analysis::Span;
     use crate::test_helpers::test_support::parse_ok;
 
     #[test]
@@ -326,8 +327,11 @@ mod tests {
     }
 
     #[test]
-    fn misplaced_extension_category_is_not_expect_suppressible() {
-        assert!(!DiagnosticCategory::MisplacedExtension.is_expect_suppressible());
+    fn misplaced_extension_error_is_not_expect_suppressible() {
+        // BT-5725: covered by the general "errors are never suppressible" rule.
+        let misplaced = Diagnostic::error("x", Span::new(0, 1))
+            .with_category(DiagnosticCategory::MisplacedExtension);
+        assert!(!misplaced.is_expect_suppressible());
         assert!(!DiagnosticCategory::InternalVerifier.is_expect_suppressible());
         assert!(DiagnosticCategory::Type.is_expect_suppressible());
     }

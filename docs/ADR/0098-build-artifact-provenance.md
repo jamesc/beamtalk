@@ -113,6 +113,11 @@ Single-file builds (which use `<root>/build` rather than `_build/dev/` and carry
 no dependencies) are **out of scope** for v1: they are throwaway, rebuilt per
 invocation, and never serve a workspace.
 
+*Amended (BT-5794):* a manifest-less build is incremental too (its beam-hash and
+diagnostics sidecars live in `<root>/build`), so it now gets the same gate. Its
+stamp is `<root>/build/.beamtalk-stamp.json`. A compiler, build-flag or OTP
+mismatch recompiles every file. (A manifest-less build keeps no Pass 1 cache.)
+
 ### 2. Invalidation rule
 
 Artifacts in a scope are reused **only if** the stamp's `beamtalk_version`

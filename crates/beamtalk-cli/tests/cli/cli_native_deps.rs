@@ -21,6 +21,7 @@
 #![cfg(unix)]
 
 use crate::cli_common;
+use crate::cli_common::git;
 
 use predicates::prelude::PredicateBooleanExt;
 use std::collections::hash_map::DefaultHasher;
@@ -31,21 +32,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("run git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// Create a git repo holding a minimal OTP app `name` whose `version/0`
 /// returns `version`, with `deps` as its rebar.config deps list.
@@ -708,4 +694,45 @@ fn deps_update_moves_one_hex_package() {
     assert_eq!(checked_out_version(project, "foo"), "1.1.0");
     assert_eq!(checked_out_version(project, "bar"), "2.0.0");
     assert_eq!(locked_hex_version(project, "bar"), "2.0.0");
+}
+
+/// BT-5730: rebar3 reuses a dependency's compiled output whenever it is newer
+/// than its source, so a truncated or overwritten beam or `.app` in
+/// `_build` survived every later build. The build records each output's
+/// digest and removes one that changed, so rebar3 builds it again.
+#[test]
+fn native_dep_output_changed_after_build_is_rebuilt() {
+    let repos = tempfile::tempdir().expect("tempdir");
+    let foo = make_app_repo(repos.path(), "foo", "v1", "");
+    let project = cli_common::fixture_project();
+    let project = project.path();
+    let url = cli_common::file_url(&foo);
+    write_manifest(
+        project,
+        &format!("foo = {{ git = \"{url}\", branch = \"main\" }}"),
+    );
+    build(project);
+
+    let ebin = project.join("_build/dev/native/default/lib/foo/ebin");
+    let beam = ebin.join("foo.beam");
+    let app = ebin.join("foo.app");
+    let good_beam = std::fs::read(&beam).expect("read foo.beam");
+    let good_app = std::fs::read(&app).expect("read foo.app");
+
+    // Keep the 12-byte header, drop the rest; leave the files newer than
+    // their sources, as a disk or tool fault would.
+    std::fs::write(&beam, &good_beam[..100]).expect("truncate foo.beam");
+    std::fs::write(&app, "{application, foo, [").expect("corrupt foo.app");
+    build(project);
+
+    assert_eq!(
+        std::fs::read(&beam).expect("read foo.beam"),
+        good_beam,
+        "the truncated beam is rebuilt"
+    );
+    assert_eq!(
+        std::fs::read(&app).expect("read foo.app"),
+        good_app,
+        "the corrupt .app is rebuilt"
+    );
 }

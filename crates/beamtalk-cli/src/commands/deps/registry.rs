@@ -72,8 +72,10 @@ use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::process::Command;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
+use crate::commands::fs_retry::{remove_dir_all_retrying, rename_retrying};
+use crate::diagnostic::with_help;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest::RegistryConfig;
 
@@ -491,19 +493,9 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
         debug!(%index_dir, "Fast-forward failed, re-cloning registry index");
     }
 
-    // Clone into a scratch directory and swap it in only once it is complete.
-    // A refresh that fails (offline, VPN down, transient DNS) must leave the
-    // usable index that is already on disk exactly where it was, rather than
-    // deleting it up front and then failing to replace it.
-    let staging_dir = cache_root.join("index.staging");
-
-    match clone_index(url, &staging_dir) {
-        Ok(()) => {
-            swap_in_index(&staging_dir, &index_dir)?;
-            Ok(index_dir)
-        }
+    match clone_and_swap_index(url, &cache_root, &index_dir) {
+        Ok(()) => Ok(index_dir),
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&staging_dir);
             if has_index {
                 // Keep serving the stale index — a refresh is best-effort, and
                 // the lookup that triggered it reports its own error if the
@@ -515,6 +507,156 @@ fn ensure_git_index(url: &str, project_root: &Utf8Path, refresh: bool) -> Result
             }
         }
     }
+}
+
+/// Clone the index into a scratch directory and swap it in only once it is
+/// complete. A clone that fails (offline, VPN down, transient DNS) leaves the
+/// index already on disk exactly where it was, rather than deleting it up
+/// front and then failing to replace it. The caller holds the cache lock.
+fn clone_and_swap_index(url: &str, cache_root: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+    let staging_dir = cache_root.join("index.staging");
+    if let Err(e) = clone_index(url, &staging_dir) {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(e);
+    }
+    swap_in_index(&staging_dir, index_dir)
+}
+
+/// Replace the cached clone of `url` with a fresh one (BT-5416). For a cache
+/// whose working tree is corrupt: a fast-forward would keep the corrupt files,
+/// since git sees nothing to pull.
+fn reclone_git_index(url: &str, project_root: &Utf8Path) -> Result<Utf8PathBuf> {
+    let cache_root = registry_cache_root(url, project_root);
+    let index_dir = cache_root.join("index");
+    let _lock = lock_registry_cache(&cache_root)?;
+    clone_and_swap_index(url, &cache_root, &index_dir)?;
+    Ok(index_dir)
+}
+
+/// Why an index read failed (BT-5730): only a [`IndexReadError::Corrupt`]
+/// file is worth re-cloning. A permission error would fail the same way on a
+/// fresh clone, so it is reported as it is.
+#[derive(Debug)]
+pub(crate) enum IndexReadError {
+    /// The file or directory is damaged or missing: it is not valid UTF-8,
+    /// not a valid entry, or reading it failed for a reason other than
+    /// permissions (an I/O error, a missing `packages/` directory).
+    Corrupt(miette::Report),
+    /// Permission denied, or the package name is invalid.
+    Other(miette::Report),
+}
+
+/// Whether a read failure is damage a fresh clone repairs (BT-5730): every
+/// I/O error except a permission error, which a fresh clone would hit too.
+fn is_integrity_error(e: &std::io::Error) -> bool {
+    e.kind() != std::io::ErrorKind::PermissionDenied
+}
+
+#[cfg(test)]
+impl IndexReadError {
+    fn into_report(self) -> miette::Report {
+        match self {
+            Self::Corrupt(report) | Self::Other(report) => report,
+        }
+    }
+}
+
+/// Run `read` against a registry index, recovering a corrupt cache (BT-5416,
+/// BT-5730). Every read of a registry cache goes through here.
+///
+/// A git-backed registry's cache is a clone the toolchain owns, so a read
+/// that finds a corrupt entry re-clones the index once and reads again;
+/// returns the index root the result was read from. A read that fails for
+/// any other reason (a permission error, an invalid package name) is
+/// returned as it is, with no re-clone. A file that is still corrupt after a
+/// fresh clone, or one in a local registry directory (the user's own files),
+/// is an error with a hint saying what to do: `hints.local` for a local
+/// registry, `hints.upstream` when the registry itself publishes the bad file.
+fn with_index_recovery<T>(
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+    index_root: Utf8PathBuf,
+    hints: &RecoveryHints,
+    read: impl Fn(&Utf8Path) -> std::result::Result<T, IndexReadError>,
+) -> Result<(Utf8PathBuf, T)> {
+    let err = match read(&index_root) {
+        Ok(value) => return Ok((index_root, value)),
+        Err(IndexReadError::Other(err)) => return Err(err),
+        Err(IndexReadError::Corrupt(err)) => err,
+    };
+    let RegistryLocation::Git(url) = location else {
+        return Err(with_help(
+            err,
+            format!(
+                "fix or remove {} in the registry index '{index_root}'",
+                hints.local
+            ),
+        ));
+    };
+    let cache_root = registry_cache_root(url, project_root);
+    let cache_help =
+        || format!("delete the registry cache '{cache_root}' and run `beamtalk deps update` again");
+    warn!(%index_root, error = %err, "Corrupt registry cache entry; re-cloning the index");
+    eprintln!("The cached registry index at '{index_root}' is corrupt; cloning it again");
+    let index_root =
+        reclone_git_index(url, project_root).map_err(|e| with_help(e, cache_help()))?;
+    // A fresh clone that still cannot be read means the registry itself
+    // publishes the bad entry: deleting the cache would not help.
+    let value = read(&index_root).map_err(|e| match e {
+        IndexReadError::Corrupt(e) => with_help(e, hints.upstream.clone()),
+        IndexReadError::Other(e) => e,
+    })?;
+    Ok((index_root, value))
+}
+
+/// The hints [`with_index_recovery`] attaches to an entry it cannot recover.
+struct RecoveryHints {
+    /// What to fix or remove in a local registry, e.g. "the entry for 'json'".
+    local: String,
+    /// What to do when a fresh clone of the registry is still unreadable.
+    upstream: String,
+}
+
+/// Read a package's index entry (`Ok(None)` when it has none), recovering a
+/// corrupt cache: see [`with_index_recovery`].
+pub(crate) fn read_entry_recovering(
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+    index_root: Utf8PathBuf,
+    name: &str,
+) -> Result<(Utf8PathBuf, Option<RegistryEntry>)> {
+    let hints = RecoveryHints {
+        local: format!("the entry for '{name}'"),
+        upstream: format!(
+            "the registry's own entry for '{name}' cannot be read: report it to the \
+             registry, or declare '{name}' as a git dependency meanwhile"
+        ),
+    };
+    with_index_recovery(location, project_root, index_root, &hints, |root| {
+        read_entry_checked(root, name)
+    })
+}
+
+/// Every package entry in the index, sorted by name, recovering a corrupt
+/// cache: see
+/// [`with_index_recovery`].
+pub(crate) fn list_all_entries_recovering(
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+    index_root: Utf8PathBuf,
+) -> Result<(Utf8PathBuf, Vec<RegistryEntry>)> {
+    let hints = RecoveryHints {
+        local: "the unreadable entry".to_string(),
+        upstream: "the registry's own index has an unreadable entry: report it to the registry"
+            .to_string(),
+    };
+    with_index_recovery(
+        location,
+        project_root,
+        index_root,
+        &hints,
+        list_all_entries_checked,
+    )
 }
 
 /// Restore an index stranded at `<index_dir>.previous` by an interrupted swap.
@@ -529,33 +671,42 @@ fn recover_orphaned_index(index_dir: &Utf8Path) {
     let previous = index_dir.with_extension("previous");
     if previous.join("packages").is_dir() {
         debug!(%previous, %index_dir, "Restoring registry index left by an interrupted swap");
-        if let Err(e) = std::fs::rename(&previous, index_dir) {
+        if let Err(e) = rename_retrying(previous.as_std_path(), index_dir.as_std_path()) {
             debug!(%e, "Failed to restore orphaned registry index — will re-clone");
         }
     }
 }
 
 /// Replace `index_dir` with the freshly cloned `staging_dir`.
+///
+/// Every rename here rides out a handle another process still has open in
+/// either directory (BT-5651): on Windows a concurrent beamtalk reading the
+/// index outside the cache lock, or an antivirus scanning the fresh clone,
+/// makes the rename fail at once with "Access is denied" until it closes.
+/// Clearing `index.previous` waits the same way: a leftover one would make
+/// the next swap's move-aside fail (a rename onto an existing directory).
 fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+    let rename =
+        |from: &Utf8Path, to: &Utf8Path| rename_retrying(from.as_std_path(), to.as_std_path());
     if index_dir.exists() {
         let previous = index_dir.with_extension("previous");
-        let _ = std::fs::remove_dir_all(&previous);
-        std::fs::rename(index_dir, &previous)
+        let _ = remove_dir_all_retrying(previous.as_std_path());
+        rename(index_dir, &previous)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
-        let result = std::fs::rename(staging_dir, index_dir)
+        let result = rename(staging_dir, index_dir)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"));
         if result.is_err() {
             // Put the working index back rather than leaving nothing behind.
-            let _ = std::fs::rename(&previous, index_dir);
+            let _ = rename(&previous, index_dir);
             return result;
         }
-        let _ = std::fs::remove_dir_all(&previous);
+        let _ = remove_dir_all_retrying(previous.as_std_path());
         return Ok(());
     }
 
-    std::fs::rename(staging_dir, index_dir)
+    rename(staging_dir, index_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"))
 }
@@ -674,25 +825,57 @@ fn clone_index(url: &str, target: &Utf8Path) -> Result<()> {
 /// # Errors
 ///
 /// Returns an error if the entry file exists but cannot be read or parsed.
-pub fn read_entry(index_root: &Utf8Path, name: &str) -> Result<Option<RegistryEntry>> {
-    // Package names are validated at manifest-parse time, but the name reaches
-    // the filesystem here — refuse anything that could escape `packages/`.
-    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
-        miette::bail!("Invalid registry package name '{name}'");
-    }
+///
+/// Tests only: every production read goes through [`read_entry_recovering`]
+/// (BT-5730).
+#[cfg(test)]
+pub(crate) fn read_entry(index_root: &Utf8Path, name: &str) -> Result<Option<RegistryEntry>> {
+    read_entry_checked(index_root, name).map_err(IndexReadError::into_report)
+}
 
-    let entry_path = index_root.join("packages").join(format!("{name}.toml"));
+/// Read a package's index entry, telling a corrupt file apart from one that could not be
+/// read at all (BT-5730).
+pub(crate) fn read_entry_checked(
+    index_root: &Utf8Path,
+    name: &str,
+) -> std::result::Result<Option<RegistryEntry>, IndexReadError> {
+    let entry_path = entry_path(index_root, name).map_err(IndexReadError::Other)?;
     if !entry_path.is_file() {
         return Ok(None);
     }
 
-    let content = std::fs::read_to_string(&entry_path)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read registry index entry '{entry_path}'"))?;
+    let bytes = std::fs::read(&entry_path).map_err(|e| {
+        let corrupt = is_integrity_error(&e);
+        let report = miette::Report::msg(e).wrap_err(format!(
+            "Failed to read registry index entry '{entry_path}'"
+        ));
+        if corrupt {
+            IndexReadError::Corrupt(report)
+        } else {
+            IndexReadError::Other(report)
+        }
+    })?;
+    let content = String::from_utf8(bytes).map_err(|e| {
+        IndexReadError::Corrupt(miette::Report::msg(e).wrap_err(format!(
+            "Failed to read registry index entry '{entry_path}'"
+        )))
+    })?;
 
     parse_index_entry(name, &content)
         .wrap_err_with(|| format!("Failed to parse registry index entry '{entry_path}'"))
         .map(Some)
+        .map_err(IndexReadError::Corrupt)
+}
+
+/// Where `name`'s entry lives in the index at `index_root`.
+///
+/// Package names are validated at manifest-parse time, but the name reaches
+/// the filesystem here, so anything that could escape `packages/` is refused.
+fn entry_path(index_root: &Utf8Path, name: &str) -> Result<Utf8PathBuf> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
+        miette::bail!("Invalid registry package name '{name}'");
+    }
+    Ok(index_root.join("packages").join(format!("{name}.toml")))
 }
 
 /// Resolve a `(package, exact version)` pair to a `(git url, tag)` release.
@@ -726,7 +909,7 @@ fn lookup_release(
 ) -> Result<RegistryRelease> {
     // First attempt: whatever index is already on disk.
     let index_root = ensure_index(location, project_root, false)?;
-    if let Some(entry) = read_entry(&index_root, name)?
+    if let (_, Some(entry)) = read_entry_recovering(location, project_root, index_root, name)?
         && let Some(release) = entry.find_version(version)
     {
         return Ok(release.clone());
@@ -738,7 +921,7 @@ fn lookup_release(
         version, "Registry lookup miss, refreshing index and retrying"
     );
     let index_root = ensure_index(location, project_root, true)?;
-    let entry = read_entry(&index_root, name)?;
+    let (index_root, entry) = read_entry_recovering(location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -825,7 +1008,7 @@ fn lookup_latest_release(
     name: &str,
 ) -> Result<RegistryRelease> {
     let index_root = ensure_index(location, project_root, false)?;
-    if let Some(entry) = read_entry(&index_root, name)?
+    if let (_, Some(entry)) = read_entry_recovering(location, project_root, index_root, name)?
         && let Some(release) = entry.latest_version()
     {
         return Ok(release.clone());
@@ -834,7 +1017,7 @@ fn lookup_latest_release(
     // Miss — refresh the index once and retry before failing.
     debug!(name, "Registry lookup miss, refreshing index and retrying");
     let index_root = ensure_index(location, project_root, true)?;
-    let entry = read_entry(&index_root, name)?;
+    let (index_root, entry) = read_entry_recovering(location, project_root, index_root, name)?;
 
     let Some(entry) = entry else {
         miette::bail!(
@@ -857,25 +1040,48 @@ fn lookup_latest_release(
 /// needs enough names for a "not found, try one of these" message), this
 /// reads and fully parses every entry. Used by `beamtalk registry site`
 /// to render the whole index as a static site; reuses
-/// [`read_entry`]/[`parse_index_entry`] rather than re-walking `packages/`
+/// [`read_entry_checked`]/[`parse_index_entry`] rather than re-walking `packages/`
 /// with a second parser.
 ///
 /// # Errors
 ///
 /// Returns an error if the `packages/` directory cannot be read, or any
-/// entry fails to parse — the same errors [`read_entry`] would report for
+/// entry fails to parse — the same errors [`read_entry_checked`] would report for
 /// that file.
-pub fn list_all_entries(index_root: &Utf8Path) -> Result<Vec<RegistryEntry>> {
+///
+/// Tests only: every production read goes through
+/// [`list_all_entries_recovering`] (BT-5730).
+#[cfg(test)]
+pub(crate) fn list_all_entries(index_root: &Utf8Path) -> Result<Vec<RegistryEntry>> {
+    list_all_entries_checked(index_root).map_err(IndexReadError::into_report)
+}
+
+/// List every entry, telling a corrupt entry apart from a directory or
+/// file that could not be read at all (BT-5730).
+fn list_all_entries_checked(
+    index_root: &Utf8Path,
+) -> std::result::Result<Vec<RegistryEntry>, IndexReadError> {
     let packages_dir = index_root.join("packages");
-    let dir = std::fs::read_dir(&packages_dir)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read registry packages directory '{packages_dir}'"))?;
+    let dir = std::fs::read_dir(&packages_dir).map_err(|e| {
+        let corrupt = is_integrity_error(&e);
+        let report = miette::Report::msg(e).wrap_err(format!(
+            "Failed to read registry packages directory '{packages_dir}'"
+        ));
+        if corrupt {
+            IndexReadError::Corrupt(report)
+        } else {
+            IndexReadError::Other(report)
+        }
+    })?;
 
     let mut names = Vec::new();
     for entry in dir {
-        let entry = entry.into_diagnostic().wrap_err_with(|| {
-            format!("Failed to read an entry in registry packages directory '{packages_dir}'")
-        })?;
+        let entry = entry
+            .into_diagnostic()
+            .wrap_err_with(|| {
+                format!("Failed to read an entry in registry packages directory '{packages_dir}'")
+            })
+            .map_err(IndexReadError::Other)?;
         let path = entry.path();
         if path.extension().is_some_and(|e| e == "toml")
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
@@ -887,10 +1093,10 @@ pub fn list_all_entries(index_root: &Utf8Path) -> Result<Vec<RegistryEntry>> {
 
     let mut entries = Vec::with_capacity(names.len());
     for name in &names {
-        // `read_entry` returns `Ok(None)` only on a missing file, which
-        // cannot happen here — `name` was just listed from this same
+        // `read_entry_checked` returns `Ok(None)` only on a missing file,
+        // which cannot happen here — `name` was just listed from this same
         // directory.
-        if let Some(entry) = read_entry(index_root, name)? {
+        if let Some(entry) = read_entry_checked(index_root, name)? {
             entries.push(entry);
         }
     }
@@ -1540,6 +1746,230 @@ git = "g"
         assert_eq!(release.tag, "release-0.2.1");
     }
 
+    /// BT-5416: a garbage entry in the cached clone of a git registry (the
+    /// uat case) is re-cloned and read again, not trusted every time. A
+    /// fast-forward would not do: git sees nothing to pull.
+    #[test]
+    fn test_resolve_release_recovers_a_corrupt_cached_entry() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let project_root = utf8(&project);
+        let location = RegistryLocation::Git(url);
+
+        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let entry = index_root.join("packages/yaml.toml");
+        std::fs::write(&entry, "garbage\n\u{0}\u{ff}").unwrap();
+
+        let release = resolve_release(&project_root, &location, "yaml", "0.2.1").unwrap();
+        assert_eq!(release.tag, "release-0.2.1");
+        let latest = resolve_latest_release(&project_root, &location, "yaml").unwrap();
+        assert_eq!(latest.version, "0.2.1");
+        assert!(
+            std::fs::read_to_string(&entry)
+                .unwrap()
+                .contains("name = \"yaml\""),
+            "the cache holds the real entry again"
+        );
+    }
+
+    /// BT-5416: an entry the registry itself publishes broken is still broken
+    /// after a fresh clone; the hint says so, rather than "delete the cache".
+    #[test]
+    fn test_resolve_release_bad_upstream_entry_says_the_registry_is_at_fault() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", "garbage =")]);
+        let project = TempDir::new().unwrap();
+        let err = resolve_release(
+            &utf8(&project),
+            &RegistryLocation::Git(url),
+            "yaml",
+            "0.2.1",
+        )
+        .unwrap_err();
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(
+            help.starts_with("the registry's own entry for 'yaml'"),
+            "{help}"
+        );
+    }
+
+    /// BT-5416: a corrupt entry in a local registry directory (the user's own
+    /// files, not a cache) is an error naming it, with a hint.
+    #[test]
+    fn test_resolve_release_corrupt_local_entry_has_a_hint() {
+        let (_dir, root) = make_index(&[("yaml", "garbage =")]);
+        let project = TempDir::new().unwrap();
+        let err = resolve_release(
+            &utf8(&project),
+            &RegistryLocation::LocalDir(root),
+            "yaml",
+            "0.2.1",
+        )
+        .unwrap_err();
+        assert!(format!("{err:?}").contains("yaml.toml"), "{err:?}");
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(
+            help.starts_with("fix or remove the entry for 'yaml'"),
+            "{help}"
+        );
+    }
+
+    /// BT-5730: listing every entry (what `registry site` reads) recovers a
+    /// corrupt cached entry the same way a single lookup does.
+    #[test]
+    fn test_list_all_entries_recovering_recovers_a_corrupt_cached_entry() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let project_root = utf8(&project);
+        let location = RegistryLocation::Git(url);
+
+        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let entry = index_root.join("packages/yaml.toml");
+        std::fs::write(&entry, "garbage\n\u{0}\u{ff}").unwrap();
+
+        let (_, entries) =
+            list_all_entries_recovering(&location, &project_root, index_root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "yaml");
+        assert!(
+            std::fs::read_to_string(&entry)
+                .unwrap()
+                .contains("name = \"yaml\""),
+            "the cache holds the real entry again"
+        );
+    }
+
+    /// BT-5730: `beamtalk registry site` reads every cached entry, and a
+    /// corrupt one is re-cloned there too, as `deps` does for one entry.
+    #[test]
+    fn test_registry_site_recovers_a_corrupt_cached_entry() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let index_root =
+            ensure_index(&RegistryLocation::Git(url.clone()), &utf8(&project), false).unwrap();
+        std::fs::write(
+            index_root.join("packages/yaml.toml"),
+            "garbage\n\u{0}\u{ff}",
+        )
+        .unwrap();
+
+        let out = TempDir::new().unwrap();
+        let out_dir = utf8(&out).join("site");
+        crate::commands::registry::run_site(&url, out_dir.as_str()).unwrap();
+        assert!(out_dir.join("index.html").is_file());
+    }
+
+    /// BT-5730: a cached index that lost its `packages/` directory (a partial
+    /// clone, say) is re-cloned by a listing too.
+    #[test]
+    fn test_list_all_entries_recovering_recovers_a_missing_packages_dir() {
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let project_root = utf8(&project);
+        let location = RegistryLocation::Git(url);
+
+        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        std::fs::remove_dir_all(index_root.join("packages")).unwrap();
+
+        let (_, entries) =
+            list_all_entries_recovering(&location, &project_root, index_root).unwrap();
+        assert_eq!(entries.len(), 1);
+    }
+
+    /// BT-5730: only a permission error is kept from recovery.
+    #[test]
+    fn test_is_integrity_error_excludes_only_permission_errors() {
+        use std::io::{Error, ErrorKind};
+        assert!(!is_integrity_error(&Error::from(
+            ErrorKind::PermissionDenied
+        )));
+        for kind in [
+            ErrorKind::InvalidData,
+            ErrorKind::NotFound,
+            ErrorKind::Other,
+        ] {
+            assert!(is_integrity_error(&Error::from(kind)), "{kind:?}");
+        }
+    }
+
+    /// BT-5730: a local registry's corrupt entry gets the same hint from the
+    /// listing as from a lookup.
+    #[test]
+    fn test_list_all_entries_recovering_corrupt_local_entry_has_a_hint() {
+        let (_dir, root) = make_index(&[("yaml", "garbage =")]);
+        let project = TempDir::new().unwrap();
+        let err = list_all_entries_recovering(
+            &RegistryLocation::LocalDir(root.clone()),
+            &utf8(&project),
+            root,
+        )
+        .unwrap_err();
+        assert!(format!("{err:?}").contains("yaml.toml"), "{err:?}");
+        let help = err.help().map(|h| h.to_string()).unwrap_or_default();
+        assert!(help.starts_with("fix or remove"), "{help}");
+    }
+
+    /// BT-5730: only a file that was read and found corrupt is re-cloned. One
+    /// that cannot be read at all (here: permission denied) would fail the
+    /// same way in a fresh clone, so it is reported as it is and the cache
+    /// is left alone.
+    #[cfg(unix)]
+    #[test]
+    fn test_unreadable_cached_entry_is_not_recloned() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _cache = IsolatedRegistryCache::new();
+        let (_repo, url) = make_git_index(&[("yaml", YAML_ENTRY)]);
+        let project = TempDir::new().unwrap();
+        let project_root = utf8(&project);
+        let location = RegistryLocation::Git(url);
+
+        let index_root = ensure_index(&location, &project_root, false).unwrap();
+        let entry = index_root.join("packages/yaml.toml");
+        std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&entry).is_ok() {
+            // Running as root: permissions do not stop the read.
+            return;
+        }
+        // Marks the clone: a re-clone would replace the whole index directory.
+        let marker = index_root.join("marker");
+        std::fs::write(&marker, "").unwrap();
+
+        let err = read_entry_recovering(&location, &project_root, index_root.clone(), "yaml")
+            .unwrap_err();
+        std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(format!("{err:?}").contains("yaml.toml"), "{err:?}");
+        assert!(marker.exists(), "the cache must not be re-cloned");
+        assert!(
+            err.help().is_none(),
+            "no corruption hint: {:?}",
+            err.help().map(|h| h.to_string())
+        );
+    }
+
+    /// BT-5730: the read classifies a parse failure and invalid UTF-8 as
+    /// corruption, and an unreadable path as not.
+    #[test]
+    fn test_read_entry_checked_classifies_failures() {
+        let (_dir, root) = make_index(&[("bad", "garbage ="), ("yaml", YAML_ENTRY)]);
+        std::fs::write(root.join("packages/binary.toml"), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(matches!(
+            read_entry_checked(&root, "bad"),
+            Err(IndexReadError::Corrupt(_))
+        ));
+        assert!(matches!(
+            read_entry_checked(&root, "binary"),
+            Err(IndexReadError::Corrupt(_))
+        ));
+        assert!(matches!(
+            read_entry_checked(&root, "../x"),
+            Err(IndexReadError::Other(_))
+        ));
+    }
+
     /// A newly published version is picked up by the miss-then-refresh retry.
     #[test]
     fn test_resolve_release_refresh_picks_up_new_version() {
@@ -1780,7 +2210,7 @@ git = "g"
     }
 
     #[test]
-    // Reads `dirs::home_dir()` (via `$HOME`); serialized against
+    // Reads the home directory (`beamtalk_env::home_dir`, `$HOME` first); serialized against
     // `test_registry_cache_root_no_home_dir_still_keys_by_url`, which
     // unsets `$HOME` to exercise the fallback path.
     #[serial_test::serial(env_var)]
@@ -2070,5 +2500,73 @@ git = "g"
 
         let release = resolve_latest_release(&utf8(&project), &location, "yaml").unwrap();
         assert_eq!(release.version, "0.2.1");
+    }
+
+    /// A registry index with one entry, `name`, under `dir`.
+    #[cfg(windows)]
+    fn index_with(dir: &Utf8Path, name: &str) {
+        std::fs::create_dir_all(dir.join("packages")).unwrap();
+        std::fs::write(
+            dir.join("packages").join(format!("{name}.toml")),
+            format!("name = \"{name}\"\n"),
+        )
+        .unwrap();
+    }
+
+    /// Hold `file` open with no sharing for `ms`, on another thread, as
+    /// another process reading the cache (or an antivirus scanning a fresh
+    /// clone) does on Windows; a directory holding it cannot be renamed
+    /// meanwhile.
+    #[cfg(windows)]
+    fn hold_open(file: &Utf8Path, ms: u64) -> std::thread::JoinHandle<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        std::thread::spawn(move || {
+            // sleep: keep the handle open while the swap runs
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            drop(handle);
+        })
+    }
+
+    /// BT-5651: with the CLI, the LSP and MCP on one cache, a process
+    /// installing a fresh clone found a file in it still open (another
+    /// process's read, an antivirus scan), the rename failed at once with
+    /// "Access is denied", and the lookup failed: `beamtalk-mcp --start`
+    /// exited before answering `initialize`. The install waits it out.
+    #[cfg(windows)]
+    #[test]
+    fn swap_in_index_waits_for_a_handle_open_in_the_new_clone() {
+        let dir = TempDir::new().unwrap();
+        let root = utf8(&dir);
+        let staging = root.join("index.staging");
+        let index = root.join("index");
+        index_with(&staging, "fresh");
+        let holder = hold_open(&staging.join("packages").join("fresh.toml"), 500);
+        swap_in_index(&staging, &index).expect("the swap waits for the handle to close");
+        holder.join().unwrap();
+        assert!(index.join("packages").join("fresh.toml").is_file());
+        assert!(!staging.exists());
+    }
+
+    /// BT-5651: the same, for the index being replaced: a process still
+    /// reading the old index must not make the swap fail.
+    #[cfg(windows)]
+    #[test]
+    fn swap_in_index_waits_for_a_handle_open_in_the_old_index() {
+        let dir = TempDir::new().unwrap();
+        let root = utf8(&dir);
+        let staging = root.join("index.staging");
+        let index = root.join("index");
+        index_with(&staging, "fresh");
+        index_with(&index, "stale");
+        let holder = hold_open(&index.join("packages").join("stale.toml"), 500);
+        swap_in_index(&staging, &index).expect("the swap waits for the handle to close");
+        holder.join().unwrap();
+        assert!(index.join("packages").join("fresh.toml").is_file());
+        assert!(!index.join("packages").join("stale.toml").exists());
     }
 }

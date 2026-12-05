@@ -1,0 +1,108 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+name: UAT PR gate
+
+# Opt-in per-PR acceptance run (BT-5327, ADR 0154 § 10 Phase 8). Label a PR
+# `ci:uat` to build the linux-x86_64 bundle from the PR and run the beamtalk-uat
+# edge-fast set against it: contracts, J2, J4 and the @fast adversarial tests
+# (J1 and J8 need a published release, so they do not run here). It is
+# informational, never a required check: a path- or label-gated workflow does
+# not run on every PR (see scripts/ci/test_merge_queue.py NOT_REQUIRED).
+# Adding the label starts a run, and later pushes to a labelled PR re-run it.
+#
+# SECURITY: the trigger is `pull_request`, NOT `pull_request_target`, on
+# purpose. This workflow builds and executes the PR's own code, and the
+# beamtalk-uat gate then runs that bundle. `pull_request_target` would give
+# that code a write token and secrets, which a fork PR must never get.
+# `pull_request` gives a fork PR a read-only token and no secrets, and a
+# workflow-level `permissions: contents: read` caps every job, including the
+# reusable-workflow caller job. No `secrets:` are passed to the gate (it
+# declares none), and the `uses:` ref is a full SHA of uat's main, so a moved
+# tag or branch cannot change what runs. Keep the SHA in `uses:` and in
+# `uat_ref` identical.
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled, synchronize, opened, reopened]
+
+# A label event for any other label must not cancel a real run, so it gets its
+# own group (and the jobs' `if:` skips it).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:uat' && '-label-noop' || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  bundle:
+    name: Build the linux-x86_64 bundle
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'ci:uat') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:uat')
+    # Pinned, not floating: uat tests each target on the image that built it (ADR 0154 § 3).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.meta.outputs.artifact }}
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          erlang-cache: 'true'
+
+      - name: Build distribution
+        run: just dist
+
+      - name: Package tarball
+        id: package
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          scripts/ci/package-release.sh "${version}" linux-x86_64
+          archive="beamtalk-${version}-linux-x86_64.tar.gz"
+          mkdir -p uat-bundle
+          # Exactly one archive at the top level, plus its checksum and the
+          # PR's OTP window (the uat gate reads both when present).
+          mv "${archive}" "${archive}.sha256" uat-bundle/
+          cp otp-support.toml uat-bundle/
+          sha256="$(sha256sum "uat-bundle/${archive}" | cut -d' ' -f1)"
+          echo "sha256=${sha256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Name the artifact
+        id: meta
+        run: echo "artifact=uat-pr-bundle-linux-x86_64" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: uat-bundle/
+          if-no-files-found: error
+          retention-days: 3
+
+  gate:
+    name: UAT gate
+    needs: bundle
+    # Read-only and no secrets: the PR's code runs inside this call.
+    permissions:
+      contents: read
+    uses: jamesc/beamtalk-uat/.github/workflows/pr-gate.yml@4e52e008c622ce5d8fd66f358dc370ed0a75f98f
+    with:
+      version: local:${{ needs.bundle.outputs.artifact }}
+      layers: edge-fast
+      sha256: ${{ needs.bundle.outputs.sha256 }}
+      uat_ref: 4e52e008c622ce5d8fd66f358dc370ed0a75f98f

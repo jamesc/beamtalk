@@ -38,7 +38,7 @@ fn versions_newest_first(entry: &RegistryEntry) -> Vec<&RegistryRelease> {
 
 /// Render the registry index page listing every package.
 ///
-/// `entries` is sorted by name already ([`super::registry::list_all_entries`]
+/// `entries` is sorted by name already ([`super::registry::list_all_entries_recovering`]
 /// guarantees this); rendering does not re-sort it.
 ///
 /// An empty `entries` list (a registry with no published packages yet) still

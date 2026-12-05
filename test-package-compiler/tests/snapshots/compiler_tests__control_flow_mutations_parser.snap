@@ -21,6 +21,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "SPDX-License-Identifier: Apache-2.0",
@@ -30,6 +31,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Test control flow constructs with variable and field mutations",
@@ -39,6 +41,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Per BT-90 design: literal blocks in control flow positions can mutate",
@@ -48,6 +51,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -57,6 +61,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Local Variable Mutations",
@@ -66,6 +71,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -75,6 +81,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Simple whileTrue with local variable mutation",
@@ -84,6 +91,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -273,6 +281,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "whileFalse with mutation",
@@ -282,6 +291,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -482,6 +492,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Multiple variables mutated in one loop",
@@ -491,6 +502,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -858,6 +870,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -867,6 +880,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Control Flow with Index Variables",
@@ -876,6 +890,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -885,6 +900,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "timesRepeat with mutation",
@@ -894,6 +910,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -1042,6 +1059,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "to:do: with index and accumulator",
@@ -1051,6 +1069,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -1224,6 +1243,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -1233,6 +1253,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Collection Iteration with Mutations",
@@ -1242,6 +1263,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -1251,6 +1273,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Array do: with accumulation",
@@ -1260,6 +1283,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -1495,6 +1519,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "collect: (returns new collection, but can mutate locals)",
@@ -1504,6 +1529,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -2352,6 +2378,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -2361,6 +2388,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Field Mutations (Actor State)",
@@ -2370,6 +2398,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "========================================",
@@ -2379,6 +2408,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                 ],
                 trailing: None,
@@ -3619,6 +3649,7 @@ Module {
             },
             kind: Line,
             preceding_blank_line: false,
+            glued: false,
         },
     ],
     pipeline_sends: {},

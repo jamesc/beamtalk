@@ -9,10 +9,17 @@ plus a VS Code extension for the integrated development experience.
   window is OTP 28–29 ([`otp-support.toml`](https://github.com/jamesc/beamtalk/blob/main/otp-support.toml));
   newer majors run but are untested, and OTP 27 or older cannot load Beamtalk's
   compiled runtime.
-  - macOS: `brew install erlang`
-  - Ubuntu/Debian: `sudo apt install erlang`
+  - macOS: `brew install erlang` (links `erl` onto PATH). The versioned formulas (`erlang@28`) are keg-only and do **not** link `erl`; if you use one, add its keg to PATH: `export PATH="$(brew --prefix erlang@28)/bin:$PATH"`.
+  - Ubuntu/Debian: do **not** use `sudo apt install erlang`. The distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
   - Windows: download from [erlang.org/downloads](https://www.erlang.org/downloads)
-  - Any platform via [asdf](https://asdf-vm.com/): `asdf plugin add erlang && asdf install erlang 29.0`
+  - Any platform via [asdf](https://asdf-vm.com/) (≥ 0.16). Installing is not enough: select the version and put the asdf shims on PATH (add the `export` to your shell profile):
+    ```bash
+    asdf plugin add erlang
+    asdf install erlang 29.0
+    asdf set -u erlang 29.0    # user default; per-directory: `asdf set erlang 29.0` (asdf < 0.16: `asdf global erlang 29.0`)
+    export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
+    erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
+    ```
 - **VS Code 1.85+** — required for the extension (optional for CLI-only use).
 
 ## Quick install (Linux and macOS)
@@ -27,10 +34,18 @@ This downloads the latest release for your platform, extracts it to
 `~/.beamtalk`, and prints the line to add `~/.beamtalk/bin` to your shell profile
 if it is not already on your `PATH` (it does not edit the profile itself).
 
+The installer finds the latest release from the redirect of
+`https://github.com/jamesc/beamtalk/releases/latest`, which does not count
+against the GitHub API's rate limit, so a shared IP (CI runners, corporate NAT,
+cloud shells) does not stop it. Only if that redirect cannot be read does it ask
+the GitHub API, which allows 60 unauthenticated requests per hour per IP; set
+`GITHUB_TOKEN` (or `GH_TOKEN`) to authenticate that fallback, or pass
+`--version`.
+
 To install a specific version or custom location:
 
 ```
-curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --version v0.6.0
+curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --version v0.7.0
 curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --prefix /usr/local
 ```
 
@@ -42,6 +57,8 @@ curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --edge      # latest main 
 ```
 
 The `--edge` channel (`BEAMTALK_EDGE=1` environment equivalent) installs the rolling build of the latest `main` commit, so downstream package CI can test against the current tip without waiting for a nightly. Edge is built for linux-x86_64 and macos-arm64 only; on any other target (macos-x86_64, Windows) the installer stops with "edge is not built for <target>", so use `--nightly` there.
+
+Every channel (`edge`, `nightly` and each tagged release, release candidates included) also attaches the `install.sh` it was built with, plus `install.sh.sha256`, to its GitHub release, so a release can be installed with its own installer. The `https://beamtalk.dev/install.sh` entry point above is unchanged and tracks `main`.
 
 The installer verifies the archive's SHA-256 against the `.sha256` file published with each release and stops if that file cannot be fetched or does not match. Pass `--insecure-skip-checksum` only if you accept installing an unverified archive. Each install replaces the previous one, so files a newer release dropped do not linger, and `--uninstall` (with the same `--prefix`) removes it:
 

@@ -311,7 +311,7 @@ teardown(Before) ->
 
 class_members() ->
     try
-        pg:get_members(beamtalk_classes)
+        beamtalk_local_pg:local_members(beamtalk_classes)
     catch
         _:_ -> []
     end.
