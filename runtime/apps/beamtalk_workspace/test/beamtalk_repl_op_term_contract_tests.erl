@@ -300,6 +300,25 @@ shape_samples(#{session := Session, actor := ActorPid} = Ctx) ->
         <<"test">>, #{<<"class">> => TestClass}, Session
     ),
     ?assertMatch(#{total := 3, passed := 1, failed := 1, skipped := 1}, TestResult),
+    %% BT-5806: a `skip:` (and a `fail:`) sent from Beamtalk records the
+    %% String's text, a plain binary with no quotes, in the term and on the wire.
+    [SkipEntry] = [E || #{status := skip} = E <- maps:get(tests, TestResult)],
+    ?assertEqual(<<"later">>, maps:get(reason, SkipEntry)),
+    %% `assert:equals:` fails through `self fail:`, so its message is the
+    %% String's text, not its printString.
+    [FailEntry] = [E || #{status := fail} = E <- maps:get(tests, TestResult)],
+    ?assertMatch(<<"Expected 2, got 1", _/binary>>, maps:get(error, FailEntry)),
+    Wire = json:decode(
+        beamtalk_repl_protocol:encode_test_results(
+            TestResult, beamtalk_test_repl:make_msg(<<"test">>, <<"t-skip">>, undefined)
+        )
+    ),
+    [WireSkip] = [
+        E
+     || E <- maps:get(<<"tests">>, maps:get(<<"results">>, Wire)),
+        maps:get(<<"status">>, E) =:= <<"skip">>
+    ],
+    ?assertEqual(<<"later">>, maps:get(<<"reason">>, WireSkip)),
     #{
         <<"SessionMeta">> => Sessions,
         <<"ActorMeta">> => Actors,
@@ -396,9 +415,6 @@ has_type(<<"boolean()">>, V) ->
     is_boolean(V);
 has_type(<<"string()">>, V) ->
     is_list(V) andalso lists:all(fun is_integer/1, V);
-has_type(<<"{beamtalk_string, binary()}">>, V) ->
-    is_tuple(V) andalso tuple_size(V) =:= 2 andalso element(1, V) =:= beamtalk_string andalso
-        is_binary(element(2, V));
 has_type(<<"[map()]">>, V) ->
     is_list(V) andalso lists:all(fun is_map/1, V);
 %% A list of another documented shape: its maps are sampled and checked as

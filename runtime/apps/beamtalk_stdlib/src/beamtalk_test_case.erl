@@ -139,16 +139,20 @@ Used when a test detects an invariant violation.
 Example:
   fail(<<"This should not happen">>)
 """.
--spec fail(binary() | atom()) -> no_return().
-fail(Message) when is_binary(Message) ->
+-spec fail(term()) -> no_return().
+fail(Message) ->
     Error0 = beamtalk_error:new(assertion_failed, 'TestCase'),
     Error1 = beamtalk_error:with_selector(Error0, 'fail:'),
-    Error2 = beamtalk_error:with_message(Error1, Message),
-    beamtalk_error:raise(Error2);
-fail(Message) when is_atom(Message) ->
-    fail(atom_to_binary(Message, utf8));
-fail(Message) ->
-    fail(beamtalk_primitive:print_string(Message)).
+    Error2 = beamtalk_error:with_message(Error1, reason_text(Message)),
+    beamtalk_error:raise(Error2).
+
+%% The text of a `fail:`/`skip:` argument (BT-5806). A String is the tagged
+%% `{beamtalk_string, Bin}` and its text is `Bin`, not its printString (which
+%% adds quotes); a Symbol is its name; any other value is its printString.
+-spec reason_text(term()) -> binary().
+reason_text({beamtalk_string, Bin} = Reason) when is_binary(Bin) -> beamtalk_text:to_binary(Reason);
+reason_text(Reason) when is_binary(Reason); is_atom(Reason) -> beamtalk_text:to_binary(Reason);
+reason_text(Reason) -> beamtalk_primitive:print_string(Reason).
 
 -doc """
 Signal that the current test should be skipped.
@@ -159,13 +163,9 @@ result. A skipped test is neither a pass nor a failure.
 Example:
   skip(<<"Unix only">>)
 """.
--spec skip(binary() | atom()) -> no_return().
-skip(Reason) when is_binary(Reason) ->
-    throw({bunit_skip, Reason});
-skip(Reason) when is_atom(Reason) ->
-    throw({bunit_skip, atom_to_binary(Reason, utf8)});
+-spec skip(term()) -> no_return().
 skip(Reason) ->
-    throw({bunit_skip, beamtalk_primitive:print_string(Reason)}).
+    throw({bunit_skip, reason_text(Reason)}).
 
 -doc """
 Execute tests from class-side dispatch.
@@ -1116,10 +1116,12 @@ run_test_method(_ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
                 {pass, MethodName}
             catch
                 throw:{bunit_skip, Reason} ->
-                    {skip, MethodName, Reason};
+                    {skip, MethodName, reason_text(Reason)};
                 %% skip: called via FFI — proxy wraps the throw, we detect bunit_skip error kind
+                %% BT-5806: the error message is a tagged String; the
+                %% TestEntry `reason` is its plain text.
                 error:#{error := #beamtalk_error{kind = bunit_skip, message = SkipReason}} ->
-                    {skip, MethodName, SkipReason};
+                    {skip, MethodName, reason_text(SkipReason)};
                 %% Bare #beamtalk_error{} clauses: normally errors are wrapped
                 %% by beamtalk_error:raise/1 and caught by the TestReason clause
                 %% below. These remain as a safety net for any path that raises
@@ -1168,10 +1170,10 @@ run_test_method(_ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
     catch
         %% skip: called from setUp — propagate as skip, not failure
         throw:{bunit_skip, SetupSkipReason} ->
-            {skip, MethodName, SetupSkipReason};
+            {skip, MethodName, reason_text(SetupSkipReason)};
         %% skip: called from setUp via FFI — proxy wraps the throw, we detect bunit_skip error kind
         error:#{error := #beamtalk_error{kind = bunit_skip, message = SetupFfiSkipReason}} ->
-            {skip, MethodName, SetupFfiSkipReason};
+            {skip, MethodName, reason_text(SetupFfiSkipReason)};
         %% setUp or new() itself failed
         error:#beamtalk_error{message = SetupErrMsg} ->
             Prefix = <<"setUp failed: ">>,
@@ -1491,13 +1493,9 @@ ffi_string(Bin) when is_binary(Bin) -> {beamtalk_string, Bin}.
 %% Uses error (not throw) so it survives beamtalk_erlang_proxy dispatch,
 %% which catches all throws and wraps them as erlang_throw errors.
 %% run_test_method/4 detects bunit_skip errors and counts them as skips.
-skipTest(Reason) when is_binary(Reason) ->
-    Error0 = beamtalk_error:new(bunit_skip, 'TestCase'),
-    beamtalk_error:raise(beamtalk_error:with_message(Error0, Reason));
-skipTest(Reason) when is_atom(Reason) ->
-    skipTest(atom_to_binary(Reason, utf8));
 skipTest(Reason) ->
-    skipTest(beamtalk_primitive:print_string(Reason)).
+    Error0 = beamtalk_error:new(bunit_skip, 'TestCase'),
+    beamtalk_error:raise(beamtalk_error:with_message(Error0, reason_text(Reason))).
 
 %% suiteFixture: → suiteFixture/1
 %%
