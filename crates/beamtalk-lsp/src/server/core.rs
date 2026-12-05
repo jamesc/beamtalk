@@ -46,6 +46,9 @@ impl Backend {
             stdlib_paths: Arc::new(Mutex::new(HashSet::new())),
             reload_diagnostics: Arc::new(std::sync::Mutex::new(HashMap::new())),
             publish_lock: Arc::new(tokio::sync::Mutex::new(())),
+            panicked_files: Arc::default(),
+            #[cfg(test)]
+            analysis_probe: Arc::default(),
         };
         Self {
             client,
@@ -1217,7 +1220,12 @@ impl Backend {
     /// correctly — in particular, stdlib docs must not be republished under
     /// `file://`, which would bypass the stdlib early-return and leak
     /// diagnostics for sources the user never opened.
+    ///
+    /// Every caller runs this because the index changed behind the editor
+    /// (preload, a package root load, a disk change), so a file whose
+    /// analysis panicked is tried again (BT-5774).
     pub(in crate::server) async fn republish_open_diagnostics(&self) {
+        self.publisher.forget_panicked_files();
         self.publisher.republish_open().await;
     }
 

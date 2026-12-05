@@ -108,6 +108,9 @@ fn save_class_call_sends_the_save_class_op_with_structured_params() {
     assert_eq!(request["source"], source);
     assert_eq!(request["path"], path);
     assert!(request.get("code").is_none(), "must not be an eval request");
+    // BT-5774: the ChangeLog entry names the LSP as its author.
+    assert_eq!(request["author"], "lsp");
+    assert_eq!(request["author_kind"], "human");
 }
 
 #[test]
