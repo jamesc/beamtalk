@@ -1085,6 +1085,8 @@ defmodule BtAttachWeb.Live.DockTest do
         "repl_history_next" => %{},
         "repl_inspect" => %{"id" => "repl-entry-1"},
         "git_refresh" => %{},
+        "processes_refresh" => %{},
+        "processes_scope" => %{"scope" => "system"},
         "git_diff" => %{"path" => "src/Foo.bt"},
         "git_stage" => %{"path" => "src/Foo.bt"},
         "git_unstage" => %{"path" => "src/Foo.bt"},

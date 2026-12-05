@@ -526,6 +526,8 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # load never shells out to git for users who never open the tab. The
       # status/log loads run off-socket via `start_async` (BT-2590), so opening
       # the tab / refreshing never blocks other socket events while git runs.
+      # BT-5825: the Processes pane (dock), loaded on first open.
+      |> assign(BtAttachWeb.Live.Dock.Processes.initial_assigns())
       |> assign(:git_status, nil)
       |> assign(:git_log, [])
       |> assign(:git_error, nil)

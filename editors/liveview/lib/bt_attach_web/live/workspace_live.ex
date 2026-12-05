@@ -366,7 +366,7 @@ defmodule BtAttachWeb.WorkspaceLive do
     dock_tab eval select_workspace repl_eval repl_history_prev
     repl_history_next repl_inspect git_refresh git_diff git_stage
     git_unstage git_revert git_commit toggle_change_diff revert flush
-    flush_destructive eval_interrupt
+    flush_destructive eval_interrupt processes_refresh processes_scope
   )
 
   @impl true
@@ -723,6 +723,10 @@ defmodule BtAttachWeb.WorkspaceLive do
   # `handle_event`/`handle_info` delegation above.
   @impl true
   def handle_async(:git_load, result, socket), do: Dock.handle_async(:git_load, result, socket)
+
+  # BT-5825: the Processes pane's off-socket tree + node read.
+  def handle_async(:processes_load, result, socket),
+    do: Dock.handle_async(:processes_load, result, socket)
 
   # BT-5081: a Workspace/REPL eval ran off-socket; fold its outcome via the Dock.
   def handle_async(:eval, result, socket), do: Dock.handle_async(:eval, result, socket)
