@@ -17,7 +17,7 @@ used to make by evaluating a fixed Beamtalk expression.
 
 | Op | Chokepoint |
 |----|------------|
-| `children` | `beamtalk_process_navigation:child_handles/1` |
+| `children` | `beamtalk_process_navigation:child_handles/2` |
 | `process-info` | `erlang:process_info/2` |
 | `process-tree` | `ProcessNavigation default tree asDictionaries` |
 | `process-tree-system` | `ProcessNavigation system tree asDictionaries` |
@@ -32,7 +32,8 @@ process (a future, a bare pid).
 ## `children`
 
 Param `supervisor`. `{children, #{<<"children">> => [Row], <<"truncated">> => boolean()}}`, in `which_children`
-order, at most 500 rows (`truncated` says whether it cut). A row is
+order, at most 500 rows (`truncated` says whether it cut; only the kept rows
+are built). A row is
 `label`, `className`, `kind`, `pid`, `registeredName`, `childCount`,
 `isSupervisor` and `handle`. `handle` is the live
 `{beamtalk_supervisor | beamtalk_object, Class, Module, Pid}` term the
@@ -85,10 +86,9 @@ handle(Op, Params, Msg, SessionPid) ->
 handle_term(<<"children">>, Params, _Msg, _SessionPid) ->
     case beamtalk_repl_params:process_pid(Params, <<"supervisor">>) of
         {ok, _Pid, PidBin} ->
-            case beamtalk_process_navigation:child_handles(PidBin) of
-                {ok, Rows} ->
-                    {Kept, Truncated} = cap(Rows),
-                    {children, #{<<"children">> => Kept, <<"truncated">> => Truncated}};
+            case beamtalk_process_navigation:child_handles(PidBin, ?MAX_CHILDREN) of
+                {ok, Rows, Truncated} ->
+                    {children, #{<<"children">> => Rows, <<"truncated">> => Truncated}};
                 {error, Reason} ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
             end;
@@ -141,10 +141,6 @@ node_row(Node) ->
             {error, _} -> 0
         end,
     #{<<"name">> => atom_to_binary(beamtalk_node:name(Node), utf8), <<"skewCount">> => Skew}.
-
--spec cap([map()]) -> {[map()], boolean()}.
-cap(Rows) when length(Rows) > ?MAX_CHILDREN -> {lists:sublist(Rows, ?MAX_CHILDREN), true};
-cap(Rows) -> {Rows, false}.
 
 %% `process_info/2` answers `undefined` for a pid that has exited, and raises
 %% `badarg` for a pid that is not on this node: both read as not alive.

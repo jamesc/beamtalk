@@ -2196,8 +2196,8 @@ defmodule BtAttach.Workspace do
   flushed to disk). This is the ChangeLog-coherence view: after `save_method/4`,
   the saved `(class, selector)` should appear here.
 
-  Dispatches the `changes` operation: every ChangeLog entry in a **single round
-  trip**, the same entries that back the `change_log.bt` / `change_entry.bt`
+  Dispatches the `changes` operation: up to 500 ChangeLog entries (pending ones
+  kept first, BT-5728) in a **single round trip**, the same entries that back the `change_log.bt` / `change_entry.bt`
   value objects, as wire-shaped maps (binary keys, `null` for an absent value).
   Each is read into an atom-keyed map by field name, then we keep only the
   entries flagged `active` (current epoch, not orphaned, not yet flushed — the

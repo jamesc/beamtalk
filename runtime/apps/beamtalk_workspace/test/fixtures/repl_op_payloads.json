@@ -788,7 +788,8 @@
               "oldClass": null,
               "oldSelector": null
             }
-          ]
+          ],
+          "truncated": false
         }
       }
     },
