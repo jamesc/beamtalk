@@ -378,6 +378,9 @@ impl Backend {
                 let mut versions = self.versions.lock_recover();
                 versions.insert(path.clone(), params.text_document.version);
             }
+            // BT-5774: a reopened file (often at the same version number) is
+            // tried again by the republish pass.
+            self.publisher.panicked_files.lock_recover().forget(&path);
             let mut interface_changed = false;
             if uri.scheme() != "beamtalk-stdlib" {
                 // BT-4967: the file's FFI registry goes in *before* its text,
