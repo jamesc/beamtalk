@@ -976,6 +976,8 @@ seed_session_context(ShellPid, SessionId, Meta) ->
     put(beamtalk_session_id, SessionId),
     %% Origin/debug metadata so `Session current` mints a fully-populated value
     %% (kind, peer, …) without a round-trip back to the shell.
+    %% Also where a session `author` (BT-5805) is read from: see
+    %% `beamtalk_refactor_support:current_author_context/0`.
     put(beamtalk_session_meta, Meta),
     ok.
 

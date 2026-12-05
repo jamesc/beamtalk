@@ -430,7 +430,9 @@ session_meta(Other, Selector) ->
 make_session(Id, Pid, Meta) when is_map(Meta) ->
     %% Always carry a `kind` so display primitives never have to special-case a
     %% missing key (older shells / races default to `unknown`).
-    NormMeta = maps:merge(#{kind => <<"unknown">>}, Meta),
+    %% The audit `author` (BT-5805, a LiveView user's email) is the session's
+    %% own ChangeLog stamp, not origin metadata: no other session reads it.
+    NormMeta = maps:merge(#{kind => <<"unknown">>}, maps:remove(author, Meta)),
     #{?BT_CLASS_TAG_KEY => 'Session', id => Id, pid => Pid, meta => NormMeta}.
 
 %% Mint a Session value for one live shell child of beamtalk_session_sup.

@@ -64,34 +64,48 @@ defmodule BtAttach.SessionRegistryTest do
   end
 
   test "checkout misses for an unknown or nil/non-binary token", %{reg: reg} do
-    assert SessionRegistry.checkout(reg, "never-registered") == :miss
-    assert SessionRegistry.checkout(reg, nil) == :miss
-    assert SessionRegistry.checkout(reg, 123) == :miss
+    assert SessionRegistry.checkout(reg, "never-registered", "a") == :miss
+    assert SessionRegistry.checkout(reg, nil, "a") == :miss
+    assert SessionRegistry.checkout(reg, 123, "a") == :miss
   end
 
   test "register then checkout resumes the same session for a token", %{reg: reg} do
     pid = fake_session()
-    assert :ok = SessionRegistry.register(reg, "tab-1", "phoenix-1", pid)
+    assert :ok = SessionRegistry.register(reg, "tab-1", "phoenix-1", pid, "a")
 
-    assert {:resumed, "phoenix-1", ^pid} = SessionRegistry.checkout(reg, "tab-1")
+    assert {:resumed, "phoenix-1", ^pid} = SessionRegistry.checkout(reg, "tab-1", "a")
     # Resume is repeatable while the entry is live.
-    assert {:resumed, "phoenix-1", ^pid} = SessionRegistry.checkout(reg, "tab-1")
+    assert {:resumed, "phoenix-1", ^pid} = SessionRegistry.checkout(reg, "tab-1", "a")
+  end
+
+  test "a session resumes only for the author it was registered for (BT-5805)", %{reg: reg} do
+    pid = fake_session()
+    alice = "liveview:alice@example.com"
+    :ok = SessionRegistry.register(reg, "tab-u", "phoenix-u", pid, alice)
+
+    # Another signed-in user (or none) holding the same tab token never gets it.
+    assert SessionRegistry.checkout(reg, "tab-u", "liveview:bob@example.com") == :miss
+    assert SessionRegistry.checkout(reg, "tab-u", "liveview") == :miss
+    assert SessionRegistry.checkout(reg, nil, alice) == :miss
+    assert Process.alive?(pid)
+
+    assert {:resumed, "phoenix-u", ^pid} = SessionRegistry.checkout(reg, "tab-u", alice)
   end
 
   test "two tabs map to two isolated entries (multi-tab isolation)", %{reg: reg} do
     pid1 = fake_session()
     pid2 = fake_session()
-    SessionRegistry.register(reg, "tab-a", "phoenix-a", pid1)
-    SessionRegistry.register(reg, "tab-b", "phoenix-b", pid2)
+    SessionRegistry.register(reg, "tab-a", "phoenix-a", pid1, "a")
+    SessionRegistry.register(reg, "tab-b", "phoenix-b", pid2, "a")
 
-    assert {:resumed, "phoenix-a", ^pid1} = SessionRegistry.checkout(reg, "tab-a")
-    assert {:resumed, "phoenix-b", ^pid2} = SessionRegistry.checkout(reg, "tab-b")
+    assert {:resumed, "phoenix-a", ^pid1} = SessionRegistry.checkout(reg, "tab-a", "a")
+    assert {:resumed, "phoenix-b", ^pid2} = SessionRegistry.checkout(reg, "tab-b", "a")
     refute pid1 == pid2
   end
 
   test "stash_windows persists a desk that window_stash reads once on resume", %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-stash", "phoenix-stash", pid)
+    SessionRegistry.register(reg, "tab-stash", "phoenix-stash", pid, "a")
 
     # Nothing stashed yet.
     assert SessionRegistry.window_stash(reg, "tab-stash") == nil
@@ -108,7 +122,7 @@ defmodule BtAttach.SessionRegistryTest do
   test "stash_doc persists the doc-block state that doc_stash reads once on resume (BT-2570)",
        %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-doc", "phoenix-doc", pid)
+    SessionRegistry.register(reg, "tab-doc", "phoenix-doc", pid, "a")
 
     # Nothing stashed yet — a first connect has no prior expand state.
     assert SessionRegistry.doc_stash(reg, "tab-doc") == nil
@@ -124,7 +138,7 @@ defmodule BtAttach.SessionRegistryTest do
 
   test "stash_doc round-trips a collapsed state too (BT-2570)", %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-doc2", "phoenix-doc2", pid)
+    SessionRegistry.register(reg, "tab-doc2", "phoenix-doc2", pid, "a")
 
     # A user who collapsed an expanded block should keep it collapsed on resume:
     # `false` is a real preference, distinct from "nothing stashed" (`nil`).
@@ -163,12 +177,14 @@ defmodule BtAttach.SessionRegistryTest do
 
     # Old LiveView starts and owns the session.
     assert :ok =
-             via(old, fn -> SessionRegistry.register(reg, "tab-race", "phoenix-race", session) end)
+             via(old, fn ->
+               SessionRegistry.register(reg, "tab-race", "phoenix-race", session, "a")
+             end)
 
     # Fast reconnect: the NEW LiveView resumes (checkout) BEFORE the old one's
     # terminate releases — checkout wins the race and takes ownership.
     assert {:resumed, "phoenix-race", ^session} =
-             via(new, fn -> SessionRegistry.checkout(reg, "tab-race") end)
+             via(new, fn -> SessionRegistry.checkout(reg, "tab-race", "a") end)
 
     # Now the OLD LiveView's terminate fires its (now-stale) release.
     assert :ok = via(old, fn -> SessionRegistry.release(reg, "tab-race") end)
@@ -178,7 +194,7 @@ defmodule BtAttach.SessionRegistryTest do
     Process.sleep(@reap_ms * 3)
 
     assert {:resumed, "phoenix-race", ^session} =
-             via(new, fn -> SessionRegistry.checkout(reg, "tab-race") end)
+             via(new, fn -> SessionRegistry.checkout(reg, "tab-race", "a") end)
 
     send(old, :stop)
     send(new, :stop)
@@ -186,43 +202,43 @@ defmodule BtAttach.SessionRegistryTest do
 
   test "release schedules a reap that drops the entry after the grace window", %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-2", "phoenix-2", pid)
+    SessionRegistry.register(reg, "tab-2", "phoenix-2", pid, "a")
 
     SessionRegistry.release(reg, "tab-2")
     # Still resumable immediately after release (grace window open)...
-    assert {:resumed, "phoenix-2", ^pid} = SessionRegistry.checkout(reg, "tab-2")
+    assert {:resumed, "phoenix-2", ^pid} = SessionRegistry.checkout(reg, "tab-2", "a")
 
     # ...but a release with NO intervening checkout reaps after the window.
     SessionRegistry.release(reg, "tab-2")
     Process.sleep(@reap_ms * 3)
-    assert SessionRegistry.checkout(reg, "tab-2") == :miss
+    assert SessionRegistry.checkout(reg, "tab-2", "a") == :miss
   end
 
   test "a checkout within the grace window cancels the reap (resume)", %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-3", "phoenix-3", pid)
+    SessionRegistry.register(reg, "tab-3", "phoenix-3", pid, "a")
 
     SessionRegistry.release(reg, "tab-3")
     # Reconnect promptly — cancels the pending reap.
-    assert {:resumed, "phoenix-3", ^pid} = SessionRegistry.checkout(reg, "tab-3")
+    assert {:resumed, "phoenix-3", ^pid} = SessionRegistry.checkout(reg, "tab-3", "a")
 
     # Past the original window, the entry is still live (reap was cancelled).
     Process.sleep(@reap_ms * 3)
-    assert {:resumed, "phoenix-3", ^pid} = SessionRegistry.checkout(reg, "tab-3")
+    assert {:resumed, "phoenix-3", ^pid} = SessionRegistry.checkout(reg, "tab-3", "a")
   end
 
   test "discard forgets the entry immediately (no grace window)", %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-4", "phoenix-4", pid)
+    SessionRegistry.register(reg, "tab-4", "phoenix-4", pid, "a")
 
     assert :ok = SessionRegistry.discard(reg, "tab-4")
-    assert SessionRegistry.checkout(reg, "tab-4") == :miss
+    assert SessionRegistry.checkout(reg, "tab-4", "a") == :miss
   end
 
   test "a dead remote session pid drops its entry via the monitor", %{reg: reg} do
     pid = fake_session()
-    SessionRegistry.register(reg, "tab-5", "phoenix-5", pid)
-    assert {:resumed, "phoenix-5", ^pid} = SessionRegistry.checkout(reg, "tab-5")
+    SessionRegistry.register(reg, "tab-5", "phoenix-5", pid, "a")
+    assert {:resumed, "phoenix-5", ^pid} = SessionRegistry.checkout(reg, "tab-5", "a")
 
     # Kill the (stand-in) workspace session: the monitor should reap the entry.
     ref = Process.monitor(pid)
@@ -230,17 +246,17 @@ defmodule BtAttach.SessionRegistryTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1_000
 
     # Give the registry a beat to process its own DOWN, then the entry is gone.
-    eventually(fn -> SessionRegistry.checkout(reg, "tab-5") == :miss end)
+    eventually(fn -> SessionRegistry.checkout(reg, "tab-5", "a") == :miss end)
   end
 
   test "re-registering a token closes/replaces the prior session", %{reg: reg} do
     pid1 = fake_session()
     pid2 = fake_session()
-    SessionRegistry.register(reg, "tab-6", "phoenix-6a", pid1)
-    SessionRegistry.register(reg, "tab-6", "phoenix-6b", pid2)
+    SessionRegistry.register(reg, "tab-6", "phoenix-6a", pid1, "a")
+    SessionRegistry.register(reg, "tab-6", "phoenix-6b", pid2, "a")
 
     # The latest registration wins; the token never holds two sessions.
-    assert {:resumed, "phoenix-6b", ^pid2} = SessionRegistry.checkout(reg, "tab-6")
+    assert {:resumed, "phoenix-6b", ^pid2} = SessionRegistry.checkout(reg, "tab-6", "a")
   end
 
   defp eventually(fun, retries \\ 50) do
@@ -261,7 +277,9 @@ defmodule BtAttach.SessionRegistryTest do
     test "an owner killed without release still arms the grace reap", %{reg: reg} do
       session = fake_session()
       owner = spawn_caller()
-      :ok = via(owner, fn -> SessionRegistry.register(reg, "tab-owner", "phoenix-o", session) end)
+
+      :ok =
+        via(owner, fn -> SessionRegistry.register(reg, "tab-owner", "phoenix-o", session, "a") end)
 
       # `:kill` skips `terminate/2`, so no `release` ever arrives — the front
       # being SIGKILLed by the desktop shell looks exactly like this.
@@ -278,36 +296,38 @@ defmodule BtAttach.SessionRegistryTest do
       new_owner = spawn_caller()
 
       :ok =
-        via(old_owner, fn -> SessionRegistry.register(reg, "tab-race", "phoenix-r", session) end)
+        via(old_owner, fn ->
+          SessionRegistry.register(reg, "tab-race", "phoenix-r", session, "a")
+        end)
 
       assert {:resumed, _, ^session} =
-               via(new_owner, fn -> SessionRegistry.checkout(reg, "tab-race") end)
+               via(new_owner, fn -> SessionRegistry.checkout(reg, "tab-race", "a") end)
 
       Process.exit(old_owner, :kill)
       # sleep: wait past the reap window to prove nothing fires
       Process.sleep(@reap_ms * 3)
 
-      assert {:resumed, _, ^session} = SessionRegistry.checkout(reg, "tab-race")
+      assert {:resumed, _, ^session} = SessionRegistry.checkout(reg, "tab-race", "a")
     end
 
     test "a :noconnection DOWN keeps the entry (a blip is not a dead session)", %{reg: reg} do
       session = fake_session()
-      SessionRegistry.register(reg, "tab-blip", "phoenix-b", session)
+      SessionRegistry.register(reg, "tab-blip", "phoenix-b", session, "a")
 
       %{entries: %{"tab-blip" => %{monitor_ref: ref}}} = :sys.get_state(reg)
       send(reg, {:DOWN, ref, :process, session, :noconnection})
       _ = :sys.get_state(reg)
 
-      assert {:resumed, "phoenix-b", ^session} = SessionRegistry.checkout(reg, "tab-blip")
+      assert {:resumed, "phoenix-b", ^session} = SessionRegistry.checkout(reg, "tab-blip", "a")
     end
 
     test "resuming after a blip re-monitors, so a later real death is observed", %{reg: reg} do
       session = fake_session()
-      SessionRegistry.register(reg, "tab-remon", "phoenix-m", session)
+      SessionRegistry.register(reg, "tab-remon", "phoenix-m", session, "a")
       %{entries: %{"tab-remon" => %{monitor_ref: ref}}} = :sys.get_state(reg)
       send(reg, {:DOWN, ref, :process, session, :noconnection})
 
-      assert {:resumed, _, ^session} = SessionRegistry.checkout(reg, "tab-remon")
+      assert {:resumed, _, ^session} = SessionRegistry.checkout(reg, "tab-remon", "a")
       send(session, :stop)
 
       eventually(fn -> not Map.has_key?(:sys.get_state(reg).entries, "tab-remon") end)

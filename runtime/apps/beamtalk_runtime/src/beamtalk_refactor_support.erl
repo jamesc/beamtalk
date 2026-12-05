@@ -363,23 +363,32 @@ take_changelog_warnings() ->
 %% The submission boundary stamps the kind into the process dictionary before
 %% dispatching; absent that stamp (e.g. a direct REPL `compile:source:' call) we
 %% default to `human'/`repl'. Returns `{Author, AuthorKind}'.
+%%
+%% BT-5805: between the two, the `author' the evaluating session was started
+%% with (a LiveView session carries its signed-in user), read from the session
+%% metadata the eval worker is seeded with and a process-bound class method
+%% carries into its class process (`beamtalk_class_session').
 -spec current_author_context() -> {binary(), human | agent}.
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of
         agent ->
-            Author =
-                case erlang:get('$beamtalk_author') of
-                    A when is_binary(A) -> A;
-                    _ -> <<"agent">>
-                end,
-            {Author, agent};
+            {stamped_author(<<"agent">>), agent};
         _ ->
-            Author =
-                case erlang:get('$beamtalk_author') of
-                    A when is_binary(A) -> A;
-                    _ -> <<"repl">>
-                end,
-            {Author, human}
+            {stamped_author(session_author(<<"repl">>)), human}
+    end.
+
+-spec stamped_author(binary()) -> binary().
+stamped_author(Default) ->
+    case erlang:get('$beamtalk_author') of
+        A when is_binary(A) -> A;
+        _ -> Default
+    end.
+
+-spec session_author(binary()) -> binary().
+session_author(Default) ->
+    case erlang:get(beamtalk_session_meta) of
+        #{author := A} when is_binary(A) -> A;
+        _ -> Default
     end.
 
 %%====================================================================

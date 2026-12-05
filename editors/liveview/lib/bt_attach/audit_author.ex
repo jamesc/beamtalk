@@ -11,7 +11,8 @@ defmodule BtAttach.AuditAuthor do
   author. The kind is always `human`: a person at the browser.
 
   The user is named by a claim the identity provider vouches for: the `email`
-  when `email_verified` is `true`, otherwise the subject (`sub`), the stable id
+  when `email_verified` is `true` (the boolean, or the string `"true"` some
+  providers such as Cognito send), otherwise the subject (`sub`), the stable id
   `BtAttach.Rbac` audits by. A self-chosen `preferred_username` or an
   unverified `email` is never used, since a user could set it to someone else's.
   With no signed-in user (auth disabled, the localhost story) the author is
@@ -37,15 +38,8 @@ defmodule BtAttach.AuditAuthor do
 
   def for_user(_user), do: @default
 
-  @doc """
-  The author of an edit with no signed-in user: `"liveview"`. The one
-  definition `BtAttach.Workspace` uses as its default.
-  """
-  @spec anonymous() :: String.t()
-  def anonymous, do: @default
-
-  defp identity(%{"email" => email, "email_verified" => true})
-       when is_binary(email) and email != "",
+  defp identity(%{"email" => email, "email_verified" => verified})
+       when is_binary(email) and email != "" and verified in [true, "true"],
        do: email
 
   defp identity(%{"sub" => sub}) when is_binary(sub) and sub != "", do: sub

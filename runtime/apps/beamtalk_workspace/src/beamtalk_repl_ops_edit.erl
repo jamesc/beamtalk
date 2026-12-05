@@ -43,7 +43,7 @@ they are workspace-global, like the browse ops.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4, describe_ops/0]).
+-export([handle/4, handle_term/4, describe_ops/0, bound_author/1]).
 
 %% The longest audit `author` a save records, in bytes (`author/2`, BT-5728).
 %% A longer one is cut to this on a character boundary. Documented in
@@ -611,12 +611,22 @@ author_name(null, Default) ->
     {ok, Default};
 author_name(<<>>, Default) ->
     {ok, Default};
-author_name(Name, _Default) when is_binary(Name) ->
+author_name(Name, _Default) ->
+    bound_author(Name).
+
+-doc """
+A client-supplied audit author, bounded: a UTF-8 String is cut to at most
+`?AUTHOR_MAX_BYTES` bytes on a character boundary; anything else is `error`.
+The one bound for every author a client names: an op's `author` param here,
+and a session's `author` meta (`beamtalk_session_sup:start_session/2`, BT-5805).
+""".
+-spec bound_author(term()) -> {ok, binary()} | error.
+bound_author(Name) when is_binary(Name) ->
     case unicode:characters_to_binary(Name, utf8, utf8) of
         Name -> {ok, beamtalk_text:utf8_prefix(Name, ?AUTHOR_MAX_BYTES)};
         _ -> error
     end;
-author_name(_Other, _Default) ->
+bound_author(_Other) ->
     error.
 
 -spec author_kind(binary(), term(), binary(), human | agent) ->

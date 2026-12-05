@@ -1370,7 +1370,7 @@ defmodule BtAttachWeb.Live.MethodEditorTest do
       pid = spawn(fn -> Process.sleep(:infinity) end)
       on_exit(fn -> Process.exit(pid, :kill) end)
 
-      SessionRegistry.register(token, "sess-doc-test", pid)
+      SessionRegistry.register(token, "sess-doc-test", pid, "liveview")
       :ok = SessionRegistry.stash_doc(token, true)
 
       socket = base_socket(%{doc_expanded: false, connected: true})

@@ -114,10 +114,12 @@ defmodule BtAttach.WorkspaceRpcTest do
     }
   end
 
-  describe "save_method/4 ChangeLog warnings (BT-5206)" do
+  describe "save_method/5 ChangeLog warnings (BT-5206)" do
     test "a clean save is {:ok, class}" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:value, %{"class" => "Counter"}}))
-      assert Workspace.save_method("Counter", "inc", "1") == {:ok, "Counter"}
+
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
+               {:ok, "Counter"}
     end
 
     test "a save whose ChangeLog entry was not recorded carries the warnings" do
@@ -128,7 +130,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.save_method("Counter", "inc", "1") ==
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
                {:ok, "Counter", ["ChangeLog append failed"]}
     end
 
@@ -140,7 +142,8 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.save_method("Counter", "inc", "1") == {:ok, "Counter"}
+      assert Workspace.save_method("Counter", "inc", "1", "instance", "liveview") ==
+               {:ok, "Counter"}
     end
   end
 
@@ -362,7 +365,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.remove_method("Counter", "at:put:", "class") == {:ok, []}
+      assert Workspace.remove_method("Counter", "at:put:", "class", "liveview") == {:ok, []}
     end
 
     test "remove_class, rename_class and rename_method send their ops" do
@@ -388,9 +391,11 @@ defmodule BtAttach.WorkspaceRpcTest do
         end
       })
 
-      assert Workspace.remove_class("Counter") == {:ok, ["not recorded"]}
-      assert Workspace.rename_class("Counter", "Acc") == {:ok, ["not recorded"]}
-      assert Workspace.rename_method("Counter", "a", "b") == {:ok, ["not recorded"]}
+      assert Workspace.remove_class("Counter", "liveview") == {:ok, ["not recorded"]}
+      assert Workspace.rename_class("Counter", "Acc", "liveview") == {:ok, ["not recorded"]}
+
+      assert Workspace.rename_method("Counter", "a", "b", "instance", "liveview") ==
+               {:ok, ["not recorded"]}
     end
 
     test "each refactor op sends the author it is given, kind human" do
@@ -417,7 +422,7 @@ defmodule BtAttach.WorkspaceRpcTest do
     test "a structured refusal is the error" do
       err = {:beamtalk_error, :selector_not_found}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
-      assert Workspace.remove_method("Counter", "nope") == {:error, err}
+      assert Workspace.remove_method("Counter", "nope", "instance", "liveview") == {:error, err}
     end
   end
 
@@ -1020,8 +1025,8 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "write-surface: save_method/4, new_class/2, revert/3, reload_file/1, flush/0" do
-    test "save_method/4 dispatches save-method with structured params and returns the class" do
+  describe "write-surface: save_method/5, new_class/3, revert/3, reload_file/1, flush/0" do
+    test "save_method/5 dispatches save-method with structured params and returns the class" do
       mock_rpc(
         decode_asserting(
           fn request ->
@@ -1039,11 +1044,17 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.save_method("Counter", "at:put:", "\"quoted\" {braces} \\ ^self") ==
+      assert Workspace.save_method(
+               "Counter",
+               "at:put:",
+               "\"quoted\" {braces} \\ ^self",
+               "instance",
+               "liveview"
+             ) ==
                {:ok, "Counter"}
     end
 
-    test "save_method/4 sends a class-side save as side class (BT-5421)" do
+    test "save_method/5 sends a class-side save as side class (BT-5421)" do
       mock_rpc(
         decode_asserting(
           fn request ->
@@ -1055,31 +1066,33 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.save_method("Greeter", "motto", "class motto => 2", "class") ==
+      assert Workspace.save_method("Greeter", "motto", "class motto => 2", "class", "liveview") ==
                {:ok, "Greeter"}
     end
 
-    test "save_method/4 returns the operation's structured error as is" do
+    test "save_method/5 returns the operation's structured error as is" do
       err = {:beamtalk_error, :compile_failed}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
-      assert Workspace.save_method("Counter", "increment", "bad(") == {:error, err}
+
+      assert Workspace.save_method("Counter", "increment", "bad(", "instance", "liveview") ==
+               {:error, err}
     end
 
-    test "save_method/4 surfaces a badrpc as unreachable" do
+    test "save_method/5 surfaces a badrpc as unreachable" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
 
-      assert Workspace.save_method("Counter", "increment", "^self") ==
+      assert Workspace.save_method("Counter", "increment", "^self", "instance", "liveview") ==
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "save_method/4 degrades an unrecognised reply to unexpected_reply" do
+    test "save_method/5 degrades an unrecognised reply to unexpected_reply" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
 
-      assert Workspace.save_method("Counter", "increment", "^self") ==
+      assert Workspace.save_method("Counter", "increment", "^self", "instance", "liveview") ==
                {:error, {:unexpected_reply, :odd}}
     end
 
-    test "new_class/2 dispatches save-class and returns the target path" do
+    test "new_class/3 dispatches save-class and returns the target path" do
       mock_rpc(
         decode_asserting(
           fn request ->
@@ -1095,7 +1108,7 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt") ==
+      assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt", "liveview") ==
                {:ok, "src/greeter.bt"}
     end
 
@@ -1123,7 +1136,7 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:ok, "src/c.bt"}
     end
 
-    test "new_class/2 returns the ChangeLog warnings the operation reports" do
+    test "new_class/3 returns the ChangeLog warnings the operation reports" do
       mock_rpc(
         decode_ok(
           {:beamtalk_repl_ops, :request},
@@ -1131,27 +1144,29 @@ defmodule BtAttach.WorkspaceRpcTest do
         )
       )
 
-      assert Workspace.new_class("Object subclass: G", "src/g.bt") ==
+      assert Workspace.new_class("Object subclass: G", "src/g.bt", "liveview") ==
                {:ok, "src/g.bt", ["ChangeLog append failed"]}
     end
 
-    test "new_class/2 returns the operation's structured error as is" do
+    test "new_class/3 returns the operation's structured error as is" do
       err = {:beamtalk_error, :name_clash}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
-      assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt") == {:error, err}
+
+      assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt", "liveview") ==
+               {:error, err}
     end
 
-    test "new_class/2 surfaces a badrpc as unreachable" do
+    test "new_class/3 surfaces a badrpc as unreachable" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
 
-      assert Workspace.new_class("Object subclass: G", "src/g.bt") ==
+      assert Workspace.new_class("Object subclass: G", "src/g.bt", "liveview") ==
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "new_class/2 degrades an unrecognised reply to unexpected_reply" do
+    test "new_class/3 degrades an unrecognised reply to unexpected_reply" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
 
-      assert Workspace.new_class("Object subclass: G", "src/g.bt") ==
+      assert Workspace.new_class("Object subclass: G", "src/g.bt", "liveview") ==
                {:error, {:unexpected_reply, :odd}}
     end
 
