@@ -54,7 +54,7 @@ pub(crate) use class_index::{
     scan_source_file,
 };
 pub(crate) use environment::{
-    BuildEnvironment, DependencyContext, lock_package_build, package_identity,
+    BuildEnvironment, DependencyContext, lock_check_build, package_identity,
     resolve_and_validate_dependencies, setup_build_environment,
 };
 pub(crate) use native::{

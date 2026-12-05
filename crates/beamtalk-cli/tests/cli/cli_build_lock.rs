@@ -281,15 +281,43 @@ fn build_waits_with_message_while_lock_is_held_then_proceeds() {
 #[cfg(unix)]
 #[test]
 fn check_holds_the_project_lock_while_compiling_native_sources() {
-    use fs2::FileExt;
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("proj");
     write_project(&project, "");
+    assert_check_holds_lock_while_compiling_native(tmp.path(), &project);
+}
+
+/// BT-5815: outside a package (no `beamtalk.toml`) `check` still
+/// `erlc`-compiles `native/*.erl` into `_build/dev/native/ebin`, so it must
+/// hold the project build lock there too. Before the fix the lock was taken
+/// only for package builds, and this probe found it free mid-compile.
+#[cfg(unix)]
+#[test]
+fn manifestless_check_holds_the_project_lock_while_compiling_native_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("proj");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(
+        project.join("src/c1.bt"),
+        format!("{HEADER}Object subclass: C1\n  run => 1\n"),
+    )
+    .unwrap();
+    assert_check_holds_lock_while_compiling_native(tmp.path(), &project);
+}
+
+/// Run `beamtalk check` in `project` with a `native/` module whose parse
+/// transform blocks on a FIFO, and assert the project build lock is held
+/// while that compile is provably running. `scratch` holds the transform and
+/// the FIFO.
+#[cfg(unix)]
+fn assert_check_holds_lock_while_compiling_native(scratch: &Path, project: &Path) {
+    use fs2::FileExt;
+    let project = project.to_path_buf();
 
     // The parse transform, compiled where erlc's `-pa` (via ERL_FLAGS) finds it.
-    let transform_dir = tmp.path().join("transform");
+    let transform_dir = scratch.join("transform");
     std::fs::create_dir_all(&transform_dir).unwrap();
-    let fifo = tmp.path().join("gate");
+    let fifo = scratch.join("gate");
     std::fs::write(
         transform_dir.join("bt5813_gate.erl"),
         "-module(bt5813_gate).\n-export([parse_transform/2]).\n\

@@ -114,10 +114,11 @@ pub(crate) fn is_package_build(path: &str) -> bool {
     project_root_of(path).join("beamtalk.toml").exists()
 }
 
-/// Take the project build lock for a command over `path` that writes `_build/`
-/// (`build`, and `check`, which resolves dependencies and `erlc`-compiles the
-/// package's own `native/*.erl` there): `None` when `path` is not a package
-/// build. Held by the caller to its end; released on every exit path.
+/// Take the project build lock for `build` over `path`: `None` when `path` is
+/// not a package build. Outside a package `build` writes `build/`, never
+/// `_build/` (it skips dependency resolution and the native step), so there is
+/// nothing under the project lock to serialise with. Held by the caller to its
+/// end; released on every exit path.
 ///
 /// # Errors
 ///
@@ -126,7 +127,41 @@ pub(crate) fn is_package_build(path: &str) -> bool {
 pub(crate) fn lock_package_build(
     path: &str,
 ) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
-    if is_package_build(path) {
+    lock_project_build_if(path, is_package_build(path))
+}
+
+/// Whether `check` over `path` may write `_build/`: a package build (dependency
+/// resolution, the class header and the native step), or a manifest-less
+/// project whose native step `erlc`-compiles `native/*.erl` into
+/// `_build/dev/native/ebin`, or prunes stale beams from an existing `_build/`
+/// (BT-5815). A cheap stat, so the lock can be taken before anything is read.
+pub(crate) fn check_writes_build_dir(path: &str) -> bool {
+    let root = project_root_of(path);
+    is_package_build(path)
+        || root.join("native").is_dir()
+        || BuildLayout::new(&root).build_root().is_dir()
+}
+
+/// Take the project build lock for `check` over `path` whenever it may write
+/// `_build/` ([`check_writes_build_dir`]), so it serialises with `build`,
+/// `test` and the rest in or out of a package. `None` otherwise. Held by the
+/// caller to its end; released on every exit path.
+///
+/// # Errors
+///
+/// Returns an error if the lock cannot be taken (see
+/// [`crate::commands::dir_lock::lock_project_build`]).
+pub(crate) fn lock_check_build(
+    path: &str,
+) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
+    lock_project_build_if(path, check_writes_build_dir(path))
+}
+
+fn lock_project_build_if(
+    path: &str,
+    writes_build_dir: bool,
+) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
+    if writes_build_dir {
         crate::commands::dir_lock::lock_project_build(&project_root_of(path)).map(Some)
     } else {
         Ok(None)
