@@ -370,7 +370,9 @@ abstract Object subclass: Supervisor
   /// BT-5729). The answer is the reason the start recorded. If another start
   /// of the same name is also refused before it is read (a concurrent
   /// `restartChild:` of the same child, or a `#oneForAll` / `#restForOne`
-  /// restart), the answer is that later start's (BT-5817).
+  /// restart), the answer is that later start's (BT-5817). A `deleteChild:`
+  /// in that window of a spec registering the same name drops the reason, and
+  /// the answer is then `nil`.
   ///
   /// ## Examples
   /// ```beamtalk
