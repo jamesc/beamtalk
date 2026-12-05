@@ -1429,7 +1429,9 @@ method with a declared signature, and nothing is looked up through
 - **No derivation.** `uses: Comparable` does not supply the hooks, and
   `aMoney > 5` does not imply `5 < aMoney`.
 - **Default sort order.** `List sort`, `Dictionary` and `Set` ordering use
-  Erlang term order directly, never `<`.
+  Erlang term order directly, never `<`. *(Superseded for `List`/`Array`
+  `sort` by the BT-5732 addendum below; `Dictionary` and `Set` order are
+  unchanged.)*
 - **Collection `max` / `min`.** Done in BT-5214. All-number, all-String and
   all-Symbol collections keep native order; any other mix folds pairwise
   with a dispatched `>` / `<`, so `#(3, nil) max` raises as `3 max: nil`
@@ -1777,6 +1779,43 @@ The draft put four questions to the owner, who answered them on
    `3 + nil` and the other three arithmetic operators take the new
    template (§ Missing hook). The change is made in phase 1, not in the
    pull request that added this addendum.
+
+## Addendum (2026-12-05): BT-5732 — default `sort` follows the comparison rule
+
+This addendum supersedes the BT-5176 addendum where it keeps default `sort`
+on Erlang term order: the "Default sort order" bullet under *What this
+addendum does not do*, the "default `sort`" escape hatch in *User impact*
+and *Migration*, and the "default `sort` is unchanged" pins in
+*Consequences* and the implementation plan. `Dictionary` and `Set` order
+keep term order.
+
+**Decision.** `List` and `Array` `sort` order by `<`, by the same rule as
+`Collection` `max` / `min` (BT-5214). A list of only numbers, only Strings
+or only Symbols sorts natively (`lists:sort/1`, which is what their `<`
+answers). Anything else is sorted with a dispatched `<` (`A` stays before
+`B` unless `B < A`; stable). So a user type's `<` and the
+`lessThanFromNumber:` hook are used, and a mix that cannot be ordered
+(`#(3, nil)`, `#("a", #b)`) raises what the first failing `<` raises. A
+list of elements with no `<` (Lists, Tuples, Booleans) raises
+`does_not_understand`, as `max` already did. A `<` that answers a
+non-Boolean raises a `type_error`. `sort:` with a block is unaffected.
+
+**Why.** Default `sort` was the one ordering surface that still answered by
+term order after the addendum, so `#(3, nil) sort` succeeded while
+`#(3, nil) max` and `3 < nil` raised, and a user type's `<` was ignored.
+
+**Cost.** The native kinds stay on `lists:sort/1` plus one `lists:last/1`
+(numbers) or one `lists:all/2` pass (Strings, Symbols); on 100k elements
+both are within noise of plain `lists:sort/1`. Only a mixed or user-type
+list pays a dispatched send per comparison.
+
+**`between:and:`.** In the same change, `Number>>between:and:` and the
+`Comparable` provision evaluate both comparisons before answering, so a bad
+bound raises (`5 between: 10 and: nil`) instead of being skipped when the
+other bound already decides the answer.
+
+**Migration.** For a deliberate term-order or mixed-kind order, or to sort
+elements with no `<`, pass a block: `pairs sort: [:a :b | a first <= b first]`.
 
 ## Implementation Tracking
 

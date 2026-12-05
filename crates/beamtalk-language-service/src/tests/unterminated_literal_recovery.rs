@@ -76,3 +76,35 @@ fn classes_after_a_stray_block_comment_opener_are_still_indexed() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn methods_after_a_block_comment_in_a_class_body_stay_in_the_outline() {
+    // BT-5782: the `/*` covers its own line only, so `alpha` and `beta`
+    // stay children of `Blocky` in the outline.
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("blocky.bt");
+    service.update_file(
+        file.clone(),
+        "// A block comment on line 3 (BT-5229).\n\
+         Object subclass: Blocky\n  \
+         /* not a comment in Beamtalk */\n\n  \
+         class alpha => 1\n\n  \
+         class beta => 2\n"
+            .to_string(),
+    );
+    let outline = service.document_symbols(&file);
+    let blocky = outline
+        .iter()
+        .find(|symbol| symbol.name.starts_with("Blocky"))
+        .expect("Blocky is in the outline");
+    let children: Vec<&str> = blocky
+        .children
+        .iter()
+        .map(|symbol| symbol.name.as_str())
+        .collect();
+    assert!(
+        children.iter().any(|name| name.contains("alpha"))
+            && children.iter().any(|name| name.contains("beta")),
+        "{children:?}"
+    );
+}

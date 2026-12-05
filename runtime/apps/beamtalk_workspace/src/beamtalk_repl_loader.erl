@@ -252,9 +252,11 @@ reload_method_definition(MethodInfo, Warnings, Expression, State) ->
             %% BT-5415: one edit of this class at a time, from the stored
             %% source read to the load (see beamtalk_workspace_class_lock).
             beamtalk_repl_loader_support:with_module_classes_locked(
-                [ClassNameBin], fun() ->
+                [ClassNameBin],
+                fun() ->
                     reload_class_method_definition(MethodInfo, Warnings, Expression, State)
-                end
+                end,
+                fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
             )
     end.
 

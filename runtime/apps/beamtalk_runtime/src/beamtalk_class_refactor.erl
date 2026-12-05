@@ -83,7 +83,7 @@ Beamtalk-visible surface.
 ]).
 
 -ifdef(TEST).
--export([rewrite_after_identity_move/4]).
+-export([rewrite_after_identity_move/4, rename_partial_failure_error/3]).
 -endif.
 
 -doc """
@@ -611,11 +611,19 @@ rename_partial_failure_error(OldName, NewName, Reason) ->
         io_lib:format(
             "Renamed ~tp to ~tp, but rewriting its reference sites failed after "
             "validation passed (partial state — the class's own identity has "
-            "already moved; investigate before retrying): ~tp",
-            [OldName, NewName, Reason]
+            "already moved; investigate before retrying): ~ts",
+            [OldName, NewName, reason_text(Reason)]
         )
     ),
     beamtalk_error:with_message(Error0, Msg).
+
+%% `Reason` as text for a message: a structured error's own message (a busy
+%% class, BT-5749), anything else printed as a term.
+-spec reason_text(term()) -> unicode:chardata().
+reason_text(#beamtalk_error{message = {beamtalk_string, Message}}) when is_binary(Message) ->
+    Message;
+reason_text(Reason) ->
+    io_lib:format("~tp", [Reason]).
 
 %% Full site list: the union of `referencesTo:`/`direct_subclasses/1`
 %% translated into `rewrite_site()` maps, plus the class's own declaration

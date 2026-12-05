@@ -196,7 +196,9 @@ sealed typed Collection(E) subclass: Array(E)
   /// ```
   drop: n :: Integer -> Array(E) => (Erlang beamtalk_array) drop: self count: n
 
-  /// Return a new Array sorted by Erlang term order.
+  /// Return a new Array sorted in ascending order, by the same rule as
+  /// `List>>sort`: the elements' `<` orders them, so a mix that cannot be
+  /// ordered (`#[3, nil]`) raises.
   ///
   /// ## Examples
   /// ```beamtalk

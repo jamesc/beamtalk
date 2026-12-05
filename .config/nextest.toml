@@ -23,3 +23,10 @@ slow-timeout = { period = "120s", terminate-after = 5 }
 [[profile.default.overrides]]
 platform = { host = 'cfg(not(target_os = "linux"))' }
 slow-timeout = { period = "60s", terminate-after = 10, on-timeout = "fail" }
+
+# BT-5771: ci-platforms.yml's platform-check legs select this profile
+# (NEXTEST_PROFILE) for a JUnit report, whose slowest binaries and tests the leg
+# prints in its job summary. Everything else, the default profile's overrides
+# above included, is inherited from `default`.
+[profile.platform.junit]
+path = "junit.xml"

@@ -107,13 +107,19 @@ abstract typed Value subclass: Number
 
   /// Test if the receiver is between `min` and `max` (inclusive).
   ///
+  /// Both bounds are compared, so a bound that cannot be ordered against the
+  /// receiver raises even when the other bound already decides the answer
+  /// (`5 between: 10 and: nil` raises, as `5 <= nil` does).
+  ///
   /// ## Examples
   /// ```beamtalk
   /// 5 between: 1 and: 10   // => true
   /// 15 between: 1 and: 10  // => false
   /// ```
   between: min :: Number and: max :: Number -> Boolean =>
-    (self >= min) and: [self <= max]
+    atLeastMin := self >= min
+    atMostMax := self <= max
+    atLeastMin and: [atMostMax]
 
   // === Min and max ===
   //

@@ -445,6 +445,9 @@ rename_rewrite_failed_error(ErrClass, Op, _Noun, _NoSitesMsg, Reason) when
         Error0,
         <<"Workspace not available; ", Op/binary, " requires a running workspace">>
     );
+rename_rewrite_failed_error(_ErrClass, _Op, _Noun, _NoSitesMsg, #beamtalk_error{} = Error) ->
+    %% Already structured (a busy class, BT-5749): keep its message and hint.
+    Error;
 rename_rewrite_failed_error(ErrClass, _Op, _Noun, NoSitesMsg, no_sites) ->
     Error0 = beamtalk_error:new(runtime_error, ErrClass),
     beamtalk_error:with_message(Error0, NoSitesMsg);
