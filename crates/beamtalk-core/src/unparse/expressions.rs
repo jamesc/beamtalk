@@ -295,9 +295,10 @@ pub(super) fn unparse_literal_at(lit: &Literal, span: Span) -> Document<'static>
 /// and it reads back as exactly `lit`.
 ///
 /// The spelling is keyed by the number token's span. A negated literal —
-/// a match-arm pattern or binary segment written `- 5` or `<<- 16rFF:8>>`,
-/// the only places the parser negates a number — holds the negated value,
-/// and its span may also cover the `-`, so the one spelling inside the span
+/// a match-arm pattern, binary segment or map-pattern default written
+/// `- 5`, `<<- 16rFF:8>>` or `= -16r50`, the only places the parser negates
+/// a number — holds the negated value, and its span may also cover the `-`
+/// (a negated map-pattern default's span starts at its `=`), so the one spelling inside the span
 /// is used with the sign moved onto it (`-5`), or, where that does not lex
 /// back as one token (`-16rFF` reads as `-16 rFF`), kept as a separate `- `. Every candidate is checked by lexing
 /// and parsing it back; when none reads back as `lit`, `None` is returned
@@ -1488,7 +1489,9 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
                     // default follows the value with a space on each side.
                     let marker = if p.is_optional() { "?" } else { "" };
                     let default_doc = match &p.default {
-                        Some((default, _)) => docvec![" = ", unparse_map_pattern_default(default)],
+                        Some((default, span)) => {
+                            docvec![" = ", unparse_map_pattern_default(default, *span)]
+                        }
                         None => Document::Nil,
                     };
                     docvec![
@@ -1517,10 +1520,12 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
     }
 }
 
-/// The default of an optional map-pattern key (ADR 0155).
-fn unparse_map_pattern_default(default: &MapPatternDefault) -> Document<'static> {
+/// The default of an optional map-pattern key (ADR 0155). A number keeps
+/// its source spelling (`= 16r50` stays `16r50`, BT-5726), like a number in
+/// any other literal position.
+fn unparse_map_pattern_default(default: &MapPatternDefault, span: Span) -> Document<'static> {
     match default {
-        MapPatternDefault::Literal(lit) => unparse_literal(lit),
+        MapPatternDefault::Literal(lit) => unparse_literal_at(lit, span),
         MapPatternDefault::Nil => Document::Str("nil"),
         MapPatternDefault::True => Document::Str("true"),
         MapPatternDefault::False => Document::Str("false"),
