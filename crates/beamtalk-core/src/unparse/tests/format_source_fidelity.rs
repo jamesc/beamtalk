@@ -783,3 +783,42 @@ fn comment_before_the_next_statement_is_not_taken_by_a_missing_argument() {
         None
     );
 }
+
+// --- Comment prefixes (BT-5726) ---
+
+#[test]
+fn comment_prefix_is_kept_exactly() {
+    // `//// banner` printed as `// // banner`, and the safety net
+    // normalised both to the same text.
+    assert_kept("//// banner\nx := 1\n");
+    assert_kept("//! note\nx := 1\n");
+    assert_kept("//-----\nx := 1  //---- trailing\n");
+    assert_kept("x := 1\n\n//// banner\n");
+    assert_kept("Object subclass: Foo\n\n  //// section\n  bar => 1  //-- why\n");
+}
+
+#[test]
+fn space_after_comment_marker_is_still_normalised() {
+    // A letter right after `//` still gets the canonical space.
+    assert_eq!(
+        fmt("//note\nx := 1\n").as_deref(),
+        Some("// note\nx := 1\n")
+    );
+    // `//=>` is still repaired to the assertion spelling test runners read.
+    assert_eq!(
+        fmt("x := 1\n//=> 1\n").as_deref(),
+        Some("x := 1\n// => 1\n")
+    );
+}
+
+#[test]
+fn safety_net_rejects_a_changed_comment_prefix() {
+    assert!(matches!(
+        verify("//// banner\nx := 1\n", "// // banner\nx := 1\n"),
+        Err(FormatError::CommentsChanged { .. })
+    ));
+    assert!(matches!(
+        verify("// !x\nx := 1\n", "//!x\nx := 1\n"),
+        Err(FormatError::CommentsChanged { .. })
+    ));
+}

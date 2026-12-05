@@ -212,7 +212,9 @@ pub(crate) fn number_spellings(source: &str) -> Vec<String> {
 }
 
 /// `marker` followed by the comment body with its delimiters and surrounding
-/// whitespace removed.
+/// whitespace removed. A `//` comment whose body is glued to the marker
+/// (`//// banner`, [`crate::ast::comment_body_is_glued`]) keeps it glued, so
+/// `//// banner` and `// // banner` differ (BT-5726).
 fn normalise_comment(marker: &str, text: &str) -> String {
     let body = match marker {
         "///" => text.strip_prefix("///").unwrap_or(text),
@@ -220,7 +222,9 @@ fn normalise_comment(marker: &str, text: &str) -> String {
         _ => text,
     };
     let mut out = String::from(marker);
-    out.push(' ');
+    if !(marker == "//" && crate::ast::comment_body_is_glued(body)) {
+        out.push(' ');
+    }
     let mut first = true;
     for line in body.trim().lines() {
         if !first {
