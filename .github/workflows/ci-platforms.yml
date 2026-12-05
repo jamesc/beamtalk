@@ -59,13 +59,30 @@ jobs:
   # ─── macOS / Windows fast checks ───────────────────────────────────────
   platform-check:
     if: github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci:all-platforms') && (github.event.action != 'labeled' || github.event.label.name == 'ci:all-platforms'))
+    # One job per OS, except macOS, whose Rust tests are sharded (below).
+    name: platform-check (${{ matrix.os }}${{ matrix.shard && format(', shard {0}/{1}', matrix.shard, matrix.shards) || '' }})
     strategy:
       fail-fast: false
       matrix:
         # macOS and Windows only: Linux build, lint and tests are ci.yml's
         # lint / test-rust / test-corpus jobs.
         # Pin Windows to 2022: erlef/setup-beam@v1 doesn't support win25 (windows-2025) yet
-        os: [macos-latest, windows-2022]
+        #
+        # macOS runs `test-rust-platform` in `shards` nextest partitions (BT-5771):
+        # unsharded, the test run alone took 9-21 min on macos-latest and the
+        # 45-minute step limit was hit with every test passing. Each shard builds;
+        # shard 1 also lints, runs the doctests and the EUnit/drift steps, and
+        # checks that the shards together list every test exactly once
+        # (`just check-rust-platform-partition`). scripts/ci/test_ci_platforms.py
+        # pins the shard set.
+        include:
+          - os: macos-latest
+            shard: 1
+            shards: 2
+          - os: macos-latest
+            shard: 2
+            shards: 2
+          - os: windows-2022
     runs-on: ${{ matrix.os }}
     # 60 (BT-5273). A cold Rust cache costs 12-15 min of dependency build on top of
     # a ~20 min warm run, and the 40 min limit was being hit on Windows and macOS. A
@@ -142,6 +159,13 @@ jobs:
       - name: Build, lint, and fast tests
         # Well inside the job limit, which also covers setup and the cache save, so the post step still runs (BT-5273).
         timeout-minutes: 45
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          # .config/nextest.toml's `platform` profile: the default one plus a
+          # JUnit report, summarised by the next step.
+          NEXTEST_PROFILE: platform
         # build first so clippy and test-rust reuse its artifacts.
         # Full test-stdlib/test-bunit/test-runtime run only in the Linux-only 'test' job.
         # The full Rust suite (`test-rust`) runs on Linux only; macOS and Windows run
@@ -165,9 +189,41 @@ jobs:
         # stamps must not depend on the cwd or the GIT_* variables a hook inherits.
         # test-install-script runs scripts/ci/test-install.sh; on Windows only its
         # unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
-        run: just build clippy fmt-check test-rust-platform lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
+        # A macOS shard other than 1 only builds and runs its share of the tests.
+        run: |
+          if [ -z "$SHARD" ] || [ "$SHARD" = 1 ]; then
+            just build clippy fmt-check lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
+          else
+            just build
+          fi
+          if [ -n "$SHARD" ]; then
+            just test-rust-platform-shard "count:$SHARD/$SHARDS"
+          else
+            just test-rust-platform
+          fi
+
+      - name: Shards cover every test once (BT-5771)
+        if: matrix.shard == 1
+        timeout-minutes: 10
+        run: just check-rust-platform-partition ${{ matrix.shards }}
+
+      - name: Slowest tests (nextest JUnit)
+        # Where the test run's time goes, so the next trim or shard is chosen
+        # from a measurement (BT-5771). Never fails the leg.
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          junit=target/nextest/platform/junit.xml
+          if [ ! -f "$junit" ]; then
+            echo "No nextest JUnit report found"
+            exit 0
+          fi
+          py=$(command -v python3 || command -v python)
+          "$py" -I scripts/ci/nextest_slowest.py "$junit" "platform-check (${{ matrix.os }}${{ matrix.shard && format(', shard {0}/{1}', matrix.shard, matrix.shards) || '' }})" --binaries 10 --tests 20 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Path-confinement and git EUnit tests (BT-5746)
+        if: ${{ !matrix.shard || matrix.shard == 1 }}
         # The full test-runtime runs on macOS/Windows only nightly. These modules
         # pin the project-root confinement (BT-5727), whose canonical-path, case,
         # symlink and line-ending behaviour differs per OS, so a PR changing it
@@ -176,6 +232,7 @@ jobs:
         run: just test-runtime-paths
 
       - name: Surface parity drift check (BT-2082)
+        if: ${{ !matrix.shard || matrix.shard == 1 }}
         # Verifies REPL ops × CLI × MCP × LSP coverage matches
         # docs/development/surface-parity.md. Fails fast on inventory drift.
         run: just check-surface-drift
