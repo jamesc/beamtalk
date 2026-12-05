@@ -114,6 +114,7 @@ functions that call OTP APIs from the caller's process context.
 -ifdef(TEST).
 -export([
     check_max_children/2,
+    remember_pool_global_name/1,
     classify_call_failure/2,
     to_otp_shutdown/3,
     to_otp_strategy/1,
@@ -997,7 +998,7 @@ dynamic_init(Module, ClassName, Args) ->
             beamtalk_supervisor_capacity:wrap_capped_child_spec(
                 beamtalk_supervisor_spec:apply_child_shutdown(S, ChildShutdown), MaxC, Capacity
             )
-         || S <- build_child_specs([ChildClass], dynamic)
+         || S <- remember_pool_global_name(build_child_specs([ChildClass], dynamic))
         ]
     end),
     ?LOG_DEBUG("DynamicSupervisor init", #{
@@ -1278,6 +1279,17 @@ restartChild(Self, Id) ->
         end
     end).
 
+%% Remember a `#global` named pool template's name in this (DynamicSupervisor)
+%% process, for `ignored_pool_start_result/3` (BT-5729). Runs in `dynamic_init/3`
+%% on the template before any `maxChildren` wrapping; answers the specs as given.
+-spec remember_pool_global_name([map()]) -> [map()].
+remember_pool_global_name(Specs) ->
+    _ = [
+        put(?POOL_GLOBAL_NAME_KEY, Name)
+     || #{start := {?MODULE, start_dynamic_named_child, [_M, _A, {global, Name, _Id}]}} <- Specs
+    ],
+    Specs.
+
 %% `restartChild/2`'s answer for a child whose start answered `ignore`
 %% (BT-5729): the reason that start recorded in the supervisor's process
 %% dictionary (`record_global_child_outcome/2`). A name held on another node
@@ -1289,8 +1301,36 @@ restartChild(Self, Id) ->
 -spec ignored_restart_result(tuple(), atom(), atom() | integer()) ->
     {ok, nil} | {error, #beamtalk_error{}}.
 ignored_restart_result(Self, Selector, Id) ->
+    ignored_start_result(Self, Selector, Id, global_child_name(element(4, Self), Id)).
+
+%% A DynamicSupervisor `startChild` whose start answered `ignore` (BT-5729):
+%% OTP's `supervisor:start_child/2` gives `{ok, undefined}` and keeps nothing.
+%% A `#global` named pool child (`start_dynamic_named_child/3`) whose name
+%% another node holds answers the same `name_registered` error `restartChild:`
+%% does, from the reason the start recorded (details `id` is the child class,
+%% as a pool child has no id of its own); any other ignored start `{ok, nil}`.
+%% No `SupervisionChildAdded`: nothing was added.
+-spec ignored_pool_start_result(tuple(), atom(), atom()) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+ignored_pool_start_result(Self, Selector, ChildClass) ->
     SupPid = element(4, Self),
-    case global_child_name(SupPid, Id) of
+    case sup_dictionary_value(SupPid, ?POOL_GLOBAL_NAME_KEY) of
+        {ok, Name} ->
+            ignored_start_result(Self, Selector, ChildClass, {ok, Name});
+        undefined ->
+            {ok, nil};
+        Unavailable ->
+            beamtalk_supervisor_errors:supervisor_unavailable_error(Self, Selector, Unavailable)
+    end.
+
+%% The answer for an ignored start of a child that registers `{global, Name}`
+%% (or of one that does not, `none`), shared by `restartChild/2` and the
+%% DynamicSupervisor `startChild` paths.
+-spec ignored_start_result(tuple(), atom(), atom() | integer(), {ok, atom()} | none) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+ignored_start_result(Self, Selector, Id, GlobalName) ->
+    SupPid = element(4, Self),
+    case GlobalName of
         {ok, Name} ->
             case sup_dictionary_value(SupPid, ?GLOBAL_CHILD_IGNORED_KEY(Name)) of
                 {ok, {name_held, HolderNode}} ->
@@ -1312,10 +1352,14 @@ ignored_restart_result(Self, Selector, Id) ->
     end.
 
 %% `deleteChild/2` of a `{global, Name}` child: drop the start reason its
-%% starts recorded in the supervisor's process dictionary (BT-5729), so a
-%% deleted spec leaves nothing behind. The key lives in the supervisor process,
-%% so the erase runs there (`sys:replace_state/3`, state unchanged).
-%% Best-effort: a supervisor that has gone has no dictionary left to clean.
+%% starts recorded in the supervisor's process dictionary (BT-5729). The key
+%% lives in the supervisor process, so the erase runs there
+%% (`sys:replace_state/3`, state unchanged). Best-effort: a supervisor that has
+%% gone has no dictionary left to clean. Only `deleteChild:` erases it: when
+%% OTP drops a spec itself (a `#temporary` child that exited), there is no hook,
+%% and the entry stays until the next start of that name overwrites or erases
+%% it. It is keyed by the global name, so a supervisor holds at most one entry
+%% per name it has started.
 -spec forget_global_child_outcome(pid(), {ok, atom()} | none) -> ok.
 forget_global_child_outcome(SupPid, {ok, Name}) ->
     try
@@ -1590,6 +1634,10 @@ startChild(Self) ->
                         %% `with_child_capacity/6` to map to `max_children`
                         %% (a debug log, no crash announcement).
                         Refused;
+                    {ok, undefined} ->
+                        %% BT-5729: the start answered `ignore` (a `#global`
+                        %% pool child whose name another node holds).
+                        ignored_pool_start_result(Self, startChild, ChildClass);
                     {ok, ChildPid} ->
                         ?LOG_INFO("DynamicSupervisor child started", #{
                             supervisor => SupClass,
@@ -1655,6 +1703,10 @@ startChild(Self, Args) ->
                         %% `with_child_capacity/6` to map to `max_children`
                         %% (a debug log, no crash announcement).
                         Refused;
+                    {ok, undefined} ->
+                        %% BT-5729: the start answered `ignore` (a `#global`
+                        %% pool child whose name another node holds).
+                        ignored_pool_start_result(Self, 'startChild:', ChildClass);
                     {ok, ChildPid} ->
                         ?LOG_INFO("DynamicSupervisor child started", #{
                             supervisor => SupClass,
@@ -1730,6 +1782,10 @@ startChild(Self, Args, Name) ->
                         %% `with_child_capacity/6` to map to `max_children`
                         %% (a debug log, no crash announcement).
                         Refused;
+                    {ok, undefined} ->
+                        %% BT-5729: the start answered `ignore` (a `#global`
+                        %% pool child whose name another node holds).
+                        ignored_pool_start_result(Self, 'startChild:name:', ChildClass);
                     {ok, ChildPid} ->
                         ?LOG_INFO("DynamicSupervisor named child started", #{
                             supervisor => SupClass,

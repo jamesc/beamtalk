@@ -616,6 +616,78 @@ supervised_child_name_held_at_boot(Peer, PeerNode) ->
     end.
 
 %%====================================================================
+%% A #global named DynamicSupervisor pool child held on another node (BT-5729)
+%%====================================================================
+
+-doc """
+BT-5729: a DynamicSupervisor pool whose child class names its child
+`withName:scope: #global`, on both nodes, `maxChildren` 1. The peer's pool
+starts the child first; this node's `startChild` is then ignored. It answers
+the `name_registered` error `restartChild` gives (details `id` the child
+class), announces `SupervisionChildNameHeld`, announces no
+`SupervisionChildAdded`, counts no child and holds no `maxChildren` slot: once
+the peer's pool is gone, the same pool starts its child. Before the fix the
+ignored start (`{ok, undefined}` from OTP) was answered as a started child
+with pid `undefined`, and announced as added.
+""".
+global_pool_child_name_held_test_() ->
+    {timeout, 120,
+        {setup, fun setup_conflict/0, fun cleanup_conflict/1, fun({Peer, PeerNode}) ->
+            [{timeout, 60, fun() -> global_pool_child_name_held(Peer, PeerNode) end}]
+        end}}.
+
+global_pool_child_name_held(Peer, PeerNode) ->
+    _HeldSub = subscribe_self('SupervisionChildNameHeld'),
+    _AddedSub = subscribe_self('SupervisionChildAdded'),
+    Name = beamtalk_test_unique:atom("bt5729_pool"),
+    ok = global:sync(),
+    {ok, PeerPool} = peer:call(Peer, erlang, apply, [
+        fun() ->
+            {ok, P} = beamtalk_dist_test_helper:start_test_global_pool('Counter', Name, 1),
+            unlink(P),
+            {ok, P}
+        end,
+        []
+    ]),
+    PeerSelf = {beamtalk_supervisor, 'BT5729Pool', beamtalk_dist_test_helper, PeerPool},
+    ?assertMatch({ok, _}, peer:call(Peer, beamtalk_supervisor, startChild, [PeerSelf])),
+    ok = global:sync(),
+    Holder = global:whereis_name(Name),
+    ?assertEqual(PeerNode, node(Holder)),
+    {ok, Pool} = beamtalk_dist_test_helper:start_test_global_pool('Counter', Name, 1),
+    Self = {beamtalk_supervisor, 'BT5729Pool', beamtalk_dist_test_helper, Pool},
+    try
+        Result = beamtalk_test_log:with_capture(warning, fun() ->
+            beamtalk_supervisor:startChild(Self)
+        end),
+        ?assertMatch({error, #beamtalk_error{kind = name_registered}}, Result),
+        {error, #beamtalk_error{details = Details}} = Result,
+        ?assertEqual(
+            #{id => 'Counter', name => Name, node => beamtalk_node:from_atom(PeerNode)}, Details
+        ),
+        ?awaitMessage(
+            {got, 'SupervisionChildNameHeld', #{name := Name, childId := pool_child}}
+        ),
+        ?assertEqual({ok, 0}, beamtalk_supervisor:countChildren(Self)),
+        receive
+            {got, 'SupervisionChildAdded', Added} ->
+                ?assertEqual(no_child_added, {child_added, Added})
+        after 500 ->
+            ok
+        end,
+        %% No `maxChildren` slot was taken: once the name is free, the same
+        %% pool (limit 1) starts its child.
+        ok = peer:call(Peer, gen_server, stop, [PeerPool]),
+        ok = beamtalk_test_wait:until(fun() -> global:whereis_name(Name) =:= undefined end),
+        {ok, Child} = beamtalk_supervisor:startChild(Self),
+        ?assert(is_pid(element(4, Child))),
+        ?assertEqual({ok, 1}, beamtalk_supervisor:countChildren(Self))
+    after
+        unlink(Pool),
+        beamtalk_test_proc:stop(Pool)
+    end.
+
+%%====================================================================
 %% Unsupervised spawnAs:scope: #global against a remote holder (BT-5231)
 %%====================================================================
 

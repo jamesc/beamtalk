@@ -8135,7 +8135,10 @@ registration lock timed out is only logged, and `restartChild:` answers
 `Result ok: nil` for it. A DynamicSupervisor whose child class names its
 child (`withName:`, with or without `scope: #global`) starts it only with
 the no-arg `startChild`; `startChild:` and `startChild:name:` answer
-`#child_start_failed`, whose hint says the child takes no args.
+`#child_start_failed`, whose hint says the child takes no args. When a
+`#global` pool child's name is held on another node, `startChild` answers the
+same `#name_registered` error and adds no child (no `SupervisionChildAdded`,
+no `maxChildren` slot used).
 
 ```beamtalk
 SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |

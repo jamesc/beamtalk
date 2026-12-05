@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### All changes
+
+- **Behaviour change: a supervised `scope: #global` child whose name another node holds is announced, and `restartChild:` says so (BT-5729, ADR 0126).** The child still stays down, but each start that finds the name held announces the new `SupervisionChildNameHeld` event (`supervisor`, `childId`, `childClass`, `name`, `holderNode`) on `SystemAnnouncer current`: when the supervisor starts, on every restart and on `restartChild:`. While the name is held, `restartChild:` answers `Result error:` with kind `#name_registered` (its `details` name the holder's `node`) instead of `Result ok: nil`. A DynamicSupervisor pool child in the same situation answers the same error from `startChild` and is not announced as `SupervisionChildAdded`.
+
+- **Behaviour change: a `scope: #global` name conflict after a netsplit keeps the actor on the lower-named node (BT-5729, ADR 0126).** The resolver no longer compares start times, which come from different hosts' clocks and could keep the younger actor after clock skew or an NTP step. The survivor is now the registrant on the node whose name sorts lower, not the older actor. A Beamtalk actor still beats a process that is not one. During a rolling upgrade, nodes still on an older runtime resolve by start time.
+
+- **Fix: a DynamicSupervisor whose child class names its child (`withName:`, with or without `scope: #global`) starts it with the no-arg `startChild` (BT-5729).** `startChild:` and `startChild:name:`, which would give every child that one name, answer `#child_start_failed` with a hint that the child takes no args, instead of crashing with `undef`.
+
 ## 0.7.0 — 2026-12-03
 
 ### Highlights

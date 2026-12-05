@@ -28,6 +28,10 @@
 %% once a start of `Name` did not; read by `restartChild/2`.
 -define(GLOBAL_CHILD_IGNORED_KEY(Name), {'$beamtalk_global_child_ignored', Name}).
 
+%% BT-5729: a DynamicSupervisor whose child class names its child
+%% `withName:scope: #global` keeps that name here, set by `dynamic_init/3`.
+-define(POOL_GLOBAL_NAME_KEY, '$beamtalk_pool_global_name').
+
 %% ADR 0135 §1: the init arg of a top-level spawn-family start is wrapped in
 %% `{?TOP_LEVEL_TAG, Args}`; `begin_init/3` unwraps it and joins the instance
 %% to `?INSTANCES_GROUP` so `Node current supervisors` finds it.

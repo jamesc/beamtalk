@@ -49,6 +49,8 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 """.
 
 -include_lib("kernel/include/logger.hrl").
+-include("beamtalk_supervisor_internal.hrl").
+-include("beamtalk_supervisor_capacity.hrl").
 
 -export([
     ensure_distribution/0,
@@ -62,10 +64,12 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     epmd_port_from/1,
     unreachable_pid/1,
     peer_prefix_below_this_node/1,
-    start_test_supervisor/1
+    start_test_supervisor/1,
+    start_test_global_pool/3
 ]).
 
-%% `supervisor` callback for `start_test_supervisor/1`.
+%% `supervisor` callback for `start_test_supervisor/1` and
+%% `start_test_global_pool/3`.
 -export([init/1]).
 
 %% `peer:start/1`'s boot budget — see start_peer/2's doc.
@@ -165,7 +169,48 @@ share (BT-5729).
 start_test_supervisor(ChildSpecs) ->
     supervisor:start_link(?MODULE, ChildSpecs).
 
+-doc """
+Start (linked) a DynamicSupervisor-shaped `simple_one_for_one` pool whose
+child class names its child `withName: GlobalName scope: #global` (BT-5729),
+over the `test_counter` fixture, with a `maxChildren` of `Max`. It sets up the
+supervisor's process dictionary and template as `dynamic_init/3` does for a
+Beamtalk class (`ChildClass` is the child class name), through the
+same runtime calls: `beamtalk_supervisor:remember_pool_global_name/1`,
+`beamtalk_supervisor_capacity:init_child_capacity/1` and
+`wrap_capped_child_spec/3`. Drive it with `beamtalk_supervisor:startChild/1`
+on a `{beamtalk_supervisor, SupClass, ?MODULE, Pid}` handle.
+""".
+-spec start_test_global_pool(atom(), atom(), non_neg_integer() | infinity) ->
+    {ok, pid()} | {error, term()}.
+start_test_global_pool(ChildClass, GlobalName, Max) ->
+    supervisor:start_link(?MODULE, {global_pool, ChildClass, GlobalName, Max}).
+
 -doc false.
+init({global_pool, ChildClass, GlobalName, Max}) ->
+    put(?CHILD_CLASS_KEY, {ChildClass, test_counter, actor}),
+    put(?MAX_CHILDREN_KEY, Max),
+    Capacity = beamtalk_supervisor_capacity:init_child_capacity(Max),
+    case Capacity of
+        none -> ok;
+        {_Tid, _MonPid} = State -> put(?MAX_CHILDREN_STATE_KEY, State)
+    end,
+    [Template] = beamtalk_supervisor:remember_pool_global_name([
+        #{
+            id => pool_child,
+            start =>
+                {beamtalk_supervisor, start_dynamic_named_child, [
+                    test_counter, 0, {global, GlobalName, pool_child}
+                ]},
+            restart => permanent,
+            type => worker,
+            modules => [test_counter]
+        }
+    ]),
+    {ok,
+        {
+            #{strategy => simple_one_for_one, intensity => 3, period => 5},
+            [beamtalk_supervisor_capacity:wrap_capped_child_spec(Template, Max, Capacity)]
+        }};
 init(ChildSpecs) ->
     {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
 
