@@ -135,13 +135,16 @@ with_class_edit_lock(ClassName, Fun) ->
             beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
     end.
 
-%% The class's and its module's locks, taken only if free now; a lock held by
-%% another edit is the loader's structured busy error (BT-5844).
--spec with_free_class_edit_lock(atom(), fun(() -> T)) -> T.
-with_free_class_edit_lock(ClassName, Fun) ->
+%% The classes' and their modules' locks, taken only if free now; a lock held
+%% by another edit is the loader's structured busy error (BT-5844, BT-5850).
+-spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
+with_free_class_edit_lock(ClassNames, Fun) ->
     try
         beamtalk_workspace_class_lock:with_free(
-            beamtalk_repl_loader_support:module_class_keys(ClassName), Fun
+            lists:usort(
+                lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, ClassNames)
+            ),
+            Fun
         )
     catch
         error:{class_lock_busy, Key} ->

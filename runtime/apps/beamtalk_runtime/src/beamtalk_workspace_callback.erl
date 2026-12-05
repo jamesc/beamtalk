@@ -82,7 +82,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     emit_result() | {appended, non_neg_integer()}.
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
--callback with_free_class_edit_lock(atom(), fun(() -> T)) -> T.
+-callback with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
 -callback with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)
 ) -> T.
@@ -223,15 +223,16 @@ with_class_edit_lock(ClassName, Fun) ->
     end.
 
 -doc """
-`with_class_edit_lock/2` that never waits: when another edit holds one of the
+`with_class_edit_lock/2` for several classes at once (each with the other
+classes of its module) that never waits: when another edit holds one of the
 locks, raise the workspace's structured busy error ("nothing changed, try
 again") before `Fun` runs (BT-5844). With no workspace registered `Fun` just
 runs.
 """.
--spec with_free_class_edit_lock(atom(), fun(() -> T)) -> T.
-with_free_class_edit_lock(ClassName, Fun) ->
+-spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
+with_free_class_edit_lock(ClassNames, Fun) when is_list(ClassNames) ->
     case registered_module() of
-        {ok, Module} -> Module:with_free_class_edit_lock(ClassName, Fun);
+        {ok, Module} -> Module:with_free_class_edit_lock(ClassNames, Fun);
         none -> Fun()
     end.
 

@@ -167,23 +167,25 @@ register(BuilderState) when is_map(BuilderState) ->
 %% at once and is not checked against the superclass either.
 %% With no workspace running there is no lock and the registration just runs.
 %%
-%% Under the lock the superclass is looked up again (BT-5850): `renameTo:` and
-%% `removeFromSystem` of the superclass hold the superclass's lock, not this
-%% class's, so one can land between the lookup in `register/1` and here. If the
-%% superclass `register/1` found is no longer registered under its name, the
-%% registration is refused as `class_not_found` and nothing is installed. This
-%% narrows the window and does not close it: the superclass is not locked, so a
-%% removal can still land after this check and before the install. A superclass
-%% that was not registered at all when `register/1` ran stays allowed, as before
-%% (name resolution fails later). A superclass restarted under the same name is
-%% still registered, so it is accepted.
+%% The superclass's lock is taken too (BT-5850): `renameTo:` and
+%% `removeFromSystem` of the superclass hold the superclass's lock, so with it
+%% held here they run wholly before or after the registration, and the check
+%% that the superclass found by `register/1` is still registered under its name
+%% is atomic with the install. If it is not, the registration is refused as
+%% `class_not_found` and nothing is installed. A superclass that was not
+%% registered at all when `register/1` ran stays allowed, as before (name
+%% resolution fails later), and is not locked. A superclass restarted under the
+%% same name is still registered, so it is accepted. Another registration or
+%% edit holding the superclass's lock is the same busy refusal as for the
+%% class's own lock ("nothing changed, try again").
 -spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
 register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
     do_register(ClassName, ClassInfo);
 register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
     try
-        beamtalk_workspace_callback:with_free_class_edit_lock(ClassName, fun() ->
+        LockNames = [ClassName | superclass_lock_names(ClassInfo, SuperclassPid)],
+        beamtalk_workspace_callback:with_free_class_edit_lock(LockNames, fun() ->
             case superclass_moved(ClassInfo, SuperclassPid) of
                 {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
                 false -> do_register(ClassName, ClassInfo)
@@ -196,6 +198,10 @@ register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
         error:#{error := #beamtalk_error{kind = load_error, class = 'Workspace'} = Busy} ->
             {error, Busy}
     end.
+
+-spec superclass_lock_names(map(), pid() | undefined) -> [atom()].
+superclass_lock_names(_ClassInfo, undefined) -> [];
+superclass_lock_names(#{superclass := SuperclassName}, _SuperclassPid) -> [SuperclassName].
 
 -spec superclass_moved(map(), pid() | undefined) -> {true, atom()} | false.
 superclass_moved(_ClassInfo, undefined) ->
