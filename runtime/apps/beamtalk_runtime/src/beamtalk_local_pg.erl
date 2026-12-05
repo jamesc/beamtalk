@@ -160,7 +160,10 @@ start() ->
 
 -doc """
 Stop the scope (a test fixture's teardown). Every membership in it is lost;
-the name is kept, so the next start reuses it.
+the name is kept, so the next start reuses it. Best-effort under a concurrent
+crash and start: if the scope dies on its own just before this stops it and
+another caller starts a new one meanwhile, that start reads the crash as this
+stop (no warning), and this answers `ok` with the new scope running.
 """.
 -spec stop() -> ok.
 stop() ->
