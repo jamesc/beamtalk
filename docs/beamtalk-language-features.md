@@ -7125,6 +7125,20 @@ Counter renameSelector: #bogus to: #anything ifAbsent: ["not found"]
 // => "not found"
 ```
 
+The new name is checked again once the rename holds its locks, so a class
+another session loads under that name while the rename waits is refused
+rather than overwritten (BT-5829). Reverting a `rename-class` entry likewise
+refuses when a class already has the name it would restore.
+
+`renameSelector:to:` renames the definition and every `self`/`super` send it
+can prove reaches it, or nothing. When one of those sends cannot be rewritten
+the rename is refused before anything changes, rather than leaving that send
+on the old selector to raise `does_not_understand` (BT-5819, BT-5832). That
+happens when the send is in source the rename cannot rewrite: a default method
+of a protocol the class `uses:`, or a live patch not yet in the class's tracked
+source. It also happens when the compiler cannot answer, and with no compiler
+the refusal is `no_workspace`. Update that send first, then rename.
+
 **`renameTo:` rewrites every in-project reference it can find, immediately, in
 memory** — constructor/message sends, type annotations (including generic
 parameters like `List(Counter)`), superclass declarations, and same-file `>>`

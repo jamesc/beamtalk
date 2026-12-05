@@ -1383,7 +1383,8 @@ Remove this class from the system, performing full cleanup.
 
 Implements `removeFromSystem` for class objects (Smalltalk convention).
 
-Delegates to classRemoveFromSystemByName/1 after extracting the class name.
+Delegates to `remove_class_recorded/1`, which runs the by-name removal after
+extracting the class name.
 """.
 -spec classRemoveFromSystem(#beamtalk_object{}) -> 'nil'.
 classRemoveFromSystem(Self) ->
