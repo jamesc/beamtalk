@@ -169,7 +169,7 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
         true ->
             {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-            ok = ensure_valid_new_selector(ClassName, NewSelector),
+            ok = ensure_valid_new_selector(ClassName, NewSelector, Sent),
             ok = ensure_rename_selector_collision_free(Self, NewSelector),
             ok = beamtalk_class_refactor:refuse_if_protocol_provided(
                 ClassName, Side, OldSelector, rename
@@ -604,7 +604,11 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% compiler's one rule) is refused, never degraded to "no
                     %% definition site". Nothing has changed yet.
                     beamtalk_error:raise(
-                        invalid_selector_error(binary_to_existing_atom(ClassNameBin, utf8), Message)
+                        invalid_selector_error(
+                            binary_to_existing_atom(ClassNameBin, utf8),
+                            'renameSelector:to:',
+                            Message
+                        )
                     );
                 {ok, Spans} ->
                     SourceFile = beamtalk_class_refactor:class_source_file_for(ClassNameBin),
@@ -651,15 +655,21 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
 
 -doc """
 Refuse `NewSelector` with `invalid_argument` unless it is one selector
-(`is_valid_rename_selector/1`). `renameSelector:to:` runs this as soon as it
-knows the old selector is defined, before any other check and before
-anything changes (BT-5803), so a class with no source (where the rewrite is
-refused for other reasons) still names the bad selector. The workspace
-`rename-method` op calls it with the selector as a binary, before making its
-atom, so a selector that fails this check creates no atom (BT-5728).
+(`is_valid_rename_selector/1`). The workspace `rename-method` op calls it
+with the selector as a binary, before making its atom, so a selector that
+fails this check creates no atom (BT-5728).
 """.
 -spec ensure_valid_new_selector(atom(), atom() | binary()) -> ok.
 ensure_valid_new_selector(ClassName, NewSelector) ->
+    ensure_valid_new_selector(ClassName, NewSelector, 'renameSelector:to:').
+
+%% `rename_selector/4` runs this once the old selector is known to be defined
+%% (after the own-process and capability guards), before the collision,
+%% protocol and source checks and before anything changes (BT-5803), so a
+%% class with no source still names the bad selector. `Sent` is the message
+%% the refusal names.
+-spec ensure_valid_new_selector(atom(), atom() | binary(), atom()) -> ok.
+ensure_valid_new_selector(ClassName, NewSelector, Sent) ->
     case is_valid_rename_selector(NewSelector) of
         true ->
             ok;
@@ -671,7 +681,7 @@ ensure_valid_new_selector(ClassName, NewSelector) ->
                 end,
             beamtalk_error:raise(
                 invalid_selector_error(
-                    ClassName, iolist_to_binary([<<"'">>, Text, <<"' is not a selector">>])
+                    ClassName, Sent, iolist_to_binary([<<"'">>, Text, <<"' is not a selector">>])
                 )
             )
     end.
@@ -726,11 +736,9 @@ lexes_as_one_binary_selector(<<"->", Rest/binary>>) -> Rest =:= <<>>;
 lexes_as_one_binary_selector(<<">>", Rest/binary>>) -> Rest =:= <<>>;
 lexes_as_one_binary_selector(_) -> true.
 
--spec invalid_selector_error(atom(), binary()) -> #beamtalk_error{}.
-invalid_selector_error(ClassName, Message) ->
-    beamtalk_refactor_support:invalid_new_name_error(
-        ClassName, 'renameSelector:to:', Message, ?SELECTOR_HINT
-    ).
+-spec invalid_selector_error(atom(), atom(), binary()) -> #beamtalk_error{}.
+invalid_selector_error(ClassName, Sent, Message) ->
+    beamtalk_refactor_support:invalid_new_name_error(ClassName, Sent, Message, ?SELECTOR_HINT).
 
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
     {ok, [map()]} | {error, term()} | {error, atom(), binary()}.
