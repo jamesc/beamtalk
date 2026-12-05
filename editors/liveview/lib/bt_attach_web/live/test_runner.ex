@@ -422,9 +422,9 @@ defmodule BtAttachWeb.Live.TestRunner do
     # own unlinked task, so a later replace or Stop that kills the new run's
     # task cannot lose it. Each cancel task ends only after the one before it
     # (`test_cancel`), so waiting for the latest waits for them all: the new
-    # run's task waits for it before sending, so no earlier run, however many
-    # replaces back, still overlaps it on the workspace. Nothing here blocks the
-    # socket.
+    # run's task waits for it before sending, so every earlier run, however
+    # many replaces back, has been stopped by then. (A cancel that times out
+    # counts as done; see BT-5827.) Nothing here blocks the socket.
     socket = cancel_previous_run(socket)
     cancel = socket.assigns[:test_cancel]
 
@@ -497,10 +497,11 @@ defmodule BtAttachWeb.Live.TestRunner do
   # starting if the request has not got there yet (BT-5728). It goes off the
   # socket process, since a slow or wedged workspace is when Stop is used and
   # nothing here needs its answer. A failure is logged, never raised. The task
-  # then waits for the cancel before it (`pending`, or nil), so it ends only
-  # once every earlier run has been stopped.
+  # then waits for the cancel before it (`pending`, or nil), even if sending
+  # its own raised, so it ends only once every earlier cancel has.
   defp cancel_run(run, ctx, pending) do
     cancel_run(run, ctx)
+  after
     await_down(pending)
   end
 

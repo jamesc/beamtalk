@@ -505,6 +505,8 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
 
       receive do
         :go -> {:ok, 1}
+      after
+        5_000 -> {:ok, 0}
       end
     end
   end
@@ -578,20 +580,23 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
       assert_receive {:cancel_tests, ^run_2, second}, 1_000
       assert socket.assigns.test_cancel == second
 
-      # The second cancel is answered but the first is not: it must wait.
-      ref = Process.monitor(second)
-      send(second, :go)
-      refute_receive {:DOWN, ^ref, _, _, _}, 100
-
-      send(first, :go)
-      assert_receive {:DOWN, ^ref, _, _, _}, 1_000
-
-      # Stop chains on the same way.
+      # Stop chains on the same way, while the first two are still held.
       run_3 = socket.assigns.test_op_run
       {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
       assert_receive {:cancel_tests, ^run_3, third}, 1_000
       assert socket.assigns.test_cancel == third
+
+      # Answered out of order, each still ends only after the one before it.
+      second_ref = Process.monitor(second)
+      third_ref = Process.monitor(third)
       send(third, :go)
+      send(second, :go)
+      refute_receive {:DOWN, ^third_ref, _, _, _}, 100
+      refute_receive {:DOWN, ^second_ref, _, _, _}, 0
+
+      send(first, :go)
+      assert_receive {:DOWN, ^second_ref, _, _, _}, 1_000
+      assert_receive {:DOWN, ^third_ref, _, _, _}, 1_000
     end
 
     test "a new run stops the one still going, even if its own task never runs" do

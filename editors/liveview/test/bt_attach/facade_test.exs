@@ -928,7 +928,7 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
-  describe "structural refactors and process/node reads (BT-5728)" do
+  describe "structural refactors (BT-5728)" do
     test "remove/rename route to their own client call with the names as values" do
       assert Facade.dispatch(:remove_method, %{class: "Counter", selector: "inc"}) == {:ok, []}
 
