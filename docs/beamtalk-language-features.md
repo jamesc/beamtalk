@@ -7905,6 +7905,7 @@ The system event classes (all `Announcement` subclasses):
 | `ObjectStateChanged` | `pid`, `actorClass`, `changedSlots` | a *watched* actor commits a state write (opt-in via `beamtalk_object_watch`) |
 | `SupervisionChildAdded` | (see ADR 0092) | a supervised child is added |
 | `SupervisionChildCrashed` | (see ADR 0092) | a supervised child crashes |
+| `SupervisionChildNameHeld` | `supervisor`, `childId`, `childClass`, `name`, `holderNode` | a supervised `scope: #global` child is not started because another node holds its name (ADR 0126, BT-5729) |
 | `NodeUp` | `node` | a visible node connects (ADR 0126 §8; hidden nodes never announce) |
 | `NodeDown` | `node`, `reason` | a visible node's connection is lost (`reason` is OTP's `nodedown_reason`, or `#unknown`) |
 
@@ -8115,15 +8116,40 @@ real operational cost, not just a lookup convenience:
 > whose name is held on another node.
 
 When a netsplit heals and the same global name was registered on both sides,
-Beamtalk's own resolver keeps the *older* registrant (by start time) and
-stops the other with a `#globalNameConflict` reason — never OTP's default
-`exit(Pid, kill)`, so the losing actor's `terminate` still runs and its
-`ActorStopped` announcement carries the reason. A supervised `scope: #global`
-child that loses stays down rather than restart-looping: its start is ignored
-while the name is held on another node (with a logged warning). Under
-`one_for_one` its siblings are unaffected. Nothing watches the name: the child
-stays down until a later `restartChild:` finds it free (`Result ok: nil` while
-the name is still held).
+Beamtalk's own resolver keeps the registrant on the node whose name sorts
+lower (it does not compare start times: they come from different hosts'
+clocks, which need not agree) and stops the other with a `#globalNameConflict`
+reason — never OTP's default `exit(Pid, kill)`, so the losing actor's
+`terminate` still runs and its `ActorStopped` announcement carries the reason.
+The one exception: a Beamtalk actor beats a process that is not one (an
+actor started by an older runtime during a rolling upgrade, say).
+
+A supervised `scope: #global` child whose name is held on another node — it
+lost a heal conflict, or another node's supervisor started first — stays down
+rather than restart-looping: its start is ignored, a warning is logged, and
+`SupervisionChildNameHeld` is announced with the child's id and the holder's
+node. Under `one_for_one` its siblings are unaffected. Nothing watches the
+name: the child stays down until a later `restartChild:` finds it free. While
+the name is still held, `restartChild:` answers `Result error:` with kind
+`#name_registered`, whose `details` `node` is the holder's `Node` (the
+announcement's `holderNode`). A start that is ignored because `global`'s
+registration lock timed out is only logged, and `restartChild:` answers
+`Result ok: nil` for it. A DynamicSupervisor whose child class names its
+child (`withName:`, with or without `scope: #global`) starts it only with
+the no-arg `startChild`; `startChild:` and `startChild:name:` answer
+`#child_start_failed`, whose hint says the child takes no args. When a
+`#global` pool child's name is held on another node, `startChild` answers the
+same `#name_registered` error and adds no child (no `SupervisionChildAdded`,
+no `maxChildren` slot used).
+
+```beamtalk
+SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
+  e holderNode ifNotNil: [:holder |
+    Transcript showCr: e name asString ++ " is held on "
+      ++ holder name asString
+  ]
+]
+```
 
 ### The wire — what crosses a node boundary, and what doesn't
 
@@ -8241,7 +8267,17 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   information as a point-in-time, queryable snapshot rather than only a
   live event stream. The count is kept on both sides: when one node reloads
   a class, both it and the peer update their counts, and each announces
-  `NodeShapeSkew` if the class's skew is new to it. A peer that disconnects drops out of the count.
+  `NodeShapeSkew` if the class's skew is new to it. A class removed on
+  either node (`removeFromSystem`) is no longer shared, so it drops out of
+  both counts. A peer on an earlier Beamtalk release does not learn of such
+  a removal: its count, and this node's count of a class it removes, keep
+  the class until the nodes reconnect. Classes that change together, as in
+  a bulk load, are re-checked together: one round trip per peer, not one
+  per class. A re-check starts after a short window (at most half a second
+  from the first change) unless one is still running against that peer;
+  changes made meanwhile wait for it to finish, which can take as long as
+  the remote-call timeout for a slow peer. A peer that disconnects drops
+  out of the count.
 - **`NodeVersionSkew`** is announced once per connect (best-effort) when
   the peer runs a different wire-format version (`localWireVersion` /
   `remoteWireVersion`) or Beamtalk version (`localBeamtalkVersion` /

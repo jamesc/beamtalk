@@ -598,8 +598,9 @@ fn select_hybrid_params_blocked_by_class_method() {
     // ADR 0111 Addendum 9 Question 4 Part B: an otherwise-eligible
     // body (identical to `select_hybrid_params_eligible`'s fixture) must be
     // excluded from Hybrid mode once the generator is inside a class method,
-    // since Hybrid's per-field pre-extraction doesn't understand ADR 0110's
-    // multi-field class-var map + shadow-write semantics.
+    // since a class method has no `State` map for Hybrid's per-field
+    // pre-extraction to amortize against (a class has no state of its own,
+    // ADR 0153).
     let threaded = vec!["x".to_string()];
     let analysis = body_with_field_writes(&["n"]);
     let effects = clean_effects();

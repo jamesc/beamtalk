@@ -13,7 +13,8 @@ the triggering action":
 * `beamtalk_announcements:system_announce/2` builds the typed `Value` payload and
   delivers it to a (fun-handler) subscriber for every well-known system event
   class — `ActorSpawned`/`ActorStopped`, `ClassLoaded`/`ClassRemoved`,
-  `BindingChanged`, `SupervisionChildAdded`/`SupervisionChildCrashed`.
+  `BindingChanged`, `SupervisionChildAdded`/`SupervisionChildCrashed`/
+  `SupervisionChildNameHeld`.
 * `ClassLoaded` fires from `beamtalk_object_class` init after the metadata row is
   written (announce-after-commit), and `ClassRemoved` fires when the class
   process terminates — both verified against a real class gen_server.
@@ -105,6 +106,12 @@ system_announce_delivers_each_event_test_() ->
             ?_test(
                 check_system_event('SupervisionChildCrashed', #{
                     supervisor => 'Sup', childClass => 'Worker', reason => child_start_failed
+                })
+            ),
+            %% BT-5729: a supervised #global child whose name another node holds.
+            ?_test(
+                check_system_event('SupervisionChildNameHeld', #{
+                    supervisor => 'Sup', childId => worker, childClass => 'Worker', name => worker
                 })
             )
         ]

@@ -2,9 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-5177: a typed caller of `asJson` on a JsonMappable class. Returning the
-// answer directly as `-> Dictionary` only type-checks when `JsonMappable asJson`
-// answers Dictionary, so adopters need no `asJson -> Dictionary` override.
+// answer directly as `-> Dictionary`, and passing it where a `Dictionary` is
+// expected, only type-check when `JsonMappable asJson` answers Dictionary, so
+// adopters need no `asJson -> Dictionary` override.
+//
+// BT-5770: the class is `typed`, so a mismatch is a type warning (an error under
+// `--warnings-as-errors`, which `just test-bunit` passes). Untyped, an `Object`
+// answer was accepted silently, so this fixture passed with or without the fix.
 
-Object subclass: JsonMappedTypedCaller
+typed Object subclass: JsonMappedTypedCaller
 
   class encode: usage :: JsonMappedTokenUsage -> Dictionary => usage asJson
+
+  class keyCount: usage :: JsonMappedTokenUsage -> Integer =>
+    self sizeOf: usage asJson
+
+  class sizeOf: json :: Dictionary -> Integer => json size

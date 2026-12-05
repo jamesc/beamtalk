@@ -168,7 +168,7 @@ impl Drop for LoopContextGuard<'_, '_> {
 ///
 /// Has real (non-test) production callers — every later `ThreadedIr`
 /// migration this module's §Status log records (conditionals, exception
-/// handling, `gen_server` state threading, class-var/NLR routing) renders
+/// handling, `gen_server` state threading, NLR routing) renders
 /// through this function; see module docs §Status for the full history.
 /// The FIRST such caller was `control_flow::while_loops`'s
 /// `try_render_while_direct_via_threaded_ir` pilot (gated behind

@@ -24,7 +24,8 @@ pub enum EscapeShape {
     Returned,
     /// Assigned to a local variable (`b := [...]`).
     StoredLocal,
-    /// Assigned to a class variable (`self.cb := [...]`).
+    /// Assigned to a field (`self.cb := [...]`); named for the class
+    /// variables ADR 0153 removed.
     StoredClassVar,
     /// An element of a list, array or map literal.
     StoredInLiteral,

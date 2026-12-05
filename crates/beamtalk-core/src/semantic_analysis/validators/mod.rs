@@ -25,9 +25,7 @@
 //! - `operator_validators` — non-dispatchable operator declaration checks
 //! - `package_validators` — package qualifiers name a known package
 //!   (ADR 0070)
-//! - `reserved_name_validators` — reserved internal-namespace name checks,
-//!   and class-side methods shadowed by the class process's class-variable
-//!   reflection selectors (BT-4422)
+//! - `reserved_name_validators` — reserved internal-namespace name checks
 //! - `sendability_validators` — sendability checks that need data the type
 //!   checker does not carry (ADR 0103)
 //! - `structural_validators` — unresolved classes and FFI modules, Erlang

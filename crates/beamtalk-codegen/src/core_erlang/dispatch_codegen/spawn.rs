@@ -222,7 +222,7 @@ impl CoreErlangGenerator {
         }
         match selector_atom {
             "new" | "new:" => {
-                // Hoist preambles from sub-expression class var mutations.
+                // Hoist the arguments' preludes ahead of the call.
                 let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
                 let call_doc = docvec![
                     "call 'beamtalk_class_instantiation':'class_self_new'(",

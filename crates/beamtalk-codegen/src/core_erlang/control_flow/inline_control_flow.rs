@@ -660,8 +660,8 @@ impl CoreErlangGenerator {
         // itself, `v := self bump`) as real `Bind`s before the RHS compiles
         // and before either `source_version` below is read. ADR 0118 phase
         // 5b: `thread_ahead`'s `subexpr_needs_prelude` now
-        // recognizes a class-var producer too (a same-class self-send or
-        // class-var assignment), so the former open-scope branch here (C4 —
+        // recognizes a class-side producer too (a same-class self-send or a
+        // reflective write to the class), so the former open-scope branch here (C4 —
         // already dead in practice per ADR 0111 Addendum 5, no
         // live program reached it) is now structurally unreachable: any
         // such producer is threaded ahead of this point, and the plain

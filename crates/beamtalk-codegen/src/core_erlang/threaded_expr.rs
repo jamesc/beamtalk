@@ -120,9 +120,8 @@ pub(super) enum ThreadingBoundary {
     /// Value-type methods: the tail yields the bare `Result`, with or without a
     /// non-local return (BT-4503: the NLR boundary answers the bare value too).
     ValueType,
-    /// Class methods: the tail yields the bare `Result`. Class variables are written
-    /// in place in the class process (ADR 0130 §3), so nothing is returned beside the
-    /// result.
+    /// Class methods: the tail yields the bare `Result`. A class has no state of its
+    /// own (ADR 0153), so nothing is returned beside the result.
     ClassMethod,
     /// Actor (`gen_server`) methods. Structurally distinct from the value-type
     /// and class-method boundaries:

@@ -779,8 +779,7 @@ impl CoreErlangGenerator {
     /// block as the closure the fully dynamic send would pass
     /// ([`Self::generate_block`]), so ADR 0133's escaping-block rules apply to
     /// it once a non-Boolean receiver's method runs it: an actor field write
-    /// goes through the cell (ADR 0137) and a class-variable write is in place
-    /// (ADR 0130).
+    /// goes through the cell (ADR 0137).
     ///
     /// A block that writes what no escaping block can write (a captured local,
     /// ADR 0133, or a value-type field, [`Self::check_closure_field_writes`])

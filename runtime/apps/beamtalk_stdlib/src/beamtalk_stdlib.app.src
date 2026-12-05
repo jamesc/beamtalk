@@ -101,6 +101,7 @@
             #{name => 'SubscriptionNode', module => 'bt@stdlib@subscription_node', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'SupervisionChildAdded', module => 'bt@stdlib@supervision_child_added', parent => 'Announcement', package => 'stdlib', kind => object, type_params => []},
             #{name => 'SupervisionChildCrashed', module => 'bt@stdlib@supervision_child_crashed', parent => 'Announcement', package => 'stdlib', kind => object, type_params => []},
+            #{name => 'SupervisionChildNameHeld', module => 'bt@stdlib@supervision_child_name_held', parent => 'Announcement', package => 'stdlib', kind => object, type_params => []},
             #{name => 'SupervisionNode', module => 'bt@stdlib@supervision_node', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'SupervisionSpec', module => 'bt@stdlib@supervision_spec', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'SupervisionTree', module => 'bt@stdlib@supervision_tree', parent => 'Value', package => 'stdlib', kind => value, type_params => []},

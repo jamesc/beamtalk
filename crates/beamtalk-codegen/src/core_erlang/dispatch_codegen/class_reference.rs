@@ -206,12 +206,10 @@ impl CoreErlangGenerator {
     ///
     /// When the receiver is `Base`, the own-class lowering of
     /// [`Self::generate_class_method_self_send`] runs it directly in this
-    /// process: for a class with class variables that process is `Base`'s own,
-    /// and a `class_send` would `gen_server:call` itself. Otherwise the send is
-    /// the ordinary literal class send ([`Self::generate_class_method_call`]):
-    /// in the caller for a stateless
-    /// chain, in `Base`'s class process (not the one running) when the chain
-    /// declares class variables. The arguments are bound once, ahead of the
+    /// process. Otherwise the send is the ordinary literal class send
+    /// ([`Self::generate_class_method_call`]): in the caller unless the
+    /// selector is process-bound (ADR 0142 §1; since ADR 0153 the chain plays
+    /// no part). The arguments are bound once, ahead of the
     /// `case`, and both arms read the same variables.
     pub(super) fn generate_own_class_literal_send(
         &mut self,
@@ -463,7 +461,7 @@ impl CoreErlangGenerator {
         // so `self name` / `self superclass` answer the same value, and it
         // raises a structured does_not_understand for genuine DNU.
         if is_class_auto_export_selector(&selector_atom, arguments.len()) {
-            // Hoist preambles from sub-expression class var mutations.
+            // Hoist the arguments' preludes ahead of the call.
             let module = self.module_name.clone();
             let fun_name = selector_atom.replace(':', "");
             let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
