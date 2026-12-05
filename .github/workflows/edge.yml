@@ -215,6 +215,16 @@ jobs:
         run: |
           echo "::warning::Not publishing, ${GITHUB_REF} is not refs/heads/main, so this run must not replace the edge release."
 
+      # Edge builds report `<VERSION>-edge+<sha>`, a pre-release of VERSION. If
+      # main was not bumped after a promotion (releasing.md step 6), that sorts
+      # before the release it follows: do not publish it (BT-5767). Same check
+      # as nightly.yml's `version-ahead` job.
+      - name: Check VERSION is ahead of every published release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/check_version_ahead.py --repo "${GITHUB_REPOSITORY}"
+
       - name: Publish rolling edge release
         if: github.ref == 'refs/heads/main'
         # The only step that writes the `edge` release.

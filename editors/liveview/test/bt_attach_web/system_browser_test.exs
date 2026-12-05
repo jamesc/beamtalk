@@ -932,7 +932,7 @@ defmodule BtAttachWeb.Live.SystemBrowserTest do
       socket = SystemBrowser.apply_browser_classes(socket, :some_unexpected_shape)
 
       assert socket.assigns.browser_classes == []
-      assert socket.assigns.browser_error == inspect(:unexpected_response)
+      assert socket.assigns.browser_error =~ "does not understand (unexpected_response)"
     end
   end
 
@@ -1014,8 +1014,7 @@ defmodule BtAttachWeb.Live.SystemBrowserTest do
       {:noreply, socket} =
         SystemBrowser.handle_event("browser_open_native", %{"class" => "Counter"}, socket)
 
-      assert socket.assigns.native_view.error ==
-               inspect("class `Counter` is not native-backed")
+      assert socket.assigns.native_view.error == "class `Counter` is not native-backed"
     end
 
     test "browser_open_alias for an unknown alias name surfaces the workspace's structured error" do
@@ -1024,7 +1023,7 @@ defmodule BtAttachWeb.Live.SystemBrowserTest do
       {:noreply, socket} =
         SystemBrowser.handle_event("browser_open_alias", %{"name" => "Nonesuch"}, socket)
 
-      assert socket.assigns.alias_view.error == inspect("type alias `Nonesuch` not found")
+      assert socket.assigns.alias_view.error == "type alias `Nonesuch` not found"
     end
 
     test "browser_open_native_module for an unknown module surfaces the workspace's structured error" do
@@ -1038,7 +1037,7 @@ defmodule BtAttachWeb.Live.SystemBrowserTest do
         )
 
       tab = List.last(socket.assigns.tabs)
-      assert tab.native_view.error == inspect("module `no_such_module` not found")
+      assert tab.native_view.error == "module `no_such_module` not found"
     end
   end
 

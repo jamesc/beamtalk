@@ -398,57 +398,9 @@ mod tests {
     fn category_label_and_name_cover_every_variant() {
         // Every `DiagnosticCategory` variant must have a non-empty, distinct
         // label, and `category_name` must simply forward to `category_label`.
-        let all = [
-            (DiagnosticCategory::Dnu, "Dnu"),
-            (DiagnosticCategory::Type, "Type"),
-            (DiagnosticCategory::Unused, "Unused"),
-            (DiagnosticCategory::EmptyBody, "EmptyBody"),
-            (DiagnosticCategory::Lint, "Lint"),
-            (DiagnosticCategory::DeadAssignment, "DeadAssignment"),
-            (DiagnosticCategory::ActorNew, "ActorNew"),
-            (DiagnosticCategory::Visibility, "Visibility"),
-            (DiagnosticCategory::UnresolvedClass, "UnresolvedClass"),
-            (DiagnosticCategory::UnresolvedFfi, "UnresolvedFfi"),
-            (DiagnosticCategory::ArityMismatch, "ArityMismatch"),
-            (DiagnosticCategory::TypeAnnotation, "TypeAnnotation"),
-            (DiagnosticCategory::Inheritance, "Inheritance"),
-            (DiagnosticCategory::Sendability, "Sendability"),
-            (
-                DiagnosticCategory::NativeDeclarationLocation,
-                "NativeDeclarationLocation",
-            ),
-            (DiagnosticCategory::DefiniteAssignment, "DefiniteAssignment"),
-            (DiagnosticCategory::UnguardedLateRead, "UnguardedLateRead"),
-            (
-                DiagnosticCategory::HandleInfoNoCatchAll,
-                "HandleInfoNoCatchAll",
-            ),
-            (DiagnosticCategory::NarrowingCast, "NarrowingCast"),
-            (DiagnosticCategory::MatchArmBlock, "MatchArmBlock"),
-            (
-                DiagnosticCategory::ClassMethodProcessResource,
-                "ClassMethodProcessResource",
-            ),
-            (DiagnosticCategory::ActorStateAbroad, "ActorStateAbroad"),
-            (DiagnosticCategory::FfiNestedString, "FfiNestedString"),
-            (
-                DiagnosticCategory::BinaryStringCompare,
-                "BinaryStringCompare",
-            ),
-            (DiagnosticCategory::CascadeDropsUpdate, "CascadeDropsUpdate"),
-            (DiagnosticCategory::DiscardedUpdate, "DiscardedUpdate"),
-            (
-                DiagnosticCategory::Tier2BlockNoReturnChannel,
-                "Tier2BlockNoReturnChannel",
-            ),
-            (
-                DiagnosticCategory::UnthreadedLocalWrite,
-                "UnthreadedLocalWrite",
-            ),
-            (DiagnosticCategory::InternalVerifier, "InternalVerifier"),
-            (DiagnosticCategory::CodegenReport, "CodegenReport"),
-            (DiagnosticCategory::MisplacedExtension, "MisplacedExtension"),
-        ];
+        let all = DiagnosticCategory::ALL
+            .iter()
+            .map(|cat| (*cat, format!("{cat:?}")));
         for (cat, expected) in all {
             assert_eq!(category_label(cat), expected);
             assert_eq!(

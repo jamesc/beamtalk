@@ -56,10 +56,9 @@ TestCase subclass: DateTimeTest
   // (`asString`, `year`, …) died inside beamtalk_datetime on something that
   // read like an arity bug. It now refuses at the point of the mistake.
   testBareNewIsDisabled =>
-    // Rejected at compile time; @expect keeps that diagnostic from failing the
-    // build so the runtime guard (for dynamic sends) can be exercised too.
-    @expect type
-    self should: [DateTime new] raise: #instantiation_error
+    // Rejected at compile time, an error `@expect` cannot suppress (BT-5725);
+    // the runtime guard for dynamic sends is exercised through `perform:`.
+    self should: [DateTime perform: #new] raise: #instantiation_error
     // The keyword form has refused all along; both now agree.
     self should: [DateTime new: 5] raise: #user_error
 

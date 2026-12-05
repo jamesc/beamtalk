@@ -744,21 +744,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn launcher_sh_rejects_an_over_long_cookie() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = TempDir::new().unwrap();
-        let base = Utf8PathBuf::from_path_buf(temp.path().join("rel")).unwrap();
-        write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
-        let fake = temp.path().join("fakebin");
-        std::fs::create_dir_all(&fake).unwrap();
-        let erl = fake.join("erl");
-        std::fs::write(&erl, "#!/bin/sh\necho ERL-RAN\n").unwrap();
-        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let epmd = fake.join("epmd");
-        std::fs::write(&epmd, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&epmd, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
-        let tmpdir = temp.path().join("tmp");
-        std::fs::create_dir_all(&tmpdir).unwrap();
+        let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
         let run = |cookie: &str| {
             std::process::Command::new("sh")
                 .arg(base.join("bin/orders").as_std_path())
@@ -823,29 +810,71 @@ mod tests {
         );
     }
 
-    /// BT-5744: a client verb forwards Ctrl-C (SIGINT) and TERM to its erl
-    /// and then dies of the same signal (so a calling shell stops too), with
-    /// or without `RELEASE_COOKIE`.
-    /// Before the fix the traps were installed only by `export_cookie`, so
-    /// with no cookie the launcher died on the signal and left erl (started
-    /// in the background with SIGINT ignored) running.
-    #[test]
+    /// A release in `temp/rel` whose `erl` (on the returned `PATH`) prints
+    /// `ERL-RAN` and exits 0, and whose `epmd` answers nothing; plus a private
+    /// `TMPDIR`. For the launcher.sh cookie tests (BT-5769).
     #[cfg(unix)]
-    fn launcher_sh_client_verbs_forward_signals_to_erl() {
+    fn sh_release_with_echo_erl(temp: &TempDir) -> (Utf8PathBuf, String, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
-        use std::time::{Duration, Instant};
-        let temp = TempDir::new().unwrap();
         let base = Utf8PathBuf::from_path_buf(temp.path().join("rel")).unwrap();
         write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
         let fake = temp.path().join("fakebin");
         std::fs::create_dir_all(&fake).unwrap();
-        // The fake erl records its pid, then becomes a long `sleep` (same pid).
-        // `export_cookie`'s host-ERTS root probe answers at once instead.
+        let erl = fake.join("erl");
+        std::fs::write(&erl, "#!/bin/sh\necho ERL-RAN\n").unwrap();
+        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let epmd = fake.join("epmd");
+        std::fs::write(&epmd, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&epmd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
+        let tmpdir = temp.path().join("tmp");
+        std::fs::create_dir_all(&tmpdir).unwrap();
+        (base, path, tmpdir)
+    }
+
+    /// A release in `temp/rel` whose `erl` records its pid in
+    /// `$FAKE_ERL_PID` and then becomes a long `sleep` (same pid); the
+    /// host-ERTS root probe in `export_cookie` answers at once instead. Plus
+    /// an `epmd` that answers nothing and a private `TMPDIR`. For the signal
+    /// tests (BT-5744, BT-5769).
+    #[cfg(unix)]
+    fn sh_release_with_sleeping_erl(temp: &TempDir) -> (Utf8PathBuf, String, std::path::PathBuf) {
+        sh_release_with_fake_erl(temp, "echo $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n")
+    }
+
+    /// Like [`sh_release_with_sleeping_erl`], but the fake `erl` ignores the
+    /// first TERM it gets, as erl does when the TERM reached its forked
+    /// child before the child had reset the launcher's traps (bash before
+    /// 5.2, macOS's `/bin/sh`: the signal is lost at `exec`, BT-5792).
+    #[cfg(unix)]
+    fn sh_release_with_erl_missing_first_term(
+        temp: &TempDir,
+    ) -> (Utf8PathBuf, String, std::path::PathBuf) {
+        sh_release_with_fake_erl(
+            temp,
+            "trap 'trap - TERM' TERM\necho $$ > \"$FAKE_ERL_PID\"\n\
+             while :; do sleep 0.1; done\n",
+        )
+    }
+
+    /// A release in `temp/rel` whose `erl` answers the host-ERTS root probe
+    /// in `export_cookie` at once and otherwise runs `body` (a `sh` script
+    /// that writes its pid to `$FAKE_ERL_PID`), plus an `epmd` that answers
+    /// nothing and a private `TMPDIR`.
+    #[cfg(unix)]
+    fn sh_release_with_fake_erl(
+        temp: &TempDir,
+        body: &str,
+    ) -> (Utf8PathBuf, String, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let base = Utf8PathBuf::from_path_buf(temp.path().join("rel")).unwrap();
+        write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
+        let fake = temp.path().join("fakebin");
+        std::fs::create_dir_all(&fake).unwrap();
         let erl = fake.join("erl");
         std::fs::write(
             &erl,
-            "#!/bin/sh\ncase \"$*\" in *erl-root*) exit 0 ;; esac\n\
-             echo $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n",
+            format!("#!/bin/sh\ncase \"$*\" in *erl-root*) exit 0 ;; esac\n{body}"),
         )
         .unwrap();
         std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -855,32 +884,416 @@ mod tests {
         let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
         let tmpdir = temp.path().join("tmp");
         std::fs::create_dir_all(&tmpdir).unwrap();
-        // Running, and not a zombie waiting for its new parent to reap it.
-        let alive = |pid: &str| {
-            let out = std::process::Command::new("ps")
-                .args(["-o", "stat=", "-p", pid])
-                .output()
-                .unwrap();
-            let stat = String::from_utf8_lossy(&out.stdout);
-            let stat = stat.trim();
-            !stat.is_empty() && !stat.starts_with('Z')
-        };
+        (base, path, tmpdir)
+    }
 
-        for (signal, signo) in [("INT", 2), ("TERM", 15)] {
+    /// Running, and not a zombie waiting for its new parent to reap it.
+    #[cfg(unix)]
+    fn process_alive(pid: &str) -> bool {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        let stat = stat.trim();
+        !stat.is_empty() && !stat.starts_with('Z')
+    }
+
+    /// Waits up to `deadline` for `pid` to stop; kills it and panics if not.
+    #[cfg(unix)]
+    fn assert_stops(pid: &str, deadline: std::time::Instant, what: &str) {
+        while process_alive(pid) {
+            if std::time::Instant::now() >= deadline {
+                let _ = std::process::Command::new("kill")
+                    .args(["-KILL", pid])
+                    .status();
+                panic!("{what}: erl left running");
+            }
+            // sleep: polling for the forwarded signal to stop erl.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// BT-5769: every verb applies the same cookie rules. Before the fix the
+    /// checks lived in `export_cookie`, which `version` and `eval` never call,
+    /// so they ran (exit 0) with any cookie.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_every_verb_applies_the_cookie_rules() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
+        let long = "a".repeat(256);
+        let bad: [(&str, &str); 4] = [
+            ("-sname", "must not start with"),
+            ("a b", "must not contain whitespace"),
+            (&long, "at most 255 characters"),
+            ("caf\u{e9}", "only printable ASCII"),
+        ];
+        let verbs: [&[&str]; 5] = [
+            &["version"],
+            &["eval", "Foo bar"],
+            &["ping"],
+            &["stop"],
+            &["rpc", "Foo bar"],
+        ];
+        for verb in verbs {
+            for (cookie, message) in bad {
+                let out = std::process::Command::new("sh")
+                    .arg(base.join("bin/orders").as_std_path())
+                    .args(verb)
+                    .env("PATH", &path)
+                    .env("TMPDIR", &tmpdir)
+                    .env("RELEASE_COOKIE", cookie)
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.code(), Some(2), "{verb:?} {cookie:?}: {stderr}");
+                assert!(stderr.contains(message), "{verb:?} {cookie:?}: {stderr}");
+                assert!(
+                    !String::from_utf8_lossy(&out.stdout).contains("ERL-RAN"),
+                    "{verb:?} {cookie:?}: erl ran"
+                );
+            }
+        }
+    }
+
+    /// BT-5769: OTP accepts only printable ASCII in a cookie (`auth`'s
+    /// `check_cookie/2`), so launcher.sh refuses anything else before erl
+    /// runs: a UTF-8 letter, a control character or a stray byte that is not
+    /// UTF-8, whatever the caller's locale. Every printable ASCII character
+    /// the other rules allow still reaches erl.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_rejects_a_non_ascii_cookie() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
+        let run = |cookie: &OsStr, locale: &str| {
+            std::process::Command::new("sh")
+                .arg(base.join("bin/orders").as_std_path())
+                .arg("ping")
+                .env("PATH", &path)
+                .env("TMPDIR", &tmpdir)
+                .env("LC_ALL", locale)
+                .env("RELEASE_COOKIE", cookie)
+                .output()
+                .unwrap()
+        };
+        let bad: [&[u8]; 5] = [
+            "caf\u{e9}".as_bytes(),
+            "\u{131}".as_bytes(),
+            "secret\u{2603}".as_bytes(),
+            b"ab\x01cd",
+            b"ab\xffcd",
+        ];
+        for locale in ["C", "C.UTF-8", "en_US.UTF-8"] {
+            for cookie in bad {
+                let out = run(OsStr::from_bytes(cookie), locale);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(
+                    out.status.code(),
+                    Some(2),
+                    "{cookie:?} ({locale}): {stderr}"
+                );
+                assert!(
+                    stderr.contains("RELEASE_COOKIE must contain only printable ASCII characters"),
+                    "{cookie:?} ({locale}): {stderr}"
+                );
+                assert!(!String::from_utf8_lossy(&out.stdout).contains("ERL-RAN"));
+            }
+        }
+        let punctuation = "!#$%&()*+,-./:;<=>?@[]^_`{|}~AZaz09";
+        let out = run(OsStr::new(punctuation), "C");
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("ERL-RAN"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// BT-5769: `launcher.cmd` makes the same ASCII check, with the other
+    /// cookie checks, before any verb dispatches (text inspection; the Windows
+    /// runtime check is below).
+    #[test]
+    fn launcher_cmd_rejects_a_non_ascii_cookie() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path()).unwrap();
+        let check = cmd
+            .find("if defined CK_BAD goto :cookie_not_ascii")
+            .expect("launcher.cmd must check the cookie is printable ASCII");
+        let verb = cmd.find("set \"VERB=%~1\"").unwrap();
+        assert!(check < verb, "the ASCII check must run before any verb");
+        assert!(cmd.contains("RELEASE_COOKIE must contain only printable ASCII characters"));
+    }
+
+    /// BT-5769: the cookie checks copy the cookie into `CK_CHECK`;
+    /// `:export_cookie` unsets only `RELEASE_COOKIE`, so the copy (and the
+    /// other `CK_*` helpers) must be cleared before any verb runs, or erl and
+    /// every process it starts inherits the cookie.
+    #[test]
+    fn launcher_cmd_clears_its_cookie_copies_before_any_verb() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path()).unwrap();
+        let ok = cmd.find("\n:cookie_ok").unwrap();
+        let verb = cmd.find("set \"VERB=%~1\"").unwrap();
+        let between = &cmd[ok..verb];
+        for var in ["CK_CHECK", "CK_ALLOWED", "CK_BAD"] {
+            assert!(
+                between.contains(&format!("set \"{var}=\"")),
+                "{var} must be cleared at :cookie_ok: {between}"
+            );
+        }
+        let last_set = cmd[..verb].rfind("set \"CK_CHECK=!").unwrap();
+        assert!(
+            last_set < ok,
+            "no copy of the cookie may be made after it is cleared"
+        );
+    }
+
+    /// BT-5769: the same, run for real on Windows (`version` needs no erl).
+    /// U+0131 is the case-folding trap: a case-insensitive `!VAR:i=!`
+    /// substitution can treat it as `i`, which `==` does not.
+    #[test]
+    #[cfg(windows)]
+    fn launcher_cmd_refuses_a_non_ascii_cookie_at_runtime() {
+        let (root, _temp) = write_scripts(false);
+        let run = |cookie: &str| {
+            std::process::Command::new("cmd")
+                .arg("/c")
+                .arg(root.join("bin/orders.cmd").as_std_path())
+                .arg("version")
+                .env("RELEASE_COOKIE", cookie)
+                .output()
+                .unwrap()
+        };
+        for cookie in ["caf\u{e9}", "\u{131}", "secret\u{2603}", "ab\u{1}cd"] {
+            let out = run(cookie);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{cookie:?}: {stderr}");
+            assert!(
+                stderr.contains("RELEASE_COOKIE must contain only printable ASCII characters"),
+                "{cookie:?}: {stderr}"
+            );
+        }
+        // Every printable ASCII character the other rules allow, `!`, `%`
+        // and `^` (the ones cmd.exe treats specially) included.
+        for cookie in ["!#$%&()*+,-./:;<=>?@[]^_`{|}~AZaz09", "a!b", "a%b%c", "a^b"] {
+            let out = run(cookie);
+            assert!(
+                out.status.success(),
+                "{cookie:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    /// BT-5769: a signal that arrives after the `&` has started erl but
+    /// before `erl_pid=$!` must still stop erl. The window is a single
+    /// command wide, so this hits it deterministically instead of by timing:
+    /// `bash` reads `BASH_ENV` first, whose DEBUG trap (inherited by
+    /// functions under `set -T`) records `$!` and sends the signal just
+    /// before `erl_pid=$!` runs. Before the fix the trap then ran with no
+    /// pid, so the launcher died and erl kept running.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_signal_while_erl_starts_still_stops_it() {
+        use std::time::{Duration, Instant};
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_sleeping_erl(&temp);
+        for (signal, signo) in [("INT", 2), ("TERM", 15), ("HUP", 1)] {
+            for cookie in [None, Some("s3cr3t-cookie")] {
+                let what = format!("{signal} (cookie {cookie:?})");
+                let hook = temp.path().join(format!("hook-{signal}.sh"));
+                std::fs::write(
+                    &hook,
+                    format!(
+                        "set -T\ntrap '[ \"$BASH_COMMAND\" != \"erl_pid=\\$!\" ] || \
+                         {{ echo $! > \"$HOOK_ERL_PID\"; kill -{signal} $$; }}' DEBUG\n"
+                    ),
+                )
+                .unwrap();
+                let hook_pid = temp
+                    .path()
+                    .join(format!("hook-{signal}-{}.pid", cookie.is_some()));
+                let mut cmd = std::process::Command::new("bash");
+                cmd.arg(base.join("bin/orders").as_std_path())
+                    .arg("rpc")
+                    .arg("Foo bar")
+                    .env("BASH_ENV", &hook)
+                    .env("HOOK_ERL_PID", &hook_pid)
+                    .env("PATH", &path)
+                    .env("TMPDIR", &tmpdir)
+                    .env("FAKE_ERL_PID", temp.path().join("unused.pid"))
+                    .env_remove("RELEASE_COOKIE")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                if let Some(c) = cookie {
+                    cmd.env("RELEASE_COOKIE", c);
+                }
+                let mut launcher = cmd.spawn().unwrap();
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let exit = loop {
+                    if let Some(exit) = launcher.try_wait().unwrap() {
+                        break exit;
+                    }
+                    if Instant::now() >= deadline {
+                        let _ = launcher.kill();
+                        panic!("{what}: the hook's signal never ended the launcher");
+                    }
+                    // sleep: polling for the launcher to exit.
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                assert_eq!(
+                    std::os::unix::process::ExitStatusExt::signal(&exit),
+                    Some(signo),
+                    "{what}: {exit:?}"
+                );
+                let erl_pid = std::fs::read_to_string(&hook_pid)
+                    .unwrap_or_else(|e| panic!("{what}: the hook never fired: {e}"));
+                assert_stops(erl_pid.trim(), deadline, &what);
+                let leftover: Vec<_> = std::fs::read_dir(&tmpdir).unwrap().collect();
+                assert!(
+                    leftover.is_empty(),
+                    "{what}: cookie home left behind: {leftover:?}"
+                );
+            }
+        }
+    }
+
+    /// BT-5769: a signal just after `export_cookie` makes the private cookie
+    /// directory must still remove it. The same `BASH_ENV` DEBUG trap sends
+    /// TERM before the first command that runs once the directory exists.
+    /// Before the fix the traps were installed two commands after `mktemp`,
+    /// so the launcher died of the default action and left the directory.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_signal_right_after_mktemp_removes_the_cookie_home() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
+        let hook = temp.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "set -T\ntrap 'if [ -z \"${hook_fired:-}\" ]; then for f in \"$TMPDIR\"/*; do \
+             if [ -e \"$f\" ]; then hook_fired=1; kill -TERM $$; fi; break; done; fi' DEBUG\n",
+        )
+        .unwrap();
+        let out = std::process::Command::new("bash")
+            .arg(base.join("bin/orders").as_std_path())
+            .arg("ping")
+            .env("BASH_ENV", &hook)
+            .env("PATH", &path)
+            .env("TMPDIR", &tmpdir)
+            .env("RELEASE_COOKIE", "s3cr3t-cookie")
+            .output()
+            .unwrap();
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&out.status),
+            Some(15),
+            "the hook must stop the launcher: {:?} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("ERL-RAN"));
+        let leftover: Vec<_> = std::fs::read_dir(&tmpdir).unwrap().collect();
+        assert!(leftover.is_empty(), "cookie home left behind: {leftover:?}");
+    }
+
+    /// BT-5744: a client verb forwards Ctrl-C (SIGINT) and TERM to its erl
+    /// and then dies of the same signal (so a calling shell stops too), with
+    /// or without `RELEASE_COOKIE`.
+    /// Before the fix the traps were installed only by `export_cookie`, so
+    /// with no cookie the launcher died on the signal and left erl (started
+    /// in the background with SIGINT ignored) running.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_client_verbs_forward_signals_to_erl() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_sleeping_erl(&temp);
+        assert_client_verbs_forward_signals(
+            &temp,
+            &base,
+            &path,
+            &tmpdir,
+            "",
+            &[("INT", 2), ("TERM", 15)],
+        );
+    }
+
+    /// BT-5792: the launcher keeps sending TERM until erl has gone. A TERM
+    /// that reaches erl's forked child before the child has reset the
+    /// launcher's traps is lost at `exec` under bash before 5.2 (macOS's
+    /// `/bin/sh` and `/bin/bash`), so a signal just after the `&` left erl
+    /// running there. The fake erl here ignores its first TERM the same way,
+    /// so this fails on every platform if the launcher sends TERM only once.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_signal_stops_an_erl_that_missed_the_first_term() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_erl_missing_first_term(&temp);
+        assert_client_verbs_forward_signals(
+            &temp,
+            &base,
+            &path,
+            &tmpdir,
+            "missed TERM ",
+            &[("INT", 2), ("TERM", 15)],
+        );
+    }
+
+    /// BT-5792: an erl that never stops on TERM gets KILL after about 5 s,
+    /// so the launcher still stops it and exits in bounded time instead of
+    /// waiting forever. One signal only: each case waits out the 5 s.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_signal_kills_an_erl_that_ignores_term() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_fake_erl(
+            &temp,
+            "trap '' TERM\necho $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n",
+        );
+        assert_client_verbs_forward_signals(
+            &temp,
+            &base,
+            &path,
+            &tmpdir,
+            "TERM ignored ",
+            &[("TERM", 15)],
+        );
+    }
+
+    /// Starts `bin/orders rpc` under `sh` with and without a cookie, sends
+    /// each of `signals` to the launcher once the fake erl is up, and checks that
+    /// the launcher dies of that signal, erl stops, no cookie home is left
+    /// and nothing is written to stderr. `label` prefixes the failure messages.
+    #[cfg(unix)]
+    fn assert_client_verbs_forward_signals(
+        temp: &TempDir,
+        base: &Utf8PathBuf,
+        path: &str,
+        tmpdir: &std::path::Path,
+        label: &str,
+        signals: &[(&str, i32)],
+    ) {
+        use std::time::{Duration, Instant};
+        for &(signal, signo) in signals {
             for cookie in [None, Some("s3cr3t-cookie")] {
                 let pid_file = temp
                     .path()
                     .join(format!("erl-{signal}-{}.pid", cookie.is_some()));
+                let stderr_file = temp
+                    .path()
+                    .join(format!("stderr-{signal}-{}.txt", cookie.is_some()));
                 let mut cmd = std::process::Command::new("sh");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
-                    .env("PATH", &path)
-                    .env("TMPDIR", &tmpdir)
+                    .env("PATH", path)
+                    .env("TMPDIR", tmpdir)
                     .env("FAKE_ERL_PID", &pid_file)
                     .env_remove("RELEASE_COOKIE")
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
+                    .stderr(std::fs::File::create(&stderr_file).unwrap());
                 if let Some(c) = cookie {
                     cmd.env("RELEASE_COOKIE", c);
                 }
@@ -892,7 +1305,7 @@ mod tests {
                     {
                         break pid.trim().to_string();
                     }
-                    assert!(Instant::now() < deadline, "fake erl never started");
+                    assert!(Instant::now() < deadline, "{label}fake erl never started");
                     // sleep: polling for the fake erl's pid file.
                     std::thread::sleep(Duration::from_millis(20));
                 };
@@ -907,7 +1320,7 @@ mod tests {
                     }
                     assert!(
                         Instant::now() < deadline,
-                        "{signal} (cookie {cookie:?}): launcher did not exit"
+                        "{label}{signal} (cookie {cookie:?}): launcher did not exit"
                     );
                     // sleep: polling for the launcher to exit.
                     std::thread::sleep(Duration::from_millis(20));
@@ -915,20 +1328,25 @@ mod tests {
                 assert_eq!(
                     std::os::unix::process::ExitStatusExt::signal(&exit),
                     Some(signo),
-                    "{signal} (cookie {cookie:?}): {exit:?}"
+                    "{label}{signal} (cookie {cookie:?}): {exit:?}"
                 );
-                while alive(&erl_pid) {
-                    if Instant::now() >= deadline {
-                        let _ = std::process::Command::new("kill")
-                            .args(["-KILL", &erl_pid])
-                            .status();
-                        panic!("{signal} (cookie {cookie:?}): erl left running");
-                    }
-                    // sleep: polling for the forwarded signal to stop erl.
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                let leftover: Vec<_> = std::fs::read_dir(&tmpdir).unwrap().collect();
-                assert!(leftover.is_empty(), "cookie home left behind: {leftover:?}");
+                assert_stops(
+                    &erl_pid,
+                    deadline,
+                    &format!("{label}{signal} (cookie {cookie:?})"),
+                );
+                let leftover: Vec<_> = std::fs::read_dir(tmpdir).unwrap().collect();
+                assert!(
+                    leftover.is_empty(),
+                    "{label}cookie home left behind: {leftover:?}"
+                );
+                // No shell job reports ("Killed", "Terminated", the
+                // watchdog's source) from stopping erl.
+                let stderr = std::fs::read_to_string(&stderr_file).unwrap();
+                assert!(
+                    stderr.is_empty(),
+                    "{label}{signal} (cookie {cookie:?}): stderr: {stderr}"
+                );
             }
         }
     }

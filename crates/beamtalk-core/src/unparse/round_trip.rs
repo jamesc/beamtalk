@@ -35,8 +35,15 @@ pub enum FormatError {
     /// The formatted text lost, gained or changed comments. This is a
     /// formatter bug.
     CommentsChanged {
-        /// Comments in the input that are missing from the output.
+        /// Comments in the input that are missing from the output, ordered
+        /// by the first input line holding each.
         missing: Vec<String>,
+        /// The input lines (1-based) holding the first comment in `missing`,
+        /// so the refusal names where it is (BT-5788). One line unless the
+        /// same text is written more than once and only some copies were
+        /// lost: the output cannot say which, so every candidate is named.
+        /// Empty when nothing is missing.
+        lines: Vec<usize>,
         /// Comments in the output that are not in the input.
         added: Vec<String>,
     },
@@ -65,13 +72,25 @@ impl std::fmt::Display for FormatError {
                 f,
                 "formatter bug: the formatted output does not parse; the file was left unchanged"
             ),
-            Self::CommentsChanged { missing, added } => {
+            Self::CommentsChanged {
+                missing,
+                lines,
+                added,
+            } => {
                 write!(
                     f,
                     "formatter bug: formatting would change the file's comments; the file was left unchanged"
                 )?;
                 if let Some(first) = missing.first() {
                     write!(f, " (lost: {first}")?;
+                    match lines.as_slice() {
+                        [] => {}
+                        [line] => write!(f, " on line {line}")?,
+                        [rest @ .., last] => {
+                            let rest: Vec<String> = rest.iter().map(usize::to_string).collect();
+                            write!(f, " on one of lines {} or {last}", rest.join(", "))?;
+                        }
+                    }
                     if missing.len() > 1 {
                         write!(f, " and {} more", missing.len() - 1)?;
                     }
@@ -120,8 +139,10 @@ pub(super) fn verify_round_trip(
     let before = comment_multiset(source);
     let after = comment_multiset(formatted);
     if before != after {
+        let (missing, lines) = locate_missing(source, multiset_difference(&before, &after));
         return Err(FormatError::CommentsChanged {
-            missing: multiset_difference(&before, &after),
+            missing,
+            lines,
             added: multiset_difference(&after, &before),
         });
     }
@@ -179,16 +200,92 @@ pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for token in lex_with_eof(source) {
         for trivia in token.leading_trivia().iter().chain(token.trailing_trivia()) {
-            let (marker, text) = match trivia {
-                Trivia::Whitespace(_) => continue,
-                Trivia::LineComment(s) => ("//", s.as_str()),
-                Trivia::DocComment(s) => ("///", s.as_str()),
-            };
-            out.push(normalise_comment(marker, text));
+            if let Some((marker, text)) = comment_trivia(trivia) {
+                out.push(normalise_comment(marker, text));
+            }
         }
     }
     out.sort();
     out
+}
+
+/// A comment trivia's marker and raw text; `None` for whitespace.
+fn comment_trivia(trivia: &Trivia) -> Option<(&'static str, &str)> {
+    match trivia {
+        Trivia::Whitespace(_) => None,
+        Trivia::LineComment(s) => Some(("//", s.as_str())),
+        Trivia::DocComment(s) => Some(("///", s.as_str())),
+    }
+}
+
+/// Every comment in `source` in source order, as the 1-based line it starts
+/// on and its [`normalise_comment`] form (the same form
+/// [`comment_multiset`] counts).
+///
+/// The lexer's trivia carry no spans, so each comment is found by its text in
+/// the layout around its token: leading trivia lie between the previous
+/// token's end and this token's start, trailing trivia after this token's
+/// end. Searching only there means a string literal that happens to hold
+/// the same text is never mistaken for the comment.
+fn located_comments(source: &str) -> Vec<(usize, String)> {
+    let tokens = lex_with_eof(source);
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    // The line at `counted_to`, advanced as comments are found, so the
+    // whole file is scanned for newlines once.
+    let mut counted_to = 0usize;
+    let mut line = 1usize;
+    let mut locate = |cursor: &mut usize, limit: usize, trivia: &Trivia| {
+        let Some((marker, text)) = comment_trivia(trivia) else {
+            return;
+        };
+        let limit = limit.max(*cursor).min(source.len());
+        let at = source
+            .get(*cursor..limit)
+            .and_then(|layout| layout.find(text))
+            .map_or(*cursor, |offset| *cursor + offset);
+        *cursor = (at + text.len()).min(source.len());
+        if at > counted_to {
+            line += source
+                .get(counted_to..at)
+                .map_or(0, |gap| gap.matches('\n').count());
+            counted_to = at;
+        }
+        out.push((line, normalise_comment(marker, text)));
+    };
+    for (i, token) in tokens.iter().enumerate() {
+        let span = token.span();
+        for trivia in token.leading_trivia() {
+            locate(&mut cursor, span.start() as usize, trivia);
+        }
+        cursor = cursor.max(span.end() as usize);
+        let next_start = tokens
+            .get(i + 1)
+            .map_or(source.len(), |next| next.span().start() as usize);
+        for trivia in token.trailing_trivia() {
+            locate(&mut cursor, next_start, trivia);
+        }
+    }
+    out
+}
+
+/// `missing` (comment texts lost from the output) ordered by the first input
+/// line holding each, and every input line holding the first of them.
+fn locate_missing(source: &str, mut missing: Vec<String>) -> (Vec<String>, Vec<usize>) {
+    let located = located_comments(source);
+    let lines_of = |text: &str| -> Vec<usize> {
+        located
+            .iter()
+            .filter(|(_, t)| t == text)
+            .map(|(line, _)| *line)
+            .collect()
+    };
+    missing.sort_by_key(|text| lines_of(text).first().copied().unwrap_or(usize::MAX));
+    let lines = missing
+        .first()
+        .map(|text| lines_of(text))
+        .unwrap_or_default();
+    (missing, lines)
 }
 
 /// The spelling of every number literal token in `source`, without a

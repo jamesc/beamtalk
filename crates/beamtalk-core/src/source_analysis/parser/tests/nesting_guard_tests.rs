@@ -441,6 +441,95 @@ fn too_deep_literal_recovery_skips_infix_shift() {
 }
 
 #[test]
+fn too_deep_parentheses_report_once() {
+    // BT-5779: past the limit the whole group is skipped, as for the
+    // collection literals, so the closers are not each reported again.
+    assert_single_nesting_diagnostic(nested("(", "1", ")"));
+}
+
+#[test]
+fn too_deep_blocks_report_once() {
+    assert_single_nesting_diagnostic(nested("[", "1", "]"));
+}
+
+#[test]
+fn too_deep_parentheses_in_a_method_body_report_once() {
+    // The uat repro (BT-5779): the method after the deep one still parses.
+    let source = format!(
+        "Object subclass: Deep\n\n  class v => {}\n  class w => [{}]\n  class ok => 1\n",
+        nested("(", "1", ")"),
+        nested("[", "1", "]"),
+    );
+    let (diagnostics, _) = parse_on_small_stack(source);
+    assert_eq!(
+        diagnostics.len(),
+        2,
+        "expected one nesting diagnostic per method: {:?}",
+        diagnostics.iter().take(5).collect::<Vec<_>>()
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.message.contains("nesting is too deep"))
+    );
+}
+
+#[test]
+fn too_deep_unclosed_runs_report_the_run_once() {
+    // The skip ends at the end of input; the groups outside it are all
+    // unclosed there, and that run is reported once per distinct message,
+    // not once per level.
+    for (open, expected) in [("(", 2), ("[", 2), ("#(", 3)] {
+        let (diagnostics, _) = parse_on_small_stack(open.repeat(DEEP) + "1");
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(messages.len(), expected, "{open}: {messages:?}");
+        assert!(
+            messages[0].contains("nesting is too deep"),
+            "{open}: {messages:?}"
+        );
+        assert!(
+            messages[1..]
+                .iter()
+                .all(|m| m.contains("')'") || m.contains("']'")),
+            "{open}: {messages:?}"
+        );
+    }
+}
+
+#[test]
+fn different_errors_at_one_span_are_all_kept() {
+    // Only an exact repeat is dropped: a missing value and the unclosed
+    // groups around it, all at the end of input, are each reported.
+    let (diagnostics, _) = parse_on_small_stack("x := [:a | a foo: (".to_string());
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        messages.iter().any(|m| m.contains("expected expression")),
+        "{messages:?}"
+    );
+    assert!(messages.iter().any(|m| m.contains("')'")), "{messages:?}");
+    assert!(messages.iter().any(|m| m.contains("']'")), "{messages:?}");
+}
+
+#[test]
+fn nesting_at_the_limit_still_parses() {
+    // The skip changes recovery only: the deepest nesting that parsed
+    // before still parses, and one level more is still too deep. The
+    // statement is one level, so a value parses inside 63 groups.
+    for (open, close) in [("(", ")"), ("[", "]")] {
+        let (diagnostics, _) =
+            parse_on_small_stack(nested_n(open, "1", close, MAX_NESTING_DEPTH - 1));
+        assert!(diagnostics.is_empty(), "{open}: {diagnostics:?}");
+        assert_single_nesting_diagnostic(nested_n(open, "1", close, MAX_NESTING_DEPTH));
+    }
+    // An empty block opens no expression level of its own, so 64 empty
+    // blocks still parse.
+    for open in ["[", "[:x | "] {
+        let (diagnostics, _) = parse_on_small_stack(nested_n(open, "", "]", MAX_NESTING_DEPTH));
+        assert!(diagnostics.is_empty(), "{open}: {diagnostics:?}");
+    }
+}
+
+#[test]
 fn too_deep_power_chain_across_lines_reports_once() {
     assert_single_nesting_diagnostic("2 **\n".repeat(DEEP) + "2");
 }

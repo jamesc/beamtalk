@@ -146,7 +146,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Selector Shape
 %%% ===================================================================
 -export([
-    is_keyword_selector/1
+    is_keyword_selector/1,
+    is_binary_selector_char/1
 ]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -476,3 +477,12 @@ definition (correctly `false` for a malformed selector like `'at:put'`).
 -spec is_keyword_selector(atom() | binary() | string()) -> boolean().
 is_keyword_selector(Selector) ->
     beamtalk_class_builder:is_keyword_selector(Selector).
+
+-doc """
+True when `C` is a binary-selector (operator) character. See
+`beamtalk_class_builder:is_binary_selector_char/1`, pinned to the compiler's
+`is_binary_selector_char` by `selector_shape_conformance.json`.
+""".
+-spec is_binary_selector_char(char()) -> boolean().
+is_binary_selector_char(C) ->
+    beamtalk_class_builder:is_binary_selector_char(C).
