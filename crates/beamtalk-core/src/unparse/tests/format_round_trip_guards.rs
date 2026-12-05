@@ -1,0 +1,310 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! The rules the format round-trip corpus test (`format_round_trip_corpus`)
+//! runs by, and the fast-tier checks of them (BT-5726).
+//!
+//! The corpus test itself formats every corpus file twice, so it runs in the
+//! slow `ci:corpus` tier. This module holds what it is built from (the
+//! corpus walk, the pinned skips, the report) plus cheap checks that run on
+//! every PR: the guard rules on in-memory inputs, and a parse-only pass over
+//! the corpus, so a PR that adds an unparsable `.bt` file without pinning
+//! it fails on the PR rather than on main after merge. This module's name
+//! deliberately avoids the slow tier's `_corpus` test filter.
+//!
+//! Only the parity-case DSL files (`*.parity.bt`, which share the `.bt`
+//! extension but are not Beamtalk source) and the pinned
+//! [`NEGATIVE_FIXTURES`] may fail to parse. Every other file must parse and
+//! round-trip. A missing or empty corpus directory, or an unreadable
+//! subdirectory, fails rather than passing vacuously: unlike the
+//! `corpus_test_support` suites, which skip in a partial checkout, the
+//! formatter's corpus gate always needs its corpus.
+
+use std::path::{Path, PathBuf};
+
+use super::super::FormatError;
+use super::super::round_trip::{ast_fingerprint, comment_multiset};
+use crate::source_analysis::corpus_test_support::{bt_file_walker, read_corpus_file, repo_root};
+use crate::source_analysis::{Severity, lex_with_eof, parse};
+
+/// The directories the round-trip invariant covers, relative to the repo
+/// root. Each must exist and hold at least one `.bt` file.
+const CORPUS_DIRS: &[&str] = &[
+    "stdlib",
+    "examples",
+    "tests",
+    "crates/beamtalk-core/src/unparse/fixtures",
+];
+
+/// The negative fixtures: corpus files that must fail to parse, so the
+/// formatter skips them. A pin whose file parses, or no longer exists, fails
+/// the checks (the pin is stale).
+pub(super) const NEGATIVE_FIXTURES: &[&str] = &[
+    "tests/parity/diagnostics/class_state_removed/src/counter.bt",
+    "tests/parity/fixtures/diagnostic/bad_syntax.bt",
+];
+
+/// `true` if the file at `shown` (a `/`-separated repo-relative path) may
+/// fail to parse: a parity-case DSL file or one of `pins`.
+fn may_skip(shown: &str, pins: &[&str]) -> bool {
+    shown.ends_with(".parity.bt") || pins.contains(&shown)
+}
+
+/// `path` relative to `root`, with `/` separators on every platform, so it
+/// compares equal to the [`NEGATIVE_FIXTURES`] pins.
+fn shown_path(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Every `.bt` file under `dirs` (relative to `root`), sorted. Panics if a
+/// directory is missing, yields no file, or has an unreadable subdirectory
+/// or dangling `.bt` symlink: a broken walk must fail, not skip.
+fn corpus_files_in(root: &Path, dirs: &[&str]) -> Vec<PathBuf> {
+    let walker = bt_file_walker(true);
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        let path = root.join(dir);
+        assert!(path.is_dir(), "corpus directory {dir} is missing");
+        let found = walker
+            .walk_pathbuf(&path)
+            .unwrap_or_else(|e| panic!("cannot walk corpus directory {dir}: {e}"));
+        assert!(!found.is_empty(), "corpus directory {dir} has no .bt file");
+        files.extend(found);
+    }
+    files.sort();
+    files
+}
+
+/// Every corpus file as `(shown path, source)`, sorted by path.
+pub(super) fn corpus_sources() -> Vec<(String, String)> {
+    let root = repo_root();
+    corpus_files_in(&root, CORPUS_DIRS)
+        .iter()
+        .map(|path| (shown_path(&root, path), read_corpus_file(path)))
+        .collect()
+}
+
+/// The first error `parse` reports for `source`, if any.
+fn first_parse_error(source: &str) -> Option<String> {
+    let (_, diagnostics) = parse(lex_with_eof(source));
+    diagnostics
+        .into_iter()
+        .find(|d| d.severity == Severity::Error)
+        .map(|d| d.message.to_string())
+}
+
+/// What one run over the corpus found.
+#[derive(Default)]
+pub(super) struct Report {
+    pub(super) formatted: usize,
+    /// `path: first parse error` for each file skipped for parse errors.
+    pub(super) skipped: Vec<String>,
+    /// `(path, problem)` for each problem, in file order; one file can have
+    /// several.
+    pub(super) failures: Vec<(String, String)>,
+}
+
+impl Report {
+    fn fail(&mut self, shown: &str, problem: impl Into<String>) {
+        self.failures.push((shown.to_string(), problem.into()));
+    }
+
+    /// The number of distinct files with a problem.
+    pub(super) fn failing_files(&self) -> usize {
+        let mut paths: Vec<&str> = self.failures.iter().map(|(p, _)| p.as_str()).collect();
+        paths.dedup();
+        paths.len()
+    }
+
+    /// The problems, one `path: problem` line each.
+    pub(super) fn problems(&self) -> Vec<String> {
+        self.failures
+            .iter()
+            .map(|(path, problem)| format!("{path}: {problem}"))
+            .collect()
+    }
+}
+
+/// Pins in `pins` that name no file of `sources`, as failures.
+fn missing_pins(sources: &[(String, String)], pins: &[&str], report: &mut Report) {
+    for pin in pins {
+        if !sources.iter().any(|(shown, _)| shown == pin) {
+            report.fail(
+                pin,
+                "pinned as a negative fixture but not in the corpus; remove the pin",
+            );
+        }
+    }
+}
+
+/// Parses each of `sources` and checks that exactly the files [`may_skip`]
+/// allows fail to parse, and that every pin names a corpus file that fails.
+fn parse_report(sources: &[(String, String)], pins: &[&str]) -> Report {
+    let mut report = Report::default();
+    for (shown, source) in sources {
+        match first_parse_error(source) {
+            Some(error) if may_skip(shown, pins) => {
+                report.skipped.push(format!("{shown}: {error}"));
+            }
+            Some(error) => report.fail(
+                shown,
+                format!(
+                    "does not parse ({error}); only pinned negative fixtures and \
+                     parity-case files may fail to parse"
+                ),
+            ),
+            None if pins.contains(&shown.as_str()) => {
+                report.fail(
+                    shown,
+                    "pinned as a negative fixture but parses; remove the pin",
+                );
+            }
+            None => {}
+        }
+    }
+    missing_pins(sources, pins, &mut report);
+    report
+}
+
+/// Formats each of `sources` with `format` and checks the round-trip
+/// invariant: the comment multiset and the AST fingerprint survive (checked
+/// here, independently of `format`'s own safety net), and formatting is
+/// idempotent. A file `format` refuses for parse errors is skipped only
+/// when [`may_skip`] allows it; a pin that formats, or names no file, is a
+/// failure.
+pub(super) fn round_trip_report(
+    sources: &[(String, String)],
+    format: impl Fn(&str) -> Result<String, FormatError>,
+    pins: &[&str],
+) -> Report {
+    let mut report = Report::default();
+    for (shown, source) in sources {
+        let pass1 = match format(source) {
+            Ok(out) => out,
+            Err(FormatError::ParseErrors) => {
+                let error = first_parse_error(source)
+                    .unwrap_or_else(|| "`parse` reports no error".to_string());
+                if may_skip(shown, pins) {
+                    report.skipped.push(format!("{shown}: {error}"));
+                } else {
+                    report.fail(
+                        shown,
+                        format!(
+                            "refused for parse errors ({error}); only pinned negative \
+                             fixtures and parity-case files may be"
+                        ),
+                    );
+                }
+                continue;
+            }
+            Err(e) => {
+                report.fail(shown, e.to_string());
+                continue;
+            }
+        };
+        report.formatted += 1;
+        if pins.contains(&shown.as_str()) {
+            report.fail(
+                shown,
+                "pinned as a negative fixture but parses; remove the pin",
+            );
+        }
+
+        if comment_multiset(source) != comment_multiset(&pass1) {
+            report.fail(shown, "comment set changed");
+        }
+        let (before, _) = parse(lex_with_eof(source));
+        let (after, _) = parse(lex_with_eof(&pass1));
+        if ast_fingerprint(&before) != ast_fingerprint(&after) {
+            report.fail(shown, "AST changed");
+        }
+        match format(&pass1) {
+            Ok(pass2) if pass2 == pass1 => {}
+            Ok(_) => report.fail(shown, "formatting is not idempotent"),
+            Err(e) => report.fail(shown, format!("second pass failed: {e}")),
+        }
+    }
+    missing_pins(sources, pins, &mut report);
+    report
+}
+
+// --- Fast-tier checks ---
+
+#[test]
+fn only_pinned_files_in_the_format_gate_fail_to_parse() {
+    let sources = corpus_sources();
+    let report = parse_report(&sources, NEGATIVE_FIXTURES);
+    assert!(
+        report.failures.is_empty(),
+        "{} corpus files break the format round-trip gate's skip rules:\n{}\n\n\
+         skipped for parse errors:\n{}",
+        report.failing_files(),
+        report.problems().join("\n"),
+        report.skipped.join("\n")
+    );
+}
+
+#[test]
+#[should_panic(expected = "has no .bt file")]
+fn an_empty_corpus_directory_fails() {
+    let root = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(root.path().join("empty")).expect("mkdir");
+    corpus_files_in(root.path(), &["empty"]);
+}
+
+#[test]
+#[should_panic(expected = "is missing")]
+fn a_missing_corpus_directory_fails() {
+    let root = tempfile::tempdir().expect("tempdir");
+    corpus_files_in(root.path(), &["absent"]);
+}
+
+#[test]
+fn shown_paths_use_forward_slashes() {
+    let root = Path::new("root");
+    let path = root.join("tests").join("parity").join("a.bt");
+    assert_eq!(shown_path(root, &path), "tests/parity/a.bt");
+}
+
+#[test]
+fn only_pinned_files_may_be_skipped() {
+    // The old test let up to half the corpus be skipped as "parse errors",
+    // so a formatter or parser regression that refused valid files, or made
+    // them fail to parse, went green.
+    let sources = vec![
+        ("ok.bt".to_string(), "x := 1\n".to_string()),
+        ("broken.bt".to_string(), "x := (\n".to_string()),
+        ("pinned.bt".to_string(), "x := (\n".to_string()),
+        ("case.parity.bt".to_string(), "x := (\n".to_string()),
+    ];
+    let report = round_trip_report(&sources, |_| Err(FormatError::ParseErrors), &["pinned.bt"]);
+    assert_eq!(report.formatted, 0);
+    assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
+    let failed: Vec<&str> = report.failures.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(failed, ["ok.bt", "broken.bt"]);
+
+    let parsed = parse_report(&sources, &["pinned.bt"]);
+    let failed: Vec<&str> = parsed.failures.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(failed, ["broken.bt"]);
+}
+
+#[test]
+fn a_stale_pin_fails() {
+    let sources = vec![("pinned.bt".to_string(), "x := 1\n".to_string())];
+    for report in [
+        round_trip_report(
+            &sources,
+            super::super::format_source,
+            &["pinned.bt", "gone.bt"],
+        ),
+        parse_report(&sources, &["pinned.bt", "gone.bt"]),
+    ] {
+        let failed: Vec<&str> = report.failures.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(failed, ["pinned.bt", "gone.bt"], "{:?}", report.problems());
+    }
+}
