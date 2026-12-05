@@ -103,6 +103,25 @@ pub(crate) fn is_package_build(path: &str) -> bool {
     project_root_of(path).join("beamtalk.toml").exists()
 }
 
+/// Take the project build lock for a command over `path` that writes `_build/`
+/// (`build`, and `check`, which resolves dependencies and `erlc`-compiles the
+/// package's own `native/*.erl` there): `None` when `path` is not a package
+/// build. Held by the caller to its end; released on every exit path.
+///
+/// # Errors
+///
+/// Returns an error if the lock cannot be taken (see
+/// [`crate::commands::dir_lock::lock_project_build`]).
+pub(crate) fn lock_package_build(
+    path: &str,
+) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
+    if is_package_build(path) {
+        crate::commands::dir_lock::lock_project_build(&project_root_of(path)).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 /// Phase 1-3: Discover source files, resolve the project root and manifest,
 /// and create the build output directory.
 pub(crate) fn setup_build_environment(path: &str) -> Result<BuildEnvironment> {
