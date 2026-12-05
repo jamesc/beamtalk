@@ -9,10 +9,11 @@
 //! depending package references that name without a package qualifier.
 //! Also enforces stdlib class name reservation for dependencies.
 //!
-//! Detection is **lazy**: collisions are only reported at the use site,
-//! not eagerly when dependencies are loaded. If two packages both export
-//! `Parser` but the depending code never references `Parser`, no error
-//! is emitted.
+//! Detection between dependencies is **lazy**: collisions are only reported
+//! at the use site, not eagerly when dependencies are loaded. If two packages
+//! both export `Parser` but the depending code never references `Parser`, no
+//! error is emitted. Two checks are eager: stdlib reservation, and a project
+//! class sharing its name with a dependency's class (BT-5786).
 //!
 //! **References:**
 //! - `docs/ADR/0070-package-namespaces-and-dependencies.md` Section 3
@@ -346,6 +347,66 @@ pub fn check_stdlib_reservation(registry: &DependencyRegistry, diagnostics: &mut
     }
 }
 
+/// BT-5786: check that no project class shares its name with a class a
+/// dependency (direct or transitive) exports.
+///
+/// The runtime class registry is keyed by bare class name and the module
+/// loaded last wins ([`shadowed_class_names`]), so such a pair would let one
+/// package's class silently replace the other's — for the project's own code
+/// and the dependency's alike. Like [`check_stdlib_reservation`], this is
+/// checked eagerly: the clash exists as soon as both classes load, whether or
+/// not any code names the class.
+///
+/// `own_classes` lists each project class with the file that declares it (as
+/// it should appear in the message). Diagnostics carry a synthetic span
+/// (0, 0): the clash is between two packages, not at a point in one file.
+///
+/// **References:** ADR 0070 Section 3
+pub fn check_project_dependency_collisions<'a>(
+    own_classes: impl IntoIterator<Item = (&'a str, &'a str)>,
+    registry: &DependencyRegistry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut own_classes: Vec<(&str, &str)> = own_classes.into_iter().collect();
+    own_classes.sort_unstable();
+    for (class_name, declared_in) in own_classes {
+        let Some(exports) = registry.lookup(class_name) else {
+            continue;
+        };
+        let mut packages: Vec<&ClassExport> = Vec::new();
+        for export in exports {
+            if !packages.iter().any(|p| p.package == export.package) {
+                packages.push(export);
+            }
+        }
+        for export in packages {
+            let package = export.package.as_str();
+            let via = if export.via_chain.is_empty() {
+                String::new()
+            } else {
+                format!(", via '{}'", export.via_chain.join("' -> '"))
+            };
+            // A transitive dependency is not in the project's manifest: the
+            // dependency to remove is the direct one that brings it in.
+            let removable = export.via_chain.first().map_or(package, String::as_str);
+            diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "Class '{class_name}' in {declared_in} is also defined by \
+                         dependency '{package}' ({package}@{class_name}{via})"
+                    ),
+                    Span::new(0, 0),
+                )
+                .with_hint(format!(
+                    "A running system has one class per name, so one '{class_name}' \
+                     would silently replace the other. Rename the project's \
+                     '{class_name}', or remove the dependency on '{removable}'."
+                )),
+            );
+        }
+    }
+}
+
 /// Check for ambiguous class references in a module.
 ///
 /// Walks the AST looking for unqualified `ClassReference` expressions. When
@@ -647,6 +708,106 @@ mod tests {
             ("Widget", None),
         ]);
         assert!(shadowed.is_empty(), "{shadowed:?}");
+    }
+
+    // ── check_project_dependency_collisions (BT-5786) ─────────────────────
+
+    fn project_collisions(own: &[(&str, &str)], registry: &DependencyRegistry) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        check_project_dependency_collisions(own.iter().copied(), registry, &mut diagnostics);
+        diagnostics
+    }
+
+    #[test]
+    fn project_class_named_like_a_direct_dependency_class_is_an_error() {
+        let registry = make_registry(&[("Parser", "json", "bt@json@parser")]);
+        let diagnostics = project_collisions(&[("Parser", "src/parser.bt")], &registry);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].severity,
+            crate::source_analysis::Severity::Error
+        );
+        assert_eq!(
+            diagnostics[0].message,
+            "Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)"
+        );
+        assert!(
+            diagnostics[0]
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("remove the dependency on 'json'")),
+            "{:?}",
+            diagnostics[0].hint
+        );
+    }
+
+    #[test]
+    fn project_class_with_a_unique_name_is_not_an_error() {
+        let registry = make_registry(&[("Parser", "json", "bt@json@parser")]);
+        assert!(project_collisions(&[("Lexer", "src/lexer.bt")], &registry).is_empty());
+    }
+
+    #[test]
+    fn project_class_clash_names_each_package_once() {
+        // `json` exports `Parser` from two of its own files: one diagnostic
+        // for `json`, one for `xml`.
+        let registry = make_registry(&[
+            ("Parser", "json", "bt@json@parser"),
+            ("Parser", "json", "bt@json@sub@parser"),
+            ("Parser", "xml", "bt@xml@parser"),
+        ]);
+        let diagnostics = project_collisions(&[("Parser", "src/parser.bt")], &registry);
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)",
+                "Class 'Parser' in src/parser.bt is also defined by dependency 'xml' (xml@Parser)",
+            ]
+        );
+    }
+
+    #[test]
+    fn project_class_clash_with_a_transitive_dependency_names_the_chain() {
+        let registry = build_dependency_registry_with_graph(&[DepInfo {
+            name: "utils".to_string(),
+            class_module_index: HashMap::from([(
+                "Parser".to_string(),
+                "bt@utils@parser".to_string(),
+            )]),
+            is_direct: false,
+            via_chain: vec!["json".to_string()],
+        }]);
+        let diagnostics = project_collisions(&[("Parser", "src/parser.bt")], &registry);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].message,
+            "Class 'Parser' in src/parser.bt is also defined by dependency 'utils' \
+             (utils@Parser, via 'json')"
+        );
+        // `utils` is not in the project's manifest; `json` is what to remove.
+        assert!(
+            diagnostics[0]
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("remove the dependency on 'json'")),
+            "{:?}",
+            diagnostics[0].hint
+        );
+    }
+
+    #[test]
+    fn project_class_clashes_are_reported_in_name_order() {
+        let registry = make_registry(&[
+            ("Alpha", "json", "bt@json@alpha"),
+            ("Zeta", "json", "bt@json@zeta"),
+        ]);
+        let diagnostics = project_collisions(
+            &[("Zeta", "src/zeta.bt"), ("Alpha", "src/alpha.bt")],
+            &registry,
+        );
+        assert!(diagnostics[0].message.starts_with("Class 'Alpha'"));
+        assert!(diagnostics[1].message.starts_with("Class 'Zeta'"));
     }
 
     // ── build_dependency_registry ─────────────────────────────────────────

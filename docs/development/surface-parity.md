@@ -829,6 +829,16 @@ error "Unknown package 'pkg' in qualified reference …".
 
 A file with no manifest, or whose manifest is unreadable, has no package set and is never checked (on the LSP: a file under no registered root). A dependency's own files are checked against its own manifest's set (`dependency_compile_options`), not the downstream package's. A transitive dependency is not in the set on any surface.
 
+### Project class vs. dependency class clash (ADR 0070 §3, BT-5786)
+
+A project class with the same name as a class a dependency (direct or transitive) exports is the error "Class 'X' in <file> is also defined by dependency 'pkg' (pkg@X)", checked eagerly by `beamtalk_core::semantic_analysis::check_project_dependency_collisions`. Like the stdlib-reservation check beside it, it runs in the package build's Pass 1 (`build_class_index`).
+
+| Surface | Wired | How |
+|---|---|---|
+| `build`, `check`, `test` | yes | `build_class_index` (`check_project_dependency_collisions`); `test` builds each package through `build` |
+| REPL `load_project` / compile | no | known gap, as for stdlib reservation |
+| LSP diagnostics | no | known gap, as for stdlib reservation |
+
 ### `classState:` and class-side `self.x` are compile errors (ADR 0153, BT-5152)
 
 `classState:`, `late classState:` and `self.x` (read or write) in a class method are errors, with no deprecation period. The `classState:` error is produced once, by the parser (`class_state_removed_diagnostic` in `crates/beamtalk-core/src/source_analysis/parser/declarations.rs`), which recovers past the declaration; the class-side `self.x` error is produced once by `check_class_side_self_field_access` (`semantic_analysis/validators/class_validators.rs`). Both are ordinary error diagnostics, which no `@expect` directive removes (not even `@expect type` or `@expect all`, BT-5725: `Diagnostic::is_expect_suppressible` keeps every error), so every surface reports identical text: CLI `build`/`check`/`lint`/`test`/`run`, MCP `lint`/`diagnostic_summary`, LSP diagnostics, and the REPL (`Workspace load:`, inline class definitions, the compiler port). The `class_state_removed` diagnostic-parity fixture and `tests/repl-protocol/cases/class_state_removed.btscript` pin it. The ADR 0123 "`migrateFromVN:` may not access class variables" check is gone: class-side `self.x` is rejected everywhere. The `class-state-abroad`, `class-process-ffi` and `class-var-reflection-shadowing` lints are removed on every surface: their `@expect` names and `[diagnostics]` keys are still accepted, and `@expect` reports as stale. Class-side `fieldAt:`, `fieldAt:put:`, `hasField:` and `clearField:` raise `does_not_understand` on every surface (ADR 0153, BT-5155).
