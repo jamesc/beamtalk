@@ -6,7 +6,8 @@
 // definition line (`Object subclass: Foo`) does not cut it off: the REPL
 // waits for the closing quote instead of submitting the input with a
 // "not closed before the definition" error. Each line below is one
-// continuation line (the harness trims the indentation, as the REPL does).
+// continuation line. Indentation inside the string is kept, as the REPL
+// keeps it (BT-5836).
 
 s := "doc
 Object subclass: Foo
@@ -15,10 +16,13 @@ Object subclass: Foo
 // => _
 
 s size
-// => 34
+// => 36
 
 (s lines) at: 2
 // => "Object subclass: Foo"
+
+(s lines) at: 3
+// => "  bar => 1"
 
 t := "x
 Protocol define: P
@@ -27,4 +31,4 @@ Protocol define: P
 // => _
 
 t size
-// => 37
+// => 39

@@ -169,6 +169,30 @@ pub fn leaves_string_open(source: &str) -> bool {
     probe.left_string_open
 }
 
+/// `line` as the REPL adds it to an entry whose lines so far are
+/// `entry_so_far` (empty for the first line), BT-5836.
+///
+/// Whitespace inside an open string literal is part of the string, so it is
+/// kept: leading whitespace while `entry_so_far` leaves a string open, and
+/// trailing whitespace while the entry with `line` added does. Everything
+/// else is trimmed, as REPL input always was. Commands and blank lines are
+/// still recognised on the trimmed line by the caller.
+#[must_use]
+pub fn entry_line<'a>(entry_so_far: &str, line: &'a str) -> &'a str {
+    let in_string = !entry_so_far.is_empty() && leaves_string_open(entry_so_far);
+    let line = if in_string { line } else { line.trim_start() };
+    let entry = if entry_so_far.is_empty() {
+        line.to_owned()
+    } else {
+        format!("{entry_so_far}\n{line}")
+    };
+    if leaves_string_open(&entry) {
+        line
+    } else {
+        line.trim_end()
+    }
+}
+
 /// The character the escape `\c` stands for in a string or character
 /// literal: the one escape table both share (ADR 0138, BT-5182). `\r` (CR),
 /// `\n` (LF), `\t` (TAB), `\\` (backslash), `\"` (quote), `\0` (exactly
