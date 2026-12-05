@@ -1039,7 +1039,7 @@ agent must add each one.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
-| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
