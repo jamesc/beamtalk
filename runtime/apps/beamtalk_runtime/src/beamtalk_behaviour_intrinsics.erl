@@ -541,7 +541,8 @@ on a finite stream. The fold drains the stream before the block runs, so an earl
 (which stops pulling); only `Stream` is exempt, as the one stdlib class known to
 be eager here.
 `beamtalk_collection:guard_species_rebuild/3` checks it for every receiver kind
-(BT-5770), map-backed or not; only a raw List, folded directly, skips it.
+(BT-5770), map-backed or not, except a raw List (folded directly) and an Array
+or Set (rebuilt by `from_list_like/2`).
 """.
 -spec foldsOverDoFromName(atom(), atom()) -> boolean().
 foldsOverDoFromName('Stream', 'inject:into:') ->

@@ -632,7 +632,8 @@ guard_writing_fold(Recv, Selector) ->
 %% only map-backed objects, so a non-map receiver (a tuple-backed `Tuple` or
 %% `String`, a `Binary`, an actor reference, a plain-map `Dictionary`) passes
 %% only because its class is on the allowlist. A raw List never gets here
-%% (`to_list_for_threading/2` takes it first).
+%% (`to_list_for_threading/2` takes it first), and an Array or Set skips the
+%% allowlist in the clause below (`from_list_like/2` rebuilds both).
 -spec guard_species_rebuild(term(), atom(), atom()) -> ok.
 guard_species_rebuild(#{?BT_CLASS_TAG_KEY := Tag}, _Class, _Selector) when
     Tag =:= 'Array'; Tag =:= 'Set'

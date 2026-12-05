@@ -396,7 +396,7 @@ abstract typed Value subclass: Collection(E)
   /// mix is folded pairwise with a dispatched `>` (as `Number>>max:`), so a
   /// user type's `>` and `greaterThanFromNumber:` hooks are honoured and
   /// `#(3, nil) max` raises as `3 max: nil` does. Of two equal elements the
-  /// later wins, as with `max:` (`#(3, 3.0) max` answers `3.0`, as
+  /// later wins, as with `Number>>max:` (`#(3, 3.0) max` answers `3.0`, as
   /// `3 max: 3.0` does). Raises a `#beamtalk_error` on an empty collection —
   /// there is no maximum of nothing.
   ///
@@ -411,8 +411,8 @@ abstract typed Value subclass: Collection(E)
   /// All numbers, all Strings or all Symbols compare natively. Any other
   /// mix is folded pairwise with a dispatched `<` (as `Number>>min:`), so a
   /// user type's `<` and `lessThanFromNumber:` hooks are honoured. Of two
-  /// equal elements the later wins, as with `min:` (`#(3, 3.0) min` answers
-  /// `3.0`). Raises a `#beamtalk_error` on an empty collection.
+  /// equal elements the later wins, as with `Number>>min:` (`#(3, 3.0) min`
+  /// answers `3.0`). Raises a `#beamtalk_error` on an empty collection.
   ///
   /// ## Examples
   /// ```beamtalk

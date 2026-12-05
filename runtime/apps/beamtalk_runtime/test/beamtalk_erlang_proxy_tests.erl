@@ -2519,7 +2519,9 @@ function_clause_in_recursive_call_to_target_is_reported_at_head_test() ->
 %% refuses those modules), and `/10` takes `none` in its ninth slot, answering
 %% exactly what `/8` does (here a binary `badarg` that retries with a charlist).
 ffi_call_raised_has_no_snapshot_slot_test() ->
-    ?assertNot(erlang:function_exported(beamtalk_erlang_proxy, ffi_call_raised, 9)),
+    Exports = beamtalk_erlang_proxy:module_info(exports),
+    ?assertNot(lists:member({ffi_call_raised, 9}, Exports)),
+    ?assert(lists:member({ffi_call_raised, 10}, Exports)),
     Args = [<<"bt5159_legacy">>],
     Raise = fun(Call) ->
         try
