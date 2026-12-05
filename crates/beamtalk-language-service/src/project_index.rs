@@ -909,6 +909,46 @@ impl ProjectIndex {
                 .all(|(a, b)| protocol_eq_ignoring_span(a, b))
     }
 
+    /// Whether `file`'s current interface declares a name `baseline` lacks:
+    /// a class, a type alias, a protocol, or a selector (instance or class
+    /// side) on one of its classes (BT-5731). Only additions count, so a
+    /// name parser error recovery dropped does not; a rename does (the new
+    /// name is an addition). `None` counts as exporting nothing.
+    #[must_use]
+    pub fn file_interface_adds_names(
+        &self,
+        file: &Utf8PathBuf,
+        baseline: Option<&FileInterface>,
+    ) -> bool {
+        let empty = FileInterface::default();
+        let base = baseline.unwrap_or(&empty);
+        let Some(view) = self.interface_view(file) else {
+            return false;
+        };
+        let has_new_selector =
+            |now: &[beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo],
+             before: &[beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo]| {
+                now.iter()
+                    .any(|m| !before.iter().any(|b| b.selector == m.selector))
+            };
+        view.classes.iter().any(|class| {
+            base.classes
+                .iter()
+                .find(|b| b.name == class.name)
+                .is_none_or(|b| {
+                    has_new_selector(&class.methods, &b.methods)
+                        || has_new_selector(&class.class_methods, &b.class_methods)
+                })
+        }) || view
+            .aliases
+            .iter()
+            .any(|(name, ..)| !base.aliases.iter().any(|(b, ..)| b == *name))
+            || view
+                .protocols
+                .iter()
+                .any(|p| !base.protocols.iter().any(|b| b.name == p.name))
+    }
+
     /// The borrowed parts of `file`'s interface, sorted by name; shared by
     /// [`Self::file_interface`] and [`Self::file_interface_matches`].
     fn interface_view(&self, file: &Utf8PathBuf) -> Option<InterfaceView<'_>> {

@@ -45,8 +45,10 @@ pub(in crate::server) struct InterfaceBaseline {
     diverged_while_broken: bool,
 }
 
-/// Startup preload panics after which the server stops retrying (BT-5188).
-const MAX_STARTUP_PRELOAD_FAILURES: u32 = 3;
+/// Failed preload attempts after which the server stops retrying: the
+/// startup preload (BT-5188) and each package root discovered from an open
+/// file (BT-5731).
+pub(in crate::server) const MAX_PRELOAD_FAILURES: u32 = 3;
 
 const DIAGNOSTIC_DEBOUNCE_DURATION: std::time::Duration = std::time::Duration::from_millis(150);
 
@@ -220,7 +222,7 @@ impl Backend {
     /// republished: the publishes skipped while the load ran would otherwise
     /// be lost. After a panic the config is put back so the next `did_open`
     /// retries the load ([`Self::retry_startup_preload_if_pending`]), up to
-    /// [`MAX_STARTUP_PRELOAD_FAILURES`] times.
+    /// [`MAX_PRELOAD_FAILURES`] times.
     pub(in crate::server) async fn run_startup_preload_contained(&self, config: PreloadConfig) {
         let outcome = AssertUnwindSafe(self.run_startup_preload(config.clone()))
             .catch_unwind()
@@ -231,7 +233,7 @@ impl Backend {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 + 1;
             let msg = panic_message(payload.as_ref());
-            if failures < MAX_STARTUP_PRELOAD_FAILURES {
+            if failures < MAX_PRELOAD_FAILURES {
                 tracing::error!(
                     panic = %msg,
                     failures,
@@ -315,8 +317,10 @@ impl Backend {
 
     /// [`Self::ensure_package_root_loaded`], containing a panic (BT-5188):
     /// the root's guards clear the preload flag and unregister the root (so
-    /// the next `did_open` under it retries), and the open files are
-    /// republished, since publishes skipped during the load are lost.
+    /// the next `did_open` under it retries, up to [`MAX_PRELOAD_FAILURES`]
+    /// times — BT-5731), and the open files are republished, since publishes
+    /// skipped during the load are lost. A root given up on is reported to
+    /// the user once.
     async fn ensure_package_root_loaded_contained(&self, path: &camino::Utf8PathBuf) {
         let outcome = AssertUnwindSafe(self.ensure_package_root_loaded(path))
             .catch_unwind()
@@ -325,9 +329,22 @@ impl Backend {
             tracing::error!(
                 panic = %panic_message(payload.as_ref()),
                 path = %path,
-                "package root preload panicked; retrying on the next file opened under it"
+                "package root preload panicked"
             );
             self.republish_open_diagnostics().await;
+        }
+        let gave_up = self.root_preload_failures.lock_recover().take_unannounced();
+        for root in gave_up {
+            self.client
+                .show_message(
+                    tower_lsp::lsp_types::MessageType::WARNING,
+                    format!(
+                        "Beamtalk: the package at {} could not be indexed after {MAX_PRELOAD_FAILURES} attempts; \
+                         cross-file results under it may be incomplete. It is retried when a file under it changes.",
+                        root.display()
+                    ),
+                )
+                .await;
         }
     }
 
@@ -413,12 +430,16 @@ impl Backend {
     /// interface, recording it as the new baseline if so (BT-5188). Call with
     /// the service locked, right after indexing the file's new text.
     ///
-    /// While the file has a parse error the answer is "no": error recovery
-    /// can drop declarations, so a pause mid-typing must not re-analyse every
-    /// other open file. The baseline is kept, and if recovery made the
-    /// interface differ from it, clearing the error re-checks the other files
-    /// once (they may have been checked against the recovered interface in
-    /// the meantime). The comparison is by reference; only an actual change
+    /// While the file has a parse error, only an *addition* counts (BT-5731):
+    /// a class, alias, protocol or selector the baseline lacks — adding or
+    /// renaming a class in a file that does not parse yet. The other files
+    /// are re-checked against the recovered interface, which becomes the
+    /// baseline. A pure loss is not acted on: error recovery can drop
+    /// declarations, so a pause mid-typing must not re-analyse every other
+    /// open file. The baseline is kept, and if recovery made the interface
+    /// differ from it, clearing the error re-checks the other files once
+    /// (they may have been checked against the recovered interface in the
+    /// meantime). The comparison is by reference; only an actual change
     /// clones the new interface. A file with no baseline (an edit that raced
     /// its open) gets the current interface as its baseline, and no change.
     fn interface_changed_since_baseline(
@@ -439,7 +460,11 @@ impl Backend {
             return false;
         };
         let unchanged = index.file_interface_matches(path, base.interface.as_ref());
-        if svc.has_parse_errors(path) {
+        // An addition falls through: the recovered interface is what the
+        // other files get re-checked against, so it is the new baseline.
+        if svc.has_parse_errors(path)
+            && (unchanged || !index.file_interface_adds_names(path, base.interface.as_ref()))
+        {
             base.diverged_while_broken |= !unchanged;
             return false;
         }

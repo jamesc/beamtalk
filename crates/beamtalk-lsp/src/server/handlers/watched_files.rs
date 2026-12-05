@@ -118,6 +118,11 @@ impl Backend {
             let Some(path) = uri_to_path(&event.uri) else {
                 continue;
             };
+            // BT-5731: a package root given up on is retried once its files
+            // change.
+            self.root_preload_failures
+                .lock_recover()
+                .forget_under(path.as_std_path());
             match path.file_name() {
                 Some("beamtalk.toml") => manifest_changed = true,
                 _ if path.extension() == Some("bt") && !open.contains(&path) => {

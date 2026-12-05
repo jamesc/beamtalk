@@ -10,6 +10,7 @@ use super::config::{
 };
 use super::convert::{offset_to_position, position_to_offset, uri_to_path};
 use super::flush::flush_event_listener;
+use super::handlers::MAX_PRELOAD_FAILURES;
 use super::nav::{bt_locations_to_lsp, runtime_site_to_lsp_location};
 use super::range_format::{format_range_edits, log_format_refusal};
 use super::reload::{
@@ -18,7 +19,7 @@ use super::reload::{
 use super::{Backend, FetchContentParams, FetchContentResult, LoadedTypeCache};
 use crate::server::lock::LockRecover;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::runtime::{
@@ -59,6 +60,7 @@ impl Backend {
             interface_baselines: Mutex::new(HashMap::new()),
             preload_config: Mutex::new(None),
             startup_preload_failures: std::sync::atomic::AtomicU32::new(0),
+            root_preload_failures: Mutex::new(RootPreloadFailures::default()),
             stdlib_paths: Arc::clone(&publisher.stdlib_paths),
             rename_caps: Mutex::new(super::handlers::RenameClientCaps::default()),
             workspace_roots: Mutex::new(Vec::new()),
@@ -879,6 +881,10 @@ impl Backend {
         let Some(root) = package_root_for_file(path.as_std_path()) else {
             return;
         };
+        if self.root_preload_failures.lock_recover().gave_up_on(&root) {
+            // BT-5731: a file under it changing on disk lifts this.
+            return;
+        }
         {
             // Check-and-insert under one lock so concurrent `did_open`s for
             // files of the same package load it exactly once. A second opener
@@ -902,6 +908,7 @@ impl Backend {
         let mut preload_guard = PreloadGuard::begin(&self.service);
         let mut unregister = UnregisterRootOnDrop {
             roots: &self.workspace_roots,
+            failures: &self.root_preload_failures,
             root: Some(root.clone()),
         };
         let all_roots = self.workspace_roots_snapshot();
@@ -953,6 +960,7 @@ impl Backend {
         self.load_type_cache(&all_roots).await;
         self.load_diagnostics_table(&all_roots).await;
         unregister.root = None; // load succeeded: keep the root registered
+        self.root_preload_failures.lock_recover().forget(&root);
         preload_guard.finish();
         drop(root_load_guard);
         debug!(
@@ -1544,6 +1552,8 @@ impl Drop for PreloadGuard {
 /// (`root = None`), so a failed or panicked load is retried on the next open.
 struct UnregisterRootOnDrop<'a> {
     roots: &'a Mutex<Vec<PathBuf>>,
+    /// Where an unfinished load (a failed walk or a panic) is counted.
+    failures: &'a Mutex<RootPreloadFailures>,
     root: Option<PathBuf>,
 }
 
@@ -1551,6 +1561,57 @@ impl Drop for UnregisterRootOnDrop<'_> {
     fn drop(&mut self) {
         if let Some(root) = self.root.take() {
             self.roots.lock_recover().retain(|r| r != &root);
+            self.failures.lock_recover().record_failure(root);
         }
+    }
+}
+
+/// Failed loads of package roots discovered from open files (BT-5731).
+///
+/// A root whose load fails is retried on the next `did_open` under it until
+/// it has failed [`MAX_PRELOAD_FAILURES`] times — the startup preload's cap.
+/// After that the server gives up on it until a file under it changes on
+/// disk ([`Self::forget_under`]), so a deterministic failure does not redo
+/// the whole-root walk and republish every open file on every open.
+#[derive(Debug, Default)]
+pub(in crate::server) struct RootPreloadFailures {
+    counts: HashMap<PathBuf, u32>,
+    /// Roots given up on whose notice has not been shown yet.
+    unannounced: Vec<PathBuf>,
+}
+
+impl RootPreloadFailures {
+    fn record_failure(&mut self, root: PathBuf) {
+        let count = self.counts.entry(root.clone()).or_insert(0);
+        *count += 1;
+        if *count == MAX_PRELOAD_FAILURES {
+            tracing::error!(
+                root = %root.display(),
+                failures = *count,
+                "package root could not be indexed; not retrying until a file under it changes"
+            );
+            self.unannounced.push(root);
+        }
+    }
+
+    fn gave_up_on(&self, root: &Path) -> bool {
+        self.counts
+            .get(root)
+            .is_some_and(|&n| n >= MAX_PRELOAD_FAILURES)
+    }
+
+    fn forget(&mut self, root: &Path) {
+        self.counts.remove(root);
+    }
+
+    /// Clears the failure count of every root containing `path`, so the next
+    /// `did_open` under it tries again.
+    pub(in crate::server) fn forget_under(&mut self, path: &Path) {
+        self.counts.retain(|root, _| !path.starts_with(root));
+    }
+
+    /// The roots given up on since the last call.
+    pub(in crate::server) fn take_unannounced(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.unannounced)
     }
 }

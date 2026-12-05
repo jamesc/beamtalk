@@ -441,3 +441,188 @@ async fn opening_many_files_republishes_linearly() {
         2 * N
     );
 }
+
+/// Whether the last publish for `uri` in `messages` reports `Unresolved
+/// class` for `class`; `None` if `uri` was not published.
+fn last_publish_flags_unresolved(
+    messages: &[tower_lsp::jsonrpc::Request],
+    uri: &Url,
+    class: &str,
+) -> Option<bool> {
+    messages
+        .iter()
+        .rev()
+        .filter_map(published)
+        .find(|p| &p.uri == uri)
+        .map(|p| {
+            p.diagnostics
+                .iter()
+                .any(|d| d.message.contains("Unresolved class") && d.message.contains(class))
+        })
+}
+
+/// BT-5731: adding a class to a file that still has a parse error re-checks
+/// the other open files, so one that referenced the missing class loses its
+/// `Unresolved class` diagnostic without waiting for the file to parse.
+#[tokio::test]
+async fn class_added_to_a_broken_file_rechecks_other_files() {
+    let root = unique_temp_dir("bt-5731-broken-add");
+    fs::create_dir_all(root.join("src")).expect("src");
+    let a = root.join("src").join("a.bt");
+    let b = root.join("src").join("b.bt");
+    let a_src = "Object subclass: Foo\n  go => 1\n";
+    let b_src = "Object subclass: User\n\n  make => Bar new\n";
+    fs::write(&a, a_src).expect("a");
+    fs::write(&b, b_src).expect("b");
+    let (a_uri, b_uri) = (
+        Url::from_file_path(&a).expect("uri"),
+        Url::from_file_path(&b).expect("uri"),
+    );
+    let (service, mut feed) = service_with_feed(&root).await;
+    let backend: &Backend = service.inner();
+    real_did_open(backend, a_uri.clone(), a_src).await;
+    real_did_open(backend, b_uri.clone(), b_src).await;
+    let opened = collect(&mut feed, Duration::from_secs(1)).await;
+    assert_eq!(
+        last_publish_flags_unresolved(&opened, &b_uri, "Bar"),
+        Some(true),
+        "b.bt starts with Bar unresolved"
+    );
+
+    // Bar is declared, but its method body is still half-typed.
+    backend
+        .did_change(replace_text(
+            &a_uri,
+            2,
+            "Object subclass: Foo\n  go => 1\n\nObject subclass: Bar\n  run => (2 +\n",
+        ))
+        .await;
+    assert!(
+        backend
+            .service
+            .lock_recover()
+            .has_parse_errors(&Utf8PathBuf::from_path_buf(a.clone()).expect("utf8")),
+        "the edit must really be a parse error"
+    );
+    let after = collect(&mut feed, Duration::from_secs(1)).await;
+    assert_eq!(
+        last_publish_flags_unresolved(&after, &b_uri, "Bar"),
+        Some(false),
+        "b.bt is re-checked and Bar now resolves"
+    );
+}
+
+/// BT-5731: renaming a class in a file that still has a parse error
+/// re-checks the other open files, so one that uses the old name reports it
+/// unresolved.
+#[tokio::test]
+async fn class_renamed_in_a_broken_file_rechecks_other_files() {
+    let root = unique_temp_dir("bt-5731-broken-rename");
+    fs::create_dir_all(root.join("src")).expect("src");
+    let a = root.join("src").join("a.bt");
+    let b = root.join("src").join("b.bt");
+    let a_src = "Object subclass: Foo\n  go => 1\n";
+    let b_src = "Object subclass: User\n\n  make => Foo new\n";
+    fs::write(&a, a_src).expect("a");
+    fs::write(&b, b_src).expect("b");
+    let (a_uri, b_uri) = (
+        Url::from_file_path(&a).expect("uri"),
+        Url::from_file_path(&b).expect("uri"),
+    );
+    let (service, mut feed) = service_with_feed(&root).await;
+    let backend: &Backend = service.inner();
+    real_did_open(backend, a_uri.clone(), a_src).await;
+    real_did_open(backend, b_uri.clone(), b_src).await;
+    let opened = collect(&mut feed, Duration::from_secs(1)).await;
+    assert_eq!(
+        last_publish_flags_unresolved(&opened, &b_uri, "Foo"),
+        Some(false),
+        "b.bt starts with Foo resolved"
+    );
+
+    backend
+        .did_change(replace_text(
+            &a_uri,
+            2,
+            "Object subclass: Renamed\n  go => (1 +\n",
+        ))
+        .await;
+    assert!(
+        backend
+            .service
+            .lock_recover()
+            .has_parse_errors(&Utf8PathBuf::from_path_buf(a.clone()).expect("utf8")),
+        "the edit must really be a parse error"
+    );
+    let after = collect(&mut feed, Duration::from_secs(1)).await;
+    assert_eq!(
+        last_publish_flags_unresolved(&after, &b_uri, "Foo"),
+        Some(true),
+        "b.bt is re-checked and the old name no longer resolves"
+    );
+}
+
+/// BT-5731: a package root whose load keeps panicking is retried at most
+/// [`MAX_PRELOAD_FAILURES`] times; after that the user is told once and
+/// further opens under it do not walk it again, until a file under it
+/// changes on disk.
+#[tokio::test]
+async fn package_root_preload_failures_are_bounded_until_its_files_change() {
+    use crate::server::handlers::MAX_PRELOAD_FAILURES;
+
+    let temp = unique_temp_dir("bt-5731-root-bounded");
+    let workspace = temp.join("source");
+    let (pkg, a, b) = package_with_two_files("bt-5731-root-bounded-pkg");
+    let pkg_in_ws = workspace.join("pkg");
+    fs::create_dir_all(&workspace).expect("workspace");
+    fs::rename(&pkg, &pkg_in_ws).expect("move package under workspace");
+    let a = pkg_in_ws.join(a.strip_prefix(&pkg).expect("a under pkg"));
+    let b = pkg_in_ws.join(b.strip_prefix(&pkg).expect("b under pkg"));
+    let a_uri = Url::from_file_path(&a).expect("uri");
+    let a_src = "Object subclass: User\n\n  make => Helper new\n";
+    let (service, mut feed) = service_with_feed(&workspace).await;
+    let backend: &Backend = service.inner();
+    let shown = |messages: &[tower_lsp::jsonrpc::Request]| {
+        messages
+            .iter()
+            .filter(|n| n.method() == "window/showMessage")
+            .count()
+    };
+
+    // A deterministic failure: every attempt panics.
+    let mut notices = 0;
+    for _ in 0..MAX_PRELOAD_FAILURES {
+        backend
+            .panic_next_preload
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        real_did_open(backend, a_uri.clone(), a_src).await;
+        notices += shown(&collect(&mut feed, Duration::from_millis(300)).await);
+    }
+    assert_eq!(notices, 1, "giving up on the root is reported once");
+
+    // The next open does not walk the root again, though it would now
+    // succeed.
+    real_did_open(backend, a_uri.clone(), a_src).await;
+    assert!(
+        !backend.workspace_roots_snapshot().contains(&pkg_in_ws),
+        "a root given up on is not registered again"
+    );
+    assert!(!is_indexed(backend, &b), "nor walked again");
+
+    // A change under the root lifts it.
+    backend
+        .did_change_watched_files(DidChangeWatchedFilesParams {
+            changes: vec![FileEvent {
+                uri: Url::from_file_path(&b).expect("uri"),
+                typ: FileChangeType::CHANGED,
+            }],
+        })
+        .await;
+    real_did_open(backend, a_uri, a_src).await;
+    assert!(
+        backend.workspace_roots_snapshot().contains(&pkg_in_ws),
+        "the root is retried after its files change"
+    );
+    assert!(is_indexed(backend, &b), "and loads");
+    let _ = fs::remove_dir_all(&temp);
+}
