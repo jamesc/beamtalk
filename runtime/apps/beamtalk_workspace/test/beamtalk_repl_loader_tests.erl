@@ -1531,6 +1531,127 @@ t_recheck_partial_install_rolls_back(Proj) ->
         meck:unload(beamtalk_repl_loader_reload)
     end.
 
+%% BT-5840: as `t_recheck_partial_install_rolls_back/1`, but A's rollback
+%% fails too, so A may be left on the reloaded protocol. The warning must not
+%% say A kept the old provisions: it names A apart, and says B kept them.
+t_recheck_unrestored_class_is_named(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt5840P" ++ N,
+    AName = "Bt5840A" ++ N,
+    BName = "Bt5840B" ++ N,
+    Proto = fun(Text) ->
+        "Protocol define: " ++ PName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
+    end,
+    User = fun(Name) ->
+        list_to_binary("Value subclass: " ++ Name ++ "\n  uses: " ++ PName ++ "\n")
+    end,
+    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
+    AFile = AName ++ ".bt",
+    BFile = BName ++ ".bt",
+    APath = write_bt(Proj, AFile, User(AName)),
+    BPath = write_bt(Proj, BFile, User(BName)),
+    {ok, AClasses, State2} = beamtalk_repl_loader:handle_load(APath, State1),
+    {ok, BClasses, _State3} = beamtalk_repl_loader:handle_load(BPath, State2),
+    ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
+    %% A installs against v1; its second install (the rollback) fails. B's
+    %% first install (against v1) fails; its rollback succeeds.
+    Installs = counters:new(2, []),
+    meck:new(beamtalk_repl_loader_reload, [passthrough]),
+    meck:expect(beamtalk_repl_loader_reload, install_reload_result, fun(Compiled, LoadPath) ->
+        Nth = fun(Ix) ->
+            counters:add(Installs, Ix, 1),
+            counters:get(Installs, Ix)
+        end,
+        case filename:basename(LoadPath) of
+            AFile ->
+                case Nth(1) of
+                    1 -> meck:passthrough([Compiled, LoadPath]);
+                    _ -> {error, {injected_fault, rollback}}
+                end;
+            BFile ->
+                case Nth(2) of
+                    1 -> {error, {injected_fault, not_purged}};
+                    _ -> meck:passthrough([Compiled, LoadPath])
+                end;
+            _ ->
+                meck:passthrough([Compiled, LoadPath])
+        end
+    end),
+    Classes = AClasses ++ BClasses,
+    Result = {ok, Classes, State2},
+    try
+        {Rechecked, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
+        end),
+        ?assertEqual(Result, Rechecked),
+        ?assertMatch([_], Warnings),
+        [Warning] = Warnings,
+        ABin = list_to_binary(AName),
+        BBin = list_to_binary(BName),
+        PBin = list_to_binary(PName),
+        assert_contains(Warning, [
+            <<"Loaded, but ", BBin/binary, " kept the old provisions of ", PBin/binary>>,
+            <<ABin/binary, " could not be rolled back and may run the reloaded provisions of ",
+                PBin/binary>>
+        ]),
+        ?assertEqual(nomatch, binary:match(Warning, <<ABin/binary, ", ">>))
+    after
+        meck:unload(beamtalk_repl_loader_reload)
+    end.
+
+%% BT-5841: a recheck that cannot take its locks in order (the caller holds a
+%% class lock sorting after them, and another edit holds the class) is
+%% skipped. When the protocol the class uses changed since the load compiled,
+%% the skip is reported; when it did not, the load is silent.
+t_recheck_skipped_for_busy_lock_warns(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt5841P" ++ N,
+    UName = "Bt5841User" ++ N,
+    Proto = fun(Text) ->
+        "Protocol define: " ++ PName ++ "\n  greet -> String => \"" ++ Text ++ "\"\n"
+    end,
+    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(Proto("v0"))),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
+    UPath = write_bt(
+        Proj,
+        UName ++ ".bt",
+        list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
+    ),
+    {ok, Classes, State2} = beamtalk_repl_loader:handle_load(UPath, State1),
+    Result = {ok, Classes, State2},
+    Recheck = fun() ->
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_workspace_class_lock:with_class(<<"ZzzBt5841Caller">>, fun() ->
+                beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
+            end)
+        end)
+    end,
+    Holder = hold_class_lock(list_to_binary(UName)),
+    try
+        %% Nothing changed: skipped silently.
+        ?assertEqual({Result, []}, Recheck()),
+        %% P changed since the snapshot: the skip is reported.
+        ok = beamtalk_workspace_meta:set_protocol_source(
+            list_to_binary(PName), Proto("v1"), PPath
+        ),
+        {Rechecked, Warnings} = Recheck(),
+        ?assertEqual(Result, Rechecked),
+        ?assertMatch([_], Warnings),
+        [Warning] = Warnings,
+        assert_contains(Warning, [
+            <<"Loaded, but ", (list_to_binary(UName))/binary,
+                " may not have the current provisions of ", (list_to_binary(PName))/binary>>,
+            <<"`ClassName reload`">>
+        ])
+    after
+        Holder ! release
+    end.
+
 %% BT-5776: a `load-source` whose recheck cannot move the new class to the
 %% reloaded protocol says so in its reply, not only in the log. P is at v1,
 %% which provides `greet` as Q does; the load compiles against a snapshot that
@@ -2161,6 +2282,10 @@ loader_integration_test_() ->
                 {timeout, 60, fun() -> t_remove_from_system_busy_is_structured() end}},
             {"a recheck whose second install fails rolls the first back (BT-5749)",
                 {timeout, 180, fun() -> t_recheck_partial_install_rolls_back(Proj) end}},
+            {"a recheck warning names a class whose rollback failed apart (BT-5840)",
+                {timeout, 180, fun() -> t_recheck_unrestored_class_is_named(Proj) end}},
+            {"a recheck skipped for a busy lock reports a changed protocol (BT-5841)",
+                {timeout, 180, fun() -> t_recheck_skipped_for_busy_lock_warns(Proj) end}},
             {"a load-source whose recheck clashes reports a warning (BT-5776)",
                 {timeout, 180, fun() -> t_recheck_clash_warns_on_load_source(Proj) end}},
             {"edit entry points that cannot take a busy lock in order answer a structured error (BT-5749)",
