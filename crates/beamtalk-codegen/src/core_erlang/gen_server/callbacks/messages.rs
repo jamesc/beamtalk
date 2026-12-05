@@ -739,6 +739,8 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// 'handle_info'/2 = fun (Msg, State) ->
+    ///     let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
+    ///     %% (pending-actions wrap elided)
     ///     case call 'beamtalk_actor':'handle_linked_exit'(Msg, State) of
     ///         <'pass'> when 'true' ->
     ///             case call 'Module':'safe_dispatch'('handleInfo:', [Msg], State) of

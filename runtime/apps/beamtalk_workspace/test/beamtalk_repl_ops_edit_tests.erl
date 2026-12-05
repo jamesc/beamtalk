@@ -76,7 +76,9 @@ edit_ops_test_() ->
         {"a compiled actor's handleInfo: after an authored message records repl (BT-5842)",
             {timeout, 60, fun handle_info_edit_after_authored_message_records_repl/0}},
         {"a continueWith: step keeps its message's author (BT-5842)",
-            {timeout, 60, fun continuation_edit_records_session_author/0}}
+            {timeout, 60, fun continuation_edit_records_session_author/0}},
+        {"a compiled actor's terminate: after an authored stop records repl (BT-5842)",
+            {timeout, 60, fun terminate_edit_after_authored_stop_records_repl/0}}
     ]}.
 
 setup() ->
@@ -806,6 +808,24 @@ handle_info_edit_after_authored_message_records_repl() ->
                 Session,
                 <<"p := EditOpsInfoPatcher spawn. p ping. p pid send: #go. p ping. p stop">>
             ),
+            ?assertEqual([<<"repl">>], recorded_authors(Name))
+        end)
+    end).
+
+%% A shutdown is no session's message: `terminate:` runs without the author of
+%% the `stop` (or any earlier message) that led to it, so its edit records `repl`.
+terminate_edit_after_authored_stop_records_repl() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsTermAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Actor subclass: EditOpsTermPatcher\n  ping => 1\n  terminate: _reason => ",
+                    Name/binary, " removeSelector: #v">>
+            ),
+            eval_ok(Session, <<"p := EditOpsTermPatcher spawn. p ping. p stop">>),
             ?assertEqual([<<"repl">>], recorded_authors(Name))
         end)
     end).

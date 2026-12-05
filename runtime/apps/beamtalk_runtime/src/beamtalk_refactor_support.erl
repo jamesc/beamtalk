@@ -385,8 +385,10 @@ take_changelog_warnings() ->
 %% BT-5842: an actor message sent on behalf of that session carries the author
 %% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the
 %% session `fork`s. The receiving process holds it under
-%% `?PROPAGATED_AUTHOR_KEY' while it handles that message, so an edit an actor
-%% makes because of the session's message records the session's user.
+%% `?PROPAGATED_AUTHOR_KEY' through the callback that handles that message and
+%% the `continueWith:' steps it queues, until the next callback a new message
+%% (or a shutdown) starts clears it, so an edit an actor makes because of the
+%% session's message records the session's user.
 -spec current_author_context() -> {binary(), human | agent}.
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of

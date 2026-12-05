@@ -121,11 +121,15 @@ impl CoreErlangGenerator {
     ///
     /// This calls the `terminate` method if defined.
     /// Instance tracking cleanup is automatic via process monitor.
+    /// It first drops the session author an earlier message carried in
+    /// (BT-5842): a shutdown is no session's message.
     ///
     /// # Generated Code
     ///
     /// ```erlang
     /// 'terminate'/2 = fun (Reason, State) ->
+    ///     let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
+    ///     %% (lifecycle stop telemetry elided)
     ///     %% Call terminate: method if defined — exceptions must not prevent shutdown
     ///     let Self = call 'beamtalk_actor':'make_self'(State) in
     ///     let _TermDisp = try call 'module':'dispatch'('terminate:', [Reason], Self, State)
