@@ -64,10 +64,8 @@ where
         match ws.next().await {
             Some(Ok(Message::Text(text))) => return Ok(text.to_string()),
             Some(Ok(Message::Close(frame))) => {
-                let too_big = frame.is_some_and(|f| {
-                    u16::from(f.code) == crate::frame_limit::CLOSE_MESSAGE_TOO_BIG
-                });
-                return Err(if too_big {
+                let code = frame.map(|f| u16::from(f.code));
+                return Err(if crate::frame_limit::is_message_too_big(code) {
                     ReadError::TooLarge
                 } else {
                     ReadError::Closed

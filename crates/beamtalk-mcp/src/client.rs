@@ -482,8 +482,12 @@ impl ReplClient {
             match tokio::time::timeout(REPL_IO_TIMEOUT, io_future).await {
                 Ok(Ok(resp)) => return Ok(resp),
                 Ok(Err(e)) => {
-                    // Don't retry on parse/deserialization errors — reconnecting won't help
-                    if e.starts_with("Failed to parse") || e.starts_with("Failed to deserialize") {
+                    // Don't retry on parse/deserialization errors, or a 1009 close
+                    // (BT-5780) — reconnecting won't help.
+                    if e.starts_with("Failed to parse")
+                        || e.starts_with("Failed to deserialize")
+                        || e == frame_limit::request_too_large_message(None)
+                    {
                         return Err(e);
                     }
                     if attempt == 0 {
@@ -1062,7 +1066,16 @@ where
             .map_err(|e| e.to_string())
     };
     let recv = async |ws: &mut tokio_tungstenite::WebSocketStream<S>| {
-        read_text_message_with_timeout(ws, REPL_IO_TIMEOUT).await
+        read_text_message_with_timeout(ws, REPL_IO_TIMEOUT)
+            .await
+            .map_err(|e| {
+                // A 1009 here is the pre-auth frame cap, not the request limit.
+                if e == frame_limit::request_too_large_message(None) {
+                    HANDSHAKE_FRAME_TOO_BIG.to_string()
+                } else {
+                    e
+                }
+            })
     };
     match nonce {
         Some(nonce) => {
@@ -1169,6 +1182,11 @@ where
     )
     .await
 }
+
+/// A 1009 close during the auth handshake: the workspace's pre-auth frame cap
+/// (BT-5066), not the post-auth request limit.
+const HANDSHAKE_FRAME_TOO_BIG: &str =
+    "the workspace refused an auth handshake frame as too big (close 1009)";
 
 /// Read the next text message from a WebSocket stream.
 async fn read_text_message<S>(

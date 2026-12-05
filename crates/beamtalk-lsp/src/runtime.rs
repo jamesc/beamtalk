@@ -915,8 +915,9 @@ async fn read_text(ws: &mut WsStream) -> Result<String, String> {
             ws_client::ReadError::Closed => {
                 "workspace closed websocket during handshake".to_string()
             }
+            // The pre-auth frame cap (BT-5066), not the request limit.
             ws_client::ReadError::TooLarge => {
-                beamtalk_repl_protocol::frame_limit::request_too_large_message(None)
+                "workspace refused a handshake frame as too big (close 1009)".to_string()
             }
             ws_client::ReadError::Ended => "websocket stream ended during handshake".to_string(),
             ws_client::ReadError::Failed(e) => format!("websocket read failed: {e}"),

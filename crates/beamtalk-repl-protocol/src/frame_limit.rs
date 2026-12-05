@@ -20,6 +20,13 @@ pub const MAX_REQUEST_FRAME_BYTES: usize = 1_048_576;
 /// frame over [`MAX_REQUEST_FRAME_BYTES`].
 pub const CLOSE_MESSAGE_TOO_BIG: u16 = 1009;
 
+/// Whether a close with `code` (`None`: a close frame without one) is the
+/// workspace refusing a frame over [`MAX_REQUEST_FRAME_BYTES`].
+#[must_use]
+pub fn is_message_too_big(code: Option<u16>) -> bool {
+    code == Some(CLOSE_MESSAGE_TOO_BIG)
+}
+
 /// The error for a request over [`MAX_REQUEST_FRAME_BYTES`]: what was too
 /// large, the limit, and what to do instead. `size` is the request's size in
 /// bytes when known (a 1009 close from the workspace does not say).
@@ -30,9 +37,10 @@ pub fn request_too_large_message(size: Option<usize>) -> String {
         None => "Request too large".to_string(),
     };
     format!(
-        "{what}; the workspace accepts at most {MAX_REQUEST_FRAME_BYTES} bytes (1 MiB) per \
+        "{what}; the workspace accepts at most {MAX_REQUEST_FRAME_BYTES} bytes ({} KiB) per \
          request. Nothing was run. Split the code into smaller requests, or put it in a \
-         source file and load that instead."
+         source file and load that instead.",
+        MAX_REQUEST_FRAME_BYTES / 1024
     )
 }
 
@@ -88,5 +96,13 @@ mod tests {
             "{err}"
         );
         assert!(err.contains(&MAX_REQUEST_FRAME_BYTES.to_string()), "{err}");
+        assert!(err.contains("(1024 KiB)"), "{err}");
+    }
+
+    #[test]
+    fn only_close_code_1009_is_too_big() {
+        assert!(is_message_too_big(Some(1009)));
+        assert!(!is_message_too_big(Some(1000)));
+        assert!(!is_message_too_big(None));
     }
 }
