@@ -513,10 +513,17 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 
 ## Collision Detection
 
-Beamtalk prevents silent class name shadowing. The compiler checks for collisions at two levels:
+Beamtalk prevents silent class name shadowing. The compiler checks for collisions at three levels:
 
 1. **Cross-package collisions:** Two dependencies exporting the same class name is an error at the use site, resolvable with qualified names.
 2. **Stdlib reservation:** Dependency classes cannot shadow stdlib names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.). A dependency exporting a reserved name triggers a compile error.
+3. **Project vs. dependency:** A class your package defines cannot share its name with a class any dependency (direct or transitive) exports. A running system has one class per name, so one would silently replace the other. This is checked eagerly — `beamtalk build`, `check` and `test` fail even if no code references the name:
+
+   ```text
+   error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+     help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+   ```
 
 ## Transitive Dependencies
 
