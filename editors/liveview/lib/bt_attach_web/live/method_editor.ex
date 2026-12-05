@@ -407,7 +407,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
       save_result: if(warnings, do: saved <> " — " <> Enum.join(warnings, "; "), else: saved),
       save_error: nil,
       flush_result: nil,
-      flush_error: nil
+      flush_error: nil,
+      reload_warning: nil
     )
     |> compile_clean(tab_id, source)
     |> promote_new_method_tab(tab_id, saved_class, selector)
@@ -449,7 +450,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
               save_result: "Compiled #{tab.class}",
               save_error: nil,
               flush_result: nil,
-              flush_error: nil
+              flush_error: nil,
+              reload_warning: nil
             )
             |> compile_clean(tab.id, source)
             |> WorkspaceLive.assign_changes()
@@ -503,7 +505,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
               save_result: "Saved #{module}.erl",
               save_error: nil,
               flush_result: nil,
-              flush_error: nil
+              flush_error: nil,
+              reload_warning: nil
             )
             |> compile_clean(tab.id, source)
             |> update_native_view_content(tab.id, source)
@@ -868,7 +871,13 @@ defmodule BtAttachWeb.Live.MethodEditor do
   def sync_active(socket, tab) do
     socket
     |> sync_active_fields(tab)
-    |> assign(save_result: nil, save_error: nil, flush_result: nil, flush_error: nil)
+    |> assign(
+      save_result: nil,
+      save_error: nil,
+      flush_result: nil,
+      flush_error: nil,
+      reload_warning: nil
+    )
   end
 
   # Mirror `tab`'s class/selector/source into the form-backing assigns,
@@ -935,7 +944,8 @@ defmodule BtAttachWeb.Live.MethodEditor do
       save_result: nil,
       save_error: nil,
       flush_result: nil,
-      flush_error: nil
+      flush_error: nil,
+      reload_warning: nil
     )
   end
 
