@@ -350,6 +350,75 @@ fn stray_block_comment_opener_reports_one_diagnostic_and_keeps_later_classes() {
 }
 
 #[test]
+fn block_comment_in_a_class_body_keeps_the_methods_after_it() {
+    // BT-5782: parsing resumes on the next line, so the methods after the
+    // `/*` stay in the class (and in the editor's outline).
+    let source = "// A block comment on line 3 (BT-5229).\n\
+                  Object subclass: Blocky\n  \
+                  /* not a comment in Beamtalk */\n\n  \
+                  class alpha => 1\n\n  \
+                  class beta => 2\n";
+    let (module, diagnostics) = parse_file(source);
+    assert_eq!(class_names(&module), ["Blocky"]);
+    let selectors: Vec<String> = module.classes[0]
+        .class_methods
+        .iter()
+        .map(|m| m.selector.name().to_string())
+        .collect();
+    assert_eq!(selectors, ["alpha", "beta"]);
+    let errors = errors(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
+}
+
+#[test]
+fn block_comment_in_a_protocol_body_keeps_the_signatures_after_it() {
+    let source = "Protocol define: Greeter\n  /* note */\n  greet\n  wave\n";
+    let (module, diagnostics) = parse_file(source);
+    assert_eq!(module.protocols.len(), 1);
+    assert_eq!(module.protocols[0].method_signatures.len(), 2);
+    let errors = errors(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
+}
+
+#[test]
+fn block_comment_before_column_zero_code_still_ends_the_body() {
+    // The `/*` keeps a body going only while the next line is indented: a
+    // column-0 line after it is top-level code, not a member.
+    let (module, diagnostics) = parse_file("Protocol define: G\n  greet\n\n/* demo */\ng := 3\n");
+    assert_eq!(module.protocols[0].method_signatures.len(), 1);
+    assert_eq!(errors(&diagnostics).len(), 1, "{diagnostics:?}");
+    let (module, diagnostics) = parse_file("Object subclass: A\n  foo => 1\n/* demo */\ng := 3\n");
+    assert_eq!(module.classes[0].methods.len(), 1);
+    assert_eq!(module.expressions.len(), 1, "`g := 3` is top-level");
+    assert_eq!(errors(&diagnostics).len(), 1, "{diagnostics:?}");
+}
+
+#[test]
+fn doc_comment_above_a_block_comment_line_still_documents_the_method() {
+    let (module, diagnostics) =
+        parse_file("Object subclass: A\n  foo => 1\n  /// Doc for bar\n  /* x */\n  bar => 2\n");
+    let bar = &module.classes[0].methods[1];
+    assert_eq!(bar.selector.name(), "bar");
+    assert_eq!(bar.doc_comment.as_deref(), Some("Doc for bar"));
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}
+
+#[test]
+fn stray_character_line_between_methods_keeps_the_later_methods() {
+    let (module, diagnostics) =
+        parse_file("Object subclass: A\n  foo => 1\n  ` bar => 2\n  baz => 3\n");
+    let selectors: Vec<String> = module.classes[0]
+        .methods
+        .iter()
+        .map(|m| m.selector.name().to_string())
+        .collect();
+    assert_eq!(selectors, ["foo", "bar", "baz"]);
+    assert_eq!(errors(&diagnostics).len(), 1, "{diagnostics:?}");
+}
+
+#[test]
 fn stray_block_comment_opener_skips_only_its_own_line() {
     let (module, diagnostics) = parse_file("x := 1\n/* never closed\ny := 2\n");
     let errors = errors(&diagnostics);

@@ -2215,6 +2215,57 @@ impl Parser {
         error
     }
 
+    /// Reports `token`, just consumed, as unexpected where `expected` was
+    /// wanted. A lexer error token reports the lexer's own message (an
+    /// unterminated string names the construct and where it starts,
+    /// BT-5182); a raw source fragment (an unknown character, or `$` at end
+    /// of input) or any other token is "Unexpected token: expected …".
+    /// Returns the message and the token's span.
+    pub(super) fn report_unexpected_token(
+        &mut self,
+        token: Token,
+        expected: &str,
+    ) -> (EcoString, Span) {
+        let span = token.span();
+        let message: EcoString = match token.into_kind() {
+            TokenKind::Error(text) if super::lexer::is_message_error(&text) => text,
+            TokenKind::Error(text) => {
+                format!("Unexpected token: expected {expected}, found `{text}`").into()
+            }
+            kind => format!("Unexpected token: expected {expected}, found {kind}").into(),
+        };
+        self.diagnostics
+            .push(Diagnostic::error(message.clone(), span));
+        (message, span)
+    }
+
+    /// In a class or protocol body, reports a lexer error token between
+    /// declarations (a `/*` line, BT-5229) and says whether the body goes
+    /// on after it (BT-5782). The lexer resumes on the next line, so an
+    /// indented line after it is still a member; a line at column 0 (or the
+    /// end of input) ends the body, as before. Comments written above the
+    /// error line (a `///` doc comment) move to the next token, so they
+    /// still document the declaration they were written for.
+    pub(super) fn skip_error_line_in_body(&mut self, expected: &str) -> bool {
+        let error_idx = self.current;
+        let carried = self.current_token().leading_trivia().to_vec();
+        let token = self.advance();
+        self.report_unexpected_token(token, expected);
+        if self.is_at_end() || self.current_token().indentation_after_newline() == Some(0) {
+            return false;
+        }
+        let next = &mut self.tokens[self.current];
+        let mut trivia = carried;
+        trivia.extend_from_slice(next.leading_trivia());
+        next.set_leading_trivia(trivia);
+        // A doc comment moved with the trivia is now the next token's to
+        // attach (or to be warned about as unattached).
+        if self.unattached_doc_comment_indices.remove(&error_idx) {
+            self.unattached_doc_comment_indices.insert(self.current);
+        }
+        true
+    }
+
     /// Synchronizes parser to a safe recovery point.
     ///
     /// Advances until we find a statement boundary or synchronization point:
