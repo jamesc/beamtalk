@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5853: a tuple pattern of size N must not match a reserved tagged tuple
+// of that size (an actor reference, a String), in a `match:` arm or a
+// destructure. A plain tuple still matches.
+
+TestCase subclass: Bt5853ActorTuplePatternTest
+
+  testMatchArmRejectsActorReference =>
+    a := Bt4319Animal spawn
+    r := a match: [
+      {_, _, _, _} -> #tuple;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testMatchArmRejectsString =>
+    r := "hi" match: [
+      {_, _} -> #tuple;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testMatchArmWrittenAgainstStringInternalsNoLongerMatches =>
+    r := "hi" match: [
+      {#beamtalk_string, _} -> #tuple;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testMatchArmStillMatchesPlainTuples =>
+    self
+      assert: ({1, 2, 3, 4} match: [
+        {_, _, _, _} -> #tuple;
+        _ -> #other
+      ])
+      equals: #tuple
+    self
+      assert: ({1, 2} match: [
+        {_, _} -> #tuple;
+        _ -> #other
+      ])
+      equals: #tuple
+
+  testMatchArmWithWhenGuardRejectsActorReference =>
+    a := Bt4319Animal spawn
+    r := a match: [
+      {_, _, _, _} when: [true] -> #tuple;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testDestructureRejectsActorReference =>
+    a := Bt4319Animal spawn
+    self should: [{_w, _x, _y, _z} := a] raise: #pattern_mismatch
+
+  testDestructureRejectsString =>
+    s := "hi"
+    self should: [{_a, _b} := s] raise: #pattern_mismatch
+
+  testDestructureStillBindsPlainTuple =>
+    {a, _b, _c, d} := {1, 2, 3, 4}
+    self assert: a equals: 1
+    self assert: d equals: 4

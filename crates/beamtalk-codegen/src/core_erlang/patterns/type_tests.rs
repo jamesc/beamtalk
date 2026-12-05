@@ -18,7 +18,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Identifier, MatchArm, Pattern};
+use beamtalk_core::ast::{Identifier, Literal, MatchArm, Pattern};
 
 /// The head of the `String` representation, the `{'beamtalk_string', Bytes}`
 /// tuple ([`Guard::StringTag`], BT-4173): shared by the `case` renderer
@@ -52,7 +52,7 @@ pub(super) const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
 /// which the `@primitive` bodies build without a generator). `None` for the
 /// guard kinds with no such form here. The `case` renderers
 /// ([`CoreErlangGenerator::render_type_test`]) stay the renderers of record;
-/// `patterns::tests::boolean_guard_tests_agree_with_the_case_renderers` runs
+/// `tests::string_symbol_comparison_right_operand::boolean_guard_tests_agree_with_the_case_renderers` runs
 /// both over the same terms.
 ///
 /// `subject` is any guard-safe expression, not just a variable: a `when:`
@@ -81,10 +81,96 @@ pub(in crate::core_erlang) fn guard_boolean_test(
             },
         )),
         Guard::ExactAtom(atom) => Some(form::call("erlang", "=:=", [subject(), leaf::atom(atom)])),
-        Guard::BinaryOrStringTag
-        | Guard::UnalignedBitstring
-        | Guard::UnreservedTuple
-        | Guard::UntaggedMap => None,
+        Guard::UnreservedTuple => Some(unreserved_tuple_guard(&subject())),
+        Guard::BinaryOrStringTag | Guard::UnalignedBitstring | Guard::UntaggedMap => None,
+    }
+}
+
+/// The guard form of `x :: Tuple` ([`Guard::UnreservedTuple`], BT-5853):
+/// `is_tuple(V)` and, for every reserved tag, `not is_record(V, Tag, Size)`.
+/// A reserved tagged tuple (an actor reference, a `String`, a future, a
+/// supervisor handle) is structurally a plain tuple, so a tuple pattern of
+/// its size must not match it. `tests::string_symbol_comparison_right_operand::
+/// boolean_guard_tests_agree_with_the_case_renderers` runs it against
+/// [`CoreErlangGenerator::tuple_shape_test`].
+pub(super) fn unreserved_tuple_guard(subject: &Document<'static>) -> Document<'static> {
+    and_all(
+        form::call("erlang", "is_tuple", [subject.clone()]),
+        not_reserved_heads(subject, None),
+    )
+}
+
+/// `not is_record(V, Tag, Size)` for each reserved tag, only those of `size`
+/// when given: a tuple pattern has a fixed size, so a tag of another size can
+/// never match it.
+fn not_reserved_heads(subject: &Document<'static>, size: Option<usize>) -> Vec<Document<'static>> {
+    routing::reserved_tuple_tags()
+        .iter()
+        .filter(|reserved| size.is_none_or(|n| reserved.size as usize == n))
+        .map(|reserved| {
+            let reserved_head = form::call(
+                "erlang",
+                "is_record",
+                [
+                    subject.clone(),
+                    leaf::atom(reserved.tag),
+                    leaf::int_lit(i64::from(reserved.size)),
+                ],
+            );
+            form::call("erlang", "not", [reserved_head])
+        })
+        .collect()
+}
+
+fn and_all(first: Document<'static>, rest: Vec<Document<'static>>) -> Document<'static> {
+    rest.into_iter()
+        .fold(first, |acc, doc| form::call("erlang", "and", [acc, doc]))
+}
+
+/// The clause guard a whole-arm (or destructure) tuple pattern needs so it
+/// does not match a reserved tagged tuple (BT-5853), or `None` when the
+/// pattern cannot match one: not a tuple pattern, no reserved tag has its
+/// size, or its first element is a literal other than a reserved tag
+/// (`{#ok, v}`). The pattern itself already fixes `is_tuple` and the size, so
+/// only the reserved tags of that size are excluded.
+pub(super) fn top_level_tuple_arm_guard(
+    match_var: &str,
+    pattern: &Pattern,
+) -> Option<Document<'static>> {
+    let Pattern::Tuple { elements, .. } = pattern else {
+        return None;
+    };
+    if let Some(Pattern::Literal(lit, _)) = elements.first() {
+        let reserved_head = matches!(
+            lit,
+            Literal::Symbol(sym)
+                if routing::reserved_tuple_tags().iter().any(|r| r.tag == sym.as_str())
+        );
+        if !reserved_head {
+            return None;
+        }
+    }
+    let mut heads = not_reserved_heads(&leaf::var(match_var.to_string()), Some(elements.len()));
+    if heads.is_empty() {
+        return None;
+    }
+    let first = heads.remove(0);
+    Some(and_all(first, heads))
+}
+
+/// The `when` guard of a native `match:` arm: the tuple guard of
+/// [`top_level_tuple_arm_guard`] `and`ed with the arm's own `when:` guard,
+/// `'true'` when neither applies. `guard_doc` is the arm guard, already
+/// lowered in the arm's scope.
+pub(super) fn native_arm_guard_doc(
+    tuple_guard: Option<Document<'static>>,
+    guard_doc: Option<Document<'static>>,
+) -> Document<'static> {
+    match (tuple_guard, guard_doc) {
+        (Some(tuple), Some(user)) => form::call("erlang", "and", [tuple, user]),
+        (Some(tuple), None) => tuple,
+        (None, Some(user)) => user,
+        (None, None) => leaf::atom("true"),
     }
 }
 
@@ -229,6 +315,7 @@ impl CoreErlangGenerator {
         let rest_doc = shared.apply();
 
         let outer_doc = self.generate_pattern(outer)?;
+        let tuple_guard = top_level_tuple_arm_guard(match_var, outer);
 
         let mut inner = match guard_doc {
             Some(guard_doc) => Self::guarded_success_doc(guard_doc, body_doc, &rest_doc),
@@ -242,7 +329,7 @@ impl CoreErlangGenerator {
         Ok(shared.bind_around(form::case_of(
             leaf::var(match_var.to_string()),
             [
-                form::clause([outer_doc], None, inner, form::Layout::Flat),
+                form::clause([outer_doc], tuple_guard, inner, form::Layout::Flat),
                 form::clause([leaf::var(fallthrough)], None, rest_doc, form::Layout::Flat),
             ],
             form::Layout::Flat,

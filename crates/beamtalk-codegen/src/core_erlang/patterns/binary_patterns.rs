@@ -222,13 +222,19 @@ impl CoreErlangGenerator {
             ];
         }
 
+        let outer_guard = super::type_tests::native_arm_guard_doc(
+            super::type_tests::top_level_tuple_arm_guard(match_var, outer),
+            None,
+        );
         let fallthrough = self.fresh_temp_var("NoMatch");
         Ok(shared.bind_around(docvec![
             "case ",
             leaf::var(match_var.to_string()),
             " of <",
             outer_doc,
-            "> when 'true' -> ",
+            "> when ",
+            outer_guard,
+            " -> ",
             inner,
             " <",
             leaf::var(fallthrough),

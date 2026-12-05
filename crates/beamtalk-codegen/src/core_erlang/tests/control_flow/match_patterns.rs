@@ -946,10 +946,11 @@ fn test_match_optional_map_key_nested_match_guard_is_kind_checked() {
 
 // --- BT-5355: ordering guards order only same-kind operands ---
 
-/// The guard `when: [<guard>]` on a `{a, b}` arm over `{x, y}`.
+/// The guard `when: [<guard>]` on a `#(a, b)` arm over `#(x, y)` (a list
+/// pattern: a tuple arm carries its own `is_record` guard, BT-5853).
 fn ordering_guard_code(guard: &str) -> String {
     let src = format!(
-        "Object subclass: Foo\n  test: x y: y =>\n    {{x, y}} match: [\n      {{a, b}} when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
+        "Object subclass: Foo\n  test: x y: y =>\n    #(x, y) match: [\n      #(a, b) when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
     );
     let code = codegen_named(&src, "foo");
     assert_compiles_through_erlc("foo", &code);
@@ -1116,4 +1117,85 @@ fn test_destructure_required_only_map_has_no_dictionary_check() {
     let src = "Object subclass: Foo\n  test: x =>\n    #{#host => h} := x\n    h\n";
     let code = codegen_named(src, "foo");
     assert_lacks("no Dictionary check", &code, &["DictOk"]);
+}
+
+// --- BT-5853: a whole-arm tuple pattern does not match a reserved tagged tuple ---
+
+/// The four arm lowerings a whole-arm tuple pattern reaches (the all-native
+/// fast path, the chain's native arm, the nested-type arm and the
+/// nested-binary arm) each guard it with the unreserved-tuple test.
+#[test]
+fn test_tuple_arm_excludes_reserved_tagged_tuples_on_every_arm_path() {
+    let arms = [
+        ("all-native", "{a, b, c, d} -> #yes;"),
+        ("chain native", "#[p] -> #arr;\n      {a, b, c, d} -> #yes;"),
+        ("nested type", "{a, b, c, n :: Integer} -> #yes;"),
+        ("nested binary", "{a, b, c, <<d:8>>} -> #yes;"),
+    ];
+    for (label, arm) in arms {
+        let src = format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {arm}\n      _ -> #no\n    ]\n"
+        );
+        let code = codegen_named(&src, "foo");
+        assert_compiles_through_erlc("foo", &code);
+        assert_has(
+            label,
+            &code,
+            &["'is_record'(", "'beamtalk_object'", "'beamtalk_supervisor'"],
+        );
+    }
+}
+
+/// A literal head that is not a reserved tag cannot match one, so `{#ok, v}`
+/// needs no guard.
+#[test]
+fn test_tuple_arm_with_unreserved_literal_head_is_unguarded() {
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      {#ok, v} -> v;\n      _ -> #no\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_compiles_through_erlc("foo", &code);
+    assert_lacks("literal head", &code, &["is_record"]);
+}
+
+/// A tuple arm with a `when:` guard composes the unreserved-tuple guard with
+/// the arm's own guard (`and(tuple, user)`), on the fast path and the chain.
+#[test]
+fn test_tuple_arm_with_when_guard_composes_with_the_tuple_guard() {
+    for (label, lead) in [
+        ("all-native", ""),
+        ("chain native", "#[p] -> #arr;\n      "),
+    ] {
+        let src = format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {lead}{{a, b, c, d}} when: [a < 5] -> #yes;\n      _ -> #no\n    ]\n"
+        );
+        let code = codegen_named(&src, "foo");
+        assert_compiles_through_erlc("foo", &code);
+        assert_has(
+            label,
+            &code,
+            &["'is_record'(", "'beamtalk_object'", "'is_number'("],
+        );
+    }
+}
+
+/// A tuple pattern only excludes the reserved tags of its own size: a
+/// 3-tuple has none, so its arm is unguarded; a 2-tuple excludes the size-2
+/// tags and not the size-4 ones.
+#[test]
+fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
+    let src = |arm: &str| {
+        format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {arm} -> #yes;\n      _ -> #no\n    ]\n"
+        )
+    };
+    let three = codegen_named(&src("{a, b, c}"), "foo");
+    assert_compiles_through_erlc("foo", &three);
+    assert_lacks("3-tuple", &three, &["is_record"]);
+    let two = codegen_named(&src("{a, b}"), "foo");
+    assert_compiles_through_erlc("foo", &two);
+    assert_has("2-tuple", &two, &["'beamtalk_string'", "'beamtalk_future'"]);
+    assert_lacks(
+        "2-tuple",
+        &two,
+        &["'beamtalk_object'", "'beamtalk_supervisor'"],
+    );
 }
