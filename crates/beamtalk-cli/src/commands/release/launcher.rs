@@ -1285,7 +1285,12 @@ mod tests {
                     .path()
                     .join(format!("stderr-{signal}-{}.txt", cookie.is_some()));
                 let mut cmd = std::process::Command::new("sh");
-                cmd.arg(base.join("bin/orders").as_std_path())
+                // A cwd of its own: a `#[serial(cwd)]` test elsewhere in this
+                // binary may have moved the process cwd into a temp dir it is
+                // about to delete, and `sh` started there prints `getcwd()
+                // failed` to the stderr this test requires to be empty.
+                cmd.current_dir(temp.path())
+                    .arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
                     .env("PATH", path)
