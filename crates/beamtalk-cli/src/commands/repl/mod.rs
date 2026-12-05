@@ -939,6 +939,11 @@ mod tests {
             add_entry_line(&mut buffer, line);
         }
         assert_eq!(buffer.join("\n"), "x := (1 +\n2)");
+        // The space of a trailing `$ ` character literal is kept (BT-5846).
+        let mut buffer = Vec::new();
+        add_entry_line(&mut buffer, "c := $   ");
+        assert_eq!(buffer, ["c := $ "]);
+        assert!(is_input_complete(&buffer.join("\n")));
     }
 
     #[test]
