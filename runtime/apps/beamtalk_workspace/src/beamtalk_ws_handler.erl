@@ -1158,12 +1158,7 @@ handle_eval_async(Msg, SessionPid, State = #ws_state{pending_eval = undefined}) 
     end;
 handle_eval_async(Msg, _SessionPid, State) ->
     %% Already have a pending eval — reject to prevent mis-correlation
-    Err = beamtalk_error:new(eval_busy, 'REPL'),
-    Err1 = beamtalk_error:with_message(Err, <<"An evaluation is already in progress">>),
-    Err2 = beamtalk_error:with_hint(Err1, <<"Use Ctrl-C to interrupt the current evaluation.">>),
-    Response = beamtalk_repl_json:encode_error(
-        Err2, Msg
-    ),
+    Response = beamtalk_repl_json:encode_error(beamtalk_repl_errors:eval_busy(), Msg),
     {[{text, Response}], State}.
 
 -doc """
@@ -1199,10 +1194,7 @@ handle_run_entry_async(Msg, SessionPid, State = #ws_state{pending_eval = undefin
     end;
 handle_run_entry_async(Msg, _SessionPid, State) ->
     %% Already have a pending eval — reject to prevent mis-correlation
-    Err = beamtalk_error:new(eval_busy, 'REPL'),
-    Err1 = beamtalk_error:with_message(Err, <<"An evaluation is already in progress">>),
-    Err2 = beamtalk_error:with_hint(Err1, <<"Use Ctrl-C to interrupt the current evaluation.">>),
-    {[{text, beamtalk_repl_json:encode_error(Err2, Msg)}], State}.
+    {[{text, beamtalk_repl_json:encode_error(beamtalk_repl_errors:eval_busy(), Msg)}], State}.
 
 -doc """
 Handle stdin op — route input to IO capture process with ref correlation.

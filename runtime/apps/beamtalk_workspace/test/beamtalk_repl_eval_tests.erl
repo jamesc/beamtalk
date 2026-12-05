@@ -1662,6 +1662,18 @@ eval_success_test_() ->
         {"do_eval_trace assignment rebuilds binding", fun do_eval_trace_assignment/0},
         {"do_eval_trace: only assigning steps rebind (BT-4911)", fun do_eval_trace_mixed_steps/0},
         {"do_eval_trace runtime error wraps", fun do_eval_trace_runtime_error/0},
+        %% BT-5790: traced eval shares plain eval's path.
+        {"trace parity: each step is the plain value of the source so far",
+            fun trace_parity_steps_match_plain_prefixes/0},
+        {"trace parity: a Character step is tagged like a plain result",
+            fun trace_parity_character_step_tagged/0},
+        {"trace parity: step prefixes survive non-ASCII text and comments",
+            fun trace_parity_utf8_and_comment_prefixes/0},
+        {"trace parity: definitions answer one step with the plain value",
+            fun trace_parity_definitions/0},
+        {"trace parity: :help <Alias> answers one step", fun trace_parity_help_for_alias/0},
+        {"trace parity: assignments announce BindingChanged like plain eval",
+            fun trace_parity_binding_changed/0},
         {"compile_method on unrecorded class returns error", fun compile_method_unrecorded/0},
         {"compile_method: bare body, full and commented definitions install (BT-4911)",
             fun compile_method_bare_and_full_definitions/0},
@@ -1907,6 +1919,148 @@ do_eval_trace_runtime_error() ->
     ?assert(is_binary(Output)),
     Bindings = beamtalk_repl_state:get_bindings(State),
     ?assert(maps:is_key('_error', Bindings)).
+
+%%--------------------------------------------------------------------
+%% BT-5790: traced eval vs plain eval over the same inputs.
+%%--------------------------------------------------------------------
+
+%% Each input is a list of statements. A traced eval of them all answers, for
+%% each statement, what a plain eval of the statements up to it answers, and
+%% leaves the same bindings as a plain eval of them all.
+trace_parity_steps_match_plain_prefixes() ->
+    Inputs = [
+        ["21 * 2"],
+        ["$A"],
+        ["c := $A", "c"],
+        ["a := 1", "a + 1", "b := 2"],
+        ["s := \"hi\"", "s size", "s"],
+        ["#(1, 2, 3) inject: 0 into: [:acc :x | acc + x]"]
+    ],
+    lists:foreach(
+        fun(Statements) ->
+            Source = lists:join(". ", Statements),
+            {ok, Steps, _, _, TraceState} =
+                beamtalk_repl_eval:do_eval_trace(lists:flatten(Source), state0()),
+            Plain = [
+                plain_value(lists:flatten(lists:join(". ", lists:sublist(Statements, N))))
+             || N <- lists:seq(1, length(Statements))
+            ],
+            ?assertEqual({Statements, Plain}, {Statements, [V || {_, V} <- Steps]}),
+            {ok, _, _, _, PlainState} =
+                beamtalk_repl_eval:do_eval(lists:flatten(Source), state0()),
+            ?assertEqual(
+                beamtalk_repl_state:get_bindings(PlainState),
+                beamtalk_repl_state:get_bindings(TraceState)
+            )
+        end,
+        Inputs
+    ).
+
+plain_value(Source) ->
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Source, state0()),
+    Value.
+
+%% Parity alone would pass if neither path tagged: pin that both do.
+trace_parity_character_step_tagged() ->
+    ?assertEqual({beamtalk_character, $A}, plain_value("$A")),
+    {ok, Steps, _, _, State} = beamtalk_repl_eval:do_eval_trace("c := $B. c. 1", state0()),
+    ?assertMatch(
+        [{_, {beamtalk_character, $B}}, {_, {beamtalk_character, $B}}, {_, 1}], Steps
+    ),
+    %% Bindings keep the raw codepoint, as for plain eval.
+    ?assertEqual($B, maps:get(c, beamtalk_repl_state:get_bindings(State))).
+
+%% A step's "source so far" is cut at the compiler's byte offset, so non-ASCII
+%% text before it and a comment holding its text cannot move the cut. The code
+%% arrives as UTF-8 bytes, as `beamtalk_repl_ops_eval` passes it.
+trace_parity_utf8_and_comment_prefixes() ->
+    Code = binary_to_list(<<"c := $A. s := \"café\". n := 66. // c\nc"/utf8>>),
+    {ok, Steps, _, _, _} = beamtalk_repl_eval:do_eval_trace(Code, state0()),
+    ?assertMatch(
+        [
+            {<<"c := $A">>, {beamtalk_character, $A}},
+            {<<"s := \"café\""/utf8>>, _},
+            {<<"n := 66">>, 66},
+            {<<"c">>, {beamtalk_character, $A}}
+        ],
+        Steps
+    ),
+    {_, Last} = lists:last(Steps),
+    ?assertEqual(plain_value(Code), Last).
+
+%% A definition a plain eval accepts, a traced eval accepts too: one step whose
+%% source is the whole definition and whose value is the plain eval's.
+trace_parity_definitions() ->
+    ClassSource = "Value subclass: TraceParityCls\n  value => 5",
+    {ok, ClassName, _, _, State1} = beamtalk_repl_eval:do_eval(ClassSource, state0()),
+    seed_class_source(<<"TraceParityCls">>, ClassSource),
+    Definitions = [
+        ClassSource,
+        "TraceParityCls >> value2 => 6",
+        "Protocol define: TraceParityProto",
+        "type TraceParityAlias = Integer"
+    ],
+    lists:foreach(
+        fun(Source) ->
+            {ok, PlainValue, _, _, _} = beamtalk_repl_eval:do_eval(Source, State1),
+            Traced = beamtalk_repl_eval:do_eval_trace(Source, State1),
+            SourceBin = list_to_binary(Source),
+            ?assertMatch({ok, [{SourceBin, PlainValue}], _, _, _}, Traced)
+        end,
+        Definitions
+    ),
+    ?assertEqual(<<"TraceParityCls">>, ClassName),
+    %% The traced class definition really defined the class.
+    {ok, [{_, 6}], _, _, _} =
+        beamtalk_repl_eval:do_eval_trace("TraceParityCls new value2", State1),
+    %% A traced type alias is recorded in the session, as for plain eval.
+    {ok, _, _, _, AliasState} =
+        beamtalk_repl_eval:do_eval_trace("type TraceParityAlias2 = Integer", state0()),
+    ?assert(maps:is_key(<<"TraceParityAlias2">>, beamtalk_repl_state:get_alias_table(AliasState))).
+
+trace_parity_help_for_alias() ->
+    {ok, _, _, _, State1} = beamtalk_repl_eval:do_eval("type TraceHelpAlias = Integer", state0()),
+    Source = "Beamtalk help: TraceHelpAlias",
+    {ok, HelpText, _, _, _} = beamtalk_repl_eval:do_eval(Source, State1),
+    ?assertMatch(
+        {ok, [{<<"Beamtalk help: TraceHelpAlias">>, HelpText}], <<>>, [], _},
+        beamtalk_repl_eval:do_eval_trace(Source, State1)
+    ).
+
+%% A traced assignment announces BindingChanged as a plain one does; a traced
+%% eval announces every assigning step.
+trace_parity_binding_changed() ->
+    ok = beamtalk_announcements:ensure_started(),
+    Collector = self(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
+    ),
+    try
+        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval("tp := 7", state0()),
+        ?assertEqual([{tp, 7}], collect_binding_events()),
+        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval_trace("tp := 7", state0()),
+        ?assertEqual([{tp, 7}], collect_binding_events()),
+        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval_trace("tq := 1. tq + 1. tr := 2", state0()),
+        ?assertEqual([{tq, 1}, {tr, 2}], collect_binding_events())
+    after
+        beamtalk_announcements:unsubscribe(SubRef)
+    end.
+
+%% The BindingChanged events delivered so far, oldest first. Delivery is async:
+%% wait for the first, then drain what follows it.
+collect_binding_events() ->
+    receive
+        {trace_parity_evt, #{name := Name, value := Value}} ->
+            [{Name, Value} | drain_binding_events()]
+    after 2000 -> []
+    end.
+
+drain_binding_events() ->
+    receive
+        {trace_parity_evt, #{name := Name, value := Value}} ->
+            [{Name, Value} | drain_binding_events()]
+    after 200 -> []
+    end.
 
 compile_method_unrecorded() ->
     %% Compiling a method onto a class whose source is not recorded compiles the
