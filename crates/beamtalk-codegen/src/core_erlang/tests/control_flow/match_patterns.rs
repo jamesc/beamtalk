@@ -1118,3 +1118,46 @@ fn test_destructure_required_only_map_has_no_dictionary_check() {
     let code = codegen_named(src, "foo");
     assert_lacks("no Dictionary check", &code, &["DictOk"]);
 }
+
+// --- BT-5853: a whole-arm tuple pattern does not match a reserved tagged tuple ---
+
+/// The four arm lowerings a whole-arm tuple pattern reaches (the all-native
+/// fast path, the chain's native arm, the nested-type arm and the
+/// nested-binary arm) each guard it with the unreserved-tuple test.
+#[test]
+fn test_tuple_arm_excludes_reserved_tagged_tuples_on_every_arm_path() {
+    let arms = [
+        ("all-native", "{a, b} -> #yes;"),
+        ("chain native", "#[p] -> #arr;\n      {a, b} -> #yes;"),
+        ("nested type", "{a, n :: Integer} -> #yes;"),
+        ("nested binary", "{a, <<b:8>>} -> #yes;"),
+    ];
+    for (label, arm) in arms {
+        let src = format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {arm}\n      _ -> #no\n    ]\n"
+        );
+        let code = codegen_named(&src, "foo");
+        assert_compiles_through_erlc("foo", &code);
+        assert_has(
+            label,
+            &code,
+            &[
+                "'is_record'(",
+                "'beamtalk_object'",
+                "'beamtalk_string'",
+                "'beamtalk_future'",
+                "'beamtalk_supervisor'",
+            ],
+        );
+    }
+}
+
+/// A literal head that is not a reserved tag cannot match one, so `{#ok, v}`
+/// needs no guard.
+#[test]
+fn test_tuple_arm_with_unreserved_literal_head_is_unguarded() {
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      {#ok, v} -> v;\n      _ -> #no\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_compiles_through_erlc("foo", &code);
+    assert_lacks("literal head", &code, &["is_record"]);
+}

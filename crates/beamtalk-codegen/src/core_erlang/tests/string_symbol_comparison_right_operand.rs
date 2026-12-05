@@ -219,6 +219,31 @@ fn an_unknown_receiver_guard_has_no_binary_arm() {
     assert_compiles_through_erlc("test", &code);
 }
 
+/// Terms the expression and `case` renderers are run over, reserved tagged
+/// tuples (an actor reference, a future, a supervisor handle) included (BT-5853).
+const GUARD_AGREEMENT_TERMS: &[&str] = &[
+    "{beamtalk_string, <<\"a\">>}",
+    "{beamtalk_string, <<\"a\">>, x}",
+    "{other, <<\"a\">>}",
+    "<<\"a\">>",
+    "a",
+    "nil",
+    "true",
+    "false",
+    "5",
+    "2.5",
+    "[1]",
+    "[]",
+    "#{}",
+    "{}",
+    "{beamtalk_object, a, b, self()}",
+    "{beamtalk_future, x}",
+    "{beamtalk_supervisor, a, b, c}",
+    "{a, b}",
+    "{a, b, c, d}",
+    "self()",
+];
+
 /// The guard kinds the expression renderer covers, run against the `case`
 /// renderers of record over the same terms: the two must agree on every one.
 #[test]
@@ -242,6 +267,7 @@ fn boolean_guard_tests_agree_with_the_case_renderers() {
             routing::type_test("Integer").expect("Integer guard"),
         ),
         ("list", routing::type_test("List").expect("List guard")),
+        ("tuple", routing::type_test("Tuple").expect("Tuple guard")),
     ];
     let mut generator = CoreErlangGenerator::new("bt_guard_agree");
     let mut functions = Vec::new();
@@ -269,26 +295,9 @@ fn boolean_guard_tests_agree_with_the_case_renderers() {
         exports.join(", "),
         functions.join("\n")
     );
-    let terms = [
-        "{beamtalk_string, <<\"a\">>}",
-        "{beamtalk_string, <<\"a\">>, x}",
-        "{other, <<\"a\">>}",
-        "<<\"a\">>",
-        "a",
-        "nil",
-        "true",
-        "false",
-        "5",
-        "2.5",
-        "[1]",
-        "[]",
-        "#{}",
-        "{}",
-        "self()",
-    ];
     let mut calls = Vec::new();
     for (name, _) in &guards {
-        for (i, term) in terms.iter().enumerate() {
+        for (i, term) in GUARD_AGREEMENT_TERMS.iter().enumerate() {
             calls.push((
                 format!("{name}|{i}"),
                 format!(
