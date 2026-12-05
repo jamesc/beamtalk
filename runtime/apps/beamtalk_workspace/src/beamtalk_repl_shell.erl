@@ -465,10 +465,11 @@ init({SessionId, Meta}) when is_map(Meta) ->
 
     %% Join class-removed notification group so this session is notified
     %% when a class is removed via Beamtalk code (ClassName removeFromSystem).
-    %% ensure_pg_started/0 mirrors beamtalk_object_class.erl — guarantees pg is
-    %% running before join so failures are real errors, not startup-race artefacts.
-    beamtalk_class_registry:ensure_pg_started(),
-    pg:join(beamtalk_repl_shells, self()),
+    %% The group is in pg's default scope (BT-5729: the class group is not, see
+    %% beamtalk_local_pg), so start that scope before joining, so a failure
+    %% here is a real error, not a startup-race artefact.
+    ok = beamtalk_local_pg:ensure_default_started(),
+    ok = pg:join(beamtalk_repl_shells, self()),
 
     %% BT-5084: trap exits so a supervisor `shutdown` (the `close` op) runs
     %% terminate/2, which kills a running eval worker instead of orphaning it.

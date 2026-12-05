@@ -260,7 +260,9 @@ jobs:
               'runtime/apps/beamtalk_runtime/src/beamtalk_dist_*' \
               'runtime/apps/beamtalk_runtime/src/beamtalk_release*' \
               'runtime/apps/beamtalk_runtime/src/beamtalk_supervisor*' \
+              'runtime/apps/beamtalk_runtime/src/beamtalk_object_class*' \
               runtime/apps/beamtalk_runtime/src/beamtalk_behaviour_intrinsics.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_bootstrap.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_bounded.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_erlang_proxy.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_local_pg.erl \

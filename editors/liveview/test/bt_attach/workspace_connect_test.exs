@@ -132,17 +132,42 @@ defmodule BtAttach.WorkspaceConnectTest do
         System.put_env("BT_WORKSPACE_NODE", unquote(target))
         node = String.to_atom(unquote(target))
 
-        :meck.expect(Node, :alive?, fn -> flunk("must not start distribution") end)
+        # Not distributed yet: ensure_distributed/0 would start short names.
+        :meck.expect(Node, :alive?, fn -> false end)
         :meck.expect(Node, :connect, fn _node -> flunk("must not connect") end)
 
         assert Workspace.connect() == {:error, {:long_name_target, node}}
-        assert Workspace.readiness() == {:error, :long_name_target}
+        assert Workspace.readiness() == {:error, {:long_name_target, node}}
 
         message = Workspace.describe_connect_error({:long_name_target, node})
         assert message =~ unquote(target)
         assert message =~ "RELEASE_DISTRIBUTION=tls"
         assert message =~ "short names over plain TCP"
       end
+    end
+
+    test "a short-names front refuses a long-named target" do
+      System.put_env("BT_WORKSPACE_NODE", "app@node1.example.com")
+      :meck.new(:net_kernel, [:unstick, :passthrough])
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(:net_kernel, :longnames, fn -> false end)
+      :meck.expect(Node, :connect, fn _node -> flunk("must not connect") end)
+
+      assert Workspace.connect() == {:error, {:long_name_target, :"app@node1.example.com"}}
+    end
+
+    # A front an operator started with long names (RELEASE_DISTRIBUTION=name)
+    # can reach a long-named plain-TCP workspace, so it is not refused.
+    test "a long-names front connects to a long-named target" do
+      System.put_env("BT_WORKSPACE_NODE", "app@node1.example.com")
+      System.put_env("BT_WORKSPACE_COOKIE", "")
+      on_exit(fn -> System.delete_env("BT_WORKSPACE_COOKIE") end)
+      :meck.new(:net_kernel, [:unstick, :passthrough])
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(:net_kernel, :longnames, fn -> true end)
+      :meck.expect(Node, :connect, fn :"app@node1.example.com" -> true end)
+
+      assert Workspace.connect() == :ok
     end
 
     test "a short-named target is not a long name" do

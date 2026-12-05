@@ -1,0 +1,123 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_dist_local_pg_tests).
+
+%%% **DDD Context:** Runtime Context
+
+-moduledoc """
+Tests for the node-local `pg` scope's lifecycle and name (BT-5729), run on a
+throwaway peer node: each test stops the peer's scope (and the anchor that
+owns it) and forgets its name, which would drop every class registration on
+a shared test node.
+
+1. The scope outlives the process that first started it, even when that
+   process crashes (before: `ensure_started/0` linked the scope to its caller,
+   so a crashing class gen_server or shell took the scope with it).
+2. Choosing the name is race-free and not reproducible: 50 processes asking at
+   once all get one name, one scope runs under it, and it differs from the
+   name the same VM chose before (before: the name was a hash of the host
+   name, OS pid and `erlang:system_info(start_time)`, a constant, so the same
+   VM, or any VM with the same host name and OS pid, got the same name).
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+
+-export([crashing_first_caller/0, concurrent_first_callers/0]).
+
+%% The `persistent_term` key `beamtalk_local_pg` caches the name under.
+-define(SCOPE_KEY, {beamtalk_local_pg, scope}).
+
+setup() ->
+    {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt5729_local_pg"),
+    {Peer, PeerNode}.
+
+cleanup({Peer, _PeerNode}) ->
+    beamtalk_dist_test_helper:stop_peer(Peer).
+
+local_pg_test_() ->
+    {timeout, 60,
+        {setup, fun setup/0, fun cleanup/1, fun({_Peer, PeerNode}) ->
+            [
+                {"the scope survives a crashing first caller", fun() ->
+                    ?assertEqual(alive, rpc:call(PeerNode, ?MODULE, crashing_first_caller, []))
+                end},
+                {"concurrent first callers agree on one fresh name", fun() ->
+                    {Old, Names, Registered} =
+                        rpc:call(PeerNode, ?MODULE, concurrent_first_callers, []),
+                    ?assertMatch([_], lists:usort(Names)),
+                    [New] = lists:usort(Names),
+                    ?assertNotEqual(Old, New),
+                    ?assert(is_pid(Registered))
+                end}
+            ]
+        end}}.
+
+%%====================================================================
+%% Run on the peer
+%%====================================================================
+
+-doc """
+Stop the scope, start it again from a process that then crashes, and report
+whether the scope is still running half a second later.
+""".
+-spec crashing_first_caller() -> alive | dead.
+crashing_first_caller() ->
+    stop_scope_and_anchor(),
+    Parent = self(),
+    {Caller, CallerRef} = spawn_monitor(fun() ->
+        ok = beamtalk_local_pg:ensure_started(),
+        Parent ! {started, beamtalk_local_pg:whereis_scope()},
+        receive
+            crash -> exit(crash)
+        end
+    end),
+    Scope =
+        receive
+            {started, S} -> S
+        end,
+    ScopeRef = monitor(process, Scope),
+    Caller ! crash,
+    receive
+        {'DOWN', CallerRef, process, Caller, crash} -> ok
+    end,
+    %% The caller's exit signal reaches a linked scope independently of the
+    %% 'DOWN' above, so give it time to arrive.
+    receive
+        {'DOWN', ScopeRef, process, Scope, _} -> dead
+    after 500 -> alive
+    end.
+
+-doc """
+Stop the scope, forget its name, and have 50 processes ask for the name and
+start the scope at once. Returns the old name, every name they got, and the
+process registered under the name.
+""".
+-spec concurrent_first_callers() -> {atom(), [atom()], pid() | undefined}.
+concurrent_first_callers() ->
+    Old = beamtalk_local_pg:scope(),
+    stop_scope_and_anchor(),
+    persistent_term:erase(?SCOPE_KEY),
+    Parent = self(),
+    Pids = [
+        spawn(fun() ->
+            ok = beamtalk_local_pg:ensure_started(),
+            Parent ! {name, self(), beamtalk_local_pg:scope()}
+        end)
+     || _ <- lists:seq(1, 50)
+    ],
+    Names = [
+        receive
+            {name, P, N} -> N
+        end
+     || P <- Pids
+    ],
+    {Old, Names, whereis(hd(Names))}.
+
+stop_scope_and_anchor() ->
+    Anchor = whereis(beamtalk_local_pg),
+    Scope = whereis(persistent_term:get(?SCOPE_KEY, undefined_scope)),
+    lists:foreach(
+        fun(P) -> beamtalk_test_proc:stop(P) end,
+        [P || P <- [Anchor, Scope], is_pid(P)]
+    ).

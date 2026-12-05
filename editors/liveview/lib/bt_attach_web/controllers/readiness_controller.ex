@@ -59,16 +59,14 @@ defmodule BtAttachWeb.ReadinessController do
               "or it is empty."
         })
 
-      {:error, :long_name_target} ->
+      {:error, {:long_name_target, node} = reason} ->
         conn
         |> put_status(:service_unavailable)
         |> json(%{
           status: "error",
           reason: "long_name_target",
-          message:
-            BtAttach.Workspace.describe_connect_error(
-              {:long_name_target, BtAttach.Workspace.node_name()}
-            )
+          message: BtAttach.Workspace.describe_connect_error(reason),
+          node: to_string(node)
         })
 
       {:error, reason} ->

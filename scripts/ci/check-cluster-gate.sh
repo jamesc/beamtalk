@@ -9,7 +9,8 @@
 #
 # The modules checked are:
 #   * every `beamtalk_*` module called by name (`beamtalk_x:`) from
-#     runtime/apps/*/test/beamtalk_dist_*_tests.erl, and every `beamtalk_*`
+#     runtime/apps/*/test/beamtalk_dist_*_tests.erl or passed as the module of
+#     an rpc/erpc/peer call there (`rpc:call(Node, beamtalk_x, ...)`), every `beamtalk_*`
 #     name in examples/cluster's sources, tests and scripts, that has a source
 #     file under runtime/apps/*/src (test-support modules excluded);
 #   * the modules listed in scripts/ci/cluster-gate-modules.txt, which the
@@ -54,12 +55,19 @@ if [ "${#patterns[@]}" -eq 0 ]; then
     exit 1
 fi
 
-# Modules the tests name directly.
+# Modules the tests name directly: called as `beamtalk_x:f(...)`, or passed as
+# the module of a remote call (`rpc:call(Node, beamtalk_x, f, Args)`, likewise
+# erpc and peer; the files are joined into one line so a call split across
+# lines is still seen).
 scanned="$(
     {
         cat runtime/apps/*/test/beamtalk_dist_*_tests.erl \
             | grep -oE '(^|[^a-z0-9_])beamtalk_[a-z0-9_]+:' \
             | sed -E 's/^[^b]*//; s/:$//'
+        cat runtime/apps/*/test/beamtalk_dist_*_tests.erl \
+            | tr '\n' ' ' \
+            | grep -oE '(rpc|erpc|peer):[a-z_]+\([^,()]*,[[:space:]]*beamtalk_[a-z0-9_]+' \
+            | sed -E 's/.*,[[:space:]]*//'
         find examples/cluster -type f \( -name '*.bt' -o -name '*.sh' -o -name '*.toml' \) \
             -exec cat {} + \
             | grep -oE '(^|[^a-z0-9_])beamtalk_[a-z0-9_]+' \

@@ -62,12 +62,7 @@ Bootstrap order: ProtoObject → Object → Behaviour → Class → Metaclass �
 init(Parent) ->
     %% Ensure pg's default scope is started (the workspace's
     %% `beamtalk_repl_shells` group uses it).
-    case whereis(pg) of
-        undefined ->
-            {ok, _Pid} = pg:start_link();
-        _ ->
-            ok
-    end,
+    ok = beamtalk_local_pg:ensure_default_started(),
     %% The node-local scope (BT-5729) for the class and supervisor-instance
     %% groups, which no peer replicates.
     ok = beamtalk_local_pg:ensure_started(),

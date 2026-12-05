@@ -27,9 +27,11 @@ the node-local scope (`beamtalk_local_pg`), which no peer replicates:
 
 A test that needs `pg` to have synced first waits on a probe the peer joins to
 a default-scope group after its own joins: `pg` delivers one scope's updates
-from a node in order, so once the probe is visible every earlier join that was
-going to be replicated is too, and a pass cannot come from `pg` not having
-caught up yet.
+from a node in order, so once the probe is visible every earlier default-scope
+join is too, and a pass cannot come from `pg` not having caught up yet. The
+probe says nothing about the node-local scope; test 3 first asserts that the
+two nodes' node-local scopes have different names, which is what keeps `pg`
+from ever syncing them (no peer runs a scope of this node's name).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -144,6 +146,9 @@ class_removal_does_not_reach_peer_shells(PeerNode) ->
 %%====================================================================
 
 class_groups_not_replicated(PeerNode) ->
+    %% The node-local scopes cannot sync only because their names differ.
+    PeerScope = rpc:call(PeerNode, beamtalk_local_pg, scope, []),
+    ?assertNotEqual(beamtalk_local_pg:scope(), PeerScope),
     %% Peer → here: a class process and a top-level supervisor instance on the
     %% peer, each joined by the runtime's own code.
     ClassInfo = #{superclass => none, methods => #{}, class_methods => #{}},
@@ -177,8 +182,6 @@ class_groups_not_replicated(PeerNode) ->
         Local = beamtalk_class_registry:all_classes(),
         ?assertNotEqual([], Local),
         await_sync_on(PeerNode),
-        PeerScope = rpc:call(PeerNode, beamtalk_local_pg, scope, []),
-        ?assertNotEqual(beamtalk_local_pg:scope(), PeerScope),
         There = [
             rpc:call(PeerNode, pg, get_members, [beamtalk_classes]),
             rpc:call(PeerNode, pg, get_members, [PeerScope, beamtalk_classes])

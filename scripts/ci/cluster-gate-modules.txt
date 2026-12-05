@@ -23,6 +23,14 @@ beamtalk_bounded
 # beamtalk_supervisor).
 beamtalk_stop
 
+# Unregistration of a class process when it stops: every class the tests
+# start on a peer (beamtalk_object_class:start/2) is torn down through it.
+beamtalk_object_class_teardown
+
+# Starts pg and registers the stub classes on every node the runtime
+# application starts on, peers included.
+beamtalk_bootstrap
+
 # Class crash recovery; class processes are node-local (BT-5192, BT-5729) and
 # re-adopted from the node-local class group.
 beamtalk_class_monitor

@@ -55,7 +55,7 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
   defmodule LongNameTargetClient do
     @moduledoc false
-    def readiness, do: {:error, :long_name_target}
+    def readiness, do: {:error, {:long_name_target, :"app@web1.example.com"}}
   end
 
   setup do
@@ -158,7 +158,14 @@ defmodule BtAttachWeb.ReadinessControllerTest do
 
     body = conn |> get(~p"/readiness") |> json_response(503)
 
-    assert %{"status" => "error", "reason" => "long_name_target", "message" => message} = body
+    assert %{
+             "status" => "error",
+             "reason" => "long_name_target",
+             "message" => message,
+             "node" => "app@web1.example.com"
+           } = body
+
+    assert message =~ "app@web1.example.com"
     assert message =~ "RELEASE_DISTRIBUTION=tls"
     assert message =~ "short names over plain TCP"
   end
