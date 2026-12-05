@@ -48,3 +48,28 @@ ensure_valid_new_selector_test() ->
         'renameSelector:to:',
         beamtalk_selector_refactor:ensure_valid_new_selector('Foo', <<"a:b">>)
     ).
+
+%% With no compiler loaded (`beamtalk_compiler` undefined), the definition
+%% site cannot be resolved, so `renameSelector:to:` is refused as the
+%% no-workspace case, before anything changes: degrading would rename the
+%% self/super sends but not the definition (BT-5728, BT-5803).
+definition_selector_sites_without_compiler_is_no_workspace_test() ->
+    ok = meck:new(beamtalk_class_refactor, [passthrough, no_link]),
+    ok = meck:new(beamtalk_compiler, [non_strict, no_link]),
+    try
+        meck:expect(beamtalk_class_refactor, current_class_source, fun(_) ->
+            <<"Object subclass: Foo\n  bar => 1\n">>
+        end),
+        meck:expect(beamtalk_compiler, find_definition_selector_spans, fun(_, _, _, _, _) ->
+            erlang:error(undef)
+        end),
+        ?assertError(
+            #{error := #beamtalk_error{kind = no_workspace}},
+            beamtalk_selector_refactor:definition_selector_sites(
+                <<"Object">>, instance, <<"bar">>, <<"baz">>
+            )
+        )
+    after
+        meck:unload(beamtalk_compiler),
+        meck:unload(beamtalk_class_refactor)
+    end.

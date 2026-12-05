@@ -978,8 +978,9 @@ rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, _Classification, Se
 %% `{class_lock_busy, _}` (a lock refused once the sites' locks are held, a
 %% class the rewrite could not know in advance, BT-5777), a structured error,
 %% or a crash (an `error` or `exit`; a `throw` is control flow and passes on).
-%% The identity has moved, so none of them may escape as if nothing changed. A crash is logged with its stack for the investigation the
-%% partial-state error asks for.
+%% The identity has moved, so none of them may escape as if nothing changed.
+%% A crash is logged with its stack for the investigation the partial-state
+%% error asks for.
 -spec rewrite_after_identity_move(atom(), map() | undefined, [map()], map()) ->
     {ok, map()} | {error, term()}.
 rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classification) ->
