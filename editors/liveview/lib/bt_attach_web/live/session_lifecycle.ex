@@ -49,7 +49,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
           end
 
         {:error, reason} ->
-          assign(socket, connected: false, error: "attach failed: #{FacadeError.render(reason)}")
+          assign(socket, connected: false, error: "attach failed: #{attach_error(reason)}")
       end
 
     {:ok, socket}
@@ -698,6 +698,13 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   #
   # The task captures only `ctx` + `pid` (never `socket`) and returns the four
   # raw `Facade.dispatch` outcomes in a map so the fold applies them atomically.
+  # BT-5729: a long-named (e.g. TLS-distributed) target gets the attach
+  # front's own explanation; every other connect error renders as before.
+  defp attach_error({:long_name_target, _node} = reason),
+    do: Workspace.describe_connect_error(reason)
+
+  defp attach_error(reason), do: FacadeError.render(reason)
+
   defp start_mount_load(socket, pid) do
     ctx = RequestContext.build(socket)
 

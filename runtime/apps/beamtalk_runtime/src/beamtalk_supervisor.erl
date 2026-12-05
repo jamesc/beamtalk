@@ -736,24 +736,22 @@ exports(Module, Fun, Arity) ->
 
 -doc """
 Pids of the running top-level spawn-family supervisor instances on this node:
-the local members of the `pg` group (default scope) each joins from its own
-`init/1` (ADR 0135 §1). `pg` drops a member when it exits, so a stopped
+the members of the `pg` group each joins from its own `init/1` (ADR 0135
+§1). `pg` drops a member when it exits, so a stopped
 instance is not listed. Used by process navigation and `Node current
 supervisors` to find anonymous instances.
 
-Scope (BT-3994): the default `pg` scope, as ADR 0135 §1 specifies and as the
-runtime's other groups (`beamtalk_classes`, `beamtalk_repl_shells`) use, and,
-like theirs (BT-5192), its reads are node-local. A
-dedicated scope would not make membership node-local: `pg` synchronises a
-scope with the same-named scope on every connected node, so it would only
-add a scope process to start. The cost of the cluster-wide scope is one
-membership broadcast per top-level start and stop, which is rare; reads use
-`pg:get_local_members/1`, so another node's instances are never listed here.
+Scope (BT-5729): the node-local scope (`beamtalk_local_pg`), shared with
+`beamtalk_classes`. Its name is unique to this VM, so `pg` never replicates
+it to a connected node (in the default scope, as BT-3994 had it, every start
+and stop was broadcast to every peer and the whole group re-sent at connect,
+though nothing reads another node's instances). Another node's instances are
+never listed here.
 """.
 -spec instance_pids() -> [pid()].
 instance_pids() ->
     try
-        pg:get_local_members(?INSTANCES_GROUP)
+        beamtalk_local_pg:local_members(?INSTANCES_GROUP)
     catch
         error:badarg -> [];
         exit:{noproc, _} -> []

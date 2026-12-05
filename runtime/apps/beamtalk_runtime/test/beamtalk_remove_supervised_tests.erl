@@ -27,7 +27,6 @@ Beamtalk ones; they join the same `pg` instance group that
 
 setup() ->
     beamtalk_test_boot:registry(),
-    _ = pg:start(pg),
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
     ok.
 
@@ -210,7 +209,7 @@ start_sup(factory, Restart, Mod) ->
     start_sup_with([(child_spec(child1, Restart, Mod))#{modules => [other_mod]}]);
 start_sup(dynamic, Restart, Mod) ->
     {ok, Sup} = supervisor:start_link(?MODULE, {dynamic, Restart, Mod}),
-    pg:join(?GROUP, Sup),
+    beamtalk_local_pg:join(?GROUP, Sup),
     {ok, _} = supervisor:start_child(Sup, []),
     {ok, Sup};
 start_sup(nested, Restart, Mod) ->
@@ -222,18 +221,18 @@ start_sup(nested, Restart, Mod) ->
         modules => [?MODULE]
     },
     {ok, Outer} = supervisor:start_link(?MODULE, {static, [Inner]}),
-    pg:join(?GROUP, Outer),
+    beamtalk_local_pg:join(?GROUP, Outer),
     %% Only the outer supervisor is a registered instance in some paths; also
     %% register the inner one as Beamtalk's init does for every supervisor.
     [{inner, InnerPid, _, _}] = supervisor:which_children(Outer),
-    pg:join(?GROUP, InnerPid),
+    beamtalk_local_pg:join(?GROUP, InnerPid),
     {ok, Outer};
 start_sup(unsup, _, _) ->
     {ok, spawn(fun() -> ok end)}.
 
 start_sup_with(Specs) ->
     {ok, Sup} = supervisor:start_link(?MODULE, {static, Specs}),
-    pg:join(?GROUP, Sup),
+    beamtalk_local_pg:join(?GROUP, Sup),
     {ok, Sup}.
 
 first_child(Sup, nested) ->

@@ -65,6 +65,23 @@ defmodule BtAttach.Workspace do
   processes attached to the **same** workspace can never collide on epmd —
   an id-only seed would collide deterministically in exactly that scenario.
 
+  ## Short names over plain TCP only (BT-5729)
+
+  This front starts its own distribution with short names over plain TCP on
+  this host (`dist_start_options/0`), so it can only reach a node whose name
+  is `name@host` with a short host part. A node started with a long name
+  (`-name name@host.example.com` or `name@10.0.0.5`) cannot be reached that
+  way, and every `RELEASE_DISTRIBUTION=tls` release is such a node: its
+  `RELEASE_HOST` must be fully qualified or an IP address (ADR 0126 §9 item 2).
+  `connect/0` refuses such a target before starting distribution, with
+  `{:error, {:long_name_target, node}}` (`describe_connect_error/1` words it,
+  `readiness/0` reports it too), rather than failing the handshake later as a
+  misleading bad cookie. Attaching to a TLS node is not supported; use the
+  release's own `remote_console` there. The refusal applies only while this
+  front is not distributed yet or runs with short names: a front an operator
+  started with long names (`RELEASE_DISTRIBUTION=name`) can still reach a
+  long-named plain-TCP workspace, so it is not refused.
+
   ## Readiness handshake (ADR 0097 Implementation §1c)
 
   `readiness/0` is the RPC target behind the desktop-attach `GET /readiness`
@@ -142,7 +159,10 @@ defmodule BtAttach.Workspace do
   Ensure this Phoenix node is distributed, shares the workspace cookie, and is
   connected to the workspace node. Idempotent — safe to call on every mount.
 
-  Returns `:ok`, or `{:error, :epmd_absent}` if this node could not even
+  Returns `:ok`, or `{:error, {:long_name_target, node}}` if the target node
+  has a long name and this front is not distributed yet or uses short names,
+  so cannot reach it, such as a `RELEASE_DISTRIBUTION=tls` release (BT-5729;
+  checked first, so nothing is started or sent), `{:error, :epmd_absent}` if this node could not even
   publish itself to the local epmd (ADR 0097 Implementation §1c),
   `{:error, {:cookie_unreadable, path, reason}}` if `BT_WORKSPACE_COOKIE_FILE`
   names a file that cannot be read or is empty (BT-5730), or
@@ -150,14 +170,55 @@ defmodule BtAttach.Workspace do
   the target workspace node didn't accept the connection.
   """
   def connect do
-    with :ok <- ensure_distributed(),
-         :ok <- set_cookie() do
-      case Node.connect(node_name()) do
-        true -> :ok
-        reason -> {:error, {:connect_failed, node_name(), reason}}
+    target = node_name()
+
+    if long_name_node?(target) and not long_names_self?() do
+      {:error, {:long_name_target, target}}
+    else
+      with :ok <- ensure_distributed(),
+           :ok <- set_cookie() do
+        case Node.connect(target) do
+          true -> :ok
+          reason -> {:error, {:connect_failed, target, reason}}
+        end
       end
     end
   end
+
+  @doc """
+  Whether `node`'s host part is a long name: fully qualified (it has a `.`,
+  which an IPv4 address also has) or an IPv6 address (it has a `:`). This
+  front, a short-names node, cannot connect to such a node, and every
+  `RELEASE_DISTRIBUTION=tls` release node is one (BT-5729).
+  """
+  @spec long_name_node?(node()) :: boolean()
+  def long_name_node?(node) when is_atom(node) do
+    case String.split(Atom.to_string(node), "@", parts: 2) do
+      [_name, host] -> String.contains?(host, [".", ":"])
+      _ -> false
+    end
+  end
+
+  # Whether this node already runs distribution with long names
+  # (`:net_kernel.longnames/0` is `true`; it is `false` for short names and
+  # `:ignored` when distribution is off, in which case `ensure_distributed/0`
+  # would start short names).
+  defp long_names_self?, do: Node.alive?() and :net_kernel.longnames() == true
+
+  @doc """
+  A sentence for the user explaining a `connect/0` error. The long-name case
+  says why the front cannot attach and what to do instead; others fall back
+  to `inspect/1` of the reason.
+  """
+  @spec describe_connect_error(term()) :: String.t()
+  def describe_connect_error({:long_name_target, node}) do
+    "#{node} uses a long node name (as every RELEASE_DISTRIBUTION=tls release does). " <>
+      "This attach front connects only with short names over plain TCP distribution " <>
+      "on this host, so it cannot attach to that node. Attach to a workspace on this " <>
+      "host, or use the release's own `remote_console` for a TLS-distributed node."
+  end
+
+  def describe_connect_error(reason), do: inspect(reason)
 
   @doc """
   Full connectivity check for the desktop-attach `/readiness` endpoint (ADR
@@ -172,6 +233,11 @@ defmodule BtAttach.Workspace do
     * `{:error, :cookie_unreadable}` — `BT_WORKSPACE_COOKIE_FILE` names a file
                                    this front cannot read, or an empty one
                                    (BT-5730); nothing was sent to the workspace.
+    * `{:error, {:long_name_target, node}}` — `BT_WORKSPACE_NODE` (`node`) has
+                                   a long name, such as a `RELEASE_DISTRIBUTION=tls`
+                                   release, which this short-names, plain-TCP
+                                   front cannot reach (BT-5729); nothing was
+                                   started or sent.
     * `{:error, :workspace_too_old}` — the workspace is running but predates the
                                     operation layer this front calls
                                     (`beamtalk_repl_ops:request/3` is `undef`, or
@@ -199,6 +265,9 @@ defmodule BtAttach.Workspace do
 
       {:error, {:cookie_unreadable, _path, _reason}} ->
         {:error, :cookie_unreadable}
+
+      {:error, {:long_name_target, _node}} = err ->
+        err
 
       {:error, {:connect_failed, node, false}} ->
         {:error, classify_unreachable(node)}
