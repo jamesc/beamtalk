@@ -139,6 +139,24 @@ with_class_edit_lock_forwards_to_registered_module_test() ->
         )
     end).
 
+%% BT-5844: the never-waiting variant behaves the same way at this layer: it
+%% runs the fun with no workspace (`beamtalk run`, `beamtalk test`), and
+%% forwards otherwise.
+with_free_class_edit_lock_runs_fun_without_workspace_test() ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ?assertEqual(
+        ran, beamtalk_workspace_callback:with_free_class_edit_lock('Foo', fun() -> ran end)
+    ).
+
+with_free_class_edit_lock_forwards_to_registered_module_test() ->
+    with_registration(fun() ->
+        ok = beamtalk_workspace_callback:register(?MODULE),
+        ?assertEqual(
+            {echo, with_free_class_edit_lock, ['Foo', ran]},
+            beamtalk_workspace_callback:with_free_class_edit_lock('Foo', fun() -> ran end)
+        )
+    end).
+
 %% BT-5777, BT-5798: as `with_class_edit_lock/2`, for the classes `Discover`
 %% finds, running `Fun` on its payload.
 with_discovered_classes_edit_lock_runs_fun_without_workspace_test() ->

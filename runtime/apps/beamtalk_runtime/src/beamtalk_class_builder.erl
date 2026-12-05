@@ -171,8 +171,10 @@ register_locked(ClassName, ClassInfo, _BuilderPid) ->
         end)
     catch
         %% The busy refusal is answered, like every refusal here, as
-        %% `{error, _}`.
-        error:#{error := #beamtalk_error{} = Busy} -> {error, Busy}
+        %% `{error, _}`. `do_register` returns its own errors, so nothing else
+        %% is raised as this shape.
+        error:#{error := #beamtalk_error{kind = load_error, class = 'Workspace'} = Busy} ->
+            {error, Busy}
     end.
 
 -doc "Attempt to start or update the class gen_server.".
