@@ -113,6 +113,7 @@ pub(crate) mod erlfmt;
 pub mod escript;
 pub(crate) mod fixture;
 pub mod fmt;
+pub(crate) mod fs_retry;
 pub mod generate;
 pub mod lint;
 pub mod logs;

@@ -74,6 +74,7 @@ use std::fmt::Write as _;
 use std::process::Command;
 use tracing::{debug, info, warn};
 
+use crate::commands::fs_retry::{remove_dir_all_retrying, rename_retrying};
 use crate::diagnostic::with_help;
 use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::manifest::RegistryConfig;
@@ -670,33 +671,42 @@ fn recover_orphaned_index(index_dir: &Utf8Path) {
     let previous = index_dir.with_extension("previous");
     if previous.join("packages").is_dir() {
         debug!(%previous, %index_dir, "Restoring registry index left by an interrupted swap");
-        if let Err(e) = std::fs::rename(&previous, index_dir) {
+        if let Err(e) = rename_retrying(previous.as_std_path(), index_dir.as_std_path()) {
             debug!(%e, "Failed to restore orphaned registry index — will re-clone");
         }
     }
 }
 
 /// Replace `index_dir` with the freshly cloned `staging_dir`.
+///
+/// Every rename here rides out a handle another process still has open in
+/// either directory (BT-5651): on Windows a concurrent beamtalk reading the
+/// index outside the cache lock, or an antivirus scanning the fresh clone,
+/// makes the rename fail at once with "Access is denied" until it closes.
+/// Clearing `index.previous` waits the same way: a leftover one would make
+/// the next swap's move-aside fail (a rename onto an existing directory).
 fn swap_in_index(staging_dir: &Utf8Path, index_dir: &Utf8Path) -> Result<()> {
+    let rename =
+        |from: &Utf8Path, to: &Utf8Path| rename_retrying(from.as_std_path(), to.as_std_path());
     if index_dir.exists() {
         let previous = index_dir.with_extension("previous");
-        let _ = std::fs::remove_dir_all(&previous);
-        std::fs::rename(index_dir, &previous)
+        let _ = remove_dir_all_retrying(previous.as_std_path());
+        rename(index_dir, &previous)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to move aside registry index '{index_dir}'"))?;
-        let result = std::fs::rename(staging_dir, index_dir)
+        let result = rename(staging_dir, index_dir)
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"));
         if result.is_err() {
             // Put the working index back rather than leaving nothing behind.
-            let _ = std::fs::rename(&previous, index_dir);
+            let _ = rename(&previous, index_dir);
             return result;
         }
-        let _ = std::fs::remove_dir_all(&previous);
+        let _ = remove_dir_all_retrying(previous.as_std_path());
         return Ok(());
     }
 
-    std::fs::rename(staging_dir, index_dir)
+    rename(staging_dir, index_dir)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to install registry index at '{index_dir}'"))
 }
@@ -2490,5 +2500,73 @@ git = "g"
 
         let release = resolve_latest_release(&utf8(&project), &location, "yaml").unwrap();
         assert_eq!(release.version, "0.2.1");
+    }
+
+    /// A registry index with one entry, `name`, under `dir`.
+    #[cfg(windows)]
+    fn index_with(dir: &Utf8Path, name: &str) {
+        std::fs::create_dir_all(dir.join("packages")).unwrap();
+        std::fs::write(
+            dir.join("packages").join(format!("{name}.toml")),
+            format!("name = \"{name}\"\n"),
+        )
+        .unwrap();
+    }
+
+    /// Hold `file` open with no sharing for `ms`, on another thread, as
+    /// another process reading the cache (or an antivirus scanning a fresh
+    /// clone) does on Windows; a directory holding it cannot be renamed
+    /// meanwhile.
+    #[cfg(windows)]
+    fn hold_open(file: &Utf8Path, ms: u64) -> std::thread::JoinHandle<()> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        std::thread::spawn(move || {
+            // sleep: keep the handle open while the swap runs
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            drop(handle);
+        })
+    }
+
+    /// BT-5651: with the CLI, the LSP and MCP on one cache, a process
+    /// installing a fresh clone found a file in it still open (another
+    /// process's read, an antivirus scan), the rename failed at once with
+    /// "Access is denied", and the lookup failed: `beamtalk-mcp --start`
+    /// exited before answering `initialize`. The install waits it out.
+    #[cfg(windows)]
+    #[test]
+    fn swap_in_index_waits_for_a_handle_open_in_the_new_clone() {
+        let dir = TempDir::new().unwrap();
+        let root = utf8(&dir);
+        let staging = root.join("index.staging");
+        let index = root.join("index");
+        index_with(&staging, "fresh");
+        let holder = hold_open(&staging.join("packages").join("fresh.toml"), 500);
+        swap_in_index(&staging, &index).expect("the swap waits for the handle to close");
+        holder.join().unwrap();
+        assert!(index.join("packages").join("fresh.toml").is_file());
+        assert!(!staging.exists());
+    }
+
+    /// BT-5651: the same, for the index being replaced: a process still
+    /// reading the old index must not make the swap fail.
+    #[cfg(windows)]
+    #[test]
+    fn swap_in_index_waits_for_a_handle_open_in_the_old_index() {
+        let dir = TempDir::new().unwrap();
+        let root = utf8(&dir);
+        let staging = root.join("index.staging");
+        let index = root.join("index");
+        index_with(&staging, "fresh");
+        index_with(&index, "stale");
+        let holder = hold_open(&index.join("packages").join("stale.toml"), 500);
+        swap_in_index(&staging, &index).expect("the swap waits for the handle to close");
+        holder.join().unwrap();
+        assert!(index.join("packages").join("fresh.toml").is_file());
+        assert!(!index.join("packages").join("stale.toml").exists());
     }
 }
