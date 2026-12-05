@@ -82,6 +82,10 @@ pub enum FailureReason {
     /// operation layer to call (BT-5206). Restarting it from a matching install
     /// fixes it; retrying does not.
     WorkspaceTooOld,
+    /// The workspace node has a long name (as every `RELEASE_DISTRIBUTION=tls`
+    /// release does), which the front, a short-names node over plain TCP,
+    /// cannot attach to (BT-5729). Retrying does not help.
+    LongNameTarget,
     /// The workspace is reachable but speaks a different REPL/RPC protocol
     /// version than this broker (BT-5033): the version lock the REPL, MCP,
     /// LSP and VS Code enforce, applied to the LiveView attach path. Not a
@@ -106,6 +110,7 @@ impl From<&str> for FailureReason {
             "dead_workspace" => Self::DeadWorkspace,
             "cookie_unreadable" => Self::CookieUnreadable,
             "workspace_too_old" => Self::WorkspaceTooOld,
+            "long_name_target" => Self::LongNameTarget,
             other => Self::Unknown(other.to_string()),
         }
     }
@@ -127,6 +132,10 @@ impl FailureReason {
                  the operations it needs; stop it (`beamtalk workspace list`, then \
                  `beamtalk workspace stop <id>`) and start it again from a matching \
                  Beamtalk install"
+                .to_string(),
+            Self::LongNameTarget => "the workspace node has a long name (as a \
+                 RELEASE_DISTRIBUTION=tls release does); this app attaches only with short \
+                 names over plain TCP distribution on this host, so it cannot attach to it"
                 .to_string(),
             Self::ProtocolMismatch {
                 workspace,
@@ -640,6 +649,20 @@ mod tests {
         let text = FailureReason::WorkspaceTooOld.describe();
         assert!(text.contains("older than this app"), "{text}");
         assert!(text.contains("beamtalk workspace stop"), "{text}");
+    }
+
+    /// BT-5729: the front's `long_name_target` reason is a bucket of its own,
+    /// described in words, not an unrecognised readiness failure.
+    #[test]
+    fn long_name_target_is_recognised_and_described() {
+        assert_eq!(
+            FailureReason::from("long_name_target"),
+            FailureReason::LongNameTarget
+        );
+        let text = FailureReason::LongNameTarget.describe();
+        assert!(text.contains("RELEASE_DISTRIBUTION=tls"), "{text}");
+        assert!(text.contains("short names over plain TCP"), "{text}");
+        assert!(!text.contains("unrecognised"), "{text}");
     }
 
     #[test]

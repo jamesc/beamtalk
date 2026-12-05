@@ -997,7 +997,7 @@ impl CoreErlangGenerator {
 
     /// Generates a branch body for a VT conditional that inlines the block, resolving
     /// (but not yet finalizing — see [`VtBranchPieces`]) the final values of all
-    /// captured mutations and detecting any class-var mutation.
+    /// captured mutations and detecting any `self.field` write.
     fn build_vt_conditional_branch_pieces(
         &mut self,
         block: &beamtalk_core::ast::Block,
@@ -1150,7 +1150,7 @@ impl CoreErlangGenerator {
     }
 
     /// Generates a pass-through arm's pieces: the current (pre-branch) values of all
-    /// captured mutations, leaving them unchanged, and no class-var mutation (a
+    /// captured mutations, leaving them unchanged, and no `self.field` write (a
     /// passthrough arm executes no branch code). In value position
     /// (`capture_value`) the absent arm's value is `sel`'s non-taken answer
     /// from the one [`SoloBoolean`] table: the receiver `cond_var` for a solo

@@ -12,7 +12,7 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
-use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, handshake};
+use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, frame_limit, handshake};
 use miette::{IntoDiagnostic, Result, miette};
 use tungstenite::{Error as WsError, Message, WebSocket};
 
@@ -525,8 +525,8 @@ impl ProtocolClient {
                     }
                     return Ok(parsed);
                 }
-                Message::Close(_) => {
-                    return Err(miette!("WebSocket connection closed by server"));
+                Message::Close(frame) => {
+                    return Err(miette!("{}", close_message(frame.as_ref())));
                 }
                 // Skip ping/pong/binary frames
                 _ => {}
@@ -549,10 +549,15 @@ impl ProtocolClient {
                     }
                     return Ok(text.to_string());
                 }
-                Ok(Message::Close(_)) => {
+                Ok(Message::Close(frame)) => {
+                    let message = if is_too_big_close(frame.as_ref()) {
+                        frame_limit::request_too_large_message(None)
+                    } else {
+                        "WebSocket closed".to_string()
+                    };
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::ConnectionAborted,
-                        "WebSocket closed",
+                        message,
                     ));
                 }
                 Ok(_) => {}
@@ -566,7 +571,7 @@ impl ProtocolClient {
 
     /// Send a JSON request without reading the response.
     pub fn send_only(&mut self, request: &serde_json::Value) -> Result<()> {
-        let request_str = serde_json::to_string(request).into_diagnostic()?;
+        let request_str = serialize_request(request)?;
         self.send_text(request_str)
     }
 
@@ -593,9 +598,12 @@ impl ProtocolClient {
         &mut self,
         request: &serde_json::Value,
     ) -> Result<T> {
+        // Refused before the loop: a request over the frame limit would fail
+        // the same way after a reconnect.
+        let request_str = serialize_request(request)?;
         // Attempt once, and on transport failure try reconnect + retry once.
         for attempt in 0..2 {
-            if let Err(e) = self.send_only(request) {
+            if let Err(e) = self.send_text(request_str.clone()) {
                 if attempt == 0 {
                     tracing::debug!("Send failed, attempting reconnect: {e}");
                     self.reconnect()?;
@@ -614,12 +622,13 @@ impl ProtocolClient {
                         return serde_json::from_str(&text)
                             .map_err(|e| miette!("Failed to parse response: {e}\nRaw: {text}"));
                     }
-                    Ok(Message::Close(_)) => {
-                        if attempt == 0 {
+                    Ok(Message::Close(frame)) => {
+                        // A 1009 would refuse the same request again: no retry.
+                        if attempt == 0 && !is_too_big_close(frame.as_ref()) {
                             self.reconnect()?;
                             break; // retry outer loop
                         }
-                        return Err(miette!("WebSocket connection closed by server"));
+                        return Err(miette!("{}", close_message(frame.as_ref())));
                     }
                     Ok(_) => {}
                     Err(e) if is_transport_error(&e) => {
@@ -638,6 +647,29 @@ impl ProtocolClient {
         }
         unreachable!("send_request loop always returns")
     }
+}
+
+/// Whether the workspace closed with 1009: the request was over its frame
+/// limit (BT-5780).
+fn is_too_big_close(frame: Option<&tungstenite::protocol::CloseFrame>) -> bool {
+    frame_limit::is_message_too_big(frame.map(|f| u16::from(f.code)))
+}
+
+/// The error for a close from the workspace: a 1009 names the frame limit.
+fn close_message(frame: Option<&tungstenite::protocol::CloseFrame>) -> String {
+    if is_too_big_close(frame) {
+        frame_limit::request_too_large_message(None)
+    } else {
+        "WebSocket connection closed by server".to_string()
+    }
+}
+
+/// Serialize a request, refusing one over the workspace's frame limit
+/// (BT-5780): the server would drop the connection without a reply.
+fn serialize_request(request: &serde_json::Value) -> Result<String> {
+    let request_str = serde_json::to_string(request).into_diagnostic()?;
+    frame_limit::check_request_size(&request_str).map_err(|e| miette!("{e}"))?;
+    Ok(request_str)
 }
 
 /// Apply `│ ` gutter prefix to transcript text at each line start.

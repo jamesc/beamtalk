@@ -148,8 +148,8 @@ pub(super) struct Walker<'d> {
     /// has set it.
     pub(super) receivers: Option<ReceiverFacts<'d>>,
     /// ADR 0131 §6 (BT-3756): the block literals of the method body that
-    /// escape the method without a send — returned, stored in a field or
-    /// class variable, or an element of a collection literal
+    /// escape the method without a send — returned, stored in a field,
+    /// or an element of a collection literal
     /// ([`escape_sites`], the classification behind `escaping_blocks`). Keyed
     /// by the operand's span.
     escapes: HashMap<Span, EscapeShape>,
@@ -237,7 +237,7 @@ impl<'d> Walker<'d> {
 
     /// The first write of `block` that makes it a state-carrying block when it
     /// escapes (ADR 0133): a captured local, else a `self.field` assignment of
-    /// a value type, named `self.field`. An actor field or a class variable is
+    /// a value type, named `self.field`. An actor field is
     /// not one (ADR 0137): the block writes the cell, and a write from another
     /// process raises `actor_state_unreachable` at run time.
     fn escape_write_of(&self, block: &Block) -> Option<OuterLocalWrite> {
@@ -813,9 +813,9 @@ impl<'d> Walker<'d> {
         let is_lookup = construct.family == LocalThreadingFamily::Lookup;
         let writes = construct_outer_local_writes(&construct, &|name| self.is_bound(name));
         // BT-3922: in a class method, a lookup handler that writes object
-        // state (a class variable) and no outer local writes it in place
-        // (ADR 0130), so the §6 check must not take it for an escaping block
-        // (`lookup_field_write_test.bt` proves the write survives). In an
+        // state and no outer local is not taken for an escaping block by the
+        // §6 check (it once wrote a class variable in place, ADR 0130; since
+        // ADR 0153 `self.x` in a class method is a compile error of its own). In an
         // actor or value-type method codegen runs the handler as a closure and
         // the field write is dropped, so it stays an escape.
         let state_only_lookup = is_lookup
@@ -1497,8 +1497,8 @@ impl<'d> Walker<'d> {
             .extend(self.escaping_writes.into_iter().map(|(.., d)| d));
     }
 
-    /// A keyed iteration's block that writes object state (a field or a class
-    /// variable) rather than a captured local, on a receiver that would run it
+    /// A keyed iteration's block that writes object state (a field) rather
+    /// than a captured local, on a receiver that would run it
     /// as a closure (BT-3841).
     fn report_state_literal(&mut self, block: &Block, selector: &str, hint: String) {
         self.diagnostics.push(
@@ -1512,15 +1512,15 @@ impl<'d> Walker<'d> {
     }
 
     /// ADR 0131 §6 (BT-3756): a block literal that assigns a captured local
-    /// and escapes the method without a send (returned, stored in a field or
-    /// class variable, or placed in a literal). A block stored in a local is
+    /// and escapes the method without a send (returned, stored in a field,
+    /// or placed in a literal). A block stored in a local is
     /// reported by [`Walker::note_block_binding`].
     fn report_escaping_literal(&mut self, block: &Block, shape: EscapeShape) {
         // A block literal assigned straight to a field of an instance is
         // already a compile error from the block analyzer (BT-2809, "cannot
         // mutate captured variable ... inside a closure stored in a field"),
         // which reports it once; `section6_field_stored_literal_is_an_error_in_every_context`
-        // pins that some error survives. A class variable store has no such
+        // pins that some error survives. A store in a class method has no such
         // error, so the class-method context reports it here.
         // A block that is (part of) the value of a local assignment is
         // reported as stored in that local, whatever else it does.

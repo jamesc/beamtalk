@@ -147,9 +147,8 @@ impl CoreErlangGenerator {
         // path at all — see that function's own context-gating note.
         //
         // Scoped to a value-type INSTANCE method: inside a value-type CLASS
-        // method `self.x :=` is a class-var write, an in-place `put` into the
-        // class process (ADR 0130) that threads nothing, so it needs no
-        // rejection here.
+        // method `self.x :=` is already a compile error (a class has no
+        // slots, ADR 0153), so it needs no rejection here.
         if self.eligible_families().contains(&VersionPrefix::SelfVt)
             && !MATCH_ARM_FAMILIES.contains(&VersionPrefix::SelfVt)
         {

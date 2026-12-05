@@ -62,7 +62,7 @@ shadow the classes a later bootstrap registers (BT-4934).
 stop_pg_class_processes() ->
     Members =
         try
-            pg:get_local_members(beamtalk_classes)
+            beamtalk_local_pg:local_members(beamtalk_classes)
         catch
             _:_ -> []
         end,

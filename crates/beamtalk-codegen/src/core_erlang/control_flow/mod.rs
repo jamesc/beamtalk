@@ -20,7 +20,7 @@
 //!
 //! Submodules organize the code by domain:
 //! - [`plan`] — `ThreadingPlan` (mode selection) and its `Document` emitters
-//! - [`analysis`] — diagnostics and class-var/list-op analysis predicates
+//! - [`analysis`] — diagnostics and list-op analysis predicates
 //! - [`body`] — the unified per-statement threaded loop/fold body generator
 //! - [`local_assign`] — local-variable assignment codegen inside loop bodies
 //! - [`util`] — shared state-threading helpers (state-map keys, threaded-locals computation)

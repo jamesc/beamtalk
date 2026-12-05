@@ -272,7 +272,7 @@ impl InternalAliasExpander {
     }
 
     /// Expands every exported signature of `info`: method and class-method
-    /// parameter/return types, state field types and class-variable types.
+    /// parameter/return types and state field types.
     pub fn expand_class_info(&self, info: &mut ClassInfo) {
         if self.is_empty() {
             return;

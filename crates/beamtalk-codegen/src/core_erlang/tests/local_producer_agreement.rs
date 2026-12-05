@@ -268,7 +268,7 @@ fn check_operand_agreement(src: &str, checked: &mut usize) {
 }
 
 // ---------------------------------------------------------------------------
-// ADR 0131 Phase 2d (BT-3795): the value of a field / class-variable write
+// ADR 0131 Phase 2d (BT-3795): the value of a field write
 // ---------------------------------------------------------------------------
 
 /// Positions around a field write `self.n := ...`. Only an actor method has

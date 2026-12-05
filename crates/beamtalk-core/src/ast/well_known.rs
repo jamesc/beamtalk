@@ -350,7 +350,7 @@ impl WellKnownSelector {
 /// `selector` forms a *nested loop/fold shape* that
 /// `beamtalk-codegen`'s `block_arg_for_selector`/`nested_loop_or_fold_body`
 /// (`core_erlang/control_flow/mod.rs`) recognizes for its own nested-mutation
-/// / class-var-loss detection — deliberately narrower than, and NOT derived
+/// detection — deliberately narrower than, and NOT derived
 /// from, `beamtalk_core::state_threading_selectors::is_state_threaded_block_arg`
 /// (the canonical "which selectors thread which block-argument positions"
 /// table, ADR 0118 §7): that broader table also covers

@@ -252,7 +252,7 @@ impl CoreErlangGenerator {
         // Fallback: gen_server dispatch via class_send
         // Hash long selector atoms (e.g. keyword constructors with many
         // fields) to stay within Erlang's 255-char atom limit.
-        // Hoist preambles from sub-expression class var mutations.
+        // Hoist the arguments' preludes ahead of the call.
         let selector_atom =
             crate::core_erlang::selector_mangler::safe_class_method_selector(&raw_selector);
         let class_pid_var = self.fresh_var("ClassPid");
@@ -300,8 +300,7 @@ impl CoreErlangGenerator {
     /// the callee gets as `ClassSelf`. The runtime installs the key
     /// (`beamtalk_class_shadow_flags:static_call_target/4`) only while
     /// `direct_call_ok/2` holds (nothing shadows the compiled method: no
-    /// class-side extension, no ADR 0084 runtime fun; neither the class nor
-    /// an ancestor declares class variables), the dynamic path would run
+    /// class-side extension, no ADR 0084 runtime fun), the dynamic path would run
     /// exactly this function in the caller, the function is exported and the
     /// class process is alive, and erases it on every class-metadata write
     /// that could change one of those answers. Otherwise the fallback is the
@@ -496,8 +495,8 @@ impl CoreErlangGenerator {
     /// "installed" witness. The runtime installs the key only while the
     /// dynamic path would build in the caller too
     /// (`beamtalk_class_dispatch:lookup_direct_constructor/3`, which needs
-    /// `direct_call_ok/2`: no class-side extension, no ADR 0084 runtime fun,
-    /// no class variables in the chain), so a later extension or
+    /// `direct_call_ok/2`: no class-side extension, no ADR 0084 runtime fun),
+    /// so a later extension or
     /// `put_class_method` of `new` is honoured through the fallback.
     fn guarded_direct_new_doc(
         &mut self,
@@ -764,8 +763,7 @@ impl CoreErlangGenerator {
     /// Shared `direct_call_eligible` gate — returns the target module name
     /// when a send of `raw_selector` to the class reference `class_name`
     /// compiles to the guarded direct call (ADR 0142 §2: the class defines the
-    /// method, no class variables in its chain, not process-bound; name not
-    /// shadowed).
+    /// method, not process-bound; name not shadowed).
     /// Used by every class-reference direct-call gate check
     /// (`generate_repl_bound_class_send`, `generate_class_method_call`)
     /// instead of each repeating the same lookup.

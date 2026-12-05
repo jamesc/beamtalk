@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5729 fixture for `beamtalk_dist_shape_skew_tests`: a class skewed against
+// the peer, then removed on *this* node, so the test can check that both nodes'
+// skew tallies clear.
+
+Actor subclass: ShapeSkewRemovedCart
+  state: qty :: Integer = 0

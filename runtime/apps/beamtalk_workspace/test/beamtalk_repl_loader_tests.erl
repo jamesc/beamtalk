@@ -1546,6 +1546,46 @@ t_edit_entry_points_busy_are_structured() ->
         )
     ).
 
+%% BT-5775: the protocol edit entry points (`P >> sel =>` and `P
+%% removeSelector:`) lock the protocol and its users through
+%% `with_protocol_and_users/3`. Called from a process that already holds a
+%% class lock sorting after the protocol's while another edit holds the
+%% protocol, waiting could deadlock, so each is refused as a structured error
+%% in its own result shape rather than a raw `{class_lock_busy, _}` raised.
+t_protocol_edit_entry_points_busy_are_structured(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt5775P" ++ N,
+    PBin = list_to_binary(PName),
+    PPath = write_bt(
+        Proj,
+        PName ++ ".bt",
+        list_to_binary("Protocol define: " ++ PName ++ "\n  greet -> String => \"v0\"\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    Source = maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()),
+    Holder = hold_class_lock(PBin),
+    try
+        beamtalk_workspace_class_lock:with_class(<<"ZzzBt5775Caller">>, fun() ->
+            ?assertMatch(
+                {error, #beamtalk_error{kind = load_error}, <<>>, [], _},
+                beamtalk_repl_loader_protocol:patch_protocol_provision(
+                    PBin, <<"greet">>, <<"greet -> String => \"v1\"">>, #{}, [], State1
+                )
+            ),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = load_error}},
+                beamtalk_repl_loader_protocol:remove_protocol_provision(
+                    PBin, <<"greet">>, instance
+                )
+            )
+        end),
+        %% Nothing changed.
+        ?assertEqual(Source, maps:get(PBin, beamtalk_workspace_meta:all_protocol_sources()))
+    after
+        Holder ! release
+    end.
+
 %% A REPL-defined module can gain a class between an edit's first read of its
 %% module's classes and taking their locks. The edit must then wait for the
 %% new class's lock too, not run with it held elsewhere (and later fail its
@@ -1983,6 +2023,8 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_recheck_partial_install_rolls_back(Proj) end}},
             {"edit entry points that cannot take a busy lock in order answer a structured error (BT-5749)",
                 {timeout, 60, fun() -> t_edit_entry_points_busy_are_structured() end}},
+            {"protocol edit entry points that cannot take a busy lock in order answer a structured error (BT-5775)",
+                {timeout, 60, fun() -> t_protocol_edit_entry_points_busy_are_structured(Proj) end}},
             {"an edit waits for a class its module gained before it took the lock (BT-5743)",
                 {timeout, 180, fun() -> t_module_gains_class_before_lock() end}},
             {"revert recovers prior body from disk when prev_source absent", fun() ->

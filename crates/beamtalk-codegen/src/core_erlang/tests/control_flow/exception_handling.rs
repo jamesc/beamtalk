@@ -458,7 +458,7 @@ fn test_class_method_ensure_last_position_and_assign_rhs_thread_local() {
     // `is_exception_construct_with_vt_local_threading` gates on
     // `in_class_method() || ValueType`. So this fix also closes the
     // identical gap for a class-method `on:do:`/`ensure:` that mutates a
-    // captured OUTER LOCAL (not a class var) in last-statement / assign-RHS
+    // captured OUTER LOCAL in last-statement / assign-RHS
     // position — previously the raw `{Result, StateAcc}` tuple leaked the
     // same way. Two class methods exercise both positions on one class so a
     // single compile proves both.
@@ -507,10 +507,10 @@ fn test_class_method_ensure_last_position_and_assign_rhs_thread_local() {
     );
 }
 
-// ─── ADR 0130 §3: class variables through `on:do:`/`ensure:` ──────────────
+// ─── Class methods through `on:do:`/`ensure:` ──────────────────────────────
 //
-// Class variables are written in place, so a class-method self-send or
-// class-var write inside `on:do:`/`ensure:` threads nothing: the construct
+// A class has no state of its own (ADR 0153), so a class-method self-send
+// inside `on:do:`/`ensure:` threads nothing: the construct
 // carries only the outer locals its blocks write. The runtime ground truths
 // for these shapes are pinned in
 // `stdlib/test/fixtures/mutation_corpus_class_method.bt`.

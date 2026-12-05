@@ -99,19 +99,23 @@ begin_init(Module, ClassName, Args) ->
     put(?SUP_CLASS_KEY, {ClassName, Module}),
     {beamtalk_supervisor, ClassName, Module, self()}.
 
-%% Join the default-scope `pg` group of top-level instances (see
-%% `instance_pids/0` for why the default scope). `pg` is started by
-%% `beamtalk_bootstrap`; without it (a bare test node) the instance is simply
-%% not listed.
+%% Join the `pg` group of top-level instances in the node-local scope (see
+%% `beamtalk_supervisor:instance_pids/0` for why that scope).
+%% `beamtalk_local_pg:join/2` starts the scope itself when it is not running,
+%% so the instance is listed on a bare node too (no `beamtalk_bootstrap`).
+%% If the scope cannot be started, `join/2` raises `{scope_not_started, _}`:
+%% that is deliberately not caught, so it fails this supervisor's `init/1`.
+%% The catch below covers only a scope that dies between being started and
+%% the join.
 -spec join_instances_group() -> ok.
 
 join_instances_group() ->
     %% `init/1` can run again in the same process (a supervisor's
     %% `code_change` re-runs it with the stored args): join only once.
     try
-        case lists:member(self(), pg:get_local_members(?INSTANCES_GROUP)) of
+        case lists:member(self(), beamtalk_local_pg:local_members(?INSTANCES_GROUP)) of
             true -> ok;
-            false -> pg:join(?INSTANCES_GROUP, self())
+            false -> beamtalk_local_pg:join(?INSTANCES_GROUP, self())
         end
     catch
         error:badarg -> ok;

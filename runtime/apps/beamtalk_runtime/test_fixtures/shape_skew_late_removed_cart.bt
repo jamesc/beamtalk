@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5729 fixture for `beamtalk_dist_shape_skew_tests`: a class skewed against
+// the peer, then removed here part-way through a reload round, as the teardown
+// order leaves it, so only a re-read after `ClassRemoved` can find it gone.
+
+Actor subclass: ShapeSkewLateRemovedCart
+  state: qty :: Integer = 0

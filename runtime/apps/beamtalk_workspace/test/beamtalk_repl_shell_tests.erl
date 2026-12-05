@@ -32,6 +32,7 @@ teardown(_) ->
 shell_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         fun start_stop/0,
+        fun starts_without_default_pg_scope/0,
         fun bindings_initially_empty/0,
         fun get_session_id_returns_started_id/0,
         fun clear_bindings/0,
@@ -47,6 +48,26 @@ shell_test_() ->
         fun unload_module_not_loaded_returns_error/0,
         fun unload_module_not_in_tracker/0
     ]}.
+
+%% BT-5729: the shell joins `beamtalk_repl_shells` in pg's default scope, and
+%% the class registry no longer starts that scope (its groups moved to the
+%% node-local scope), so the shell must start it itself before joining. Checked
+%% by the call, not by stopping the node-wide `pg` (which would drop every other
+%% shell's membership in this node).
+starts_without_default_pg_scope() ->
+    meck:new(beamtalk_local_pg, [passthrough]),
+    try
+        {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-default-pg">>),
+        try
+            ?assert(meck:called(beamtalk_local_pg, ensure_default_started, [])),
+            ?assert(lists:member(Pid, pg:get_local_members(beamtalk_repl_shells)))
+        after
+            beamtalk_repl_shell:stop(Pid),
+            beamtalk_test_wait:dead(Pid)
+        end
+    after
+        meck:unload(beamtalk_local_pg)
+    end.
 
 start_stop() ->
     {ok, Pid} = beamtalk_repl_shell:start_link(<<"test-session-1">>),

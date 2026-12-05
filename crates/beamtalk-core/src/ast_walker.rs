@@ -89,7 +89,7 @@ where
 }
 
 /// Calls `f` once for every root expression in the module: top-level
-/// statements, every method body statement, every state and class-variable
+/// statements, every method body statement, every state
 /// default (BT-5026), and the bodies of protocol provided methods that no
 /// class carries a copy of.
 ///
@@ -121,10 +121,10 @@ where
 /// Returns `true` if `expr`'s tree contains an [`Expression::Block`] literal
 /// anywhere (descending into nested blocks, like [`walk_expression`]).
 ///
-/// Shared by `beamtalk-core`'s `@expect` target check (a plausibly-lint-only
-/// `@expect dead_assignment` target is one that holds a block) and
-/// `beamtalk-codegen`'s class-variable send commit rule (a send whose
-/// arguments build a closure must keep committing, BT-3690).
+/// Used by `beamtalk-core`'s `@expect` target check (a plausibly-lint-only
+/// `@expect dead_assignment` target is one that holds a block).
+/// `beamtalk-codegen`'s class-variable send commit rule (BT-3690) used it too,
+/// until ADR 0153 removed class variables.
 #[must_use]
 pub fn expression_contains_block(expr: &Expression) -> bool {
     let mut found = false;
@@ -923,7 +923,7 @@ where
             walk_expression(&stmt.expression, f);
         }
     });
-    // BT-5026: state / class-variable defaults and the provided-method bodies
+    // BT-5026: state defaults and the provided-method bodies
     // that have no flattened copy (`Module::unused_protocol_provided_methods`)
     // are not statement sequences of
     // `for_each_expr_seq`, but the validators built on this walker must see

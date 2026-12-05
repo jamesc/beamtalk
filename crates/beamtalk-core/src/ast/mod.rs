@@ -154,7 +154,7 @@ pub struct Module {
     /// Comments at the end of the file, after the last class/method/expression.
     pub file_trailing_comments: Vec<Comment>,
     /// The sends outside any method that were written with `|>` (ADR 0145):
-    /// in top-level and REPL expressions and in state and class-variable
+    /// in top-level and REPL expressions and in state
     /// initialisers. A method's own are on
     /// [`MethodDefinition::pipeline_sends`].
     pub pipeline_sends: PipelineSends,
@@ -216,7 +216,7 @@ impl Module {
             .chain(self.method_definitions.iter().map(|s| &s.method))
     }
 
-    /// Every state and class-variable default expression in this module
+    /// Every state default expression in this module
     /// (BT-5026). Defaults are not method bodies, so [`Self::all_methods`] and
     /// the statement-sequence walkers never reach them; this is the one shared
     /// enumeration of them.

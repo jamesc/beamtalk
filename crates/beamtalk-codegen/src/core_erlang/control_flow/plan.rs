@@ -175,8 +175,8 @@ pub(in crate::core_erlang) struct ThreadingPlan {
     /// by [`Self::with_value_self_slot`] (BT-3827: `do:`/`collect:`/
     /// `inject:into:`), which carries `Self` in a `{Acc, Self}` wrapper
     /// around the fold's own accumulator ([`FoldFamilySlots`]) instead of a
-    /// `letrec` parameter. Class methods never populate it: class variables
-    /// live in the class process (ADR 0130), so there is nothing to thread.
+    /// `letrec` parameter. Class methods never populate it: a class has no
+    /// state of its own (ADR 0153), so there is nothing to thread.
     threaded_families: ThreadedFamilies,
 }
 
@@ -272,8 +272,8 @@ struct BodyEffects {
 /// `generate_while_false`) shares one implementation with `ThreadingPlan`'s
 /// own gate, per AGENTS.md's no-duplicate-implementations rule.
 ///
-/// A class method threads no family at all (ADR 0130 §3: a class-variable
-/// write is an in-place `put` and a self-send rebinds nothing), so nothing
+/// A class method threads no family at all (a class has no state of its
+/// own, ADR 0153, and a self-send rebinds nothing), so nothing
 /// in a class-method condition has a state effect to thread. Answering
 /// `true` there (BT-3694) made the loop take the `StateAcc` shape, whose
 /// initial state variable does not exist in a class method (an unbound
@@ -597,9 +597,10 @@ impl ThreadingPlan {
         // ADR 0111 Addendum 9, Question 4 Part B: also excluded for
         // any class-method loop/fold body — a class method has no instance
         // `State` map to amortize `Hybrid`'s pre-extraction against, and
-        // `field_writes` inside a class method is, by construction, 100%
+        // `field_writes` inside a class method was, by construction, 100%
         // class-var names (a class method has no `self.field` instance
-        // field at all), so `Hybrid`'s pre-extraction was latently reachable
+        // field at all; ADR 0153 has since removed class variables), so
+        // `Hybrid`'s pre-extraction was latently reachable
         // there for exactly the wrong-pre-extraction shape this addendum
         // found — see `select_hybrid_params`'s own doc comment.
         let use_hybrid_params = Self::select_hybrid_params(
@@ -953,18 +954,18 @@ impl ThreadingPlan {
     /// ADR 0111 Addendum 9, Question 4 Part B: also excluded for ANY
     /// class-method loop/fold body (`generator.in_class_method()`), not just
     /// `ValueType` ones. A class method has no instance `self.field` at all —
-    /// `field_writes` inside a class-method body is, by construction, 100%
-    /// class-var names — and Hybrid mode's entire premise (amortizing the
+    /// `field_writes` inside a class-method body was, by construction, 100%
+    /// class-var names (ADR 0153 has since removed class variables) — and
+    /// Hybrid mode's entire premise (amortizing the
     /// actor `State` map's per-iteration `maps:get`/`maps:put` cost by
     /// pre-extracting mutated fields as direct fun params) has no `State` to
     /// amortize against inside a class method. Before this guard, an `Actor`
     /// subclass's class-method loop body mutating only a class var could
     /// latently select Hybrid mode (its own `CodeGenContext::Actor` check
     /// alone doesn't distinguish "instance method on an Actor class" from
-    /// "class method on an Actor class"). A class-variable write inside a
-    /// class method is a plain in-place `put` into the class process
-    /// (ADR 0130), so mode selection must never route such a body into
-    /// Hybrid.
+    /// "class method on an Actor class"). A class has no state of its own
+    /// (ADR 0153), so mode selection must never route a class-method body
+    /// into Hybrid.
     ///
     /// ADR 0124 §4e/B3 (`control_flow/loop_mode.rs` hoisting note): also
     /// excluded when any mutated field is a `late` slot. Hybrid mode

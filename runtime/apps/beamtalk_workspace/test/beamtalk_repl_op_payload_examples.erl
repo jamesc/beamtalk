@@ -366,7 +366,8 @@ examples() ->
                         <<"oldClass">> => null,
                         <<"oldSelector">> => null
                     }
-                ]
+                ],
+                <<"truncated">> => false
             }}},
         {<<"info">>, <<"info">>,
             {value, #{

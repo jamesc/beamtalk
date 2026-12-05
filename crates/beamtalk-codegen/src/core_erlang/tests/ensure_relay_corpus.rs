@@ -297,8 +297,8 @@ const SHAPES: &[Shape] = &[
 /// closure or merged Tier 2 fun, and the cell an actor method's `^` stored
 /// its `State` to before it threw. A value type's `Self` is written only by
 /// an inlined cleanup (a closure cannot rebind it, and one that assigns a
-/// field is rejected), and a class method's throw carries nothing (its class
-/// variables are written in place). An indirect write (BT-4433) lands in the
+/// field is rejected), and a class method's throw carries nothing (a class
+/// has no state of its own, ADR 0153). An indirect write (BT-4433) lands in the
 /// actor-state cell, like a closure's: a self-send's callee and a stored
 /// block both write the actor's state there; a value type's self-send
 /// answers a new value and leaves the sender's `Self` as it was.
@@ -702,8 +702,8 @@ fn ensure_relay_corpus_fails_when_a_foreign_return_takes_the_error_path() {
     );
 }
 
-/// ADR 0146 R1 / ADR 0142: a class method that runs in its caller (its
-/// class declares no class variables) has no actor `State`, even in an
+/// ADR 0146 R1 / ADR 0142: a class method that runs in its caller has no
+/// actor `State`, even in an
 /// actor class: its inlined `ensure:` emits no foreign clause and no store,
 /// whoever throws. The same `ensure:` in an instance method of the class
 /// does.

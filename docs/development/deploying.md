@@ -171,6 +171,11 @@ distribution off the host is not offered.
 | `RELEASE_DIST_INTERFACE` | The IP address to listen on, for distribution and epmd. There is no default; `0.0.0.0` listens on every interface only if you name it. An IPv6 address selects `inet6_tls`. |
 | `RELEASE_SSL_DIST_OPTFILE` | The `-ssl_dist_optfile` file: this node's certificate, key and CA. |
 
+The LiveView attach front (ADR 0097) connects with short names over plain TCP,
+so it cannot attach to a node started this way and says so (`long_name_target`;
+see [the remote IDE guide](../deployment/remote-liveview-ide.md#tls-distributed-nodes-are-not-supported-bt-5729)).
+Use `remote_console` there.
+
 The launcher checks all of this before it starts any node, and refuses with an
 explanation unless the option file:
 

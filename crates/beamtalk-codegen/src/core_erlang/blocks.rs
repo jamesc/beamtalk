@@ -265,9 +265,8 @@ impl CoreErlangGenerator {
         // spuriously trip validate_stored_closure's separate local-mutation
         // branch, which only applies to blocks that never reach Tier 2 at all.
         //
-        // ADR 0130 §3: not in a class method, where `self.x :=` can only name a
-        // class variable and is an in-place `put` that needs no threading, so a
-        // block may write class variables wherever it runs.
+        // Not in a class method, where `self.x :=` is a compile error (a class
+        // has no slots, ADR 0153), so there is no field write to thread.
         // ADR 0137: not in an actor instance method either, where the block
         // writes the actor's state through the cell.
         if !analysis.field_writes.is_empty() && !self.in_class_method() {
@@ -315,9 +314,6 @@ impl CoreErlangGenerator {
     /// is a live check against this arm's real IR (see the scalar-synthesis
     /// `check_branch_frame_linearity` scaffolding's own doc comment for why
     /// it could not check this before).
-    ///
-    /// ADR 0130 §5: binds the block's class-variable capture around the `fun`
-    /// when it reads a class variable, exactly as [`Self::generate_block`].
     pub(super) fn generate_block_stateful(
         &mut self,
         block: &Block,
@@ -791,7 +787,7 @@ impl CoreErlangGenerator {
                 // counterpart of `conditionals.rs`'s C12 catch-all.
                 let hoist_scope = self.thread_ahead(expr, stmts, frame)?;
                 // ADR 0118 phase 5b: `thread_ahead` already
-                // threads any class-var producer nested in `expr` (at any
+                // threads any prelude producer nested in `expr` (at any
                 // depth) as a real `Bind` in `stmts` above — the plain
                 // compile below reads the substituted value back via
                 // `precompiled_subexprs`, so no open scope reaches this

@@ -51,8 +51,7 @@ impl CoreErlangGenerator {
     ///
     /// The protected body, handler and cleanup are `BranchArm` frames
     /// (`generate_exception_body_with_threading`) whose threads are the
-    /// construct's seeded set; the catch boundary (`OnDoCatch`, the class-variable
-    /// snapshot and restore of ADR 0130) is untouched. In a class or value-type
+    /// construct's seeded set; the catch boundary (`OnDoCatch`) is untouched. In a class or value-type
     /// method the scratch map is private (`exception_body_outer_state`), so no
     /// `State` `Bind` exists; in an actor instance method element 2 is the next
     /// `State` version and each rebind reads through it.
