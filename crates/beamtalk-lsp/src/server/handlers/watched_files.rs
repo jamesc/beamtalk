@@ -118,6 +118,9 @@ impl Backend {
             let Some(path) = uri_to_path(&event.uri) else {
                 continue;
             };
+            self.root_preload_failures
+                .lock_recover()
+                .note_disk_change(&path);
             match path.file_name() {
                 Some("beamtalk.toml") => manifest_changed = true,
                 _ if path.extension() == Some("bt") && !open.contains(&path) => {

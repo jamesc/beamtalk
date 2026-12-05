@@ -254,6 +254,10 @@ pub struct Backend {
     preload_config: Mutex<Option<PreloadConfig>>,
     /// Startup preload attempts that panicked (BT-5188); bounds the retries.
     startup_preload_failures: std::sync::atomic::AtomicU32,
+    /// Failed loads per package root discovered from an open file (BT-5731);
+    /// bounds the retries as `startup_preload_failures` does for the startup
+    /// preload.
+    root_preload_failures: Mutex<core::RootPreloadFailures>,
     /// Paths of stdlib files loaded during preload; used to emit `beamtalk-stdlib://` URIs.
     stdlib_paths: Arc<Mutex<HashSet<Utf8PathBuf>>>,
     /// What the client declared about `WorkspaceEdit` support (for rename).
