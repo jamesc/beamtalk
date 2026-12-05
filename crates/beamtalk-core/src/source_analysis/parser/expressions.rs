@@ -1425,18 +1425,9 @@ impl Parser {
             // A lexer error token: report the lexer's own message (an
             // unterminated string names the construct and where it starts),
             // not the token kind and its text (BT-5182).
-            TokenKind::Error(text) => {
-                let text = text.clone();
-                let span = self.advance().span();
-                let message: EcoString = if super::super::lexer::is_message_error(&text) {
-                    text
-                } else {
-                    // A raw source fragment (an unknown character, or `$`
-                    // at end of input).
-                    format!("Unexpected token: expected expression, found `{text}`").into()
-                };
-                self.diagnostics
-                    .push(Diagnostic::error(message.clone(), span));
+            TokenKind::Error(_) => {
+                let token = self.advance();
+                let (message, span) = self.report_unexpected_token(token, "expression");
                 Expression::Error { message, span }
             }
 

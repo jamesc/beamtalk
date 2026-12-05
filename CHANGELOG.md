@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix: a `/*` line in a class or protocol body no longer ends the body (BT-5782).** The `/*` covers only its own line, so the declarations after it stay in the class and the LSP outline (documentSymbol) still lists them. The same holds for a stray character at the start of a member line. A `///` doc comment above the `/*` line still documents the next declaration, and `build` still reports the one error. A column-0 line after the `/*` still ends the body.
+
 - **Tooling: `workspace list` and `workspace prune` match the enclosing project for `--project <dir>`; `--nested` widens it (BT-5731, #6019).** `--project .` now resolves like a workspace records its project (the nearest `beamtalk.toml` or `.beamtalk` directory above the path), so it works from a subdirectory and no longer matches every project below a parent directory. `--nested` also matches projects at or below the directory. Behaviour change: `prune --project <path>` for a path that does not exist is an error instead of a substring match.
 
 - **Tooling: `workspace attach` states that each shell has its own session (BT-5733, #6012).** It prints one line on connect (also in `--help`) saying `x := ...` stays in that shell, and that `Workspace bind: x as: #name` shares a value with other shells.
