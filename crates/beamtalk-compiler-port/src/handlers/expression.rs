@@ -124,7 +124,7 @@ pub(crate) fn parse_and_check_expression(
 /// The variable a top-level statement assigns: `Some(name)` for `name := …`
 /// (including `name :: Type := …`), `None` for anything else — destructuring,
 /// field assignment, or a non-assignment.
-fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> Option<&str> {
+pub(crate) fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> Option<&str> {
     match expression {
         beamtalk_core::ast::Expression::Assignment { target, .. } => match target.as_ref() {
             beamtalk_core::ast::Expression::Identifier(id) => Some(id.name.as_str()),
@@ -315,13 +315,17 @@ fn compile_expression_request(
         .iter()
         .map(|s| s.expression.clone())
         .collect();
+    // What the workspace needs about each top-level statement, in order, the
+    // same for both modes: the variable it assigns (BT-4911; announced as
+    // `BindingChanged`, BT-5833) and the static class of its value (for
+    // Character display, BT-5834), read from this compile's own analysis by
+    // the completion resolver's rule.
+    let step_assignments: Vec<Option<&str>> = expressions.iter().map(assigned_variable).collect();
+    let step_classes = beamtalk_language_service::queries::completion_provider::statement_classes(
+        &module,
+        &analysis.type_map,
+    );
     if mode == ExpressionMode::Trace {
-        let step_assignments: Vec<Option<&str>> =
-            expressions.iter().map(assigned_variable).collect();
-        // Each step's byte end in `source`: the workspace cuts "the source up
-        // to this step" at it, to type the step's value as a plain eval of
-        // those statements would (BT-5790).
-        let step_ends: Vec<u32> = expressions.iter().map(|e| e.span().end()).collect();
         return match beamtalk_repl::codegen::generate_repl_expressions_traced_surfacing_verifier(
             &expressions,
             &module.pipeline_sends,
@@ -336,7 +340,7 @@ fn compile_expression_request(
                 &code,
                 &with_verifier_warnings(&warnings, &verifier_diagnostics),
                 &step_assignments,
-                &step_ends,
+                &step_classes,
             ),
             Err(e) => error_response(&[format_codegen_error(&e, &source)]),
         };
@@ -345,8 +349,8 @@ fn compile_expression_request(
     // source is one `name := …` statement. With several statements the eval
     // module has already threaded each assignment through its own bindings,
     // and the call's single result belongs to the last statement only.
-    let assigned_var = match expressions.as_slice() {
-        [only] => assigned_variable(only),
+    let assigned_var = match step_assignments.as_slice() {
+        [only] => *only,
         _ => None,
     };
     match beamtalk_repl::codegen::generate_repl_expressions_surfacing_verifier(
@@ -362,6 +366,8 @@ fn compile_expression_request(
             &code,
             &with_verifier_warnings(&warnings, &verifier_diagnostics),
             assigned_var,
+            &step_assignments,
+            &step_classes,
         ),
         Err(e) => error_response(&[format_codegen_error(&e, &source)]),
     }
@@ -374,8 +380,7 @@ fn compile_expression_request(
 /// or type alias definition gets exactly the response `compile_expression`
 /// gives it. Plain statements compile to a trace module whose `eval/1`
 /// returns `{[{<<"src0">>, V0}, ...], FinalState}` instead of
-/// `{Result, FinalState}`, answered with `step_assignments` in place of
-/// `assigned_var`.
+/// `{Result, FinalState}`, answered without `assigned_var`.
 pub(crate) fn handle_compile_expression_trace(request: &Map) -> Term {
     handle_compile_expression_trace_with_options(
         request,
