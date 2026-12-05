@@ -41,6 +41,10 @@ workspace layer dynamically (see that module's moduledoc).
     is_valid_rename_selector/1
 ]).
 
+-ifdef(TEST).
+-export([definition_selector_sites/4]).
+-endif.
+
 -doc """
 Rename `OldSelector` to `NewSelector` on the receiver's side, auto-rewriting
 only the self/super sends the xref index can prove are structurally safe,
@@ -408,11 +412,12 @@ function's own "skip, don't panic" contract) — this is surfaced as a hard
 `selector_shape_mismatch` refusal rather than silently proceeding with a
 half-renamed definition. A resolution FAILURE (`class_not_found` /
 `selector_not_found` / `ambiguous` against the tracked source — e.g. stale
-source after an unsynced live patch), a compiler that cannot answer, or no
-compiler at all is refused the same way (BT-5728): continuing without the
-definition site would rewrite the self/super sends to `NewSelector` while
-the definition keeps `OldSelector`, so every rewritten send would raise
-`does_not_understand`. Nothing has changed when it refuses.
+source after an unsynced live patch) or a compiler that cannot answer is
+refused with a `runtime_error` ("Cannot rename: the method definition could
+not be resolved"), and no compiler at all with `no_workspace` (BT-5728):
+continuing without the definition site would rewrite the self/super sends to
+`NewSelector` while the definition keeps `OldSelector`, so every rewritten
+send would raise `does_not_understand`. Nothing has changed when it refuses.
 """.
 -spec discover_rename_selector_sites(
     atom(), binary(), instance | class, atom(), binary(), atom(), binary()
@@ -741,7 +746,7 @@ invalid_selector_error(ClassName, Sent, Message) ->
     beamtalk_refactor_support:invalid_new_name_error(ClassName, Sent, Message, ?SELECTOR_HINT).
 
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
-    {ok, [map()]} | {error, term()} | {error, atom(), binary()}.
+    {ok, [map()]} | {error, workspace_unavailable} | {error, atom(), binary()}.
 definition_selector_span_call(Source, ClassNameBin, OldSelectorBin, NewSelectorBin, Side) ->
     try
         erlang:apply(beamtalk_compiler, find_definition_selector_spans, [
