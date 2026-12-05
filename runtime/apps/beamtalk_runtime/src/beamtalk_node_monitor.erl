@@ -264,7 +264,10 @@ is never refused.
 %% removed and not yet read as gone, unreadable, or in a batch the peer did
 %% not answer in time. A retry round starts no sooner than
 %% `?RELOAD_RETRY_MS` after the round that asked for it, so a removal's
-%% teardown has time to finish between them.
+%% teardown has time to finish between them, unless a newer change to the
+%% class moves it back into `pending` sooner (`note_class_change/4`, BT-5823):
+%% that round reads it with a fresh budget, so a read that comes too early is
+%% retried again.
 -define(RELOAD_RETRIES, 3).
 -define(RELOAD_RETRY_MS, 100).
 
@@ -286,7 +289,10 @@ is never refused.
 %% `reload_ask()`; `retry` the classes a round asked to re-read, each with
 %% the `erlang:monotonic_time(millisecond)` from which it may go back into
 %% `pending` (BT-5818), waiting for the retry timer; and `reload_worker`
-%% the process running the peer's round, if one is (BT-5729).
+%% the process running the peer's round, if one is (BT-5729). `pending` and
+%% `retry` share no class: a class queued for a retry while pending merges
+%% into `pending` (`queue_retries/4`), and a change to a waiting class moves
+%% it out of `retry` (`note_class_change/4`, BT-5823).
 -type peer_entry() :: #{
     gen := reference(),
     baseline := pending | done,
@@ -714,6 +720,8 @@ start_retries(#state{skew = Skew} = State) ->
                 {#{}, #{}},
                 Retry
             ),
+            %% `pending` and `retry` share no class (see `peer_entry()`);
+            %% the merge only keeps a `removed` mark should that ever change.
             Merged = maps:merge_with(
                 fun(_ClassName, RetryAsk, PendingAsk) -> merge_ask(PendingAsk, RetryAsk) end,
                 DueRetry,
@@ -1017,14 +1025,18 @@ stale verdict. `Origin` only marks that a removal was seen (see
 `reload_ask()`), and a `removed` mark, whether pending or waiting for a
 retry, is kept (`merge_ask/2`). A waiting retry folded into the pending
 ask leaves `retry` (BT-5823): the next round re-reads the class, so the
-retry would only start one more, unneeded round.
+retry would only start one more, unneeded round. A retry timer armed for
+it is left to fire: it then moves nothing and only re-arms for whatever
+still waits.
 """.
 -spec note_class_change(atom(), loaded | removed, #state{}) -> #state{}.
 note_class_change(ClassName, Origin, State) ->
     note_class_change(ClassName, Origin, nodes(), State).
 
-%% `note_class_change/3` with the connected peers given, so a test can note
-%% a change for a peer without connecting one (BT-5823).
+-doc """
+`note_class_change/3` with the connected peers given, so a test can note a
+change for a peer without connecting one (BT-5823).
+""".
 -spec note_class_change(atom(), loaded | removed, [node()], #state{}) -> #state{}.
 note_class_change(ClassName, Origin, Connected, #state{skew = Skew} = State) ->
     case [Peer || Peer := _ <- Skew, lists:member(Peer, Connected)] of

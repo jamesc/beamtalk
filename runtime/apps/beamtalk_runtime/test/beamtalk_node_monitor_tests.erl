@@ -694,22 +694,39 @@ exhausted_ask_does_not_postpone_a_waiting_retry_test() ->
 %% ask (keeping its `removed` mark) and takes it out of `retry`, so the retry
 %% timer does not start one more round for a class the next round re-reads.
 class_change_takes_folded_retry_out_of_retry_test() ->
+    TRef = make_ref(),
     S1 = connected(?GHOST),
-    S2 = with_entry(
-        ?GHOST,
-        fun(E) ->
-            E#{
-                retry := #{
-                    'Bt5823X' => {past(), {1, removed}}, 'Bt5823Other' => {past(), {1, loaded}}
+    S2 = setelement(
+        6,
+        with_entry(
+            ?GHOST,
+            fun(E) ->
+                E#{
+                    retry := #{
+                        'Bt5823X' => {past(), {1, removed}},
+                        'Bt5823Other' => {future(), {1, loaded}}
+                    }
                 }
-            }
-        end,
-        S1
+            end,
+            S1
+        ),
+        TRef
     ),
     S3 = beamtalk_node_monitor:note_class_change('Bt5823X', loaded, [?GHOST], S2),
-    ?assertMatch(#{'Bt5823X' := {_Fresh, removed}}, entry_field(?GHOST, pending, S3)),
+    %% A fresh budget (`?RELOAD_RETRIES`), and the waiting `removed` mark.
+    ?assertEqual(#{'Bt5823X' => {3, removed}}, entry_field(?GHOST, pending, S3)),
     ?assertEqual(['Bt5823Other'], maps:keys(entry_field(?GHOST, retry, S3))),
-    cancel_timers(S3).
+    %% The retry timer then fires: nothing is due, so no extra round is
+    %% scheduled and `pending` is unchanged.
+    S4 = info({timeout, TRef, retry_reloads}, S3),
+    ?assertEqual(element(5, S3), element(5, S4)),
+    ?assertEqual(entry_field(?GHOST, pending, S3), entry_field(?GHOST, pending, S4)),
+    ?assertEqual(['Bt5823Other'], maps:keys(entry_field(?GHOST, retry, S4))),
+    cancel_timers(S4).
+
+%% A due time a minute from now, so a retry with it is not due during a test.
+future() ->
+    erlang:monotonic_time(millisecond) + 60000.
 
 %% The retry timer `TRef`'s message, once it fires on this (test) process.
 receive_retry_timer(TRef) ->
