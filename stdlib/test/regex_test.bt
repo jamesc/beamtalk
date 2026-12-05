@@ -15,10 +15,9 @@ TestCase subclass: RegexTest
   // BT-2998: a Regex wraps a compiled `re` MP term, so the inherited
   // `basicNew` had nothing to build it from and produced a hollow instance.
   testBareNewIsDisabled =>
-    // Rejected at compile time; @expect keeps that diagnostic from failing the
-    // build so the runtime guard (for dynamic sends) can be exercised too.
-    @expect type
-    self should: [Regex new] raise: #instantiation_error
+    // Rejected at compile time, an error `@expect` cannot suppress (BT-5725);
+    // the runtime guard for dynamic sends is exercised through `perform:`.
+    self should: [Regex perform: #new] raise: #instantiation_error
     // The keyword form has refused all along; both now agree.
     self should: [Regex new: 5] raise: #user_error
 

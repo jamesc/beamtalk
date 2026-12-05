@@ -104,6 +104,76 @@ pub enum ExpectCategory {
 }
 
 impl ExpectCategory {
+    /// Every variant, in declaration order: the one list tests iterate when
+    /// they must cover every `ExpectCategory`. A new variant needs an arm in
+    /// [`Self::ordinal`] (an exhaustive match), which points at this list.
+    pub const ALL: &'static [Self] = &[
+        Self::Dnu,
+        Self::Type,
+        Self::Unused,
+        Self::DeadAssignment,
+        Self::Lint,
+        Self::ActorNew,
+        Self::Visibility,
+        Self::UnresolvedClass,
+        Self::UnresolvedFfi,
+        Self::ArityMismatch,
+        Self::TypeAnnotation,
+        Self::Inheritance,
+        Self::Sendability,
+        Self::MatchArmBlock,
+        Self::ClassMethodProcessResource,
+        Self::ClassVarReflectionShadowing,
+        Self::ActorStateAbroad,
+        Self::FfiNestedString,
+        Self::BinaryStringCompare,
+        Self::CascadeDropsUpdate,
+        Self::DiscardedUpdate,
+        Self::StoredClosure,
+        Self::ClassStateAbroad,
+        Self::ClassProcessFfi,
+        Self::Deprecation,
+        Self::ShadowedClass,
+        Self::All,
+    ];
+
+    /// This variant's position in [`Self::ALL`]. The match is exhaustive, so a
+    /// new variant must be given an ordinal; `all_lists_every_variant` checks
+    /// that every listed variant sits at its ordinal and that the ordinals are
+    /// exactly `0..ALL.len()`.
+    #[must_use]
+    pub const fn ordinal(self) -> usize {
+        match self {
+            Self::Dnu => 0,
+            Self::Type => 1,
+            Self::Unused => 2,
+            Self::DeadAssignment => 3,
+            Self::Lint => 4,
+            Self::ActorNew => 5,
+            Self::Visibility => 6,
+            Self::UnresolvedClass => 7,
+            Self::UnresolvedFfi => 8,
+            Self::ArityMismatch => 9,
+            Self::TypeAnnotation => 10,
+            Self::Inheritance => 11,
+            Self::Sendability => 12,
+            Self::MatchArmBlock => 13,
+            Self::ClassMethodProcessResource => 14,
+            Self::ClassVarReflectionShadowing => 15,
+            Self::ActorStateAbroad => 16,
+            Self::FfiNestedString => 17,
+            Self::BinaryStringCompare => 18,
+            Self::CascadeDropsUpdate => 19,
+            Self::DiscardedUpdate => 20,
+            Self::StoredClosure => 21,
+            Self::ClassStateAbroad => 22,
+            Self::ClassProcessFfi => 23,
+            Self::Deprecation => 24,
+            Self::ShadowedClass => 25,
+            Self::All => 26,
+        }
+    }
+
     /// Parses a category name from a Beamtalk identifier string.
     #[must_use]
     pub fn from_name(s: &str) -> Option<Self> {

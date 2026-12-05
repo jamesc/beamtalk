@@ -871,7 +871,7 @@ fn apply_expect_directives_impl(
 
     for (cats, reason, directive_span, target_span, contains_block) in &directives {
         let mut matched = false;
-        let mut matched_unsuppressible = false;
+        let mut matched_error = false;
         for (i, diag) in diagnostics.iter().enumerate() {
             // A provision-tagged diagnostic's span is an offset into the
             // protocol's file, never this module's — see
@@ -884,15 +884,10 @@ fn apply_expect_directives_impl(
                 if diag.is_expect_suppressible() {
                     suppressed_indices.push(i);
                     matched = true;
-                } else {
-                    matched_unsuppressible = true;
+                } else if diag.severity == Severity::Error {
+                    matched_error = true;
                 }
             }
-        }
-        if !matched && matched_unsuppressible {
-            // Say why the directive did nothing, instead of calling it stale.
-            error_targeting_directives.push(*directive_span);
-            continue;
         }
         // A compound `@expect a, b` is only reported stale when
         // *none* of its categories could be validated as matching — if any
@@ -902,7 +897,12 @@ fn apply_expect_directives_impl(
             .iter()
             .all(|cat| expect_category_unchecked(*cat, unchecked_categories, *contains_block));
         if !matched && !all_unchecked {
-            stale_directives.push((cats.clone(), reason.clone(), *directive_span));
+            if matched_error {
+                // Say why the directive did nothing, instead of calling it stale.
+                error_targeting_directives.push(*directive_span);
+            } else {
+                stale_directives.push((cats.clone(), reason.clone(), *directive_span));
+            }
         }
     }
 
@@ -1159,148 +1159,31 @@ mod tests {
 
     // ── BT-5725: `@expect` never removes an error ──────────────────────────
 
-    /// Every `ExpectCategory`. The exhaustive match fails to compile when a
-    /// variant is added, so the list cannot drift.
-    fn all_expect_categories() -> Vec<ExpectCategory> {
-        use ExpectCategory as E;
-        let all = vec![
-            E::Dnu,
-            E::Type,
-            E::Unused,
-            E::DeadAssignment,
-            E::Lint,
-            E::ActorNew,
-            E::Visibility,
-            E::UnresolvedClass,
-            E::UnresolvedFfi,
-            E::ArityMismatch,
-            E::TypeAnnotation,
-            E::Inheritance,
-            E::Sendability,
-            E::MatchArmBlock,
-            E::ClassMethodProcessResource,
-            E::ClassVarReflectionShadowing,
-            E::ActorStateAbroad,
-            E::FfiNestedString,
-            E::BinaryStringCompare,
-            E::CascadeDropsUpdate,
-            E::DiscardedUpdate,
-            E::StoredClosure,
-            E::ClassStateAbroad,
-            E::ClassProcessFfi,
-            E::Deprecation,
-            E::ShadowedClass,
-            E::All,
-        ];
-        for c in &all {
-            match c {
-                E::Dnu
-                | E::Type
-                | E::Unused
-                | E::DeadAssignment
-                | E::Lint
-                | E::ActorNew
-                | E::Visibility
-                | E::UnresolvedClass
-                | E::UnresolvedFfi
-                | E::ArityMismatch
-                | E::TypeAnnotation
-                | E::Inheritance
-                | E::Sendability
-                | E::MatchArmBlock
-                | E::ClassMethodProcessResource
-                | E::ClassVarReflectionShadowing
-                | E::ActorStateAbroad
-                | E::FfiNestedString
-                | E::BinaryStringCompare
-                | E::CascadeDropsUpdate
-                | E::DiscardedUpdate
-                | E::StoredClosure
-                | E::ClassStateAbroad
-                | E::ClassProcessFfi
-                | E::Deprecation
-                | E::ShadowedClass
-                | E::All => {}
+    /// `ExpectCategory::ALL` / `DiagnosticCategory::ALL` list every variant,
+    /// each at its (exhaustively matched) ordinal.
+    #[test]
+    fn all_lists_every_variant() {
+        fn check<T: Copy + std::fmt::Debug>(all: &[T], ordinal: impl Fn(T) -> usize) {
+            let mut ords: Vec<usize> = all.iter().map(|c| ordinal(*c)).collect();
+            for (i, c) in all.iter().enumerate() {
+                assert_eq!(ordinal(*c), i, "{c:?} is not at its ordinal");
             }
+            ords.sort_unstable();
+            ords.dedup();
+            assert_eq!(ords, (0..all.len()).collect::<Vec<_>>());
         }
-        all
+        check(ExpectCategory::ALL, ExpectCategory::ordinal);
+        check(DiagnosticCategory::ALL, DiagnosticCategory::ordinal);
     }
 
-    /// Every `DiagnosticCategory`, plus none. The exhaustive match fails to
-    /// compile when a variant is added, so the list cannot drift.
+    /// Every diagnostic category, plus none.
     fn all_diagnostic_categories() -> Vec<Option<DiagnosticCategory>> {
-        use DiagnosticCategory as D;
-        let all = [
-            D::Dnu,
-            D::Type,
-            D::Unused,
-            D::EmptyBody,
-            D::Lint,
-            D::DeadAssignment,
-            D::ActorNew,
-            D::Visibility,
-            D::UnresolvedClass,
-            D::UnresolvedFfi,
-            D::ArityMismatch,
-            D::TypeAnnotation,
-            D::Inheritance,
-            D::Sendability,
-            D::NativeDeclarationLocation,
-            D::FileClassNameMismatch,
-            D::DefiniteAssignment,
-            D::UnguardedLateRead,
-            D::HandleInfoNoCatchAll,
-            D::NarrowingCast,
-            D::MatchArmBlock,
-            D::ClassMethodProcessResource,
-            D::ActorStateAbroad,
-            D::FfiNestedString,
-            D::BinaryStringCompare,
-            D::CascadeDropsUpdate,
-            D::DiscardedUpdate,
-            D::Tier2BlockNoReturnChannel,
-            D::UnthreadedLocalWrite,
-            D::InternalVerifier,
-            D::CodegenReport,
-            D::MisplacedExtension,
-        ];
-        for c in all {
-            match c {
-                D::Dnu
-                | D::Type
-                | D::Unused
-                | D::EmptyBody
-                | D::Lint
-                | D::DeadAssignment
-                | D::ActorNew
-                | D::Visibility
-                | D::UnresolvedClass
-                | D::UnresolvedFfi
-                | D::ArityMismatch
-                | D::TypeAnnotation
-                | D::Inheritance
-                | D::Sendability
-                | D::NativeDeclarationLocation
-                | D::FileClassNameMismatch
-                | D::DefiniteAssignment
-                | D::UnguardedLateRead
-                | D::HandleInfoNoCatchAll
-                | D::NarrowingCast
-                | D::MatchArmBlock
-                | D::ClassMethodProcessResource
-                | D::ActorStateAbroad
-                | D::FfiNestedString
-                | D::BinaryStringCompare
-                | D::CascadeDropsUpdate
-                | D::DiscardedUpdate
-                | D::Tier2BlockNoReturnChannel
-                | D::UnthreadedLocalWrite
-                | D::InternalVerifier
-                | D::CodegenReport
-                | D::MisplacedExtension => {}
-            }
-        }
-        all.into_iter().map(Some).chain([None]).collect()
+        DiagnosticCategory::ALL
+            .iter()
+            .copied()
+            .map(Some)
+            .chain([None])
+            .collect()
     }
 
     /// The general rule (BT-5725): for every `@expect` category (including
@@ -1318,7 +1201,7 @@ mod tests {
             "Object subclass: Foo\n  @expect CAT\n  bar => x foo\n",
         ];
         for src_template in sources {
-            for expect_cat in all_expect_categories() {
+            for &expect_cat in ExpectCategory::ALL {
                 let src = src_template.replace("CAT", expect_cat.as_str());
                 let module = crate::test_helpers::test_support::parse_ok(&src);
                 let target = Span::new(
