@@ -1820,8 +1820,6 @@ mod tests {
         assert_eq!(request["op"], "save-class");
         assert_eq!(request["source"], "Object subclass: X \"{q}\"");
         assert_eq!(request["path"], "src/x.bt");
-        assert_eq!(request["author"], "lsp");
-        assert_eq!(request["author_kind"], "human");
         assert!(request.get("code").is_none());
         // BT-5774: the workspace receives the LSP's ChangeLog author.
         assert_eq!(request["author"], "lsp");
