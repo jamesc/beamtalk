@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tooling: `beamtalk fmt` keeps a binary-selector symbol's spelling (BT-5781).** `#+` and `#<=` are no longer rewritten to `#'+'` and `#'<='`; a quoted `#'+'` stays quoted. A bare one that would land directly before a `,` (`#(#+ , 1)`, `{#a -> #+ , 2}`) still prints quoted, since `#+,` reads as the one symbol `+,`. See `docs/beamtalk-tooling.md`.
+
 - **Tooling: `workspace list` and `workspace prune` match the enclosing project for `--project <dir>`; `--nested` widens it (BT-5731, #6019).** `--project .` now resolves like a workspace records its project (the nearest `beamtalk.toml` or `.beamtalk` directory above the path), so it works from a subdirectory and no longer matches every project below a parent directory. `--nested` also matches projects at or below the directory. Behaviour change: `prune --project <path>` for a path that does not exist is an error instead of a substring match.
 
 - **Tooling: `workspace attach` states that each shell has its own session (BT-5733, #6012).** It prints one line on connect (also in `--help`) saying `x := ...` stays in that shell, and that `Workspace bind: x as: #name` shares a value with other shells.

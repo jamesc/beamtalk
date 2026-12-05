@@ -31,7 +31,8 @@
 //! variant, this module remains the *only* place in the unparser that
 //! constructs an owned-string leaf.
 
-use beamtalk_cerl_doc::Document;
+use crate::source_analysis::is_binary_selector;
+use beamtalk_cerl_doc::{Document, docvec};
 
 /// A Beamtalk identifier, operator, keyword part, or other syntactic name.
 ///
@@ -168,6 +169,42 @@ pub(super) fn string_content(s: impl AsRef<str>) -> Document<'static> {
 #[must_use]
 pub(super) fn symbol_content(s: impl AsRef<str>) -> Document<'static> {
     Document::Owned(s.as_ref().to_string())
+}
+
+/// A binary-selector symbol written bare (`#+`, `#<=`), as one leaf (BT-5781).
+///
+/// It is one leaf, `#` included, so that
+/// [`quote_bare_binary_symbol`] can recognise it as the last token of an
+/// element and have it quoted when a `,` follows. The caller has checked
+/// that `#name` lexes back as the symbol `name`.
+#[must_use]
+pub(super) fn bare_binary_symbol(name: impl AsRef<str>) -> Document<'static> {
+    let name = name.as_ref();
+    let mut text = String::with_capacity(name.len() + 1);
+    text.push('#');
+    text.push_str(name);
+    Document::Owned(text)
+}
+
+/// `doc` quoted (`#'+'`) when it is a leaf built by [`bare_binary_symbol`]
+/// and `quote(name)` says it must be; any other document is returned
+/// unchanged (BT-5781). No other leaf is `#` followed only by
+/// binary-selector characters: a quoted symbol's leaves are `#'`, its
+/// content and `'`.
+#[must_use]
+pub(super) fn quote_bare_binary_symbol(
+    doc: Document<'static>,
+    quote: impl Fn(&str) -> bool,
+) -> Document<'static> {
+    match doc {
+        Document::Owned(text) => match text.strip_prefix('#') {
+            Some(name) if is_binary_selector(name) && quote(name) => {
+                docvec!["#'", quoted_symbol_content(name), "'"]
+            }
+            _ => Document::Owned(text),
+        },
+        other => other,
+    }
 }
 
 /// The *inner* content of a quoted symbol literal (`#'with spaces'`), with

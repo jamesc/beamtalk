@@ -13,7 +13,7 @@ use super::{
     leaf, line, nest, nil, unparse_comment, unparse_comment_attachment_leading,
     unparse_expect_categories, unparse_keyword_part, unparse_type_annotation,
 };
-use crate::source_analysis::{TokenKind, lex_with_eof, parse_integer_literal};
+use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_integer_literal};
 
 /// Builds a [`Document`] for an [`ExpressionStatement`].
 ///
@@ -238,7 +238,7 @@ pub(super) fn unparse_literal(lit: &Literal) -> Document<'static> {
                 Document::Str("#()")
             } else {
                 let item_docs: Vec<Document<'static>> = items.iter().map(unparse_literal).collect();
-                let joined = join_docs(item_docs, ", ");
+                let joined = join_comma_separated(item_docs);
                 docvec!["#(", joined, ")"]
             }
         }
@@ -254,21 +254,24 @@ pub(super) fn unparse_literal(lit: &Literal) -> Document<'static> {
 /// that same single symbol token (BT-5183). Asking the lexer, rather than
 /// restating its rules, keeps the two from drifting: the lexer's bare
 /// symbols are ASCII-only, so `#'café'` must stay quoted. Binary-operator
-/// symbols (`#'+'`), which the lexer also accepts bare, are kept quoted as
-/// the canonical spelling.
+/// symbols, which the lexer also accepts bare, print quoted (`#'+'`) when
+/// there is no source spelling to keep; [`unparse_literal_at`] keeps a bare
+/// `#+` bare (BT-5781).
 fn needs_symbol_quoting(s: &str) -> bool {
     let starts_like_identifier = s
         .chars()
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-    if !starts_like_identifier {
-        return true;
-    }
+    !starts_like_identifier || !reads_back_as_bare_symbol(s)
+}
+
+/// Whether `#s` lexes as the one symbol token `s`, with nothing around it.
+fn reads_back_as_bare_symbol(s: &str) -> bool {
     let mut bare = String::with_capacity(s.len() + 1);
     bare.push('#');
     bare.push_str(s);
     let tokens = lex_with_eof(&bare);
-    !matches!(
+    matches!(
         tokens.as_slice(),
         [symbol, eof]
             if matches!(symbol.kind(), TokenKind::Symbol(name) if name == s)
@@ -278,8 +281,9 @@ fn needs_symbol_quoting(s: &str) -> bool {
     )
 }
 
-/// Prints the literal at `span`, using its recorded source spelling when it
-/// is a number (BT-5183): `16rFF` stays `16rFF` rather than becoming `255`.
+/// Prints the literal at `span`, using its source spelling when it is a
+/// number (BT-5183): `16rFF` stays `16rFF` rather than becoming `255`; or a
+/// binary-selector symbol written bare (BT-5781): `#+` stays `#+`.
 pub(super) fn unparse_literal_at(lit: &Literal, span: Span) -> Document<'static> {
     if matches!(
         lit,
@@ -288,7 +292,71 @@ pub(super) fn unparse_literal_at(lit: &Literal, span: Span) -> Document<'static>
     {
         return doc;
     }
+    if let Literal::Symbol(s) = lit
+        && written_bare(s, span)
+    {
+        return leaf::bare_binary_symbol(s);
+    }
     unparse_literal(lit)
+}
+
+/// Whether the binary-selector symbol `s`, whose token spans `span`, was
+/// written bare (BT-5781). A bare symbol's token is `#` plus its name, one
+/// byte longer than the name; a quoted one (`#'…'`) is at least three
+/// longer. Only binary-selector symbols are the writer's choice: identifier
+/// and keyword symbols always print bare, others always quoted
+/// ([`needs_symbol_quoting`]). The bare spelling is checked by lexing it back.
+fn written_bare(s: &str, span: Span) -> bool {
+    is_binary_selector(s)
+        && u32::try_from(s.len() + 1).is_ok_and(|bare_len| bare_len == span.len())
+        && reads_back_as_bare_symbol(s)
+}
+
+/// `docs` joined by `, ` (BT-5781). A `,` directly after a bare
+/// binary-selector symbol would lex as part of it (`#+,` is the one symbol
+/// `+,`), so an element that ends in one, at any depth (`#a -> #+`), has
+/// that symbol quoted ([`before_comma`]).
+fn join_comma_separated(docs: Vec<Document<'static>>) -> Document<'static> {
+    let last = docs.len().saturating_sub(1);
+    let docs = docs
+        .into_iter()
+        .enumerate()
+        .map(|(i, doc)| if i < last { before_comma(doc) } else { doc })
+        .collect();
+    join_docs(docs, ", ")
+}
+
+/// `doc` with its last printed token quoted when that token is a bare
+/// binary-selector symbol ([`leaf::bare_binary_symbol`]) and `quote(name)`
+/// says what follows would run into it (BT-5781): a `,` after `#+` lexes
+/// as the one symbol `+,`. Anything else is returned unchanged; a trailing
+/// line break or space ends the search, since the token is then not last.
+fn quote_trailing_bare_symbol(
+    doc: Document<'static>,
+    quote: &impl Fn(&str) -> bool,
+) -> Document<'static> {
+    match doc {
+        Document::Vec(mut docs) => {
+            if let Some(i) = docs.iter().rposition(|d| !matches!(d, Document::Nil)) {
+                let last = std::mem::replace(&mut docs[i], Document::Nil);
+                docs[i] = quote_trailing_bare_symbol(last, quote);
+            }
+            Document::Vec(docs)
+        }
+        Document::Nest(indent, inner) => {
+            Document::Nest(indent, Box::new(quote_trailing_bare_symbol(*inner, quote)))
+        }
+        Document::Group(inner) => {
+            Document::Group(Box::new(quote_trailing_bare_symbol(*inner, quote)))
+        }
+        leaf_doc => leaf::quote_bare_binary_symbol(leaf_doc, quote),
+    }
+}
+
+/// [`quote_trailing_bare_symbol`] for an element with a `,` after it: every
+/// bare binary-selector symbol would absorb the `,`.
+fn before_comma(doc: Document<'static>) -> Document<'static> {
+    quote_trailing_bare_symbol(doc, &|_| true)
 }
 
 /// The source spelling of the number `lit` at `span`, if one was recorded
@@ -1446,12 +1514,12 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
         }
         Pattern::Tuple { elements, .. } => {
             let elem_docs: Vec<Document<'static>> = elements.iter().map(unparse_pattern).collect();
-            let joined = join_docs(elem_docs, ", ");
+            let joined = join_comma_separated(elem_docs);
             docvec!["{", joined, "}"]
         }
         Pattern::List { elements, tail, .. } => {
             let elem_docs: Vec<Document<'static>> = elements.iter().map(unparse_pattern).collect();
-            let joined = join_docs(elem_docs, ", ");
+            let joined = join_comma_separated(elem_docs);
             if let Some(t) = tail {
                 docvec!["#(", joined, " | ", unparse_pattern(t), ")"]
             } else {
@@ -1470,7 +1538,7 @@ fn unparse_pattern(pattern: &Pattern) -> Document<'static> {
             if let Some(rest_pat) = rest {
                 elem_docs.push(docvec!["...", unparse_pattern(rest_pat)]);
             }
-            let joined = join_docs(elem_docs, ", ");
+            let joined = join_comma_separated(elem_docs);
             if *list_syntax {
                 docvec!["#(", joined, ")"]
             } else {
@@ -1545,7 +1613,7 @@ fn unparse_binary_segments<V>(
         .iter()
         .map(|seg| unparse_binary_segment(seg, unparse_value))
         .collect();
-    let joined = join_docs(seg_docs, ", ");
+    let joined = join_comma_separated(seg_docs);
     docvec!["<<", joined, ">>"]
 }
 
@@ -1713,12 +1781,14 @@ fn unparse_commented_literal(
         if is_tail {
             body.push(Document::Str("| "));
         }
-        body.push(doc);
         // A comma after every item but the last; the cons tail's `|` line
         // follows the last element with no comma.
         let tail_next = has_tail && i + 2 == total;
         if i + 1 < total && !tail_next {
+            body.push(before_comma(doc));
             body.push(Document::Str(","));
+        } else {
+            body.push(doc);
         }
         if let Some(trailing) = slot.and_then(|s| s.trailing.as_ref()) {
             body.push(Document::Str(" "));
@@ -1752,6 +1822,7 @@ fn unparse_map_literal(pairs: &[MapPair], span: Span) -> Document<'static> {
 /// Shared by map literals and map patterns so both wrap identically.
 fn unparse_wrapped_map(pair_docs: Vec<Document<'static>>) -> Document<'static> {
     let mut body = Vec::new();
+    let last = pair_docs.len().saturating_sub(1);
     for (i, pair_doc) in pair_docs.into_iter().enumerate() {
         if i > 0 {
             body.push(Document::Str(","));
@@ -1759,7 +1830,11 @@ fn unparse_wrapped_map(pair_docs: Vec<Document<'static>>) -> Document<'static> {
         } else {
             body.push(break_("", ""));
         }
-        body.push(pair_doc);
+        body.push(if i < last {
+            before_comma(pair_doc)
+        } else {
+            pair_doc
+        });
     }
     group(docvec!["#{", nest(2, concat(body)), break_("", ""), "}",])
 }
@@ -1796,7 +1871,7 @@ fn unparse_list_literal(
             &slots,
         );
     }
-    let joined = join_docs(elem_docs, ", ");
+    let joined = join_comma_separated(elem_docs);
     if let Some(t) = tail {
         docvec!["#(", joined, " | ", unparse_expression(t), ")"]
     } else {
@@ -1818,7 +1893,7 @@ fn unparse_array_literal(elements: &[Expression], span: Span) -> Document<'stati
     if let Some(slots) = slots {
         return unparse_commented_literal("#[", "]", elem_docs, None, &slots);
     }
-    let joined = join_docs(elem_docs, ", ");
+    let joined = join_comma_separated(elem_docs);
     docvec!["#[", joined, "]"]
 }
 
@@ -1837,7 +1912,7 @@ fn unparse_tuple_literal(elements: &[Expression], span: Span) -> Document<'stati
     if let Some(slots) = slots {
         return unparse_commented_literal("{", "}", elem_docs, None, &slots);
     }
-    let joined = join_docs(elem_docs, ", ");
+    let joined = join_comma_separated(elem_docs);
     docvec!["{", joined, "}"]
 }
 
@@ -1878,8 +1953,13 @@ fn unparse_string_interpolation(segments: &[StringSegment]) -> Document<'static>
                     inner.push(unparse_expression(expr));
                     inner.push(Document::Str(" }"));
                 } else {
+                    // A bare `#\` straight before the `}` would read as the
+                    // escape `\}` (BT-5781), so it prints quoted.
                     inner.push(Document::Str("{"));
-                    inner.push(unparse_expression(expr));
+                    inner.push(quote_trailing_bare_symbol(
+                        unparse_expression(expr),
+                        &|name: &str| name.ends_with('\\'),
+                    ));
                     inner.push(Document::Str("}"));
                 }
             }

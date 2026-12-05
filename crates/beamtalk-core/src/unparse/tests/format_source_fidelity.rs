@@ -137,6 +137,85 @@ fn identifier_and_keyword_symbols_print_bare() {
 }
 
 #[test]
+fn binary_selector_symbols_keep_their_spelling() {
+    // BT-5781: a binary-selector symbol is written bare or quoted, and fmt
+    // keeps whichever the source used.
+    assert_kept("x := #+\n");
+    assert_kept("x := #<=\n");
+    assert_kept("x := #'<='\n");
+    assert_kept("x := #(#foo:bar:, #'a b', #+)\n");
+    assert_kept("x := #(#'+', #'-', #>=)\n");
+    assert_kept("x := {#'+', #-}\n");
+    assert_kept("x := #[#'*', #/]\n");
+    assert_kept("x := #{#a => #'+', #b => #-}\n");
+    assert_kept("x := y match: [\n  #+ -> 1;\n  #'-' -> 2;\n  _ -> 3\n]\n");
+    assert_kept("x match: [\n  #{?#op => o = #+} -> o;\n  _ -> 0\n]\n");
+    assert_kept("x := y foo: #+; bar: #-\n");
+    assert_kept("x := #+ + #-\ny := #*\n");
+}
+
+#[test]
+fn bare_binary_symbol_before_a_comma_is_quoted() {
+    // BT-5781: `#+,` lexes as the one symbol `+,`, so a bare binary
+    // symbol written before a `,` (necessarily with a space) prints quoted.
+    assert_eq!(
+        fmt("x := #(#+ , #- , #*)\n").as_deref(),
+        Some("x := #(#'+', #'-', #*)\n")
+    );
+    assert_eq!(fmt("x := {#+ , 1}\n").as_deref(), Some("x := {#'+', 1}\n"));
+    assert_eq!(
+        fmt("x := #[#+ , 1]\n").as_deref(),
+        Some("x := #[#'+', 1]\n")
+    );
+    assert_eq!(
+        fmt("x := #{#a => #+ , #b => #-}\n").as_deref(),
+        Some("x := #{#a => #'+', #b => #-}\n")
+    );
+    assert_eq!(
+        fmt("x := y match: [{#+ , z} -> 1; #(#+ , z) -> 2; #[#+ , ...r] -> 3; _ -> 4]\n")
+            .as_deref(),
+        Some(
+            "x := y match: [\n  {#'+', z} -> 1;\n  #(#'+', z) -> 2;\n  #[#'+', ...r] -> 3;\n  _ -> 4\n]\n"
+        )
+    );
+    assert_eq!(
+        fmt("x match: [#{#a => #+ , ?#b => q = #- , #c => r} -> 1; _ -> 0]\n").as_deref(),
+        Some("x match: [\n  #{#a => #'+', ?#b => q = #'-', #c => r} -> 1;\n  _ -> 0\n]\n")
+    );
+    // A bare symbol that ends a larger element is the token before the `,`.
+    assert_eq!(
+        fmt("x := #(#a -> #+ , #b -> #-)\n").as_deref(),
+        Some("x := #(#a -> #'+', #b -> #-)\n")
+    );
+    assert_eq!(
+        fmt("x := {y foo: #+ , 1}\n").as_deref(),
+        Some("x := {y foo: #'+', 1}\n")
+    );
+    assert_eq!(
+        fmt("x := #{#a => y -> #+ , #b => 1}\n").as_deref(),
+        Some("x := #{#a => y -> #'+', #b => 1}\n")
+    );
+    assert_eq!(
+        fmt("x match: [{Point x: #+ , z} -> 1; _ -> 0]\n").as_deref(),
+        Some("x match: [\n  {Point x: #'+', z} -> 1;\n  _ -> 0\n]\n")
+    );
+    // In an interpolation a bare `#\\` before the `}` would read as `\\}`.
+    assert_eq!(
+        fmt("x := \"a{#\\ }b\"\n").as_deref(),
+        Some("x := \"a{#'\\'}b\"\n")
+    );
+    assert_eq!(
+        fmt("x := \"{y foo: #\\ }\"\n").as_deref(),
+        Some("x := \"{y foo: #'\\'}\"\n")
+    );
+    assert_kept("x := \"a{#+}b\"\n");
+    assert_eq!(
+        fmt("x := #(#+ , // why\n  1)\n").as_deref(),
+        Some("x := #(\n  #'+', // why\n  1\n)\n")
+    );
+}
+
+#[test]
 fn symbol_display_matches_the_lexer() {
     // `unparse_literal_display` feeds doc comments and hover: same rules.
     assert_eq!(
