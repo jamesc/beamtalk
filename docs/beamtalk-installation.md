@@ -11,7 +11,18 @@ plus a VS Code extension for the integrated development experience.
   compiled runtime.
   - macOS: `brew install erlang` (links `erl` onto PATH). The versioned formulas (`erlang@28`) are keg-only and do **not** link `erl`; if you use one, add its keg to PATH: `export PATH="$(brew --prefix erlang@28)/bin:$PATH"`.
   - Ubuntu/Debian: do **not** use `sudo apt install erlang`. The distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
-  - Windows: download from [erlang.org/downloads](https://www.erlang.org/downloads)
+  - Windows: download the `otp_win64_*.exe` installer from [erlang.org/downloads](https://www.erlang.org/downloads). The installer does **not** put `erl` on PATH (`choco install erlang` is the alternative route). Add the installed `bin` directory (the one containing `erl.exe`; `C:\Program Files\Erlang OTP\bin` for a default install) to your user PATH, preferably via System Properties → Environment Variables → Path → Edit → New, as for Beamtalk's own `bin\` below. From PowerShell instead (this rewrites the user PATH as plain text, so prefer the GUI if it holds `%VAR%` entries):
+    ```powershell
+    $bin = "C:\Program Files\Erlang OTP\bin"   # adjust if you chose another install directory
+    $user = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (($user -split ";") -notcontains $bin) {
+        [Environment]::SetEnvironmentVariable("Path", (($user, $bin | Where-Object { $_ }) -join ";"), "User")
+    }
+    ```
+    Open a **new** terminal and check `erl` reports a supported OTP (see `otp-support.toml`):
+    ```powershell
+    erl -noshell -eval "io:format('~s~n',[erlang:system_info(otp_release)]), halt()."
+    ```
   - Any platform via [asdf](https://asdf-vm.com/) (≥ 0.16). Installing is not enough: select the version and put the asdf shims on PATH (add the `export` to your shell profile):
     ```bash
     asdf plugin add erlang
