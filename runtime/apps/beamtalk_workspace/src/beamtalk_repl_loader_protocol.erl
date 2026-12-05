@@ -181,7 +181,11 @@ stored), so a failure here cannot turn it into an error. If the recompile
 fails (the reloaded protocol clashes with the class, say), the classes keep
 the provisions they loaded with and the failure is logged as a warning, as a
 protocol reload's fan-out does for a user it leaves on its old code
-(`warn_skipped_fanout_users/2`). Reloading the class, or the protocol, after
+(`warn_skipped_fanout_users/2`). That holds for an install that fails part
+way too: the classes already installed against the reloaded protocol are
+recompiled against `Snapshot` and installed again (BT-5749), so the classes
+are never split between the two versions. A class whose own rollback fails is
+logged as an error by name (`log_rollback_failure/2`). Reloading the class, or the protocol, after
 resolving the clash brings them back in step.
 """.
 -spec recheck_users(R, [map()], #{binary() => string()}) -> R.
@@ -227,7 +231,7 @@ recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
                         C
                      || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []
                     ],
-                    case recompile_users(Users, Changed, Current) of
+                    case recompile_users(Users, Changed, Current, Snapshot) of
                         ok ->
                             ok;
                         {error, Error} ->
@@ -256,9 +260,16 @@ used_protocols(ClassAtoms) ->
 %% Recompile `Users` from their stored sources against `ProtocolSources` and
 %% install them: the fan-out's two stages for users of `ProtocolAtoms`.
 %% A user with no stored source keeps its code, as in the fan-out.
--spec recompile_users([atom()], [atom()], #{binary() => string()}) ->
+%%
+%% All or none (BT-5749): when one user's install fails, the users already
+%% installed are recompiled against `Snapshot`, the protocol sources the load
+%% compiled against, and installed again (`rollback_fanout_installs/2`, as a
+%% protocol reload's fan-out does). So every user keeps the provisions it
+%% loaded with, rather than some moving to the reloaded protocol and the rest
+%% not.
+-spec recompile_users([atom()], [atom()], #{binary() => string()}, #{binary() => string()}) ->
     ok | {error, #beamtalk_error{}}.
-recompile_users(Users, ProtocolAtoms, ProtocolSources) ->
+recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
     {Targets, Skipped} = partition_by_stored_source(Users),
     warn_skipped_fanout_users(ProtocolAtoms, Skipped),
     Opts = #{protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()},
@@ -267,12 +278,25 @@ recompile_users(Users, ProtocolAtoms, ProtocolSources) ->
             case install_fanout_users(Compiled, []) of
                 {ok, _} ->
                     ok;
-                {error, Who, Reason, _InstalledRev} ->
+                {error, Who, Reason, InstalledRev} ->
+                    rollback_fanout_installs(
+                        InstalledRev, loaded_protocol_sources(ProtocolAtoms, Snapshot)
+                    ),
                     {error, protocol_reload_install_failed_error(Who, Reason)}
             end;
         {error, Failures} ->
             {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
     end.
+
+%% The sources `Snapshot` held for `ProtocolAtoms`, `undefined` for one it did
+%% not hold, in the form `rollback_fanout_installs/2` takes.
+-spec loaded_protocol_sources([atom()], #{binary() => string()}) ->
+    #{binary() => string() | undefined}.
+loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
+    maps:from_list([
+        {Bin, maps:get(Bin, Snapshot, undefined)}
+     || P <- ProtocolAtoms, Bin <- [atom_to_binary(P, utf8)]
+    ]).
 
 %% Run `Fun` holding the edit locks of protocols `ProtocolKeys` and of every
 %% user of `ProtocolAtoms`, the users found under the lock

@@ -174,7 +174,8 @@ install_class_method(
                         IsClassMethod
                     )
             end
-        end
+        end,
+        fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
     ).
 
 -spec install_method_with_source(
@@ -564,9 +565,9 @@ remove_method(ClassNameBin, Selector, Side) ->
         false ->
             %% BT-5415: one edit of this class at a time (see install_class_method/9).
             beamtalk_repl_loader_support:with_module_classes_locked(
-                [ClassNameBin], fun() ->
-                    remove_class_method(ClassNameBin, SelectorBin, Side)
-                end
+                [ClassNameBin],
+                fun() -> remove_class_method(ClassNameBin, SelectorBin, Side) end,
+                fun(Busy) -> {error, Busy} end
             )
     end.
 

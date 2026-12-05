@@ -31,6 +31,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     class_lock_keys/1,
     module_class_keys/1,
     with_module_classes_locked/2,
+    with_module_classes_locked/3,
     class_busy_error/1,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
@@ -150,6 +151,24 @@ with_module_classes_locked(ClassNames, Fun) ->
         fun() -> lists:flatmap(fun module_class_keys/1, ClassNames) end,
         fun(_Keys) -> Fun() end
     ).
+
+-doc """
+`with_module_classes_locked/2` for an edit entry point: when the locks cannot
+be taken in order (a caller already holding a class lock gets
+`beamtalk_workspace_class_lock:with_available/2` semantics, which raise
+rather than wait), answers `OnBusy(class_busy_error(Key))` instead of letting
+a raw `{class_lock_busy, Key}` escape (BT-5749). `OnBusy` puts the structured
+error in the entry point's own result shape.
+""".
+-spec with_module_classes_locked(
+    [binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)
+) -> T.
+with_module_classes_locked(ClassNames, Fun, OnBusy) ->
+    try
+        with_module_classes_locked(ClassNames, Fun)
+    catch
+        error:{class_lock_busy, Key} -> OnBusy(class_busy_error(Key))
+    end.
 
 -doc """
 Record `Source` as class `Name`'s stored source (`beamtalk_workspace_meta`), the
