@@ -9,20 +9,39 @@ TestCase subclass: Bt5853ActorTuplePatternTest
 
   testMatchArmRejectsActorReference =>
     a := Bt4319Animal spawn
-    r := a match: [{_, _, _, _} -> #tuple; _ -> #other]
+    r := a match: [
+      {_, _, _, _} -> #tuple;
+      _ -> #other
+    ]
     self assert: r equals: #other
 
   testMatchArmRejectsString =>
-    r := "hi" match: [{_, _} -> #tuple; _ -> #other]
+    r := "hi" match: [
+      {_, _} -> #tuple;
+      _ -> #other
+    ]
     self assert: r equals: #other
 
   testMatchArmStillMatchesPlainTuples =>
-    self assert: ({1, 2, 3, 4} match: [{_, _, _, _} -> #tuple; _ -> #other]) equals: #tuple
-    self assert: ({1, 2} match: [{_, _} -> #tuple; _ -> #other]) equals: #tuple
+    self
+      assert: ({1, 2, 3, 4} match: [
+        {_, _, _, _} -> #tuple;
+        _ -> #other
+      ])
+      equals: #tuple
+    self
+      assert: ({1, 2} match: [
+        {_, _} -> #tuple;
+        _ -> #other
+      ])
+      equals: #tuple
 
   testMatchArmWithWhenGuardRejectsActorReference =>
     a := Bt4319Animal spawn
-    r := a match: [{_, _, _, _} when: [true] -> #tuple; _ -> #other]
+    r := a match: [
+      {_, _, _, _} when: [true] -> #tuple;
+      _ -> #other
+    ]
     self assert: r equals: #other
 
   testDestructureRejectsActorReference =>
