@@ -620,9 +620,9 @@ retry_upgrades_pending_loaded_to_removed_test() ->
 exhausted_removed_retry_upgrades_waiting_loaded_retry_test() ->
     S1 = connected(?GHOST),
     Gen = gen(?GHOST, S1),
-    S2 = with_entry(?GHOST, fun(E) -> E#{retry := #{'Bt5729X' => {1, loaded}}} end, S1),
+    S2 = with_entry(?GHOST, fun(E) -> E#{retry := #{'Bt5729X' => {0, {1, loaded}}}} end, S1),
     S3 = cast({reload_retry, ?GHOST, Gen, [{'Bt5729X', {0, removed}}]}, S2),
-    ?assertEqual(#{'Bt5729X' => {1, removed}}, entry_field(?GHOST, retry, S3)),
+    ?assertMatch(#{'Bt5729X' := {_Due, {1, removed}}}, entry_field(?GHOST, retry, S3)),
     cancel_timers(S3).
 
 %% BT-5729 PR review: when the retry timer fires, a waiting `removed` retry
@@ -635,7 +635,10 @@ retry_timer_keeps_removed_over_pending_loaded_test() ->
         with_entry(
             ?GHOST,
             fun(E) ->
-                E#{pending := #{'Bt5729X' => {3, loaded}}, retry := #{'Bt5729X' => {1, removed}}}
+                E#{
+                    pending := #{'Bt5729X' => {3, loaded}},
+                    retry := #{'Bt5729X' => {0, {1, removed}}}
+                }
             end,
             S1
         ),
@@ -645,6 +648,43 @@ retry_timer_keeps_removed_over_pending_loaded_test() ->
     ?assertEqual(#{'Bt5729X' => {3, removed}}, entry_field(?GHOST, pending, S3)),
     ?assertEqual(#{}, entry_field(?GHOST, retry, S3)),
     cancel_timers(S3).
+
+%% BT-5818: two retries queued a known interval apart each wait the full
+%% `?RELOAD_RETRY_MS` (100 ms). The shared retry timer, armed for the first,
+%% fires while the second has waited only about 40 ms: the first moves to
+%% `pending`, the second keeps waiting and the timer is re-armed for it.
+%% Before the fix the first firing moved both.
+retries_queued_apart_each_wait_the_full_interval_test() ->
+    S1 = connected(?GHOST),
+    Gen = gen(?GHOST, S1),
+    Queued1 = erlang:monotonic_time(millisecond),
+    S2 = cast({reload_retry, ?GHOST, Gen, [{'Bt5818First', {2, removed}}]}, S1),
+    %% sleep: queue the second retry a known interval after the first.
+    timer:sleep(60),
+    Queued2 = erlang:monotonic_time(millisecond),
+    S3 = cast({reload_retry, ?GHOST, Gen, [{'Bt5818Second', {2, removed}}]}, S2),
+    TRef = element(6, S3),
+    ?assert(is_reference(TRef)),
+    S4 = await_retry_timer(TRef, S3),
+    ?assert(erlang:monotonic_time(millisecond) - Queued1 >= 100),
+    ?assertEqual(#{'Bt5818First' => {1, removed}}, entry_field(?GHOST, pending, S4)),
+    ?assertEqual(['Bt5818Second'], maps:keys(entry_field(?GHOST, retry, S4))),
+    TRef2 = element(6, S4),
+    ?assert(is_reference(TRef2)),
+    S5 = await_retry_timer(TRef2, S4),
+    ?assert(erlang:monotonic_time(millisecond) - Queued2 >= 100),
+    ?assertEqual(#{}, entry_field(?GHOST, retry, S5)),
+    ?assertMatch(#{'Bt5818Second' := {1, removed}}, entry_field(?GHOST, pending, S5)),
+    ?assertEqual(undefined, element(6, S5)),
+    cancel_timers(S5).
+
+%% Deliver the retry timer `TRef`, armed on this (test) process, to state `S`.
+await_retry_timer(TRef, S) ->
+    receive
+        {timeout, TRef, retry_reloads} = Msg -> info(Msg, S)
+    after 5000 ->
+        error({retry_timer_not_fired, TRef})
+    end.
 
 %% BT-5729 PR review: a confirmed-gone clear that is dropped because the
 %% tally holds a newer result is re-read later, not lost. The newer result
@@ -657,7 +697,7 @@ dropped_removal_clear_is_retried_test() ->
     S2 = cast(detected(?GHOST, Gen, Newer, 'Bt5729X'), S1),
     S3 = cast({classes_unshared, ?GHOST, Gen, Older, ['Bt5729X'], true}, S2),
     ?assertEqual(1, count(?GHOST, S3)),
-    ?assertMatch(#{'Bt5729X' := {_, removed}}, entry_field(?GHOST, retry, S3)),
+    ?assertMatch(#{'Bt5729X' := {_Due, {_, removed}}}, entry_field(?GHOST, retry, S3)),
     cancel_timers(S3).
 
 %% A check that outlives its peer's `nodedown` cannot bring the entry back.
