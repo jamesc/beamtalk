@@ -478,6 +478,19 @@ actually returns `#west`). Therefore:
   > unchanged by that follow-up. See
   > [ADR 0106](0106-opt-in-match-exhaustiveness-assertion.md).
 
+  > **Amendment (2026-12-05, BT-5725):** the singleton-union residual check
+  > above stays advisory. Separately, the pattern-based sealed-constructor
+  > error (BT-1299, an `Error` on plain `match:` too) now counts a `Result`
+  > arm as covering its variant only when its nested pattern matches every
+  > value of it. A literal, tuple or map sub-pattern never does. A type
+  > pattern (`Result ok: n :: Integer`) does only when the scrutinee's type
+  > guarantees the class; the type checker supplies that proof, so this one
+  > `Error` depends on inference: under `Dynamic` it fires, because other
+  > `ok:` values really do fall through to a runtime `#pattern_mismatch`.
+  > The fix it names (`Result ok: _`, `_`, or an annotation) is always
+  > available. This is a deliberate exception to "silent under `Dynamic`",
+  > limited to type patterns nested in sealed constructors.
+
 ### 5. Phase 1b design note — nominal-class difference (2026-07-10, BT-2744)
 
 Answers the four open questions this ADR deferred in §1/§2 (Consequences:
