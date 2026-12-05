@@ -30,8 +30,9 @@ arrives at a subscriber as streaming messages instead of a return value (see
 -export([handle/4, handle_term/4, handle_async/5]).
 
 -doc """
-Handle the eval op for the WebSocket transport — encodes the term result to
-JSON at the edge.
+`handle_term/4` with its term result encoded to protocol JSON
+(`beamtalk_repl_ops:encode/2`). The WebSocket transport streams instead,
+through `handle_async/5`.
 """.
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().
 handle(<<"eval">>, Params, Msg, SessionPid) ->
@@ -100,7 +101,7 @@ handle_async(<<"eval">>, Params, _Msg, SessionPid, Subscriber) ->
         {ok, Code, Trace} ->
             %% eval_async is a cast: on a dead session it would vanish and the
             %% subscriber would wait forever, so refuse up front.
-            case is_process_alive(SessionPid) of
+            case shell_running(SessionPid) of
                 true ->
                     beamtalk_repl_shell:eval_async(SessionPid, Code, Subscriber, #{trace => Trace});
                 false ->
@@ -110,6 +111,13 @@ handle_async(<<"eval">>, Params, _Msg, SessionPid, Subscriber) ->
                         )}
             end
     end.
+
+%% `is_process_alive/1` raises `badarg` for a pid on another node, and a
+%% dist-attached caller may hold one; such a pid is taken as running (a cast to
+%% a dead remote pid is the caller's distribution concern, not a crash here).
+-spec shell_running(pid()) -> boolean().
+shell_running(SessionPid) when node(SessionPid) =/= node() -> true;
+shell_running(SessionPid) -> is_process_alive(SessionPid).
 
 -doc """
 The one validation of `eval` params, shared by the sync and streaming paths:
