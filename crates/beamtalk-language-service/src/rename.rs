@@ -845,7 +845,9 @@ fn validate_new_selector(old: &str, new: &str) -> Result<(), RenameRefusal> {
             "'{new}' is not a valid replacement for #{old}: {why}."
         )))
     };
-    // `=:=` holds a `:` but is binary: a keyword selector ends with one.
+    // `old` names a method found in parsed source, so it is a selector;
+    // its kind follows from its ends. `=:=` holds a `:` but is binary: a
+    // keyword selector ends with one.
     let is_keyword = |s: &str| s.ends_with(':');
     let is_unary = |s: &str| {
         s.chars()

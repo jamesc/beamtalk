@@ -89,15 +89,19 @@ fn validate_selector_accepts_and_rejects() {
         "at: put:", // space
         "#size",    // hash
         "bad selector!",
-        // BT-5809: selector characters that do not lex as one selector
-        "a:b",
-        "main::",
-        "1abc",
-        ":run",
-        "<<",
     ];
     let mut rejected: Vec<(&str, String)> =
         rejected_inputs.iter().map(|s| (*s, invalid(s))).collect();
+    // BT-5809: selector characters that do not lex as one selector
+    for s in ["a:b", "main::", "1abc", ":run", "<<"] {
+        rejected.push((
+            s,
+            format!(
+                "'{s}' is not one selector: use a unary (name), keyword (at:put:) \
+                 or binary (+) selector"
+            ),
+        ));
+    }
     rejected.push(("", "selector must not be empty".to_string()));
     check(
         "validate_selector",

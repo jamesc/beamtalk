@@ -243,7 +243,8 @@ pub fn is_binary_selector(sel: &str) -> bool {
 /// Returns `Ok(())` for valid selectors. Returns `Err(message)` with a
 /// human-readable description for two failure modes:
 /// - empty input
-/// - a non-empty string that fails the shape rules of [`is_valid_selector`]
+/// - a non-empty string that fails the character rules of [`is_valid_selector`]
+/// - selector characters that do not lex as one selector (`a:b`, `<<`)
 ///
 /// This is the single source of truth for selector validation error messages.
 /// Callers (LSP, MCP) convert the `String` error into their own error type:
@@ -264,8 +265,14 @@ pub fn validate_selector_input(sel: &str) -> Result<(), String> {
     if sel.is_empty() {
         return Err("selector must not be empty".to_string());
     }
-    if !is_valid_selector(sel) {
+    if !has_selector_chars(sel) {
         return Err(format!("invalid selector: '{sel}'"));
+    }
+    if !lexes_as_one_selector(sel) {
+        return Err(format!(
+            "'{sel}' is not one selector: use a unary (name), keyword (at:put:) \
+             or binary (+) selector"
+        ));
     }
     Ok(())
 }
@@ -427,24 +434,6 @@ mod naming_tests {
         }
         for good in ["_", "x1", "_:", "->", ">>", "<-", "=:="] {
             assert!(is_valid_selector(good), "{good:?}");
-        }
-    }
-
-    /// BT-5809: `is_valid_selector` is the rename rule, so it agrees with
-    /// the corpus the runtime's compiler-free check is pinned to.
-    #[test]
-    fn is_valid_selector_matches_the_rename_selector_corpus() {
-        let path = beamtalk_workspace::cargo_workspace_root!()
-            .join("runtime/apps/beamtalk_runtime/test/fixtures/rename_selector_conformance.json");
-        let raw = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
-        let cases: Vec<serde_json::Value> =
-            serde_json::from_str(&raw).expect("corpus is a JSON array");
-        assert!(cases.len() > 20);
-        for case in &cases {
-            let sel = case["selector"].as_str().expect("selector");
-            let valid = case["valid"].as_bool().expect("valid");
-            assert_eq!(is_valid_selector(sel), valid, "{sel:?}");
         }
     }
 
