@@ -44,6 +44,7 @@ mod cli_test_metamorphic;
 mod cli_transcript;
 mod cli_version;
 mod cli_workspace;
+mod cli_workspace_corrupt_metadata;
 mod cli_workspace_home;
 mod gen_native;
 mod native_type_extraction;

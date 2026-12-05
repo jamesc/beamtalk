@@ -542,6 +542,46 @@ fn probe_release_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<u16
     }
 }
 
+/// A dev workspace whose `metadata.json` exists but cannot be read or
+/// parsed (a torn write, a permissions slip). [`list_workspaces`] reports it
+/// here instead of dropping it, so `workspace list` can warn about it and
+/// never claim there are no workspaces while one exists (BT-5787).
+#[derive(Debug, Clone, Serialize)]
+pub struct UnreadableWorkspace {
+    /// The workspace's directory name.
+    pub workspace_id: String,
+    /// The `metadata.json` that could not be read.
+    pub metadata_path: PathBuf,
+    /// The rendered read/parse error; it names `metadata_path`.
+    pub error: String,
+    /// What to do about it, when the error carries a hint (the corrupt-file
+    /// hint `workspace status` also gives, BT-5416).
+    pub help: Option<String>,
+}
+
+impl UnreadableWorkspace {
+    /// The stderr warning `workspace list` and `prune` give for it: the
+    /// error, then its `help:` line.
+    pub fn warning(&self) -> String {
+        let mut text = format!("warning: {}", self.error);
+        if let Some(help) = &self.help {
+            text.push_str("\n  help: ");
+            text.push_str(help);
+        }
+        text
+    }
+}
+
+/// Everything [`list_workspaces`] found.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceListing {
+    /// Readable workspaces and releases, sorted by ID.
+    pub workspaces: Vec<WorkspaceSummary>,
+    /// Workspaces whose `metadata.json` exists but could not be read, sorted
+    /// by ID. Not in `workspaces`: their project and creation time are unknown.
+    pub unreadable: Vec<UnreadableWorkspace>,
+}
+
 /// List all workspaces found in `~/.beamtalk/workspaces/`.
 ///
 /// Recognizes two kinds of directory (see [`WorkspaceKind`]): a dev
@@ -549,15 +589,18 @@ fn probe_release_node_status(workspace_id: &str) -> (WorkspaceStatus, Option<u16
 /// bare REPL port file. A directory with neither is some other, unrelated
 /// thing (or leftover lock-file cruft `workspace_dir`/`acquire_workspace_lock`
 /// itself may create) and is silently skipped, exactly as before this
-/// function knew about releases at all.
-pub fn list_workspaces() -> Result<Vec<WorkspaceSummary>> {
+/// function knew about releases at all. A workspace whose `metadata.json`
+/// cannot be read is never skipped silently: it goes in
+/// [`WorkspaceListing::unreadable`] (BT-5787).
+pub fn list_workspaces() -> Result<WorkspaceListing> {
     let workspaces_dir = workspaces_base_dir()?;
 
     if !workspaces_dir.exists() {
-        return Ok(Vec::new());
+        return Ok(WorkspaceListing::default());
     }
 
     let mut summaries = Vec::new();
+    let mut unreadable = Vec::new();
 
     let entries = fs::read_dir(&workspaces_dir).into_diagnostic()?;
     for entry in entries {
@@ -572,9 +615,19 @@ pub fn list_workspaces() -> Result<Vec<WorkspaceSummary>> {
             continue;
         };
 
-        if path.join("metadata.json").exists() {
-            let Ok(metadata) = get_workspace_metadata(&workspace_id) else {
-                continue;
+        let metadata_path = path.join("metadata.json");
+        if metadata_path.exists() {
+            let metadata = match get_workspace_metadata(&workspace_id) {
+                Ok(metadata) => metadata,
+                Err(err) => {
+                    unreadable.push(UnreadableWorkspace {
+                        workspace_id,
+                        metadata_path,
+                        error: err.to_string(),
+                        help: err.help().map(|help| help.to_string()),
+                    });
+                    continue;
+                }
             };
 
             let (status, node) = probe_node_status(&workspace_id);
@@ -607,8 +660,12 @@ pub fn list_workspaces() -> Result<Vec<WorkspaceSummary>> {
 
     // Sort by workspace_id for stable output
     summaries.sort_unstable_by(|a, b| a.workspace_id.cmp(&b.workspace_id));
+    unreadable.sort_unstable_by(|a, b| a.workspace_id.cmp(&b.workspace_id));
 
-    Ok(summaries)
+    Ok(WorkspaceListing {
+        workspaces: summaries,
+        unreadable,
+    })
 }
 
 /// Outcome of [`prune_workspaces`].
@@ -629,6 +686,13 @@ pub struct PruneReport {
     /// never stops the rest of the run, so `removed` stays an accurate
     /// account of what was deleted.
     pub failed: Vec<PruneFailure>,
+    /// Workspaces in `removed` whose `metadata.json` was unreadable
+    /// (BT-5787): stopped, so prune removed them like any other.
+    pub removed_unreadable: Vec<String>,
+    /// Unreadable workspaces prune left in place: running, or outside the
+    /// `--project` filter (their project is unknown, so only the filter's
+    /// workspace ID can select one).
+    pub kept_unreadable: Vec<UnreadableWorkspace>,
 }
 
 /// One workspace [`prune_workspaces`] could not remove.
@@ -695,6 +759,21 @@ impl WorkspaceSummary {
     }
 }
 
+impl UnreadableWorkspace {
+    /// Whether this workspace matches a `--project` filter. Its project path
+    /// is unreadable, so a substring matches its ID only, and a directory
+    /// matches only the workspace that directory's own ID names (a dev
+    /// workspace's ID is a hash of its project path) — so `prune --project .`
+    /// still cleans up the current project's corrupt workspace.
+    pub(crate) fn matches_project_filter(&self, filter: &ProjectFilter) -> bool {
+        match filter {
+            ProjectFilter::Dir(dir) => beamtalk_workspace::generate_workspace_id(dir)
+                .is_ok_and(|id| id == self.workspace_id),
+            ProjectFilter::Substring(needle) => self.workspace_id.to_lowercase().contains(needle),
+        }
+    }
+}
+
 /// Delete on-disk state for stopped and stale dev workspaces.
 ///
 /// `stop` leaves the workspace directory behind, so stopped entries
@@ -715,11 +794,41 @@ impl WorkspaceSummary {
 /// and releases are only counted, never touched. With `dry_run`, nothing
 /// is deleted and `removed` names what would be. A per-workspace failure
 /// is recorded in [`PruneReport::failed`] and the loop carries on.
+///
+/// A workspace whose `metadata.json` is unreadable (BT-5787) is pruned the
+/// same way when it is stopped and within the filter: deleting its
+/// directory is exactly what its corrupt-metadata hint asks for. Otherwise
+/// it lands in [`PruneReport::kept_unreadable`], never dropped silently.
 pub fn prune_workspaces(dry_run: bool, project_filter: Option<&str>) -> Result<PruneReport> {
     let filter = project_filter.map(ProjectFilter::parse);
     let mut report = PruneReport::default();
+    let listing = list_workspaces()?;
 
-    for ws in list_workspaces()? {
+    for ws in listing.unreadable {
+        if filter
+            .as_ref()
+            .is_some_and(|filter| !ws.matches_project_filter(filter))
+        {
+            report.kept_unreadable.push(ws);
+            continue;
+        }
+        match prune_one(&ws.workspace_id, dry_run) {
+            Ok(true) => {
+                report.removed_unreadable.push(ws.workspace_id.clone());
+                report.removed.push(ws.workspace_id);
+            }
+            Ok(false) => {
+                report.skipped_running += 1;
+                report.kept_unreadable.push(ws);
+            }
+            Err(err) => report.failed.push(PruneFailure {
+                workspace_id: ws.workspace_id,
+                error: err.to_string(),
+            }),
+        }
+    }
+
+    for ws in listing.workspaces {
         if filter
             .as_ref()
             .is_some_and(|filter| !ws.matches_project_filter(filter))
@@ -928,6 +1037,29 @@ pub(crate) fn resolve_workspace_id_or_cwd(name_or_id: Option<&str>) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5787: an unreadable workspace's project is unknown, so a
+    /// `--project` directory matches it only through the ID that directory
+    /// hashes to — `prune --project .` still reaches the current project's
+    /// corrupt workspace, and no other directory does.
+    #[test]
+    fn unreadable_workspace_matches_a_project_dir_by_its_hashed_id() {
+        let project = tempfile::TempDir::new().unwrap();
+        let other = tempfile::TempDir::new().unwrap();
+        let ws = UnreadableWorkspace {
+            workspace_id: beamtalk_workspace::generate_workspace_id(project.path()).unwrap(),
+            metadata_path: PathBuf::from("metadata.json"),
+            error: "corrupt".into(),
+            help: None,
+        };
+        let dir = |p: &Path| ProjectFilter::parse(p.to_str().unwrap());
+
+        assert!(ws.matches_project_filter(&dir(project.path())));
+        assert!(!ws.matches_project_filter(&dir(other.path())));
+        let id_prefix = ws.workspace_id[..6].to_uppercase();
+        assert!(ws.matches_project_filter(&ProjectFilter::parse(&id_prefix)));
+        assert!(!ws.matches_project_filter(&ProjectFilter::parse("no-such-id")));
+    }
 
     /// Regression test: without care, `beamtalk run .` could write workspace
     /// metadata with a bare relative `project_path` of `"."` (see
@@ -1346,6 +1478,7 @@ mod tests {
         assert!(
             list_workspaces()
                 .unwrap()
+                .workspaces
                 .iter()
                 .any(|ws| ws.workspace_id == ws_id),
             "the half-pruned workspace must stay listed"

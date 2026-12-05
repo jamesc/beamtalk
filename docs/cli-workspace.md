@@ -186,7 +186,7 @@ Options:
 ```text
 Delete on-disk state for stopped and stale workspaces
 
-`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`, as do stale ones (their node exited without `stop`). Prune removes them. Running workspaces and releases are never touched.
+`stop` leaves the workspace directory behind, so stopped entries accumulate in `workspace list`, as do stale ones (their node exited without `stop`). Prune removes them, including a stopped workspace whose `metadata.json` is corrupt. Running workspaces and releases are never touched.
 
 Usage: beamtalk workspace prune [OPTIONS]
 
