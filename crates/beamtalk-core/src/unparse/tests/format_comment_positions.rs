@@ -7,12 +7,15 @@
 //! output is stable under a second pass. A *refused* comment makes
 //! `format_source` return [`FormatError::CommentsChanged`] naming the
 //! comment's line, so `fmt` leaves the file unchanged instead of losing it.
+//! `docs/beamtalk-tooling.md` describes these positions for users; a
+//! position moving from refused to kept flips its test here.
 //!
-//! This list is mirrored in `docs/beamtalk-tooling.md` § "Comment
-//! positions". A position moving from refused to kept (the printer learning
-//! to place it) flips its test here; update the docs table with it.
+//! Every [`GapSlot`] has a fixture in [`gap_slot_fixture`], whose match is
+//! exhaustive, and each fixture is checked to record that slot, so a new
+//! slot cannot be added without a kept-comment test for it.
 
 use super::common::*;
+use crate::ast::GapSlot;
 
 /// What `fmt` does with the comment in a fixture.
 enum Expect {
@@ -44,8 +47,8 @@ fn check(source: &str, expect: &Expect) {
             assert!(
                 matches!(
                     &err,
-                    FormatError::CommentsChanged { missing, line: Some(l), .. }
-                        if l == line && missing.first().map(String::as_str) == Some("// c")
+                    FormatError::CommentsChanged { missing, lines, .. }
+                        if lines == &[*line] && missing.first().map(String::as_str) == Some("// c")
                 ),
                 "unexpected refusal for {source:?}: {err:?}"
             );
@@ -88,21 +91,61 @@ positions! {
     first_line_of_a_block_body: Kept, "b := [\n  // c\n  1]\n";
 }
 
-// --- Kept: the twelve `GapSlot` positions inside expressions ---
+// --- Kept: the gaps inside expressions (`GapSlot`) ---
 
-positions! {
-    gap_before_keyword: Kept, "x foo: 1 // c\n  bar: 2\n";
-    gap_before_cascade_message: Kept, "x foo; // c\n  bar\n";
-    gap_around_binary_operator: Kept, "x := 1 + // c\n  2\n";
-    gap_after_open_paren: Kept, "x := ( // c\n  1)\n";
-    gap_before_close_paren: Kept, "x := (1 // c\n  )\n";
-    gap_before_block_param: Kept, "b := [ // c\n  :a | a]\n";
-    gap_before_block_bar: Kept, "b := [:a // c\n  | a]\n";
-    gap_before_block_close: Kept, "b := [1 // c\n  ]\n";
-    gap_before_value: Kept, "x := // c\n  1\n";
-    gap_after_keyword: Kept, "x foo: // c\n  1\n";
-    gap_before_match: Kept, "x // c\n  match: [1 -> 2]\n";
-    gap_after_match_arm: Kept, "x match: [1 -> 2; // c\n  _ -> 3]\n";
+/// A source whose only comment sits in `slot`'s gap.
+fn gap_slot_fixture(slot: GapSlot) -> &'static str {
+    match slot {
+        GapSlot::BeforeKeyword => "x foo: 1 // c\n  bar: 2\n",
+        GapSlot::BeforeCascadeMessage => "x foo; // c\n  bar\n",
+        GapSlot::AroundBinaryOperator => "x := 1 + // c\n  2\n",
+        GapSlot::AfterOpenParen => "x := ( // c\n  1)\n",
+        GapSlot::BeforeCloseParen => "x := (1 // c\n  )\n",
+        GapSlot::BeforeBlockParam => "b := [ // c\n  :a | a]\n",
+        GapSlot::BeforeBlockBar => "b := [:a // c\n  | a]\n",
+        GapSlot::BeforeBlockClose => "b := [1\n  // c\n  ]\n",
+        GapSlot::BeforeValue => "x := // c\n  1\n",
+        GapSlot::AfterKeyword => "x foo: // c\n  1\n",
+        GapSlot::BeforeMatch => "x // c\n  match: [1 -> 2]\n",
+        GapSlot::AfterMatchArm => "x match: [1 -> 2; // c\n  _ -> 3]\n",
+    }
+}
+
+#[track_caller]
+fn check_gap_slot(slot: GapSlot) {
+    let source = gap_slot_fixture(slot);
+    let module = parse_source(source);
+    assert!(
+        format!("{module:?}").contains(&format!("{slot:?}: GapComments")),
+        "fixture {source:?} does not record a {slot:?} gap"
+    );
+    check(source, &Kept);
+}
+
+macro_rules! gap_slots {
+    ($($name:ident: $slot:ident;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                check_gap_slot(GapSlot::$slot);
+            }
+        )*
+    };
+}
+
+gap_slots! {
+    gap_before_keyword: BeforeKeyword;
+    gap_before_cascade_message: BeforeCascadeMessage;
+    gap_around_binary_operator: AroundBinaryOperator;
+    gap_after_open_paren: AfterOpenParen;
+    gap_before_close_paren: BeforeCloseParen;
+    gap_before_block_param: BeforeBlockParam;
+    gap_before_block_bar: BeforeBlockBar;
+    gap_before_block_close: BeforeBlockClose;
+    gap_before_value: BeforeValue;
+    gap_after_keyword: AfterKeyword;
+    gap_before_match: BeforeMatch;
+    gap_after_match_arm: AfterMatchArm;
 }
 
 // --- Kept: collection literals and unary chains ---
@@ -132,17 +175,17 @@ positions! {
     inside_a_destructuring_pattern: Refused(1), "{a, // c\n  b} := t\n";
 }
 
-// --- The refusal names the line of the first lost comment ---
+// --- The refusal names the line ---
 
 #[test]
 fn refusal_names_the_line_of_the_earliest_lost_comment() {
     let source = "x := 1\n\nObject subclass: Foo\n  at: i // z\n    put: v => 1\n  bar -> // a\n    Integer => 1\n";
     let err = format_source(source).expect_err("both comments are in refused positions");
-    let FormatError::CommentsChanged { missing, line, .. } = &err else {
+    let FormatError::CommentsChanged { missing, lines, .. } = &err else {
         panic!("unexpected refusal: {err:?}");
     };
     assert_eq!(missing, &["// z", "// a"], "missing is in source order");
-    assert_eq!(*line, Some(4));
+    assert_eq!(lines, &[4]);
     assert!(
         err.to_string().contains("// z on line 4 and 1 more"),
         "{err}"
@@ -153,4 +196,20 @@ fn refusal_names_the_line_of_the_earliest_lost_comment() {
 fn a_string_holding_the_comment_text_does_not_move_the_line() {
     let source = "s := \"// c\"\nObject subclass: Foo\n  bar // c\n    => 1\n";
     check(source, &Refused(3));
+}
+
+/// When a lost comment's text is also written where it is kept, the output
+/// cannot say which copy was lost, so every candidate line is named.
+#[test]
+fn a_repeated_comment_names_every_candidate_line() {
+    let source = "Object // c\n  subclass: Foo\n  bar => 1 // c\n";
+    let err = format_source(source).expect_err("the header comment is refused");
+    let FormatError::CommentsChanged { lines, .. } = &err else {
+        panic!("unexpected refusal: {err:?}");
+    };
+    assert_eq!(lines, &[1, 3]);
+    assert!(
+        err.to_string().contains("// c on one of lines 1 or 3"),
+        "{err}"
+    );
 }

@@ -44,7 +44,7 @@ fn safety_net_rejects_a_lost_comment() {
         verify("x := 1 // keep me\n", "x := 1\n"),
         Err(FormatError::CommentsChanged {
             missing: vec!["// keep me".to_string()],
-            line: Some(1),
+            lines: vec![1],
             added: Vec::new(),
         })
     );
@@ -103,7 +103,7 @@ fn safety_net_accepts_layout_only_changes() {
 fn format_error_messages_say_the_file_was_left_unchanged() {
     let err = FormatError::CommentsChanged {
         missing: vec!["// a".to_string(), "// b".to_string()],
-        line: Some(3),
+        lines: vec![3],
         added: Vec::new(),
     };
     let text = err.to_string();

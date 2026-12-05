@@ -80,14 +80,14 @@ Every generated project includes a `Justfile` with these targets:
 - inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:` and after a match arm;
 - between the pairs of a map literal and after a pair's `=>`, and between the elements of a list or array literal.
 
-A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`):
+A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
 
 - inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
 - inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
 - inside a string interpolation (`"a{x // c\n}"`);
 - inside a map pattern or a destructuring pattern (`{a, // c\n b} := t`).
 
-The list is pinned by one test per position in `crates/beamtalk-core/src/unparse/tests/format_comment_positions.rs`.
+Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comment_positions.rs`.
 
 **`beamtalk run --raw-mfa`** (script and `--connect` modes) follows an uncaught error's message with the complete stack, one `  at Class>>selector (file:line)  [module:function/arity]` line per frame, hidden frames included. Without it the message is followed by the visible frames, `  at Class>>selector (file:line)`, and `(N frames hidden; --raw-mfa shows all)` when some were left out, as `beamtalk test` prints. Put the flag before the program arguments (`beamtalk run Greeter main: --raw-mfa Alice`); after the first argument it is passed to the program. It is rejected for service mode (`beamtalk run .`).
 

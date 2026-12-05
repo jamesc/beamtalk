@@ -326,7 +326,7 @@ impl Sidecar for DiagnosticsCache {
     const FILENAME: &'static str = DIAGNOSTICS_CACHE_FILENAME;
     const LABEL: &'static str = "diagnostics cache";
     const VERSION: u32 = DIAGNOSTICS_CACHE_VERSION;
-    const MISS_EFFECT: &'static str = "treating all files as having none";
+    const MISS_EFFECT: &'static str = "recompiling unchanged files";
     fn version(&self) -> u32 {
         self.version
     }
@@ -703,6 +703,9 @@ struct DiagnosticsCache {
     /// can predate a lexer, parser or checker change. A package build already
     /// recompiles everything on a provenance miss, but a manifest-less build
     /// has no provenance stamp, so this check is what stops it replaying them.
+    /// Defaulted so a version-1 sidecar, which has no such field, reaches the
+    /// quiet version check instead of the corrupt-file warning.
+    #[serde(default)]
     compiler: String,
     /// Source path (as string) → the diagnostics produced compiling it, as of
     /// the content hash recorded for it in the beam-hash sidecar. Kept as a
@@ -736,7 +739,7 @@ pub(crate) fn load_diagnostics_cache(
             info!(
                 cached = %cache.compiler,
                 current = %current,
-                "diagnostics cache written by another compiler — treating all files as having none"
+                "diagnostics cache written by another compiler — recompiling unchanged files"
             );
             HashMap::new()
         }

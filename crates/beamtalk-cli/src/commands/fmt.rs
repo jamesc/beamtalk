@@ -304,7 +304,7 @@ mod tests {
     fn lossy_formatter(_: &str) -> std::result::Result<String, FormatError> {
         Err(FormatError::CommentsChanged {
             missing: vec!["// c".to_string()],
-            line: Some(1),
+            lines: vec![1],
             added: Vec::new(),
         })
     }
