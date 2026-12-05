@@ -367,9 +367,7 @@
     "ws": "^8.23.0"
   },
   "overrides": {
-    "vscode-languageclient": {
-      "minimatch": "^11.0.9"
-    }
+    "minimatch": "^11.0.10"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
