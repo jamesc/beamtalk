@@ -8,7 +8,7 @@
 use beamtalk_core::tool_expr::{
     FlushFilter, flush_expr, precheck_method_expr, remove_method_expr, remove_method_if_absent_expr,
 };
-use beamtalk_repl_protocol::RequestBuilder;
+use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
 
 /// ADR 0082 Phase 3: LSP `workspace/executeCommand` identifiers
 /// surfaced to clients. Each command compiles to a Beamtalk expression
@@ -48,6 +48,16 @@ pub(crate) const BEAMTALK_LSP_COMMANDS: &[&str] = &[
     CMD_REMOVE_METHOD,
 ];
 
+/// The `ChangeLog` author of an LSP `beamtalk.saveClass` (BT-5774), so its
+/// `new-class` entry is not recorded as the default `repl`. Like LiveView's
+/// `liveview`, the bare surface name, and `human`: the LSP cannot tell a
+/// person at an editor from a program driving it. (Commands sent through
+/// `eval`, such as `beamtalk.removeMethod`, still record the default.)
+const LSP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
+    name: "lsp",
+    kind: AuthorKind::Human,
+};
+
 /// What an `executeCommand` invocation sends to the workspace: a Beamtalk
 /// expression for the `eval` op, or a dedicated structured operation whose
 /// parameters travel as values rather than as text spliced into source.
@@ -64,7 +74,9 @@ impl CommandCall {
     pub(crate) fn request(&self) -> serde_json::Value {
         match self {
             Self::Eval(expr) => RequestBuilder::eval(expr),
-            Self::SaveClass { source, path } => RequestBuilder::save_class(source, path),
+            Self::SaveClass { source, path } => {
+                RequestBuilder::save_class_by(source, path, LSP_SAVE_CLASS_AUTHOR)
+            }
         }
     }
 

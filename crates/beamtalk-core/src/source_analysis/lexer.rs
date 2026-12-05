@@ -157,7 +157,7 @@ fn escaped_char(c: char) -> Option<char> {
 }
 
 /// The byte-order mark a UTF-8 file may begin with; the lexer skips it.
-const BYTE_ORDER_MARK: char = '\u{FEFF}';
+pub(crate) const BYTE_ORDER_MARK: char = '\u{FEFF}';
 
 /// `true` if `line` (the text of one source line, from column 1) starts a
 /// top-level class or protocol definition: optional `abstract` / `sealed` /

@@ -232,7 +232,7 @@ pub fn compute_hover(
         }
     }
 
-    // State / class-variable defaults and protocol provided-method bodies are
+    // State defaults and protocol provided-method bodies are
     // expression roots too (BT-5079).
     let provided = module
         .unused_protocol_provided_methods()

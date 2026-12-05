@@ -309,7 +309,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       # The class tree shows its error rather than an empty-image claim, and the
       # Changes pane carries the rendered reason.
       assert html =~ ~s(id="system-browser")
-      assert html =~ ":nodedown"
+      assert html =~ "The workspace is not reachable"
 
       # A later class-lifecycle push must not mark the errored surfaces loaded.
       send(view.pid, class_loaded())
@@ -324,7 +324,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       html = render_hook(view, "dock_tab", %{"tab" => "changes"})
 
       assert html =~ "No pending changes."
-      assert html =~ ":unexpected_response"
+      assert html =~ "does not understand (unexpected_response)"
       assert Process.alive?(view.pid)
     end
   end
