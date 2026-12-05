@@ -60,9 +60,9 @@ pub(in crate::core_erlang) enum NlrBoundary {
     /// the copy the throw carries; away from home (an away `super_send/5`)
     /// `commit/2` answers the carried `State` unchanged.
     ActorReply,
-    /// Class methods: the catch arm yields the bare `Value`. Class variables
-    /// live in the class process's dictionary (ADR 0130 §3), so nothing is
-    /// returned alongside the result.
+    /// Class methods: the catch arm yields the bare `Value`. A class has no
+    /// state of its own (ADR 0153), so nothing is returned alongside the
+    /// result.
     ClassMethod,
     /// Value-type methods: the catch arm yields the bare `Value`, as the
     /// body's normal path does (BT-4503). A value-type method function answers
@@ -263,8 +263,8 @@ pub(in crate::core_erlang) enum NlrSlot {
     /// BT-4122: a merged Tier 2 fun: the cell merged with the fun's current
     /// locals (the throw bypasses the fun's exit flush).
     Tier2Merged,
-    /// A class method: `nil`. Class variables are written in place (ADR 0130
-    /// §3), so a `^` unwinding out of one has nothing to hand back.
+    /// A class method: `nil`. A class has no state of its own (ADR 0153), so
+    /// a `^` unwinding out of one has nothing to hand back.
     ClassMethod,
     /// BT-4288: the REPL: the workspace bindings map at the `^` (the
     /// threaded `StateAcc`), which the eval's catch answers as its bindings.

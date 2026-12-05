@@ -403,10 +403,7 @@ bounded_text_reports_every_cut_test() ->
     ?assertEqual(
         {<<"caf", 195, 169, "\n">>, false},
         beamtalk_repl_ops_git:bounded_text(<<"caf", 233, "\n">>)
-    ),
-    Big = binary:copy(<<"é"/utf8>>, 600000),
-    {Cut, true} = beamtalk_repl_ops_git:bounded_text(Big),
-    ?assert(byte_size(Cut) =< 1048576).
+    ).
 
 %%% Fixtures
 

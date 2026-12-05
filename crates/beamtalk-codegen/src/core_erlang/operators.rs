@@ -478,8 +478,8 @@ impl CoreErlangGenerator {
         let right_is_statically_numeric = self.receiver_is_statically_numeric(&arguments[0]);
 
         // Capture both operands in evaluation order. When either
-        // operand needs a real prelude (e.g., a class method self-send
-        // mutating a class var), `thread_subexprs` force-hoists BOTH
+        // operand needs a real prelude (e.g., a class-side self-send),
+        // `thread_subexprs` force-hoists BOTH
         // operands into that preamble so left-to-right evaluation order is
         // preserved. When neither needs one, both operands stay inline and
         // there is no hoisting overhead.

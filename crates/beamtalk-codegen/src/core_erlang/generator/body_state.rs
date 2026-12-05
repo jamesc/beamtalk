@@ -12,8 +12,8 @@
 //! body, the active branch frame, the
 //! loop mode, the sub-expressions already sequenced
 //! (`precompiled_subexprs`), the producer sites and frame registry of the
-//! local-threading rules, the fold the body unpacks, the block depth and the
-//! class-variable capture. They used to be single slots on the generator, so a
+//! local-threading rules, the fold the body unpacks and the block depth.
+//! They used to be single slots on the generator, so a
 //! body lowered *inside* another one (a `ClassBuilder` `classMethods:` fun
 //! whose cascade sits in a loop body, the REPL's per-expression body)
 //! inherited the enclosing body's values and, unless every field was reset by

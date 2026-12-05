@@ -165,7 +165,7 @@ impl NameResolver {
     fn resolve_class(&mut self, class: &ClassDefinition) {
         self.scope.push(); // Enter class scope (depth 1)
 
-        // BT-5026: resolve state and class-variable defaults *before* the
+        // BT-5026: resolve state defaults *before* the
         // state names are defined. A default is evaluated at construction, so
         // it sees neither `self` nor sibling fields — only built-ins and
         // literals — and a name in it is undefined, not a field.
@@ -417,7 +417,7 @@ impl NameResolver {
                 }
                 // ADR 0084: in a `classBuilder … classMethods: #{…};
                 // register` cascade, resolve each `classMethods:` block value as a
-                // class-method body so `super`/`self` and class-var access resolve
+                // class-method body so `super`/`self` resolve
                 // (they would otherwise be plain blocks at the enclosing depth).
                 let is_builder = Self::cascade_is_class_builder(receiver, messages);
                 self.resolve_expression(receiver);
@@ -568,8 +568,8 @@ impl NameResolver {
 
     /// Resolve the arguments of an incremental
     /// `addClassMethod: #sel body: [block]` setter — the selector symbol normally
-    /// and the block body as a class-method body (so `super`/`self` and
-    /// class-variable access resolve, matching `classMethods:`).
+    /// and the block body as a class-method body (so `super`/`self`
+    /// resolve, matching `classMethods:`).
     ///
     /// The block is only resolved as a class-method body when the
     /// selector is a **literal symbol** — that is exactly when codegen lowers it

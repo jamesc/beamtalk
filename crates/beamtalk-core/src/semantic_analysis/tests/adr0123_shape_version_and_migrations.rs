@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! ADR 0123 `shapeVersion:` / `migrateFromVN:` compile-time diagnostics:
-//! `native:` refusal, the unreachable-migration warning, the
-//! class-variable-access compile error, and the `Dictionary` return-type
-//! check.
+//! `native:` refusal, the unreachable-migration warning, and the
+//! `Dictionary` return-type check.
 
 use super::*;
 

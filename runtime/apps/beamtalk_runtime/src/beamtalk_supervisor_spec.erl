@@ -15,7 +15,8 @@ start trampoline selection. Split out of `beamtalk_supervisor` (BT-4705); a
 pure move with no behaviour change.
 
 The start MFAs it emits name `beamtalk_supervisor` functions
-(`start_actor_child`, `start_dynamic_child`, `start_child_via_class_method`,
+(`start_actor_child`, `start_global_child`, `start_dynamic_child`,
+`start_child_via_class_method`,
 `start_supervisor_child`, ...) by module name. Those stay exported from
 `beamtalk_supervisor`: they are stored in live OTP child specs, so they must
 keep their module and name.
@@ -97,10 +98,18 @@ start goes through the `start_supervisor_child` trampoline (ADR 0135 §3; see
 and stays linked into the tree.
 
 For actor (worker) children other than `withClassMethod:` factories, the
-start goes through `start_actor_child/2,3` (BT-4033): an awaited, linked
+start goes through `start_actor_child/2,3`, or `start_global_child/4` for a
+`scope: #global` name (BT-4033, BT-5729): an awaited, linked
 start that answers `{ok, Pid}` once the child's `initialize` has returned,
 and `{error, Reason}` when it failed — so a failing `initialize` fails the
 parent's start, as OTP `init/1` returning `{stop, Reason}` does.
+
+A DynamicSupervisor template (`Mode = dynamic`) for a child class whose
+`supervisionSpec` names its child (`withName:`, with or without `scope:
+#global`) goes through `start_dynamic_named_child/3`: the no-arg
+`startChild` starts the named child, and `startChild:` /
+`startChild:name:`, which would give every child the same name, answer a
+structured `type_error` (BT-5729).
 
 `Mode` selects between a static Supervisor's immediate-start semantics and
 a DynamicSupervisor's extensible `simple_one_for_one` template — see the
@@ -173,6 +182,22 @@ spec_to_otp(BtSpec, Mode) ->
                         %% start_actor_child/2.
                         [InitArgs] = lists:nth(3, StartElems),
                         {beamtalk_supervisor, start_actor_child, [ChildModule, InitArgs]};
+                    NamedFn when
+                        Mode =:= dynamic,
+                        (NamedFn =:= 'spawnAs:' orelse NamedFn =:= 'spawnWith:as:' orelse
+                            NamedFn =:= 'spawnAs:scope:' orelse
+                            NamedFn =:= 'spawnWith:as:scope:')
+                    ->
+                        %% BT-5729: a DynamicSupervisor over a child class whose
+                        %% supervisionSpec names its child. The template carries
+                        %% the name in one static arg, so the no-arg
+                        %% `startChild` lands on start_dynamic_named_child/3 and
+                        %% `startChild:` / `startChild:name:` on its arity-4/5
+                        %% clauses, a structured error, never `undef`.
+                        {beamtalk_supervisor, start_dynamic_named_child,
+                            dynamic_named_child_args(
+                                NamedFn, lists:nth(3, StartElems), ChildModule, maps:get(id, BtSpec)
+                            )};
                     'spawnAs:' ->
                         %% ADR 0079: SupervisionSpec withName: routes
                         %% named children through `beamtalk_actor_registry:spawnAs/3`
@@ -201,25 +226,28 @@ spec_to_otp(BtSpec, Mode) ->
                         %% (startArgs carries just the Name, `#(name)` →
                         %% Erlang `[Name]`), but routes through
                         %% `beamtalk_actor_registry:'spawnAsGlobal'/3` (via
-                        %% start_actor_child/3) so the child
+                        %% start_global_child/4) so the child
                         %% registers with OTP `global` instead of the local
                         %% registry. `childSpec` only ever emits this
                         %% startFn when `scope` is `#global` — `#local`
-                        %% still emits plain `#spawnAs:` above.
+                        %% still emits plain `#spawnAs:` above. The child id
+                        %% rides along for the `SupervisionChildNameHeld`
+                        %% announcement (BT-5729).
                         SpawnAsGlobalArgs = lists:nth(3, StartElems),
                         [GlobalName] = SpawnAsGlobalArgs,
-                        {beamtalk_supervisor, start_actor_child, [
-                            ChildModule, #{}, {global, GlobalName}
+                        {beamtalk_supervisor, start_global_child, [
+                            ChildModule, #{}, GlobalName, maps:get(id, BtSpec)
                         ]};
                     'spawnWith:as:scope:' ->
                         %% ADR 0126 §4, Phase 5: cluster-global spawn-with-args
                         %% sibling of `spawnWith:as:` above — same startArgs
                         %% shape (`#(args, name)` → Erlang `[Args, Name]`),
-                        %% routed through `beamtalk_actor_registry:'spawnAsGlobal'/3`.
+                        %% routed through `beamtalk_actor_registry:'spawnAsGlobal'/3`
+                        %% via start_global_child/4.
                         SpawnAsGlobalArgs2 = lists:nth(3, StartElems),
                         [GlobalInitArgsMap, GlobalNameAtom] = SpawnAsGlobalArgs2,
-                        {beamtalk_supervisor, start_actor_child, [
-                            ChildModule, GlobalInitArgsMap, {global, GlobalNameAtom}
+                        {beamtalk_supervisor, start_global_child, [
+                            ChildModule, GlobalInitArgsMap, GlobalNameAtom, maps:get(id, BtSpec)
                         ]};
                     classMethod ->
                         %% Route through the actor's keyword class method.
@@ -314,6 +342,18 @@ unsupported_supervisor_child(ChildClass, StartFn) ->
     beamtalk_exception_handler:reraise(
         beamtalk_error:with_details(Error0, #{start => StartFn})
     ).
+
+%% The static args of a named DynamicSupervisor template (BT-5729): the
+%% default init args and the name spec `start_dynamic_named_child/3` takes.
+-spec dynamic_named_child_args(atom(), [term()], module(), term()) -> [term()].
+dynamic_named_child_args('spawnAs:', [Name], ChildModule, _Id) ->
+    [ChildModule, #{}, {local, Name}];
+dynamic_named_child_args('spawnWith:as:', [Args, Name], ChildModule, _Id) ->
+    [ChildModule, Args, {local, Name}];
+dynamic_named_child_args('spawnAs:scope:', [Name], ChildModule, Id) ->
+    [ChildModule, #{}, {global, Name, Id}];
+dynamic_named_child_args('spawnWith:as:scope:', [Args, Name], ChildModule, Id) ->
+    [ChildModule, Args, {global, Name, Id}].
 
 -spec unsupported_field(term()) -> string().
 unsupported_field(classMethod) -> "withClassMethod:";

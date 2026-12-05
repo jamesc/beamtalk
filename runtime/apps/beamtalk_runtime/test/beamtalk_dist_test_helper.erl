@@ -49,6 +49,8 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 """.
 
 -include_lib("kernel/include/logger.hrl").
+-include("beamtalk_supervisor_internal.hrl").
+-include("beamtalk_supervisor_capacity.hrl").
 
 -export([
     ensure_distribution/0,
@@ -60,8 +62,15 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     heal/2,
     epmd_port/0,
     epmd_port_from/1,
-    unreachable_pid/1
+    unreachable_pid/1,
+    peer_prefix_below_this_node/1,
+    start_test_supervisor/1,
+    start_test_global_pool/3
 ]).
+
+%% `supervisor` callback for `start_test_supervisor/1` and
+%% `start_test_global_pool/3`.
+-export([init/1]).
 
 %% `peer:start/1`'s boot budget — see start_peer/2's doc.
 -define(PEER_WAIT_BOOT_MS, 60000).
@@ -128,6 +137,82 @@ ensure_distribution() ->
         Existing ->
             Existing
     end.
+
+-doc """
+A `start_peer/1,2` name prefix (`Base` behind a one-character lead) whose
+peer node name sorts below this node's (BT-5729). `global`'s conflict
+resolver keeps the registrant on the lower-named node, so a test that needs
+the peer to win a heal conflict boots it under this prefix. Makes this node
+distributed first (`ensure_distribution/0`), since the order is against its
+real name. The lead is `A`, or `0` for a node whose name starts at or below
+`A`; a node name that starts at or below `0` cannot be undercut and fails
+with `{no_lower_peer_prefix, Node}`.
+""".
+-spec peer_prefix_below_this_node(string()) -> string().
+peer_prefix_below_this_node(Base) ->
+    Node = ensure_distribution(),
+    [First | _] = atom_to_list(Node),
+    Lead =
+        if
+            First > $A -> "A";
+            First > $0 -> "0";
+            true -> error({no_lower_peer_prefix, Node})
+        end,
+    Lead ++ "_" ++ Base.
+
+-doc """
+Start (linked) a `one_for_one` supervisor (intensity 3 per 5 s) over plain
+OTP `ChildSpecs`: the harness the two-node supervised `#global` child tests
+share (BT-5729).
+""".
+-spec start_test_supervisor([supervisor:child_spec()]) -> {ok, pid()} | {error, term()}.
+start_test_supervisor(ChildSpecs) ->
+    supervisor:start_link(?MODULE, ChildSpecs).
+
+-doc """
+Start (linked) a DynamicSupervisor-shaped `simple_one_for_one` pool whose
+child class names its child `withName: GlobalName scope: #global` (BT-5729),
+over the `test_counter` fixture, with a `maxChildren` of `Max`. It sets up the
+supervisor's process dictionary and template as `dynamic_init/3` does for a
+Beamtalk class (`ChildClass` is the child class name), through the
+same runtime calls: `beamtalk_supervisor:remember_pool_global_name/1`,
+`beamtalk_supervisor_capacity:init_child_capacity/1` and
+`wrap_capped_child_spec/3`. Drive it with `beamtalk_supervisor:startChild/1`
+on a `{beamtalk_supervisor, SupClass, ?MODULE, Pid}` handle.
+""".
+-spec start_test_global_pool(atom(), atom(), non_neg_integer() | infinity) ->
+    {ok, pid()} | {error, term()}.
+start_test_global_pool(ChildClass, GlobalName, Max) ->
+    supervisor:start_link(?MODULE, {global_pool, ChildClass, GlobalName, Max}).
+
+-doc false.
+init({global_pool, ChildClass, GlobalName, Max}) ->
+    put(?CHILD_CLASS_KEY, {ChildClass, test_counter, actor}),
+    put(?MAX_CHILDREN_KEY, Max),
+    Capacity = beamtalk_supervisor_capacity:init_child_capacity(Max),
+    case Capacity of
+        none -> ok;
+        {_Tid, _MonPid} = State -> put(?MAX_CHILDREN_STATE_KEY, State)
+    end,
+    [Template] = beamtalk_supervisor:remember_pool_global_name([
+        #{
+            id => pool_child,
+            start =>
+                {beamtalk_supervisor, start_dynamic_named_child, [
+                    test_counter, 0, {global, GlobalName, pool_child}
+                ]},
+            restart => permanent,
+            type => worker,
+            modules => [test_counter]
+        }
+    ]),
+    {ok,
+        {
+            #{strategy => simple_one_for_one, intensity => 3, period => 5},
+            [beamtalk_supervisor_capacity:wrap_capped_child_spec(Template, Max, Capacity)]
+        }};
+init(ChildSpecs) ->
+    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
 
 -doc "Same as start_peer/1 with the default name prefix.".
 -spec start_peer() -> {ok, peer:server_ref(), node()} | {error, term()}.

@@ -222,7 +222,7 @@ pub struct ClassDefinition {
 }
 
 impl ClassDefinition {
-    /// This class's state and class-variable default expressions (BT-5026) —
+    /// This class's state default expressions (BT-5026) —
     /// the one enumeration of them; [`Module::state_default_exprs`] and the
     /// name resolver / analyser all go through it.
     ///

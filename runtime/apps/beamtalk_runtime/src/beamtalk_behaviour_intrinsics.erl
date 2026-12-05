@@ -540,9 +540,9 @@ on a finite stream. The fold drains the stream before the block runs, so an earl
 `^` exit or a raise partway, or an infinite stream, differs from the pure send
 (which stops pulling); only `Stream` is exempt, as the one stdlib class known to
 be eager here.
-The allowlist's limit: it is checked only for a map-backed object (a `Collection`
-or a class instance); a receiver that is a raw List, tuple or other primitive
-never gets here (`guard_species_rebuild/3` passes it).
+`beamtalk_collection:guard_species_rebuild/3` checks it for every receiver kind
+(BT-5770), map-backed or not, except a raw List (folded directly) and an Array
+or Set (rebuilt by `from_list_like/2`).
 """.
 -spec foldsOverDoFromName(atom(), atom()) -> boolean().
 foldsOverDoFromName('Stream', 'inject:into:') ->

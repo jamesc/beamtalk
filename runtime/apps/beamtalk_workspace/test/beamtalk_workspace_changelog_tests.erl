@@ -39,6 +39,8 @@ changelog_test_() ->
         fun change_log_wraps_all_entries/1,
         fun change_entries_marks_active_flag/1,
         fun change_entries_marks_shadowed/1,
+        fun change_entries_limit_keeps_newest/1,
+        fun change_entries_limit_keeps_pending_first/1,
         fun class_def_entry_does_not_shadow_pending_new_class_entry/1,
         fun dirty_methods_groups_active_by_class/1,
         fun dirty_methods_uses_new_class_placeholder/1,
@@ -355,6 +357,40 @@ change_entries_marks_shadowed(_Ctx) ->
                 elements, maps:get('Counter', beamtalk_workspace_changelog_views:dirtyMethods())
             )
         )
+    ].
+
+%% BT-5728: `change_entries/1` builds at most `Limit` entries (still oldest
+%% first) and says whether it left any out. All three are pending here, so the
+%% newest are kept.
+change_entries_limit_keeps_newest(_Ctx) ->
+    {ok, _} = beamtalk_workspace_changelog:append(durable_input(<<"Counter">>, <<"inc">>)),
+    {ok, _} = beamtalk_workspace_changelog:append(durable_input(<<"Counter">>, <<"dec">>)),
+    {ok, _} = beamtalk_workspace_changelog:append(durable_input(<<"Counter">>, <<"inc">>)),
+    {Two, TwoCut} = beamtalk_workspace_changelog_views:change_entries(2),
+    {Three, ThreeCut} = beamtalk_workspace_changelog_views:change_entries(3),
+    {None, NoneCut} = beamtalk_workspace_changelog_views:change_entries(0),
+    [
+        ?_assertEqual([1, 2], [maps:get(seq, E) || E <- Two]),
+        ?_assertEqual(true, TwoCut),
+        ?_assertEqual([0, 1, 2], [maps:get(seq, E) || E <- Three]),
+        ?_assertEqual(false, ThreeCut),
+        ?_assertEqual([], None),
+        ?_assertEqual(true, NoneCut),
+        %% The kept entries match the full view's.
+        ?_assertEqual(
+            lists:nthtail(1, beamtalk_workspace_changelog_views:change_entries()), Two
+        )
+    ].
+
+%% A cut keeps a pending entry before a newer flushed one.
+change_entries_limit_keeps_pending_first(_Ctx) ->
+    {ok, _} = beamtalk_workspace_changelog:append(durable_input(<<"Counter">>, <<"inc">>)),
+    {ok, Flushed} = beamtalk_workspace_changelog:append(durable_input(<<"Counter">>, <<"dec">>)),
+    ok = beamtalk_workspace_changelog:mark_flushed([Flushed]),
+    {Kept, Cut} = beamtalk_workspace_changelog_views:change_entries(1),
+    [
+        ?_assertEqual(true, Cut),
+        ?_assertEqual([0], [maps:get(seq, E) || E <- Kept])
     ].
 
 %% A `'class-def'` redefinition and a still-pending `'new-class'` creation for

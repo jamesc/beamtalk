@@ -195,7 +195,8 @@ async fn package_root_preload_panic_republishes_and_retries() {
 }
 
 /// BT-5188: a failed watched-files batch must not drop a `beamtalk.toml`
-/// change reported in the same batch.
+/// change reported in the same batch, even when its retry and the rescan
+/// fail too (BT-5774).
 #[tokio::test]
 async fn failed_watched_batch_still_reloads_the_manifest() {
     use beamtalk_core::source_analysis::DiagnosticCategory;
@@ -216,8 +217,9 @@ async fn failed_watched_batch_still_reloads_the_manifest() {
     fs::write(&bt, "Object subclass: A\n").expect("a");
 
     backend
-        .fail_next_watched_batch
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .fail_watched_batches
+        // The batch, its retry and the rescan all fail (BT-5774).
+        .store(3, std::sync::atomic::Ordering::SeqCst);
     backend
         .did_change_watched_files(DidChangeWatchedFilesParams {
             changes: vec![
@@ -245,6 +247,82 @@ async fn failed_watched_batch_still_reloads_the_manifest() {
             .any(|d| d.category == Some(DiagnosticCategory::Dnu) && d.severity == Severity::Error),
         "the manifest change is applied even though the batch task failed: {diags:?}"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Indexes `paths` from disk, as the preload would (BT-5774 tests).
+fn index_from_disk(backend: &Backend, paths: &[&PathBuf]) {
+    let mut svc = backend.service.lock_recover();
+    for p in paths {
+        let text = fs::read_to_string(p).expect("read");
+        svc.update_file(
+            Utf8PathBuf::from_path_buf((*p).clone()).expect("utf8"),
+            text,
+        );
+    }
+}
+
+fn indexed_source(backend: &Backend, path: &Path) -> Option<String> {
+    let path = Utf8PathBuf::from_path_buf(path.to_path_buf()).expect("utf8");
+    backend.service.lock_recover().file_source(&path)
+}
+
+fn changed(path: &Path) -> DidChangeWatchedFilesParams {
+    watched(
+        &Url::from_file_path(path).expect("uri"),
+        FileChangeType::CHANGED,
+    )
+}
+
+/// BT-5774: a watched-files batch whose task fails is retried once, so a
+/// single failure does not drop its file changes.
+#[tokio::test]
+async fn failed_watched_batch_is_retried() {
+    let (root, a, b) = package_with_two_files("bt-5774-batch-retry");
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    backend.workspace_roots.lock_recover().push(root.clone());
+    index_from_disk(backend, &[&a, &b]);
+    fs::write(&a, "Object subclass: A\n  answer => 42\n").expect("edit a");
+    backend
+        .fail_watched_batches
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    backend.did_change_watched_files(changed(&a)).await;
+    assert_eq!(
+        indexed_source(backend, &a).as_deref(),
+        Some("Object subclass: A\n  answer => 42\n"),
+        "the retried batch indexes the change"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// BT-5774: when the retry fails too, the affected root is rescanned, which
+/// also picks up changes the client never reported.
+#[tokio::test]
+async fn twice_failed_watched_batch_rescans_the_root() {
+    let (root, a, b) = package_with_two_files("bt-5774-batch-rescan");
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    backend.workspace_roots.lock_recover().push(root.clone());
+    index_from_disk(backend, &[&a, &b]);
+    fs::write(&a, "Object subclass: A\n  answer => 42\n").expect("edit a");
+    fs::write(&b, "Object subclass: B\n  answer => 7\n").expect("edit b");
+    let c = root.join("src").join("c.bt");
+    fs::write(&c, "Object subclass: C\n").expect("c");
+    backend
+        .fail_watched_batches
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    backend.did_change_watched_files(changed(&a)).await;
+    assert_eq!(
+        indexed_source(backend, &a).as_deref(),
+        Some("Object subclass: A\n  answer => 42\n")
+    );
+    assert_eq!(
+        indexed_source(backend, &b).as_deref(),
+        Some("Object subclass: B\n  answer => 7\n"),
+        "the rescan reindexes the whole root"
+    );
+    assert!(is_indexed(backend, &c), "the rescan finds new files");
     let _ = fs::remove_dir_all(&root);
 }
 

@@ -176,8 +176,9 @@ fn test_value_type_field_write_in_if_true_if_false_merges_both_arms() {
 
 #[test]
 fn test_value_type_field_write_in_nested_loop_is_compile_error() {
-    // This construct's accepted scope limit mirrors the identical one for
-    // class vars (`ClassVarMutationLostAcrossNestedLoop`): the inner loop
+    // This construct's accepted scope limit mirrored the identical one for
+    // class vars (`ClassVarMutationLostAcrossNestedLoop`, gone with ADR 0153):
+    // the inner loop
     // threads its own `Self` correctly, but nothing unpacks a nested loop's
     // trailing `Self` slot back into the OUTER loop's statement sequence, so
     // the mutation would be silently discarded. Rejected cleanly instead.
@@ -251,7 +252,7 @@ fn test_value_type_field_write_in_conditional_nested_in_loop_is_compile_error() 
     // mutation here, and — with the field write as the loop body's ONLY
     // mutation, see the sibling test below — an outright `erlc` crash.
     // `reject_unthreadable_value_self_field_write` now rejects it with the same
-    // diagnostic the class-var half above already got.
+    // diagnostic the class-var half got (before ADR 0153 removed it).
     let field = field_assignment_rejection_field(
         concat!(
             "TestCase subclass: VtCondInLoopSelf\n",
