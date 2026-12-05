@@ -671,8 +671,8 @@ ignored_start_reason_survives_a_later_start(Peer, PeerNode) ->
         ok = peer:call(Peer, gen_server, stop, [PeerPid]),
         ok = beamtalk_test_wait:until(fun() -> global:whereis_name(Name) =:= undefined end),
         %% Caller B: its start of the same name succeeds.
-        {ok, Other} = beamtalk_supervisor:restartChild(Self, other),
-        ?assertEqual(global:whereis_name(Name), element(4, Other)),
+        {ok, _Other} = beamtalk_supervisor:restartChild(Self, other),
+        ?assertEqual(child_pid(Sup, other), global:whereis_name(Name)),
         %% Caller A reads the answer for its own (ignored) start.
         assert_name_held_error(
             Name, PeerNode, beamtalk_supervisor:ignored_restart_result(Self, 'restartChild:', child)
@@ -753,8 +753,7 @@ global_pool_child_name_held(Peer, PeerNode) ->
         %% ignored start and its read), is still its own `name_registered`.
         %% Before the fix the success erased the record: `{ok, nil}`.
         ?assertEqual(
-            {error, Details},
-            beamtalk_supervisor:ignored_pool_start_result(Self, startChild, 'Counter')
+            Result, beamtalk_supervisor:ignored_pool_start_result(Self, startChild, 'Counter')
         )
     after
         unlink(Pool),
