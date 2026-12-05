@@ -74,7 +74,9 @@ edit_ops_test_() ->
         {"a block a session's eval forks records the session's author (BT-5842)",
             {timeout, 60, fun forked_edit_records_session_author/0}},
         {"a compiled actor's handleInfo: after an authored message records repl (BT-5842)",
-            {timeout, 60, fun handle_info_edit_after_authored_message_records_repl/0}}
+            {timeout, 60, fun handle_info_edit_after_authored_message_records_repl/0}},
+        {"a continueWith: step keeps its message's author (BT-5842)",
+            {timeout, 60, fun continuation_edit_records_session_author/0}}
     ]}.
 
 setup() ->
@@ -805,6 +807,25 @@ handle_info_edit_after_authored_message_records_repl() ->
                 <<"p := EditOpsInfoPatcher spawn. p ping. p pid send: #go. p ping. p stop">>
             ),
             ?assertEqual([<<"repl">>], recorded_authors(Name))
+        end)
+    end).
+
+%% A `continueWith:` step is the follow-on of the message that queued it, so
+%% its edit records that message's author.
+continuation_edit_records_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsContAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Server subclass: EditOpsContPatcher\n  apply =>\n    self continueWith: #patch\n"
+                    "    1\n  patch => ", Name/binary, " removeSelector: #v\n  ping => 1">>
+            ),
+            %% `ping` queues behind the continuation step.
+            eval_ok(Session, <<"p := EditOpsContPatcher spawn. p apply. p ping. p stop">>),
+            ?assertEqual([Author], recorded_authors(Name))
         end)
     end).
 

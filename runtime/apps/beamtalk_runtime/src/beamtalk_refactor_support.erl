@@ -34,6 +34,7 @@ verbatim.
 -include_lib("kernel/include/logger.hrl").
 
 %% The session author an actor message or `fork` carried in (BT-5842).
+-define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
 
 %% The longest audit author recorded, in bytes (BT-5728). A longer one is cut
 %% to this on a character boundary. Documented in `docs/repl-protocol.md`.
@@ -384,7 +385,7 @@ take_changelog_warnings() ->
 %% BT-5842: an actor message sent on behalf of that session carries the author
 %% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the
 %% session `fork`s. The receiving process holds it under
-%% `?BT_PROPAGATED_AUTHOR_KEY' while it handles that message, so an edit an actor
+%% `?PROPAGATED_AUTHOR_KEY' while it handles that message, so an edit an actor
 %% makes because of the session's message records the session's user.
 -spec current_author_context() -> {binary(), human | agent}.
 current_author_context() ->
@@ -419,7 +420,7 @@ session_author() ->
         #{author := A} when is_binary(A) ->
             A;
         _ ->
-            case erlang:get(?BT_PROPAGATED_AUTHOR_KEY) of
+            case erlang:get(?PROPAGATED_AUTHOR_KEY) of
                 A when is_binary(A) -> A;
                 _ -> undefined
             end
@@ -428,24 +429,24 @@ session_author() ->
 %% Hold the session author a message or `fork' carried in (BT-5842), or clear
 %% the one a previous message left. The author may come from another node, so
 %% it gets the same bound as an op's `author' param; anything that is not a
-%% non-empty UTF-8 String clears it. `beamtalk_actor:restore_dispatch_pdict/1'
-%% clears it again when the dispatch ends, so `handle_info', `terminate' and
-%% the next message never run under it.
+%% non-empty UTF-8 String clears it. Every generated callback a new message
+%% starts clears it first (`beamtalk_actor:clear_propagated_author/0'), so a
+%% `handleInfo:', `terminate:' or later message never runs under it.
 -spec set_propagated_author(term()) -> ok.
 set_propagated_author(Author) when is_binary(Author), Author =/= <<>> ->
     case bound_author(Author) of
         {ok, Bounded} ->
-            _ = erlang:put(?BT_PROPAGATED_AUTHOR_KEY, Bounded),
+            _ = erlang:put(?PROPAGATED_AUTHOR_KEY, Bounded),
             ok;
         error ->
             set_propagated_author(undefined)
     end;
 set_propagated_author(_) ->
-    case erlang:get(?BT_PROPAGATED_AUTHOR_KEY) of
+    case erlang:get(?PROPAGATED_AUTHOR_KEY) of
         undefined ->
             ok;
         _ ->
-            _ = erlang:erase(?BT_PROPAGATED_AUTHOR_KEY),
+            _ = erlang:erase(?PROPAGATED_AUTHOR_KEY),
             ok
     end.
 

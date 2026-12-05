@@ -215,7 +215,6 @@ struct PdictVars {
     old: String,
     restore: String,
     clear: String,
-    clear_author: String,
 }
 
 impl PdictVars {
@@ -226,7 +225,6 @@ impl PdictVars {
             old: "_OldState".to_string(),
             restore: "_RestoreOk".to_string(),
             clear: "_ClearStack".to_string(),
-            clear_author: "_ClearAuthor".to_string(),
         }
     }
 
@@ -237,7 +235,6 @@ impl PdictVars {
             old: format!("_OldPdict{idx}"),
             restore: format!("_RestorePdict{idx}"),
             clear: format!("_ClearStack{idx}"),
-            clear_author: format!("_ClearAuthor{idx}"),
         }
     }
 }

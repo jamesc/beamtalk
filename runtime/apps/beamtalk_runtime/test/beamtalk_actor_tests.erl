@@ -1952,15 +1952,15 @@ propagated_ctx_carries_the_session_author_test() ->
         erase(beamtalk_session_meta)
     end.
 
-%% BT-5842: the author covers one dispatch: `restore_dispatch_pdict/1`, run in
-%% the `after` of every generated handle_call/handle_cast, clears it, so a later
-%% `handle_info` or `terminate` never runs under it.
-propagated_author_ends_with_the_dispatch_test() ->
+%% BT-5842: `clear_propagated_author/0`, which every generated callback a new
+%% message starts calls first, drops the author an earlier message carried in.
+%% (beamtalk_repl_ops_edit_tests covers it end to end through a compiled Server.)
+clear_propagated_author_drops_the_author_test() ->
     Self = self(),
     spawn(fun() ->
         beamtalk_actor:restore_propagated_ctx(#{author => <<"liveview:alice@example.com">>}),
         During = beamtalk_refactor_support:current_author_context(),
-        ok = beamtalk_actor:restore_dispatch_pdict(undefined),
+        ok = beamtalk_actor:clear_propagated_author(),
         After = beamtalk_refactor_support:current_author_context(),
         Self ! {authors, During, After}
     end),

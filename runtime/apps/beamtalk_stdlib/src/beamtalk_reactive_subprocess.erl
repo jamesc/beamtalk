@@ -273,12 +273,21 @@ handle_call(Msg, _From, State) ->
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
--doc "Handle port data and port exit.".
+-doc """
+Handle port data and port exit. A port event is no session's message, so the
+notifications it causes go out without the session author an earlier
+`writeLine:` carried in (BT-5842).
+""".
 -spec handle_info(term(), map()) -> {noreply, map()}.
-handle_info({Port, {data, _Packet}}, #{port := Port, port_closed := true} = State) ->
+handle_info(Msg, State) ->
+    ok = beamtalk_actor:clear_propagated_author(),
+    handle_port_info(Msg, State).
+
+-spec handle_port_info(term(), map()) -> {noreply, map()}.
+handle_port_info({Port, {data, _Packet}}, #{port := Port, port_closed := true} = State) ->
     %% Port was closed — discard any queued data arriving after close.
     {noreply, State};
-handle_info({Port, {data, Packet}}, #{port := Port} = State) ->
+handle_port_info({Port, {data, Packet}}, #{port := Port} = State) ->
     case erlang:binary_to_term(Packet, [safe]) of
         {stdout, _ChildId, Data} ->
             push_lines(stdout, Data, State);
@@ -328,10 +337,10 @@ handle_info({Port, {data, Packet}}, #{port := Port} = State) ->
         _Other ->
             {noreply, State}
     end;
-handle_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true} = State) ->
+handle_port_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true} = State) ->
     %% Port was already closed cleanly via the {exit} handler — discard.
     {noreply, State};
-handle_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
+handle_port_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
     %% beamtalk_exec binary itself exited unexpectedly.
     ?LOG_WARNING("ReactiveSubprocess exec port exited unexpectedly"),
     S0 = push_pending(stdout, fail_pending_writes(State)),
@@ -339,7 +348,7 @@ handle_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
     NewState = S1#{port_closed => true},
     cast_notify(NewState, 'subprocessExit:from:', [maps:get(exit_code, NewState, nil)]),
     {noreply, NewState};
-handle_info(_Msg, State) ->
+handle_port_info(_Msg, State) ->
     {noreply, State}.
 
 -doc "No-op hot reload.".

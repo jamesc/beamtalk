@@ -316,6 +316,8 @@ decode/encode helpers and the pending-action helpers.
 -export([mailbox_continuation_check/2, performed_selector/2]).
 %% Pdict cleanup after a callback; used by generated-shape hosts (and tests).
 -export([restore_dispatch_pdict/1]).
+%% BT-5842: called first by generated message callbacks and terminate/2.
+-export([clear_propagated_author/0]).
 
 %% exported so generated self-dispatch error breadcrumbs
 %% (dispatch_codegen.rs's generate_self_dispatch_error_clause) can resolve
@@ -834,18 +836,26 @@ sync_send(ActorPid, Selector, Args, Timeout) ->
 -doc """
 Restore pdict entries after a dispatch completes.
 Called in the `after` block of handle_call/handle_cast to clean up
-the stashed actor state, the call stack and the session author the message
-carried in (BT-5842).
+both the stashed actor state and the call stack.
 """.
 -spec restore_dispatch_pdict(term()) -> ok.
 restore_dispatch_pdict(OldState) ->
     ok = beamtalk_actor_state:uninstall(OldState),
     _ = erase(?CALL_FROM_KEY),
     erase(?BT_CALL_STACK_KEY),
-    %% BT-5842: the session author a message carried in covers that dispatch
-    %% only, never a later `handle_info', `terminate' or message.
-    ok = beamtalk_refactor_support:set_propagated_author(undefined),
     ok.
+
+-doc """
+BT-5842: drop the session author a previous message carried in. Generated
+`handle_call/3`, `handle_cast/2`, a `Server`'s `handle_info/2` and
+`terminate/2` call it first, so each callback a new message (or a shutdown)
+starts runs with only the author its own message carries, if any. The
+generated `handle_continue/2` does not: a `continueWith:` step is the
+follow-on of the callback that queued it and keeps that message's author.
+""".
+-spec clear_propagated_author() -> ok.
+clear_propagated_author() ->
+    beamtalk_refactor_support:set_propagated_author(undefined).
 
 -doc """
 BT-3967: stop `ActorPid` with `Reason`, shared by `stop`, `stopWith:` and
