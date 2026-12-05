@@ -115,6 +115,32 @@ handle_describe_contains_load_tests_op_test() ->
     Ops = maps:get(<<"ops">>, Decoded),
     ?assert(maps:is_key(<<"load-tests">>, Ops)).
 
+%% BT-5839: load-tests returns its sync's collision warnings and the warnings
+%% its loads queued (a protocol recheck that kept a class on the old
+%% provisions), as load-project does.
+handle_load_tests_returns_load_warnings_test() ->
+    Queued = <<"Loaded, but FooTest kept the old provisions of Greeting.">>,
+    meck:new(beamtalk_workspace_project_sync, [passthrough]),
+    meck:expect(beamtalk_workspace_project_sync, sync_project, fun(".", _Options) ->
+        beamtalk_refactor_support:note_changelog_result({warning, Queued}),
+        {ok, #{
+            classes => [<<"FooTest">>],
+            errors => [],
+            summary => <<"s">>,
+            warnings => [<<"collision">>]
+        }}
+    end),
+    try
+        ?assertMatch(
+            {value, #{
+                <<"classes">> := [<<"FooTest">>], <<"warnings">> := [<<"collision">>, Queued]
+            }},
+            beamtalk_repl_ops_dev:handle_term(<<"load-tests">>, #{}, undefined, self())
+        )
+    after
+        meck:unload(beamtalk_workspace_project_sync)
+    end.
+
 handle_describe_contains_versions_test() ->
     Msg = beamtalk_test_repl:make_msg(<<"describe">>, <<"d-3">>, undefined),
     Result = beamtalk_repl_ops_dev:handle(<<"describe">>, #{}, Msg, self()),
