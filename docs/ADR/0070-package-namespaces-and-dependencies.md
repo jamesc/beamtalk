@@ -9,6 +9,8 @@ Implemented (2026-03-24). Supersedes [ADR 0031](0031-flat-namespace-for-v01.md) 
 
 **Note (2026-11-23, BT-5113):** this ADR was written when the REPL had `:load` and `:reload` commands. They no longer exist (`:load path` is a parse error). Today use `Workspace load: "path"` for one file (a directory raises `eisdir`), `ClassName reload` for one class, and `:sync` for the whole project. The decision text below is unchanged.
 
+**Note (2026-12-05, BT-5786):** amended in the dependency-resolution rules: a class the project defines may not share its name with a class any dependency exports. The build reports it as an error. The owner accepted the amendment on 2026-12-05; see "Project class vs. dependency class" below.
+
 ## Context
 
 Beamtalk v0.1 shipped with a flat global namespace (ADR 0031). All classes are globally visible, there is no import/export syntax, and class names must be unique across a workspace. This was an explicit decision — the ecosystem was too small and the language too young to design a module system.
