@@ -687,6 +687,29 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
       assert_receive {:sent, "run-2"}, 1_000
     end
 
+    # BT-5830: the workspace could not record the stop (too many held), so a
+    # run not yet registered may still start: that is no answer either.
+    test "a stop the workspace could not record is sent again, and the next run waits" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", task}, 1_000
+      assert socket.assigns.test_cancel == task
+
+      me = self()
+      spawn(fn -> TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-2", task) end)
+
+      not_recorded =
+        {:beamtalk_error, :stop_not_recorded, :TestRunner, :undefined,
+         "The test run's stop could not be recorded on this node", :undefined, %{}}
+
+      send(task, {:answer, {:error, not_recorded}})
+      assert_receive {:cancel_tests, "run-1", ^task}, 2_000
+      refute_received {:sent, _}
+
+      send(task, {:answer, {:ok, 0}})
+      assert_receive {:sent, "run-2"}, 1_000
+    end
+
     test "a definite refusal is not sent again" do
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
       {:noreply, _socket} = TestRunner.handle_event("tests_stop", %{}, socket)
