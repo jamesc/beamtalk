@@ -19,11 +19,21 @@ a shared test node.
    name the same VM chose before (before: the name was a hash of the host
    name, OS pid and `erlang:system_info(start_time)`, a constant, so the same
    VM, or any VM with the same host name and OS pid, got the same name).
+3. A scope that `kernel_safe_sup` still lists after it died is replaced
+   (before: `start_child/2` answered `{already_started, DeadPid}`, so
+   `ensure_started/0` said `ok` and the caller's `pg:join` exited `noproc`).
+   The test makes the window permanent by unlinking the scope from its owner
+   before killing it, so the owner never hears of the death.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 
--export([crashing_first_caller/0, concurrent_first_callers/0, killed_scope_comes_back/0]).
+-export([
+    crashing_first_caller/0,
+    concurrent_first_callers/0,
+    killed_scope_comes_back/0,
+    stale_child_is_replaced/0
+]).
 
 %% The `persistent_term` key `beamtalk_local_pg` caches the name under.
 -define(SCOPE_KEY, {beamtalk_local_pg, scope}).
@@ -54,6 +64,12 @@ local_pg_test_() ->
                     {Name, Name, Owner, Owner} =
                         rpc:call(PeerNode, ?MODULE, killed_scope_comes_back, []),
                     ?assert(is_pid(Owner))
+                end},
+                {"a dead scope its owner still lists is replaced", fun() ->
+                    ?assertEqual(
+                        {ok, ok, alive, [joined], ok, alive},
+                        rpc:call(PeerNode, ?MODULE, stale_child_is_replaced, [])
+                    )
                 end}
             ]
         end}}.
@@ -137,6 +153,62 @@ killed_scope_comes_back() ->
     end,
     ok = beamtalk_local_pg:ensure_started(),
     {Name, beamtalk_local_pg:scope(), Owner, owner(beamtalk_local_pg:whereis_scope())}.
+
+-doc """
+Leave `kernel_safe_sup` holding a dead scope pid, then ask for the scope:
+first through `ensure_started/0` and a join, then (stale again) through
+`start/0`. Returns what each step answered.
+""".
+-spec stale_child_is_replaced() -> tuple().
+stale_child_is_replaced() ->
+    Dead1 = leave_stale_child(),
+    Ensure = beamtalk_local_pg:ensure_started(),
+    Join =
+        try beamtalk_local_pg:join(bt5729_stale, self()) of
+            ok -> ok
+        catch
+            exit:Reason -> {exit, Reason}
+        end,
+    Live1 = liveness(beamtalk_local_pg:whereis_scope(), Dead1),
+    Members = [joined || Pid <- beamtalk_local_pg:local_members(bt5729_stale), Pid =:= self()],
+    Dead2 = leave_stale_child(),
+    Start =
+        case beamtalk_local_pg:start() of
+            {ok, Pid2} when Pid2 =/= Dead2 -> ok;
+            Other -> Other
+        end,
+    Live2 = liveness(beamtalk_local_pg:whereis_scope(), Dead2),
+    {Ensure, Join, Live1, Members, Start, Live2}.
+
+%% Unlink a freshly started scope from kernel_safe_sup, then kill it: the owner
+%% never gets its 'EXIT', so it keeps listing the dead pid as the running child.
+%% Starts from a clean child list so an earlier step's leftover stale child
+%% cannot affect this one.
+leave_stale_child() ->
+    _ = supervisor:terminate_child(kernel_safe_sup, beamtalk_local_pg),
+    ok = beamtalk_local_pg:ensure_started(),
+    Scope = beamtalk_local_pg:whereis_scope(),
+    Sup = whereis(kernel_safe_sup),
+    _ = sys:replace_state(Scope, fun(State) ->
+        true = unlink(Sup),
+        State
+    end),
+    Ref = monitor(process, Scope),
+    exit(Scope, kill),
+    receive
+        {'DOWN', Ref, process, Scope, killed} -> ok
+    end,
+    {beamtalk_local_pg, Scope, worker, _} =
+        lists:keyfind(beamtalk_local_pg, 1, supervisor:which_children(kernel_safe_sup)),
+    Scope.
+
+liveness(Pid, Dead) when is_pid(Pid), Pid =/= Dead ->
+    case is_process_alive(Pid) of
+        true -> alive;
+        false -> dead
+    end;
+liveness(Other, _Dead) ->
+    Other.
 
 owner(Pid) ->
     {dictionary, D} = process_info(Pid, dictionary),

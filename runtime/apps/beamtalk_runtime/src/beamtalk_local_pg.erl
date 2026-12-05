@@ -81,6 +81,8 @@ start the scope when needed. Only this module names the scope.
 %% Set by `stop/0` so the next start does not warn about a deliberate stop.
 -define(STOPPED_KEY, {?MODULE, stopped}).
 -define(OWNER, kernel_safe_sup).
+%% Tries `start_child/0` makes before giving up on a stale child.
+-define(START_ATTEMPTS, 3).
 
 -doc "This VM's node-local `pg` scope name, starting the scope if needed.".
 -spec scope() -> atom().
@@ -96,7 +98,7 @@ concurrently; the scope is owned by `kernel_safe_sup`, never by the caller.
 ensure_started() ->
     case whereis_scope() of
         undefined ->
-            case supervisor:start_child(?OWNER, child_spec()) of
+            case start_child() of
                 {ok, _Pid} -> ok;
                 {error, {already_started, _Pid}} -> ok
             end;
@@ -130,13 +132,8 @@ fixture that stops only what it started (`stop/0`).
 -spec start() -> {ok, pid()} | {error, {already_started, pid()}}.
 start() ->
     case whereis_scope() of
-        undefined ->
-            case supervisor:start_child(?OWNER, child_spec()) of
-                {ok, Pid} -> {ok, Pid};
-                {error, {already_started, Pid}} -> {error, {already_started, Pid}}
-            end;
-        Pid ->
-            {error, {already_started, Pid}}
+        undefined -> start_child();
+        Pid -> {error, {already_started, Pid}}
     end.
 
 -doc """
@@ -145,10 +142,14 @@ the name is kept, so the next start reuses it.
 """.
 -spec stop() -> ok.
 stop() ->
-    persistent_term:put(?STOPPED_KEY, true),
     case supervisor:terminate_child(?OWNER, ?MODULE) of
-        ok -> ok;
-        {error, not_found} -> ok
+        ok ->
+            %% Only a stop that really stopped a child is deliberate; with
+            %% nothing running, a later crash must still warn.
+            persistent_term:put(?STOPPED_KEY, true),
+            ok;
+        {error, not_found} ->
+            ok
     end.
 
 -doc "The scope process, or `undefined` if it is not running. Starts nothing.".
@@ -222,6 +223,42 @@ warn_restarted(Existing) ->
 %%====================================================================
 %% Internal
 %%====================================================================
+
+%% Start the scope under `kernel_safe_sup`, or find the one already running.
+%%
+%% Once the scope dies, `whereis_scope/0` answers `undefined` at once, but the
+%% owner drops the temporary child only when it handles the scope's 'EXIT',
+%% which can arrive after another caller's `start_child/2`. Until then
+%% `start_child/2` answers `{already_started, DeadPid}`, and a caller told `ok`
+%% would get `noproc` from its `pg:join`. So a dead pid is removed with
+%% `terminate_child/2` (synchronous; for a temporary child whose process is
+%% gone it only deletes the spec) and the start is retried, a bounded number
+%% of times.
+%%
+%% The whole sequence runs under a node-local lock: with every starter
+%% serialised, the child `terminate_child/2` removes can only be the dead one,
+%% never a scope another caller has just started.
+-spec start_child() -> {ok, pid()} | {error, {already_started, pid()}}.
+start_child() ->
+    global:trans({{?MODULE, start}, self()}, fun() -> start_child(?START_ATTEMPTS) end, [node()]).
+
+start_child(Attempts) ->
+    case supervisor:start_child(?OWNER, child_spec()) of
+        {ok, Pid} ->
+            {ok, Pid};
+        {error, {already_started, Pid}} = Already ->
+            case is_process_alive(Pid) of
+                true ->
+                    Already;
+                false when Attempts > 1 ->
+                    _ = supervisor:terminate_child(?OWNER, ?MODULE),
+                    start_child(Attempts - 1);
+                false ->
+                    erlang:error({scope_not_started, {stale_child, Pid}})
+            end;
+        {error, Reason} ->
+            erlang:error({scope_not_started, Reason})
+    end.
 
 child_spec() ->
     #{

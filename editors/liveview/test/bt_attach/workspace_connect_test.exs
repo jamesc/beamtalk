@@ -160,8 +160,15 @@ defmodule BtAttach.WorkspaceConnectTest do
     # can reach a long-named plain-TCP workspace, so it is not refused.
     test "a long-names front connects to a long-named target" do
       System.put_env("BT_WORKSPACE_NODE", "app@node1.example.com")
+      previous_cookie = System.get_env("BT_WORKSPACE_COOKIE")
       System.put_env("BT_WORKSPACE_COOKIE", "")
-      on_exit(fn -> System.delete_env("BT_WORKSPACE_COOKIE") end)
+
+      on_exit(fn ->
+        if previous_cookie,
+          do: System.put_env("BT_WORKSPACE_COOKIE", previous_cookie),
+          else: System.delete_env("BT_WORKSPACE_COOKIE")
+      end)
+
       :meck.new(:net_kernel, [:unstick, :passthrough])
       :meck.expect(Node, :alive?, fn -> true end)
       :meck.expect(:net_kernel, :longnames, fn -> true end)
