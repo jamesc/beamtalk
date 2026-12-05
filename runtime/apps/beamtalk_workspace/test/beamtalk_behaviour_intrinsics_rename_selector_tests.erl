@@ -901,13 +901,13 @@ rename_selector_refuses_send_miss(_Fixture) ->
                 meck:passthrough([Source, ClassBin, MethodBin, Side])
         end),
         try
-            try beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2) of
-                Renamed -> ?assertEqual(refused, Renamed)
-            catch
-                error:#{error := #beamtalk_error{kind = Kind, message = Msg}} ->
-                    {beamtalk_string, MsgBin} = Msg,
-                    ?assertNotEqual(nomatch, binary:match(MsgBin, MessagePart))
-            end,
+            ?assertBtErrorMessageContains(
+                Kind,
+                _,
+                _,
+                MessagePart,
+                beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
+            ),
             Unchanged()
         after
             meck:delete(beamtalk_compiler, resolve_method_span, 4)
@@ -996,30 +996,27 @@ rename_selector_sent_from_a_trait_method_test_() ->
     {setup, fun setup_trait/0,
         fun(_Fixture) ->
             stop_classes(['Bt5832TraitUser']),
+            %% The protocol's module, whatever prefix the loader gave it.
+            [
+                beamtalk_protocol_registry:unregister_protocol(M)
+             || {M, _} <- code:all_loaded(), lists:suffix("bt5832_pinger", atom_to_list(M))
+            ],
             stop_meta()
         end,
         fun(_Fixture) ->
-            Outcome =
-                try
-                    beamtalk_selector_refactor:classRenameSelector(
-                        class_object('Bt5832TraitUser'), ping, pong
-                    )
-                of
-                    _ -> renamed
-                catch
-                    error:#{
-                        error := #beamtalk_error{
-                            kind = runtime_error, message = {beamtalk_string, Msg}
-                        }
-                    } ->
-                        {refused, Msg}
-                end,
             [
                 %% Refused, naming why: the trait method's send is in source
                 %% the rename cannot rewrite.
-                ?_assertMatch({refused, _}, Outcome),
-                ?_assertNotEqual(
-                    nomatch, binary:match(element(2, Outcome), <<"cannot rewrite">>)
+                ?_test(
+                    ?assertBtErrorMessageContains(
+                        runtime_error,
+                        _,
+                        _,
+                        <<"cannot rewrite">>,
+                        beamtalk_selector_refactor:classRenameSelector(
+                            class_object('Bt5832TraitUser'), ping, pong
+                        )
+                    )
                 ),
                 %% Nothing changed: the trait method still sends `ping`.
                 ?_assertMatch(

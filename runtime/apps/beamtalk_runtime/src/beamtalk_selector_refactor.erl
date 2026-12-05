@@ -913,9 +913,7 @@ owner_method_rewrite_sites(
                 {error, workspace_unavailable} ->
                     raise_no_compiler(ClassNameBin);
                 {error, Reason, _Message} when
-                    Reason =:= class_not_found;
-                    Reason =:= selector_not_found;
-                    Reason =:= ambiguous
+                    Reason =:= class_not_found; Reason =:= selector_not_found
                 ->
                     %% The index has the send, but the method is not in the
                     %% class's tracked source: a method a used trait provides

@@ -1102,9 +1102,17 @@ restored_name_collision(Entry, [OldNameBin]) ->
                 undefined ->
                     ok;
                 _ ->
-                    {ok, Current} = beamtalk_repl_errors:safe_to_existing_atom(
-                        beamtalk_workspace_changelog:entry_class(Entry)
-                    ),
+                    %% The current name is normally a live atom; without one,
+                    %% name the restored class as the receiver.
+                    Current =
+                        case
+                            beamtalk_repl_errors:safe_to_existing_atom(
+                                beamtalk_workspace_changelog:entry_class(Entry)
+                            )
+                        of
+                            {ok, Name} -> Name;
+                            {error, badarg} -> OldName
+                        end,
                     {error,
                         beamtalk_refactor_support:rename_collision_error(class, Current, OldName)}
             end;
