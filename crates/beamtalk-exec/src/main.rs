@@ -215,12 +215,20 @@ fn error_event(child_id: u32, command: &str, reason: &str) -> Term {
 /// Serialises one child's events so that `exit` is always its last.
 ///
 /// Reader threads send output through [`Self::send`]; the reaper sends
-/// `exit` through [`Self::send_exit`]. Both hold the lock while writing, so
+/// `exit` through [`Self::send_exit`]. Both hold `output` while writing, so
 /// no output event can follow `exit`. The gate's identity (`Arc::ptr_eq`)
 /// also tells one incarnation of a `child_id` from a later one.
 #[derive(Default)]
 struct EventGate {
-    exit_sent: Mutex<bool>,
+    /// Held for the whole of every write through the gate, which can block
+    /// while the BEAM applies backpressure to the port's stdout. Only the
+    /// threads that write take it: anything that merely asks whether `exit`
+    /// was sent reads [`Self::exit_sent`] instead (BT-5804).
+    output: Mutex<()>,
+    /// Set, under `output`, once `exit` has been written. Readable without
+    /// `output`, so the command thread and the reaper can check it while
+    /// holding the children lock without waiting on a blocked write.
+    exit_sent: AtomicBool,
     /// Set by the reaper as soon as `wait()` returns: the child's PID is
     /// free, so its group number can be recycled once the group empties.
     reaped: AtomicBool,
@@ -242,20 +250,24 @@ struct EventGate {
 impl EventGate {
     /// Send an output event, unless `exit` has already been sent.
     fn send(&self, writer: &SharedWriter, event: &Term) {
-        if let Ok(exit_sent) = self.exit_sent.lock()
-            && !*exit_sent
+        if let Ok(_output) = self.output.lock()
+            && !self.exit_sent()
         {
             send_event(writer, event);
         }
     }
 
     /// Send `exit` (once) and close the gate.
+    ///
+    /// The flag is set only after `exit` is written: until then the child
+    /// still counts as live, so its `child_id` cannot be claimed by a new
+    /// child whose output could reach the BEAM ahead of this `exit`.
     fn send_exit(&self, writer: &SharedWriter, child_id: u32, code: i32) {
-        if let Ok(mut exit_sent) = self.exit_sent.lock()
-            && !*exit_sent
+        if let Ok(_output) = self.output.lock()
+            && !self.exit_sent()
         {
-            *exit_sent = true;
             send_event(writer, &exit_event(child_id, code));
+            self.exit_sent.store(true, Ordering::Release);
         }
     }
 
@@ -268,8 +280,10 @@ impl EventGate {
         self.reaped.load(Ordering::Acquire)
     }
 
+    /// Whether `exit` has been written. Never waits: a write in progress,
+    /// `exit` included, reads as not sent yet.
     fn exit_sent(&self) -> bool {
-        self.exit_sent.lock().is_ok_and(|g| *g)
+        self.exit_sent.load(Ordering::Acquire)
     }
 
     fn stdin_state(&self) -> std::sync::MutexGuard<'_, StdinState> {
@@ -473,6 +487,9 @@ fn handle_spawn(request: &Map, port: &Port) -> Result<(), String> {
 /// A live child keeps its id: the spawn is refused. An entry whose child has
 /// already been reported as exited, but whose pipes a grandchild still holds,
 /// is no longer the BEAM's child, so its group is killed and the id reused.
+/// A child whose `exit` is still being written counts as live: the check
+/// never waits on the gate's writes (BT-5804), and the BEAM, which has not
+/// seen that `exit`, should not be reusing the id yet.
 fn claim_child_id(child_id: u32, port: &Port) -> Result<(), String> {
     let mut map = port
         .children
@@ -2029,6 +2046,66 @@ mod tests {
         assert!(err.contains("dropped earlier"), "{err}");
     }
 
+    /// BT-5804: a reader blocked forwarding output (BEAM backpressure on the
+    /// port's stdout) must not stall the command thread. A `spawn` of the
+    /// same id, and the check behind a failed spawn, read the gate while
+    /// holding the children lock; they answer at once instead of waiting
+    /// for the blocked write.
+    #[test]
+    #[cfg(unix)]
+    fn a_reader_blocked_by_backpressure_does_not_stall_a_spawn_of_its_id() {
+        let (release, pipe) = mpsc::channel();
+        let port = Port::new(Arc::new(Mutex::new(Box::new(GatedWriter(pipe)))));
+        let gate = Arc::new(EventGate::default());
+        port.children.lock().unwrap().insert(
+            52,
+            ChildEntry {
+                stdin: None,
+                gate: Arc::clone(&gate),
+                pgid: 1,
+            },
+        );
+        let (blocked_tx, blocked_rx) = mpsc::channel();
+        let reader = {
+            let (gate, writer) = (Arc::clone(&gate), Arc::clone(&port.writer));
+            thread::spawn(move || {
+                gate.send(
+                    &writer,
+                    &Term::from(eetf::Tuple::from(vec![atom("blocked"), int_term(52)])),
+                );
+                blocked_tx.send(()).unwrap();
+            })
+        };
+        // The reader is inside `send` once the writer lock is taken and its
+        // write waits for `release`.
+        let deadline = Instant::now() + HANG_GUARD;
+        while port.writer.try_lock().is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "the reader never started its send"
+            );
+            thread::sleep(Duration::from_millis(1)); // sleep: poll for the reader thread
+        }
+        let claim_port = port.clone();
+        let claimed = must_return("spawn of a blocked reader's id", move || {
+            claim_child_id(52, &claim_port)
+        });
+        assert_eq!(claimed, Err("child_id 52 already in use".to_string()));
+        let check_port = port.clone();
+        let synthetic_exit = must_return("failed spawn check", move || {
+            failed_spawn_child_id(&spawn_term(52, "x", &[]), &check_port.children)
+        });
+        assert_eq!(synthetic_exit, None, "child 52 is still live");
+        assert!(
+            blocked_rx.try_recv().is_err(),
+            "the reader was released early"
+        );
+        release.send(()).unwrap();
+        reader.join().unwrap();
+        // Never signal pgid 1.
+        port.children.lock().unwrap().clear();
+    }
+
     /// A pipe whose reader has gone: every write fails.
     struct BrokenPipe;
 
@@ -2317,7 +2394,7 @@ mod tests {
             ChildEntry {
                 stdin: None,
                 gate: Arc::new(EventGate {
-                    exit_sent: Mutex::new(true),
+                    exit_sent: AtomicBool::new(true),
                     reaped: AtomicBool::new(true),
                     forgotten: AtomicBool::new(false),
                     ..EventGate::default()
