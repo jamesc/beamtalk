@@ -175,7 +175,7 @@ pub(crate) fn class_definition_ok_response(
     core_erlang: &str,
     module_name: &str,
     classes: &[(String, String)],
-    trailing_core_erlang: Option<&str>,
+    trailing: Option<(&str, &[Option<&str>], Option<&[Option<String>]>)>,
     warnings: &[Warning],
     referenced_aliases: &[ecow::EcoString],
 ) -> Term {
@@ -197,8 +197,12 @@ pub(crate) fn class_definition_ok_response(
             Term::from(List::from(build_referenced_alias_terms(referenced_aliases))),
         ),
     ]);
-    if let Some(trailing) = trailing_core_erlang {
-        map.insert(atom("trailing_core_erlang"), binary(trailing));
+    // Trailing expressions carry the same per-statement facts as a plain
+    // expression response (BT-5833, BT-5834); classes are omitted when the
+    // analysis was stale.
+    if let Some((trailing_code, assignments, classes)) = trailing {
+        map.insert(atom("trailing_core_erlang"), binary(trailing_code));
+        insert_statement_facts(&mut map, assignments, classes.unwrap_or(&[]));
     }
     Term::from(Map::from(map))
 }

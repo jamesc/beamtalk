@@ -245,7 +245,13 @@ compile_expression(trace, Expression, ModuleName, Bindings, KnownTypeAliasSource
 statements(plain, #{
     assigned_var := AssignedVar, step_assignments := StepAssignments, step_classes := StepClasses
 }) ->
-    {result, AssignedVar, StepAssignments, StepClasses};
+    %% An older port binary reports only `assigned_var'.
+    Assignments =
+        case {StepAssignments, AssignedVar} of
+            {[], VarName} when VarName =/= none -> [VarName];
+            _ -> StepAssignments
+        end,
+    {result, AssignedVar, Assignments, StepClasses};
 statements(trace, #{step_assignments := StepAssignments, step_classes := StepClasses}) ->
     {steps, StepAssignments, StepClasses}.
 
@@ -1222,10 +1228,15 @@ handle_class_definition(
                 {module, TrailingModName} ->
                     %% The text is a class definition followed by trailing
                     %% expressions, never a single `name := ...` statement, so
-                    %% there is no variable to rebind to the call's result.
+                    %% there is no variable to rebind to the call's result. Its
+                    %% trailing statements' facts come with the class compile.
+                    #{step_assignments := TrailingAssignments, step_classes := TrailingClasses} =
+                        maps:get(trailing_expression_info, ClassInfo, #{
+                            step_assignments => [], step_classes => []
+                        }),
                     eval_loaded_module(
                         TrailingModName,
-                        {result, none, [], []},
+                        {result, none, TrailingAssignments, TrailingClasses},
                         MergedBindings,
                         Subscriber,
                         Warnings,
@@ -1382,6 +1393,19 @@ process_eval_result(
 ) ->
     reject_future(Rejected, CleanBindings, State);
 process_eval_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, State) ->
+    %% A statement before the last may have bound a future: await it, as a
+    %% traced eval awaits each step, so the binding and its announcement hold
+    %% the resolved value; a rejected one fails the eval (BT-5833).
+    case await_assigned(StepAssignments, CleanBindings) of
+        {ok, AwaitedBindings} ->
+            settle_result(
+                Result, AssignedVar, StepAssignments, StepClasses, AwaitedBindings, State
+            );
+        {future_rejected, _} = Rejected ->
+            reject_future(Rejected, CleanBindings, State)
+    end.
+
+settle_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, State) ->
     %% `AssignedVar' comes from the compiler (the source is one `name := ...'
     %% statement) — the workspace does not re-parse the source to find it.
     %% Bindings keep the RAW value (Character-ness is display-only;
@@ -1400,6 +1424,29 @@ process_eval_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBind
         end,
     {ok, maybe_tag_character(Result, ResultClass),
         beamtalk_repl_state:set_bindings(NewBindings, State)}.
+
+%% Await every assigned variable whose binding is a future; the first
+%% rejection is returned instead.
+-spec await_assigned([atom() | none], map()) -> {ok, map()} | {future_rejected, term()}.
+await_assigned(StepAssignments, Bindings) ->
+    lists:foldl(
+        fun
+            (_VarName, {future_rejected, _} = Rejected) ->
+                Rejected;
+            (VarName, {ok, Acc}) ->
+                case Acc of
+                    #{VarName := {beamtalk_future, _} = Future} ->
+                        case maybe_await_future(Future) of
+                            {future_rejected, _} = Rejected -> Rejected;
+                            Value -> {ok, Acc#{VarName => Value}}
+                        end;
+                    #{} ->
+                        {ok, Acc}
+                end
+        end,
+        {ok, Bindings},
+        lists:uniq([V || V <- StepAssignments, V =/= none])
+    ).
 
 %% A rejected future fails the eval: the error is stored in `_error'.
 reject_future({future_rejected, ErrorReason}, CleanBindings, State) ->
@@ -1426,22 +1473,8 @@ announce_assignments(StepAssignments, Bindings) ->
                 #{} -> ok
             end
         end,
-        dedup([V || V <- StepAssignments, V =/= none])
+        lists:uniq([V || V <- StepAssignments, V =/= none])
     ).
-
-%% `List' without repeats, first occurrence kept, order otherwise unchanged.
-dedup(List) ->
-    {Unique, _Seen} = lists:foldl(
-        fun(X, {Acc, Seen}) ->
-            case sets:is_element(X, Seen) of
-                true -> {Acc, Seen};
-                false -> {[X | Acc], sets:add_element(X, Seen)}
-            end
-        end,
-        {[], sets:new([{version, 2}])},
-        List
-    ),
-    lists:reverse(Unique).
 
 %% One static class per step: an older port binary that reports none leaves
 %% every step untagged.
@@ -1467,9 +1500,10 @@ value and tag only the returned display value.
 
 Known scope boundaries (matching `class` dispatch, which also uses static
 Character-ness): cross-turn variables (`x := $A` then `x` next turn),
-`run-entry` results, the trailing expressions after an inline class
-definition, and Inspector `evaluate:` show the raw codepoint — only a
-statically Character-typed eval result or step is tagged.
+`run-entry` results, and Inspector `evaluate:` show the raw codepoint — only
+a statically Character-typed eval result or step is tagged. The value of a
+non-local `^` out of an earlier statement is tagged by the last statement's
+class.
 """.
 -spec maybe_tag_character(term(), binary() | none) -> term().
 maybe_tag_character(Result, <<"Character">>) when

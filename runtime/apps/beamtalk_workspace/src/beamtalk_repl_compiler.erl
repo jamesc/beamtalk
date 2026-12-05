@@ -158,7 +158,8 @@ Compile a Beamtalk expression in trace mode.
 Like `compile_expression/3' but the generated module's `eval/1' returns
 `{[{<<"src0">>, Val0}, ...], FinalState}' — one step per top-level statement.
 A definition is handled exactly as `compile_expression/3' handles it: a class or
-protocol is compiled to bytecode and its alias xref edges are registered.
+protocol is compiled to bytecode and its alias xref edges are registered. The
+info carries the same keys as a plain compile's (`expression_info()`).
 """.
 -spec compile_expression_trace(string(), atom(), map()) ->
     {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]}
@@ -176,8 +177,9 @@ Compile a Beamtalk expression in trace mode, with earlier-turn type aliases.
 One path with `compile_expression/4' (BT-5790): the same request, and the same
 handling of class, method, protocol and type alias definitions, which answer
 exactly as for a plain compile. Only a plain expression's module differs: its
-`eval/1' returns one step per top-level statement, and its info carries
-`step_assignments' in place of `assigned_var'.
+`eval/1' returns one step per top-level statement. Its info has the same keys
+as a plain compile's: `step_assignments' and `step_classes' per statement, and
+`assigned_var' always `none'.
 """.
 -spec compile_expression_trace(string(), atom(), map(), [binary()]) ->
     {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]}
@@ -659,7 +661,12 @@ compile_trailing_expressions(ClassInfo, ModuleName) ->
         {ok, TrailingCoreErlang} ->
             case beamtalk_compiler:compile_core_erlang(TrailingCoreErlang) of
                 {ok, _TCompiledMod, TBinary} ->
-                    {ok, TBinary, ModuleName};
+                    TrailingInfo = maps:get(
+                        trailing_expression_info,
+                        ClassInfo,
+                        #{assigned_var => none, step_assignments => [], step_classes => []}
+                    ),
+                    {ok, TBinary, ModuleName, decode_expression_info(TrailingInfo)};
                 {error, Reason} ->
                     {error, format_core_error(Reason)}
             end;
@@ -676,10 +683,11 @@ assemble_class_result(Binary, ClassModName, Classes, Warnings, TrailingResult) -
     BaseInfo = #{binary => Binary, module_name => ClassModName, classes => Classes},
     ClassInfo2 =
         case TrailingResult of
-            {ok, TrailingBinary, TrailingModName} ->
+            {ok, TrailingBinary, TrailingModName, TrailingInfo} ->
                 BaseInfo#{
                     trailing_binary => TrailingBinary,
-                    trailing_module_name => TrailingModName
+                    trailing_module_name => TrailingModName,
+                    trailing_expression_info => TrailingInfo
                 };
             none ->
                 BaseInfo

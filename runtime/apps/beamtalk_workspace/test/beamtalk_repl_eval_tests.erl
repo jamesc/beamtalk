@@ -1677,6 +1677,8 @@ eval_success_test_() ->
             {timeout, 30, fun trace_parity_binding_changed/0}},
         {"Character tagging makes no per-value type query (BT-5834)",
             fun tagging_makes_no_type_queries/0},
+        {"trailing expressions after a class definition are tagged and announced",
+            fun class_definition_trailing_statements_settled/0},
         {"compile_method on unrecorded class returns error", fun compile_method_unrecorded/0},
         {"compile_method: bare body, full and commented definitions install (BT-4911)",
             fun compile_method_bare_and_full_definitions/0},
@@ -2075,6 +2077,25 @@ tagging_makes_no_type_queries() ->
     ?assertMatch([{_, 1}, {_, 2}, {_, 3}, {_, {beamtalk_character, $D}}, {_, 5}], Steps),
     ?assertEqual({beamtalk_character, $E}, Plain),
     ?assertEqual([], Calls).
+
+%% The trailing statements after an inline class definition are settled like a
+%% plain eval's: Character-tagged by their compile-time class and their
+%% assignments announced (BT-5833, BT-5834).
+class_definition_trailing_statements_settled() ->
+    ok = beamtalk_announcements:ensure_started(),
+    Collector = self(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
+    ),
+    try
+        {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(
+            "Value subclass: TrailingSettledCls\n  v => 1\ntc := $C. tc", state0()
+        ),
+        ?assertEqual({beamtalk_character, $C}, Value),
+        ?assertEqual([{tc, $C}], collect_binding_events())
+    after
+        beamtalk_announcements:unsubscribe(SubRef)
+    end.
 
 %% The BindingChanged events delivered so far, oldest first. Delivery is async:
 %% wait for the first, then drain what follows it.

@@ -1552,12 +1552,24 @@ pub fn resolve_statement_types(
     let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
     let type_map =
         beamtalk_core::semantic_analysis::infer_types(&module, hierarchy, native_type_registry);
+    statement_classes(&module, &type_map)
+}
+
+/// The class of each of `module`'s top-level statements in an
+/// already-computed `type_map`: the rule [`resolve_statement_types`] applies
+/// after its own inference, shared with the compiler port, which reads the
+/// type map of the analysis its compile already ran (BT-5834).
+#[must_use]
+pub fn statement_classes(
+    module: &beamtalk_core::ast::Module,
+    type_map: &beamtalk_core::semantic_analysis::type_checker::TypeMap,
+) -> Vec<Option<String>> {
     module
         .expressions
         .iter()
         .map(|statement| {
             // A map shape (`#{#a => 1}`, ADR 0147) resolves as its `Dictionary`.
-            type_of_parsed(&type_map, &statement.expression)
+            type_of_parsed(type_map, &statement.expression)
                 .and_then(InferredType::instance_class)
                 .map(|(class_name, _)| class_name.to_string())
         })

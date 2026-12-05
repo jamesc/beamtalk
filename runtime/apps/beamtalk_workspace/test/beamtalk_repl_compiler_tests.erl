@@ -222,13 +222,18 @@ assemble_class_result_no_trailing_test() ->
     ).
 
 assemble_class_result_with_trailing_test() ->
-    %% With trailing={ok, TrailingBin, ModName}, adds trailing keys
+    %% With trailing={ok, TrailingBin, ModName, Info}, adds trailing keys
     Result = beamtalk_repl_compiler:assemble_class_result(
-        <<"bin">>, my_mod, [], [], {ok, <<"trailing">>, trail_mod}
+        <<"bin">>, my_mod, [], [], {ok, <<"trailing">>, trail_mod, #{step_assignments => []}}
     ),
     ?assertMatch(
         {ok, class_definition,
-            #{trailing_binary := <<"trailing">>, trailing_module_name := trail_mod}, []},
+            #{
+                trailing_binary := <<"trailing">>,
+                trailing_module_name := trail_mod,
+                trailing_expression_info := #{step_assignments := []}
+            },
+            []},
         Result
     ).
 

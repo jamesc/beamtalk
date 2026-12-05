@@ -1402,7 +1402,12 @@ handle_response(
         % elp:fixme W0032 maps:find with complex branch logic
         case maps:find(trailing_core_erlang, Response) of
             {ok, TrailingCoreErlang} ->
-                BaseInfo#{trailing_core_erlang => TrailingCoreErlang};
+                %% The trailing statements' facts, as for a plain
+                %% expression (BT-5833, BT-5834).
+                BaseInfo#{
+                    trailing_core_erlang => TrailingCoreErlang,
+                    trailing_expression_info => expression_info(Response)
+                };
             error ->
                 BaseInfo
         end,

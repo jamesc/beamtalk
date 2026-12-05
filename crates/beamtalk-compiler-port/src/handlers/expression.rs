@@ -12,7 +12,6 @@ use crate::decode::{
     extract_protocol_registry,
 };
 use crate::diagnostics::{Warning, collect_warnings, filter_error_diagnostics};
-use crate::registry::native_type_registry;
 use crate::respond::{
     diagnostic_error_response, error_response, expression_ok_response, format_codegen_error,
     method_definition_ok_response, method_signature_terms, trace_expression_ok_response,
@@ -125,7 +124,7 @@ pub(crate) fn parse_and_check_expression(
 /// The variable a top-level statement assigns: `Some(name)` for `name := …`
 /// (including `name :: Type := …`), `None` for anything else — destructuring,
 /// field assignment, or a non-assignment.
-fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> Option<&str> {
+pub(crate) fn assigned_variable(expression: &beamtalk_core::ast::Expression) -> Option<&str> {
     match expression {
         beamtalk_core::ast::Expression::Assignment { target, .. } => match target.as_ref() {
             beamtalk_core::ast::Expression::Identifier(id) => Some(id.name.as_str()),
@@ -319,15 +318,13 @@ fn compile_expression_request(
     // What the workspace needs about each top-level statement, in order, the
     // same for both modes: the variable it assigns (BT-4911; announced as
     // `BindingChanged`, BT-5833) and the static class of its value (for
-    // Character display, BT-5834). Typed by the completion resolver's rule in
-    // one pass, against this request's class hierarchy.
+    // Character display, BT-5834), read from this compile's own analysis by
+    // the completion resolver's rule.
     let step_assignments: Vec<Option<&str>> = expressions.iter().map(assigned_variable).collect();
-    let step_classes =
-        beamtalk_language_service::queries::completion_provider::resolve_statement_types(
-            &source,
-            &analysis.class_hierarchy,
-            Some(native_type_registry()),
-        );
+    let step_classes = beamtalk_language_service::queries::completion_provider::statement_classes(
+        &module,
+        &analysis.type_map,
+    );
     if mode == ExpressionMode::Trace {
         return match beamtalk_repl::codegen::generate_repl_expressions_traced_surfacing_verifier(
             &expressions,
