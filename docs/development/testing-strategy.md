@@ -988,15 +988,18 @@ gated by tags in `test/test_helper.exs`:
 |-------|-----|-------|---------|
 | Pure / unit | *(none — bare `mix test`)* | nothing | `test/bt_attach/doc_format_test.exs` |
 | LiveView integration | *(none)* | the `StubWorkspaceClient` stub | `test/bt_attach_web/workspace_doc_block_test.exs` |
-| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE_FILE` | `test/bt_attach_web/workspace_live_test.exs` |
+| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE_FILE` | `test/bt_attach_web/workspace_live_test.exs`; CI runs every file `scripts/ci/liveview-workspace-test-files.sh` lists |
 | Browser e2e | `:playwright` | a workspace node **and** Playwright/Chromium (`PHX_PLAYWRIGHT=1`) | `test/bt_attach_web/workspace_browser_test.exs` |
 
 The bare `mix test` lane (the `liveview` CI job) runs the first two layers
 against the stub, so the full LiveView render path is covered without a node;
 the `:workspace` / `:playwright` lanes run in the `e2e` CI job. The
-`:workspace` step runs every test file with a `:workspace` tag except the
-`:playwright` browser file (`scripts/ci/liveview-workspace-test-files.sh`,
-BT-5838), so a new `:workspace` file needs no workflow change. Locally, start a
+`:workspace` step runs every test file with a `:workspace` tag (any form:
+`:workspace`, `workspace: true`, in a list) except the `:playwright` browser
+files (`scripts/ci/liveview-workspace-test-files.sh`, BT-5838), so a new
+`:workspace` file needs no workflow change. Keep Playwright tests in their own
+file under `@moduletag :playwright`: a file that mixes them with other
+`:workspace` tests fails the listing. Locally, start a
 workspace (`beamtalk workspace create NAME --background --persistent`) and run
 `BT_WORKSPACE_NODE=beamtalk_workspace_NAME@localhost
 BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/NAME/cookie mix test --only

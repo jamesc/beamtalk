@@ -174,8 +174,10 @@ jobs:
       - name: Run workspace e2e suite (non-browser)
         working-directory: editors/liveview
         run: |
-          mapfile -t files < <(../../scripts/ci/liveview-workspace-test-files.sh)
-          if [ "${#files[@]}" -eq 0 ]; then echo "::error::no :workspace test files found"; exit 1; fi
+          # Captured first so a script failure fails the step (bash -e).
+          list="$(../../scripts/ci/liveview-workspace-test-files.sh)"
+          mapfile -t files <<<"$list"
+          if [ -z "$list" ]; then echo "::error::no :workspace test files found"; exit 1; fi
           printf 'Running %s\n' "${files[@]}"
           mix test --only workspace "${files[@]}"
 

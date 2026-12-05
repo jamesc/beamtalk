@@ -26,24 +26,37 @@ check() { # label, expected, actual
 # that must be left out.
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/test/a" "$TMP/test/b"
-printf '  @moduletag :workspace\n' > "$TMP/test/a/module_test.exs"
-printf '    @describetag :workspace\n' > "$TMP/test/a/describe_test.exs"
-printf '  @tag :workspace\n' > "$TMP/test/b/test_tag_test.exs"
-printf '  @moduletag :workspace\n  @moduletag :playwright\n' > "$TMP/test/b/browser_test.exs"
-printf '  @tag :workspace_extra\n' > "$TMP/test/b/other_tag_test.exs"
-printf '  # no tag\n' > "$TMP/test/b/plain_test.exs"
-printf '  @moduletag :workspace\n' > "$TMP/test/b/helper.ex"
-printf '  @moduledoc "covered by the `@tag :workspace` e2e tests"\n' > "$TMP/test/b/doc_mention_test.exs"
+mk() { mkdir -p "$(dirname "$TMP/test/$1")"; printf '%s\n' "$2" > "$TMP/test/$1"; }
+mk a/module_test.exs '  @moduletag :workspace'
+mk a/describe_test.exs '    @describetag :workspace'
+mk a/keyword_test.exs '  @moduletag workspace: true'
+mk a/list_test.exs '  @tag [:slow, :workspace]'
+mk b/test_tag_test.exs '  @tag :workspace'
+mk b/browser_test.exs "$(printf '  @moduletag :workspace\n  @moduletag :playwright')"
+mk b/browser_list_test.exs '  @moduletag [:workspace, :playwright]'
+mk b/other_tag_test.exs '  @tag :workspace_extra'
+mk b/plain_test.exs '  # no tag'
+mk b/helper.ex '  @moduletag :workspace'
+mk b/doc_mention_test.exs '  @moduledoc "covered by the `@tag :workspace` e2e tests"'
 
-check "fixture: module, describe and test tags listed; browser, other-tag, untagged, doc-mention and non-test files left out" \
-  "test/a/describe_test.exs test/a/module_test.exs test/b/test_tag_test.exs" \
+check "fixture: atom, keyword, list, describe and test-level tags listed; browser, other-tag, untagged, doc-mention and non-test files left out" \
+  "test/a/describe_test.exs test/a/keyword_test.exs test/a/list_test.exs test/a/module_test.exs test/b/test_tag_test.exs" \
   "$("$LIST" "$TMP/test" | tr '\n' ' ' | sed 's/ $//')"
+
+# A file mixing :workspace tests with describe-level :playwright ones is an
+# error, never silently run by the wrong step.
+mk c/mixed_test.exs "$(printf '  @moduletag :workspace\n  describe "x" do\n    @describetag :playwright')"
+if "$LIST" "$TMP/test" >/dev/null 2>&1; then
+  echo "FAIL: a file mixing :workspace and describe-level :playwright tests was accepted" >&2
+  failures=$((failures + 1))
+else echo "ok: a file mixing :workspace and describe-level :playwright tests is an error"; fi
+rm -rf "$TMP/test/c"
 
 # The real tree: the files CI never ran before BT-5838 are listed, and the
 # Playwright browser file is not.
 real="$("$LIST")"
-for f in test/bt_attach/error_message_conformance_test.exs test/bt_attach_web/workspace_live_test.exs; do
+for f in test/bt_attach/error_message_conformance_test.exs test/bt_attach/workspace_test.exs \
+  test/bt_attach_web/workspace_live_test.exs; do
   if grep -qxF "$f" <<<"$real"; then echo "ok: real tree lists $f"; else
     echo "FAIL: real tree does not list $f" >&2; failures=$((failures + 1)); fi
 done
@@ -51,12 +64,13 @@ if grep -qxF test/bt_attach_web/workspace_browser_test.exs <<<"$real"; then
   echo "FAIL: real tree lists the Playwright browser file" >&2; failures=$((failures + 1))
 else echo "ok: real tree leaves out the Playwright browser file"; fi
 
-# The workflow runs the list, not a hand-kept file name.
-# (the `paths:` filter naming the script does not count: the step must call it
-# and pass what it prints to `mix test`).
-if grep -qF 'mapfile -t files < <(../../scripts/ci/liveview-workspace-test-files.sh)' "$WORKFLOW" &&
-  grep -qF 'mix test --only workspace "${files[@]}"' "$WORKFLOW"; then
-  echo "ok: liveview-e2e.yml runs the generated list"
+# The workflow's workspace step (its own non-comment lines, not the `paths:`
+# filter or a comment naming the script) calls the script and runs
+# `mix test --only workspace` on what it prints.
+step="$(awk '/- name: Run workspace e2e suite/{on=1; next} on && /^[[:space:]]*- name:/{on=0} on' "$WORKFLOW" |
+  grep -v '^[[:space:]]*#' || true)"
+if grep -q 'liveview-workspace-test-files\.sh' <<<"$step" && grep -q 'mix test --only workspace' <<<"$step"; then
+  echo "ok: liveview-e2e.yml's workspace step runs the generated list"
 else
   echo "FAIL: liveview-e2e.yml's workspace step does not run scripts/ci/liveview-workspace-test-files.sh" >&2
   failures=$((failures + 1))
