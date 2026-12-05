@@ -1493,6 +1493,7 @@ ffi_string(Bin) when is_binary(Bin) -> {beamtalk_string, Bin}.
 %% Uses error (not throw) so it survives beamtalk_erlang_proxy dispatch,
 %% which catches all throws and wraps them as erlang_throw errors.
 %% run_test_method/4 detects bunit_skip errors and counts them as skips.
+-spec skipTest(term()) -> no_return().
 skipTest(Reason) ->
     Error0 = beamtalk_error:new(bunit_skip, 'TestCase'),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, reason_text(Reason))).
