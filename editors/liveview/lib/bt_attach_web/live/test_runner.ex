@@ -451,15 +451,30 @@ defmodule BtAttachWeb.Live.TestRunner do
   # The run/load is a workspace call that outlives its task: cancelling the task
   # alone would leave it running for up to 10 minutes. The `cancel_tests` op
   # stops it on the workspace, or keeps it from starting if the request has
-  # not got there yet (BT-5728). A failed stop is logged, never raised: the
-  # pane is freed either way.
+  # not got there yet (BT-5728). The call goes off the socket process, since a
+  # slow or wedged workspace is when Stop is used and nothing here needs its
+  # answer: the pane is freed at once, the next run gets a fresh id, and the
+  # workspace records the stop marker whenever the call lands. A failed stop is
+  # logged, never raised.
   defp cancel_workspace_run(socket) do
-    with run when is_binary(run) <- socket.assigns[:test_op_run],
-         {:error, reason} <-
-           Facade.dispatch(:cancel_tests, %{run: run}, RequestContext.build(socket)) do
-      Logger.warning("stopping test run #{run} failed: #{inspect(reason)}",
-        domain: [:beamtalk, :liveview]
-      )
+    case socket.assigns[:test_op_run] do
+      run when is_binary(run) ->
+        ctx = RequestContext.build(socket)
+
+        Task.start(fn ->
+          case Facade.dispatch(:cancel_tests, %{run: run}, ctx) do
+            {:error, reason} ->
+              Logger.warning("stopping test run #{run} failed: #{inspect(reason)}",
+                domain: [:beamtalk, :liveview]
+              )
+
+            _ ->
+              :ok
+          end
+        end)
+
+      _ ->
+        :ok
     end
 
     socket

@@ -479,15 +479,34 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
     end
   end
 
+  # Reports each `cancel_tests` to the test process: Stop sends it off the
+  # socket process, so a test waits for it with `assert_receive`.
+  defmodule CancelNotifyClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def cancel_tests(run) do
+      send(Application.fetch_env!(:bt_attach, :test_runner_test_pid), {:cancel_tests, run})
+      {:ok, 1}
+    end
+  end
+
   # BT-5728: Stop is the `cancel_tests` op naming this socket's run, never a
   # signal to a workspace process.
   describe "Stop (BT-5728)" do
+    setup do
+      Application.put_env(:bt_attach, :workspace_client, CancelNotifyClient)
+      Application.put_env(:bt_attach, :test_runner_test_pid, self())
+      on_exit(fn -> Application.delete_env(:bt_attach, :test_runner_test_pid) end)
+      :ok
+    end
+
     test "tests_stop sends cancel_tests for the running run and frees the controls" do
       socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
       {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
 
-      assert {:cancel_tests, "run-1"} in StubWorkspaceClient.calls()
+      assert_receive {:cancel_tests, "run-1"}, 1_000
       refute socket.assigns.tests_running
       assert socket.assigns.test_op_run == nil
       assert socket.assigns.tests_error == "Test run stopped."
@@ -496,7 +515,7 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
     test "tests_stop with nothing running sends nothing" do
       {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, base_socket())
 
-      refute Enum.any?(StubWorkspaceClient.calls(), &match?({:cancel_tests, _}, &1))
+      refute_receive {:cancel_tests, _}, 100
       assert socket.assigns.tests_error == nil
     end
 
@@ -505,7 +524,7 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
 
       {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
 
-      assert {:cancel_tests, "run-1"} in StubWorkspaceClient.calls()
+      assert_receive {:cancel_tests, "run-1"}, 1_000
       assert socket.assigns.tests_running
       assert is_binary(socket.assigns.test_op_run)
       refute socket.assigns.test_op_run == "run-1"

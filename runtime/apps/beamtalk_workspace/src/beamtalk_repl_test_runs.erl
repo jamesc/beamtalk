@@ -145,14 +145,24 @@ mark_stopped(RunId) ->
     end),
     beamtalk_local_pg:join(stop_group(RunId), Mark).
 
-%% Whether a stop was recorded for `RunId`; clears it if so.
+%% Whether a stop was recorded for `RunId`; clears it if so. Each marker leaves
+%% the group synchronously before it is killed: `pg` would otherwise drop it
+%% only when the scope handles the marker's `'DOWN'`, so a run started with the
+%% same id straight after could still see it and be refused.
 -spec consume_stop(binary()) -> boolean().
 consume_stop(RunId) ->
-    case beamtalk_local_pg:local_members(stop_group(RunId)) of
+    Group = stop_group(RunId),
+    case beamtalk_local_pg:local_members(Group) of
         [] ->
             false;
         Marks ->
-            lists:foreach(fun(M) -> exit(M, kill) end, Marks),
+            lists:foreach(
+                fun(M) ->
+                    _ = beamtalk_local_pg:leave(Group, M),
+                    exit(M, kill)
+                end,
+                Marks
+            ),
             true
     end.
 

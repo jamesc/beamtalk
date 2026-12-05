@@ -26,7 +26,9 @@ blocking_work(Test) ->
 
 without_a_run_id_the_work_runs_in_the_caller_test() ->
     Self = self(),
-    ?assertEqual({value, Self}, beamtalk_repl_test_runs:run(undefined, fun() -> {value, self()} end)).
+    ?assertEqual(
+        {value, Self}, beamtalk_repl_test_runs:run(undefined, fun() -> {value, self()} end)
+    ).
 
 with_a_run_id_the_work_runs_in_its_own_process_test() ->
     Self = self(),
