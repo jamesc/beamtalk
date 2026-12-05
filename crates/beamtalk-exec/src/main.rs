@@ -143,13 +143,22 @@ type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
 /// Encode an ETF term and write it as a `{packet, 4}` framed packet.
 fn send_event(writer: &SharedWriter, event: &Term) {
+    send_event_after(writer, event, || {});
+}
+
+/// [`send_event`], running `before_write` once the writer lock is held and
+/// before any byte of the packet is written: whatever it does is in place
+/// before the BEAM can read the event, and no other event can be written
+/// in between.
+fn send_event_after(writer: &SharedWriter, event: &Term, before_write: impl FnOnce()) {
     let mut buf = Vec::new();
     match event.encode(&mut buf) {
         Ok(()) => {
-            if let Ok(mut out) = writer.lock()
-                && let Err(e) = etf::write_packet(&mut *out, &buf)
-            {
-                error!("Failed to write event packet: {e}");
+            if let Ok(mut out) = writer.lock() {
+                before_write();
+                if let Err(e) = etf::write_packet(&mut *out, &buf) {
+                    error!("Failed to write event packet: {e}");
+                }
             }
         }
         Err(e) => {
@@ -225,7 +234,8 @@ struct EventGate {
     /// threads that write take it: anything that merely asks whether `exit`
     /// was sent reads [`Self::exit_sent`] instead (BT-5804).
     output: Mutex<()>,
-    /// Set, under `output`, once `exit` has been written. Readable without
+    /// Set, under `output` and the port's writer lock, just before `exit` is
+    /// written (see [`Self::send_exit`]). Readable without
     /// `output`, so the command thread and the reaper can check it while
     /// holding the children lock without waiting on a blocked write.
     exit_sent: AtomicBool,
@@ -250,25 +260,34 @@ struct EventGate {
 impl EventGate {
     /// Send an output event, unless `exit` has already been sent.
     fn send(&self, writer: &SharedWriter, event: &Term) {
-        if let Ok(_output) = self.output.lock()
-            && !self.exit_sent()
-        {
+        let _output = self.output_lock();
+        if !self.exit_sent() {
             send_event(writer, event);
         }
     }
 
     /// Send `exit` (once) and close the gate.
     ///
-    /// The flag is set only after `exit` is written: until then the child
-    /// still counts as live, so its `child_id` cannot be claimed by a new
-    /// child whose output could reach the BEAM ahead of this `exit`.
+    /// The flag is set under the port's writer lock, just before `exit` is
+    /// written: by the time the BEAM can read `exit` (and reuse the id), a
+    /// `spawn` of the id sees it free; and a new child given the id cannot
+    /// get an event out ahead of this `exit`, since that needs the writer
+    /// lock too.
     fn send_exit(&self, writer: &SharedWriter, child_id: u32, code: i32) {
-        if let Ok(_output) = self.output.lock()
-            && !self.exit_sent()
-        {
-            send_event(writer, &exit_event(child_id, code));
-            self.exit_sent.store(true, Ordering::Release);
+        let _output = self.output_lock();
+        if !self.exit_sent() {
+            send_event_after(writer, &exit_event(child_id, code), || {
+                self.exit_sent.store(true, Ordering::Release);
+            });
         }
+    }
+
+    /// The guard holds no data, so a panic while it was held leaves nothing
+    /// inconsistent: recover rather than never sending `exit`.
+    fn output_lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn mark_reaped(&self) {
@@ -280,8 +299,8 @@ impl EventGate {
         self.reaped.load(Ordering::Acquire)
     }
 
-    /// Whether `exit` has been written. Never waits: a write in progress,
-    /// `exit` included, reads as not sent yet.
+    /// Whether `exit` has been (or is being) written. Never waits on the
+    /// gate's writes.
     fn exit_sent(&self) -> bool {
         self.exit_sent.load(Ordering::Acquire)
     }
@@ -487,9 +506,8 @@ fn handle_spawn(request: &Map, port: &Port) -> Result<(), String> {
 /// A live child keeps its id: the spawn is refused. An entry whose child has
 /// already been reported as exited, but whose pipes a grandchild still holds,
 /// is no longer the BEAM's child, so its group is killed and the id reused.
-/// A child whose `exit` is still being written counts as live: the check
-/// never waits on the gate's writes (BT-5804), and the BEAM, which has not
-/// seen that `exit`, should not be reusing the id yet.
+/// The check never waits on the gate's writes (BT-5804): a reader blocked
+/// by backpressure does not hold up the command thread.
 fn claim_child_id(child_id: u32, port: &Port) -> Result<(), String> {
     let mut map = port
         .children
@@ -2100,8 +2118,9 @@ mod tests {
             blocked_rx.try_recv().is_err(),
             "the reader was released early"
         );
-        release.send(()).unwrap();
-        reader.join().unwrap();
+        // Let every write of the packet through.
+        drop(release);
+        must_return("the released reader", move || reader.join().unwrap());
         // Never signal pgid 1.
         port.children.lock().unwrap().clear();
     }
