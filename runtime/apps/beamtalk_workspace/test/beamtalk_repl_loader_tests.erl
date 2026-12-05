@@ -1534,7 +1534,17 @@ t_edit_entry_points_busy_are_structured() ->
         )
     after
         Holder ! release
-    end.
+    end,
+    %% A busy error raised from inside the edit, once it holds its locks, is
+    %% not the "nothing changed" refusal: it propagates unchanged.
+    ?assertError(
+        {class_lock_busy, <<"Elsewhere">>},
+        beamtalk_repl_loader_support:with_module_classes_locked(
+            [<<"BusyEdit">>],
+            fun() -> error({class_lock_busy, <<"Elsewhere">>}) end,
+            fun(Busy) -> {refused, Busy} end
+        )
+    ).
 
 %% A REPL-defined module can gain a class between an edit's first read of its
 %% module's classes and taking their locks. The edit must then wait for the

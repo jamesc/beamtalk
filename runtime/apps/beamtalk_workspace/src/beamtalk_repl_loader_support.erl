@@ -159,14 +159,26 @@ be taken in order (a caller already holding a class lock gets
 rather than wait), answers `OnBusy(class_busy_error(Key))` instead of letting
 a raw `{class_lock_busy, Key}` escape (BT-5749). `OnBusy` puts the structured
 error in the entry point's own result shape.
+
+Only a refusal to take these locks is answered so. One raised from inside
+`Fun`, after the edit may have changed something, propagates unchanged: the
+busy error reads as "nothing changed, try again".
 """.
 -spec with_module_classes_locked(
     [binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)
 ) -> T.
 with_module_classes_locked(ClassNames, Fun, OnBusy) ->
+    Inner = make_ref(),
     try
-        with_module_classes_locked(ClassNames, Fun)
+        with_module_classes_locked(ClassNames, fun() ->
+            try
+                Fun()
+            catch
+                error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
+            end
+        end)
     catch
+        error:{Inner, InnerBusy, InnerStack} -> erlang:raise(error, InnerBusy, InnerStack);
         error:{class_lock_busy, Key} -> OnBusy(class_busy_error(Key))
     end.
 

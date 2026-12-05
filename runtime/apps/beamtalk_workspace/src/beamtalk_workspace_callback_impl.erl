@@ -108,9 +108,8 @@ with_class_edit_lock(ClassName, Fun) ->
     %% A caller already holding a class lock gets `with_available/2` semantics,
     %% which raise rather than wait for a lock it cannot take in order: answer
     %% that as the structured error the loader gives for it.
-    beamtalk_repl_loader_support:with_module_classes_locked(
-        [ClassName],
-        fun() ->
+    try
+        beamtalk_repl_loader_support:with_module_classes_locked([ClassName], fun() ->
             Result = Fun(),
             %% The runtime drops a removed class's stored source with a cast to
             %% `beamtalk_workspace_meta`. A call from this same process is served
@@ -128,6 +127,8 @@ with_class_edit_lock(ClassName, Fun) ->
                     })
             end,
             Result
-        end,
-        fun beamtalk_error:raise/1
-    ).
+        end)
+    catch
+        error:{class_lock_busy, Key} ->
+            beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
+    end.

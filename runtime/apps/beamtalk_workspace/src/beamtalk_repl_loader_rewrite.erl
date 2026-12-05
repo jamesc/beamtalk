@@ -923,6 +923,9 @@ move_class_dependency_refusal_error(ClassName, Reason) ->
     ).
 
 -spec move_class_rewrite_failed_error(atom(), term()) -> #beamtalk_error{}.
+move_class_rewrite_failed_error(_ClassName, #beamtalk_error{} = Error) ->
+    %% Already structured (a busy class, BT-5749): keep its message and hint.
+    Error;
 move_class_rewrite_failed_error(ClassName, Reason) ->
     ClassNameBin = atom_to_binary(ClassName, utf8),
     move_class_error(
