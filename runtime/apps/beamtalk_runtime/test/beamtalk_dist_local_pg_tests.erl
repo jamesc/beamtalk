@@ -24,6 +24,16 @@ a shared test node.
    `ensure_started/0` said `ok` and the caller's `pg:join` exited `noproc`).
    The test makes the window permanent by unlinking the scope from its owner
    before killing it, so the owner never hears of the death.
+4. Starters do not wait on each other (BT-5816): with a starter holding the
+   lock `start_child/0` used to take (`global:trans/3`), `ensure_started/0`
+   still starts the scope at once (before: it waited, retrying with a random
+   back-off of up to 8 s per try, for as long as the lock was held), and 50
+   callers after a crash all get the one new scope.
+5. `pg`'s default scope, started by `ensure_default_started/0`, is owned by
+   `kernel_safe_sup` (before: `pg:start/1`, unlinked and unsupervised)
+   (BT-5816).
+6. `kernel_safe_sup`, an internal kernel supervisor, is still a registered
+   supervisor that takes `start_child/2` (BT-5816).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -32,7 +42,10 @@ a shared test node.
     crashing_first_caller/0,
     concurrent_first_callers/0,
     killed_scope_comes_back/0,
-    stale_child_is_replaced/0
+    stale_child_is_replaced/0,
+    start_while_old_lock_held/0,
+    concurrent_callers_after_crash/0,
+    default_scope_is_owned/0
 ]).
 
 %% The `persistent_term` key `beamtalk_local_pg` caches the name under.
@@ -70,9 +83,39 @@ local_pg_test_() ->
                         {ok, ok, alive, [joined], ok, alive},
                         rpc:call(PeerNode, ?MODULE, stale_child_is_replaced, [])
                     )
+                end},
+                {"a starter holding the old start lock does not block a start", fun() ->
+                    ?assertEqual(
+                        {started, alive},
+                        rpc:call(PeerNode, ?MODULE, start_while_old_lock_held, [])
+                    )
+                end},
+                {"50 callers after a crash all get the one new scope", fun() ->
+                    {Old, New, Results} =
+                        rpc:call(PeerNode, ?MODULE, concurrent_callers_after_crash, []),
+                    ?assertNotEqual(Old, New),
+                    ?assertEqual([{ok, New}], lists:usort(Results))
+                end},
+                {"the default pg scope is owned by kernel_safe_sup", fun() ->
+                    ?assertEqual(
+                        {owned, kernel_safe_sup},
+                        rpc:call(PeerNode, ?MODULE, default_scope_is_owned, [])
+                    )
                 end}
             ]
         end}}.
+
+%% `beamtalk_local_pg` runs its scopes under kernel's internal
+%% `kernel_safe_sup` (BT-5816). If an OTP upgrade renames or removes it, this
+%% fails here, by name, before anything that needs the scope does.
+kernel_safe_sup_is_a_supervisor_test() ->
+    Sup = whereis(kernel_safe_sup),
+    ?assert(is_pid(Sup), "kernel_safe_sup is not registered: beamtalk_local_pg needs it"),
+    ?assertMatch(
+        #{specs := _, active := _},
+        maps:from_list(supervisor:count_children(kernel_safe_sup)),
+        "kernel_safe_sup is not a supervisor: beamtalk_local_pg needs it"
+    ).
 
 %%====================================================================
 %% Run on the peer
@@ -185,7 +228,7 @@ stale_child_is_replaced() ->
 %% Starts from a clean child list so an earlier step's leftover stale child
 %% cannot affect this one.
 leave_stale_child() ->
-    _ = supervisor:terminate_child(kernel_safe_sup, beamtalk_local_pg),
+    ok = beamtalk_local_pg:stop(),
     ok = beamtalk_local_pg:ensure_started(),
     Scope = beamtalk_local_pg:whereis_scope(),
     Sup = whereis(kernel_safe_sup),
@@ -198,9 +241,98 @@ leave_stale_child() ->
     receive
         {'DOWN', Ref, process, Scope, killed} -> ok
     end,
-    {beamtalk_local_pg, Scope, worker, _} =
-        lists:keyfind(beamtalk_local_pg, 1, supervisor:which_children(kernel_safe_sup)),
+    {{beamtalk_local_pg, scope, _}, Scope, worker, _} =
+        lists:keyfind(Scope, 2, supervisor:which_children(kernel_safe_sup)),
     Scope.
+
+-doc """
+Another process holds the node-local lock `start_child/0` took before
+BT-5816 (`{{beamtalk_local_pg, start}, Holder}`), as a starter stuck inside it
+would. With the scope down, `ensure_started/0` must still start it: answers
+`{started, alive}`, or `{blocked, _}` if it did not return within 2 s.
+""".
+-spec start_while_old_lock_held() -> {started | blocked, term()}.
+start_while_old_lock_held() ->
+    stop_scope(),
+    Parent = self(),
+    Holder = spawn(fun() ->
+        true = global:set_lock({{beamtalk_local_pg, start}, self()}, [node()]),
+        Parent ! locked,
+        receive
+            release -> ok
+        end
+    end),
+    receive
+        locked -> ok
+    end,
+    {Starter, Ref} = spawn_monitor(fun() -> exit({done, beamtalk_local_pg:ensure_started()}) end),
+    Result =
+        receive
+            {'DOWN', Ref, process, Starter, {done, ok}} ->
+                {started, liveness(beamtalk_local_pg:whereis_scope(), undefined)}
+        after 2000 ->
+            exit(Starter, kill),
+            {blocked, beamtalk_local_pg:whereis_scope()}
+        end,
+    Holder ! release,
+    Result.
+
+-doc """
+Kill the scope, then have 50 processes call `ensure_started/0` and `scope/0`
+at once. Returns the scope pid before and after, and what each caller got
+(`{ok, ScopePid}`).
+""".
+-spec concurrent_callers_after_crash() -> {pid(), pid(), [term()]}.
+concurrent_callers_after_crash() ->
+    ok = beamtalk_local_pg:ensure_started(),
+    Old = beamtalk_local_pg:whereis_scope(),
+    Ref = monitor(process, Old),
+    exit(Old, kill),
+    receive
+        {'DOWN', Ref, process, Old, killed} -> ok
+    end,
+    Parent = self(),
+    Pids = [
+        spawn(fun() ->
+            Ok = beamtalk_local_pg:ensure_started(),
+            Parent ! {got, self(), {Ok, beamtalk_local_pg:whereis_scope()}}
+        end)
+     || _ <- lists:seq(1, 50)
+    ],
+    Results = [
+        receive
+            {got, P, R} -> R
+        after 5000 -> {timeout, P}
+        end
+     || P <- Pids
+    ],
+    {Old, beamtalk_local_pg:whereis_scope(), Results}.
+
+-doc """
+Stop `pg`'s default scope if it runs, start it with `ensure_default_started/0`
+from a process that then exits, and report its owner.
+""".
+-spec default_scope_is_owned() -> {owned, atom()} | {not_owned, term()}.
+default_scope_is_owned() ->
+    case whereis(pg) of
+        undefined ->
+            ok;
+        Pg ->
+            Ref = monitor(process, Pg),
+            exit(Pg, kill),
+            receive
+                {'DOWN', Ref, process, Pg, _} -> ok
+            end
+    end,
+    {Caller, CallerRef} = spawn_monitor(fun() -> ok = beamtalk_local_pg:ensure_default_started() end),
+    receive
+        {'DOWN', CallerRef, process, Caller, normal} -> ok
+    end,
+    {dictionary, D} = process_info(whereis(pg), dictionary),
+    case proplists:get_value('$ancestors', D) of
+        [kernel_safe_sup | _] -> {owned, kernel_safe_sup};
+        Other -> {not_owned, Other}
+    end.
 
 liveness(Pid, Dead) when is_pid(Pid), Pid =/= Dead ->
     case is_process_alive(Pid) of

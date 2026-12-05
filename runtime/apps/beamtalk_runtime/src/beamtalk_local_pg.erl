@@ -24,7 +24,7 @@ processes only, and `pg` still removes a member when it exits.
 ## Who owns the scope
 
 The scope runs as a `temporary` child of kernel's `kernel_safe_sup`, the
-supervisor OTP itself uses for the default `pg` scope (`kernel`'s `start_pg`).
+supervisor kernel keeps for children that must not take the node down.
 That owner outlives every caller and every start and stop of the
 `beamtalk_runtime` application, so the scope never dies with the process that
 first needed it (a class gen_server, a REPL shell, a test fixture), and it is
@@ -33,6 +33,21 @@ child it is never restarted by the supervisor, so a scope that keeps crashing
 cannot exhaust `kernel_safe_sup`'s restart intensity; the next
 `ensure_started/0` (every class start and every supervisor-instance start
 calls it) starts it again.
+
+`kernel_safe_sup` is internal to kernel, not a documented API. This module
+depends on it being a registered `supervisor` that accepts `start_child/2`;
+`beamtalk_dist_local_pg_tests` checks that, so an OTP upgrade that changes it
+fails there by name (BT-5816).
+
+Each start adds the child under an id of its own (`{beamtalk_local_pg, scope,
+Ref}`). When the scope dies, its name is free at once, but the owner drops the
+dead child only when it handles the scope's `'EXIT'`, which can come after
+the next start. Under a fixed id that next start would answer
+`{already_started, DeadPid}`; under a fresh id it starts the new scope, and
+the dead entry goes when the `'EXIT'` arrives. So no starter removes another
+starter's child and none waits for one: two concurrent starts both reach
+`pg:start_link/1` (one at a time, in the owner), the second finds the name
+taken and answers `{already_started, Pid}` with the first's scope (BT-5816).
 
 A restarted scope is empty: every class and supervisor instance that had
 joined is no longer listed until it starts again. `pg` scopes do not crash in
@@ -50,10 +65,11 @@ two containers with the same host name and OS pid still get different names
 every VM).
 
 It is chosen only inside the child's start function (`start_link/0`), which
-`kernel_safe_sup` runs in its own process, one `start_child/2` at a time, and
-only once per child id: a second concurrent `start_child/2` gets
-`{already_started, Pid}`. The name is stored in `persistent_term` before the
-scope starts and kept for the life of the VM, so a later start reuses it.
+`kernel_safe_sup` runs in its own process, one `start_child/2` at a time: the
+first start chooses it, and every later one (a concurrent start, or a start
+after the scope died) finds it chosen. The name is stored in `persistent_term`
+before the scope starts and kept for the life of the VM, so a later start
+reuses it.
 
 ## Reads have no side effects
 
@@ -81,8 +97,6 @@ start the scope when needed. Only this module names the scope.
 %% Set by `stop/0` so the next start does not warn about a deliberate stop.
 -define(STOPPED_KEY, {?MODULE, stopped}).
 -define(OWNER, kernel_safe_sup).
-%% Tries `start_child/0` makes before giving up on a stale child.
--define(START_ATTEMPTS, 3).
 
 -doc "This VM's node-local `pg` scope name, starting the scope if needed.".
 -spec scope() -> atom().
@@ -107,16 +121,19 @@ ensure_started() ->
     end.
 
 -doc """
-Start `pg`'s default scope, unlinked from the caller, unless it is already
-running. The default scope holds the groups that are not node-local
-(`beamtalk_repl_shells`); `beamtalk_bootstrap` and the REPL shell call this
-before joining it.
+Start `pg`'s default scope unless it is already running. The default scope
+holds the groups that are not node-local (`beamtalk_repl_shells`);
+`beamtalk_bootstrap` and the REPL shell call this before joining it. Like
+this module's own scope, it runs as a `temporary` child of `kernel_safe_sup`
+(BT-5816), never linked to the caller, and the next call starts it again if
+it died. A default scope kernel already started (the `start_pg` kernel
+parameter) is used as it is.
 """.
 -spec ensure_default_started() -> ok.
 ensure_default_started() ->
     case whereis(pg) of
         undefined ->
-            case pg:start(pg) of
+            case start_owned(default_pg, {pg, start_link, []}) of
                 {ok, _Pid} -> ok;
                 {error, {already_started, _}} -> ok
             end;
@@ -142,13 +159,26 @@ the name is kept, so the next start reuses it.
 """.
 -spec stop() -> ok.
 stop() ->
-    case supervisor:terminate_child(?OWNER, ?MODULE) of
-        ok ->
-            %% Only a stop that really stopped a child is deliberate; with
-            %% nothing running, a later crash must still warn.
-            persistent_term:put(?STOPPED_KEY, true),
-            ok;
-        {error, not_found} ->
+    Scope = whereis_scope(),
+    case
+        [
+            Id
+         || {{?MODULE, scope, _} = Id, Pid, _, _} <- supervisor:which_children(?OWNER),
+            Pid =:= Scope,
+            is_pid(Pid)
+        ]
+    of
+        [Id] ->
+            case supervisor:terminate_child(?OWNER, Id) of
+                ok ->
+                    %% Only a stop that really stopped a child is deliberate;
+                    %% with nothing running, a later crash must still warn.
+                    persistent_term:put(?STOPPED_KEY, true),
+                    ok;
+                {error, not_found} ->
+                    ok
+            end;
+        [] ->
             ok
     end.
 
@@ -193,27 +223,32 @@ why that makes choosing the name race-free). Not for direct use.
 """.
 -spec start_link() -> {ok, pid()} | {error, term()}.
 start_link() ->
-    Scope =
+    {Scope, Fresh} =
         case persistent_term:get(?SCOPE_KEY, undefined) of
             undefined ->
-                _ = persistent_term:erase(?STOPPED_KEY),
                 New = new_scope_name(),
                 persistent_term:put(?SCOPE_KEY, New),
-                New;
+                {New, true};
             Existing ->
-                case persistent_term:erase(?STOPPED_KEY) of
-                    true -> ok;
-                    false -> warn_restarted(Existing)
-                end,
-                Existing
+                {Existing, false}
         end,
-    pg:start_link(Scope).
+    case pg:start_link(Scope) of
+        {ok, _Pid} = Started ->
+            %% Only a start that started the scope says why it was down: a
+            %% concurrent start that found it running answers
+            %% `{already_started, Pid}` below and says nothing.
+            Stopped = persistent_term:erase(?STOPPED_KEY),
+            case Fresh orelse Stopped of
+                true -> ok;
+                false -> warn_restarted(Scope)
+            end,
+            Started;
+        Other ->
+            Other
+    end.
 
 %% A scope that stopped without `stop/0` (it crashed or was killed) comes back
-%% empty: say so. When the owner still listed the dead scope, removing it
-%% (`start_child/0`) also leaves a `shutdown_error` supervisor report for
-%% `beamtalk_local_pg` just before this warning; both describe the same earlier
-%% death, and the scope running now is healthy.
+%% empty: say so. The scope running now is healthy.
 warn_restarted(Existing) ->
     ?LOG_WARNING(
         "Node-local pg scope ~p (re)started: class and supervisor-instance "
@@ -227,71 +262,32 @@ warn_restarted(Existing) ->
 %% Internal
 %%====================================================================
 
-%% Start the scope under `kernel_safe_sup`, or find the one already running.
-%%
-%% Once the scope dies, `whereis_scope/0` answers `undefined` at once, but the
-%% owner drops the temporary child only when it handles the scope's 'EXIT',
-%% which can arrive after another caller's `start_child/2`. Until then
-%% `start_child/2` answers `{already_started, DeadPid}`, and a caller told `ok`
-%% would get `noproc` from its `pg:join`. So a dead pid is removed with
-%% `terminate_child/2` and the start is retried, a bounded number of times.
-%% `terminate_child/2` is synchronous; for a temporary child whose process is
-%% already gone it logs a `shutdown_error` supervisor report (the exit reason
-%% it collects, e.g. `killed`) and then deletes the spec. That report, like
-%% the `warn_restarted/1` warning that follows, describes the earlier death,
-%% not a new failure.
-%%
-%% The whole sequence runs under a node-local lock: with every starter
-%% serialised, the child `terminate_child/2` removes can only be the dead one,
-%% never a scope another caller has just started. Its first step re-checks
-%% `whereis_scope/0`, so a caller that waited for the lock while another
-%% started the scope finds that scope instead of going to the supervisor.
-%%
-%% The lock is `global:trans/3` on this node only, not `beamtalk_fifo_lock`:
-%% that lock's ETS table is created by `beamtalk_runtime_app` and owned by the
-%% application master, but this module must work with the application stopped
-%% and on bare test nodes (classes and supervisor instances start the scope
-%% from there too). `global` is part of `kernel` and always running.
+%% Start the scope under `kernel_safe_sup`, or find the one already running
+%% (`{already_started, Pid}`). No lock and no retry: see the moduledoc for why
+%% a fresh child id per start makes a dead child the owner still lists harmless
+%% (BT-5816).
 -spec start_child() -> {ok, pid()} | {error, {already_started, pid()}}.
 start_child() ->
-    global:trans(
-        {{?MODULE, start}, self()},
-        fun() ->
-            case whereis_scope() of
-                undefined -> start_child(?START_ATTEMPTS);
-                Pid -> {error, {already_started, Pid}}
-            end
-        end,
-        [node()]
-    ).
-
-start_child(Attempts) ->
-    case supervisor:start_child(?OWNER, child_spec()) of
-        {ok, Pid} ->
-            {ok, Pid};
-        {error, {already_started, Pid}} = Already ->
-            case is_process_alive(Pid) of
-                true ->
-                    Already;
-                false when Attempts > 1 ->
-                    _ = supervisor:terminate_child(?OWNER, ?MODULE),
-                    start_child(Attempts - 1);
-                false ->
-                    erlang:error({scope_not_started, {stale_child, Pid}})
-            end;
-        {error, Reason} ->
-            erlang:error({scope_not_started, Reason})
+    case start_owned(scope, {?MODULE, start_link, []}) of
+        {ok, Pid} -> {ok, Pid};
+        {error, {already_started, _Pid}} = Already -> Already;
+        {error, Reason} -> erlang:error({scope_not_started, Reason})
     end.
 
-child_spec() ->
-    #{
-        id => ?MODULE,
-        start => {?MODULE, start_link, []},
+%% Add `Start` as a `temporary` child of `kernel_safe_sup` under an id of its
+%% own (`{beamtalk_local_pg, Kind, Ref}`), so a dead child the owner has not
+%% dropped yet never answers for the new start.
+-spec start_owned(scope | default_pg, {module(), atom(), [term()]}) ->
+    {ok, pid()} | {error, term()}.
+start_owned(Kind, Start) ->
+    supervisor:start_child(?OWNER, #{
+        id => {?MODULE, Kind, make_ref()},
+        start => Start,
         restart => temporary,
         shutdown => 5000,
         type => worker,
         modules => [pg]
-    }.
+    }).
 
 -spec new_scope_name() -> atom().
 new_scope_name() ->
