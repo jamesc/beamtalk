@@ -35,6 +35,7 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
 %% beamtalk_repl_ops_load (previously TEST-only exports of the same module).
 -export([
     collect_load_warnings/1,
+    sync_errors/1,
     resolve_package_name/2
 ]).
 
@@ -624,6 +625,15 @@ diagnostic_to_error_map(PathBin, D) ->
         {ok, Hint} -> Base1#{<<"hint">> => Hint};
         error -> Base1
     end.
+
+-doc """
+Every error of a `sync_project/2` result: the per-file errors, then the
+dependency activation errors (`dep_activation_error` maps). The one rule
+`load-project` and `load-tests` report errors by (BT-5848).
+""".
+-spec sync_errors(map()) -> [map()].
+sync_errors(Result) ->
+    maps:get(errors, Result, []) ++ maps:get(dep_errors, Result, []).
 
 -doc """
 Collect collision warnings for the loaded classes after a file load.

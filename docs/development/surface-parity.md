@@ -876,8 +876,10 @@ in order (the load runs inside another edit that holds class locks) is
 skipped; when a protocol the classes use changed since the load compiled, the
 load warns that they may not have its current provisions, and to reload them
 (BT-5841). Unchanged, the skip is silent. Only a refusal to take the locks
-skips the recheck: a busy error raised once they are held propagates
-(BT-5847), as at the edit entry points.
+skips the recheck (BT-5847). A busy error raised once they are held is not a
+skip: an install that raises is rolled back like a failed one, and any other
+is reported as an interrupted recheck ("may not all have the same
+provisions"). The load still answers its result.
 
 ### Project class vs. dependency class clash (ADR 0070 §3, BT-5786)
 

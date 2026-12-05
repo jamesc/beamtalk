@@ -115,9 +115,6 @@ handle_describe_contains_load_tests_op_test() ->
     Ops = maps:get(<<"ops">>, Decoded),
     ?assert(maps:is_key(<<"load-tests">>, Ops)).
 
-%% BT-5839: load-tests returns its sync's collision warnings and the warnings
-%% its loads queued (a protocol recheck that kept a class on the old
-%% provisions), as load-project does.
 %% BT-5848: load-tests reports the sync's dependency activation errors with its
 %% file errors, as load-project does.
 handle_load_tests_returns_dep_errors_test() ->
@@ -140,6 +137,9 @@ handle_load_tests_returns_dep_errors_test() ->
         meck:unload(beamtalk_workspace_project_sync)
     end.
 
+%% BT-5839: load-tests returns its sync's collision warnings and the warnings
+%% its loads queued (a protocol recheck that kept a class on the old
+%% provisions), as load-project does.
 handle_load_tests_returns_load_warnings_test() ->
     Queued = <<"Loaded, but FooTest kept the old provisions of Greeting.">>,
     meck:new(beamtalk_workspace_project_sync, [passthrough]),

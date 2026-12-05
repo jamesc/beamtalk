@@ -1652,11 +1652,13 @@ t_recheck_skipped_for_busy_lock_warns(Proj) ->
         Holder ! release
     end.
 
-%% BT-5847: a busy error raised once the recheck holds its locks (here, from
-%% the install of a recompiled user) is not a refused lock. The recheck may have
-%% changed something by then, so it propagates, as at the edit entry points
-%% (`answer_lock_refusal/3`), rather than being reported as a skipped recheck.
-t_recheck_busy_inside_locks_propagates(Proj) ->
+%% BT-5847: a busy error raised once the recheck holds its locks is not a
+%% refused lock, so it is not reported as a skipped recheck. An install that
+%% raises is a failed install: the users are rolled back (BT-5749) and the
+%% warning names it. A busy error raised anywhere else under the locks is
+%% reported as an interrupted recheck. The load has committed, so it answers
+%% its result either way rather than crashing its caller (the session shell).
+t_recheck_busy_inside_locks_is_not_a_skip(Proj) ->
     N = beamtalk_test_unique:id(),
     PName = "Bt5847P" ++ N,
     UName = "Bt5847User" ++ N,
@@ -1672,26 +1674,50 @@ t_recheck_busy_inside_locks_propagates(Proj) ->
         Proj, UFile, list_to_binary("Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n")
     ),
     {ok, Classes, State2} = beamtalk_repl_loader:handle_load(UPath, State1),
+    UAtom = list_to_atom(UName),
+    UBin = list_to_binary(UName),
     ok = beamtalk_workspace_meta:set_protocol_source(list_to_binary(PName), Proto("v1"), PPath),
+    Result = {ok, Classes, State2},
+    Recheck = fun() ->
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
+        end)
+    end,
+    Busy = {class_lock_busy, <<"Bt5847Other">>},
     meck:new(beamtalk_repl_loader_reload, [passthrough]),
-    meck:expect(beamtalk_repl_loader_reload, install_reload_result, fun(Compiled, LoadPath) ->
-        case filename:basename(LoadPath) of
-            UFile -> error({class_lock_busy, <<"Bt5847Other">>});
-            _ -> meck:passthrough([Compiled, LoadPath])
-        end
-    end),
     try
-        {Raised, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
-            try
-                beamtalk_repl_loader_protocol:recheck_users(
-                    {ok, Classes, State2}, Classes, Snapshot
-                )
-            catch
-                error:Reason -> {raised, Reason}
+        %% U's install against v1 raises; its rollback (the second install)
+        %% succeeds, so U keeps v0.
+        Installs = counters:new(1, []),
+        meck:expect(beamtalk_repl_loader_reload, install_reload_result, fun(Compiled, LoadPath) ->
+            case filename:basename(LoadPath) of
+                UFile ->
+                    counters:add(Installs, 1, 1),
+                    case counters:get(Installs, 1) of
+                        1 -> error(Busy);
+                        _ -> meck:passthrough([Compiled, LoadPath])
+                    end;
+                _ ->
+                    meck:passthrough([Compiled, LoadPath])
             end
         end),
-        ?assertEqual({raised, {class_lock_busy, <<"Bt5847Other">>}}, Raised),
-        ?assertEqual([], Warnings)
+        {Rechecked, [Warning]} = Recheck(),
+        ?assertEqual(Result, Rechecked),
+        assert_contains(Warning, [
+            <<"Loaded, but ", UBin/binary, " kept the old provisions">>,
+            <<"installing a class against it failed:\n  - ", UBin/binary, ": ">>
+        ]),
+        ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, greet), <<"v0">>)),
+        %% A busy error raised before any install (from U's recompile).
+        meck:expect(beamtalk_repl_loader_reload, compile_reload_source_by_path, fun(_, _, _, _) ->
+            error(Busy)
+        end),
+        {Interrupted, [Warning2]} = Recheck(),
+        ?assertEqual(Result, Interrupted),
+        assert_contains(Warning2, [
+            <<"Loaded, but the check of ", UBin/binary>>,
+            <<"was interrupted (another edit held a lock)">>
+        ])
     after
         meck:unload(beamtalk_repl_loader_reload)
     end.
@@ -2330,8 +2356,8 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_recheck_unrestored_class_is_named(Proj) end}},
             {"a recheck skipped for a busy lock reports a changed protocol (BT-5841)",
                 {timeout, 180, fun() -> t_recheck_skipped_for_busy_lock_warns(Proj) end}},
-            {"a busy error inside the recheck's locks propagates (BT-5847)",
-                {timeout, 180, fun() -> t_recheck_busy_inside_locks_propagates(Proj) end}},
+            {"a busy error inside the recheck's locks is not a skip (BT-5847)",
+                {timeout, 180, fun() -> t_recheck_busy_inside_locks_is_not_a_skip(Proj) end}},
             {"a load-source whose recheck clashes reports a warning (BT-5776)",
                 {timeout, 180, fun() -> t_recheck_clash_warns_on_load_source(Proj) end}},
             {"edit entry points that cannot take a busy lock in order answer a structured error (BT-5749)",

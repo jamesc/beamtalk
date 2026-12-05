@@ -238,11 +238,22 @@ recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
             %% protocol reload finds them anyway. That rests on the caller's
             %% locks, which this cannot check, so when a protocol did change
             %% it says so (BT-5841). Only a refusal to take the locks skips the
-            %% recheck; a busy error raised once they are held, after the
-            %% recheck may have installed users, propagates (BT-5847).
+            %% recheck (BT-5847). A busy error raised once they are held is not
+            %% a skip: an install that raises is rolled back like a failed one
+            %% (`install_fanout_users/2`), and any other is reported as an
+            %% interrupted recheck. The load has committed either way, so it
+            %% still answers `Result`.
             beamtalk_repl_loader_support:answer_lock_refusal(
                 fun(Locked) -> with_recheck_locks(Classes, ClassAtoms, Locked) end,
-                fun(_Held) -> recheck_users_locked(Result, ClassAtoms, Snapshot) end,
+                fun(_Held) ->
+                    try
+                        recheck_users_locked(Result, ClassAtoms, Snapshot)
+                    catch
+                        error:{class_lock_busy, _} = Busy ->
+                            warn_recheck_interrupted(ClassAtoms, Busy),
+                            Result
+                    end
+                end,
                 fun(_Busy) ->
                     warn_recheck_skipped(ClassAtoms, Snapshot),
                     Result
@@ -309,6 +320,24 @@ warn_recheck_skipped(ClassAtoms, Snapshot) ->
             ]),
             report_recheck_warning(Warning, Users, Changed, #{})
     end.
+
+%% A recheck that held its locks but was stopped by a busy error raised past the
+%% install (BT-5847): it may have recompiled some of the classes, so say so.
+-spec warn_recheck_interrupted([atom()], term()) -> ok.
+warn_recheck_interrupted(ClassAtoms, Busy) ->
+    Users = protocol_users(ClassAtoms),
+    Protocols = used_protocols(ClassAtoms),
+    Warning = iolist_to_binary([
+        <<"Loaded, but the check of ">>,
+        class_names(Users),
+        <<" against the reloaded protocol ">>,
+        class_names(Protocols),
+        <<
+            " was interrupted (another edit held a lock), so they may not all have the same "
+            "provisions.\nReload the classes (`ClassName reload`) to be sure."
+        >>
+    ]),
+    report_recheck_warning(Warning, Users, Protocols, #{error => Busy}).
 
 %% Log a recheck warning and put it on the load's reply too (BT-5776). The load
 %% answers its own result, so the warning rides the reply-warning queue of the
@@ -738,10 +767,17 @@ install_fanout_users(
     [{ClassAtom, Path, {ok, compiled, Binary, ClassNames, ModuleName}} | Rest], InstalledRev
 ) ->
     %% Remote call into the loader — see `install_protocol_fanout/4`'s own call for why.
+    %% An install that raises (a busy class lock, say) is a failed install too,
+    %% so the users already installed are rolled back (BT-5749, BT-5847)
+    %% rather than left split across the two protocol versions.
     case
-        beamtalk_repl_loader_reload:install_reload_result(
-            {ok, compiled, Binary, ClassNames, ModuleName}, Path
-        )
+        try
+            beamtalk_repl_loader_reload:install_reload_result(
+                {ok, compiled, Binary, ClassNames, ModuleName}, Path
+            )
+        catch
+            error:Raised -> {error, Raised}
+        end
     of
         {ok, InstalledClassNames} ->
             Installed = {ClassAtom, Path, InstalledClassNames},

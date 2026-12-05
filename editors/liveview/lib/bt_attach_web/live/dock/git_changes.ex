@@ -120,8 +120,13 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   defp reload_reverted_path(socket, path) do
     case Facade.dispatch(:reload, %{path: path}, RequestContext.build(socket)) do
       {:ok, class_names, warnings} when is_list(class_names) ->
-        {reloaded_tab_keys(socket.assigns.tabs, class_names), nil,
-         WorkspaceLive.warning_notice(warnings)}
+        notice =
+          case WorkspaceLive.warning_notice(warnings) do
+            nil -> nil
+            text -> "Reverted #{path}.\n\n" <> text
+          end
+
+        {reloaded_tab_keys(socket.assigns.tabs, class_names), nil, notice}
 
       {:error, reason} ->
         {MapSet.new(), "Reverted #{path}, but reload failed: #{FacadeError.render(reason)}", nil}
@@ -285,7 +290,8 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
           save_result: "Reverted #{selector} on #{reverted_class}",
           save_error: nil,
           flush_result: nil,
-          flush_error: nil
+          flush_error: nil,
+          reload_warning: nil
         )
         |> WorkspaceLive.assign_changes()
 

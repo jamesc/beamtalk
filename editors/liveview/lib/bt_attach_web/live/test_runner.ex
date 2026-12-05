@@ -745,11 +745,23 @@ defmodule BtAttachWeb.Live.TestRunner do
 
   # Summarise compile errors from a partial test load into one line. Each error
   # is a `%{"path" => ..., "message" => ...}` map (the load-project error shape).
+  # A dependency that failed to activate (`"kind" => "dep_activation_error"`,
+  # BT-5848) is named as one, not counted as a test file.
   defp load_tests_error(errors) do
-    count = length(errors)
-    first = errors |> List.first() |> Map.get("message", "")
-    "#{count} test file(s) failed to load: #{first}"
+    {deps, files} = Enum.split_with(errors, &(Map.get(&1, "kind") == "dep_activation_error"))
+
+    [
+      load_errors_line(files, "test file(s) failed to load"),
+      load_errors_line(deps, "dependency(ies) failed to activate")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
   end
+
+  defp load_errors_line([], _what), do: nil
+
+  defp load_errors_line([first | _] = errors, what),
+    do: "#{length(errors)} #{what}: #{Map.get(first, "message", "")}"
 
   # Render the aggregate run duration (seconds, from the runtime TestResult) in a
   # human unit: sub-second runs in ms, longer runs in seconds. A non-number (an

@@ -199,6 +199,34 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       refute html =~ ~r/io-block err">\s*<span[^>]*>[^<]*kept the old/
     end
 
+    test "a dependency that failed to activate is named as one (BT-5848)", %{conn: conn} do
+      StubWorkspaceClient.set_load_tests(
+        {:ok,
+         %{
+           "classes" => [],
+           "errors" => [
+             %{
+               "path" => "dep_mod",
+               "kind" => "dep_activation_error",
+               "message" => "dep_mod failed to start"
+             }
+           ],
+           "summary" => "Reloaded 0 of 1 files"
+         }}
+      )
+
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+
+      render_click(view, "dock_tab", %{"tab" => "tests"})
+      assert render_async(view, 2_000) =~ "StubDemoTest"
+
+      render_click(view, "load_tests")
+      html = render_async(view, 2_000)
+
+      assert html =~ "1 dependency(ies) failed to activate: dep_mod failed to start"
+      refute html =~ "test file(s) failed to load"
+    end
+
     test "an unexpected load reply shape degrades, not crashes", %{conn: conn} do
       # A non-{:ok,_}/{:error,_} reply must hit the total `apply_test_load/2`
       # clause rather than crashing handle_async on an unmatched shape.
