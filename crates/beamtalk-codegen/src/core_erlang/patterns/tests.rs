@@ -441,7 +441,10 @@ fn destructure_array_rest_checks_at_least_its_elements() {
     let (docs, _) = generator
         .generate_pattern_extractions_from_var(&pat, "Arr1", "let ", " in ")
         .unwrap();
-    let out: String = docs.iter().map(|d| d.to_pretty_string()).collect();
+    let out: String = docs
+        .iter()
+        .map(beamtalk_cerl_doc::Document::to_pretty_string)
+        .collect();
     assert!(
         out.contains("'destructure_fits'(Arr1, 2, 'at_least')"),
         "should check at least two elements. Got: {out}"
