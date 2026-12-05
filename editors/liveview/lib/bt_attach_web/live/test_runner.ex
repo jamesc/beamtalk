@@ -82,6 +82,7 @@ defmodule BtAttachWeb.Live.TestRunner do
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
+  alias BtAttachWeb.WorkspaceLive
 
   # ── handle_event dispatch ────────────────────────────────────────────────
   #
@@ -205,6 +206,8 @@ defmodule BtAttachWeb.Live.TestRunner do
   defp dismiss_key_to_assign("save_error"), do: :save_error
   defp dismiss_key_to_assign("flush_result"), do: :flush_result
   defp dismiss_key_to_assign("flush_error"), do: :flush_error
+  defp dismiss_key_to_assign("reload_warning"), do: :reload_warning
+  defp dismiss_key_to_assign("tests_warning"), do: :tests_warning
   defp dismiss_key_to_assign("bindings_error"), do: :bindings_error
   defp dismiss_key_to_assign("inspect_error"), do: :inspect_error
   defp dismiss_key_to_assign(_unknown), do: nil
@@ -461,6 +464,7 @@ defmodule BtAttachWeb.Live.TestRunner do
       tests_running: true,
       tests_error: nil,
       tests_error_owner: nil,
+      tests_warning: nil,
       test_op_run: run
     )
     |> cancel_async(:test_op, :cancelled)
@@ -700,18 +704,31 @@ defmodule BtAttachWeb.Live.TestRunner do
   # banner on a successful re-discovery.
   #
   # A load's warnings (class collisions, a protocol recheck that kept a class on
-  # the old provisions, BT-5839) ride the same banner.
+  # the old provisions, BT-5839) go in a warning notice of their own
+  # (`tests_warning`, BT-5849): the load succeeded, and a re-discovery does not
+  # clear them.
   defp apply_test_load(socket, {:ok, result}) when is_map(result) do
-    case load_tests_notice(result) do
-      nil ->
+    socket =
+      assign(
+        socket,
+        :tests_warning,
+        WorkspaceLive.warning_notice(Map.get(result, "warnings", []))
+      )
+
+    case Map.get(result, "errors", []) do
+      [] ->
         # A clean load simply re-discovers the catalogue off-socket; the
         # `handle_async(:test_discover, …)` fold clears any stale `tests_error`
         # on success (via `apply_test_classes/3`) and sets it on failure.
         socket |> assign(test_classes: nil) |> discover_test_classes()
 
-      notice ->
+      errors ->
         socket
-        |> assign(test_classes: nil, tests_error: notice, tests_error_owner: :run_load)
+        |> assign(
+          test_classes: nil,
+          tests_error: load_tests_error(errors),
+          tests_error_owner: :run_load
+        )
         |> discover_test_classes(true)
     end
   end
@@ -725,18 +742,6 @@ defmodule BtAttachWeb.Live.TestRunner do
         tests_error: FacadeError.render(:unexpected_test_result),
         tests_error_owner: :run_load
       )
-
-  # The banner for a test load: its compile errors, then its warnings, or nil.
-  defp load_tests_notice(result) do
-    errors = Map.get(result, "errors", [])
-    warnings = Map.get(result, "warnings", [])
-
-    parts =
-      if(errors == [], do: [], else: [load_tests_error(errors)]) ++
-        Enum.map(warnings, &"Warning: #{&1}")
-
-    if parts == [], do: nil, else: Enum.join(parts, " · ")
-  end
 
   # Summarise compile errors from a partial test load into one line. Each error
   # is a `%{"path" => ..., "message" => ...}` map (the load-project error shape).

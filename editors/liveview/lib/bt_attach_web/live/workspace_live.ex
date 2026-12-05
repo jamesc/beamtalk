@@ -1067,6 +1067,14 @@ defmodule BtAttachWeb.WorkspaceLive do
   # Public: shared with `BtAttachWeb.Live.Dock`'s revert/git-revert paths
   # (BT-3295) and `BtAttachWeb.Live.ClassModals`'s remove/rename paths
   # (BT-3298).
+  @doc """
+  The text of a `:warn` notice for a list of warnings (BT-5849), or nil for
+  none: one paragraph per warning, each keeping its own lines. Shown with
+  `multiline`, so a protocol recheck warning's per-class lines stay apart.
+  """
+  def warning_notice([]), do: nil
+  def warning_notice(warnings) when is_list(warnings), do: Enum.join(warnings, "\n\n")
+
   def status_error(socket, message) do
     assign(socket,
       save_result: nil,

@@ -64,7 +64,7 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   def git_revert_event(socket, %{path: path} = params) do
     case Facade.dispatch(:git_revert_file, params, RequestContext.build(socket)) do
       {:ok, _} ->
-        {reloaded, reload_note} = reload_reverted_path(socket, path)
+        {reloaded, reload_note, reload_warning} = reload_reverted_path(socket, path)
 
         socket
         # The reload reconciled the image to the reverted (disk) body, so the
@@ -95,6 +95,10 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
         # `git_error`, so the note would not survive there. The working tree
         # was reverted, but the image may not have reloaded.
         |> maybe_status_error(reload_note)
+        # BT-5849: the reload succeeded but warned (a protocol recheck that
+        # kept the classes on the old provisions): a warning notice, not an
+        # error, with its lines kept.
+        |> assign(:reload_warning, reload_warning)
 
       {:error, reason} ->
         assign(socket, git_error: FacadeError.render(reason))
@@ -107,23 +111,20 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   # Reload the reverted file from disk into the live image (image == disk,
   # BT-2585), returning the `{class, selector}` set of the reloaded class'
   # currently-open `:method` tabs (so their `unflushed` badge can be
-  # cleared) and a reload-failure note (or nil). A reload failure (a deleted
-  # file, a file with a compile error at HEAD) is non-fatal: the working
-  # tree was still reverted, and the subsequent refresh re-reads what the
-  # image can serve; the note is surfaced afterwards. So are the reload's
-  # warnings (a protocol recheck that kept the classes on the old
-  # provisions, BT-5776).
+  # cleared), a reload-failure note (or nil) and the reload's warning text
+  # (or nil). A reload failure (a deleted file, a file with a compile error at
+  # HEAD) is non-fatal: the working tree was still reverted, and the
+  # subsequent refresh re-reads what the image can serve; the note is surfaced
+  # afterwards. The warnings (a protocol recheck that kept the classes on the
+  # old provisions, BT-5776) go in a warning notice of their own (BT-5849).
   defp reload_reverted_path(socket, path) do
     case Facade.dispatch(:reload, %{path: path}, RequestContext.build(socket)) do
-      {:ok, class_names, []} when is_list(class_names) ->
-        {reloaded_tab_keys(socket.assigns.tabs, class_names), nil}
-
       {:ok, class_names, warnings} when is_list(class_names) ->
-        {reloaded_tab_keys(socket.assigns.tabs, class_names),
-         "Reverted #{path}. Warning: #{Enum.join(warnings, "\n")}"}
+        {reloaded_tab_keys(socket.assigns.tabs, class_names), nil,
+         WorkspaceLive.warning_notice(warnings)}
 
       {:error, reason} ->
-        {MapSet.new(), "Reverted #{path}, but reload failed: #{FacadeError.render(reason)}"}
+        {MapSet.new(), "Reverted #{path}, but reload failed: #{FacadeError.render(reason)}", nil}
     end
   end
 

@@ -231,52 +231,60 @@ recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
         [] ->
             Result;
         _ ->
-            try
-                recheck_users_locked(Result, Classes, ClassAtoms, Snapshot)
-            catch
-                %% A caller already holding class locks (a reload inside a
-                %% method removal) gets `with_available/2`, which will not
-                %% wait for a protocol lock it cannot take in order. Its
-                %% classes were loaded, and so registered as users, before
-                %% that edit began, so a protocol reload finds them anyway.
-                %% That rests on the caller's locks, which this cannot check,
-                %% so when a protocol did change it says so (BT-5841).
-                error:{class_lock_busy, _} ->
+            %% A caller already holding class locks (a reload inside a method
+            %% removal) gets `with_available/2`, which will not wait for a
+            %% protocol lock it cannot take in order. Its classes were loaded,
+            %% and so registered as users, before that edit began, so a
+            %% protocol reload finds them anyway. That rests on the caller's
+            %% locks, which this cannot check, so when a protocol did change
+            %% it says so (BT-5841). Only a refusal to take the locks skips the
+            %% recheck; a busy error raised once they are held, after the
+            %% recheck may have installed users, propagates (BT-5847).
+            beamtalk_repl_loader_support:answer_lock_refusal(
+                fun(Locked) -> with_recheck_locks(Classes, ClassAtoms, Locked) end,
+                fun(_Held) -> recheck_users_locked(Result, ClassAtoms, Snapshot) end,
+                fun(_Busy) ->
                     warn_recheck_skipped(ClassAtoms, Snapshot),
                     Result
-            end
+                end
+            )
     end;
 recheck_users(Result, _Classes, _Snapshot) ->
     Result.
 
--spec recheck_users_locked(R, [map()], [atom()], #{binary() => string()}) -> R.
-recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
+%% Run `Fun` holding the locks of `Classes` and of every protocol they use, the
+%% protocols found under the lock (`with_discovered/2`). `Fun` gets the keys held.
+-spec with_recheck_locks([map()], [atom()], fun(([binary()]) -> T)) -> T.
+with_recheck_locks(Classes, ClassAtoms, Fun) ->
     beamtalk_workspace_class_lock:with_discovered(
         fun() ->
             beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
         end,
-        fun(_Held) ->
-            Changed = changed_protocols(ClassAtoms, Snapshot),
-            case Changed of
-                [] ->
-                    Result;
-                _ ->
-                    Users = protocol_users(ClassAtoms),
-                    case recompile_users(Users, Changed, protocol_snapshot(), Snapshot) of
-                        ok ->
-                            ok;
-                        {error, Failure} ->
-                            report_recheck_warning(
-                                recheck_failure_warning(Users, Changed, Failure),
-                                Users,
-                                Changed,
-                                #{error => Failure}
-                            )
-                    end,
-                    Result
-            end
-        end
+        Fun
     ).
+
+%% The recheck itself, its locks held (`with_recheck_locks/3`).
+-spec recheck_users_locked(R, [atom()], #{binary() => string()}) -> R.
+recheck_users_locked(Result, ClassAtoms, Snapshot) ->
+    Changed = changed_protocols(ClassAtoms, Snapshot),
+    case Changed of
+        [] ->
+            Result;
+        _ ->
+            Users = protocol_users(ClassAtoms),
+            case recompile_users(Users, Changed, protocol_snapshot(), Snapshot) of
+                ok ->
+                    ok;
+                {error, Failure} ->
+                    report_recheck_warning(
+                        recheck_failure_warning(Users, Changed, Failure),
+                        Users,
+                        Changed,
+                        #{error => Failure}
+                    )
+            end,
+            Result
+    end.
 
 %% A recheck skipped for a busy lock (BT-5841): when a protocol the classes use
 %% changed since `Snapshot`, compared without the locks, the classes may not

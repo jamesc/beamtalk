@@ -1154,6 +1154,15 @@
                     %{"phx-click" => "dismiss_notice", "phx-value-key" => "tests_error"}
                   }
                 />
+                <.notice
+                  :if={@tests_warning}
+                  variant={:warn}
+                  multiline
+                  message={@tests_warning}
+                  dismiss_attrs={
+                    %{"phx-click" => "dismiss_notice", "phx-value-key" => "tests_warning"}
+                  }
+                />
 
                 <table
                   :if={@test_results && @test_results["tests"] != []}
@@ -1390,6 +1399,15 @@
               variant={:err}
               message={@flush_error}
               dismiss_attrs={%{"phx-click" => "dismiss_notice", "phx-value-key" => "flush_error"}}
+            />
+            <.notice
+              :if={@reload_warning}
+              variant={:warn}
+              multiline
+              message={@reload_warning}
+              dismiss_attrs={
+                %{"phx-click" => "dismiss_notice", "phx-value-key" => "reload_warning"}
+              }
             />
 
             <%= cond do %>

@@ -631,7 +631,10 @@ handle_load_tests() ->
                 beamtalk_repl_ops:with_warnings(
                     #{
                         <<"classes">> => maps:get(classes, Result, []),
-                        <<"errors">> => maps:get(errors, Result, []),
+                        %% Dependency activation errors too, as load-project
+                        %% reports them (BT-5848).
+                        <<"errors">> =>
+                            maps:get(errors, Result, []) ++ maps:get(dep_errors, Result, []),
                         <<"summary">> => maps:get(summary, Result, <<>>)
                     },
                     maps:get(warnings, Result, []) ++ LoadWarnings

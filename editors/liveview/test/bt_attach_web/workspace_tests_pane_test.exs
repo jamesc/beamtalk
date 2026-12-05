@@ -193,6 +193,10 @@ defmodule BtAttachWeb.WorkspaceTestsPaneTest do
       html = render_async(view, 2_000)
 
       assert html =~ "kept the old provisions of Greeting"
+
+      # BT-5849: a warning notice that keeps its lines, not an error banner.
+      assert html =~ ~r/io-block warn">\s*<span class="io-block-msg multiline">[^<]*kept the old/
+      refute html =~ ~r/io-block err">\s*<span[^>]*>[^<]*kept the old/
     end
 
     test "an unexpected load reply shape degrades, not crashes", %{conn: conn} do
