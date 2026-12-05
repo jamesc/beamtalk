@@ -56,12 +56,20 @@ pub(crate) fn corpus_present() -> bool {
     corpus_dirs().iter().any(|dir| dir.is_dir())
 }
 
-/// Gathers the whole corpus: every `.bt` file under `stdlib/src` and `examples`.
-pub(crate) fn corpus_files() -> Vec<PathBuf> {
-    let walker = FileWalker::new()
+/// The walker every corpus suite uses: `.bt` files, symlinked `.bt` files
+/// included (symlinked directories are not traversed). `strict` makes an
+/// unreadable subdirectory or a dangling `.bt` symlink an error instead of
+/// skipping it.
+pub(crate) fn bt_file_walker(strict: bool) -> FileWalker {
+    FileWalker::new()
         .extensions(&["bt"])
         .skip_symlinks(false)
-        .strict_errors(false);
+        .strict_errors(strict)
+}
+
+/// Gathers the whole corpus: every `.bt` file under `stdlib/src` and `examples`.
+pub(crate) fn corpus_files() -> Vec<PathBuf> {
+    let walker = bt_file_walker(false);
     corpus_dirs()
         .iter()
         .filter(|dir| dir.is_dir())

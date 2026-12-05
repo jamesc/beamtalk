@@ -175,7 +175,7 @@ impl SimpleLanguageService {
                     roots: stmts(&smd.method.body),
                 });
             }
-            // State / class-variable defaults and protocol provided methods
+            // State defaults and protocol provided methods
             // (BT-5079): not a method body of any class, so no owner.
             for expr in data.module.state_default_exprs() {
                 out.push(BodyCtx {

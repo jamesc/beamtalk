@@ -2551,3 +2551,15 @@ value_is_kind_of_class_test_() ->
 %%% Module-level fixture (BT-4962): loading a compiled `bt@stdlib@*` module starts
 %%% class processes; with no runtime app to own them they would outlive this suite.
 eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
+
+%% BT-5749: a structured rewrite failure after the identity moved (a busy
+%% class) shows its own message in the partial-state error, not a printed record.
+rename_partial_failure_error_uses_structured_message_test() ->
+    Busy = beamtalk_error:with_message(
+        beamtalk_error:new(load_error, 'Workspace'),
+        <<"Class Foo is being changed by another edit">>
+    ),
+    #beamtalk_error{message = {beamtalk_string, Msg}} =
+        beamtalk_class_refactor:rename_partial_failure_error('Foo', 'Bar', Busy),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"Class Foo is being changed by another edit">>)),
+    ?assertEqual(nomatch, binary:match(Msg, <<"beamtalk_error">>)).

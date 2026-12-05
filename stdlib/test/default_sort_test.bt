@@ -1,0 +1,56 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5732: the default `sort` of List and Array orders by `<`, the same rule
+// as `max`/`min` and the comparison operators (ADR 0116 § Addendum, BT-5176).
+// A list of only numbers, only Strings or only Symbols sorts natively; any
+// other mix sends `<`, so a user type's `<` is honoured and a mix that cannot
+// be ordered raises instead of falling back to BEAM term order.
+//
+// Fixtures: fixtures/bt5732reversed_rank.bt, fixtures/bt5732odd_rank.bt.
+
+TestCase subclass: DefaultSortTest
+
+  rank: n => Bt5732ReversedRank new: #{#level => n}
+
+  levels: ranks => ranks collect: [:r | r level]
+
+  testNativeKindsStillSort =>
+    self assert: #(3, 1.5, 2, -1) sort equals: #(-1, 1.5, 2, 3)
+    self assert: #("pear", "apple", "fig") sort equals: #("apple", "fig", "pear")
+    self assert: #(#b, #c, #a) sort equals: #(#a, #b, #c)
+    self assert: #() sort equals: #()
+    self assert: #[3, 1, 2] sort asList equals: #(1, 2, 3)
+
+  testListSortHonoursUserLessThan =>
+    ranks := #((self rank: 1), (self rank: 3), (self rank: 2))
+    self assert: (self levels: ranks sort) equals: #(3, 2, 1)
+
+  testArraySortHonoursUserLessThan =>
+    ranks := #[(self rank: 1), (self rank: 3), (self rank: 2)]
+    self assert: (self levels: ranks sort asList) equals: #(3, 2, 1)
+
+  testListSortOfUnorderableMixRaises =>
+    self should: [#(3, nil) sort] raise: #does_not_understand
+
+  /// Lists, Tuples and Booleans have no `<`, so a list of them raises too
+  /// (as `max` does) rather than sorting by term order; `sort:` orders them.
+  testSortOfElementsWithoutLessThanRaises =>
+    pairs := #(#(2, "b"), #(1, "a"))
+    self should: [pairs sort] raise: #does_not_understand
+    self should: [#(true, false) sort] raise: #does_not_understand
+    self assert: (pairs sort: [:a :b |
+      a first <= b first
+    ]) equals: #(#(1, "a"), #(2, "b"))
+
+  testArraySortOfUnorderableMixRaises =>
+    self should: [#[3, nil] sort] raise: #does_not_understand
+
+  testNonBooleanLessThanRaisesTypeError =>
+    odd := #((Bt5732OddRank new: #{
+      #level => 1
+    }), (Bt5732OddRank new: #{#level => 2}))
+    self should: [odd sort] raise: #type_error
+
+  testSortWithBlockIsUnaffected =>
+    self assert: (#(3, nil) sort: [:a :b | true]) size equals: 2

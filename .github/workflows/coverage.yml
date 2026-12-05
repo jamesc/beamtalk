@@ -185,24 +185,7 @@ jobs:
             echo "No nextest JUnit report found"
             exit 0
           fi
-          python3 -I - "$junit" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import sys
-          import xml.etree.ElementTree as ET
-
-          # nextest puts `time` on each testcase, not on the testsuite.
-          rows = []
-          for suite in ET.parse(sys.argv[1]).getroot().iter("testsuite"):
-              cases = list(suite.iter("testcase"))
-              total = sum(float(case.get("time", 0)) for case in cases)
-              rows.append((total or float(suite.get("time", 0)), suite.get("name"), len(cases)))
-          rows.sort(reverse=True)
-          print("### Rust fast tier: slowest test binaries (summed test time, not wall-clock)")
-          print("")
-          print("| Binary | Tests | Summed time (s) |")
-          print("|---|---|---|")
-          for time, name, tests in rows[:15]:
-              print(f"| {name} | {tests} | {time:.0f} |")
-          PY
+          python3 -I scripts/ci/nextest_slowest.py "$junit" "Rust fast tier" --binaries 15 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Dump workspace startup logs
         # coverage-rust-cobertura's --ignored pass spawns real REPL/BEAM
