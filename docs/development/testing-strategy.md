@@ -993,7 +993,15 @@ gated by tags in `test/test_helper.exs`:
 
 The bare `mix test` lane (the `liveview` CI job) runs the first two layers
 against the stub, so the full LiveView render path is covered without a node;
-the `:workspace` / `:playwright` lanes run in the `e2e` CI job.
+the `:workspace` / `:playwright` lanes run in the `e2e` CI job. The
+`:workspace` step runs every test file with a `:workspace` tag except the
+`:playwright` browser file (`scripts/ci/liveview-workspace-test-files.sh`,
+BT-5838), so a new `:workspace` file needs no workflow change. Locally, start a
+workspace (`beamtalk workspace create NAME --background --persistent`) and run
+`BT_WORKSPACE_NODE=beamtalk_workspace_NAME@localhost
+BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/NAME/cookie mix test --only
+workspace $(../../scripts/ci/liveview-workspace-test-files.sh)` from
+`editors/liveview`.
 
 **Known coverage note — doc-comment rendering (BT-2558):** the System Browser
 doc block is covered at two seams — `beamtalk_repl_ops_browse_tests` asserts
