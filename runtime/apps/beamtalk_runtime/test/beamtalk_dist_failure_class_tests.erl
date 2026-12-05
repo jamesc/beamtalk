@@ -275,6 +275,17 @@ async_kill_lands_before_next_send(PeerNode) ->
             ?assertEqual(ok, await(Future))
         end,
         lists:seq(1, 20)
+    ),
+    %% Through a `{registered, Name, Node}` ref the name is resolved, and the
+    %% kill sent, by the helper after the send returns (resolving in the
+    %% sender would block it on the lookup), so a later send from this process
+    %% is not ordered after the kill. Once the future settles, the actor is gone.
+    Ref = target(ref, PeerNode),
+    RefFuture = beamtalk_future:new(),
+    ok = beamtalk_actor:async_send(Ref, kill, [], RefFuture),
+    ?assertEqual(ok, await(RefFuture)),
+    ?assertEqual(
+        no_such_process, outcome(fun() -> beamtalk_actor:sync_send(Ref, getValue, []) end)
     ).
 
 %% Stop the peer's OS process: the connection stays up and nothing answers,

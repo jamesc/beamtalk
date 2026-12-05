@@ -820,7 +820,11 @@ reached" is never reported as "dead" or "alive":
   `noconnection` `'DOWN'` (the kill signal was lost) raises `node_down`, and
   no `'DOWN'` within 5000 ms raises `timeout`. Sent async to a remote actor,
   `kill` and the stops below wait from a separate process, as `isAlive`
-  does, so the sender is never blocked on the remote wait (BT-5729).
+  does, so the sender is never blocked on the remote wait (BT-5729). A
+  remote pid's kill signal is still sent before the send returns, so it is
+  ordered before the sender's next message; a stop, and a kill through a
+  `{registered, Name, Node}` ref (resolved off the sender), are sent from the
+  helper, so they are not.
 - `stop`, `stopWith:` and `stopWith:timeout:` raise (or, sent async, reject
   with) `node_down` when the node is unreachable and `timeout` when the actor
   has not finished stopping in time; any other failed stop stays

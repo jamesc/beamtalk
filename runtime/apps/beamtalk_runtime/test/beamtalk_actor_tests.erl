@@ -4517,7 +4517,8 @@ bt5192_async_proxy_is_alive_on_unreachable_node_rejects_node_down_test() ->
 %% with `function_clause`.
 bt5729_proxy_name_registered_to_port_names_no_actor_test() ->
     Name = beamtalk_test_unique:atom("bt5729_port_name"),
-    Port = open_port({spawn, "cat"}, []),
+    %% A UDP socket is a port on every platform (no external program).
+    {ok, Port} = gen_udp:open(0),
     true = register(Name, Port),
     try
         ?assertEqual(false, beamtalk_actor:sync_send({registered, Name}, isAlive, [])),
@@ -4525,6 +4526,6 @@ bt5729_proxy_name_registered_to_port_names_no_actor_test() ->
         %% A node-qualified ref naming this node resolves locally the same way.
         ?assertEqual(false, beamtalk_actor:sync_send({registered, Name, node()}, isAlive, []))
     after
-        true = unregister(Name),
-        port_close(Port)
+        %% Closing the port also drops its registered name.
+        ok = gen_udp:close(Port)
     end.

@@ -8184,7 +8184,11 @@ That holds for a remote pid and for an actor found with `named:on:`, whose
 name is looked up on its node first. Sent async to an actor on another
 node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait
 on that node from a separate process, so the send hands back its future at
-once.
+once. A remote pid's kill signal still leaves before the send returns, so
+the sender's next message arrives after it. A stop, and a kill through an
+actor found with `named:on:` (whose name is looked up first), are made from
+that separate process, so a later message from the same process may be
+handled before them; wait on the future to order them.
 
 ### Cluster events
 
