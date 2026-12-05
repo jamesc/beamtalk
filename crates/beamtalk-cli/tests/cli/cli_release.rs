@@ -2565,9 +2565,17 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         "project native beam not staged into {}",
         project_ebin.display()
     );
+    // BT-5784: the dependency's native beam is staged into the dependency's
+    // own app `ebin`, once — never the project's.
+    let dep_ebin = lib.join("helper-0.1.0/ebin");
     assert!(
-        project_ebin.join("helper_native.beam").is_file(),
-        "dependency native beam not staged into {}",
+        dep_ebin.join("helper_native.beam").is_file(),
+        "dependency native beam not staged into its own app's {}",
+        dep_ebin.display()
+    );
+    assert!(
+        !project_ebin.join("helper_native.beam").exists(),
+        "dependency native beam staged into the project's {}",
         project_ebin.display()
     );
     let dep_priv = std::fs::read_dir(&lib)
@@ -2595,13 +2603,18 @@ fn release_stages_native_modules_and_dependency_priv_test() {
         .collect();
     for wanted in [
         "lib/native_release_fixture-0.1.0/ebin/foo.beam",
-        "lib/native_release_fixture-0.1.0/ebin/helper_native.beam",
+        "lib/helper-0.1.0/ebin/helper_native.beam",
         "lib/helper-0.1.0/priv/data.txt",
     ] {
         assert!(
             entries.iter().any(|e| e.trim_start_matches("./") == wanted),
             "tarball is missing {wanted}; entries: {entries:#?}"
         );
+    }
+    // Each native beam is in the tarball once, in its own app (BT-5784).
+    for beam in ["/foo.beam", "/helper_native.beam"] {
+        let placed: Vec<&String> = entries.iter().filter(|e| e.ends_with(beam)).collect();
+        assert_eq!(placed.len(), 1, "{beam} in the tarball: {placed:#?}");
     }
     // Only the computed closure is staged: no test-support apps.
     for entry in std::fs::read_dir(&lib).unwrap().filter_map(Result::ok) {

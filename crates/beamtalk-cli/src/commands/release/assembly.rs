@@ -111,6 +111,17 @@ fn stage_one_app(
         }
     }
 
+    // The native beams this app owns, from the shared native ebin (BT-5784).
+    for beam in &app.native_beams {
+        let Some(file_name) = beam.file_name() else {
+            continue;
+        };
+        let dest_file = dest.join(file_name);
+        std::fs::copy(beam.as_std_path(), dest_file.as_std_path())
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to stage '{beam}' into '{dest}'"))?;
+    }
+
     // `priv/` (NIF `.so`s, certificates, …) sits beside each source `ebin/`
     // in an OTP app layout (`<app>/ebin`, `<app>/priv`) — copy it so
     // `code:priv_dir/1` resolves in the release (BT-5072). Only apps whose
@@ -1552,6 +1563,7 @@ mod tests {
             source_ebins: vec![ebin.to_owned()],
             declared_deps: Vec::new(),
             source_priv: None,
+            native_beams: vec![],
         }
     }
 
@@ -1915,6 +1927,7 @@ mod tests {
                 source_ebins: vec![classes, erlang],
                 declared_deps: Vec::new(),
                 source_priv: None,
+                native_beams: vec![],
             }],
         };
         stage_apps(&release_dir, &closure).unwrap();
@@ -2162,6 +2175,7 @@ mod tests {
             source_ebins: vec![],
             declared_deps: Vec::new(),
             source_priv: None,
+            native_beams: vec![],
         }];
         let eval = build_assembly_eval(
             "orders",
@@ -2239,6 +2253,7 @@ mod tests {
             source_ebins: vec![],
             declared_deps: Vec::new(),
             source_priv: None,
+            native_beams: vec![],
         }];
         let eval = build_assembly_eval(
             "orders",
