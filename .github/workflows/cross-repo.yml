@@ -12,8 +12,12 @@
 # Runs on push to main (to catch regressions immediately) and on a nightly
 # schedule (to catch issues from upstream dependency changes).
 #
-# Pattern: add new packages as additional jobs following the beamtalk-http
-# template below.
+# Being retired (ADR 0154, BT-5312): beamtalk-uat's J9 builds and tests every
+# registry package, beamtalk-http included, against each edge bundle. This
+# workflow is deleted once J9 has covered beamtalk-http in the hourly edge run
+# for a week with no gaps. Don't add packages here: publish them to the
+# registry and J9 picks them up (docs/development/testing-strategy.md
+# § Acceptance gate (beamtalk-uat)).
 
 name: Cross-Repo Packages
 
