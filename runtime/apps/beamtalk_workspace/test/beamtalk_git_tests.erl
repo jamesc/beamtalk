@@ -532,7 +532,10 @@ run_git_in_timeout_logs_the_elapsed_time_test_() ->
                             5000
                         ),
                         ?assertNot(maps:is_key(waited_ms, Meta)),
-                        ?assert(maps:get(elapsed_ms, Meta) >= 1900)
+                        %% The old value was ~1000 ms (the time left after
+                        %% the packet at 1 s); spawning git comes before the
+                        %% wait starts, so the bound leaves room for it.
+                        ?assert(maps:get(elapsed_ms, Meta) > 1500)
                     end)
                 end)
             end};
@@ -551,18 +554,29 @@ reported_alone_matches_the_listing_test() ->
             ok = filelib:ensure_dir(Abs),
             ok = file:write_file(Abs, <<"new\n">>)
         end,
-        lists:foreach(Write, ["newdir/inner.bt", "src/sibling.bt", "top.bt"]),
+        lists:foreach(
+            Write, ["newdir/inner.bt", "outer/nested/deep.bt", "src/sibling.bt", "top.bt"]
+        ),
+        %% A user's own untracked mode does not change what is reported.
+        git_in(binary_to_list(Top), ["config", "status.showUntrackedFiles", "all"]),
         Project = #{
             dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond) + 20000
         },
         Alone = fun(Path, Mode) -> beamtalk_git:reported_alone(git_diff, Project, Path, Mode) end,
         %% The listing itself, for comparison: `dir/`, not the file.
         {ok, Status, 0} = beamtalk_git:run_git_in(
-            git_status, [<<"status">>, <<"--porcelain=v2">>, <<"-z">>], Top
+            git_status,
+            [<<"status">>, <<"--porcelain=v2">>, <<"-z">>, <<"--untracked-files=normal">>],
+            Top
         ),
         ?assertNotEqual(nomatch, binary:match(Status, <<"? newdir/", 0>>)),
         ?assertEqual(nomatch, binary:match(Status, <<"newdir/inner.bt">>)),
         ?assertEqual({ok, false}, Alone(<<"newdir/inner.bt">>, normal)),
+        %% The directory entry itself, as the listing prints it, is reported;
+        %% a directory inside an untracked one is not.
+        ?assertEqual({ok, true}, Alone(<<"newdir/">>, normal)),
+        ?assertEqual({ok, false}, Alone(<<"outer/nested/">>, normal)),
+        ?assertEqual({ok, false}, Alone(<<"outer/nested/deep.bt">>, normal)),
         %% Under `--untracked-files=all` the listing names the file.
         ?assertEqual({ok, true}, Alone(<<"newdir/inner.bt">>, all)),
         %% Listed on their own: a changed tracked file, an untracked file in a

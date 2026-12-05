@@ -168,7 +168,7 @@ project_status(Selector, Project) ->
 -spec project_listing(atom(), project()) ->
     {untracked_mode(), {ok, map()} | {error, #beamtalk_error{}}}.
 project_listing(Selector, #{prefix := Prefix} = Project) ->
-    case status_in(Selector, Project, []) of
+    case status_in(Selector, Project, untracked_args(normal)) of
         {ok, #{files := Files} = Status} when Prefix =/= <<>> ->
             case lists:any(fun(#{path := P}) -> P =:= Prefix end, Files) of
                 true ->
@@ -185,8 +185,10 @@ project_listing(Selector, #{prefix := Prefix} = Project) ->
 
 -type untracked_mode() :: normal | all.
 
+%% The mode is always passed, so a user's `status.showUntrackedFiles` cannot
+%% make the listing and the per-path check below disagree (BT-5814).
 -spec untracked_args(untracked_mode()) -> [binary()].
-untracked_args(normal) -> [];
+untracked_args(normal) -> [<<"--untracked-files=normal">>];
 untracked_args(all) -> [<<"--untracked-files=all">>].
 
 -spec status_in(atom(), project(), [binary()]) -> {ok, map()} | {error, #beamtalk_error{}}.
@@ -659,13 +661,13 @@ reported_alone(Selector, #{prefix := Prefix} = Project, Path, Mode) ->
             Err
     end.
 
-%% In `normal` mode git lists an untracked file on its own only when its
-%% directory is the project root or holds a tracked file. Otherwise the file
-%% is inside an untracked directory, which the listing names as one `dir/`
-%% entry, so the file itself is not reported.
+%% In `normal` mode git lists an untracked file (or an untracked directory, as
+%% `dir/`) on its own only when its parent is the project root or holds a
+%% tracked file. Otherwise it is inside an untracked directory, which the
+%% listing names as one `dir/` entry, so the path itself is not reported.
 -spec listed_alone(atom(), project(), binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
 listed_alone(Selector, Project, Path) ->
-    case filename:dirname(Path) of
+    case filename:dirname(string:trim(Path, trailing, "/")) of
         <<".">> ->
             {ok, true};
         Dir ->
@@ -918,8 +920,10 @@ collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
                     runtime_error, 'Git', Selector, <<"git subprocess terminated unexpectedly">>
                 )}
     after Remaining ->
-        %% BT-5814: how long the call waited in all, not the time left at
-        %% the last receive (each packet starts a new `after`).
+        %% BT-5814: how long this git call waited in all, not the time left
+        %% at the last receive (each packet starts a new `after`). The
+        %% deadline is the operation's, so earlier calls may have used part
+        %% of it.
         ?LOG_WARNING("git subprocess timed out", #{
             selector => Selector,
             elapsed_ms => erlang:monotonic_time(millisecond) - Started,
