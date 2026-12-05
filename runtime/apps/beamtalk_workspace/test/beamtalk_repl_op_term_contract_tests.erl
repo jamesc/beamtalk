@@ -228,18 +228,27 @@ shapes_setup() ->
     ok = beamtalk_session_table:new(),
     {ok, SupPid} = beamtalk_session_sup:start_link(),
     unlink(SupPid),
-    SessionId = list_to_binary("term-shapes-" ++ beamtalk_test_unique:id()),
-    {ok, Session} = beamtalk_repl_ops:start_session(SessionId, #{kind => <<"repl">>}),
-    {ok, ActorPid} = beamtalk_actor:safe_spawn_linked(test_counter, 0),
-    unlink(ActorPid),
-    Suffix = beamtalk_test_unique:id(),
-    #{
-        sup => SupPid,
-        session => Session,
-        actor => ActorPid,
-        plain_class => list_to_binary("TermShapes" ++ Suffix),
-        test_class => list_to_binary("TermShapes" ++ Suffix ++ "Test")
-    }.
+    %% A failure past this point skips teardown, so stop the registered
+    %% supervisor here or every later fixture's `start_link/0` finds it.
+    try
+        SessionId = list_to_binary("term-shapes-" ++ beamtalk_test_unique:id()),
+        {ok, Session} = beamtalk_repl_ops:start_session(SessionId, #{kind => <<"repl">>}),
+        {ok, ActorPid} = beamtalk_actor:safe_spawn_linked(test_counter, 0),
+        unlink(ActorPid),
+        Suffix = beamtalk_test_unique:id(),
+        #{
+            sup => SupPid,
+            session => Session,
+            actor => ActorPid,
+            plain_class => list_to_binary("TermShapes" ++ Suffix),
+            test_class => list_to_binary("TermShapes" ++ Suffix ++ "Test")
+        }
+    catch
+        Class:Reason:Stack ->
+            exit(SupPid, shutdown),
+            beamtalk_test_wait:dead(SupPid),
+            erlang:raise(Class, Reason, Stack)
+    end.
 
 shapes_teardown(#{sup := SupPid, session := Session, actor := ActorPid} = Ctx) ->
     %% Unload the loaded classes, so a later `test-all` in this VM does not run
@@ -258,7 +267,9 @@ shapes_teardown(#{sup := SupPid, session := Session, actor := ActorPid} = Ctx) -
 %% Live maps of every documented shape, each taken from a `request/3` reply.
 shape_samples(#{session := Session, actor := ActorPid} = Ctx) ->
     {sessions, Sessions} = beamtalk_repl_ops:request(<<"sessions">>, #{}, Session),
+    %% Every listed actor is checked; the fixture's own one guarantees a sample.
     {actors, Actors} = beamtalk_repl_ops:request(<<"actors">>, #{}, Session),
+    ?assert(lists:member(ActorPid, [P || #{pid := P} <- Actors])),
     PlainClass = maps:get(plain_class, Ctx),
     TestClass = maps:get(test_class, Ctx),
     {loaded, Loaded, _} = beamtalk_repl_ops:request(
@@ -291,7 +302,7 @@ shape_samples(#{session := Session, actor := ActorPid} = Ctx) ->
     ?assertMatch(#{total := 3, passed := 1, failed := 1, skipped := 1}, TestResult),
     #{
         <<"SessionMeta">> => Sessions,
-        <<"ActorMeta">> => [A || #{pid := P} = A <- Actors, P =:= ActorPid],
+        <<"ActorMeta">> => Actors,
         <<"LoadedClass">> => Loaded,
         <<"TestResult">> => [TestResult],
         <<"TestEntry">> => maps:get(tests, TestResult)
@@ -396,6 +407,10 @@ has_type(<<"[TestEntry]">>, V) ->
     is_list(V) andalso lists:all(fun is_map/1, V);
 %% A literal atom: `pass`, `null`, `'TestResult'`.
 has_type(<<C, _/binary>> = Literal, V) when (C >= $a andalso C =< $z) orelse C =:= $' ->
-    V =:= binary_to_atom(unquote(Literal));
+    %% A type call such as `map()` or a misspelt `bianry()` is not a literal.
+    case binary:match(Literal, [<<"(">>, <<"[">>, <<"{">>]) of
+        nomatch -> V =:= binary_to_atom(unquote(Literal));
+        _ -> erlang:error({unknown_doc_type, Literal})
+    end;
 has_type(Unknown, _V) ->
     erlang:error({unknown_doc_type, Unknown}).
