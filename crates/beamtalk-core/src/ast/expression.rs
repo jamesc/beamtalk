@@ -31,9 +31,12 @@ pub enum ExpectCategory {
     /// comments). Intended for test fixtures that deliberately pin a
     /// codegen shape the style lint would otherwise rewrite away.
     Lint,
-    /// Suppress actor-new errors — using `new`/`new:` on an Actor subclass.
+    /// Accepted for existing directives, suppresses nothing: using `new`/`new:`
+    /// on an Actor subclass is always an error, and `@expect` never removes an
+    /// error (BT-5725); such a directive reports `@expect cannot suppress an error`.
     ActorNew,
-    /// Suppress visibility errors/warnings — cross-package internal method access (ADR 0071).
+    /// Suppress visibility warnings — cross-package internal method access
+    /// (ADR 0071). The visibility errors are not suppressible (BT-5725).
     Visibility,
     /// Suppress unresolved class warnings.
     UnresolvedClass,
@@ -43,7 +46,9 @@ pub enum ExpectCategory {
     ArityMismatch,
     /// Suppress missing type annotation warnings in typed classes.
     TypeAnnotation,
-    /// Suppress inheritance constraint errors — sealed subclass/method.
+    /// Accepted for existing directives, suppresses nothing: the inheritance
+    /// constraint violations (sealed subclass/method) are errors, and `@expect`
+    /// never removes an error (BT-5725).
     Inheritance,
     /// Suppress sendability advisories — scoped handle crossing a process
     /// boundary or undeclared handle-wrapping class (ADR 0103).

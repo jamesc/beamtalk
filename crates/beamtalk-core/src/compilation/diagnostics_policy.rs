@@ -1157,88 +1157,6 @@ pub fn is_live_recheck_failure(diag: &Diagnostic) -> bool {
 #[cfg(test)]
 mod tests {
 
-    // ── BT-5725: `@expect` never removes an error ──────────────────────────
-
-    /// `ExpectCategory::ALL` / `DiagnosticCategory::ALL` list every variant,
-    /// each at its (exhaustively matched) ordinal.
-    #[test]
-    fn all_lists_every_variant() {
-        fn check<T: Copy + std::fmt::Debug>(all: &[T], ordinal: impl Fn(T) -> usize) {
-            let mut ords: Vec<usize> = all.iter().map(|c| ordinal(*c)).collect();
-            for (i, c) in all.iter().enumerate() {
-                assert_eq!(ordinal(*c), i, "{c:?} is not at its ordinal");
-            }
-            ords.sort_unstable();
-            ords.dedup();
-            assert_eq!(ords, (0..all.len()).collect::<Vec<_>>());
-        }
-        check(ExpectCategory::ALL, ExpectCategory::ordinal);
-        check(DiagnosticCategory::ALL, DiagnosticCategory::ordinal);
-    }
-
-    /// Every diagnostic category, plus none.
-    fn all_diagnostic_categories() -> Vec<Option<DiagnosticCategory>> {
-        DiagnosticCategory::ALL
-            .iter()
-            .copied()
-            .map(Some)
-            .chain([None])
-            .collect()
-    }
-
-    /// The general rule (BT-5725): for every `@expect` category (including
-    /// `all`) and every diagnostic category, an `Error` inside the directive's
-    /// target survives, at statement level and at method level. Suppression
-    /// depends only on severity, category and span, so this covers every
-    /// error the analyser can emit.
-    #[test]
-    fn expect_never_removes_an_error() {
-        use crate::source_analysis::Severity;
-        let sources = [
-            // statement-level directive over `x foo`
-            "Object subclass: Foo\n  bar =>\n    @expect CAT\n    x foo\n",
-            // method-level directive
-            "Object subclass: Foo\n  @expect CAT\n  bar => x foo\n",
-        ];
-        for src_template in sources {
-            for &expect_cat in ExpectCategory::ALL {
-                let src = src_template.replace("CAT", expect_cat.as_str());
-                let module = crate::test_helpers::test_support::parse_ok(&src);
-                let target = Span::new(
-                    u32::try_from(src.rfind("x foo").unwrap()).unwrap(),
-                    u32::try_from(src.rfind("x foo").unwrap() + 5).unwrap(),
-                );
-                for diag_cat in all_diagnostic_categories() {
-                    let mut error = Diagnostic::error("boom", target);
-                    error.category = diag_cat;
-                    let mut diags = vec![error];
-                    apply_expect_directives(&module, &mut diags);
-                    assert!(
-                        diags
-                            .iter()
-                            .any(|d| d.severity == Severity::Error && d.message == "boom"),
-                        "`@expect {}` removed an error of category {diag_cat:?}: {diags:?}",
-                        expect_cat.as_str()
-                    );
-                }
-            }
-        }
-    }
-
-    /// The same directives still remove a warning of a matching category,
-    /// so the rule is about severity, not a broken matcher.
-    #[test]
-    fn expect_still_removes_a_matching_warning() {
-        let src = "Object subclass: Foo\n  bar =>\n    @expect type\n    x foo\n";
-        let module = crate::test_helpers::test_support::parse_ok(src);
-        let start = u32::try_from(src.rfind("x foo").unwrap()).unwrap();
-        let mut diags = vec![
-            Diagnostic::warning("soft", Span::new(start, start + 5))
-                .with_category(DiagnosticCategory::Type),
-        ];
-        apply_expect_directives(&module, &mut diags);
-        assert!(diags.is_empty(), "{diags:?}");
-    }
     use super::*;
     use crate::source_analysis::{Span, lex_with_eof, parse};
 
@@ -2142,5 +2060,88 @@ dnu = "error"
             table[&DiagnosticCategory::NarrowingCast],
             DiagnosticSeverityOverride::Warn
         );
+    }
+
+    // ── BT-5725: `@expect` never removes an error ──────────────────────────
+
+    /// `ExpectCategory::ALL` / `DiagnosticCategory::ALL` list every variant,
+    /// each at its (exhaustively matched) ordinal.
+    #[test]
+    fn all_lists_every_variant() {
+        fn check<T: Copy + std::fmt::Debug>(all: &[T], ordinal: impl Fn(T) -> usize) {
+            let mut ords: Vec<usize> = all.iter().map(|c| ordinal(*c)).collect();
+            for (i, c) in all.iter().enumerate() {
+                assert_eq!(ordinal(*c), i, "{c:?} is not at its ordinal");
+            }
+            ords.sort_unstable();
+            ords.dedup();
+            assert_eq!(ords, (0..all.len()).collect::<Vec<_>>());
+        }
+        check(ExpectCategory::ALL, ExpectCategory::ordinal);
+        check(DiagnosticCategory::ALL, DiagnosticCategory::ordinal);
+    }
+
+    /// Every diagnostic category, plus none.
+    fn all_diagnostic_categories() -> Vec<Option<DiagnosticCategory>> {
+        DiagnosticCategory::ALL
+            .iter()
+            .copied()
+            .map(Some)
+            .chain([None])
+            .collect()
+    }
+
+    /// The general rule (BT-5725): for every `@expect` category (including
+    /// `all`) and every diagnostic category, an `Error` inside the directive's
+    /// target survives, at statement level and at method level. Suppression
+    /// depends only on severity, category and span, so this covers every
+    /// error the analyser can emit.
+    #[test]
+    fn expect_never_removes_an_error() {
+        use crate::source_analysis::Severity;
+        let sources = [
+            // statement-level directive over `x foo`
+            "Object subclass: Foo\n  bar =>\n    @expect CAT\n    x foo\n",
+            // method-level directive
+            "Object subclass: Foo\n  @expect CAT\n  bar => x foo\n",
+        ];
+        for src_template in sources {
+            for &expect_cat in ExpectCategory::ALL {
+                let src = src_template.replace("CAT", expect_cat.as_str());
+                let module = crate::test_helpers::test_support::parse_ok(&src);
+                let target = Span::new(
+                    u32::try_from(src.rfind("x foo").unwrap()).unwrap(),
+                    u32::try_from(src.rfind("x foo").unwrap() + 5).unwrap(),
+                );
+                for diag_cat in all_diagnostic_categories() {
+                    let mut error = Diagnostic::error("boom", target);
+                    error.category = diag_cat;
+                    let mut diags = vec![error];
+                    apply_expect_directives(&module, &mut diags);
+                    assert!(
+                        diags
+                            .iter()
+                            .any(|d| d.severity == Severity::Error && d.message == "boom"),
+                        "`@expect {}` removed an error of category {diag_cat:?}: {diags:?}",
+                        expect_cat.as_str()
+                    );
+                }
+            }
+        }
+    }
+
+    /// The same directives still remove a warning of a matching category,
+    /// so the rule is about severity, not a broken matcher.
+    #[test]
+    fn expect_still_removes_a_matching_warning() {
+        let src = "Object subclass: Foo\n  bar =>\n    @expect type\n    x foo\n";
+        let module = crate::test_helpers::test_support::parse_ok(src);
+        let start = u32::try_from(src.rfind("x foo").unwrap()).unwrap();
+        let mut diags = vec![
+            Diagnostic::warning("soft", Span::new(start, start + 5))
+                .with_category(DiagnosticCategory::Type),
+        ];
+        apply_expect_directives(&module, &mut diags);
+        assert!(diags.is_empty(), "{diags:?}");
     }
 }
