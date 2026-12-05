@@ -37,6 +37,12 @@ struct PortProcess {
 
 impl PortProcess {
     fn start() -> Self {
+        Self::start_stalled(Duration::ZERO)
+    }
+
+    /// Start a port whose events are not read for `stall`: its stdout pipe
+    /// fills, so its sends block as they would under BEAM backpressure.
+    fn start_stalled(stall: Duration) -> Self {
         let mut process = Command::new(exec_binary())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -47,6 +53,8 @@ impl PortProcess {
         let mut stdout = process.stdout.take().expect("stdout");
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
+            // sleep: models a backpressured BEAM that reads nothing for `stall`.
+            thread::sleep(stall);
             while let Ok(Some(packet)) = etf::read_packet(&mut stdout) {
                 let term = Term::decode(io::Cursor::new(packet)).expect("decode event");
                 if tx.send(term).is_err() {
@@ -284,6 +292,29 @@ fn exit_arrives_while_a_grandchild_holds_the_pipes() {
     // Its group is still killable through the port.
     port.send(&command("kill", 1, vec![]));
     support::wait_until_gone(grandchild);
+}
+
+/// BT-5774: the idle clock must not run while a reader is blocked sending
+/// output to a backpressured port. The child writes more than the port's
+/// stdout pipe holds and exits at once; nothing reads the port for longer
+/// than the drain grace. Before the fix `exit` was sent once the reader had
+/// been blocked for the grace, and the rest of the output was dropped.
+#[cfg(unix)]
+#[test]
+fn exit_waits_for_a_reader_blocked_by_backpressure() {
+    const BYTES: usize = 100 * 1024;
+    let mut port = PortProcess::start_stalled(Duration::from_secs(5));
+    port.send(&spawn(
+        1,
+        "/bin/sh",
+        strs(&["-c", &format!("head -c {BYTES} /dev/zero")]),
+    ));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert_eq!(
+        port.output("stdout", 1).len(),
+        BYTES,
+        "every byte of output arrives before exit"
+    );
 }
 
 // ── BT-5195 item 4: children die with the port ──────────────────
