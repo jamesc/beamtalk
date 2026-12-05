@@ -322,8 +322,10 @@ fn check_holds_the_project_lock_while_compiling_native_sources() {
         lock.unlock().unwrap();
     }
 
-    // Let erlc finish (an empty include, so `?`-free source compiles).
-    std::io::Write::write_all(&mut writer, b"\n").unwrap();
+    // Let erlc go on. epp cannot seek a FIFO and gives the file up (a native
+    // compile failure, which `check` only warns about), so the reader may have
+    // closed already: the write is best-effort.
+    let _ = std::io::Write::write_all(&mut writer, b"\n");
     drop(writer);
     let out = check.join().unwrap();
     assert!(
