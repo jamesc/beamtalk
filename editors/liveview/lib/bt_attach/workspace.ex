@@ -1094,7 +1094,8 @@ defmodule BtAttach.Workspace do
   it `:execute` (Owner-only) — the same gate `run_tests` uses.
 
   Returns `{:ok, %{"classes" => [binary], "errors" => [map], "summary" =>
-  binary}}` on success, or `{:error, reason}` on a dispatch failure. `run`
+  binary}}` (plus `"warnings" => [binary]` when the load has any, BT-5839) on
+  success, or `{:error, reason}` on a dispatch failure. `run`
   (BT-5728) is an id the load can be stopped by, as for `run_tests/2`.
   """
   @spec load_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
