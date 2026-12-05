@@ -297,9 +297,10 @@ pub struct Backend {
     /// preload, after its guards are armed.
     #[cfg(test)]
     panic_next_preload: std::sync::atomic::AtomicBool,
-    /// Test seam (BT-5188): make the next watched-files batch task fail.
+    /// Test seam (BT-5188, BT-5774): make this many of the next
+    /// watched-files batch tasks fail.
     #[cfg(test)]
-    fail_next_watched_batch: std::sync::atomic::AtomicBool,
+    fail_watched_batches: std::sync::atomic::AtomicUsize,
     /// Test seam (BT-4383): every root `load_type_cache` actually extracted,
     /// in order, so tests can assert each root is extracted once.
     #[cfg(test)]
