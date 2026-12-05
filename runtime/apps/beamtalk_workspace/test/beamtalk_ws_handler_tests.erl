@@ -400,7 +400,8 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
         ?assertEqual({ok, skipped}, held(New)),
         ?assertEqual({beamtalk_ws_conn_cap, evicted}, held(Old)),
         ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
-        %% An evicted socket that then authenticates is refused.
+        %% A fourth socket evicts the next oldest unauthenticated one, never
+        %% the authenticated one.
         Old ! stop,
         Auth = holder(self(), true),
         ?assertEqual({ok, ok}, held(Auth)),
@@ -408,6 +409,70 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
         ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
         [P ! stop || P <- [Mid, New, Auth]]
     end).
+
+%% BT-5744: a socket whose pre-auth slot is evicted while its auth is in
+%% flight (the frame is already being handled) is still admitted: eviction
+%% never refuses a correct auth. Before the fix `promote/0` returned
+%% `{error, evicted}` here and the handler closed the socket with 1013.
+ws_conn_cap_promote_after_eviction_admits_test() ->
+    with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, 2}], fun() ->
+        Client = pending_auth(self()),
+        Flood = [holder(self(), false) || _ <- [1, 2]],
+        [?assertEqual({ok, skipped}, held(F)) || F <- Flood],
+        %% The client's slot has gone to the flood...
+        ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
+        %% ...but its auth, already received, still gets in.
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
+        ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
+        %% A repeat promote is a no-op, not a second authenticated count.
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
+        %% Every count is given back: nothing leaked or double-counted.
+        [P ! stop || P <- [Client | Flood]],
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+    end).
+
+%% BT-5744: under a flood several times the pre-auth budget arriving during
+%% one client's round trip, the client still completes once its auth frame
+%% is handled (bounded: 4x the budget, all of it after the client connected).
+ws_conn_cap_flood_does_not_refuse_an_authenticating_client_test() ->
+    Budget = 4,
+    with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, Budget}], fun() ->
+        Client = pending_auth(self()),
+        Flood = [holder(self(), false) || _ <- lists:seq(1, 4 * Budget)],
+        [?assertEqual({ok, skipped}, held(F)) || F <- Flood],
+        ?assertEqual(Budget, beamtalk_ws_conn_cap:count(pre_auth)),
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
+        [P ! stop || P <- [Client | Flood]],
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+    end).
+
+%% A process that takes a pre-auth slot, then promotes when told to (its auth
+%% frame arriving) and reports the result; `stop` releases.
+pending_auth(Parent) ->
+    Pid = spawn_link(fun() ->
+        ok = beamtalk_ws_conn_cap:acquire(),
+        Parent ! {self(), acquired},
+        pending_auth_loop(Parent)
+    end),
+    ?assertEqual(acquired, held(Pid)),
+    Pid.
+
+pending_auth_loop(Parent) ->
+    receive
+        promote ->
+            Parent ! {self(), beamtalk_ws_conn_cap:promote()},
+            pending_auth_loop(Parent);
+        stop ->
+            beamtalk_ws_conn_cap:release();
+        _Evicted ->
+            pending_auth_loop(Parent)
+    end.
 
 %% BT-5185: two sockets racing for the last authenticated slot: exactly one
 %% wins, every time (the old insert-then-size check could fail both).
@@ -1942,6 +2007,13 @@ ws_handler_closes_when_evicted_or_owner_restarts_test() ->
     ?assertMatch(
         {[{close, 1013, _}], _},
         beamtalk_ws_handler:websocket_info({beamtalk_ws_conn_cap, evicted}, #ws_state{})
+    ),
+    %% BT-5744: a notice that arrives after the socket authenticated (it was
+    %% evicted while its auth frame was being handled) is ignored.
+    Authed = #ws_state{authenticated = true},
+    ?assertEqual(
+        {ok, Authed},
+        beamtalk_ws_handler:websocket_info({beamtalk_ws_conn_cap, evicted}, Authed)
     ),
     Ref = make_ref(),
     ?assertMatch(

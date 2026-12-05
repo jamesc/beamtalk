@@ -601,14 +601,13 @@ swap_into_prefix() {
             if [ -d "${PREFIX}/${rel}" ] && [ ! -L "${PREFIX}/${rel}" ] \
                 && [ "${rel}" = "${rel%%/*}" ]; then
                 # A bare top-level directory an older install.sh installed
-                # wholesale: carry its children as units instead, since
-                # --uninstall never removes a bare directory.
-                for child in "${PREFIX}/${rel}/"*; do
-                    [ -e "${child}" ] || [ -L "${child}" ] || continue
-                    unit="${rel}/$(basename "${child}")"
-                    grep -qxF -- "${unit}" "${OLD}/manifest" \
-                        || printf '%s\n' "${unit}" >> "${OLD}/manifest" || rollback_swap
-                done
+                # wholesale (include, man). Drop it (BT-5744): which of its
+                # children that install put there is not recorded, and in a
+                # shared prefix the rest belong to other packages, so none is
+                # claimed. The children this release installs are already
+                # recorded above; any only the older release shipped are left
+                # in place rather than risk removing someone else's file.
+                continue
             elif [ -e "${PREFIX}/${rel}" ] || [ -L "${PREFIX}/${rel}" ]; then
                 grep -qxF -- "${rel}" "${OLD}/manifest" \
                     || printf '%s\n' "${rel}" >> "${OLD}/manifest" || rollback_swap

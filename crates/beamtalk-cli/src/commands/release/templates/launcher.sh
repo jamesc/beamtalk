@@ -208,19 +208,21 @@ export_cookie() {
             exit 2
             ;;
     esac
+    # BT-5744: OTP's `auth` turns the cookie file into an atom as the kernel
+    # boots, and an atom holds at most 255 characters; a longer cookie crashes
+    # the node with a crash dump that prints the cookie.
+    if [ "${#RELEASE_COOKIE}" -gt 255 ]; then
+        echo "error: RELEASE_COOKIE must be at most 255 characters (it has ${#RELEASE_COOKIE})" >&2
+        exit 2
+    fi
     cookie_home=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/__COOKIE_DIR_PREFIX__XXXXXX") || {
         echo "error: could not create a private directory for the cookie" >&2
         exit 1
     }
     COOKIE_HOME_DIR="$cookie_home"
     # From here on a signal (Ctrl-C, `timeout`, a supervisor) removes the
-    # directory, and stops a client `run_client` started. A `kill` of an
-    # exited client must not abort the trap under `set -e`. `exec` (the
-    # foreground node, `remote_console`) drops these traps.
-    erl_pid=
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 130' INT
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 143' TERM
-    trap '[ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :; cleanup_cookie_home; exit 129' HUP
+    # directory, and stops a client `run_client` started.
+    install_signal_traps
     if ! (umask 277 && printf '%s' "$RELEASE_COOKIE" > "$cookie_home/.erlang.cookie"); then
         rm -rf "$cookie_home"
         echo "error: could not write the cookie file" >&2
@@ -248,6 +250,28 @@ export_cookie() {
     unset RELEASE_COOKIE
 }
 
+# BT-5185 / BT-5744: on INT, TERM or HUP, stop the client `run_client`
+# started (once `erl_pid` is set), remove the private cookie home (if any),
+# then die of the same signal (default action restored, re-raised at
+# ourselves), so a calling shell sees a signal death and stops too: a script
+# looping on `bin/<name> ping` ends on Ctrl-C. Installed by whichever comes
+# first, `export_cookie` or `run_client`, so a client verb forwards signals
+# with or without `RELEASE_COOKIE`. A `kill` of an exited client must not
+# abort the trap under `set -e`. `exec` (the foreground node,
+# `remote_console`, `eval`) drops these traps: signals go straight to erl.
+erl_pid=
+on_signal() {
+    [ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :
+    cleanup_cookie_home
+    trap - "$1"
+    kill -s "$1" $$
+}
+install_signal_traps() {
+    trap 'on_signal INT' INT
+    trap 'on_signal TERM' TERM
+    trap 'on_signal HUP' HUP
+}
+
 # Run a short-lived client node (`stop`/`ping`/`rpc`) without `exec`, so the
 # private cookie home is removed even if the node dies before its first
 # `-eval` restores it (BT-5185). The foreground node and `remote_console`
@@ -257,9 +281,10 @@ run_client() {
     status=0
     # Background plus `wait`, so a signal to the launcher (Ctrl-C, `timeout`,
     # a supervisor's TERM/HUP) runs the trap at once: it stops the client and
-    # cleans up. These verbs are `-noshell` and read no stdin.
-    # The cleanup traps are already installed (`export_cookie`); they stop the
-    # client once `erl_pid` is set.
+    # cleans up. A non-interactive shell starts a background job with SIGINT
+    # ignored, so without the trap a Ctrl-C would kill the launcher and leave
+    # the client running. These verbs are `-noshell` and read no stdin.
+    install_signal_traps
     "$ERL" "$@" &
     erl_pid=$!
     wait "$erl_pid" || status=$?

@@ -288,15 +288,23 @@ PATH="$T/nocurl" BEAMTALK_PREFIX="$T/p11" sh "$SCRIPT" --version 9.9.9 >"$T/out"
 [ $rc -ne 0 ] && grep -q "does not support --https-only" "$T/out" && [ ! -e "$T/p11/bin/beamtalk" ]
 check "BusyBox wget gets a clear error, nothing installed" $?
 
-# 12. BT-5185: a bare top-level directory an older install.sh recorded is
-# carried forward as its children, so --uninstall still removes them
+# 12. BT-5744: a bare top-level directory an older install.sh recorded
+# (include, from a wholesale install into a shared prefix) is not migrated as
+# "every current child": a file another package added there later is never
+# recorded, so --uninstall keeps it. What this release installs is removed.
 P="$T/p12"
-mkdir -p "$P/legacy"
-echo old > "$P/legacy/old.txt"
-printf 'legacy\n' > "$P/.beamtalk-installed"
-run_install "$P" && PATH="$T/fakebin:$PATH" BEAMTALK_PREFIX="$P" sh "$SCRIPT" --uninstall >/dev/null 2>&1
-[ ! -e "$P/legacy/old.txt" ]
-check "--uninstall removes what a legacy bare manifest entry installed" $?
+mkdir -p "$P/include"
+echo old > "$P/include/beamtalk.h"
+echo theirs > "$P/include/other.h"
+printf 'include\n' > "$P/.beamtalk-installed"
+run_install "$P"; rc=$?
+[ $rc -eq 0 ] && ! grep -qxF include/other.h "$P/.beamtalk-installed" \
+    && ! grep -qxF include "$P/.beamtalk-installed" \
+    && grep -qxF include/beamtalk.h "$P/.beamtalk-installed"
+check "a legacy bare manifest entry does not claim other packages' files" $?
+PATH="$T/fakebin:$PATH" BEAMTALK_PREFIX="$P" sh "$SCRIPT" --uninstall >/dev/null 2>&1
+[ -f "$P/include/other.h" ] && [ ! -e "$P/include/beamtalk.h" ]
+check "--uninstall after a legacy manifest keeps other packages' files" $?
 
 # 12b. BT-5761: with no --version, the latest release is resolved from the
 # redirect of github.com/<repo>/releases/latest, not the GitHub API. The API is

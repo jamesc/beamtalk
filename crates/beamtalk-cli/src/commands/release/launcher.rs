@@ -738,6 +738,201 @@ mod tests {
         );
     }
 
+    /// BT-5744: a cookie longer than 255 characters (OTP's atom limit; a
+    /// longer one crashes the node at boot and prints the cookie) is refused
+    /// before erl runs; 255 is accepted.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_rejects_an_over_long_cookie() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = TempDir::new().unwrap();
+        let base = Utf8PathBuf::from_path_buf(temp.path().join("rel")).unwrap();
+        write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
+        let fake = temp.path().join("fakebin");
+        std::fs::create_dir_all(&fake).unwrap();
+        let erl = fake.join("erl");
+        std::fs::write(&erl, "#!/bin/sh\necho ERL-RAN\n").unwrap();
+        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let epmd = fake.join("epmd");
+        std::fs::write(&epmd, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&epmd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
+        let tmpdir = temp.path().join("tmp");
+        std::fs::create_dir_all(&tmpdir).unwrap();
+        let run = |cookie: &str| {
+            std::process::Command::new("sh")
+                .arg(base.join("bin/orders").as_std_path())
+                .arg("ping")
+                .env("PATH", &path)
+                .env("TMPDIR", &tmpdir)
+                .env("RELEASE_COOKIE", cookie)
+                .output()
+                .unwrap()
+        };
+        let out = run(&"a".repeat(256));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("at most 255 characters"), "{stderr}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("ERL-RAN"));
+        let out = run(&"a".repeat(255));
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).contains("ERL-RAN"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// BT-5744: `launcher.cmd` makes the same length check, before any verb
+    /// dispatches (text inspection; the Windows runtime check is below).
+    #[test]
+    fn launcher_cmd_rejects_an_over_long_cookie() {
+        let (root, _temp) = write_scripts(true);
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path()).unwrap();
+        let check = cmd
+            .find(r#"if not "!RELEASE_COOKIE:~255,1!"=="" goto :cookie_long"#)
+            .expect("launcher.cmd must check the cookie length");
+        let verb = cmd.find("set \"VERB=%~1\"").unwrap();
+        assert!(check < verb, "the length check must run before any verb");
+        assert!(cmd.contains("RELEASE_COOKIE must be at most 255 characters"));
+    }
+
+    /// BT-5744: the same, run for real on Windows: `version` needs no erl,
+    /// and the cookie checks run before any verb.
+    #[test]
+    #[cfg(windows)]
+    fn launcher_cmd_refuses_an_over_long_cookie_at_runtime() {
+        let (root, _temp) = write_scripts(false);
+        let run = |cookie: &str| {
+            std::process::Command::new("cmd")
+                .arg("/c")
+                .arg(root.join("bin/orders.cmd").as_std_path())
+                .arg("version")
+                .env("RELEASE_COOKIE", cookie)
+                .output()
+                .unwrap()
+        };
+        let out = run(&"a".repeat(256));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("at most 255 characters"), "{stderr}");
+        let out = run(&"a".repeat(255));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// BT-5744: a client verb forwards Ctrl-C (SIGINT) and TERM to its erl
+    /// and then dies of the same signal (so a calling shell stops too), with
+    /// or without `RELEASE_COOKIE`.
+    /// Before the fix the traps were installed only by `export_cookie`, so
+    /// with no cookie the launcher died on the signal and left erl (started
+    /// in the background with SIGINT ignored) running.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_client_verbs_forward_signals_to_erl() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+        let temp = TempDir::new().unwrap();
+        let base = Utf8PathBuf::from_path_buf(temp.path().join("rel")).unwrap();
+        write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
+        let fake = temp.path().join("fakebin");
+        std::fs::create_dir_all(&fake).unwrap();
+        // The fake erl records its pid, then becomes a long `sleep` (same pid).
+        // `export_cookie`'s host-ERTS root probe answers at once instead.
+        let erl = fake.join("erl");
+        std::fs::write(
+            &erl,
+            "#!/bin/sh\ncase \"$*\" in *erl-root*) exit 0 ;; esac\n\
+             echo $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let epmd = fake.join("epmd");
+        std::fs::write(&epmd, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&epmd, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
+        let tmpdir = temp.path().join("tmp");
+        std::fs::create_dir_all(&tmpdir).unwrap();
+        // Running, and not a zombie waiting for its new parent to reap it.
+        let alive = |pid: &str| {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            let stat = stat.trim();
+            !stat.is_empty() && !stat.starts_with('Z')
+        };
+
+        for (signal, signo) in [("INT", 2), ("TERM", 15)] {
+            for cookie in [None, Some("s3cr3t-cookie")] {
+                let pid_file = temp
+                    .path()
+                    .join(format!("erl-{signal}-{}.pid", cookie.is_some()));
+                let mut cmd = std::process::Command::new("sh");
+                cmd.arg(base.join("bin/orders").as_std_path())
+                    .arg("rpc")
+                    .arg("Foo bar")
+                    .env("PATH", &path)
+                    .env("TMPDIR", &tmpdir)
+                    .env("FAKE_ERL_PID", &pid_file)
+                    .env_remove("RELEASE_COOKIE")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                if let Some(c) = cookie {
+                    cmd.env("RELEASE_COOKIE", c);
+                }
+                let mut launcher = cmd.spawn().unwrap();
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let erl_pid = loop {
+                    if let Ok(pid) = std::fs::read_to_string(&pid_file)
+                        && !pid.trim().is_empty()
+                    {
+                        break pid.trim().to_string();
+                    }
+                    assert!(Instant::now() < deadline, "fake erl never started");
+                    // sleep: polling for the fake erl's pid file.
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                let status = std::process::Command::new("kill")
+                    .args([format!("-{signal}"), launcher.id().to_string()])
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                let exit = loop {
+                    if let Some(exit) = launcher.try_wait().unwrap() {
+                        break exit;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "{signal} (cookie {cookie:?}): launcher did not exit"
+                    );
+                    // sleep: polling for the launcher to exit.
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                assert_eq!(
+                    std::os::unix::process::ExitStatusExt::signal(&exit),
+                    Some(signo),
+                    "{signal} (cookie {cookie:?}): {exit:?}"
+                );
+                while alive(&erl_pid) {
+                    if Instant::now() >= deadline {
+                        let _ = std::process::Command::new("kill")
+                            .args(["-KILL", &erl_pid])
+                            .status();
+                        panic!("{signal} (cookie {cookie:?}): erl left running");
+                    }
+                    // sleep: polling for the forwarded signal to stop erl.
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let leftover: Vec<_> = std::fs::read_dir(&tmpdir).unwrap().collect();
+                assert!(leftover.is_empty(), "cookie home left behind: {leftover:?}");
+            }
+        }
+    }
+
     /// A fake `erl` for the TLS opt-in tests: prints each argument and the
     /// `ERL_EPMD_ADDRESS` it was started with, and answers the
     /// `tls_preflight_main` check with `$FAKE_PREFLIGHT` (exit
