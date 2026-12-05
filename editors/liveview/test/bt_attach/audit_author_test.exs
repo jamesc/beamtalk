@@ -18,6 +18,20 @@ defmodule BtAttach.AuditAuthorTest do
            }) == "liveview:alice@example.com"
   end
 
+  test "a verified email sent as the string \"true\" names the user (Cognito, BT-5805)" do
+    assert AuditAuthor.for_user(%{
+             "sub" => "u-1",
+             "email" => "alice@example.com",
+             "email_verified" => "true"
+           }) == "liveview:alice@example.com"
+
+    assert AuditAuthor.for_user(%{
+             "sub" => "u-1",
+             "email" => "alice@example.com",
+             "email_verified" => "false"
+           }) == "liveview:u-1"
+  end
+
   test "an unverified email or a self-chosen username never names the user; sub does" do
     assert AuditAuthor.for_user(%{"sub" => "u-1", "email" => "alice@example.com"}) ==
              "liveview:u-1"

@@ -922,14 +922,16 @@ patch_protocol_provision_headed(ProtocolBin, SelectorBin, MethodSource, Opts, Wa
     case patch_protocol_provision_edit(ProtocolBin, SelectorBin, MethodSource, Opts) of
         ok ->
             Intent = maps:get(intent, Opts, durable),
+            %% BT-5805: absent an explicit author, the evaluating process's own.
+            {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
             ChangeLogWarning = ?ENTRIES:emit_change_entry(#{
                 class_name => ProtocolBin,
                 selector => SelectorBin,
                 is_class_method => false,
                 method_source => MethodSource,
                 intent => Intent,
-                author => maps:get(author, Opts, <<"repl">>),
-                author_kind => maps:get(author_kind, Opts, human)
+                author => maps:get(author, Opts, DefaultAuthor),
+                author_kind => maps:get(author_kind, Opts, DefaultKind)
             }),
             beamtalk_repl_loader_methods:maybe_autoflush(Intent),
             Result = <<ProtocolBin/binary, ">>", SelectorBin/binary>>,

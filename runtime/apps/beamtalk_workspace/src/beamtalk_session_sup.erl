@@ -77,14 +77,31 @@ Start a new session carrying origin/debug metadata.
 `Session info`. Its `kind` key (the originating client surface) is normalised
 here against `known_kinds/0` so an unknown or spoofed value collapses to
 `<<"unknown">>`; other keys (`peer`, `node`, `user`, `connected_at`, …) are
-passed through verbatim. This is the single gate every creation path
+passed through verbatim, except `author` (BT-5805): the audit author the
+session's evals record ChangeLog entries under, bounded as an op's `author`
+param is, and dropped unless it is a non-empty String. This is the single gate every creation path
 (WebSocket, dist-attached LiveView) funnels through, so kind
 normalisation happens exactly once.
 """.
 -spec start_session(atom() | binary(), map()) -> {ok, pid()} | {error, term()}.
 start_session(SessionId, Meta) when is_map(Meta) ->
-    NormalisedMeta = Meta#{kind => normalize_kind(maps:get(kind, Meta, <<"unknown">>))},
+    NormalisedMeta = normalize_author(
+        Meta#{kind => normalize_kind(maps:get(kind, Meta, <<"unknown">>))}
+    ),
     supervisor:start_child(?MODULE, [SessionId, NormalisedMeta]).
+
+%% BT-5805: an `author` in the meta is the audit author the session's evals
+%% record ChangeLog entries under (a LiveView session passes its signed-in
+%% user). It gets the same bound as an op's `author` param; a value that is not
+%% a non-empty String is dropped, so the session records its default author.
+-spec normalize_author(map()) -> map().
+normalize_author(#{author := Author} = Meta) ->
+    case Author =/= <<>> andalso beamtalk_repl_ops_edit:bound_author(Author) of
+        {ok, Bounded} -> Meta#{author => Bounded};
+        _ -> maps:remove(author, Meta)
+    end;
+normalize_author(Meta) ->
+    Meta.
 
 %% Only the tests call this (BT-5048).
 -ifdef(TEST).

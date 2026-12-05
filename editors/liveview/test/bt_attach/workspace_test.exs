@@ -450,7 +450,7 @@ defmodule BtAttach.WorkspaceTest do
     # graceful degradation the read wrappers use), not crash.
     test "new_class against an unreachable workspace returns an unreachable error" do
       assert {:error, {:unreachable, _}} =
-               Workspace.new_class("Object subclass: Greeter", "src/greeter.bt")
+               Workspace.new_class("Object subclass: Greeter", "src/greeter.bt", "liveview")
     end
 
     test "revert against an unreachable workspace returns an unreachable error" do
@@ -466,11 +466,11 @@ defmodule BtAttach.WorkspaceTest do
       # apply/3 keeps the deliberately mistyped arguments opaque to the compiler's
       # type checker, which would otherwise warn against the binary() guards.
       assert_raise FunctionClauseError, fn ->
-        apply(Workspace, :new_class, ["Object subclass: G", :path])
+        apply(Workspace, :new_class, ["Object subclass: G", :path, "liveview"])
       end
 
       assert_raise FunctionClauseError, fn ->
-        apply(Workspace, :new_class, [42, "src/g.bt"])
+        apply(Workspace, :new_class, [42, "src/g.bt", "liveview"])
       end
 
       assert_raise FunctionClauseError, fn ->

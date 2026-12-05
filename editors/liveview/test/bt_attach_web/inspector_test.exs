@@ -1185,7 +1185,7 @@ defmodule BtAttachWeb.Live.InspectorTest do
 
       token = "insp-restore-#{System.unique_integer([:positive])}"
       session = spawn(fn -> Process.sleep(:infinity) end)
-      :ok = SessionRegistry.register(token, "sess-restore", session)
+      :ok = SessionRegistry.register(token, "sess-restore", session, "liveview")
 
       on_exit(fn ->
         SessionRegistry.discard(token)
