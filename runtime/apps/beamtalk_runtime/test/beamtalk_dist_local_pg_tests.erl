@@ -343,10 +343,21 @@ default_scope_is_owned() ->
     end,
     %% Listed by kernel_safe_sup under this module's id, so it is the scope
     %% `ensure_default_started/0` started (not one kernel restarted).
-    Pg = whereis(pg),
-    case [Id || {{beamtalk_local_pg, default_pg, _} = Id, P, _, _} <- supervisor:which_children(kernel_safe_sup), P =:= Pg] of
-        [_] -> {owned, kernel_safe_sup};
-        [] -> {not_owned, proplists:get_value('$ancestors', element(2, process_info(Pg, dictionary)))}
+    NewPg = whereis(pg),
+    case
+        [
+            Id
+         || {{beamtalk_local_pg, default_pg, _} = Id, P, _, _} <- supervisor:which_children(
+                kernel_safe_sup
+            ),
+            P =:= NewPg
+        ]
+    of
+        [_] ->
+            {owned, kernel_safe_sup};
+        [] ->
+            {not_owned,
+                proplists:get_value('$ancestors', element(2, process_info(NewPg, dictionary)))}
     end.
 
 liveness(Pid, Dead) when is_pid(Pid), Pid =/= Dead ->
