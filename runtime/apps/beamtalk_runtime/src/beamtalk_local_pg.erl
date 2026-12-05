@@ -85,6 +85,7 @@ start the scope when needed. Only this module names the scope.
     scope/0,
     ensure_started/0,
     ensure_default_started/0,
+    owns_default_scope/0,
     start/0,
     stop/0,
     whereis_scope/0,
@@ -131,6 +132,8 @@ it died. With the `start_pg` kernel parameter set, kernel owns the default
 scope (a `permanent` child) and restarts it itself: this starts nothing
 then, since a scope registered here first would make every one of kernel's
 restarts fail with `already_started` until its supervisor gave up.
+So `ok` there does not mean the scope is running: while kernel restarts it,
+a following `pg:join(pg, ...)` can exit `noproc`.
 """.
 -spec ensure_default_started() -> ok.
 ensure_default_started() ->
@@ -145,6 +148,23 @@ ensure_default_started() ->
         {_Pid, _} ->
             ok
     end.
+
+-doc """
+Whether the running default `pg` scope is one `ensure_default_started/0`
+started (rather than kernel's own, or none). For a test fixture that stops
+only what it started.
+""".
+-spec owns_default_scope() -> boolean().
+owns_default_scope() ->
+    Pg = whereis(pg),
+    is_pid(Pg) andalso
+        lists:any(
+            fun
+                ({{?MODULE, default_pg, _}, Pid, _, _}) -> Pid =:= Pg;
+                (_) -> false
+            end,
+            supervisor:which_children(?OWNER)
+        ).
 
 -doc """
 Start the scope and say whether this call started it: `{ok, Pid}`, or
@@ -184,12 +204,17 @@ stop() ->
             %% stop and does not warn. Only a stop that really stopped a
             %% child is deliberate: with nothing stopped, a later crash must
             %% still warn.
+            WasMarked = persistent_term:get(?STOPPED_KEY, false),
             persistent_term:put(?STOPPED_KEY, true),
             case supervisor:terminate_child(?OWNER, Id) of
                 ok ->
                     ok;
-                {error, not_found} ->
+                {error, not_found} when not WasMarked ->
+                    %% Nothing stopped here; a concurrent stop that did
+                    %% keeps the mark it set.
                     _ = persistent_term:erase(?STOPPED_KEY),
+                    ok;
+                {error, not_found} ->
                     ok
             end;
         [] ->

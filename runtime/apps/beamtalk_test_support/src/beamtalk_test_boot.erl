@@ -176,7 +176,7 @@ registry() ->
                 %% With kernel's `start_pg` set this started nothing (kernel
                 %% owns that scope): only a scope this call started is ours
                 %% to stop.
-                started_default_scope();
+                beamtalk_local_pg:owns_default_scope();
             _ ->
                 false
         end,
@@ -196,20 +196,6 @@ registry() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
     end.
-
-%% Whether the running default `pg` scope is the one
-%% `beamtalk_local_pg:ensure_default_started/0` starts (a `default_pg` child of
-%% `kernel_safe_sup`), not kernel's own.
-started_default_scope() ->
-    Pg = whereis(pg),
-    is_pid(Pg) andalso
-        lists:any(
-            fun
-                ({{beamtalk_local_pg, default_pg, _}, Pid, _, _}) -> Pid =:= Pg;
-                (_) -> false
-            end,
-            supervisor:which_children(kernel_safe_sup)
-        ).
 
 stop_scope(true, Name) ->
     case whereis(Name) of
