@@ -614,6 +614,17 @@ retry_upgrades_pending_loaded_to_removed_test() ->
     ?assertEqual(#{'Bt5729X' => {3, removed}}, entry_field(?GHOST, pending, S3)),
     cancel_timers(S3).
 
+%% BT-5729 PR review: an exhausted (zero-budget) `removed` retry still upgrades
+%% a waiting `loaded` retry for the same class, as it does a pending one, so a
+%% `removed` origin is never lost.
+exhausted_removed_retry_upgrades_waiting_loaded_retry_test() ->
+    S1 = connected(?GHOST),
+    Gen = gen(?GHOST, S1),
+    S2 = with_entry(?GHOST, fun(E) -> E#{retry := #{'Bt5729X' => {1, loaded}}} end, S1),
+    S3 = cast({reload_retry, ?GHOST, Gen, [{'Bt5729X', {0, removed}}]}, S2),
+    ?assertEqual(#{'Bt5729X' => {1, removed}}, entry_field(?GHOST, retry, S3)),
+    cancel_timers(S3).
+
 %% BT-5729 PR review: when the retry timer fires, a waiting `removed` retry
 %% is not replaced by a pending `loaded` ask for the same class.
 retry_timer_keeps_removed_over_pending_loaded_test() ->

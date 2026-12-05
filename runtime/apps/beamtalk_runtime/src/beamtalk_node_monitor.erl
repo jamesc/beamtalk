@@ -615,10 +615,10 @@ queue_retries(PeerNode, Gen, Asks, #state{skew = Skew} = State) ->
                             %% A newer change is pending: keep its budget,
                             %% and the removal if this ask carries it.
                             {PendingAcc#{ClassName := merge_ask(PendingAsk, Ask)}, RetryAcc};
-                        _ when Left =:= 0 ->
-                            {PendingAcc, RetryAcc};
                         {_, #{ClassName := RetryAsk}} ->
                             {PendingAcc, RetryAcc#{ClassName := merge_ask(RetryAsk, Ask)}};
+                        _ when Left =:= 0 ->
+                            {PendingAcc, RetryAcc};
                         _ ->
                             {PendingAcc, RetryAcc#{ClassName => Ask}}
                     end
