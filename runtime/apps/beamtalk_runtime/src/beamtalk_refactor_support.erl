@@ -34,6 +34,7 @@ verbatim.
 -include_lib("kernel/include/logger.hrl").
 
 -export([
+    site_classes/2,
     refuse_in_own_class_process/2,
     require_class_responsive/3,
     require_class_capability/3,
@@ -482,3 +483,13 @@ log_rename_change(Fields, RewriteResult) ->
     note_changelog_result(
         beamtalk_workspace_callback:emit_rewrite_change_entry(Spec, RewriteResult)
     ).
+
+-doc """
+The classes a rewrite's sites belong to, the definition site's first when
+there is one: what a rename, a selector rename, their reverts and
+`rewrite_sites/2` itself lock (BT-5724, BT-5798, BT-5824).
+""".
+-spec site_classes(map() | undefined, [map()]) -> [binary()].
+site_classes(DefinitionSite, ReferenceSites) ->
+    %% An `undefined` definition site matches no `#{class := _}`.
+    [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]].

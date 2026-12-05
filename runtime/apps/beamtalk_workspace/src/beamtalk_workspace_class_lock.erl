@@ -73,6 +73,7 @@ overlap one still in flight (the holder's release just logs).
     with_classes/2,
     with_available/2,
     with_discovered/2,
+    with_discovered_payload/2,
     held/0,
     key/1
 ]).
@@ -153,10 +154,42 @@ over the discovered set instead.
 with_discovered(Discover, Fun) ->
     case held() of
         [] ->
-            discover_loop(keys(Discover()), Discover, Fun);
+            discover_loop(
+                keys(Discover()),
+                fun() -> {Discover(), undefined} end,
+                fun(Keys, undefined) -> Fun(Keys) end
+            );
         _ ->
             Keys = keys(Discover()),
             with_available(Keys, fun() -> Fun(Keys) end)
+    end.
+
+-doc """
+`with_discovered/2` for a discovery that finds more than the keys:
+`Discover()` answers `{ClassNames, Payload}`, and `Fun(Keys, Payload)` gets
+the `Payload` of a `Discover()` run while `Keys` were held, so a caller that
+needs what it found under the locks (a rename's rewrite sites, BT-5824) does
+not discover a third time.
+
+`Payload`'s classes are all in `Keys` once the set is stable. For a caller
+that already holds locks (`with_available/2`, which takes the set once), the
+discovery under the lock may name a class outside `Keys`: the caller checks
+for that.
+""".
+-spec with_discovered_payload(
+    fun(() -> {[binary() | atom()], P}), fun(([binary()], P) -> T)
+) -> T.
+with_discovered_payload(Discover, Fun) ->
+    {ClassNames, _} = Discover(),
+    case held() of
+        [] ->
+            discover_loop(keys(ClassNames), Discover, Fun);
+        _ ->
+            Keys = keys(ClassNames),
+            with_available(Keys, fun() ->
+                {_, Payload} = Discover(),
+                Fun(Keys, Payload)
+            end)
     end.
 
 -doc "The class keys the calling process holds, sorted.".
@@ -226,12 +259,15 @@ handle_info(_Info, Locks) ->
 
 -define(HELD_KEY, '$beamtalk_class_locks').
 
--spec discover_loop([binary()], fun(() -> [binary() | atom()]), fun(([binary()]) -> T)) -> T.
+-spec discover_loop(
+    [binary()], fun(() -> {[binary() | atom()], P}), fun(([binary()], P) -> T)
+) -> T.
 discover_loop(Keys, Discover, Fun) ->
     Outcome = with_classes(Keys, fun() ->
-        Now = keys(Discover()),
+        {ClassNames, Payload} = Discover(),
+        Now = keys(ClassNames),
         case Now -- Keys of
-            [] -> {done, Fun(Now)};
+            [] -> {done, Fun(Now, Payload)};
             _ -> {retry, lists:umerge(Keys, Now)}
         end
     end),

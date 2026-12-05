@@ -25,6 +25,7 @@ lock_test_() ->
         fun nested_out_of_order_raises/1,
         fun available_takes_only_in_order_keys/1,
         fun discovered_widens_until_stable/1,
+        fun discovered_payload_is_from_under_the_lock/1,
         fun held_is_cleared_after/1
     ]}.
 
@@ -232,6 +233,28 @@ discovered_widens_until_stable(_) ->
             {Keys, beamtalk_workspace_class_lock:held()}
         end),
         ?assertEqual({[<<"P">>, <<"U1">>], [<<"P">>, <<"U1">>]}, Result)
+    end.
+
+%% BT-5824: `with_discovered_payload/2` hands `Fun` the payload of the
+%% discovery that ran under the final lock set, with no further discovery.
+discovered_payload_is_from_under_the_lock(_) ->
+    fun() ->
+        Calls = counters:new(1, []),
+        Discover = fun() ->
+            counters:add(Calls, 1, 1),
+            N = counters:get(Calls, 1),
+            Held = beamtalk_workspace_class_lock:held(),
+            case N of
+                1 -> {[<<"P">>], {N, Held}};
+                _ -> {[<<"P">>, <<"U1">>], {N, Held}}
+            end
+        end,
+        Result = beamtalk_workspace_class_lock:with_discovered_payload(
+            Discover, fun(Keys, Payload) -> {Keys, Payload} end
+        ),
+        %% Before the locks, under `P`, then under the widened set.
+        ?assertEqual({[<<"P">>, <<"U1">>], {3, [<<"P">>, <<"U1">>]}}, Result),
+        ?assertEqual(3, counters:get(Calls, 1))
     end.
 
 held_is_cleared_after(_) ->
