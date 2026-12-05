@@ -1246,7 +1246,10 @@ not change it (BT-5817). One that is itself ignored in between (a concurrent
 `restartChild:` of the same child, or a `one_for_all` / `rest_for_one`
 restart) replaces it, and the answer is then that start's: `name_registered`
 naming the node holding the name at that later start, or `{ok, nil}` if that
-start's registration timed out.
+start's registration timed out. A `deleteChild:` in between, of this child or
+of another spec registering the same name, erases it, and the answer is
+`{ok, nil}`. Either way the answer describes the name when the start ran:
+by the time it is read, the name may be free or held by another child.
 Errors: `child_not_found` (details `#{id => Id}`)
 when no spec has that id, which includes any terminated `#temporary` child
 (OTP deletes its spec when it exits); `child_running` (details
@@ -1366,7 +1369,9 @@ ignored_start_result(Self, Selector, Id, GlobalName) ->
 %% that is not ignored keeps it (BT-5817), and when OTP drops a spec itself (a
 %% `#temporary` child that exited) there is no hook. It is keyed by the global
 %% name, so a supervisor holds at most one entry per name whose start it has
-%% ignored.
+%% ignored. A DynamicSupervisor pool has no `deleteChild:`, so its one entry
+%% (for the pool's one name) stays for the pool's life once a start of it was
+%% ignored, even after a later start succeeds.
 -spec forget_global_child_outcome(pid(), {ok, atom()} | none) -> ok.
 forget_global_child_outcome(SupPid, {ok, Name}) ->
     try
@@ -2347,8 +2352,8 @@ siblings as the strategy says.
 
 `start_global_child/4` is the `{global, Name}` start `spec_to_otp/2` records:
 it also carries the child's OTP id, for the announcement. A `{global, Name}`
-start through `start_actor_child/3` announces a `nil` child id. Each start
-records why it was ignored (or that it was not) in the calling supervisor's
+start through `start_actor_child/3` announces a `nil` child id. Each ignored
+start records why it was ignored in the calling supervisor's
 process dictionary, under `?GLOBAL_CHILD_IGNORED_KEY(Name)`, which is what
 `restartChild/2` answers from. A start that is not ignored leaves that record
 alone (BT-5817), so only a later ignored start of the same name replaces it.

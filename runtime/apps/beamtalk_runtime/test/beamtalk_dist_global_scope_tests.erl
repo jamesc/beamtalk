@@ -673,6 +673,11 @@ ignored_start_reason_survives_a_later_start(Peer, PeerNode) ->
         %% Caller B: its start of the same name succeeds.
         {ok, _Other} = beamtalk_supervisor:restartChild(Self, other),
         ?assertEqual(child_pid(Sup, other), global:whereis_name(Name)),
+        %% B's start left A's record in place.
+        ?assertMatch(
+            {_, {name_held, PeerNode}},
+            process_info(Sup, {dictionary, ?GLOBAL_CHILD_IGNORED_KEY(Name)})
+        ),
         %% Caller A reads the answer for its own (ignored) start.
         assert_name_held_error(
             Name, PeerNode, beamtalk_supervisor:ignored_restart_result(Self, 'restartChild:', child)
