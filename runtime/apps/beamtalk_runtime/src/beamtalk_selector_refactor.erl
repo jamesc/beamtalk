@@ -811,7 +811,7 @@ raise_unresolved_send(ClassNameBin, OwnerBin, Side, MethodBin, Why) ->
 %% span once and running `find_selector_send_spans` against its sliced text
 %% to recover EVERY occurrence within it in one AST walk — this is what
 %% makes per-occurrence `line` correlation unnecessary entirely.
--spec confirmed_reference_rewrite_sites([map()], binary(), binary(), binary()) -> [map()].
+-spec confirmed_reference_rewrite_sites(binary(), [map()], binary(), binary()) -> [map()].
 confirmed_reference_rewrite_sites(
     ClassNameBin, ConfirmedSelfSuperSites, OldSelectorBin, NewSelectorBin
 ) ->
