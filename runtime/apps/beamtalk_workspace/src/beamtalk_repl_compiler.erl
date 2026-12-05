@@ -14,7 +14,8 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
 """.
 
 -type expression_info() ::
-    #{assigned_var := atom() | none} | #{step_assignments := [atom() | none]}.
+    #{assigned_var := atom() | none}
+    | #{step_assignments := [atom() | none], step_ends := [non_neg_integer()]}.
 -export_type([expression_info/0]).
 
 -export([
@@ -22,6 +23,7 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_expression/4,
     compile_expression_no_registration/3,
     compile_expression_trace/3,
+    compile_expression_trace/4,
     compile_file/4,
     compile_file/5,
     compile_for_codegen/3,
@@ -153,29 +155,37 @@ Compile a Beamtalk expression in trace mode.
 
 Like `compile_expression/3' but the generated module's `eval/1' returns
 `{[{<<"src0">>, Val0}, ...], FinalState}' — one step per top-level statement.
+A definition is handled exactly as `compile_expression/3' handles it: a class or
+protocol is compiled to bytecode and its alias xref edges are registered.
 """.
 -spec compile_expression_trace(string(), atom(), map()) ->
-    {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]} | {error, term()}.
+    {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]}
+    | {ok, class_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {ok, method_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {ok, protocol_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {ok, type_alias_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {error, term()}.
 compile_expression_trace(Expression, ModuleName, Bindings) ->
-    SourceBin = list_to_binary(Expression),
-    ModNameBin = atom_to_binary(ModuleName, utf8),
-    KnownVars = known_vars(Bindings),
-    CompileOpts = add_class_indexes(#{}),
-    wrap_compiler_errors(
-        fun() ->
-            case
-                beamtalk_compiler:compile_expression_trace(
-                    SourceBin, ModNameBin, KnownVars, CompileOpts
-                )
-            of
-                {ok, CoreErlang, Warnings, ExprInfo} ->
-                    compile_standard_expression(CoreErlang, Warnings, ExprInfo);
-                {error, Diagnostics} ->
-                    {error, Diagnostics}
-            end
-        end,
-        direct
-    ).
+    compile_expression_trace(Expression, ModuleName, Bindings, []).
+
+-doc """
+Compile a Beamtalk expression in trace mode, with earlier-turn type aliases.
+
+One path with `compile_expression/4' (BT-5790): the same request, and the same
+handling of class, method, protocol and type alias definitions, which answer
+exactly as for a plain compile. Only a plain expression's module differs: its
+`eval/1' returns one step per top-level statement, and its info carries
+`step_assignments' in place of `assigned_var'.
+""".
+-spec compile_expression_trace(string(), atom(), map(), [binary()]) ->
+    {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]}
+    | {ok, class_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {ok, method_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {ok, protocol_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {ok, type_alias_definition, map(), [beamtalk_repl_protocol:warning()]}
+    | {error, term()}.
+compile_expression_trace(Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
+    compile_expression_via_port(trace, Expression, ModuleName, Bindings, KnownTypeAliasSources).
 
 -doc "Compile a Beamtalk file to bytecode.".
 -spec compile_file(string(), string(), boolean(), binary() | undefined) ->
@@ -455,6 +465,12 @@ compile_expression_via_port(Expression, ModuleName, Bindings) ->
 %% Compile expression via beamtalk_compiler OTP app (port backend), forwarding
 %% earlier-turn type aliases (ADR 0108 Phase 8).
 compile_expression_via_port(Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
+    compile_expression_via_port(plain, Expression, ModuleName, Bindings, KnownTypeAliasSources).
+
+%% `Mode' picks the port command; everything else — options, and the handling
+%% of every definition shape — is shared, so traced and plain compiles cannot
+%% drift (BT-5790).
+compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAliasSources) ->
     SourceBin = list_to_binary(Expression),
     ModNameBin = atom_to_binary(ModuleName, utf8),
     KnownVars = known_vars(Bindings),
@@ -466,9 +482,7 @@ compile_expression_via_port(Expression, ModuleName, Bindings, KnownTypeAliasSour
         end,
     wrap_compiler_errors(
         fun() ->
-            case
-                beamtalk_compiler:compile_expression(SourceBin, ModNameBin, KnownVars, CompileOpts)
-            of
+            case compile_expression_command(Mode, SourceBin, ModNameBin, KnownVars, CompileOpts) of
                 {ok, class_definition, ClassInfo} ->
                     compile_class_definition_result(ClassInfo, ModuleName);
                 {ok, method_definition, MethodInfo} ->
@@ -510,6 +524,11 @@ compile_expression_via_port(Expression, ModuleName, Bindings, KnownTypeAliasSour
         end,
         direct
     ).
+
+compile_expression_command(plain, SourceBin, ModNameBin, KnownVars, CompileOpts) ->
+    beamtalk_compiler:compile_expression(SourceBin, ModNameBin, KnownVars, CompileOpts);
+compile_expression_command(trace, SourceBin, ModNameBin, KnownVars, CompileOpts) ->
+    beamtalk_compiler:compile_expression_trace(SourceBin, ModNameBin, KnownVars, CompileOpts).
 
 -doc """
 Compile a protocol definition result to BEAM bytecode.
@@ -689,8 +708,8 @@ compile_standard_expression(CoreErlang, Warnings, ExprInfo) ->
 -spec decode_expression_info(beamtalk_compiler_port:expression_info()) -> expression_info().
 decode_expression_info(#{assigned_var := Name}) ->
     #{assigned_var => binding_name(Name)};
-decode_expression_info(#{step_assignments := Names}) ->
-    #{step_assignments => [binding_name(Name) || Name <- Names]}.
+decode_expression_info(#{step_assignments := Names, step_ends := Ends}) ->
+    #{step_assignments => [binding_name(Name) || Name <- Names], step_ends => Ends}.
 
 -spec binding_name(binary() | none) -> atom() | none.
 binding_name(none) ->
