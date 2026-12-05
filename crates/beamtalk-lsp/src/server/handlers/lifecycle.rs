@@ -340,7 +340,7 @@ impl Backend {
                     tower_lsp::lsp_types::MessageType::WARNING,
                     format!(
                         "Beamtalk: the package at {} could not be indexed after {MAX_PRELOAD_FAILURES} attempts; \
-                         cross-file results under it may be incomplete. It is retried when a file under it changes.",
+                         cross-file results under it may be incomplete. It is retried when a file under it is saved or changes on disk.",
                         root.display()
                     ),
                 )
@@ -430,12 +430,15 @@ impl Backend {
     /// interface, recording it as the new baseline if so (BT-5188). Call with
     /// the service locked, right after indexing the file's new text.
     ///
-    /// While the file has a parse error, only an *addition* counts (BT-5731):
-    /// a class, alias, protocol or selector the baseline lacks — adding or
-    /// renaming a class in a file that does not parse yet. The other files
-    /// are re-checked against the recovered interface, which becomes the
-    /// baseline. A pure loss is not acted on: error recovery can drop
-    /// declarations, so a pause mid-typing must not re-analyse every other
+    /// While the file has a parse error, only a *pure addition* counts
+    /// (BT-5731): a class, alias, protocol or selector the baseline lacks,
+    /// with none of the baseline's names missing — adding a class or method
+    /// to a file that does not parse yet. The other files are re-checked
+    /// against the recovered interface, which becomes the baseline. An edit
+    /// that loses a name (a removal, a rename, or a declaration error
+    /// recovery dropped — the two cannot be told apart) is not acted on:
+    /// re-checking against it could report a name that still exists as
+    /// unresolved, and a pause mid-typing must not re-analyse every other
     /// open file. The baseline is kept, and if recovery made the interface
     /// differ from it, clearing the error re-checks the other files once
     /// (they may have been checked against the recovered interface in the
@@ -460,13 +463,17 @@ impl Backend {
             return false;
         };
         let unchanged = index.file_interface_matches(path, base.interface.as_ref());
-        // An addition falls through: the recovered interface is what the
-        // other files get re-checked against, so it is the new baseline.
-        if svc.has_parse_errors(path)
-            && (unchanged || !index.file_interface_adds_names(path, base.interface.as_ref()))
-        {
-            base.diverged_while_broken |= !unchanged;
-            return false;
+        // A pure addition falls through: the recovered interface is what
+        // the other files get re-checked against, so it is the new baseline.
+        if svc.has_parse_errors(path) {
+            let pure_addition = !unchanged && {
+                let names = index.file_interface_name_changes(path, base.interface.as_ref());
+                names.added && !names.removed
+            };
+            if !pure_addition {
+                base.diverged_while_broken |= !unchanged;
+                return false;
+            }
         }
         if !unchanged {
             base.interface = index.file_interface(path);
@@ -687,6 +694,12 @@ impl Backend {
         // *strictly* required for outline correctness.
         if let Some(path) = self.resolve_path_for_uri(&uri) {
             self.clear_dirty(&path);
+            // BT-5731: a save is a change to a file under any package root
+            // given up on; the next open under it tries again. (A client
+            // that does not report watched files reaches this only.)
+            self.root_preload_failures
+                .lock_recover()
+                .forget_under(path.as_std_path());
         }
         self.publish_diagnostics(&uri).await;
         // A startup preload that panicked is retried on the next open or

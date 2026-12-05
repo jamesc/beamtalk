@@ -512,11 +512,12 @@ async fn class_added_to_a_broken_file_rechecks_other_files() {
     );
 }
 
-/// BT-5731: renaming a class in a file that still has a parse error
-/// re-checks the other open files, so one that uses the old name reports it
-/// unresolved.
+/// BT-5731: an edit to a broken file that loses a name as well as adding
+/// one (here a rename) does not re-check the other files while the file is
+/// broken — the loss may be error recovery dropping a declaration that still
+/// exists — and re-checks them once it parses.
 #[tokio::test]
-async fn class_renamed_in_a_broken_file_rechecks_other_files() {
+async fn class_renamed_in_a_broken_file_rechecks_other_files_once_it_parses() {
     let root = unique_temp_dir("bt-5731-broken-rename");
     fs::create_dir_all(root.join("src")).expect("src");
     let a = root.join("src").join("a.bt");
@@ -544,7 +545,7 @@ async fn class_renamed_in_a_broken_file_rechecks_other_files() {
         .did_change(replace_text(
             &a_uri,
             2,
-            "Object subclass: Renamed\n  go => (1 +\n",
+            "Object subclass: Renamed\n  go => 1\n  stop => (2 +\n",
         ))
         .await;
     assert!(
@@ -554,11 +555,25 @@ async fn class_renamed_in_a_broken_file_rechecks_other_files() {
             .has_parse_errors(&Utf8PathBuf::from_path_buf(a.clone()).expect("utf8")),
         "the edit must really be a parse error"
     );
-    let after = collect(&mut feed, Duration::from_secs(1)).await;
+    let broken = collect(&mut feed, Duration::from_secs(1)).await;
     assert_eq!(
-        last_publish_flags_unresolved(&after, &b_uri, "Foo"),
+        publishes_for(&broken, &b_uri),
+        0,
+        "a broken edit that loses a name does not re-check b.bt"
+    );
+
+    backend
+        .did_change(replace_text(
+            &a_uri,
+            3,
+            "Object subclass: Renamed\n  go => 1\n  stop => 2\n",
+        ))
+        .await;
+    let fixed = collect(&mut feed, Duration::from_secs(1)).await;
+    assert_eq!(
+        last_publish_flags_unresolved(&fixed, &b_uri, "Foo"),
         Some(true),
-        "b.bt is re-checked and the old name no longer resolves"
+        "once a.bt parses, b.bt is re-checked and the old name no longer resolves"
     );
 }
 
@@ -625,4 +640,64 @@ async fn package_root_preload_failures_are_bounded_until_its_files_change() {
     );
     assert!(is_indexed(backend, &b), "and loads");
     let _ = fs::remove_dir_all(&temp);
+}
+
+/// BT-5731: what lifts a package root given up on. A source file under it
+/// changing on disk or being saved does; build output under it does not; a
+/// manifest anywhere does (a path dependency may live outside the root).
+#[tokio::test]
+async fn package_root_give_up_is_lifted_by_source_changes_only() {
+    use crate::server::core::RootPreloadFailures;
+    use crate::server::handlers::MAX_PRELOAD_FAILURES;
+
+    let root = unique_temp_dir("bt-5731-give-up-lift");
+    let other = unique_temp_dir("bt-5731-give-up-lift-other");
+    let given_up = || {
+        let mut failures = RootPreloadFailures::default();
+        for _ in 0..MAX_PRELOAD_FAILURES {
+            failures.record_failure(root.clone());
+        }
+        assert!(failures.gave_up_on(&root));
+        failures
+    };
+    let utf8 = |p: PathBuf| Utf8PathBuf::from_path_buf(p).expect("utf8");
+
+    let mut failures = given_up();
+    failures.note_disk_change(&utf8(root.join("_build").join("x.beam")));
+    failures.note_disk_change(&utf8(other.join("src").join("y.bt")));
+    assert!(
+        failures.gave_up_on(&root),
+        "build output, or a source file elsewhere, does not lift it"
+    );
+    failures.note_disk_change(&utf8(root.join("src").join("a.bt")));
+    assert!(!failures.gave_up_on(&root), "a source file under it does");
+
+    let mut failures = given_up();
+    failures.note_disk_change(&utf8(other.join("beamtalk.toml")));
+    assert!(!failures.gave_up_on(&root), "any manifest change does");
+
+    // A save goes through `did_save`.
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    *backend.root_preload_failures.lock_recover() = given_up();
+    fs::create_dir_all(root.join("src")).expect("src");
+    let saved = root.join("src").join("a.bt");
+    fs::write(&saved, "Object subclass: A\n").expect("a");
+    backend
+        .did_save(tower_lsp::lsp_types::DidSaveTextDocumentParams {
+            text_document: tower_lsp::lsp_types::TextDocumentIdentifier {
+                uri: Url::from_file_path(&saved).expect("uri"),
+            },
+            text: None,
+        })
+        .await;
+    assert!(
+        !backend
+            .root_preload_failures
+            .lock_recover()
+            .gave_up_on(&root),
+        "saving a file under it does"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&other);
 }

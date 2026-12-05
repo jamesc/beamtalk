@@ -167,6 +167,71 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
         && *package == b.package
 }
 
+/// What [`ProjectIndex::file_interface_name_changes`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InterfaceNameChanges {
+    /// A name the baseline lacks appeared.
+    pub added: bool,
+    /// A name the baseline has disappeared.
+    pub removed: bool,
+}
+
+/// The kinds of name [`interface_names`] collects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum NameKind {
+    Class,
+    Selector,
+    ClassSelector,
+    Alias,
+    Protocol,
+    ProtocolSelector,
+    ProtocolClassSelector,
+}
+
+/// Every name an interface exports, as `(kind, owner, name)`; `owner` is the
+/// class or protocol a selector belongs to, empty otherwise.
+fn interface_names<'a>(
+    classes: impl Iterator<Item = &'a beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
+    aliases: impl Iterator<Item = &'a EcoString>,
+    protocols: impl Iterator<Item = &'a ProtocolInfo>,
+) -> HashSet<(NameKind, &'a str, &'a str)> {
+    let mut names = HashSet::new();
+    for class in classes {
+        names.insert((NameKind::Class, "", class.name.as_str()));
+        for m in &class.methods {
+            names.insert((NameKind::Selector, class.name.as_str(), m.selector.as_str()));
+        }
+        for m in &class.class_methods {
+            names.insert((
+                NameKind::ClassSelector,
+                class.name.as_str(),
+                m.selector.as_str(),
+            ));
+        }
+    }
+    for alias in aliases {
+        names.insert((NameKind::Alias, "", alias.as_str()));
+    }
+    for protocol in protocols {
+        names.insert((NameKind::Protocol, "", protocol.name.as_str()));
+        for m in &protocol.methods {
+            names.insert((
+                NameKind::ProtocolSelector,
+                protocol.name.as_str(),
+                m.selector.as_str(),
+            ));
+        }
+        for m in &protocol.class_methods {
+            names.insert((
+                NameKind::ProtocolClassSelector,
+                protocol.name.as_str(),
+                m.selector.as_str(),
+            ));
+        }
+    }
+    names
+}
+
 /// Cross-file project index holding a merged class hierarchy.
 ///
 /// **DDD Context:** Language Service — Aggregate Root
@@ -909,44 +974,35 @@ impl ProjectIndex {
                 .all(|(a, b)| protocol_eq_ignoring_span(a, b))
     }
 
-    /// Whether `file`'s current interface declares a name `baseline` lacks:
-    /// a class, a type alias, a protocol, or a selector (instance or class
-    /// side) on one of its classes (BT-5731). Only additions count, so a
-    /// name parser error recovery dropped does not; a rename does (the new
-    /// name is an addition). `None` counts as exporting nothing.
+    /// Which names `file`'s current interface gained and lost relative to
+    /// `baseline` (BT-5731): classes, type aliases, protocols, and the
+    /// instance- and class-side selectors of its classes and protocols.
+    /// Nothing else (superclasses, signatures, state) counts. `None`, or a
+    /// file that is not indexed, counts as exporting nothing.
     #[must_use]
-    pub fn file_interface_adds_names(
+    pub fn file_interface_name_changes(
         &self,
         file: &Utf8PathBuf,
         baseline: Option<&FileInterface>,
-    ) -> bool {
+    ) -> InterfaceNameChanges {
         let empty = FileInterface::default();
         let base = baseline.unwrap_or(&empty);
-        let Some(view) = self.interface_view(file) else {
-            return false;
-        };
-        let has_new_selector =
-            |now: &[beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo],
-             before: &[beamtalk_core::semantic_analysis::class_hierarchy::MethodInfo]| {
-                now.iter()
-                    .any(|m| !before.iter().any(|b| b.selector == m.selector))
-            };
-        view.classes.iter().any(|class| {
-            base.classes
-                .iter()
-                .find(|b| b.name == class.name)
-                .is_none_or(|b| {
-                    has_new_selector(&class.methods, &b.methods)
-                        || has_new_selector(&class.class_methods, &b.class_methods)
-                })
-        }) || view
-            .aliases
-            .iter()
-            .any(|(name, ..)| !base.aliases.iter().any(|(b, ..)| b == *name))
-            || view
-                .protocols
-                .iter()
-                .any(|p| !base.protocols.iter().any(|b| b.name == p.name))
+        let now = self.interface_view(file).map_or_else(HashSet::new, |view| {
+            interface_names(
+                view.classes.iter().copied(),
+                view.aliases.iter().map(|(name, ..)| *name),
+                view.protocols.iter().copied(),
+            )
+        });
+        let before = interface_names(
+            base.classes.iter(),
+            base.aliases.iter().map(|(name, ..)| name),
+            base.protocols.iter(),
+        );
+        InterfaceNameChanges {
+            added: now.iter().any(|n| !before.contains(n)),
+            removed: before.iter().any(|n| !now.contains(n)),
+        }
     }
 
     /// The borrowed parts of `file`'s interface, sorted by name; shared by

@@ -863,8 +863,10 @@ impl Backend {
     ///   that exhausts it marks coverage partial for the rest of the session.
     /// * Only the new root's type cache is extracted (see
     ///   [`Self::load_type_cache`]).
-    /// * If the walk task fails, the root is unregistered again so the next
-    ///   `did_open` of one of its files retries the load.
+    /// * If the walk task fails (or the load panics), the root is
+    ///   unregistered again so the next `did_open` of one of its files
+    ///   retries the load — up to [`MAX_PRELOAD_FAILURES`] times; then not
+    ///   until a file under it changes (see [`RootPreloadFailures`]).
     /// * `did_open` awaits this inline. Spawning it would need `Backend` to
     ///   be `'static`/`Arc`-shared, which tower-lsp's `LspService` ownership
     ///   does not give us; with the incremental type cache the wait is one
@@ -919,13 +921,13 @@ impl Backend {
             Ok(loaded) => loaded,
             Err(e) => {
                 // Unregister the root so the next `did_open` under it
-                // retries, rather than finding it "known" with nothing
-                // indexed. (Its `[package]` name stays registered — harmless,
+                // retries (within the failure cap), rather than finding it
+                // "known" with nothing indexed. (Its `[package]` name stays registered — harmless,
                 // and re-set on the retry.)
                 tracing::warn!(
                     %e,
                     root = %root.display(),
-                    "package root preload walk failed; unregistering it for retry"
+                    "package root preload walk failed; unregistering it"
                 );
                 drop(unregister); // unregisters the root for retry
                 preload_guard.finish();
@@ -1570,9 +1572,10 @@ impl Drop for UnregisterRootOnDrop<'_> {
 ///
 /// A root whose load fails is retried on the next `did_open` under it until
 /// it has failed [`MAX_PRELOAD_FAILURES`] times — the startup preload's cap.
-/// After that the server gives up on it until a file under it changes on
-/// disk ([`Self::forget_under`]), so a deterministic failure does not redo
-/// the whole-root walk and republish every open file on every open.
+/// After that the server gives up on it until a source file under it is
+/// saved or changes on disk ([`Self::forget_under`]) or a manifest changes
+/// ([`Self::note_disk_change`]), so a deterministic failure does not redo the
+/// whole-root walk and republish every open file on every open.
 #[derive(Debug, Default)]
 pub(in crate::server) struct RootPreloadFailures {
     counts: HashMap<PathBuf, u32>,
@@ -1581,7 +1584,7 @@ pub(in crate::server) struct RootPreloadFailures {
 }
 
 impl RootPreloadFailures {
-    fn record_failure(&mut self, root: PathBuf) {
+    pub(in crate::server) fn record_failure(&mut self, root: PathBuf) {
         let count = self.counts.entry(root.clone()).or_insert(0);
         *count += 1;
         if *count == MAX_PRELOAD_FAILURES {
@@ -1594,7 +1597,7 @@ impl RootPreloadFailures {
         }
     }
 
-    fn gave_up_on(&self, root: &Path) -> bool {
+    pub(in crate::server) fn gave_up_on(&self, root: &Path) -> bool {
         self.counts
             .get(root)
             .is_some_and(|&n| n >= MAX_PRELOAD_FAILURES)
@@ -1608,6 +1611,18 @@ impl RootPreloadFailures {
     /// `did_open` under it tries again.
     pub(in crate::server) fn forget_under(&mut self, path: &Path) {
         self.counts.retain(|root, _| !path.starts_with(root));
+    }
+
+    /// A watched path changed on disk. A source file clears the roots
+    /// containing it (build output under `_build` does not); a manifest
+    /// clears every root, since a root's path dependencies may live outside
+    /// it.
+    pub(in crate::server) fn note_disk_change(&mut self, path: &camino::Utf8Path) {
+        if path.file_name() == Some("beamtalk.toml") {
+            self.counts.clear();
+        } else if path.extension() == Some("bt") {
+            self.forget_under(path.as_std_path());
+        }
     }
 
     /// The roots given up on since the last call.
