@@ -476,7 +476,8 @@ impl CoreErlangGenerator {
     /// Without a rest element the value must be a List or an Array of
     /// exactly `count` elements; with `...rest`, at least `count`
     /// (`beamtalk_array:destructure_fits/3`, which reads at most
-    /// `count + 1` list cells). Any other value fails the check too.
+    /// `count + 1` list cells, `count` with a rest). Any other value fails
+    /// the check too.
     fn positional_length_check_doc(
         &mut self,
         rhs_var: &str,

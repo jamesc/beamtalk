@@ -386,9 +386,10 @@ destructure (BT-5831): exactly `N` elements when `Mode` is `exact`, at least
 answers `false`, so codegen raises the same `#pattern_mismatch` a wrong length
 does.
 
-A List is walked at most `N + 1` cells, so a check over a long list costs as
-much as the elements the pattern reads, not the whole list. An improper list
-answers `false`.
+A List is walked at most `N + 1` cells (`N` for `at_least`), so a check over a
+long list costs as much as the elements the pattern reads, not the whole list.
+An improper list answers `false` when its tail lies within those cells; past
+them it is not inspected.
 """.
 -spec destructure_fits(term(), non_neg_integer(), exact | at_least) -> boolean().
 destructure_fits(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N, exact) ->
