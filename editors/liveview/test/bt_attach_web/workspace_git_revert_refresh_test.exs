@@ -169,12 +169,18 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
       {:ok, view, _html} = live(owner_conn(conn), "/")
 
       StubWorkspaceClient.set_reload_file(
-        {:ok, ["Counter"], ["Loaded, but Counter kept the old provisions of Greeting."]}
+        {:ok, ["Counter"],
+         ["Loaded, but Counter kept the old provisions of Greeting:\n  - Counter: clash"]}
       )
 
       render_hook(view, "git_revert", %{"path" => "src/counter.bt"})
 
       assert eventually(fn -> render(view) =~ "kept the old provisions of Greeting" end)
+
+      # BT-5849: a warning notice that keeps its lines, not an error.
+      html = render(view)
+      assert html =~ ~r/io-block warn">\s*<span class="io-block-msg multiline">[^<]*kept the old/
+      refute html =~ ~r/io-block err">\s*<span[^>]*>[^<]*kept the old/
     end
   end
 

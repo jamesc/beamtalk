@@ -115,6 +115,28 @@ handle_describe_contains_load_tests_op_test() ->
     Ops = maps:get(<<"ops">>, Decoded),
     ?assert(maps:is_key(<<"load-tests">>, Ops)).
 
+%% BT-5848: load-tests reports the sync's dependency activation errors with its
+%% file errors, as load-project does.
+handle_load_tests_returns_dep_errors_test() ->
+    FileErr = #{<<"path">> => <<"test/a.bt">>, <<"message">> => <<"bad">>},
+    DepErr = #{
+        <<"path">> => <<"dep_mod">>,
+        <<"kind">> => <<"dep_activation_error">>,
+        <<"message">> => <<"failed">>
+    },
+    meck:new(beamtalk_workspace_project_sync, [passthrough]),
+    meck:expect(beamtalk_workspace_project_sync, sync_project, fun(".", _Options) ->
+        {ok, #{classes => [], errors => [FileErr], dep_errors => [DepErr], summary => <<"s">>}}
+    end),
+    try
+        ?assertMatch(
+            {value, #{<<"errors">> := [FileErr, DepErr]}},
+            beamtalk_repl_ops_dev:handle_term(<<"load-tests">>, #{}, undefined, self())
+        )
+    after
+        meck:unload(beamtalk_workspace_project_sync)
+    end.
+
 %% BT-5839: load-tests returns its sync's collision warnings and the warnings
 %% its loads queued (a protocol recheck that kept a class on the old
 %% provisions), as load-project does.

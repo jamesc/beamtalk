@@ -66,13 +66,13 @@ handle_term(<<"load-project">>, Params, _Msg, SessionPid) ->
         {error, Err} ->
             {error, Err};
         {ok, Result} ->
-            DepErrors = maps:get(dep_errors, Result, []),
             %% Surface collision warnings to the load-project caller
             %% so that cross-project class collisions produce a clear
             %% diagnostic instead of silent eviction.
             Warnings = maps:get(warnings, Result, []),
-            {load_project, maps:get(classes, Result), maps:get(errors, Result) ++ DepErrors,
-                maps:get(summary, Result), Warnings}
+            {load_project, maps:get(classes, Result),
+                beamtalk_workspace_project_sync:sync_errors(Result), maps:get(summary, Result),
+                Warnings}
     end;
 handle_term(<<"load-source">>, Params, _Msg, SessionPid) ->
     Source = maps:get(<<"source">>, Params, <<>>),

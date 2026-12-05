@@ -1064,7 +1064,7 @@ defmodule BtAttachWeb.WorkspaceLive do
   defp change_kind_label(%{kind: "rename-method"} = c), do: "rename (#{c[:side] || "?"})"
   defp change_kind_label(%{kind: kind}), do: kind
 
-  # Set the active error line, clearing the other three status assigns so only
+  # Set the active error line, clearing the other status assigns so only
   # the most recent New Class / revert outcome shows in the shared status area
   # (BT-2293). Keeps the validation/error branches from leaving a stale flush
   # banner visible — the success branches already clear all four inline.
@@ -1076,9 +1076,22 @@ defmodule BtAttachWeb.WorkspaceLive do
       save_result: nil,
       save_error: message,
       flush_result: nil,
-      flush_error: nil
+      flush_error: nil,
+      reload_warning: nil
     )
   end
+
+  @doc """
+  The text of a `:warn` notice for a list of warnings (BT-5849), or nil for
+  none: one paragraph per warning, each keeping its own lines. Shown with
+  `multiline`, so a protocol recheck warning's per-class lines stay apart. A
+  reply whose warnings are not a list of texts degrades to nil, not a crash.
+  """
+  def warning_notice(warnings) when is_list(warnings) and warnings != [] do
+    if Enum.all?(warnings, &is_binary/1), do: Enum.join(warnings, "\n\n")
+  end
+
+  def warning_notice(_warnings), do: nil
 
   # The `data-confirm` prompt for the "apply rename" button (ADR 0114 Phase
   # 5, BT-3277) — mirrors "delete file"'s prompt above, worded per kind since
