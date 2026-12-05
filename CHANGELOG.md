@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- **Tooling: `workspace list` and `workspace prune` match the enclosing project for `--project <dir>`; `--nested` widens it (BT-5731, #6019).** `--project .` now resolves like a workspace records its project (the nearest `beamtalk.toml` or `.beamtalk` directory above the path), so it works from a subdirectory and no longer matches every project below a parent directory. `--nested` also matches projects at or below the directory. Behaviour change: `prune --project <path>` for a path that does not exist is an error instead of a substring match.
+
+- **Tooling: `workspace attach` states that each shell has its own session (BT-5733, #6012).** It prints one line on connect (also in `--help`) saying `x := ...` stays in that shell, and that `Workspace bind: x as: #name` shares a value with other shells.
+
+- **Tooling: the LSP bounds package-root preload retries and rechecks other files when a broken file adds a class (BT-5731, #6015).** A root whose preload keeps failing is retried up to 3 times, then you get one warning and it is not walked again until a `.bt` file under it changes or is saved, or any `beamtalk.toml` changes. Adding a class to a file that does not parse now rechecks the other open files.
+
+- **Tooling: `beamtalk fmt` keeps a comment's exact prefix and a map-pattern default's number spelling (BT-5726, #6017, #6014).** `//// banner`, `//! note` and `//-----` are no longer rewritten to `// // banner`, `// ! note` and `// -----`; `//note` is still normalised to `// note`. `#{?#port => port = 16r50}` no longer makes `fmt` refuse the file with a changed number spelling.
+
+- **Language: `Result ok:` / `Result error:` arms cover their variant only when the nested pattern matches every value (BT-5725, #6018).** `r match: [Result ok: 0 -> ...; Result error: _ -> ...]` is now a non-exhaustive-match error; add `Result ok: v` or `_`. A type pattern such as `Result ok: n :: Integer` covers the variant only when the scrutinee's type guarantees it. The `matchExhaustive:` message now lists `List` and `Result`. See `docs/beamtalk-language-features.md`.
+
+- **Runtime: an actor that overrides `printString` shows that text in the REPL, MCP `evaluate` and a release's `rpc` (BT-5649, #6003).** An actor without an override still shows `Actor(Class, pid)`, as do dead actors, timeouts and errors.
+
+- **Fix: the REPL reads piped input consistently (BT-5753, BT-5764, #6002, #6008).** With piped stdin the answer is printed on its own line after the `> ` prompt (`> \n2`, not `> 2`), and `[y/N]` confirmations and `Console readLine` prompts read from the same line reader, so `\r\n` and `\r` line endings no longer produce an empty answer or swallow later input.
+
+- **Fix: the REPL node and the detached workspace node start outside the project directory (BT-5756, BT-5757, #6009).** On Windows an epmd started by the node held the project directory open and blocked removing it. The node switches into the project first, so relative paths behave as before.
+
+- **Fix: a detached workspace node no longer inherits the caller's file descriptors (BT-5739, #6011).** This fixes an intermittent hang of a piping caller on macOS.
+
+- **Fix: the registry index swap retries on transient Windows errors (BT-5651, #6004).** A handle open in the cache no longer makes `beamtalk repl` or `beamtalk-mcp --start` fail with "Access is denied".
+
+- **Fix: release launcher `bin/<name>` signal handling, cookie length and `ping` (BT-5744, #6013).** `stop`, `ping` and `rpc` forward Ctrl-C/TERM/HUP to `erl` with or without `RELEASE_COOKIE`, then die of the signal. A `RELEASE_COOKIE` over 255 characters is refused with exit 2. `ping` against a release built before `boot_complete/0` asks `init:get_status/0` instead of failing. A WebSocket whose pre-auth slot was evicted while it authenticated is still promoted. See `docs/development/remote-access.md`.
+
+- **Fix: `install.sh` resolves `latest` from the github.com redirect, not the rate-limited API (BT-5761, #5999).** The GitHub API remains the fallback. `install.sh` also stops recording other packages' files for a bare directory entry in an older manifest (BT-5744, #6013). See `docs/beamtalk-installation.md`.
+
+- **Internal: release publishing goes only through `promote.yml` (BT-5394, #6000).** The `interim-*` jobs and the `legacy` `RELEASE_PUBLISH_MODE` are removed; any value other than `promote` still stops every publish. See `docs/development/releasing.md`.
+
 ## 0.7.0 — 2026-12-03
 
 ### Highlights
