@@ -491,6 +491,24 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
     end
   end
 
+  # Reports each `cancel_tests` with the task sending it, then holds it until
+  # the test sends that task `:go`.
+  defmodule BlockingCancelClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def cancel_tests(run) do
+      send(
+        Application.fetch_env!(:bt_attach, :test_runner_test_pid),
+        {:cancel_tests, run, self()}
+      )
+
+      receive do
+        :go -> {:ok, 1}
+      end
+    end
+  end
+
   # BT-5728: Stop is the `cancel_tests` op naming this socket's run, never a
   # signal to a workspace process.
   describe "Stop (BT-5728)" do
@@ -544,6 +562,36 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
 
       refute_receive {:cancel_tests, _}, 100
       assert socket.assigns.tests_error == nil
+    end
+
+    # A -> B -> C: C waits for the latest cancel (B's), so that one must not
+    # end before A's has, or A could still be running when C is sent.
+    test "each cancel ends only after the one before it, so a new run waits for all" do
+      Application.put_env(:bt_attach, :workspace_client, BlockingCancelClient)
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", first}, 1_000
+      run_2 = socket.assigns.test_op_run
+
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, ^run_2, second}, 1_000
+      assert socket.assigns.test_cancel == second
+
+      # The second cancel is answered but the first is not: it must wait.
+      ref = Process.monitor(second)
+      send(second, :go)
+      refute_receive {:DOWN, ^ref, _, _, _}, 100
+
+      send(first, :go)
+      assert_receive {:DOWN, ^ref, _, _, _}, 1_000
+
+      # Stop chains on the same way.
+      run_3 = socket.assigns.test_op_run
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
+      assert_receive {:cancel_tests, ^run_3, third}, 1_000
+      assert socket.assigns.test_cancel == third
+      send(third, :go)
     end
 
     test "a new run stops the one still going, even if its own task never runs" do

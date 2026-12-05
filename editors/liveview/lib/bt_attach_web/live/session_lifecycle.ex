@@ -216,6 +216,9 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # BT-5728: the id the running `:test_op` run carries to the workspace;
       # Stop names it in the `cancel_tests` op.
       |> assign(:test_op_run, nil)
+      # BT-5728: the latest `cancel_tests` task, which ends only after every
+      # earlier one; a new run waits for it before it is sent.
+      |> assign(:test_cancel, nil)
       # BT-2599: a transient flag for the off-socket `:test_discover` catalogue
       # discovery — true only while a partial-load re-discovery is in flight so
       # `TestRunner.handle_async(:test_discover, …)` keeps the partial-load

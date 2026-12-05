@@ -420,10 +420,13 @@ defmodule BtAttachWeb.Live.TestRunner do
     run = new_run_id()
     # A run still going is stopped first. The cancel is started here, in its
     # own unlinked task, so a later replace or Stop that kills the new run's
-    # task cannot lose it; the new run's task waits for it before sending, so
-    # the two requests are ordered and never overlap on the workspace. Nothing
-    # here blocks the socket.
-    cancel = cancel_previous_run(socket)
+    # task cannot lose it. Each cancel task ends only after the one before it
+    # (`test_cancel`), so waiting for the latest waits for them all: the new
+    # run's task waits for it before sending, so no earlier run, however many
+    # replaces back, still overlaps it on the workspace. Nothing here blocks the
+    # socket.
+    socket = cancel_previous_run(socket)
+    cancel = socket.assigns[:test_cancel]
 
     socket
     |> assign(
@@ -436,16 +439,18 @@ defmodule BtAttachWeb.Live.TestRunner do
     |> start_async(:test_op, fn -> run_op(op, run, cancel) end)
   end
 
-  # Start the cancel of the run still going, if any: its task pid, or nil.
+  # Start the cancel of the run still going, if any, and keep its task pid in
+  # `test_cancel`.
   defp cancel_previous_run(socket) do
     case socket.assigns[:test_op_run] do
       prev when is_binary(prev) ->
         ctx = RequestContext.build(socket)
-        {:ok, pid} = Task.start(fn -> cancel_run(prev, ctx) end)
-        pid
+        pending = socket.assigns[:test_cancel]
+        {:ok, pid} = Task.start(fn -> cancel_run(prev, ctx, pending) end)
+        assign(socket, test_cancel: pid)
 
       _ ->
-        nil
+        socket
     end
   end
 
@@ -454,22 +459,26 @@ defmodule BtAttachWeb.Live.TestRunner do
   # (`cancel`, or nil) to finish, then send the new run. Public only so a test
   # can check the order.
   def run_op(op, run, cancel) do
-    if is_pid(cancel) do
-      ref = Process.monitor(cancel)
-
-      receive do
-        {:DOWN, ^ref, :process, ^cancel, _} -> :ok
-      end
-    end
-
+    await_down(cancel)
     op.(run)
   end
+
+  # Wait for `pid` (or nil) to end.
+  defp await_down(pid) when is_pid(pid) do
+    ref = Process.monitor(pid)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _} -> :ok
+    end
+  end
+
+  defp await_down(nil), do: :ok
 
   # Stop: stop the run on the workspace, drop the task, and say so. A no-op
   # when nothing is running.
   defp stop_test_op(%{assigns: %{tests_running: true}} = socket) do
     socket
-    |> cancel_workspace_run()
+    |> cancel_previous_run()
     |> cancel_async(:test_op, :cancelled)
     |> assign(
       tests_running: false,
@@ -482,25 +491,17 @@ defmodule BtAttachWeb.Live.TestRunner do
 
   defp stop_test_op(socket), do: socket
 
-  # The run/load is a workspace call that outlives its task: cancelling the task
-  # alone would leave it running for up to 10 minutes. The `cancel_tests` op
-  # stops it on the workspace, or keeps it from starting if the request has
-  # not got there yet (BT-5728). The call goes off the socket process, since a
-  # slow or wedged workspace is when Stop is used and nothing here needs its
-  # answer: the pane is freed at once, the next run gets a fresh id, and the
-  # workspace records the stop marker whenever the call lands. A failed stop is
-  # logged, never raised.
-  defp cancel_workspace_run(socket) do
-    case socket.assigns[:test_op_run] do
-      run when is_binary(run) ->
-        ctx = RequestContext.build(socket)
-        Task.start(fn -> cancel_run(run, ctx) end)
-
-      _ ->
-        :ok
-    end
-
-    socket
+  # The body of a cancel task. The run/load is a workspace call that outlives
+  # its task: cancelling the task alone would leave it running for up to 10
+  # minutes. The `cancel_tests` op stops it on the workspace, or keeps it from
+  # starting if the request has not got there yet (BT-5728). It goes off the
+  # socket process, since a slow or wedged workspace is when Stop is used and
+  # nothing here needs its answer. A failure is logged, never raised. The task
+  # then waits for the cancel before it (`pending`, or nil), so it ends only
+  # once every earlier run has been stopped.
+  defp cancel_run(run, ctx, pending) do
+    cancel_run(run, ctx)
+    await_down(pending)
   end
 
   # Send `cancel_tests` for `run`; a failure is logged, never raised.
