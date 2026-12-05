@@ -167,6 +167,23 @@ If the expression produces no stdout, the response is a single message (unchange
  "status": ["done"]}
 ```
 
+**Trace mode (`trace: true`):**
+
+With `"trace": true` the reply carries one step per top-level statement, each
+with its source and value, in place of `value`. Output streams as `out` chunks
+exactly as for a plain eval; errors and `Program exit:` replies are unchanged.
+
+```json
+{"op": "eval", "id": "msg-002", "code": "x := 3. x + 1", "trace": true}
+{"id": "msg-002", "steps": [{"src": "x := 3", "value": 3},
+                            {"src": "x + 1", "value": 4}], "status": ["done"]}
+```
+
+The WebSocket handler serves `eval` through the same op handler
+(`beamtalk_repl_ops_eval`, via `beamtalk_repl_ops:dispatch_async/5`) and the
+same encoder as the term path dist-attached clients use, so `trace` and every
+other parameter mean the same on both (BT-5728).
+
 **Interactive input (stdin, BT-698):**
 
 When the evaluated expression calls `io:get_line` or similar input functions, the server sends a `need-input` status and the client can provide input via the `stdin` operation:
@@ -968,7 +985,7 @@ distribution-attached caller never calls it and never sees JSON.
 |----------|-----|
 | `beamtalk_repl_ops:request(Op, Params, SessionPid)` | **The entry point for a distribution-attached caller.** Builds the request and dispatches it; returns an `op_result()`. |
 | `beamtalk_repl_ops:dispatch(Op, Params, Msg, SessionPid)` | What `request/3` calls, and what the WebSocket handlers call with the `protocol_msg()` they decoded from a frame. Not for a remote caller: it needs the `protocol_msg()` record. |
-| `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup` and registers the id; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. A session is not an op: it exists before any op can run in it. |
+| `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup`; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. It does **not** register the id in `beamtalk_session_table`, the table `resume`, `close` with a `session` field and `Session withId:` look ids up in: the WebSocket handler inserts that row itself once the session has started (`beamtalk_ws_handler:create_session/3`). Nothing registers a distribution-attached caller's session, so a LiveView session is private to its front (which keeps its own id → pid registry) and those lookups do not find it. A session is not an op: it exists before any op can run in it. |
 | `beamtalk_repl_ops:attach_session(SessionPid, OwnerPid)` | **Attach an owner** (BT-5202): the shell monitors `OwnerPid` and never idles out while one is attached. Returns `ok`, `gone` (the shell stopped first) or `timeout` (a busy shell did not answer in 5 s; it is alive, keep it). |
 | `beamtalk_repl_ops:session_bindings(SessionPid)` | **Read the live bindings** (BT-5202): `{ok, #{atom() => term()}}` or `{error, #beamtalk_error{}}`. A term-only API, not a wire op (BT-2369 removed the `bindings` op; other surfaces read them with `eval`). |
 | `beamtalk_repl_ops:render(Kind, Term)` | The one rendering function: display text for a live term or an error (see below). |
@@ -1020,12 +1037,12 @@ contract; the table gives the shape per operation family.
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
-| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, pid}`; the wire carries `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
-| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, Classes, Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
+| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id}`: every session under `beamtalk_session_sup`, a LiveView one included; the wire carries the same `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
+| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries}` · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, [Row]}` |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, map()}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`
@@ -1038,6 +1055,48 @@ type. Three rules hold across families:
   lists, binaries, numbers, booleans, `null`); it is the same value the WebSocket
   frame carries, with no inspect-string round trip.
 * `Output` is captured stdout as a `binary()`; `Warnings` is a list.
+
+#### Inner shapes
+
+The tag and arity say which term an op returns; this table says what is inside
+the maps a client pattern-matches: `SessionMeta`, `ActorMeta`, `LoadedClass`,
+`TestResult` and its `TestEntry` rows (the LiveView front matches `ActorMeta`'s
+`class` and `pid_text`, and reads every `TestResult` and `TestEntry` key below).
+Keys are atoms. A key whose *Present* column starts with "always" is in every
+map of that shape; any other key is present only in the case the row names. A
+client ignores a key it does not know. Where the wire differs, the row says so.
+
+`beamtalk_repl_op_term_contract_tests:inner_shapes_match_doc_test_/0` reads this
+table and checks live replies from `request/3` against it: every key a reply
+carries is listed, every "always" key is present, every listed key occurs, and
+every value has the listed type.
+
+<!-- term-shapes:begin -->
+| Shape | Key | Type | Present |
+|-------|-----|------|---------|
+| `SessionMeta` | `id` | `binary()` | always: the protocol session id (see `start_session/2` above for which ids `resume` accepts) |
+| `ActorMeta` | `pid` | `pid()` | always: the live pid; the wire sends it as text |
+| `ActorMeta` | `class` | `atom()` | always |
+| `ActorMeta` | `module` | `atom()` | always: the class's backing module, `undefined` when the class is not loaded |
+| `ActorMeta` | `spawned_at` | `integer() \| null` | always: seconds since the epoch, `null` for an actor that never wrote a start time (a `native:` actor) |
+| `ActorMeta` | `system` | `boolean()` | always: `true` for an actor the runtime started (`Transcript`); the wire carries the key only when `true` |
+| `ActorMeta` | `pid_text` | `binary()` | always: the pid as the workspace node prints it (`<0.123.0>`); not on the wire, whose `pid` is this text |
+| `LoadedClass` | `name` | `string()` | always: a charlist; the wire's `classes` list carries it as a string |
+| `LoadedClass` | `superclass` | `string()` | always: a charlist; not on the wire |
+| `TestResult` | `'$beamtalk_class'` | `'TestResult'` | always: the value-object tag; not on the wire |
+| `TestResult` | `total` | `non_neg_integer()` | always |
+| `TestResult` | `passed` | `non_neg_integer()` | always |
+| `TestResult` | `failed` | `non_neg_integer()` | always |
+| `TestResult` | `skipped` | `non_neg_integer()` | always |
+| `TestResult` | `duration` | `float()` | always: seconds |
+| `TestResult` | `tests` | `[TestEntry]` | always |
+| `TestEntry` | `name` | `atom()` | always: the test selector (the class name for the synthetic entry of a class whose test worker crashed) |
+| `TestEntry` | `class` | `atom()` | for a test method's entry; absent on the synthetic entry of a crashed class worker |
+| `TestEntry` | `status` | `pass \| fail \| skip` | always; the wire sends it as a string |
+| `TestEntry` | `error` | `binary()` | when `status` is `fail`: the failure message |
+| `TestEntry` | `frames` | `[map()]` | when a failing test method's stack was captured; not on the wire |
+| `TestEntry` | `reason` | `binary() \| {beamtalk_string, binary()}` | when `status` is `skip`: the skip reason. A `skip:` sent from Beamtalk currently gives the tagged form, holding the reason's `printString` (quotes included), and the wire then carries that tuple's `~tp` text; this is a known bug (BT-5806), not the contract, so a client accepts both forms until it is fixed |
+<!-- term-shapes:end -->
 
 ### Errors
 
@@ -1083,9 +1142,9 @@ The remote helpers LiveView used before (`beamtalk_repl_protocol:decode/get_para
 ### What is stable and what is internal
 
 **Stable:** the `request/3` signature and its flat-params rule; the result tags and
-arities above; the `#beamtalk_error{}` tag, field order and the `kind`
-discriminator; the `render/2` modes; the live-pid guarantee for `Value` and
-`inspect`.
+arities above, and the keys, types and presence of the inner shapes; the
+`#beamtalk_error{}` tag, field order and the `kind` discriminator; the `render/2`
+modes; the live-pid guarantee for `Value` and `inspect`.
 
 **Internal, do not depend on it:** `dispatch/4`'s `protocol_msg()` argument; the
 op handler modules (`beamtalk_repl_ops_*`) and their `handle_term/4`; `details`
