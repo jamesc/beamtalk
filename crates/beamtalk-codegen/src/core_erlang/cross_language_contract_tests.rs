@@ -255,9 +255,8 @@ fn rpc_scan_reads_arity_wrappers_and_skips_otp_and_definitions() {
 // ── Beamtalk expression templates ───────────────────────────────────────
 
 /// Sources whose Rust builds Beamtalk expressions for the workspace: the MCP,
-/// CLI and LSP crates, and `tool_expr.rs`, the builders (`rename_class_expr`,
-/// `remove_selector_expr`, …) that the MCP server and the CLI's meta-commands
-/// share.
+/// CLI and LSP crates, and `tool_expr.rs`, the builders (`precheck_method_expr`,
+/// `flush_expr`) that the MCP server and the LSP share.
 const TEMPLATE_SOURCES: [&str; 4] = [
     "crates/beamtalk-mcp/src",
     "crates/beamtalk-cli/src",
@@ -409,10 +408,10 @@ fn sent_selectors(root: &Path) -> Vec<(String, String)> {
 }
 
 /// Whether `sel` is one keyword that a declared selector contains after its
-/// first. `tool_expr` builds a send in two steps (`flush_expr(filter)`, then
-/// `"{} confirmDestructive: true"`), so the second literal holds only the tail
-/// of `flush:confirmDestructive:`. A single keyword is read as such a tail
-/// when no selector is declared under that exact name.
+/// first. A template that builds a send in two steps (an expression, then
+/// `"{} confirmDestructive: true"`) leaves only the tail of
+/// `flush:confirmDestructive:` in its second literal. A single keyword is read
+/// as such a tail when no selector is declared under that exact name.
 fn continues_a_declared_selector(sel: &str, declared: &BTreeSet<String>) -> bool {
     let is_one_keyword = sel.ends_with(':') && sel.matches(':').count() == 1;
     is_one_keyword
@@ -442,9 +441,10 @@ fn every_selector_the_mcp_cli_and_lsp_send_is_declared_in_the_stdlib() {
         // tool, the CLI REPL and LiveView send the `flush` op (BT-5204, BT-5206).
         "flush:",
         "recheckImage",
-        "removeFromSystem",
-        "renameTo:",
-        "renameSelector:to:",
+        // `removeFromSystem`, `renameTo:`, `renameSelector:to:` and
+        // `removeSelector:` are no longer sent by any template: every surface
+        // sends the `remove-class`, `rename-class`, `rename-method` and
+        // `remove-method` ops (BT-5728, BT-5802).
         "help:",
         "help:selector:",
         "classes:",

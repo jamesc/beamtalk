@@ -1011,6 +1011,50 @@ encode_error_5_test() ->
     ?assert(is_binary(maps:get(<<"error">>, Decoded))),
     ?assertEqual(<<"check syntax">>, maps:get(<<"hint">>, Decoded)).
 
+%%% BT-5802: an error reply carries its `#beamtalk_error{}` kind as
+%%% `error_kind`, whatever shape the reason arrives in, so a client can tell
+%%% `selector_not_found` from other refusals without matching the text.
+
+error_kind_of(Reason) ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(
+        <<"{\"op\":\"remove-method\",\"id\":\"k1\",\"session\":\"s\"}">>
+    ),
+    {ok, Decoded} = beamtalk_repl_json:parse_json(beamtalk_repl_json:encode_error(Reason, Msg)),
+    maps:get(<<"error_kind">>, Decoded, absent).
+
+encode_error_carries_the_error_kind_test() ->
+    Err = beamtalk_error:new(selector_not_found, 'Counter'),
+    ?assertEqual(<<"selector_not_found">>, error_kind_of(Err)),
+    %% A raised exception object and an eval error carry it too.
+    ?assertEqual(
+        <<"selector_not_found">>,
+        error_kind_of(#{'$beamtalk_class' => 'RuntimeError', error => Err})
+    ),
+    ?assertEqual(
+        <<"selector_not_found">>,
+        error_kind_of({eval_error, error, #{'$beamtalk_class' => 'RuntimeError', error => Err}})
+    ).
+
+encode_error_kind_survives_the_other_encoders_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(
+        <<"{\"op\":\"eval\",\"id\":\"k2\",\"session\":\"s\"}">>
+    ),
+    Err = beamtalk_error:new(class_not_found, 'Counter'),
+    {ok, D4} = beamtalk_repl_json:parse_json(
+        beamtalk_repl_json:encode_error(Err, Msg, <<"out">>, [])
+    ),
+    ?assertEqual(<<"class_not_found">>, maps:get(<<"error_kind">>, D4)),
+    {ok, D5} = beamtalk_repl_json:parse_json(
+        beamtalk_repl_json:encode_error(Err, Msg, <<>>, [], #{<<"hint">> => <<"h">>})
+    ),
+    ?assertEqual(<<"class_not_found">>, maps:get(<<"error_kind">>, D5)),
+    ?assertEqual(<<"h">>, maps:get(<<"hint">>, D5)).
+
+%% A reason that is not structured is still reduced to one, so its reply names
+%% a kind.
+encode_error_kind_of_an_unstructured_reason_test() ->
+    ?assert(is_binary(error_kind_of(some_error))).
+
 %%% ============================================================================
 %%% term_to_json_future_pid/1 completed path (line 383)
 %%% ============================================================================

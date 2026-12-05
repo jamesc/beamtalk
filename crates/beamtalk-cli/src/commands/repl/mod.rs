@@ -610,6 +610,31 @@ fn flush_and_display(
     }
 }
 
+/// Send a structural refactor meta-command's op (`remove-method`,
+/// `remove-class`, `rename-class`, `rename-method`; BT-5802) and show the
+/// result: a refused request as an error, a success as one summary line, and
+/// any `ChangeLog` entry that could not be recorded as a warning on stderr.
+/// Sent once: a resend after a dropped connection could refuse a change that
+/// already landed.
+fn refactor_and_display(
+    client: &mut ReplClient,
+    refactor: &beamtalk_cli::repl_meta_commands::ReplRefactor,
+) {
+    match client.send_request_once(&refactor.request()) {
+        Ok(response) if response.is_error() => {
+            display_eval_response(&response, client.raw_mfa());
+        }
+        Ok(response) => {
+            let value = response.value.as_ref();
+            println!("{}", refactor.summary(value));
+            for warning in beamtalk_repl_protocol::changelog_warnings(value) {
+                eprintln!("Warning: {warning}");
+            }
+        }
+        Err(e) => eprintln!("Error: {e}"),
+    }
+}
+
 fn display_flush_response(response: &ReplResponse, raw_mfa: bool) {
     if response.is_error() {
         display_eval_response(response, raw_mfa);

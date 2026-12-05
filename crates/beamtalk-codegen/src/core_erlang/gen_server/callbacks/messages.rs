@@ -58,6 +58,22 @@ impl CoreErlangGenerator {
         )
     }
 
+    /// BT-5842: a callback a new message starts (`handle_call/3`,
+    /// `handle_cast/2`, a `Server`'s `handle_info/2`) first drops the session
+    /// author the previous message carried in, then runs `body` under
+    /// [`Self::pending_actions_wrap`]. Only a message whose propagated context
+    /// carries an author sets it again, so an edit records the author of the
+    /// message that caused it, never an earlier one's. `handle_continue/2`
+    /// is not wrapped: a `continueWith:` step keeps the queuing message's
+    /// author.
+    pub(super) fn message_callback_wrap(body: Document<'static>) -> Document<'static> {
+        bind(
+            leaf::var("_AuthorCleared"),
+            form::call("beamtalk_actor", "clear_propagated_author", []),
+            Self::pending_actions_wrap(body),
+        )
+    }
+
     /// BT-3968: `handle_call/3`'s dispatch behind the mailbox-boundary guard
     /// (`beamtalk_actor:mailbox_continuation_check/2`). `self continueWith:`
     /// is a direct in-process send and never arrives through the mailbox, so
@@ -266,7 +282,7 @@ impl CoreErlangGenerator {
             form::fun_def(
                 "handle_cast",
                 [leaf::var("Msg"), leaf::var("State")],
-                Self::pending_actions_wrap(case_block(
+                Self::message_callback_wrap(case_block(
                     leaf::var("Msg"),
                     [
                         // Wire-tagged remote fire-and-forget cast (ADR 0126
@@ -372,7 +388,7 @@ impl CoreErlangGenerator {
             form::fun_def(
                 "handle_call",
                 [leaf::var("Msg"), leaf::var("From"), leaf::var("State")],
-                Self::pending_actions_wrap(case_block(
+                Self::message_callback_wrap(case_block(
                     leaf::var("Msg"),
                     [
                         // Wire-tagged remote call (ADR 0126 §5.1) — decode via
@@ -723,6 +739,8 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// 'handle_info'/2 = fun (Msg, State) ->
+    ///     let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
+    ///     %% (pending-actions wrap elided)
     ///     case call 'beamtalk_actor':'handle_linked_exit'(Msg, State) of
     ///         <'pass'> when 'true' ->
     ///             case call 'Module':'safe_dispatch'('handleInfo:', [Msg], State) of
@@ -781,7 +799,7 @@ impl CoreErlangGenerator {
                 form::fun_def(
                     "handle_info",
                     [leaf::var("Msg"), leaf::var("State")],
-                    Self::pending_actions_wrap(Self::linked_exit_intercept_doc(
+                    Self::message_callback_wrap(Self::linked_exit_intercept_doc(
                         dispatch_body,
                         hook_arm,
                         has_hook,

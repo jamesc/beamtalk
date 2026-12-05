@@ -260,14 +260,76 @@ async fn remove_method_dispatches_the_remove_method_op() {
     assert!(call_text(&result).contains("Method Counter>>#increment removed"));
 }
 
-/// `if_absent` is Beamtalk code, so that form still evaluates
-/// `removeSelector:ifAbsent:`.
+/// BT-5802: with `if_absent` the removal is still the `remove-method`
+/// operation; a `selector_not_found` reply evaluates the fallback code on its
+/// own and answers its value. Nothing builds `removeSelector:ifAbsent:`.
 #[tokio::test]
-async fn remove_method_with_if_absent_evaluates_the_fallback_form() {
+async fn remove_method_with_if_absent_sends_the_op_then_evaluates_the_fallback() {
     let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
-        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
-        if req["op"] == "eval" && code == "Counter removeSelector: #increment ifAbsent: [nil]" {
-            serde_json::json!({"value": "nil"})
+        match (req["op"].as_str(), req.get("code").and_then(|v| v.as_str())) {
+            (Some("remove-method"), _)
+                if req["class"] == "Counter" && req["selector"] == "bogus" =>
+            {
+                serde_json::json!({
+                    "status": ["done", "error"],
+                    "error": "Counter does not define #bogus locally",
+                    "error_kind": "selector_not_found"
+                })
+            }
+            (Some("eval"), Some("[\"not found\"\n] value")) => serde_json::json!({"value": "\"not found\""}),
+            _ => serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")}),
+        }
+    }))
+    .await;
+    let result = mcp
+        .remove_method(Parameters(RemoveMethodParams {
+            class: "Counter".to_string(),
+            selector: "bogus".to_string(),
+            if_absent: Some("\"not found\"".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(
+        call_text(&result).contains("not found"),
+        "{}",
+        call_text(&result)
+    );
+}
+
+/// A blank `if_absent` is an empty block (answering nil), as `ifAbsent: []`
+/// was, instead of an empty expression.
+#[tokio::test]
+async fn remove_method_with_blank_if_absent_answers_nil() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
+        match (req["op"].as_str(), req.get("code").and_then(|v| v.as_str())) {
+            (Some("remove-method"), _) => serde_json::json!({
+                "status": ["done", "error"],
+                "error": "Counter does not define #bogus locally",
+                "error_kind": "selector_not_found"
+            }),
+            (Some("eval"), Some("[\n] value")) => serde_json::json!({"value": "nil"}),
+            _ => serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")}),
+        }
+    }))
+    .await;
+    let result = mcp
+        .remove_method(Parameters(RemoveMethodParams {
+            class: "Counter".to_string(),
+            selector: "bogus".to_string(),
+            if_absent: Some(String::new()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+}
+
+/// A removal that succeeds never evaluates `if_absent`.
+#[tokio::test]
+async fn remove_method_with_if_absent_skips_the_fallback_when_removed() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
+        if req["op"] == "remove-method" {
+            serde_json::json!({"value": {"class": "Counter", "selector": "increment", "side": "instance"}})
         } else {
             serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")})
         }
@@ -282,6 +344,35 @@ async fn remove_method_with_if_absent_evaluates_the_fallback_form() {
         .await
         .unwrap();
     assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("Method Counter>>#increment removed"));
+}
+
+/// Any refusal other than an absent selector is the tool's error, fallback or
+/// not: `if_absent` answers `selector_not_found` only.
+#[tokio::test]
+async fn remove_method_with_if_absent_reports_other_refusals() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
+        if req["op"] == "remove-method" {
+            serde_json::json!({
+                "status": ["done", "error"],
+                "error": "Class not found: Nope",
+                "error_kind": "class_not_found"
+            })
+        } else {
+            serde_json::json!({"value": "fallback ran"})
+        }
+    }))
+    .await;
+    let result = mcp
+        .remove_method(Parameters(RemoveMethodParams {
+            class: "Nope".to_string(),
+            selector: "bogus".to_string(),
+            if_absent: Some("nil".to_string()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(!call_text(&result).contains("fallback ran"));
 }
 
 #[tokio::test]

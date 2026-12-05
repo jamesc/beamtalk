@@ -24,6 +24,33 @@ where
     Option::<Vec<T>>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
+/// The `ChangeLog` warnings an editing op's `{value, Map}` reply carries in
+/// `value.warnings` (`save-method`, `save-class`, `remove-method`,
+/// `remove-class`, `rename-class`, `rename-method`): an entry that could not be
+/// recorded, so a later `flush` will not write it. Empty when there are none.
+#[must_use]
+pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
+    value
+        .and_then(|v| v.get("warnings"))
+        .and_then(serde_json::Value::as_array)
+        .map(|ws| ws.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// The expression an `ifAbsent` fallback evaluates (BT-5802): MCP
+/// `remove_method`'s `if_absent` and the LSP `beamtalk.removeMethod`'s third
+/// argument, run on their own after a [`ReplResponse::is_selector_not_found`]
+/// reply. The code is the body of a block that is sent `value`, as it was
+/// the body of the `ifAbsent: [...]` block before: it keeps block scoping and
+/// block `^`, and a blank or comment-only body answers `nil` rather than being
+/// refused as an empty expression. The block closes on a line of its own so a
+/// trailing `//` comment in the code cannot swallow the `]`. The code is the
+/// caller's Beamtalk by design; no name is spliced in.
+#[must_use]
+pub fn if_absent_expression(code: &str) -> String {
+    format!("[{code}\n] value")
+}
+
 /// JSON response from the REPL backend.
 ///
 /// Supports both the legacy format (`type` field) and the current protocol
@@ -84,6 +111,14 @@ pub struct ReplResponse {
     /// Error message (current protocol).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+
+    /// The error's kind on an error reply (BT-5802): the `#beamtalk_error{}`
+    /// kind, such as `selector_not_found` or `class_not_found`, so a client
+    /// can tell refusals apart without matching [`Self::error`]'s text. An
+    /// unrecognised reason is the generic `internal_error`. Absent from
+    /// servers that predate it. Read it through [`Self::error_kind`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<String>,
 
     /// The raised exception's complete stack, innermost first (error
     /// responses, ADR 0139 decision 4). Every frame carries both forms and a
@@ -242,6 +277,26 @@ impl ReplResponse {
         self.errors
             .iter()
             .find_map(|e| e.get("message").and_then(serde_json::Value::as_str))
+    }
+
+    /// The kind of the error this reply carries (BT-5802), e.g.
+    /// `selector_not_found`: `None` on a success and on an error the server
+    /// sent no kind for.
+    #[must_use]
+    pub fn error_kind(&self) -> Option<&str> {
+        if self.is_error() {
+            self.error_kind.as_deref()
+        } else {
+            None
+        }
+    }
+
+    /// Whether this is a `selector_not_found` refusal (BT-5802): the
+    /// `remove-method` reply an `ifAbsent:` fallback answers, which MCP's
+    /// `remove_method` and the LSP's `beamtalk.removeMethod` both run on it.
+    #[must_use]
+    pub fn is_selector_not_found(&self) -> bool {
+        self.error_kind() == Some("selector_not_found")
     }
 
     /// Get the result value as a formatted string.
@@ -624,6 +679,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn changelog_warnings_reads_value_warnings() {
+        let value = serde_json::json!({"path": "src/x.bt", "warnings": ["w1", "w2"]});
+        assert_eq!(changelog_warnings(Some(&value)), vec!["w1", "w2"]);
+        assert!(changelog_warnings(Some(&serde_json::json!({"path": "p"}))).is_empty());
+        assert!(changelog_warnings(None).is_empty());
+    }
+
+    #[test]
+    fn if_absent_expression_is_a_block_closed_on_its_own_line() {
+        assert_eq!(if_absent_expression(""), "[\n] value");
+        assert_eq!(if_absent_expression("// none"), "[// none\n] value");
+        assert_eq!(if_absent_expression("\"gone\""), "[\"gone\"\n] value");
+    }
+
     /// The serialised top-level key set of `ReplResponse` is the `rust_keys`
     /// list in `tests/repl-protocol/response_keys.json`, which the Erlang
     /// encoders are checked against in `beamtalk_repl_protocol_tests`. The
@@ -643,6 +713,7 @@ mod tests {
             output: Some(String::new()),
             message: Some(String::new()),
             error: Some(String::new()),
+            error_kind: Some(String::new()),
             frames: Some(vec![]),
             classes: Some(vec![]),
             class_list: Some(vec![]),

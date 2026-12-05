@@ -8,6 +8,7 @@
     "core_erlang",
     "docs",
     "error",
+    "error_kind",
     "errors",
     "exit_code",
     "frames",

@@ -144,10 +144,8 @@ fn try_method_expr_compiles_ephemeral_patch() {
     );
 }
 
-// `precheck_method_expr`, `remove_method_expr`,
-// `remove_method_if_absent_expr`, and `flush_expr`/`FlushFilter` are
-// defined in `beamtalk_core::tool_expr` and golden-tested
-// there — that suite is the single source of truth both this crate and
+// `precheck_method_expr` and `flush_expr`/`FlushFilter` are defined in
+// `beamtalk_core::tool_expr` and golden-tested there — that suite is the single source of truth both this crate and
 // `beamtalk-lsp` call into, so there is nothing left to re-test here.
 
 // --- compute_doc_method_categories ---

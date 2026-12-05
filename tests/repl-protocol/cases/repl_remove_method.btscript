@@ -4,13 +4,13 @@
 // E2E test for the `:remove-method <Class> <selector>` REPL meta-command
 // (ADR 0112 Phase 4, BT-3189).
 //
-// This CLI-side alias desugars to the Beamtalk expression:
-//   :remove-method <Class> <selector>   →   <Class> removeSelector: #<selector>
+// The command sends the `remove-method` op (BT-5802), the class and selector
+// as params — the primitive behind `Behaviour>>removeSelector:`:
+//   :remove-method <Class> <selector>   →   remove-method {class, selector}
 //
-// The test verifies the alias dispatches through to the underlying
-// `Behaviour>>removeSelector:` primitive and that the method is actually gone
-// afterward. Primitive semantics (extension resolution, inherited-method
-// re-exposure, error shape) are covered separately in the Erlang EUnit suite
+// The test verifies the command reaches that primitive, prints its summary,
+// and that the method is actually gone afterward. Primitive semantics
+// (extension resolution, inherited-method re-exposure, error shape) are covered separately in the Erlang EUnit suite
 // (BT-3186).
 //
 // IMPORTANT: meta-commands are dispatched by the REPL/test harness only when
@@ -38,11 +38,9 @@ d increment
 d triple
 // => 3
 
-// :remove-method removes `triple` via `RemoveMethodDemo removeSelector: #triple`
-// (a wildcard assertion: meta-commands aren't composable, so the harness can
-// only verify the call doesn't raise an error — same pattern as :flush/:changes).
+// :remove-method removes `triple` and prints what it removed.
 :remove-method RemoveMethodDemo triple
-// => _
+// => Removed RemoveMethodDemo>>#triple
 
 // A fresh instance no longer understands `triple` — it was removed, and
 // Object (its superclass, via Actor) never defined it, so dispatch fails.
@@ -61,7 +59,23 @@ d2 increment
 // A leading `#` on the selector is also accepted (mirrors the MCP
 // `remove_method` tool's `selector` parameter).
 :remove-method RemoveMethodDemo #increment
-// => _
+// => Removed RemoveMethodDemo>>#increment
+
+// The names are params, never source (BT-5802): text after the selector is
+// part of the selector, so nothing else is evaluated. The eval form this
+// command used to send ran the second statement and removed `decrement` too.
+RemoveMethodDemo >> decrement => self.value := self.value - 1
+// => "RemoveMethodDemo>>decrement"
+
+:remove-method RemoveMethodDemo bogus. RemoveMethodDemo removeSelector: #decrement
+// => ERROR: does not define
+
+RemoveMethodDemo spawn decrement
+// => -1
+
+// An absent selector is the primitive's own refusal.
+:remove-method RemoveMethodDemo increment
+// => ERROR: RemoveMethodDemo does not define #increment locally
 
 [RemoveMethodDemo spawn increment] on: RuntimeError do: [:e | e kind]
 // => does_not_understand

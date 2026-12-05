@@ -2277,7 +2277,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "integration test"]
-    async fn test_remove_method_if_absent_returns_fallback()
+    async fn test_remove_method_absent_selector_names_its_kind()
     -> Result<(), Box<dyn std::error::Error>> {
         let (port, cookie) = test_port_and_cookie()?;
         let client = ReplClient::connect(port, &cookie, None).await?;
@@ -2287,27 +2287,25 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "class definition should succeed");
 
-        // Mirrors `remove_method_if_absent_expr("McpRemoveMethodIfAbsentTarget", "bogus", "\"not found\"")`.
+        // BT-5802: the `remove_method` tool's `if_absent` runs its fallback
+        // when the `remove-method` reply names `selector_not_found`; the reply
+        // must carry that kind on the wire.
         let resp = client
-            .evaluate_with_options(
-                "McpRemoveMethodIfAbsentTarget removeSelector: #bogus ifAbsent: [\"not found\"]",
-                false,
-            )
+            .remove_method("McpRemoveMethodIfAbsentTarget", "bogus")
             .await?;
-        assert!(!resp.is_error(), "ifAbsent: fallback should not error");
-        // BT-4167: Strings display quoted.
-        assert_eq!(resp.value_string(), "\"not found\"");
+        assert!(resp.is_error(), "removing an absent selector should error");
+        assert!(
+            resp.is_selector_not_found(),
+            "the reply names its kind: {:?}",
+            resp.error_kind()
+        );
 
-        // The defined selector still round-trips through the same shape,
-        // returning the receiver on success rather than running the fallback.
+        // A defined selector is removed, so no fallback runs.
         let resp = client
-            .evaluate_with_options(
-                "McpRemoveMethodIfAbsentTarget removeSelector: #greet ifAbsent: [\"not found\"]",
-                false,
-            )
+            .remove_method("McpRemoveMethodIfAbsentTarget", "greet")
             .await?;
         assert!(!resp.is_error());
-        assert_eq!(resp.value_string(), "McpRemoveMethodIfAbsentTarget");
+        assert!(!resp.is_selector_not_found());
 
         client.close().await;
         Ok(())
@@ -2318,7 +2316,8 @@ mod tests {
     //
     // These exercise the `remove-class` operation the `remove_class` MCP
     // tool sends (BT-5728) and the destructive flush expressions
-    // (`flush_expr_with_confirm_destructive`) against a live
+    // (`Workspace flush: ... confirmDestructive: true` /
+    // `flushIncludingDestructive`, written out here) against a live
     // workspace — the underlying `removeFromSystem` ChangeLog-logging and
     // `flushIncludingDestructive`/`confirmDestructive:` staged-delete
     // mechanics have full E2E coverage in
@@ -2567,7 +2566,7 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "removeFromSystem should succeed");
 
-        // Mirrors `flush_expr_with_confirm_destructive(FlushFilter::Class("McpFlushDestructiveTarget"), true)`.
+        // The scoped destructive flush, as `Workspace flush:confirmDestructive:`.
         // Scoped by *Symbol* (`#McpFlushDestructiveTarget`), not the bare
         // class name: `removeFromSystem` above already unbound that name, so
         // a bare identifier here would fail to evaluate (unresolved class)
@@ -2591,8 +2590,7 @@ mod tests {
             resp.error
         );
 
-        // Mirrors `flush_expr_with_confirm_destructive(FlushFilter::None, true)` — the
-        // unscoped destructive tier reaches every pending entry, including
+        // `Workspace flushIncludingDestructive` — the unscoped destructive tier reaches every pending entry, including
         // any left over from other tests in this shared workspace, so it
         // must not error even when nothing new is pending for this class.
         let resp = client

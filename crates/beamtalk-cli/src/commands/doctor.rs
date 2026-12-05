@@ -428,6 +428,10 @@ fn install_instructions(
         }
         HintOs::Windows => {
             lines.push("  Download from https://www.erlang.org/downloads".to_string());
+            lines.push(
+                "  The erlang.org installer does not put erl on PATH: add its bin directory to PATH"
+                    .to_string(),
+            );
             lines.push("  Or use: choco install erlang".to_string());
         }
         HintOs::Other => lines.push("  See https://www.erlang.org/downloads".to_string()),
@@ -462,6 +466,15 @@ mod tests {
                 "{os:?} must put the asdf shims on PATH: {text}"
             );
         }
+    }
+
+    /// BT-5738: the erlang.org Windows installer does not put `erl` on PATH,
+    /// so the Windows hint must say to add its `bin` directory.
+    #[test]
+    fn windows_hint_says_installer_does_not_set_path() {
+        let w = beamtalk_cli::otp_support::window();
+        let text = install_instructions(HintOs::Windows, w).join("\n");
+        assert!(text.contains("does not put erl on PATH"), "{text}");
     }
 
     /// BT-5513: Homebrew's `erlang@N` is keg-only, so the macOS hint must say

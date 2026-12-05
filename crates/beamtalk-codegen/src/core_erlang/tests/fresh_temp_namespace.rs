@@ -193,6 +193,7 @@ fn temps_and_user_names_are_disjoint() {
 /// A name added here must be hand-written (never derived from a user
 /// identifier) and must not contain [`TEMP_MARKER`].
 const HAND_WRITTEN: &[&str] = &[
+    "_AuthorCleared",
     "_BuilderState",
     "_CallDeferred",
     "_CallFromInstalled",

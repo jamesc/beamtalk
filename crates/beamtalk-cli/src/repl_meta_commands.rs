@@ -1,21 +1,115 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Beamtalk-expression builders for REPL meta-commands, shared between the
-//! `beamtalk` binary's dispatch (`commands/repl/handlers.rs`) and the
+//! Argument parsing for REPL meta-commands, shared between the `beamtalk`
+//! binary's dispatch (`commands/repl/handlers.rs`) and the
 //! `tests/repl_protocol.rs` integration-test harness.
 //!
 //! These live in the library target (rather than `commands/repl/mod.rs`,
 //! which is private to the binary target) specifically so the integration
 //! test — which links only the library target — can call the real parsing
-//! logic instead of re-implementing it. A hand-copied "mirror" of
-//! `remove_method_expr_for`'s logic in a test harness risks drifting
-//! from the real implementation; `:flush <scope>`'s equivalent duplication
-//! was extracted the same way, for the same reason.
+//! logic instead of re-implementing it.
+//!
+//! Each command parses its line into structured parameters and sends a
+//! dedicated operation: `:flush` the `flush` op ([`flush_scope_for`]), and
+//! `:remove-method`, `:remove-class`, `:rename-class` and `:rename-method` the
+//! `remove-method`, `remove-class`, `rename-class` and `rename-method` ops
+//! ([`ReplRefactor`], BT-5802). No meta-command splices a name into Beamtalk
+//! source: the names travel as params and the workspace looks them up.
 
-/// Construct the `<Class> removeSelector: #<selector>` expression a
-/// `:remove-method <Class> <selector>` REPL line dispatches to (ADR 0112
-/// Phase 4).
+use beamtalk_repl_protocol::RequestBuilder;
+
+/// A structural refactor a REPL meta-command sends (BT-5802): the names, as
+/// the op's params. Built by [`remove_method_for`], [`remove_class_for`],
+/// [`rename_class_for`] and [`rename_method_for`]; every selector is bare (no
+/// leading `#`). Instance-side only, like the MCP tools: a class-side change
+/// needs a direct `Counter class removeSelector: ...` eval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplRefactor {
+    /// `:remove-method <Class> <selector>` → `remove-method`.
+    RemoveMethod { class: String, selector: String },
+    /// `:remove-class <Class>` → `remove-class`.
+    RemoveClass { class: String },
+    /// `:rename-class <Class> <NewName>` → `rename-class`.
+    RenameClass { class: String, new_name: String },
+    /// `:rename-method <Class> <selector> <newSelector>` → `rename-method`.
+    RenameMethod {
+        class: String,
+        selector: String,
+        new_selector: String,
+    },
+}
+
+impl ReplRefactor {
+    /// The request this command sends. No author is attached, so the
+    /// `ChangeLog` records the connection's own (`repl`, human), as the
+    /// evaluated form these commands used to send did.
+    #[must_use]
+    pub fn request(&self) -> serde_json::Value {
+        match self {
+            Self::RemoveMethod { class, selector } => {
+                RequestBuilder::remove_method(class, selector)
+            }
+            Self::RemoveClass { class } => RequestBuilder::remove_class(class),
+            Self::RenameClass { class, new_name } => RequestBuilder::rename_class(class, new_name),
+            Self::RenameMethod {
+                class,
+                selector,
+                new_selector,
+            } => RequestBuilder::rename_method(class, selector, new_selector),
+        }
+    }
+
+    /// The line the REPL prints for a successful reply. `value` is the reply's
+    /// value; `rename-class` and `rename-method` echo the names they applied,
+    /// which this prefers over the typed ones. Any `ChangeLog` warning the
+    /// reply carries is reported separately
+    /// ([`beamtalk_repl_protocol::changelog_warnings`]).
+    #[must_use]
+    pub fn summary(&self, value: Option<&serde_json::Value>) -> String {
+        let field = |key: &str| {
+            value
+                .and_then(|v| v.get(key))
+                .and_then(serde_json::Value::as_str)
+        };
+        match self {
+            Self::RemoveMethod { class, selector } => {
+                format!("Removed {class}>>#{selector}")
+            }
+            // The reply carries `flushable` only when the entry was recorded,
+            // so a flush is offered only for an entry that one can delete.
+            Self::RemoveClass { class } => match value
+                .and_then(|v| v.get("flushable"))
+                .and_then(serde_json::Value::as_bool)
+            {
+                Some(true) => format!(
+                    "Removed {class} from memory; `:flush-destructive #{class}` deletes its file"
+                ),
+                Some(false) => {
+                    format!("Removed {class} from memory (not flushable: no source file to delete)")
+                }
+                None => format!("Removed {class} from memory"),
+            },
+            Self::RenameClass { class, new_name } => {
+                let old = field("old_class").unwrap_or(class);
+                let new = field("class").unwrap_or(new_name);
+                format!("Renamed {old} to {new} in memory")
+            }
+            Self::RenameMethod {
+                class,
+                selector,
+                new_selector,
+            } => {
+                let old = field("old_selector").unwrap_or(selector);
+                let new = field("selector").unwrap_or(new_selector);
+                format!("Renamed {class}>>#{old} to #{new} in memory")
+            }
+        }
+    }
+}
+
+/// Parse `:remove-method <Class> <selector>` (ADR 0112 Phase 4) into the
+/// `remove-method` op.
 ///
 /// Splits on the first run of whitespace: the first token is the class, the
 /// remainder (trimmed) is the selector. A leading `#` on the selector is
@@ -24,9 +118,9 @@
 /// so `:remove-method Counter #increment` and `:remove-method Counter
 /// increment` both work. Returns `None` when either half is missing or
 /// empty (including a selector that strips down to nothing, e.g. bare `#`
-/// or `#` followed only by whitespace), so the caller can print a usage
-/// hint instead of evaluating a malformed expression.
-pub fn remove_method_expr_for(arg: &str) -> Option<String> {
+/// or `#` followed only by whitespace), so the caller prints a usage hint.
+#[must_use]
+pub fn remove_method_for(arg: &str) -> Option<ReplRefactor> {
     let arg = arg.trim();
     let mut parts = arg.splitn(2, char::is_whitespace);
     let class = parts.next().unwrap_or("").trim();
@@ -35,9 +129,10 @@ pub fn remove_method_expr_for(arg: &str) -> Option<String> {
     if class.is_empty() || selector.is_empty() {
         return None;
     }
-    Some(beamtalk_core::tool_expr::remove_method_expr(
-        class, selector,
-    ))
+    Some(ReplRefactor::RemoveMethod {
+        class: class.to_string(),
+        selector: selector.to_string(),
+    })
 }
 
 /// What a `:flush [<scope>]` / `:flush-destructive [<scope>]` REPL line is
@@ -144,47 +239,43 @@ fn is_class_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Construct the `<Class> removeFromSystem` expression a `:remove-class
-/// <Class>` REPL line dispatches to (ADR 0113 Phase 4).
+/// Parse `:remove-class <Class>` (ADR 0113 Phase 4) into the `remove-class`
+/// op.
 ///
-/// `arg` is a single class name — trimmed, and returned as `None` when empty
-/// (including whitespace-only) so the caller can print a usage hint instead
-/// of evaluating a malformed bare `removeFromSystem` send. Unlike
-/// [`remove_method_expr_for`], there is no second (selector) token to split
-/// off and no leading-`#` stripping — a class name is never symbol-decorated.
+/// `arg` is a single class name, trimmed. Returns `None` when it is empty
+/// (including whitespace-only) or more than one token, so the caller prints a
+/// usage hint. Unlike [`remove_method_for`] there is no leading-`#` stripping:
+/// a class name is never symbol-decorated.
 ///
 /// The real REPL dispatch (`commands/repl/handlers.rs`) prompts for `y/N`
-/// confirmation before calling this — a destructive, memory-mutating
-/// operation per ADR 0113's Surface section — but that terminal-only
-/// confirmation step is orthogonal to expression construction, so it isn't
-/// modeled here (matching how `flush_expr_for`/`remove_method_expr_for`
-/// don't model any REPL-side confirmation either).
-pub fn remove_class_expr_for(arg: &str) -> Option<String> {
-    let class = arg.trim();
-    if class.is_empty() {
+/// confirmation before sending it — a destructive, memory-mutating operation
+/// per ADR 0113's Surface section — but that terminal-only step is orthogonal
+/// to parsing, so it isn't modeled here.
+#[must_use]
+pub fn remove_class_for(arg: &str) -> Option<ReplRefactor> {
+    let mut parts = arg.split_whitespace();
+    let class = parts.next()?;
+    if parts.next().is_some() {
         return None;
     }
-    Some(format!("{class} removeFromSystem"))
+    Some(ReplRefactor::RemoveClass {
+        class: class.to_string(),
+    })
 }
 
-/// Construct the `<Class> renameTo: #<NewName>` expression a `:rename-class
-/// <Class> <NewName>` REPL line dispatches to (ADR 0114 Phase 5).
+/// Parse `:rename-class <Class> <NewName>` (ADR 0114 Phase 5) into the
+/// `rename-class` op.
 ///
 /// Splits on whitespace into exactly two tokens — the current class name and
-/// the new one. Unlike [`remove_method_expr_for`]'s selector, the first
-/// token is never symbol-decorated (a class name is a bare identifier); the
-/// second gets the same optional-leading-`#`-strip treatment for symmetry
-/// with how the resulting Symbol literal is written. Returns `None` when the
-/// argument doesn't split into exactly two non-empty tokens (after
-/// `#`-stripping the second), so the caller can print a usage hint instead
-/// of evaluating a malformed `renameTo:` send.
+/// the new one. The first token is never symbol-decorated (a class name is a
+/// bare identifier); the second may carry a leading `#`, which is stripped.
+/// Returns `None` when the argument doesn't split into exactly two non-empty
+/// tokens (after `#`-stripping the second), so the caller prints a usage hint.
 ///
-/// The real REPL dispatch (`commands/repl/handlers.rs`) prompts for `y/N`
-/// confirmation before calling this — a destructive, memory-mutating
-/// operation per ADR 0114's Surface section (reusing ADR 0113's) — but that
-/// terminal-only confirmation step is orthogonal to expression construction,
-/// so it isn't modeled here, matching [`remove_class_expr_for`].
-pub fn rename_class_expr_for(arg: &str) -> Option<String> {
+/// The real REPL dispatch prompts for `y/N` confirmation first, as for
+/// [`remove_class_for`].
+#[must_use]
+pub fn rename_class_for(arg: &str) -> Option<ReplRefactor> {
     let mut parts = arg.split_whitespace();
     let old_name = parts.next()?;
     let new_name = parts.next()?;
@@ -195,28 +286,26 @@ pub fn rename_class_expr_for(arg: &str) -> Option<String> {
     if new_name.is_empty() {
         return None;
     }
-    Some(beamtalk_core::tool_expr::rename_class_expr(
-        old_name, new_name,
-    ))
+    Some(ReplRefactor::RenameClass {
+        class: old_name.to_string(),
+        new_name: new_name.to_string(),
+    })
 }
 
-/// Construct the `<Class> renameSelector: #<OldSelector> to: #<NewSelector>`
-/// expression a `:rename-method <Class> <OldSelector> <NewSelector>` REPL
-/// line dispatches to (ADR 0114 Phase 5). Instance-side only — sent
-/// to a bare class name, this always touches the instance-side method table;
-/// a class-side rename needs a direct `Counter class renameSelector: ... to:
-/// ...` eval, the same chokepoint limitation [`remove_method_expr_for`] has
+/// Parse `:rename-method <Class> <OldSelector> <NewSelector>` (ADR 0114 Phase
+/// 5) into the `rename-method` op. Instance-side only; a class-side rename
+/// needs a direct `Counter class renameSelector: ... to: ...` eval
 /// (`docs/development/surface-parity.md`'s `remove-method` row).
 ///
 /// Splits on whitespace into exactly three tokens — the class, the current
 /// selector, and the new selector — stripping an optional leading `#` off
-/// each selector token (mirroring `remove_method_expr_for`), so
+/// each selector token (mirroring [`remove_method_for`]), so
 /// `:rename-method Counter increment incrementBy` and `:rename-method
 /// Counter #increment #incrementBy` both work. Returns `None` when the
 /// argument doesn't split into exactly three tokens, or either selector
-/// strips down to empty (e.g. a bare `#`), so the caller can print a usage
-/// hint instead of evaluating a malformed `renameSelector:to:` send.
-pub fn rename_method_expr_for(arg: &str) -> Option<String> {
+/// strips down to empty (e.g. a bare `#`), so the caller prints a usage hint.
+#[must_use]
+pub fn rename_method_for(arg: &str) -> Option<ReplRefactor> {
     let mut parts = arg.split_whitespace();
     let class = parts.next()?;
     let old_selector = parts.next()?;
@@ -229,23 +318,45 @@ pub fn rename_method_expr_for(arg: &str) -> Option<String> {
     if old_selector.is_empty() || new_selector.is_empty() {
         return None;
     }
-    Some(beamtalk_core::tool_expr::rename_method_expr(
-        class,
-        old_selector,
-        new_selector,
-    ))
+    Some(ReplRefactor::RenameMethod {
+        class: class.to_string(),
+        selector: old_selector.to_string(),
+        new_selector: new_selector.to_string(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Asserts each `(case, argument, expected)` row of `table` through `f`.
-    /// The case name and the argument are in the failure message.
-    fn check(f: fn(&str) -> Option<String>, table: &[(&str, &str, Option<&str>)]) {
+    /// The request a parsed command sends, as `op` followed by its name params
+    /// in order (`id` dropped), so a table row reads like the command.
+    fn sent(refactor: &ReplRefactor) -> String {
+        let request = refactor.request();
+        let mut words = vec![request["op"].as_str().unwrap().to_string()];
+        for key in ["class", "selector", "new_name", "new_selector"] {
+            if let Some(v) = request.get(key) {
+                words.push(v.as_str().unwrap().to_string());
+            }
+        }
+        let keys: Vec<&String> = request.as_object().unwrap().keys().collect();
+        assert!(
+            keys.iter().all(
+                |k| ["op", "id", "class", "selector", "new_name", "new_selector"]
+                    .contains(&k.as_str())
+            ),
+            "unexpected params (no author: the ChangeLog records the REPL's own): {keys:?}"
+        );
+        words.join(" ")
+    }
+
+    /// Asserts each `(case, argument, expected)` row of `table` through `f`:
+    /// `expected` is what [`sent`] reads back from the request. The case name
+    /// and the argument are in the failure message.
+    fn check(f: fn(&str) -> Option<ReplRefactor>, table: &[(&str, &str, Option<&str>)]) {
         for &(case, argument, expected) in table {
             assert_eq!(
-                f(argument).as_deref(),
+                f(argument).as_ref().map(sent).as_deref(),
                 expected,
                 "case `{case}`: argument {argument:?}"
             );
@@ -253,63 +364,50 @@ mod tests {
     }
 
     #[test]
-    fn remove_method_expr_for_cases() {
+    fn remove_method_for_cases() {
         check(
-            remove_method_expr_for,
+            remove_method_for,
             &[
                 (
-                    "translates_to_remove_selector_send",
+                    "sends_the_remove_method_op",
                     "Counter increment",
-                    Some("Counter removeSelector: #increment"),
+                    Some("remove-method Counter increment"),
                 ),
                 (
                     "preserves_keyword_selectors",
                     "Dict at:put:",
-                    Some("Dict removeSelector: #at:put:"),
+                    Some("remove-method Dict at:put:"),
                 ),
                 (
                     "strips_leading_hash_on_selector",
                     "Counter #increment",
-                    Some("Counter removeSelector: #increment"),
+                    Some("remove-method Counter increment"),
                 ),
                 (
                     "trims_surrounding_whitespace",
                     "  Counter   increment  ",
-                    Some("Counter removeSelector: #increment"),
+                    Some("remove-method Counter increment"),
                 ),
-                (
-                    "with_missing_selector_reports_no_expression",
-                    "Counter",
-                    None,
-                ),
-                (
-                    "with_missing_selector_reports_no_expression",
-                    "Counter ",
-                    None,
-                ),
-                ("with_empty_argument_reports_no_expression", "", None),
-                ("with_empty_argument_reports_no_expression", "   ", None),
+                ("with_missing_selector_reports_usage", "Counter", None),
+                ("with_missing_selector_reports_usage", "Counter ", None),
+                ("with_empty_argument_reports_usage", "", None),
+                ("with_empty_argument_reports_usage", "   ", None),
                 // A selector of just "#" strips down to empty and must hit the
-                // usage-error path, not a malformed `Counter removeSelector: #` eval.
-                (
-                    "with_bare_hash_selector_reports_no_expression",
-                    "Counter #",
-                    None,
-                ),
+                // usage-error path, not an empty `selector` param.
+                ("with_bare_hash_selector_reports_usage", "Counter #", None),
                 // "#" followed by only whitespace must re-trim to empty and hit the
                 // usage-error path, not just the bare-hash case above.
                 (
-                    "with_only_whitespace_after_hash_reports_no_expression",
+                    "with_only_whitespace_after_hash_reports_usage",
                     "Counter #  ",
                     None,
                 ),
                 // Whitespace right after "#" (before real selector content) must be
-                // trimmed away, producing a clean expression instead of the
-                // malformed `Counter removeSelector: #  increment`.
+                // trimmed away, not sent as part of the selector.
                 (
                     "strips_whitespace_between_hash_and_selector",
                     "Counter #  increment",
-                    Some("Counter removeSelector: #increment"),
+                    Some("remove-method Counter increment"),
                 ),
             ],
         );
@@ -412,28 +510,29 @@ mod tests {
     }
 
     #[test]
-    fn remove_class_expr_for_cases() {
+    fn remove_class_for_cases() {
         check(
-            remove_class_expr_for,
+            remove_class_for,
             &[
                 (
-                    "remove_class_translates_to_remove_from_system_send",
+                    "remove_class_sends_the_remove_class_op",
                     "Counter",
-                    Some("Counter removeFromSystem"),
+                    Some("remove-class Counter"),
                 ),
                 (
                     "remove_class_trims_surrounding_whitespace",
                     "  Counter  ",
-                    Some("Counter removeFromSystem"),
+                    Some("remove-class Counter"),
                 ),
+                ("remove_class_with_empty_argument_reports_usage", "", None),
                 (
-                    "remove_class_with_empty_argument_reports_no_expression",
-                    "",
+                    "remove_class_with_empty_argument_reports_usage",
+                    "   ",
                     None,
                 ),
                 (
-                    "remove_class_with_empty_argument_reports_no_expression",
-                    "   ",
+                    "remove_class_with_extra_token_reports_usage",
+                    "Counter Extra",
                     None,
                 ),
             ],
@@ -441,52 +540,48 @@ mod tests {
     }
 
     #[test]
-    fn rename_class_expr_for_cases() {
+    fn rename_class_for_cases() {
         check(
-            rename_class_expr_for,
+            rename_class_for,
             &[
                 (
-                    "rename_class_translates_to_rename_to_send",
+                    "rename_class_sends_the_rename_class_op",
                     "Counter Accumulator",
-                    Some("Counter renameTo: #Accumulator"),
+                    Some("rename-class Counter Accumulator"),
                 ),
                 (
                     "rename_class_strips_leading_hash_on_new_name",
                     "Counter #Accumulator",
-                    Some("Counter renameTo: #Accumulator"),
+                    Some("rename-class Counter Accumulator"),
                 ),
                 (
                     "rename_class_trims_surrounding_whitespace",
                     "  Counter   Accumulator  ",
-                    Some("Counter renameTo: #Accumulator"),
+                    Some("rename-class Counter Accumulator"),
                 ),
                 (
-                    "rename_class_with_missing_new_name_reports_no_expression",
+                    "rename_class_with_missing_new_name_reports_usage",
                     "Counter",
                     None,
                 ),
                 (
-                    "rename_class_with_missing_new_name_reports_no_expression",
+                    "rename_class_with_missing_new_name_reports_usage",
                     "Counter ",
                     None,
                 ),
+                ("rename_class_with_empty_argument_reports_usage", "", None),
                 (
-                    "rename_class_with_empty_argument_reports_no_expression",
-                    "",
-                    None,
-                ),
-                (
-                    "rename_class_with_empty_argument_reports_no_expression",
+                    "rename_class_with_empty_argument_reports_usage",
                     "   ",
                     None,
                 ),
                 (
-                    "rename_class_with_extra_token_reports_no_expression",
+                    "rename_class_with_extra_token_reports_usage",
                     "Counter Accumulator Extra",
                     None,
                 ),
                 (
-                    "rename_class_with_bare_hash_new_name_reports_no_expression",
+                    "rename_class_with_bare_hash_new_name_reports_usage",
                     "Counter #",
                     None,
                 ),
@@ -495,66 +590,99 @@ mod tests {
     }
 
     #[test]
-    fn rename_method_expr_for_cases() {
+    fn rename_method_for_cases() {
         check(
-            rename_method_expr_for,
+            rename_method_for,
             &[
                 (
-                    "rename_method_translates_to_rename_selector_to_send",
+                    "rename_method_sends_the_rename_method_op",
                     "Counter increment incrementBy",
-                    Some("Counter renameSelector: #increment to: #incrementBy"),
+                    Some("rename-method Counter increment incrementBy"),
                 ),
                 (
                     "rename_method_preserves_keyword_selectors",
                     "Dict at:put: atKey:put:",
-                    Some("Dict renameSelector: #at:put: to: #atKey:put:"),
+                    Some("rename-method Dict at:put: atKey:put:"),
                 ),
                 (
                     "rename_method_strips_leading_hash_on_both_selectors",
                     "Counter #increment #incrementBy",
-                    Some("Counter renameSelector: #increment to: #incrementBy"),
+                    Some("rename-method Counter increment incrementBy"),
                 ),
                 (
                     "rename_method_trims_surrounding_whitespace",
                     "  Counter   increment   incrementBy  ",
-                    Some("Counter renameSelector: #increment to: #incrementBy"),
+                    Some("rename-method Counter increment incrementBy"),
                 ),
                 (
-                    "rename_method_with_missing_tokens_reports_no_expression",
+                    "rename_method_with_missing_tokens_reports_usage",
                     "Counter",
                     None,
                 ),
                 (
-                    "rename_method_with_missing_tokens_reports_no_expression",
+                    "rename_method_with_missing_tokens_reports_usage",
                     "Counter increment",
                     None,
                 ),
+                ("rename_method_with_missing_tokens_reports_usage", "", None),
                 (
-                    "rename_method_with_missing_tokens_reports_no_expression",
-                    "",
-                    None,
-                ),
-                (
-                    "rename_method_with_missing_tokens_reports_no_expression",
+                    "rename_method_with_missing_tokens_reports_usage",
                     "   ",
                     None,
                 ),
                 (
-                    "rename_method_with_extra_token_reports_no_expression",
+                    "rename_method_with_extra_token_reports_usage",
                     "Counter increment incrementBy Extra",
                     None,
                 ),
                 (
-                    "rename_method_with_bare_hash_selector_reports_no_expression",
+                    "rename_method_with_bare_hash_selector_reports_usage",
                     "Counter # incrementBy",
                     None,
                 ),
                 (
-                    "rename_method_with_bare_hash_selector_reports_no_expression",
+                    "rename_method_with_bare_hash_selector_reports_usage",
                     "Counter increment #",
                     None,
                 ),
             ],
         );
+    }
+
+    /// The REPL's success line names what changed, preferring the names the
+    /// reply echoes, and offers `:flush-destructive` only for a recorded,
+    /// flushable `remove-class` entry (the rename replies carry no flag).
+    #[test]
+    fn summary_reads_the_reply() {
+        let rm = remove_method_for("Counter #increment").unwrap();
+        assert_eq!(rm.summary(None), "Removed Counter>>#increment");
+
+        let rc = remove_class_for("Gone").unwrap();
+        assert_eq!(
+            rc.summary(Some(
+                &serde_json::json!({"class": "Gone", "flushable": true})
+            )),
+            "Removed Gone from memory; `:flush-destructive #Gone` deletes its file"
+        );
+        assert_eq!(
+            rc.summary(Some(&serde_json::json!({"flushable": false}))),
+            "Removed Gone from memory (not flushable: no source file to delete)"
+        );
+        // No `flushable` means no entry was recorded: no flush is offered.
+        assert_eq!(
+            rc.summary(Some(&serde_json::json!({"warnings": ["not recorded"]}))),
+            "Removed Gone from memory"
+        );
+
+        let rn = rename_class_for("Old New").unwrap();
+        assert_eq!(
+            rn.summary(Some(
+                &serde_json::json!({"class": "New", "old_class": "Old"})
+            )),
+            "Renamed Old to New in memory"
+        );
+
+        let rs = rename_method_for("Counter #a #b").unwrap();
+        assert_eq!(rs.summary(None), "Renamed Counter>>#a to #b in memory");
     }
 }

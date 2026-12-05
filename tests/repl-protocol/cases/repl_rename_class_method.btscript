@@ -5,9 +5,10 @@
 // <Class> <selector> <newSelector>` REPL meta-commands (ADR 0114 Phase 5,
 // BT-3276).
 //
-// These CLI-side aliases desugar to the Beamtalk expressions:
-//   :rename-class <Class> <NewName>            → <Class> renameTo: #<NewName>
-//   :rename-method <Class> <sel> <newSel>       → <Class> renameSelector: #<sel> to: #<newSel>
+// The commands send the `rename-class` and `rename-method` ops (BT-5802), the
+// names as params — the primitives behind `renameTo:` and `renameSelector:to:`:
+//   :rename-class <Class> <NewName>       → rename-class {class, new_name}
+//   :rename-method <Class> <sel> <newSel> → rename-method {class, selector, new_selector}
 //
 // Both are memory-mutating only, matching ADR 0113's two-prompt shape (reused
 // verbatim by ADR 0114): the `:rename-class`/`:rename-method` prompt below
@@ -42,7 +43,7 @@
 // separately, as noted above.
 
 // ===========================================================================
-// :rename-class — alias for `<Class> renameTo: #<NewName>`
+// :rename-class — the `rename-class` op (`renameTo:`)
 // ===========================================================================
 
 Value subclass: ReplRenameClassDemo
@@ -55,11 +56,9 @@ ReplRenameClassDemo new greet
 Object allSubclasses includes: ReplRenameClassDemo
 // => true
 
-// :rename-class renames the class in memory (wildcard: meta-commands aren't
-// composable, so the harness can only verify the call doesn't raise an error
-// — same pattern as :remove-class/:remove-method/:flush).
+// :rename-class renames the class in memory and says so.
 :rename-class ReplRenameClassDemo ReplRenameClassRenamed
-// => _
+// => Renamed ReplRenameClassDemo to ReplRenameClassRenamed in memory
 
 Object allSubclasses includes: ReplRenameClassRenamed
 // => true
@@ -81,13 +80,16 @@ _replRenameClassEntry := (Workspace changes select: [:e | e className =:= #ReplR
 _replRenameClassEntry kind
 // => rename-class
 
+// The REPL sends no author, so the entry is the connection's own: a human's.
+_replRenameClassEntry authorKind
+// => human
+
 // Dynamically-defined (no on-disk source file) → not flushable.
 _replRenameClassEntry isFlushable
 // => false
 
 // ===========================================================================
-// :rename-method — alias for
-// `<Class> renameSelector: #<selector> to: #<newSelector>`
+// :rename-method — the `rename-method` op (`renameSelector:to:`)
 // ===========================================================================
 
 Value subclass: ReplRenameMethodDemo
@@ -98,7 +100,7 @@ ReplRenameMethodDemo new greet
 // => "hi"
 
 :rename-method ReplRenameMethodDemo greet sayHi
-// => _
+// => Renamed ReplRenameMethodDemo>>#greet to #sayHi in memory
 
 ReplRenameMethodDemo new sayHi
 // => "hi"
@@ -114,6 +116,9 @@ _replRenameMethodEntry := (Workspace changes select: [:e | e className =:= #Repl
 
 _replRenameMethodEntry kind
 // => rename-method
+
+_replRenameMethodEntry authorKind
+// => human
 
 _replRenameMethodEntry isFlushable
 // => false

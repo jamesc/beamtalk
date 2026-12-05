@@ -92,7 +92,8 @@ while the unlinked caller carries on.
 """.
 -spec fork(fun(() -> term())) -> pid().
 fork(Block) when is_function(Block, 0) ->
-    erlang:spawn(fun() -> fork_worker(Block) end);
+    %% BT-5842: the worker acts for the same session author as its parent.
+    erlang:spawn(beamtalk_refactor_support:with_session_author(fun() -> fork_worker(Block) end));
 fork(Block) ->
     raise_fork_type_error(Block).
 

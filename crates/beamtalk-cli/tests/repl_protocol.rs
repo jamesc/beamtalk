@@ -1281,6 +1281,16 @@ impl ReplClient {
         }
     }
 
+    /// Send a refactor meta-command's op (BT-5802) and return the line the
+    /// REPL prints for it (`ReplRefactor::summary`); a refusal is the error.
+    fn refactor_op(
+        &mut self,
+        refactor: &beamtalk_cli::repl_meta_commands::ReplRefactor,
+    ) -> Result<String, String> {
+        let response = self.send_op(&refactor.request())?;
+        Ok(refactor.summary(response.value.as_ref()))
+    }
+
     /// Clear the session's local bindings and return "ok".
     ///
     /// ADR 0081 Phase 6: the `clear` op was removed; this evaluates
@@ -1881,10 +1891,10 @@ fn run_test_file_opts(
             client.flush_op(beamtalk_repl_protocol::FlushScope::All, false)
         } else if case.expression.starts_with(":flush ") {
             // `:flush <scope>`, via the same `flush_scope_for` the real REPL
-            // dispatch calls (`beamtalk_cli::repl_meta_exprs`) — not a
+            // dispatch calls (`beamtalk_cli::repl_meta_commands`) — not a
             // hand-copied mirror, so this harness can't drift from production.
             let selector = case.expression.strip_prefix(":flush ").unwrap();
-            match beamtalk_cli::repl_meta_exprs::flush_scope_for(selector) {
+            match beamtalk_cli::repl_meta_commands::flush_scope_for(selector) {
                 Some(scope) => client.flush_op(scope.as_scope(), false),
                 None => Err("Usage: :flush [<Class>|#kind|#{ #file => \"path\" }]".to_string()),
             }
@@ -1898,28 +1908,25 @@ fn run_test_file_opts(
             // ADR 0105 Phase 3: `:recheck image` → `Workspace recheckImage`.
             client.eval("Workspace recheckImage")
         } else if case.expression.starts_with(":remove-method ") {
-            // ADR 0112 Phase 4: `:remove-method <Class> <selector>` →
-            // `<Class> removeSelector: #<selector>`, via the same
-            // `remove_method_expr_for` the real REPL dispatch calls
-            // (`beamtalk_cli::repl_meta_exprs`) — not a hand-copied mirror,
-            // so this harness can't drift from production behavior.
+            // ADR 0112 Phase 4: `:remove-method <Class> <selector>` sends the
+            // `remove-method` op (BT-5802), parsed by the same
+            // `remove_method_for` the real REPL dispatch calls
+            // (`beamtalk_cli::repl_meta_commands`) — not a hand-copied mirror.
             let arg = case.expression.strip_prefix(":remove-method ").unwrap();
-            match beamtalk_cli::repl_meta_exprs::remove_method_expr_for(arg) {
-                Some(expr) => client.eval(&expr),
+            match beamtalk_cli::repl_meta_commands::remove_method_for(arg) {
+                Some(refactor) => client.refactor_op(&refactor),
                 None => Err("Usage: :remove-method <Class> <selector>".to_string()),
             }
         } else if case.expression.starts_with(":remove-class ") {
-            // ADR 0113 Phase 4: `:remove-class <Class>` →
-            // `<Class> removeFromSystem`, via the same `remove_class_expr_for`
-            // the real REPL dispatch calls (`beamtalk_cli::repl_meta_exprs`)
-            // — not a hand-copied mirror. The real dispatch also prompts for
-            // `y/N` terminal confirmation first; this harness talks to the
-            // protocol directly (no terminal), so it exercises the
-            // expression construction and evaluation only, same as
-            // `:remove-method`/`:flush` above.
+            // ADR 0113 Phase 4: `:remove-class <Class>` sends the
+            // `remove-class` op, via the same `remove_class_for` the real REPL
+            // dispatch calls. The real dispatch also prompts for `y/N`
+            // terminal confirmation first; this harness talks to the protocol
+            // directly (no terminal), so it exercises the request and its
+            // reply only, same as `:remove-method`/`:flush` above.
             let arg = case.expression.strip_prefix(":remove-class ").unwrap();
-            match beamtalk_cli::repl_meta_exprs::remove_class_expr_for(arg) {
-                Some(expr) => client.eval(&expr),
+            match beamtalk_cli::repl_meta_commands::remove_class_for(arg) {
+                Some(refactor) => client.refactor_op(&refactor),
                 None => Err("Usage: :remove-class <Class>".to_string()),
             }
         } else if case.expression == ":flush-destructive" {
@@ -1930,33 +1937,28 @@ fn run_test_file_opts(
             // `:flush-destructive <scope>`, via the same `flush_scope_for` the
             // real REPL dispatch calls.
             let selector = case.expression.strip_prefix(":flush-destructive ").unwrap();
-            match beamtalk_cli::repl_meta_exprs::flush_scope_for(selector) {
+            match beamtalk_cli::repl_meta_commands::flush_scope_for(selector) {
                 Some(scope) => client.flush_op(scope.as_scope(), true),
                 None => Err(
                     "Usage: :flush-destructive [<Class>|#kind|#{ #file => \"path\" }]".to_string(),
                 ),
             }
         } else if case.expression.starts_with(":rename-class ") {
-            // ADR 0114 Phase 5: `:rename-class <Class> <NewName>` →
-            // `<Class> renameTo: #<NewName>`, via the same
-            // `rename_class_expr_for` the real REPL dispatch calls
-            // (`beamtalk_cli::repl_meta_exprs`) — not a hand-copied mirror.
-            // The real dispatch also prompts for `y/N` terminal confirmation
-            // first; this harness talks to the protocol directly (no
-            // terminal), same as `:remove-class` above.
+            // ADR 0114 Phase 5: `:rename-class <Class> <NewName>` sends the
+            // `rename-class` op, via the same `rename_class_for` the real REPL
+            // dispatch calls (no terminal prompt here, as for `:remove-class`).
             let arg = case.expression.strip_prefix(":rename-class ").unwrap();
-            match beamtalk_cli::repl_meta_exprs::rename_class_expr_for(arg) {
-                Some(expr) => client.eval(&expr),
+            match beamtalk_cli::repl_meta_commands::rename_class_for(arg) {
+                Some(refactor) => client.refactor_op(&refactor),
                 None => Err("Usage: :rename-class <Class> <NewName>".to_string()),
             }
         } else if case.expression.starts_with(":rename-method ") {
             // ADR 0114 Phase 5: `:rename-method <Class> <selector>
-            // <newSelector>` → `<Class> renameSelector: #<selector> to:
-            // #<newSelector>`, via the same `rename_method_expr_for` the
-            // real REPL dispatch calls.
+            // <newSelector>` sends the `rename-method` op, via the same
+            // `rename_method_for` the real REPL dispatch calls.
             let arg = case.expression.strip_prefix(":rename-method ").unwrap();
-            match beamtalk_cli::repl_meta_exprs::rename_method_expr_for(arg) {
-                Some(expr) => client.eval(&expr),
+            match beamtalk_cli::repl_meta_commands::rename_method_for(arg) {
+                Some(refactor) => client.refactor_op(&refactor),
                 None => Err("Usage: :rename-method <Class> <selector> <newSelector>".to_string()),
             }
         } else {

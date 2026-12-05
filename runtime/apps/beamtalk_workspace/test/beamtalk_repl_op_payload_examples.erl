@@ -91,6 +91,20 @@ examples() ->
                 <<"line">> => 3, <<"hint">> => <<"check the receiver">>, <<"frames">> => Frames
             }}},
         {<<"get-traces/error">>, <<"get-traces">>, {error, ClassNotFound}},
+        %% BT-5802: an error reply names its kind, which is how MCP and the LSP
+        %% tell an absent selector (their `ifAbsent` fallback) from a refusal.
+        {<<"remove-method">>, <<"remove-method">>,
+            {value, #{
+                <<"class">> => <<"Counter">>,
+                <<"selector">> => <<"increment">>,
+                <<"side">> => <<"instance">>
+            }}},
+        {<<"remove-method/selector-not-found-error">>, <<"remove-method">>,
+            {error,
+                beamtalk_error:with_message(
+                    beamtalk_error:new(selector_not_found, 'Counter'),
+                    <<"Counter does not define #bogus locally">>
+                )}},
         {<<"complete">>, <<"complete">>, {completions, [<<"Counter">>, <<"CounterTest">>]}},
         {<<"diagnostics">>, <<"diagnostics">>,
             {diagnostics, [

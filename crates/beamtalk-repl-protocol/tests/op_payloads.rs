@@ -188,6 +188,24 @@ fn get_traces_error_names_the_missing_class() {
     assert_eq!(err.error_message(), Some("Class not found: Missing"));
 }
 
+/// BT-5802: an error reply names its kind, so a client answers an absent
+/// selector (an `ifAbsent` fallback) without matching the error text, and a
+/// success or another refusal is never read as one.
+#[test]
+fn remove_method_selector_not_found_names_its_kind() {
+    let absent = reply("remove-method/selector-not-found-error");
+    assert!(absent.is_error());
+    assert_eq!(absent.error_kind(), Some("selector_not_found"));
+    assert!(absent.is_selector_not_found());
+
+    let removed = reply("remove-method");
+    assert!(!removed.is_error());
+    assert!(!removed.is_selector_not_found());
+    assert_eq!(removed.value.as_ref().unwrap()["side"], "instance");
+
+    assert!(!reply("get-traces/error").is_selector_not_found());
+}
+
 #[test]
 fn list_classes_rows_decode_into_class_info() {
     let rows = reply("list-classes").class_list.expect("class_list");

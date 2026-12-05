@@ -120,6 +120,9 @@ register(BuilderState) when is_map(BuilderState) ->
                     ArityErr;
                 ok ->
                     SuperclassName = resolve_superclass_name(SuperclassRef),
+                    %% The baseline for the check under the lock (BT-5850); a
+                    %% change before this lookup is not detected.
+                    SuperclassPid = beamtalk_class_registry:whereis_class(SuperclassName),
                     ClassInfo = build_class_info(
                         ClassName,
                         SuperclassName,
@@ -128,7 +131,7 @@ register(BuilderState) when is_map(BuilderState) ->
                         Modifiers,
                         BuilderState
                     ),
-                    case register_locked(ClassName, ClassInfo, BuilderPid) of
+                    case register_locked(ClassName, ClassInfo, SuperclassPid, BuilderPid) of
                         {ok, ClassPid} ->
                             maybe_stop_builder(BuilderPid),
                             {ok, ClassPid};
@@ -155,19 +158,38 @@ register(BuilderState) when is_map(BuilderState) ->
 %% again") rather than waiting behind an edit, and a registration queued behind
 %% a rename never lands on the class the rename just installed.
 %%
-%% A compiled module's `on_load` registration (no `builderPid`) takes no lock
-%% here. Loaded by the workspace loader, it runs in its own process while the
-%% loader already holds the class's lock, so taking it would deadlock. Other
-%% loads (boot, the code path) take no lock at all (BT-5850).
+%% A compiled module's `on_load` registration (no `builderPid`) takes no lock,
+%% by design (BT-5850), for two reasons. Loaded by the workspace loader, it runs
+%% in its own process while the loader already holds the class's lock, so taking
+%% it here would deadlock. Loaded any other way (boot, the code path), it is not
+%% a workspace edit, and a lock taken from an arbitrary loading process risks
+%% deadlock against an edit that is itself waiting on that load. So it registers
+%% at once and is not checked against the superclass either.
 %% With no workspace running there is no lock and the registration just runs.
--spec register_locked(atom(), map(), pid() | undefined) ->
+%%
+%% The superclass's lock is taken too (BT-5850): `renameTo:` and
+%% `removeFromSystem` of the superclass hold the superclass's lock, so with it
+%% held here they run wholly before or after the registration, and the check
+%% that the superclass found by `register/1` is still registered under its name
+%% is atomic with the install. If it is not, the registration is refused as
+%% `class_not_found` and nothing is installed. A superclass that was not
+%% registered at all when `register/1` ran stays allowed, as before (name
+%% resolution fails later), and is not locked. A superclass restarted under the
+%% same name is still registered, so it is accepted. Another registration or
+%% edit holding the superclass's lock is the same busy refusal as for the
+%% class's own lock ("nothing changed, try again").
+-spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
-register_locked(ClassName, ClassInfo, undefined) ->
+register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
     do_register(ClassName, ClassInfo);
-register_locked(ClassName, ClassInfo, _BuilderPid) ->
+register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
     try
-        beamtalk_workspace_callback:with_free_class_edit_lock(ClassName, fun() ->
-            do_register(ClassName, ClassInfo)
+        LockNames = [ClassName | superclass_lock_names(ClassInfo, SuperclassPid)],
+        beamtalk_workspace_callback:with_free_class_edit_lock(LockNames, fun() ->
+            case superclass_moved(ClassInfo, SuperclassPid) of
+                {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
+                false -> do_register(ClassName, ClassInfo)
+            end
         end)
     catch
         %% The busy refusal is answered, like every refusal here, as
@@ -176,6 +198,27 @@ register_locked(ClassName, ClassInfo, _BuilderPid) ->
         error:#{error := #beamtalk_error{kind = load_error, class = 'Workspace'} = Busy} ->
             {error, Busy}
     end.
+
+-spec superclass_lock_names(map(), pid() | undefined) -> [atom()].
+superclass_lock_names(_ClassInfo, undefined) -> [];
+superclass_lock_names(#{superclass := SuperclassName}, _SuperclassPid) -> [SuperclassName].
+
+-spec superclass_moved(map(), pid() | undefined) -> {true, atom()} | false.
+superclass_moved(_ClassInfo, undefined) ->
+    false;
+superclass_moved(#{superclass := SuperclassName}, _SuperclassPid) ->
+    case beamtalk_class_registry:whereis_class(SuperclassName) of
+        undefined -> {true, SuperclassName};
+        _Registered -> false
+    end.
+
+-spec superclass_gone_error(atom()) -> #beamtalk_error{}.
+superclass_gone_error(SuperclassName) ->
+    Error1 = beamtalk_error:new(class_not_found, SuperclassName),
+    beamtalk_error:with_hint(
+        Error1,
+        <<"the superclass was renamed or removed while the class was being registered; nothing changed, try again">>
+    ).
 
 -doc "Attempt to start or update the class gen_server.".
 -spec do_register(atom(), map()) -> {ok, pid()} | {error, #beamtalk_error{}}.

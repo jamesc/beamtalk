@@ -121,11 +121,15 @@ impl CoreErlangGenerator {
     ///
     /// This calls the `terminate` method if defined.
     /// Instance tracking cleanup is automatic via process monitor.
+    /// It first drops the session author an earlier message carried in
+    /// (BT-5842): a shutdown is no session's message.
     ///
     /// # Generated Code
     ///
     /// ```erlang
     /// 'terminate'/2 = fun (Reason, State) ->
+    ///     let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
+    ///     %% (lifecycle stop telemetry elided)
     ///     %% Call terminate: method if defined — exceptions must not prevent shutdown
     ///     let Self = call 'beamtalk_actor':'make_self'(State) in
     ///     let _TermDisp = try call 'module':'dispatch'('terminate:', [Reason], Self, State)
@@ -148,54 +152,60 @@ impl CoreErlangGenerator {
             form::fun_def(
                 "terminate",
                 [leaf::var("Reason"), leaf::var("State")],
-                // Emit lifecycle stop telemetry from compiled terminate
-                Self::lifecycle_call_let(
-                    "lifecycle_stopped",
-                    "_TelStop",
-                    &class_name,
-                    vec![leaf::var("Reason")],
-                    docvec![
-                        "%% Call terminate: method if defined — exceptions must not prevent shutdown",
-                        line(),
-                        bind(
-                            leaf::var("Self"),
-                            form::call("beamtalk_actor", "make_self", [leaf::var("State")]),
-                            // Not `form::try_of_catch`: `of _TermOk` is the bare
-                            // spelling (not `of <_TermOk>`), the clauses are
-                            // nested under `try` rather than at its level, and
-                            // `in` sits on its own line.
-                            docvec![
-                                "let _TermDisp = try ",
-                                form::call(
-                                    module_name.to_string(),
-                                    "dispatch",
-                                    [
-                                        leaf::atom("terminate:"),
-                                        Document::Str("[Reason]"),
-                                        leaf::var("Self"),
-                                        leaf::var("State"),
-                                    ],
-                                ),
-                                nest(
-                                    INDENT,
-                                    docvec![
-                                        line(),
-                                        "of _TermOk -> 'ok'",
-                                        line(),
-                                        "catch ",
-                                        form::values([
-                                            leaf::var("_TermT"),
-                                            leaf::var("_TermE"),
-                                            leaf::var("_TermS"),
-                                        ]),
-                                        " -> 'ok'",
-                                    ]
-                                ),
-                                line(),
-                                "in 'ok'",
-                            ],
-                        ),
-                    ],
+                // BT-5842: a shutdown is no session's message, so `terminate:`
+                // runs without the author an earlier message carried in.
+                bind(
+                    leaf::var("_AuthorCleared"),
+                    form::call("beamtalk_actor", "clear_propagated_author", []),
+                    // Emit lifecycle stop telemetry from compiled terminate
+                    Self::lifecycle_call_let(
+                        "lifecycle_stopped",
+                        "_TelStop",
+                        &class_name,
+                        vec![leaf::var("Reason")],
+                        docvec![
+                            "%% Call terminate: method if defined — exceptions must not prevent shutdown",
+                            line(),
+                            bind(
+                                leaf::var("Self"),
+                                form::call("beamtalk_actor", "make_self", [leaf::var("State")]),
+                                // Not `form::try_of_catch`: `of _TermOk` is the bare
+                                // spelling (not `of <_TermOk>`), the clauses are
+                                // nested under `try` rather than at its level, and
+                                // `in` sits on its own line.
+                                docvec![
+                                    "let _TermDisp = try ",
+                                    form::call(
+                                        module_name.to_string(),
+                                        "dispatch",
+                                        [
+                                            leaf::atom("terminate:"),
+                                            Document::Str("[Reason]"),
+                                            leaf::var("Self"),
+                                            leaf::var("State"),
+                                        ],
+                                    ),
+                                    nest(
+                                        INDENT,
+                                        docvec![
+                                            line(),
+                                            "of _TermOk -> 'ok'",
+                                            line(),
+                                            "catch ",
+                                            form::values([
+                                                leaf::var("_TermT"),
+                                                leaf::var("_TermE"),
+                                                leaf::var("_TermS"),
+                                            ]),
+                                            " -> 'ok'",
+                                        ]
+                                    ),
+                                    line(),
+                                    "in 'ok'",
+                                ],
+                            ),
+                        ],
+                    ),
                 ),
                 Layout::Block,
             ),
