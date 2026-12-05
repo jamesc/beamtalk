@@ -284,7 +284,14 @@ impl Backend {
                     .collect::<Vec<_>>()
             })
             .await
-            .unwrap_or_default()
+            .unwrap_or_else(|e| {
+                tracing::error!(
+                    %e,
+                    "finding the roots a failed watched-files batch touched failed; \
+                     retrying the batch alone"
+                );
+                Vec::new()
+            })
         };
         let mut seen: HashSet<Utf8PathBuf> = candidates.iter().map(|(p, _)| p.clone()).collect();
         let mut rescan = candidates.to_vec();
