@@ -677,21 +677,19 @@ merge_ask({Left1, Origin1}, {Left2, Origin2}) ->
     {max(Left1, Left2), Origin}.
 
 %% Arm the retry timer, if it is not armed, for the earliest due time of any
-%% waiting retry (BT-5818), after the timer fired. An armed timer is left
-%% alone: it fires no later than the earliest due time it was armed for, and
-%% `start_retries/1` re-arms it for whatever is still waiting.
+%% waiting retry (BT-5818). From `start_retries/1`, after the timer fired.
 -spec arm_retry_timer(#state{}) -> #state{}.
-arm_retry_timer(#state{retry_timer = undefined, skew = Skew} = State) ->
+arm_retry_timer(#state{skew = Skew} = State) ->
     case [Due || #{retry := Retry} <- maps:values(Skew), {Due, _Ask} <- maps:values(Retry)] of
         [] -> State;
         Dues -> arm_retry_timer(lists:min(Dues), State)
-    end;
-arm_retry_timer(State) ->
-    State.
+    end.
 
-%% Arm the retry timer for `Due`, if it is not armed. From `queue_retries/4`,
-%% where an unarmed timer means nothing else is waiting (`start_retries/1`
-%% re-arms it while anything is), so `Due` is the earliest.
+%% Arm the retry timer for `Due`, if it is not armed. An armed timer is left
+%% alone: it fires no later than the earliest due time it was armed for, and
+%% `start_retries/1` re-arms it for whatever is still waiting. From
+%% `queue_retries/4`, an unarmed timer means nothing else is waiting
+%% (`start_retries/1` re-arms it while anything is), so `Due` is the earliest.
 -spec arm_retry_timer(integer(), #state{}) -> #state{}.
 arm_retry_timer(Due, #state{retry_timer = undefined} = State) ->
     Delay = max(Due - erlang:monotonic_time(millisecond), 0),
