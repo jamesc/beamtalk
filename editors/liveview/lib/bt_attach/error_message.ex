@@ -12,13 +12,15 @@ defmodule BtAttach.ErrorMessage do
 
   A structured error carries its own text: every operation returns
   `{:error, #beamtalk_error{}}` (`docs/development/repl-op-term-contract.md`),
-  and the workspace has already put the user-facing text in the record's
-  `message` and `hint` fields. This module joins them as `beamtalk_error:format/1`
-  does (message, then `"\\nHint: "` and the hint); the `:workspace`-tagged
-  `BtAttach.ErrorMessageConformanceTest` checks that against the real
-  `format/1`. Two things `format/1` adds are not reproduced, because each needs
-  the workspace: the class-side hint it looks up for a `does_not_understand`,
-  and the `Reason:` line it pretty-prints from `details.signal_reason`.
+  and the workspace puts the fully formatted text, `beamtalk_error:format/1` of
+  the record, in its `details` under `formatted` (BT-5801). That text includes
+  what only the workspace can compute: the class-side hint for a
+  `does_not_understand` and the `Reason:` line for `signal:reason:`. This module
+  shows it as is. A record without it (one the front built, or from an older
+  workspace) is rendered from its `message` and `hint` fields, joined as
+  `format/1` joins them (message, then `"\\nHint: "` and the hint). The
+  `:workspace`-tagged `BtAttach.ErrorMessageConformanceTest` checks both against
+  the real `format/1`.
 
   A `#beamtalk_error{}` record arrives in Elixir as a tuple tagged
   `:beamtalk_error`: `{:beamtalk_error, kind, class, selector, message, hint,
@@ -37,6 +39,12 @@ defmodule BtAttach.ErrorMessage do
 
   @doc "Render `reason` as the message a user sees."
   @spec render(term()) :: String.t()
+  def render(
+        {:beamtalk_error, _kind, _class, _selector, _message, _hint, %{formatted: formatted}}
+      )
+      when is_binary(formatted) and formatted != "",
+      do: formatted
+
   def render({:beamtalk_error, _kind, _class, _selector, message, hint, _details}),
     do: join(text(message) || "Error", text(hint))
 

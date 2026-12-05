@@ -195,10 +195,39 @@ checks the role itself, before any dist call, and calls `request/3`.)
 request(Op, Params, SessionPid, Grant) when
     is_binary(Op), is_map(Params), is_pid(SessionPid), is_list(Grant)
 ->
-    case check_access(Op, Grant) of
-        ok -> request_granted(Op, Params, SessionPid);
-        {error, _} = Refusal -> Refusal
-    end.
+    with_formatted_text(
+        case check_access(Op, Grant) of
+            ok -> request_granted(Op, Params, SessionPid);
+            {error, _} = Refusal -> Refusal
+        end
+    ).
+
+%% Put the fully formatted text of an error reply in its `details`, under
+%% `formatted` (BT-5801).
+%%
+%% `beamtalk_error:format/1` adds text only the workspace can compute: the
+%% class-side hint for a `does_not_understand` (it asks the class table) and the
+%% `Reason:` line it pretty-prints from `details.signal_reason`. A
+%% distribution-attached client renders errors locally, with no remote call on
+%% the error path, so the workspace computes the text once, here, when it builds
+%% the reply. Every reply of `request/3,4`, `start_session/2` and
+%% `session_bindings/1` passes through this. Any other reply is returned as is.
+-spec with_formatted_text(Result) -> Result when Result :: term().
+with_formatted_text({error, #beamtalk_error{} = Err}) ->
+    {error, put_formatted(Err)};
+with_formatted_text({error, #beamtalk_error{} = Err, Output, Warnings}) ->
+    {error, put_formatted(Err), Output, Warnings};
+with_formatted_text(Result) ->
+    Result.
+
+-spec put_formatted(#beamtalk_error{}) -> #beamtalk_error{}.
+put_formatted(#beamtalk_error{details = Details} = Err) ->
+    Base =
+        case is_map(Details) of
+            true -> Details;
+            false -> #{}
+        end,
+    Err#beamtalk_error{details = Base#{formatted => beamtalk_error:format_safe(Err)}}.
 
 -spec request_granted(binary(), map(), pid()) -> op_result().
 request_granted(Op, Params, SessionPid) ->
@@ -231,7 +260,7 @@ start_session(SessionId, Meta) when is_binary(SessionId), is_map(Meta) ->
         {ok, SessionPid} ->
             {ok, SessionPid};
         {error, Reason} ->
-            {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
+            with_formatted_text({error, beamtalk_repl_errors:ensure_structured_error(Reason)})
     end.
 
 -doc """
@@ -262,6 +291,10 @@ Inspector follows) asks here. Returns `{ok, #{atom() => term()}}` or
 """.
 -spec session_bindings(pid()) -> {ok, map()} | {error, #beamtalk_error{}}.
 session_bindings(SessionPid) when is_pid(SessionPid) ->
+    with_formatted_text(session_bindings_term(SessionPid)).
+
+-spec session_bindings_term(pid()) -> {ok, map()} | {error, #beamtalk_error{}}.
+session_bindings_term(SessionPid) ->
     try beamtalk_repl_shell:get_bindings(SessionPid) of
         {ok, Bindings} when is_map(Bindings) -> {ok, Bindings}
     catch

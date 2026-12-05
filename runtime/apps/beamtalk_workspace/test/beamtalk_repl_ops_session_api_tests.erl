@@ -29,7 +29,8 @@ session_api_test_() ->
         fun bindings_of_a_dead_session_is_a_structured_error/1,
         fun alive_and_count_do_not_depend_on_other_sessions/1,
         fun interrupt_of_a_wedged_session_is_a_structured_error/1,
-        fun liveview_sessions_are_not_registered_by_id/1
+        fun liveview_sessions_are_not_registered_by_id/1,
+        fun error_replies_carry_the_formatted_text/1
     ]}.
 
 setup() ->
@@ -197,3 +198,32 @@ liveview_sessions_are_not_registered_by_id(_) ->
         ),
         ?assert(is_process_alive(Session))
     end}.
+
+error_replies_carry_the_formatted_text(_) ->
+    {"an op's error reply carries beamtalk_error:format/1's text, workspace-only parts included (BT-5801)",
+        {timeout, 60, fun() ->
+            ok = beamtalk_test_boot:compiler(),
+            {ok, Session} = beamtalk_repl_ops:start_session(<<"api-fmt">>, #{}),
+            Formatted = fun(Err) -> maps:get(formatted, Err#beamtalk_error.details) end,
+            %% The class-side hint `format/1` looks up for a DNU.
+            {error, Dnu, _, _} =
+                beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"3 new">>}, Session),
+            ?assertEqual(beamtalk_error:format(Dnu), Formatted(Dnu)),
+            ?assertNotEqual(nomatch, binary:match(Formatted(Dnu), <<"is a class-side message">>)),
+            %% The `Reason:` line `format/1` prints for `signal:reason:`.
+            {error, Signal, _, _} = beamtalk_repl_ops:request(
+                <<"eval">>,
+                #{<<"code">> => <<"Error signal: \"closed\" reason: #econnreset">>},
+                Session
+            ),
+            ?assertEqual(beamtalk_error:format(Signal), Formatted(Signal)),
+            ?assertNotEqual(nomatch, binary:match(Formatted(Signal), <<"\nReason: ">>)),
+            %% A refusal before the op runs carries it too.
+            {error, Denied} = beamtalk_repl_ops:request(<<"eval">>, #{}, Session, [read]),
+            ?assertEqual(beamtalk_error:format(Denied), Formatted(Denied)),
+            %% And so do the session API's own errors.
+            ok = beamtalk_repl_shell:stop(Session),
+            beamtalk_test_wait:dead(Session),
+            {error, Gone} = beamtalk_repl_ops:session_bindings(Session),
+            ?assertEqual(beamtalk_error:format(Gone), Formatted(Gone))
+        end}}.
