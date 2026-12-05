@@ -33,6 +33,13 @@ verbatim.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% The session author an actor message or `fork` carried in (BT-5842).
+-define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
+
+%% The longest audit author recorded, in bytes (BT-5728). A longer one is cut
+%% to this on a character boundary. Documented in `docs/repl-protocol.md`.
+-define(AUTHOR_MAX_BYTES, 256).
+
 -export([
     site_classes/2,
     refuse_in_own_class_process/2,
@@ -44,6 +51,12 @@ verbatim.
     classify_class/1,
     log_class_removal/2,
     current_author_context/0,
+    %% BT-5842: carry the session author across actor sends and `fork`.
+    session_author/0,
+    set_propagated_author/1,
+    with_session_author/1,
+    %% The one bound on a client-named audit author (BT-5728, BT-5842).
+    bound_author/1,
     note_changelog_result/1,
     take_changelog_warnings/0,
     begin_changelog_warnings/0,
@@ -368,6 +381,14 @@ take_changelog_warnings() ->
 %% with (a LiveView session carries its signed-in user), read from the session
 %% metadata the eval worker is seeded with and a process-bound class method
 %% carries into its class process (`beamtalk_class_session').
+%%
+%% BT-5842: an actor message sent on behalf of that session carries the author
+%% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the
+%% session `fork`s. The receiving process holds it under
+%% `?PROPAGATED_AUTHOR_KEY' through the callback that handles that message and
+%% the `continueWith:' steps it queues, until the next callback a new message
+%% (or a shutdown) starts clears it, so an edit an actor makes because of the
+%% session's message records the session's user.
 -spec current_author_context() -> {binary(), human | agent}.
 current_author_context() ->
     case erlang:get('$beamtalk_author_kind') of
@@ -386,10 +407,79 @@ stamped_author(Default) ->
 
 -spec session_author(binary()) -> binary().
 session_author(Default) ->
-    case erlang:get(beamtalk_session_meta) of
-        #{author := A} when is_binary(A) -> A;
-        _ -> Default
+    case session_author() of
+        undefined -> Default;
+        A -> A
     end.
+
+%% The session author this process acts for, if any (BT-5842): the `author' of
+%% its session metadata, else one an actor message or `fork' carried in. An
+%% explicit `'$beamtalk_author'' stamp is per op, not per session, and is not
+%% propagated.
+-spec session_author() -> binary() | undefined.
+session_author() ->
+    case erlang:get(beamtalk_session_meta) of
+        #{author := A} when is_binary(A) ->
+            A;
+        _ ->
+            case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+                A when is_binary(A) -> A;
+                _ -> undefined
+            end
+    end.
+
+%% Hold the session author a message or `fork' carried in (BT-5842), or clear
+%% the one a previous message left. The author may come from another node, so
+%% it gets the same bound as an op's `author' param; anything that is not a
+%% non-empty UTF-8 String clears it. Every generated callback a new message
+%% starts clears it first (`beamtalk_actor:clear_propagated_author/0'), so a
+%% `handleInfo:', `terminate:' or later message never runs under it.
+-spec set_propagated_author(term()) -> ok.
+set_propagated_author(Author) when is_binary(Author), Author =/= <<>> ->
+    case bound_author(Author) of
+        {ok, Bounded} ->
+            _ = erlang:put(?PROPAGATED_AUTHOR_KEY, Bounded),
+            ok;
+        error ->
+            set_propagated_author(undefined)
+    end;
+set_propagated_author(_) ->
+    case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+        undefined ->
+            ok;
+        _ ->
+            _ = erlang:erase(?PROPAGATED_AUTHOR_KEY),
+            ok
+    end.
+
+%% `Fun', wrapped to run in a new process for the session author this process
+%% acts for now (BT-5842). The one way a spawn site hands the author on:
+%% `Block fork', `Timer after:do:' / `every:do:' and `Parallel' workers.
+-spec with_session_author(fun(() -> T)) -> fun(() -> T) when T :: term().
+with_session_author(Fun) when is_function(Fun, 0) ->
+    case session_author() of
+        undefined ->
+            Fun;
+        Author ->
+            fun() ->
+                ok = set_propagated_author(Author),
+                Fun()
+            end
+    end.
+
+%% A client-supplied audit author, bounded: a UTF-8 String is cut to at most
+%% `?AUTHOR_MAX_BYTES' bytes on a character boundary; anything else is `error'.
+%% The one bound for every author a client names: an op's `author' param
+%% (`beamtalk_repl_ops_edit'), a session's `author' meta
+%% (`beamtalk_session_sup'), and an author an actor message carries in.
+-spec bound_author(term()) -> {ok, binary()} | error.
+bound_author(Name) when is_binary(Name) ->
+    case unicode:characters_to_binary(Name, utf8, utf8) of
+        Name -> {ok, beamtalk_text:utf8_prefix(Name, ?AUTHOR_MAX_BYTES)};
+        _ -> error
+    end;
+bound_author(_Other) ->
+    error.
 
 %%====================================================================
 %% Rename pipeline shared by class rename and method rename (ADR 0114)

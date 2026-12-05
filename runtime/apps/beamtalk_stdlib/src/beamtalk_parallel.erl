@@ -157,8 +157,12 @@ spawn_workers(Blocks, CallRef) ->
     Indexed = lists:zip(lists:seq(1, length(Blocks)), Blocks),
     lists:map(
         fun({Idx, Block}) ->
+            %% BT-5842: each worker acts for its caller's session author.
             {Pid, Ref} = erlang:spawn_opt(
-                fun() -> run_worker(Caller, CallRef, Idx, Block) end, [link, monitor]
+                beamtalk_refactor_support:with_session_author(fun() ->
+                    run_worker(Caller, CallRef, Idx, Block)
+                end),
+                [link, monitor]
             ),
             {Idx, Pid, Ref}
         end,

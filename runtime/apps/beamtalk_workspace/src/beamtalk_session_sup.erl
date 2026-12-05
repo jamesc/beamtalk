@@ -96,7 +96,7 @@ start_session(SessionId, Meta) when is_map(Meta) ->
 %% a non-empty String is dropped, so the session records its default author.
 -spec normalize_author(map()) -> map().
 normalize_author(#{author := Author} = Meta) ->
-    case Author =/= <<>> andalso beamtalk_repl_ops_edit:bound_author(Author) of
+    case Author =/= <<>> andalso beamtalk_refactor_support:bound_author(Author) of
         {ok, Bounded} -> Meta#{author => Bounded};
         _ -> maps:remove(author, Meta)
     end;

@@ -43,12 +43,7 @@ they are workspace-global, like the browse ops.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([handle/4, handle_term/4, describe_ops/0, bound_author/1]).
-
-%% The longest audit `author` a save records, in bytes (`author/2`, BT-5728).
-%% A longer one is cut to this on a character boundary. Documented in
-%% `docs/repl-protocol.md`.
--define(AUTHOR_MAX_BYTES, 256).
+-export([handle/4, handle_term/4, describe_ops/0]).
 
 -doc "WebSocket-edge wrapper: encodes the term result to JSON.".
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().
@@ -584,7 +579,7 @@ restore_key(Key, Value) ->
 %% client-supplied author here and nowhere else, so the
 %% bound lives here (BT-5728): an absent, JSON `null` or empty `author` is the
 %% caller's own (an absent or `null` `author_kind` likewise);
-%% a String longer than `?AUTHOR_MAX_BYTES` is cut to at most that many bytes on
+%% a String longer than 256 bytes (`beamtalk_refactor_support:bound_author/1`) is cut to at most that many bytes on
 %% a character boundary (the save still happens, under the bounded name);
 %% anything that is not a UTF-8 String is refused, as a bad `author_kind` is.
 -spec author(binary(), map()) -> {ok, {binary(), human | agent}} | {error, #beamtalk_error{}}.
@@ -611,22 +606,7 @@ author_name(null, Default) ->
 author_name(<<>>, Default) ->
     {ok, Default};
 author_name(Name, _Default) ->
-    bound_author(Name).
-
--doc """
-A client-supplied audit author, bounded: a UTF-8 String is cut to at most
-`?AUTHOR_MAX_BYTES` bytes on a character boundary; anything else is `error`.
-The one bound for every author a client names: an op's `author` param here,
-and a session's `author` meta (`beamtalk_session_sup:start_session/2`, BT-5805).
-""".
--spec bound_author(term()) -> {ok, binary()} | error.
-bound_author(Name) when is_binary(Name) ->
-    case unicode:characters_to_binary(Name, utf8, utf8) of
-        Name -> {ok, beamtalk_text:utf8_prefix(Name, ?AUTHOR_MAX_BYTES)};
-        _ -> error
-    end;
-bound_author(_Other) ->
-    error.
+    beamtalk_refactor_support:bound_author(Name).
 
 -spec author_kind(binary(), term(), binary(), human | agent) ->
     {ok, {binary(), human | agent}} | {error, #beamtalk_error{}}.

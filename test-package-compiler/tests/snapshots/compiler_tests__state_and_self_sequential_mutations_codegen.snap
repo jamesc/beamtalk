@@ -233,6 +233,7 @@ module 'state_and_self_sequential_mutations' ['start_link'/1, 'start_link'/2, 'i
 
 
 'handle_cast'/2 = fun (Msg, State) ->
+    let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
     let _PendingActionsCleared = call 'beamtalk_actor':'clear_pending_actions'() in
     let _CallbackResult =
         case Msg of
@@ -310,6 +311,7 @@ module 'state_and_self_sequential_mutations' ['start_link'/1, 'start_link'/2, 'i
 
 
 'handle_call'/3 = fun (Msg, From, State) ->
+    let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
     let _PendingActionsCleared = call 'beamtalk_actor':'clear_pending_actions'() in
     let _CallbackResult =
         case Msg of
@@ -416,6 +418,7 @@ module 'state_and_self_sequential_mutations' ['start_link'/1, 'start_link'/2, 'i
 
 
 'terminate'/2 = fun (Reason, State) ->
+    let _AuthorCleared = call 'beamtalk_actor':'clear_propagated_author'() in
     let _TelStop = call 'beamtalk_actor':'lifecycle_stopped'('SeqStateCtr', Reason) in
     %% Call terminate: method if defined — exceptions must not prevent shutdown
     let Self = call 'beamtalk_actor':'make_self'(State) in

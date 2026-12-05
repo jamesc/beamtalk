@@ -68,7 +68,17 @@ edit_ops_test_() ->
         {"a session's author is not shown by Session info (BT-5805)",
             {timeout, 60, fun session_info_hides_the_author/0}},
         {"the author context falls back to the session meta's author (BT-5805)",
-            fun author_context_reads_session_meta/0}
+            fun author_context_reads_session_meta/0},
+        {"an actor a session's eval sends to records the session's author (BT-5842)",
+            {timeout, 60, fun actor_edit_records_session_author/0}},
+        {"a block a session's eval forks records the session's author (BT-5842)",
+            {timeout, 60, fun forked_edit_records_session_author/0}},
+        {"a compiled actor's handleInfo: after an authored message records repl (BT-5842)",
+            {timeout, 60, fun handle_info_edit_after_authored_message_records_repl/0}},
+        {"a continueWith: step keeps its message's author (BT-5842)",
+            {timeout, 60, fun continuation_edit_records_session_author/0}},
+        {"a compiled actor's terminate: after an authored stop records repl (BT-5842)",
+            {timeout, 60, fun terminate_edit_after_authored_stop_records_repl/0}}
     ]}.
 
 setup() ->
@@ -737,3 +747,120 @@ author_context_reads_session_meta() ->
             _ -> put(beamtalk_session_meta, Prev)
         end
     end.
+
+%%% BT-5842: edits made by an actor or a forked block on the session's behalf
+
+%% `removeSelector:` needs what a running workspace sets up: its recorded
+%% capability (ADR 0129) and its callback module.
+with_workspace_callback(Fun) ->
+    PrevCaps = beamtalk_capability:recorded(),
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:install(beamtalk_workspace_callback_impl),
+    try
+        Fun()
+    after
+        beamtalk_workspace_callback:uninstall(),
+        case PrevCaps of
+            {ok, Caps} -> beamtalk_capability:set(Caps);
+            none -> beamtalk_capability:clear()
+        end
+    end.
+
+eval_ok(Session, Code) ->
+    ?assertMatch(
+        {ok, _, _, _}, beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => Code}, Session)
+    ).
+
+actor_edit_records_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsActorAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Actor subclass: EditOpsAuthorPatcher\n  run => ", Name/binary,
+                    " removeSelector: #v. 1">>
+            ),
+            %% Stopped afterwards, so no later test sees a leftover actor.
+            eval_ok(Session, <<"p := EditOpsAuthorPatcher spawn. p run. p stop">>),
+            ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).
+
+%% The author a message carries covers that one dispatch. A compiled
+%% Server's `handleInfo:` runs later on a raw message no session sent, so
+%% its edit records `repl`, not the author of the message before it.
+handle_info_edit_after_authored_message_records_repl() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsInfoAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Server subclass: EditOpsInfoPatcher\n  ping => 1\n  handleInfo: _msg => ",
+                    Name/binary, " removeSelector: #v">>
+            ),
+            %% The second `ping` queues behind the raw message, so the
+            %% `handleInfo:` edit is done before the actor stops.
+            eval_ok(
+                Session,
+                <<"p := EditOpsInfoPatcher spawn. p ping. p pid send: #go. p ping. p stop">>
+            ),
+            ?assertEqual([<<"repl">>], recorded_authors(Name))
+        end)
+    end).
+
+%% A shutdown is no session's message: `terminate:` runs without the author of
+%% the `stop` (or any earlier message) that led to it, so its edit records `repl`.
+terminate_edit_after_authored_stop_records_repl() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsTermAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Actor subclass: EditOpsTermPatcher\n  ping => 1\n  terminate: _reason => ",
+                    Name/binary, " removeSelector: #v">>
+            ),
+            eval_ok(Session, <<"p := EditOpsTermPatcher spawn. p ping. p stop">>),
+            ?assertEqual([<<"repl">>], recorded_authors(Name))
+        end)
+    end).
+
+%% A `continueWith:` step is the follow-on of the message that queued it, so
+%% its edit records that message's author.
+continuation_edit_records_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsContAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<
+                    "Server subclass: EditOpsContPatcher\n  apply =>\n    self continueWith: #patch\n"
+                    "    1\n  patch => ",
+                    Name/binary,
+                    " removeSelector: #v\n  ping => 1"
+                >>
+            ),
+            %% `ping` queues behind the continuation step.
+            eval_ok(Session, <<"p := EditOpsContPatcher spawn. p apply. p ping. p stop">>),
+            ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).
+
+forked_edit_records_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsForkAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(Session, <<"[", Name/binary, " removeSelector: #v] fork">>),
+            ok = beamtalk_test_wait:until(fun() -> recorded_authors(Name) =/= [] end),
+            ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).
