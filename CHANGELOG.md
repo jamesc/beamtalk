@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Breaking (small): `Collection max` / `min` answer the later of two equal numbers (BT-5770).** All-number collections used to keep the first, while the pairwise `max:` / `min:` and the dispatched fold for mixed collections keep the later; now every path agrees, so `#(3, 3.0) max` answers `3.0`, as `3 max: 3.0` does. Only numbers can tie without being identical (`3` and `3.0`), so other collections are unaffected.
+
+- **Internal: compiler and runtime leftovers from BT-5732 (BT-5770).** The in-place writing-fold guard checks its allowlist for every receiver kind, not only map-backed objects. `beamtalk_erlang_proxy:ffi_call_raised/9` is removed (only modules from before ADR 0153 called it, and the ABI gate refuses those), and `/10` accepts only `none` in its former snapshot slot. `docs/development/debugging.md` records why `FieldWriteOnPrivateScratch` is reported from `note_field_write` rather than `verify()`. The BT-5177 `JsonMappable asJson` test now fails without its fix. Compiler comments no longer describe class variables as current.
+
 - **Fix: a `/*` line in a class or protocol body no longer ends the body (BT-5782, #6056).** The `/*` covers only its own line, so the declarations after it stay in the class and the LSP outline (documentSymbol) still lists them. The same holds for a stray character at the start of a member line. A `///` doc comment above the `/*` line still documents the next declaration, and `build` still reports the one error. A column-0 line after the `/*` still ends the body.
 
 - **Tooling: `beamtalk fmt` keeps a binary-selector symbol's spelling (BT-5781, #6053).** `#+` and `#<=` are no longer rewritten to `#'+'` and `#'<='`; a quoted `#'+'` stays quoted. A bare one that would land directly before a `,` (`#(#+ , 1)`, `{#a -> #+ , 2}`) still prints quoted, since `#+,` reads as the one symbol `+,`; so do `#\`, a map-pattern key and a `uses:` selector list. See `docs/beamtalk-tooling.md`.

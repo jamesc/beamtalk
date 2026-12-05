@@ -2514,11 +2514,12 @@ function_clause_in_recursive_call_to_target_is_reported_at_head_test() ->
         beamtalk_erlang_proxy:direct_call(?MODULE, fc_sizes, [[<<"a">>, 1]], stock)
     ).
 
-%% ADR 0153 (BT-5159): a module built by an older compiler passes a class-variable
-%% snapshot in the ninth slot of `ffi_call_raised/9,10`. The slot is ignored, so
-%% such a call (here a binary `badarg` that retries with a charlist) answers
-%% exactly what `/8` does, whatever term the old module passes there.
-ffi_call_raised_ignores_legacy_snapshot_slot_test() ->
+%% ADR 0153 (BT-5159, BT-5770): the class-variable snapshot slot is gone. `/9`,
+%% which only pre-ADR-0153 modules called, is no longer exported (the ABI gate
+%% refuses those modules), and `/10` takes `none` in its ninth slot, answering
+%% exactly what `/8` does (here a binary `badarg` that retries with a charlist).
+ffi_call_raised_has_no_snapshot_slot_test() ->
+    ?assertNot(erlang:function_exported(beamtalk_erlang_proxy, ffi_call_raised, 9)),
     Args = [<<"bt5159_legacy">>],
     Raise = fun(Call) ->
         try
@@ -2531,31 +2532,11 @@ ffi_call_raised_ignores_legacy_snapshot_slot_test() ->
         beamtalk_erlang_proxy:ffi_call_raised(C, E, S, erlang, list_to_atom, Args, stock, Site)
     end),
     ?assertEqual(bt5159_legacy, Expected),
-    [
-        ?assertEqual(
-            Expected,
-            Raise(fun(C, E, S, Site) ->
-                beamtalk_erlang_proxy:ffi_call_raised(
-                    C, E, S, erlang, list_to_atom, Args, stock, Site, Snap
-                )
-            end)
-        )
-     || Snap <- [none, {legacy_snapshot_key, #{n => 1}}]
-    ],
     ?assertEqual(
         Expected,
         Raise(fun(C, E, S, Site) ->
             beamtalk_erlang_proxy:ffi_call_raised(
-                C,
-                E,
-                S,
-                erlang,
-                list_to_atom,
-                Args,
-                stock,
-                Site,
-                {legacy, snapshot},
-                {'Probe', 'go:'}
+                C, E, S, erlang, list_to_atom, Args, stock, Site, none, {'Probe', 'go:'}
             )
         end)
     ).

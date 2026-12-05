@@ -97,23 +97,26 @@ Backs `@primitive "max"` on Collection. Raises `empty_collection` on an empty
 collection — there is no sensible maximum of nothing.
 
 When every element is a number, or every element is a String, or every
-element is a Symbol, this is `lists:max/1` (native order; for Strings and
-Symbols that is today's behaviour). Any other mix is folded pairwise with a
-dispatched `>`, exactly as `Number>>max:` does (`Acc > Elem` keeps `Acc`,
-otherwise `Elem`), so a user type's `>` and the `greaterThanFromNumber:`
-hooks are honoured and `#(3, nil) max` raises what `3 max: nil` raises.
+element is a Symbol, the elements compare natively. Any other mix is folded
+pairwise with a dispatched `>`, exactly as `Number>>max:` does (`Acc > Elem`
+keeps `Acc`, otherwise `Elem`), so a user type's `>` and the
+`greaterThanFromNumber:` hooks are honoured and `#(3, nil) max` raises what
+`3 max: nil` raises.
+
+Ties: both paths answer the *later* of two equal elements, as the pairwise
+`max:` fold does (`3 max: 3.0` answers `3.0`, so `#(3, 3.0) max` answers `3.0`
+too). Only numbers can tie without being identical (`3` and `3.0`); equal
+Strings or Symbols are the same term.
 """.
 -spec maximum(term()) -> term().
 maximum(Self) ->
     case to_list(Self) of
         [] ->
             raise_empty('max');
-        [First | _] = List when is_number(First) ->
-            %% Every non-number sorts above every number in term order, so a
-            %% number answer proves the whole list is numbers (BT-5266).
-            case lists:max(List) of
-                Max when is_number(Max) -> Max;
-                _ -> extreme(List, '>')
+        [First | Rest] = List when is_number(First) ->
+            case num_max(Rest, First) of
+                {ok, Max} -> Max;
+                not_numbers -> extreme(List, '>')
             end;
         List ->
             extreme(List, '>')
@@ -124,8 +127,9 @@ Return the smallest element.
 
 Backs `@primitive "min"` on Collection. Raises `empty_collection` on an empty
 collection. Same strategy as `maximum/1`, with a dispatched `<`
-(`Acc < Elem` keeps `Acc`, otherwise `Elem`, as `Number>>min:`). On the
-dispatched path a tie takes the later element, as the pairwise fold does.
+(`Acc < Elem` keeps `Acc`, otherwise `Elem`, as `Number>>min:`). Ties take
+the later element on both paths, as the pairwise `min:` fold does
+(`#(3, 3.0) min` answers `3.0`, as `3 min: 3.0` does).
 """.
 -spec minimum(term()) -> term().
 minimum(Self) ->
@@ -141,14 +145,21 @@ minimum(Self) ->
             extreme(List, '<')
     end.
 
-%% All-number fast path for `min`: one pass that tracks the minimum and gives
-%% up at the first non-number. Non-numbers sort above numbers, so unlike `max`
-%% `lists:min/1` cannot prove the list is all numbers. The comparison comes
-%% before `is_number/1` in each guard, so the check rides along with the one
-%% compare per element. First of equal elements wins, as in `lists:min/1`.
+%% All-number fast paths for `max` and `min`: one pass that tracks the extreme
+%% and gives up at the first non-number. The comparison comes before
+%% `is_number/1` in each guard, so the check rides along with the one compare
+%% per element. A tie takes the later element (`>=` / `=<`), as the pairwise
+%% `Number>>max:` / `min:` fold does (BT-5770); `lists:max/1` and
+%% `lists:min/1` keep the first, which is why they are not used here.
+-spec num_max(list(), number()) -> {ok, number()} | not_numbers.
+num_max([H | T], Acc) when H >= Acc, is_number(H) -> num_max(T, H);
+num_max([H | T], Acc) when H < Acc, is_number(H) -> num_max(T, Acc);
+num_max([], Acc) -> {ok, Acc};
+num_max(_, _) -> not_numbers.
+
 -spec num_min(list(), number()) -> {ok, number()} | not_numbers.
-num_min([H | T], Acc) when H < Acc, is_number(H) -> num_min(T, H);
-num_min([H | T], Acc) when H >= Acc, is_number(H) -> num_min(T, Acc);
+num_min([H | T], Acc) when H =< Acc, is_number(H) -> num_min(T, H);
+num_min([H | T], Acc) when H > Acc, is_number(H) -> num_min(T, Acc);
 num_min([], Acc) -> {ok, Acc};
 num_min(_, _) -> not_numbers.
 
@@ -203,7 +214,7 @@ sort(_Class, []) ->
 sort(Class, [First | _] = List) when is_number(First) ->
     Sorted = lists:sort(List),
     %% Every non-number sorts above every number in term order, so a number
-    %% last proves the whole list is numbers (as in `maximum/1`).
+    %% last proves the whole list is numbers.
     case lists:last(Sorted) of
         Last when is_number(Last) -> Sorted;
         _ -> sort_dispatched(Class, List)
@@ -617,25 +628,21 @@ guard_writing_fold(Recv, Selector) ->
 %% BT-5190: this is an allowlist, not a denylist: a receiver the fold can stand
 %% in for is a `Collection` or gets `Selector` from a stdlib trait provision (a
 %% fold over `do:`) or the eager `inject:into:` (BT-5263); any other object, a
-%% `Stream`, is refused. The check covers map-backed objects only: the clause
-%% below passes every other receiver (a List, a tuple) unchecked.
+%% `Stream`, is refused. BT-5770: the check applies to every receiver kind, not
+%% only map-backed objects, so a non-map receiver (a tuple-backed `Tuple` or
+%% `String`, a `Binary`, an actor reference, a plain-map `Dictionary`) passes
+%% only because its class is on the allowlist. A raw List never gets here
+%% (`to_list_for_threading/2` takes it first).
 -spec guard_species_rebuild(term(), atom(), atom()) -> ok.
 guard_species_rebuild(#{?BT_CLASS_TAG_KEY := Tag}, _Class, _Selector) when
     Tag =:= 'Array'; Tag =:= 'Set'
 ->
     ok;
-guard_species_rebuild(Recv, Class, Selector) when is_map(Recv) ->
-    case beamtalk_primitive:is_object(Recv) of
-        false ->
-            ok;
-        true ->
-            case beamtalk_behaviour_intrinsics:foldsOverDoFromName(Class, Selector) of
-                true -> guard_species_dependent(Class, Selector);
-                false -> refuse_not_a_fold_over_do(Class, Selector)
-            end
-    end;
-guard_species_rebuild(_Recv, _Class, _Selector) ->
-    ok.
+guard_species_rebuild(_Recv, Class, Selector) ->
+    case beamtalk_behaviour_intrinsics:foldsOverDoFromName(Class, Selector) of
+        true -> guard_species_dependent(Class, Selector);
+        false -> refuse_not_a_fold_over_do(Class, Selector)
+    end.
 
 %% BT-5190: the receiver's stdlib `Selector` is its own native method, not a
 %% fold over `do:`. An in-place fold would force the receiver (never ending on

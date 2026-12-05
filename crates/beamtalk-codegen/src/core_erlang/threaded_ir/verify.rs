@@ -948,7 +948,10 @@ pub(in crate::core_erlang) enum VerifyError {
     /// a field write holds the actor's whole `State` (mode selection keeps a
     /// body that writes a field off the direct-params and tuple-acc shapes),
     /// or writes through the cell (an actor closure). Reported from
-    /// `note_field_write`, the one hook every field-write lowering calls.
+    /// `note_field_write`, the one hook every field-write lowering calls, not
+    /// from the structural walk: a field write's node is a plain `Bind`, and
+    /// the `Document`-returning field-write path never reaches a frame-level
+    /// `verify()` (BT-5770; see `docs/development/debugging.md`).
     FieldWriteOnPrivateScratch { field: String, at: Span },
 
     /// BT-4279: a [`ThreadedStmt::SyncedCall`] carries a

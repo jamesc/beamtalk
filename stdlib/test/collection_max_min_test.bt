@@ -71,10 +71,22 @@ TestCase subclass: CollectionMaxMinTest
     m := self money: 500
     self should: [(self mixed: m with: 3) max] raise: #does_not_understand
 
-  testFloatsAndTiesKeepFirst =>
+  testFloats =>
     self assert: #(1.5, 2.5, 0.5) max equals: 2.5
-    self assert: #(1, 1.0) max class equals: Integer
-    self assert: #(1.0, 1) min class equals: Float
+    self assert: #(1.5, 2.5, 0.5) min equals: 0.5
+
+  /// BT-5770: a tie answers the later element on every path, as the pairwise
+  /// `max:` / `min:` fold does (`3 max: 3.0` answers `3.0`). The all-number
+  /// fast path used to keep the first.
+  testTiesTakeTheLaterElementAsPairwise =>
+    self assert: #(3, 3.0) max class equals: (3 max: 3.0) class
+    self assert: #(3, 3.0) max class equals: Float
+    self assert: #(3.0, 3) max class equals: Integer
+    self assert: #(3, 3.0) min class equals: (3 min: 3.0) class
+    self assert: #(3, 3.0) min class equals: Float
+    self assert: #(3.0, 3) min class equals: Integer
+    self assert: #(1, 2.0, 2, 0) max class equals: Integer
+    self assert: #(1.0, 0, 0.0, 2) min class equals: Float
 
   testSingletonAndSetAndInterval =>
     self assert: #(7) max equals: 7

@@ -266,6 +266,53 @@ to_list_for_threading_dnu_test() ->
     ).
 
 %%% ============================================================================
+%%% guard_writing_fold/2 for every receiver kind (BT-5770)
+%%% ============================================================================
+
+%% The allowlist (`foldsOverDoFromName/2`) used to be consulted only for a
+%% map-backed object; any other receiver passed unchecked. A non-map receiver
+%% whose class answers the selector with its own native method (here an actor
+%% reference whose class is `Stream`, which answers `select:` lazily) must be
+%% refused as a map-backed `Stream` is, and the non-map stdlib Collections must
+%% still pass.
+guard_every_receiver_kind_setup() ->
+    stdlib_setup(),
+    lists:foreach(
+        fun(C) -> beamtalk_test_boot:wait_for_class(C, 50) end,
+        ['Stream', 'Tuple', 'String', 'Binary', 'Dictionary']
+    ),
+    ok.
+
+guard_writing_fold_every_receiver_kind_test_() ->
+    {setup, fun guard_every_receiver_kind_setup/0, fun stdlib_teardown/1, [
+        {"a non-map receiver whose class is not a fold over do: is refused",
+            fun guard_non_map_native_refused/0},
+        {"non-map stdlib Collections still pass", fun guard_non_map_collections_pass/0}
+    ]}.
+
+guard_non_map_native_refused() ->
+    Recv = #beamtalk_object{class = 'Stream', class_mod = 'bt@stdlib@stream', pid = self()},
+    ?assertBtError(
+        stateful_block_dispatch,
+        'Stream',
+        'select:',
+        beamtalk_collection:guard_writing_fold(Recv, 'select:')
+    ).
+
+guard_non_map_collections_pass() ->
+    lists:foreach(
+        fun(Recv) ->
+            lists:foreach(
+                fun(Selector) ->
+                    ?assertEqual(ok, beamtalk_collection:guard_writing_fold(Recv, Selector))
+                end,
+                ['collect:', 'select:', 'inject:into:']
+            )
+        end,
+        [{1, 2, 3}, {beamtalk_string, <<"abc">>}, <<1, 2, 3>>, #{a => 1}]
+    ).
+
+%%% ============================================================================
 %%% keyed_foldl/5 and from_list_like/2 over a Dictionary (BT-5097)
 %%% ============================================================================
 
