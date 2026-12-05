@@ -128,7 +128,7 @@ register(BuilderState) when is_map(BuilderState) ->
                         Modifiers,
                         BuilderState
                     ),
-                    case do_register(ClassName, ClassInfo) of
+                    case register_locked(ClassName, ClassInfo, BuilderPid) of
                         {ok, ClassPid} ->
                             maybe_stop_builder(BuilderPid),
                             {ok, ClassPid};
@@ -144,6 +144,24 @@ register(BuilderState) when is_map(BuilderState) ->
 %%% ============================================================================
 %%% Internal functions
 %%% ============================================================================
+
+%% A class built by a Beamtalk `ClassBuilder` (`register` sends the builder's
+%% own pid as `builderPid`) is registered holding the class's workspace edit
+%% lock, as a loaded class is: a `renameTo:` that holds the name as its new
+%% name, or a `removeFromSystem` of the class, then runs wholly before or after
+%% the registration, never between its collision check and its install
+%% (BT-5844). A compiled module's `on_load` registration (no `builderPid`)
+%% takes no lock: it runs in its own process while the loader that loads the
+%% module already holds the class's lock, so waiting for it would deadlock.
+%% With no workspace running there is no lock and the registration just runs.
+-spec register_locked(atom(), map(), pid() | undefined) ->
+    {ok, pid()} | {error, #beamtalk_error{}}.
+register_locked(ClassName, ClassInfo, undefined) ->
+    do_register(ClassName, ClassInfo);
+register_locked(ClassName, ClassInfo, _BuilderPid) ->
+    beamtalk_workspace_callback:with_class_edit_lock(ClassName, fun() ->
+        do_register(ClassName, ClassInfo)
+    end).
 
 -doc "Attempt to start or update the class gen_server.".
 -spec do_register(atom(), map()) -> {ok, pid()} | {error, #beamtalk_error{}}.
