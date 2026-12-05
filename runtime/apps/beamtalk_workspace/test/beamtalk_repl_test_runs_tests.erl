@@ -295,7 +295,7 @@ without_the_owner_a_stop_is_refused() ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_repl_test_stops),
     try
         ?assertMatch(
-            {error, #beamtalk_error{kind = runtime_error, class = 'TestRunner'}},
+            {error, #beamtalk_error{kind = stop_not_recorded, class = 'TestRunner'}},
             beamtalk_repl_test_runs:cancel(RunId)
         ),
         receive

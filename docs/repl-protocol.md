@@ -647,11 +647,13 @@ the moment the stop lands has already sent its result, and is still counted.
 ```
 
 A node that cannot record the stop (BT-5826: its stop-recording process is
-not running) still kills a run already registered, but answers a
-`runtime_error` instead, since a run not yet registered would not see the stop.
-A client that gets no answer at all should send `cancel-tests` again: the
-request may still be queued on the node, so the run may still start (LiveView
-resends it, BT-5827).
+not running; BT-5830: it already holds 10 000 live stops, each kept for a
+minute) still kills a run already registered, but answers a
+`stop_not_recorded` error instead, since a run not yet registered would not see
+the stop. (At the cap, the stop of a run already registered is recorded all
+the same, so that run answers `interrupted`.) A client that gets
+`stop_not_recorded`, or no answer at all, should send `cancel-tests` again: the
+run may still start (LiveView resends it, BT-5827, BT-5830).
 
 ### Navigation Operations
 
