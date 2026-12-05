@@ -129,10 +129,11 @@ sealed typed Collection(E) subclass: List(E)
   /// Sort the list in ascending order, as the elements' `<` orders them.
   ///
   /// A list of only numbers, only Strings or only Symbols sorts natively.
-  /// Any other mix sends `<`, so a user type's `<` is honoured and an
-  /// element that cannot order against another raises, as `max` and `3 < nil`
-  /// do (`#(3, nil) sort` raises). The sort is stable. To order by anything
-  /// else, use `sort:` with a block.
+  /// Anything else sends `<`, so a user type's `<` is honoured and an
+  /// element that cannot be ordered raises, as `max` and `3 < nil` do:
+  /// `#(3, nil) sort` raises, and so does a list of Lists, Tuples or
+  /// Booleans, which have no `<`. The sort is stable. To order by anything
+  /// else, use `sort:` with a block (`pairs sort: [:a :b | a first <= b first]`).
   ///
   /// ## Examples
   /// ```beamtalk

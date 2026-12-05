@@ -33,6 +33,16 @@ TestCase subclass: DefaultSortTest
   testListSortOfUnorderableMixRaises =>
     self should: [#(3, nil) sort] raise: #does_not_understand
 
+  /// Lists, Tuples and Booleans have no `<`, so a list of them raises too
+  /// (as `max` does) rather than sorting by term order; `sort:` orders them.
+  testSortOfElementsWithoutLessThanRaises =>
+    pairs := #(#(2, "b"), #(1, "a"))
+    self should: [pairs sort] raise: #does_not_understand
+    self should: [#(true, false) sort] raise: #does_not_understand
+    self assert: (pairs sort: [:a :b |
+      a first <= b first
+    ]) equals: #(#(1, "a"), #(2, "b"))
+
   testArraySortOfUnorderableMixRaises =>
     self should: [#[3, nil] sort] raise: #does_not_understand
 
