@@ -83,6 +83,7 @@ peer, so the local connect-time check sees a mismatch or a failed read.
     ensure_shape_version_stub/4,
     class_result_or_none/2,
     fake_class_shape_entry_raising/1,
+    fake_class_shape_entry_slow_once/0,
     unfake_class_shape_entry/0,
     remove_class/1
 ]).
@@ -226,6 +227,18 @@ shape_skew_test_() ->
                     {timeout, 60, fun() -> class_removed_on_peer_clears_both(Peer, PeerNode) end}},
                 {"a reload check that finds the peer no longer has the class clears it",
                     {timeout, 60, fun() -> reload_finds_class_gone_on_peer(Peer, PeerNode) end}},
+                {"a class removed part-way through a reload round is still cleared",
+                    {timeout, 60, fun() -> removal_seen_mid_teardown_cleared(Peer, PeerNode) end}},
+                {"a class that cannot be read here does not fail the rest of the round",
+                    {timeout, 60, fun() ->
+                        local_read_failure_isolated_per_class(Peer, PeerNode)
+                    end}},
+                {"a reload round that times out against the peer is retried",
+                    {timeout, 60, fun() -> timed_out_round_retried(Peer, PeerNode) end}},
+                {"the connect check on a hello clears a class the peer no longer has",
+                    {timeout, 60, fun() ->
+                        hello_check_clears_class_gone_on_peer(Peer, PeerNode)
+                    end}},
                 {"a bulk load of classes costs one reload round per peer",
                     {timeout, 60, fun() -> bulk_load_reload_checks_coalesced(Peer, PeerNode) end}}
             ]
@@ -684,7 +697,11 @@ peer_without_hello_announced_once(Peer, PeerNode) ->
 %% its monitor has handled the `nodeup`, and fail with
 %% `{no_monitor_entry, Node}` without one.
 monitor_entry(Node) ->
-    maps:get(Node, element(4, sys:get_state(beamtalk_node_monitor)), undefined).
+    maps:get(Node, skew_map(), undefined).
+
+%% This node's monitor's per-peer tally entries.
+skew_map() ->
+    element(4, sys:get_state(beamtalk_node_monitor)).
 
 %% Whether this node's monitor has an entry for `Node`.
 has_monitor_entry(Node) ->
@@ -747,9 +764,11 @@ class_result_or_none(Node, ClassName) ->
 
 %% The result this node's tally holds for `ClassName` against `Node`.
 class_result(Node, ClassName) ->
-    #{classes := Classes} = existing_entry(Node),
-    {_Stamp, Result} = maps:get(ClassName, Classes),
-    Result.
+    _ = existing_entry(Node),
+    case class_result_or_none(Node, ClassName) of
+        none -> erlang:error({no_result, Node, ClassName});
+        Result -> Result
+    end.
 
 peer_count(Peer) ->
     peer:call(Peer, beamtalk_node_monitor, skew_count, [node()]).
@@ -771,16 +790,24 @@ await_local_checks_done() ->
     ok.
 
 %% Whether this node's monitor holds class changes it has not yet checked,
-%% or is still running a reload round, for any peer (BT-5729: changes are
-%% coalesced for a short window before a round starts).
+%% or waiting for a retry, or is still running a reload round, for any peer
+%% (BT-5729: changes are coalesced for a short window before a round
+%% starts, and some are re-read in a later round).
 reloads_pending() ->
     lists:any(
         fun(Entry) ->
             maps:get(pending, Entry, #{}) =/= #{} orelse
+                maps:get(retry, Entry, #{}) =/= #{} orelse
                 maps:get(reload_worker, Entry, undefined) =/= undefined
         end,
-        maps:values(element(4, sys:get_state(beamtalk_node_monitor)))
+        maps:values(skew_map())
     ).
+
+%% Whether no reload round is running or about to start against `Node`:
+%% nothing pending and no worker (a class waiting for a retry may remain).
+round_idle(Node) ->
+    #{pending := Pending, reload_worker := Worker} = existing_entry(Node),
+    Pending =:= #{} andalso Worker =:= undefined.
 
 -doc """
 Make `ClassName` run on the `StubBasename` stub reporting `ShapeVersion`:
@@ -1081,6 +1108,136 @@ shape_version_pair(PeerNode, ClassName) ->
         {skewed, Local, Remote} -> {Local, Remote};
         _ -> {maps:get(version, beamtalk_release:project_class_shape_entry(ClassName)), same}
     end.
+
+-doc """
+`removeFromSystem` announces `ClassRemoved` before it drops the class's
+registry row, and the process unregisters last, so a round can read the
+class in between: no registry row, process still registered (BT-5729
+review). That round must not be the last word. The test holds the class
+in that state for the first round, then completes the removal without a
+second event; only a re-read of the removed class can clear it.
+""".
+removal_seen_mid_teardown_cleared(Peer, PeerNode) ->
+    Class = 'ShapeSkewLateRemovedCart',
+    skewed_on_connect(
+        Peer, PeerNode, shape_skew_late_removed_cart, Class, shape_skew_late_removed_cart_v2_stub
+    ),
+    Name = beamtalk_class_registry:registry_name(Class),
+    Pid = whereis(Name),
+    ok = sys:suspend(beamtalk_node_monitor),
+    beamtalk_node_monitor ! {'$beamtalk_class_removed', Class},
+    ok = beamtalk_class_metadata:delete(Class),
+    ok = sys:resume(beamtalk_node_monitor),
+    _ = sys:get_state(beamtalk_node_monitor),
+    beamtalk_test_wait:until(fun() -> round_idle(PeerNode) end, 10000),
+    %% The process goes last, with no further event, as at the end of a
+    %% real teardown. Killed, not stopped: a stop would announce again.
+    true = unregister(Name),
+    exit(Pid, kill),
+    await_local_checks_done(),
+    await_skew_cleared(Peer, PeerNode, Class).
+
+-doc """
+One class whose local read raises does not lose the other classes of the
+same reload round (BT-5729 review): the reloaded class's new skew is
+still found.
+""".
+local_read_failure_isolated_per_class(Peer, PeerNode) ->
+    Broken = 'ShapeSkewMatchCart',
+    Class = 'ShapeSkewReloadCart',
+    {Next, _} = bump_local_shape_version(Peer, PeerNode, Class, Broken),
+    ok = meck:new(beamtalk_release, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_release, project_class_shape_entry, fun
+            (C) when C =:= Broken -> erlang:error(bt5729_unreadable);
+            (C) -> meck:passthrough([C])
+        end),
+        ok = sys:suspend(beamtalk_node_monitor),
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Broken},
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+        ok = sys:resume(beamtalk_node_monitor),
+        await_local_checks_done(),
+        ?assertEqual({skewed, Next, 1}, class_result(PeerNode, Class))
+    after
+        meck:unload(beamtalk_release)
+    end.
+
+-doc """
+A reload round whose `erpc` to the peer times out is re-run (BT-5729
+review): the peer answers the first read only after the remote-call
+timeout, and the class's new skew is still found.
+""".
+timed_out_round_retried(Peer, PeerNode) ->
+    Class = 'ShapeSkewReloadCart',
+    {Next, _} = bump_local_shape_version(Peer, PeerNode, Class, 'ShapeSkewMatchCart'),
+    ok = peer_call(Peer, fake_class_shape_entry_slow_once, []),
+    try
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+        beamtalk_test_wait:until(
+            fun() -> class_result_or_none(PeerNode, Class) =:= {skewed, Next, 1} end, 20000
+        )
+    after
+        ok = peer_call(Peer, unfake_class_shape_entry, [])
+    end.
+
+%% Register `Class` and `Other` on both nodes, reconnect, then move this
+%% node's copy of `Class` to a version one past the one the tally holds,
+%% without announcing it. Answers the new version and the peer's.
+bump_local_shape_version(Peer, PeerNode, Class, Other) ->
+    force_disconnect(PeerNode),
+    ok = peer_call(Peer, load_fixture_settled, [shape_skew_match_cart, Other]),
+    ok = peer_call(Peer, load_fixture_settled, [shape_skew_reload_cart, Class]),
+    ok = load_fixture_settled(shape_skew_match_cart, Other),
+    ok = load_fixture_settled(shape_skew_reload_cart, Class),
+    reconnect(PeerNode),
+    await_connect_checks_done(Peer),
+    {Before, Remote} = shape_version_pair(PeerNode, Class),
+    Next = Before + 1,
+    ok = install_shape_version_stub(
+        Class, list_to_atom("shape_skew_reload_cart_v" ++ integer_to_list(Next) ++ "_stub"), Next
+    ),
+    {Next, Remote}.
+
+-doc """
+A class removed on the peer while its monitor is down (so it tells this
+node nothing) is cleared here by the connect-time check this node runs on
+the peer's next `hello`, which finds it in only one manifest (BT-5729
+review).
+""".
+hello_check_clears_class_gone_on_peer(Peer, PeerNode) ->
+    Class = 'ShapeSkewHelloGoneCart',
+    skewed_on_connect(
+        Peer, PeerNode, shape_skew_hello_gone_cart, Class, shape_skew_hello_gone_cart_v2_stub
+    ),
+    ok = peer_call(Peer, stop_monitor, []),
+    try
+        ?assertEqual(nil, peer_call(Peer, remove_class, [Class]))
+    after
+        ok = peer_call(Peer, start_monitor, [])
+    end,
+    await_connect_checks_done(Peer),
+    await_local_checks_done(),
+    ?assertEqual(clear, class_result(PeerNode, Class)).
+
+-doc """
+Make the next `beamtalk_release_shapes:class_shape_entry/1` call on the
+calling node (the peer, via `peer_call/3`) answer only after the
+remote-call timeout, and every later one at once.
+""".
+-spec fake_class_shape_entry_slow_once() -> ok.
+fake_class_shape_entry_slow_once() ->
+    Slow = atomics:new(1, []),
+    ok = meck:new(beamtalk_release_shapes, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_release_shapes, class_shape_entry, fun(C) ->
+        case atomics:compare_exchange(Slow, 1, 0, 1) of
+            ok ->
+                %% sleep: outlast the caller's 5 s remote-call timeout once.
+                timer:sleep(6000);
+            _Already ->
+                ok
+        end,
+        meck:passthrough([C])
+    end).
 
 -doc """
 Make `beamtalk_release_shapes:class_shape_entry/1` raise for `ClassName`

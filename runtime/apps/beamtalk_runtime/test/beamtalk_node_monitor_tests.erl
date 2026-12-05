@@ -269,7 +269,7 @@ reload_reads_one_class_entry_not_full_manifest_test_() ->
             %% `node()` as the "peer": the erpc runs locally, so there is no
             %% network, and the fake class has no entry there (silent).
             ok = beamtalk_node_monitor:check_shape_skew_on_reload(
-                node(), make_ref(), 1, #{'Bt5232FakeClass' => 0}
+                node(), make_ref(), 1, #{'Bt5232FakeClass' => {0, loaded}}
             ),
             ?assertEqual(0, meck:num_calls(beamtalk_release, shape_manifest, '_')),
             ?assertEqual(
@@ -297,7 +297,7 @@ self_peer(Classes) ->
 notified(ClassName) ->
     _ = sys:get_state(beamtalk_node_monitor),
     _ = sys:get_state(beamtalk_node_monitor),
-    #{reload_seq := Seqs} = maps:get(node(), element(4, sys:get_state(beamtalk_node_monitor))),
+    #{reload_seq := Seqs} = maps:get(node(), skew_map()),
     maps:is_key(ClassName, Seqs).
 
 removal_notification_test_() ->
@@ -353,7 +353,7 @@ peer_reload_of_unknown_class_adds_no_entry_test_() ->
         beamtalk_test_wait:until(
             fun() -> not beamtalk_dist_shape_skew_tests:connect_checks_running() end, 10000
         ),
-        #{Peer := #{classes := Classes}} = element(4, sys:get_state(beamtalk_node_monitor)),
+        #{Peer := #{classes := Classes}} = skew_map(),
         ?assertNot(maps:is_key(Class, Classes))
     end}.
 

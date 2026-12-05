@@ -150,6 +150,8 @@ main([]) ->
         "shape_skew_removed_cart",
         "shape_skew_peer_removed_cart",
         "shape_skew_unshared_cart",
+        "shape_skew_late_removed_cart",
+        "shape_skew_hello_gone_cart",
         %% BT-4567 - beamtalk_actor_redaction_tests: a compiled actor declaring
         %% `class secretState` / `class secretSelectors`, for the compiled
         %% format_status/1 against sys:get_status and a real crash report.
