@@ -326,10 +326,10 @@ take(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N) ->
 drop(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N) ->
     new(data_from_list(beamtalk_list:drop('Array', data_to_list(Data), N))).
 
--doc "Return a new Array sorted by Erlang term order.".
+-doc "Return a new Array sorted ascending, by the rule of `beamtalk_collection:sort/2`.".
 -spec sort(term()) -> term().
 sort(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
-    new(data_from_list(lists:sort(data_to_list(Data)))).
+    new(data_from_list(beamtalk_collection:sort('Array', data_to_list(Data)))).
 
 -doc "Return a new Array sorted by the binary comparator block.".
 -spec sort(term(), term()) -> term().

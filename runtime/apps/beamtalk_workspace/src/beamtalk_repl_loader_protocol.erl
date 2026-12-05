@@ -181,8 +181,14 @@ stored), so a failure here cannot turn it into an error. If the recompile
 fails (the reloaded protocol clashes with the class, say), the classes keep
 the provisions they loaded with and the failure is logged as a warning, as a
 protocol reload's fan-out does for a user it leaves on its old code
-(`warn_skipped_fanout_users/2`). Reloading the class, or the protocol, after
-resolving the clash brings them back in step.
+(`warn_skipped_fanout_users/2`). That holds for an install that fails part
+way too: the classes already installed against the reloaded protocol, and
+the one whose install failed, are recompiled against `Snapshot` and installed
+again (BT-5749), so the classes are never split between the two versions. A
+class whose own rollback fails is logged as an error by name
+(`log_rollback_failure/3`), as is a protocol the load compiled against that
+had no tracked source to roll back to. Reloading the class, or the protocol,
+after resolving the clash brings them back in step.
 """.
 -spec recheck_users(R, [map()], #{binary() => string()}) -> R.
 recheck_users(Result, Classes, Snapshot) when element(1, Result) =:= ok ->
@@ -227,7 +233,7 @@ recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
                         C
                      || C <- ClassAtoms, beamtalk_protocol_registry:used_protocols(C) =/= []
                     ],
-                    case recompile_users(Users, Changed, Current) of
+                    case recompile_users(Users, Changed, Current, Snapshot) of
                         ok ->
                             ok;
                         {error, Error} ->
@@ -256,9 +262,16 @@ used_protocols(ClassAtoms) ->
 %% Recompile `Users` from their stored sources against `ProtocolSources` and
 %% install them: the fan-out's two stages for users of `ProtocolAtoms`.
 %% A user with no stored source keeps its code, as in the fan-out.
--spec recompile_users([atom()], [atom()], #{binary() => string()}) ->
+%%
+%% All or none (BT-5749): when one user's install fails, the users already
+%% installed, and the one that failed, are recompiled against `Snapshot`, the
+%% protocol sources the load compiled against, and installed again
+%% (`rollback_fanout_installs/3`, as a protocol reload's fan-out does). So
+%% every user keeps the provisions it loaded with, rather than some moving to
+%% the reloaded protocol and the rest not.
+-spec recompile_users([atom()], [atom()], #{binary() => string()}, #{binary() => string()}) ->
     ok | {error, #beamtalk_error{}}.
-recompile_users(Users, ProtocolAtoms, ProtocolSources) ->
+recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
     {Targets, Skipped} = partition_by_stored_source(Users),
     warn_skipped_fanout_users(ProtocolAtoms, Skipped),
     Opts = #{protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()},
@@ -267,12 +280,41 @@ recompile_users(Users, ProtocolAtoms, ProtocolSources) ->
             case install_fanout_users(Compiled, []) of
                 {ok, _} ->
                     ok;
-                {error, Who, Reason, _InstalledRev} ->
+                {error, Who, Reason, InstalledRev} ->
+                    rollback_fanout_installs(
+                        InstalledRev,
+                        loaded_protocol_sources(ProtocolAtoms, Snapshot),
+                        class_load_recheck
+                    ),
                     {error, protocol_reload_install_failed_error(Who, Reason)}
             end;
         {error, Failures} ->
             {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
     end.
+
+%% The sources `Snapshot` held for `ProtocolAtoms`, in the form
+%% `rollback_fanout_installs/3` takes. A protocol `Snapshot` did not hold has
+%% no source to roll back to, so its users stay on its current source: that is
+%% logged, since then they do not keep what they loaded with.
+-spec loaded_protocol_sources([atom()], #{binary() => string()}) ->
+    #{binary() => string() | undefined}.
+loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
+    Sources = maps:from_list([
+        {Bin, maps:get(Bin, Snapshot, undefined)}
+     || P <- ProtocolAtoms, Bin <- [atom_to_binary(P, utf8)]
+    ]),
+    case [Bin || {Bin, undefined} <- maps:to_list(Sources)] of
+        [] ->
+            ok;
+        Untracked ->
+            ?LOG_ERROR(
+                "Class load: cannot roll back users of ~p to the provisions they loaded "
+                "with; those protocols had no tracked source when the load compiled",
+                [Untracked],
+                #{domain => [beamtalk, runtime], protocols => Untracked}
+            )
+    end,
+    Sources.
 
 %% Run `Fun` holding the edit locks of protocols `ProtocolKeys` and of every
 %% user of `ProtocolAtoms`, the users found under the lock
@@ -522,10 +564,13 @@ install_protocol_fanout(
                     ),
                     {ok, AllClassNames};
                 {error, FailedWho, Reason, InstalledRev} ->
-                    rollback_fanout_installs(InstalledRev, OldProtocolSources),
+                    rollback_fanout_installs(InstalledRev, OldProtocolSources, protocol_reload),
                     {error, protocol_reload_install_failed_error(FailedWho, Reason)}
             end
     end.
+
+%% Which edit a rollback undoes, for its log line.
+-type rollback_context() :: protocol_reload | class_load_recheck.
 
 -spec install_fanout_users([{atom(), string(), term()}], [tuple()]) ->
     {ok, [tuple()]} | {error, atom(), term(), [tuple()]}.
@@ -544,17 +589,23 @@ install_fanout_users(
             Installed = {ClassAtom, Path, InstalledClassNames},
             install_fanout_users(Rest, [Installed | InstalledRev]);
         {error, Reason} ->
-            {error, ClassAtom, Reason, InstalledRev}
+            %% The failed user is rolled back too (BT-5749): its install can
+            %% fail after its module loaded (activation), leaving it on the
+            %% new code. Rolling back one that never loaded reinstalls the code
+            %% it already runs.
+            {error, ClassAtom, Reason, [{ClassAtom, Path, []} | InstalledRev]}
     end.
 
 %% Roll back every module in `InstalledRev` (oldest-installed last, since
 %% each was prepended as it installed), most-recently-installed first — an
 %% arbitrary but deterministic choice, since these installs are independent
 %% modules with no ordering dependency on one another once each is captured.
--spec rollback_fanout_installs([tuple()], #{binary() => string() | undefined}) -> ok.
-rollback_fanout_installs(InstalledRev, OldProtocolSources) ->
+-spec rollback_fanout_installs(
+    [tuple()], #{binary() => string() | undefined}, rollback_context()
+) -> ok.
+rollback_fanout_installs(InstalledRev, OldProtocolSources, Context) ->
     lists:foreach(
-        fun(Installed) -> rollback_one_install(Installed, OldProtocolSources) end,
+        fun(Installed) -> rollback_one_install(Installed, OldProtocolSources, Context) end,
         InstalledRev
     ).
 
@@ -564,8 +615,9 @@ rollback_fanout_installs(InstalledRev, OldProtocolSources) ->
 %% state to restore — left on the code this call just installed, same
 %% accepted-limitation shape this module's other rollback paths already
 %% document for a first-ever install.
--spec rollback_one_install(tuple(), #{binary() => string() | undefined}) -> ok.
-rollback_one_install({protocol, Path, _ClassNames}, OldProtocolSources) ->
+-spec rollback_one_install(tuple(), #{binary() => string() | undefined}, rollback_context()) ->
+    ok.
+rollback_one_install({protocol, Path, _ClassNames}, OldProtocolSources, Context) ->
     lists:foreach(
         fun
             ({_NameBin, undefined}) ->
@@ -587,15 +639,15 @@ rollback_one_install({protocol, Path, _ClassNames}, OldProtocolSources) ->
                                     OldProtocolInfo, OldSource, Path
                                 );
                             {error, Reason} ->
-                                log_rollback_failure(protocol, Reason)
+                                log_rollback_failure(protocol, Reason, Context)
                         end;
                     {error, Reason} ->
-                        log_rollback_failure(protocol, Reason)
+                        log_rollback_failure(protocol, Reason, Context)
                 end
         end,
         maps:to_list(OldProtocolSources)
     );
-rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources) ->
+rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context) ->
     ClassNameBin = beamtalk_repl_loader_support:normalize_class_source_key(ClassAtom),
     case beamtalk_workspace_meta:get_class_source(ClassNameBin) of
         undefined ->
@@ -619,7 +671,10 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources) ->
                     protocol_sources => maps:merge(
                         beamtalk_workspace_meta:all_protocol_sources(),
                         filter_defined(OldProtocolSources)
-                    )
+                    ),
+                    %% As the forward compile passes them, so a cross-file
+                    %% protocol's methods keep its own file (BT-4828).
+                    protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
                 }
             ),
             case
@@ -634,10 +689,10 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources) ->
                         )
                     of
                         {ok, _} -> ok;
-                        {error, Reason} -> log_rollback_failure(ClassAtom, Reason)
+                        {error, Reason} -> log_rollback_failure(ClassAtom, Reason, Context)
                     end;
                 {error, Reason} ->
-                    log_rollback_failure(ClassAtom, Reason)
+                    log_rollback_failure(ClassAtom, Reason, Context)
             end
     end.
 
@@ -657,12 +712,17 @@ filter_defined(Sources) ->
 %% module. `Who` is left on whatever code this reload most recently
 %% installed for it; a further-degraded image from here is the same accepted
 %% residual this module's other rollback paths already carry.
--spec log_rollback_failure(protocol | atom(), term()) -> ok.
-log_rollback_failure(Who, Reason) ->
+-spec log_rollback_failure(protocol | atom(), term(), rollback_context()) -> ok.
+log_rollback_failure(Who, Reason, Context) ->
+    What =
+        case Context of
+            protocol_reload -> "a protocol reload's";
+            class_load_recheck -> "a class load's protocol re-check"
+        end,
     ?LOG_ERROR(
-        "Failed to roll back ~p to its previous source after a partial protocol-reload install failure",
-        [Who],
-        #{domain => [beamtalk, runtime], who => Who, reason => Reason}
+        "Failed to roll back ~p to its previous source after ~ts partial install failure",
+        [Who, What],
+        #{domain => [beamtalk, runtime], who => Who, reason => Reason, context => Context}
     ),
     ok.
 

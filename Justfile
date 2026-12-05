@@ -1032,6 +1032,7 @@ lint-repo: \
     test-setup-cloud \
     test-sign-macos-nested-binaries \
     test-uat-dispatch-payload \
+    test-version-ahead \
     test-vs-elixir-nightly \
     test-vscode-marketplace \
     test-workflow-paths
@@ -1077,9 +1078,11 @@ test-cache-keys:
 # listed as one that cannot be required.
 # test_dependabot_auto (BT-5254): dependabot-auto.yml runs no PR code with its write token
 # and only approves and auto-merges patch/minor dependabot PRs.
+# test_ci_platforms (BT-5771): ci-platforms.yml's macOS platform-check shards are
+# nextest partitions 1..N that together run every test exactly once.
 test-ci-ok:
     @python3 scripts/ci/ci_ok.py check
-    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer
+    @cd scripts/ci && python3 -m unittest -q test_ci_ok test_ci_code_filter test_merge_queue test_dependabot_auto test_release_installer test_ci_platforms
 
 # Test (BT-3926): scripts/lint-stamp.sh writes the same js stamp from the repo
 # root and from `editors/vscode` (where `lint-js` writes it), with and without
@@ -1149,6 +1152,13 @@ test-vscode-marketplace:
 # success, against a fake GitHub.
 test-promote-verify:
     @cd scripts/ci && python3 -m unittest -q test_promote_verify
+
+# Test (BT-5767): check_version_ahead.py fails when VERSION is not strictly
+# greater than the latest published release (the missed post-release bump,
+# releasing.md step 6) and passes for the next minor, a release-prep VERSION and
+# a patch for an older minor. nightly.yml runs the check before it publishes.
+test-version-ahead:
+    @cd scripts/ci && python3 -m unittest -q test_check_version_ahead
 
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
 [unix]
@@ -1758,8 +1768,64 @@ test-fixture-readers:
 platform_independent_crates := "beamtalk-codegen beamtalk-repl"
 platform_skip_filterset := replace(replace_regex(platform_independent_crates, '(\S+)', 'package(=${1})'), " ", " | ")
 platform_skip_cargo_args := "--workspace " + replace_regex(platform_independent_crates, '(\S+)', '--exclude ${1}')
+# The nextest filtersets `test-rust` and `test-rust-platform` run, shared with
+# `check-rust-platform-partition` so the shard check lists the same tests.
+fast_filterset := "not (" + corpus_tests + ")"
+platform_filterset := fast_filterset + " & not (" + platform_skip_filterset + ")"
 
-test-rust-platform: (_test-rust "" platform_skip_filterset platform_skip_cargo_args)
+test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
+
+# The lint set ci-platforms.yml's platform-check runs on macOS and Windows after
+# `just build` (BT-5771 moved it here from the workflow so the unsharded Windows
+# leg and the macOS lint shard run one list).
+# On Windows, fmt-check skips Erlang/JS checks (platform-agnostic, Linux covers them).
+# lint-workaround-comments (BT-2347 ratchet) is a no-op on Windows and enforces
+# the same allowlist gate here that `just ci` enforces locally (BT-2841).
+# lint-binary-literal-encoding (BT-3026) likewise no-ops on Windows; it rejects
+# non-ASCII in Erlang binary literals lacking /utf8, which the compiler silently
+# truncates to a control character.
+# test-grammar (BT-3261) also no-ops on Windows (JS-only, Linux covers it): keeps
+# the TextMate section-divider grammar and parse_divider_name from silently
+# drifting apart, via a shared fixture run through the real Oniguruma engine.
+# lint-removed-facade-names (BT-3646, ADR 0129) also no-ops on Windows; it keeps the
+# retired injected-singleton names (see scripts/ci/lint-removed-facade-names.sh) out.
+# lint-nlr-tuple-matches (BT-3758) also no-ops on Windows; it rejects hand-rolled
+# `{'$bt_nlr', ...}` patterns in runtime sources (use the ?IS_NLR guard instead).
+# test-lint-stamp (BT-3926) also no-ops on Windows; the pre-push hook's lint
+# stamps must not depend on the cwd or the GIT_* variables a hook inherits.
+# test-install-script runs scripts/ci/test-install.sh; on Windows only its
+# unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
+platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
+
+# One shard of `test-rust-platform` (BT-5771): the macOS platform-check leg runs
+# the subset across jobs so it stays inside its step limit. PARTITION is a nextest
+# `--partition` spec such as `count:1/2`; nextest's partitions of one filterset
+# are disjoint and together cover it, and `check-rust-platform-partition` proves
+# that for this filterset. The doctests, which nextest cannot partition, run in
+# shard 1 only, so every test still runs exactly once. Run it on its own (not
+# chained after other recipes): its parameter would swallow the next recipe name.
+test-rust-platform-shard PARTITION: (_test-rust "" platform_filterset platform_skip_cargo_args PARTITION)
+
+# Fail unless the N `count:i/N` shards of `test-rust-platform` together list
+# exactly the tests the unsharded run lists, each in one shard only (BT-5771).
+# Needs nextest; lists (and so builds) the test binaries but runs no test.
+[unix]
+check-rust-platform-partition N:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    filter='{{ platform_filterset }}'
+    # stdout is the JSON listing; build errors and warnings stay on stderr.
+    list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    list > "$tmp/full.json"
+    shards=()
+    for i in $(seq 1 {{ N }}); do list --partition "count:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
+    python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
+
+[windows]
+check-rust-platform-partition N:
+    @echo "check-rust-platform-partition: Unix-only (the macOS leg runs it)"
 
 # The cargo target kinds `--lib` and `--doc` select (a `[lib]` with a
 # `crate-type` list reports those types instead of `lib`).
@@ -1767,17 +1833,24 @@ lib_target_kinds := "^(lib|rlib|dylib|cdylib|staticlib|proc-macro)$"
 
 # CRATE is one package to test (`-p <crate>`), or empty for the workspace. A
 # crate without a `lib` target gets neither `--lib` nor the `--doc` pass, which
-# cargo rejects for it (BT-4419). SKIP_FILTERSET is a
-# nextest filterset of tests not to run, and SKIP_CARGO_ARGS the same packages
-# as cargo-test arguments for the no-nextest fallback (see `test-rust-platform`).
+# cargo rejects for it (BT-4419). FILTERSET is the nextest filterset of tests to
+# run, and SKIP_CARGO_ARGS the packages it leaves out as cargo-test arguments for
+# the no-nextest fallback (see `test-rust-platform`). PARTITION is an optional
+# nextest `--partition` spec (see `test-rust-platform-shard`).
 # `cargo test --doc` runs the doctests nextest does not. The criterion bench
 # smoke is not here: see `test-benches-smoke` (nightly only, BT-3886).
 [unix]
-_test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
+_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
     #!/usr/bin/env bash
     set -o pipefail
-    echo "🧪 Running Rust tests (fast)..."
-    pkg=() lib=(--lib) doc=(--doc) lib_kinds='{{ lib_target_kinds }}'
+    echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
+    pkg=() lib=(--lib) doc=(--doc) part=() lib_kinds='{{ lib_target_kinds }}'
+    if [ -n "{{ PARTITION }}" ]; then
+        command -v cargo-nextest >/dev/null 2>&1 || { echo "❌ a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1; }
+        part=(--partition "{{ PARTITION }}")
+        # nextest cannot partition the doctests: shard 1 runs them all.
+        [[ "{{ PARTITION }}" =~ ^[a-z]+:1/ ]] || doc=()
+    fi
     if [ -n "{{ CRATE }}" ]; then
         pkg=(-p "{{ CRATE }}")
         command -v jq >/dev/null 2>&1 || { echo "❌ jq is required to inspect {{ CRATE }}'s targets"; exit 1; }
@@ -1786,7 +1859,7 @@ _test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
         grep -qxE "$lib_kinds" <<<"$kinds" || { lib=(); doc=(); }
     fi
     if command -v cargo-nextest >/dev/null 2>&1; then
-        cargo nextest run "${lib[@]}" --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }}){{ if SKIP_FILTERSET == "" { "" } else { " & not (" + SKIP_FILTERSET + ")" } }}' "${pkg[@]}" || exit $?
+        cargo nextest run "${lib[@]}" --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' "${part[@]}" "${pkg[@]}" || exit $?
         rest=()
     else
         echo "⚠️  cargo-nextest not found; falling back to cargo test (serial per binary, slower; runs the corpus tier and the bench smoke too)"
@@ -1800,10 +1873,10 @@ _test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
     echo "✅ Rust tests complete"
 
 [windows]
-_test-rust CRATE SKIP_FILTERSET="" SKIP_CARGO_ARGS="":
-    @echo "🧪 Running Rust tests (fast)..."
-    @$pkg = @(); $lib = @('--lib'); $doc = $true; if ('{{ CRATE }}' -ne '') { $pkg = @('-p', '{{ CRATE }}'); $meta = cargo metadata --no-deps --format-version 1 | Out-String; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $p = ($meta | ConvertFrom-Json).packages | Where-Object { $_.name -eq '{{ CRATE }}' }; if (-not $p) { Write-Output "no workspace package named {{ CRATE }}"; exit 1 }; if (-not ($p.targets | Where-Object { $_.kind -match '{{ lib_target_kinds }}' })) { $lib = @(); $doc = $false } }; \
-    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run @lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E 'not ({{ corpus_tests }}){{ if SKIP_FILTERSET == "" { "" } else { " & not (" + SKIP_FILTERSET + ")" } }}' @pkg; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found; falling back to cargo test (serial per binary, slower)"; $output = cargo test --all-targets --quiet @pkg {{ SKIP_CARGO_ARGS }} 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }; \
+_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
+    @echo "🧪 Running Rust tests (fast{{ if PARTITION == "" { "" } else { ", shard " + PARTITION } }})..."
+    @$pkg = @(); $lib = @('--lib'); $doc = $true; $part = @(); if ('{{ PARTITION }}' -ne '') { if (-not (Get-Command cargo-nextest -ErrorAction SilentlyContinue)) { Write-Output "a test partition ({{ PARTITION }}) needs cargo-nextest"; exit 1 }; $part = @('--partition', '{{ PARTITION }}'); if ('{{ PARTITION }}' -notmatch '^[a-z]+:1/') { $doc = $false } }; if ('{{ CRATE }}' -ne '') { $pkg = @('-p', '{{ CRATE }}'); $meta = cargo metadata --no-deps --format-version 1 | Out-String; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $p = ($meta | ConvertFrom-Json).packages | Where-Object { $_.name -eq '{{ CRATE }}' }; if (-not $p) { Write-Output "no workspace package named {{ CRATE }}"; exit 1 }; if (-not ($p.targets | Where-Object { $_.kind -match '{{ lib_target_kinds }}' })) { $lib = @(); $doc = $false } }; \
+    if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) { cargo nextest run @lib --bins --tests --examples --no-fail-fast --status-level fail --final-status-level fail -E '{{ FILTERSET }}' @part @pkg; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } else { Write-Output "cargo-nextest not found; falling back to cargo test (serial per binary, slower)"; $output = cargo test --all-targets --quiet @pkg {{ SKIP_CARGO_ARGS }} 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }; \
     if ($doc) { $output = cargo test --doc --quiet @pkg 2>&1 | Out-String; $exitCode = $LASTEXITCODE; $output -split "`n" | Select-String -Pattern "^test result:|FAILED|^error"; if ($exitCode -ne 0) { Write-Output $output; exit $exitCode } }
     @echo "✅ Rust tests complete"
 

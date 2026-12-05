@@ -19,6 +19,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   alias BtAttach.Facade
   alias BtAttach.SessionRegistry
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Inspector
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
@@ -43,15 +44,12 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
             {:error, reason} ->
               assign(socket,
                 connected: false,
-                error: "session start failed: #{inspect(reason)}"
+                error: "session start failed: #{FacadeError.render(reason)}"
               )
           end
 
         {:error, reason} ->
-          assign(socket,
-            connected: false,
-            error: "attach failed: #{Workspace.describe_connect_error(reason)}"
-          )
+          assign(socket, connected: false, error: "attach failed: #{attach_error(reason)}")
       end
 
     {:ok, socket}
@@ -522,10 +520,15 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
 
         assign(socket,
           connected: false,
-          error: "subscribe failed: #{inspect(other)}"
+          error: "subscribe failed: #{subscribe_error(other)}"
         )
     end
   end
+
+  # A subscribe result is `{:error, reason}` (a facade short-circuit) or a bare
+  # `{:badrpc, reason}`; both render through the one error renderer.
+  defp subscribe_error({:error, reason}), do: FacadeError.render(reason)
+  defp subscribe_error(other), do: FacadeError.render(other)
 
   # BT-5081: attach THIS LiveView pid to the workspace session so the workspace
   # monitors its client. When the front dies without running `terminate/2` (the
@@ -695,6 +698,13 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   #
   # The task captures only `ctx` + `pid` (never `socket`) and returns the four
   # raw `Facade.dispatch` outcomes in a map so the fold applies them atomically.
+  # BT-5729: a long-named (e.g. TLS-distributed) target gets the attach
+  # front's own explanation; every other connect error renders as before.
+  defp attach_error({:long_name_target, _node} = reason),
+    do: Workspace.describe_connect_error(reason)
+
+  defp attach_error(reason), do: FacadeError.render(reason)
+
   defp start_mount_load(socket, pid) do
     ctx = RequestContext.build(socket)
 

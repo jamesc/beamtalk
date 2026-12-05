@@ -827,6 +827,7 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `future_await/2` | `beamtalk_future:await/2` |
 | `hierarchy_foldl/2` | `beamtalk_class_hierarchy_table:foldl/2` |
 | `is_keyword_selector/1` | `beamtalk_class_builder:is_keyword_selector/1` |
+| `is_binary_selector_char/1` | `beamtalk_class_builder:is_binary_selector_char/1` |
 
 #### Package native code → runtime: `beamtalk_native_api`
 

@@ -1236,12 +1236,12 @@ unregisters its name. This function reconstructs a minimal ClassInfo from:
   2. The ETS hierarchy table (ClassName → Superclass mapping)
   3. The compiled module's `__beamtalk_meta/0` (static metadata baked into BEAM)
 
-Hot-patched methods and class variable state are lost — only compiled state
-is recovered. Logs a warning so the user knows recovery happened.
+Hot-patched methods are lost — only compiled state is recovered (a class
+holds no other state of its own, ADR 0153). Logs a warning so the user knows recovery happened.
 
 A module-less class (built at runtime through `ClassBuilder`: its module has
 no code and no `__beamtalk_meta/0`) cannot be restarted. Its instance-side
-funs, fields and class variables lived only in the dead process, so a restart
+funs and fields lived only in the dead process, so a restart
 would register a class with every method gone. It is removed instead
 (BT-4646): `ClassRemoved` is announced, every registry row is dropped, and
 `{error, {module_less_class_removed, ClassName}}` is returned. The user's
@@ -1354,7 +1354,7 @@ restart_compiled_class(ClassName, Module, Superclass, Meta) ->
         {ok, NewPid} ->
             ?LOG_WARNING(
                 "Class process for '~p' crashed and was auto-restarted "
-                "(hot-patched methods and class variable state were lost)",
+                "(hot-patched methods were lost)",
                 [ClassName],
                 #{
                     class => ClassName,

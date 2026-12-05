@@ -865,13 +865,20 @@ impl Parser {
                 if !self.current_token().has_leading_newline() && !self.is_at_end() {
                     self.advance();
                 }
+            } else if matches!(self.current_kind(), TokenKind::Error(_)) {
+                // A lexer error between declarations (a `/*`, BT-5229): report
+                // it and go on while the next line is indented, since the lexer
+                // resumes on the next line (BT-5782).
+                if let Some((_, _, span)) = pending.expect {
+                    self.diagnostics.push(misplaced_class_body_expect(span));
+                }
+                if !self.skip_error_line_in_body("a state or method declaration") {
+                    break;
+                }
             } else {
                 // @expect before an invalid position (e.g., end of class body)
                 if let Some((_, _, span)) = pending.expect {
-                    self.diagnostics.push(Diagnostic::error(
-                        "@expect in a class body must precede a state/field or method declaration",
-                        span,
-                    ));
+                    self.diagnostics.push(misplaced_class_body_expect(span));
                 }
                 // Not a state or method - end of class body
                 break;
@@ -1511,4 +1518,13 @@ impl Parser {
             "Expected variable name after 'classState:'",
         ))
     }
+}
+
+/// The error for an `@expect` in a class body that does not precede a
+/// state/field or method declaration.
+fn misplaced_class_body_expect(span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "@expect in a class body must precede a state/field or method declaration",
+        span,
+    )
 }

@@ -13,7 +13,8 @@
 // here — their only remaining consumer.
 //
 // Beamtalk specifics vs classic Smalltalk:
-//   - comments are // line and /* block */ (NOT double-quoted)
+//   - comments are // line and /// doc (NOT double-quoted; there are no block
+//     comments, BT-5229)
 //   - strings are "double quoted" with {interpolation}
 //   - single quotes are reserved for #'quoted symbols'
 //   - method bodies use  selector => body

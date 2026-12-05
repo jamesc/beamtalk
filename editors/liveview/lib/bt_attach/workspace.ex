@@ -306,7 +306,8 @@ defmodule BtAttach.Workspace do
     case rpc(:beamtalk_repl_ops, :start_session, [session_id, meta]) do
       {:ok, pid} when is_pid(pid) -> pid
       {:badrpc, reason} -> {:error, {:unreachable, reason}}
-      other -> {:error, other}
+      {:error, reason} -> {:error, reason}
+      other -> {:error, {:unexpected_reply, other}}
     end
   end
 
@@ -1429,20 +1430,10 @@ defmodule BtAttach.Workspace do
   def format_value(json), do: inspect(json)
 
   @doc """
-  Render an error *term* (`#beamtalk_error{}`) as a user-facing message,
-  surface-consistent with the browser. Reuses the message half of
-  `beamtalk_repl_ops:render(:error, reason)` so the message text matches what
-  the browser shows; falls back to `inspect/1` for non-structured reasons.
+  Render an error reason as a user-facing message. Local, never a remote call:
+  see `BtAttach.ErrorMessage` (BT-5728).
   """
-  def render_error({:unreachable, :timeout}),
-    do: "The workspace did not respond in time. The operation may still be running."
-
-  def render_error(reason) do
-    case rpc(:beamtalk_repl_ops, :render, [:error, reason]) do
-      {structured, msg} when is_binary(msg) and structured != :badrpc -> msg
-      _ -> inspect(reason)
-    end
-  end
+  defdelegate render_error(reason), to: BtAttach.ErrorMessage, as: :render
 
   @doc """
   Subscribe the given `pid` (the LiveView process) to the workspace's Transcript

@@ -243,8 +243,12 @@ pub fn equality_operator_is_negated(op: &str) -> Option<bool> {
 /// ```
 #[must_use]
 pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
+    // Scanned before parsing: `advance` moves each token's kind out.
+    let mut string_warnings = Vec::new();
+    warn_strings_holding_definition_lines(&tokens, &mut string_warnings);
     let mut parser = Parser::new(tokens);
     let module = parser.parse_module();
+    parser.diagnostics.extend(string_warnings);
 
     // Warn for any doc comments that appeared before non-declaration tokens:
     // collect_doc_comment() was never called for those tokens, so their indices
@@ -264,7 +268,7 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
         }
     }
 
-    (module, parser.diagnostics)
+    (module, drop_cascaded_errors(parser.diagnostics))
 }
 
 /// Parses a single standalone method *body* — `selector params => body`, with
@@ -299,10 +303,28 @@ pub fn parse_method(tokens: Vec<Token>) -> (Option<crate::ast::MethodDefinition>
             "expected a single method definition, found trailing tokens after the method body",
             span,
         ));
-        return (None, parser.diagnostics);
+        return (None, drop_cascaded_errors(parser.diagnostics));
     }
 
-    (method, parser.diagnostics)
+    (method, drop_cascaded_errors(parser.diagnostics))
+}
+
+/// Drops an error that repeats an earlier one: the same message at the same
+/// span.
+///
+/// A run of unclosed groups ends at one token, and every group in the run
+/// expects its closer there, so without this the run is reported once per
+/// group (twice per level for a list literal, whose two messages alternate).
+/// Reporting each distinct message once keeps a hostile file's diagnostics
+/// bounded and readable, since each one is rendered with its whole source
+/// line (BT-5779). A different error at the same span is kept. Warnings and
+/// other severities are kept as they are.
+fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut seen = std::collections::HashSet::new();
+    diagnostics
+        .into_iter()
+        .filter(|d| d.severity != Severity::Error || seen.insert((d.span, d.message.clone())))
+        .collect()
 }
 
 /// Checks whether the given source text appears syntactically complete for REPL
@@ -715,22 +737,105 @@ pub enum DiagnosticCategory {
     /// (cross-file extension methods were removed), it names another
     /// package's class (`pkg@Foo >> m`), it targets a protocol, or it is an
     /// instance-side method on a same-file `native:` actor. An error.
-    /// No `@expect` directive suppresses it, not even `@expect all` (see
-    /// [`Self::is_expect_suppressible`]), and it is not a `[diagnostics]` key:
-    /// the method would otherwise silently not exist.
+    /// No `@expect` directive suppresses it, not even `@expect all` (it is
+    /// an error, see [`Diagnostic::is_expect_suppressible`]), and it is not a
+    /// `[diagnostics]` key: the method would otherwise silently not exist.
     MisplacedExtension,
 }
 
 impl DiagnosticCategory {
+    /// Every variant, in declaration order: the one list tests iterate when
+    /// they must cover every `DiagnosticCategory`. A new variant needs an arm in
+    /// [`Self::ordinal`] (an exhaustive match), which points at this list.
+    pub const ALL: &'static [Self] = &[
+        Self::Dnu,
+        Self::Type,
+        Self::Unused,
+        Self::EmptyBody,
+        Self::Lint,
+        Self::DeadAssignment,
+        Self::ActorNew,
+        Self::Visibility,
+        Self::UnresolvedClass,
+        Self::UnresolvedFfi,
+        Self::ArityMismatch,
+        Self::TypeAnnotation,
+        Self::Inheritance,
+        Self::Sendability,
+        Self::NativeDeclarationLocation,
+        Self::FileClassNameMismatch,
+        Self::DefiniteAssignment,
+        Self::UnguardedLateRead,
+        Self::HandleInfoNoCatchAll,
+        Self::NarrowingCast,
+        Self::MatchArmBlock,
+        Self::ClassMethodProcessResource,
+        Self::ActorStateAbroad,
+        Self::FfiNestedString,
+        Self::BinaryStringCompare,
+        Self::CascadeDropsUpdate,
+        Self::DiscardedUpdate,
+        Self::Tier2BlockNoReturnChannel,
+        Self::UnthreadedLocalWrite,
+        Self::InternalVerifier,
+        Self::CodegenReport,
+        Self::MisplacedExtension,
+    ];
+
+    /// This variant's position in [`Self::ALL`]. The match is exhaustive, so a
+    /// new variant must be given an ordinal; `all_lists_every_variant` checks
+    /// that every listed variant sits at its ordinal and that the ordinals are
+    /// exactly `0..ALL.len()`.
+    #[must_use]
+    pub const fn ordinal(self) -> usize {
+        match self {
+            Self::Dnu => 0,
+            Self::Type => 1,
+            Self::Unused => 2,
+            Self::EmptyBody => 3,
+            Self::Lint => 4,
+            Self::DeadAssignment => 5,
+            Self::ActorNew => 6,
+            Self::Visibility => 7,
+            Self::UnresolvedClass => 8,
+            Self::UnresolvedFfi => 9,
+            Self::ArityMismatch => 10,
+            Self::TypeAnnotation => 11,
+            Self::Inheritance => 12,
+            Self::Sendability => 13,
+            Self::NativeDeclarationLocation => 14,
+            Self::FileClassNameMismatch => 15,
+            Self::DefiniteAssignment => 16,
+            Self::UnguardedLateRead => 17,
+            Self::HandleInfoNoCatchAll => 18,
+            Self::NarrowingCast => 19,
+            Self::MatchArmBlock => 20,
+            Self::ClassMethodProcessResource => 21,
+            Self::ActorStateAbroad => 22,
+            Self::FfiNestedString => 23,
+            Self::BinaryStringCompare => 24,
+            Self::CascadeDropsUpdate => 25,
+            Self::DiscardedUpdate => 26,
+            Self::Tier2BlockNoReturnChannel => 27,
+            Self::UnthreadedLocalWrite => 28,
+            Self::InternalVerifier => 29,
+            Self::CodegenReport => 30,
+            Self::MisplacedExtension => 31,
+        }
+    }
+
     /// Whether an `@expect` directive (including `@expect all`) may suppress
-    /// a diagnostic of this category. The one place that rule lives: every
-    /// `@expect` pass consults it.
+    /// a non-error diagnostic of this category. Errors are never suppressible
+    /// whatever their category; [`Diagnostic::is_expect_suppressible`] is the
+    /// rule every `@expect` pass consults.
     #[must_use]
     pub fn is_expect_suppressible(self) -> bool {
         // `InternalVerifier` is emitted by codegen, after the `@expect` pass,
         // so it never meets a directive today; listing it keeps its own
         // "not suppressible by `@expect`" promise true if that ever changes.
-        !matches!(self, Self::MisplacedExtension | Self::InternalVerifier)
+        // (`MisplacedExtension`, BT-5184, needs no entry: it is always an
+        // error, which the severity rule already covers, BT-5725.)
+        !matches!(self, Self::InternalVerifier)
     }
 }
 
@@ -912,6 +1017,23 @@ impl Diagnostic {
     pub fn with_hint(mut self, hint: impl Into<EcoString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// Whether an `@expect` directive (including `@expect all`) may remove
+    /// this diagnostic. The one place that rule lives: every `@expect` pass
+    /// consults it.
+    ///
+    /// `@expect` removes warnings, hints and lints, never an error: an error
+    /// stops compilation, and suppressing it would only move the failure to a
+    /// codegen backstop (with a different message, on fewer surfaces) or let
+    /// broken code through (BT-5725). A category can opt out further via
+    /// [`DiagnosticCategory::is_expect_suppressible`].
+    #[must_use]
+    pub fn is_expect_suppressible(&self) -> bool {
+        self.severity != Severity::Error
+            && self
+                .category
+                .is_none_or(DiagnosticCategory::is_expect_suppressible)
     }
 
     /// Attaches a semantic category for `@expect` suppression.
@@ -1176,6 +1298,35 @@ pub(super) struct Parser {
     /// far (BT-5183), each with its anchor offset and slot. Taken by the
     /// owning definition like `literal_comments`.
     pub(super) gap_comments: Vec<(u32, crate::ast::GapSlot, crate::ast::GapComments)>,
+}
+
+/// Warns once on every string literal the lexer read over a source line
+/// that starts a top-level definition ([`Token::spans_definition_line`]).
+/// Such a string is valid (BT-5726), but it is also what a missing closing
+/// `"` before a class looks like when later quotes happen to pair up, so it
+/// is never silent. The message quotes the first such line of the
+/// literal's text.
+fn warn_strings_holding_definition_lines(tokens: &[Token], diagnostics: &mut Vec<Diagnostic>) {
+    for token in tokens.iter().filter(|t| t.spans_definition_line()) {
+        let line = match token.kind() {
+            TokenKind::String(content) | TokenKind::StringStart(content) => content
+                .split('\n')
+                .skip(1)
+                .find(|line| super::lexer::is_definition_header(line)),
+            _ => continue,
+        };
+        let message = match line {
+            Some(line) => format!(
+                "string literal runs over a line that starts a definition \
+                 (`{}`); if a closing \" is missing before it, add one",
+                line.trim_end()
+            ),
+            None => "string literal runs over a line that starts a definition; \
+                     if a closing \" is missing before it, add one"
+                .to_string(),
+        };
+        diagnostics.push(Diagnostic::warning(message, token.span()));
+    }
 }
 
 /// The [`Comment`] one trivia item holds, with its delimiters stripped
@@ -1736,10 +1887,7 @@ impl Parser {
     ) -> T {
         stacker::maybe_grow(STACK_RED_ZONE, STACK_SEGMENT, || {
             if self.nesting_depth >= MAX_NESTING_DEPTH {
-                self.diagnostics.push(Diagnostic::error(
-                    format!("Expression nesting is too deep (maximum {MAX_NESTING_DEPTH} levels)"),
-                    span,
-                ));
+                self.report_too_deep(span);
                 return too_deep(self);
             }
             self.nesting_depth += 1;
@@ -1783,6 +1931,37 @@ impl Parser {
         )
     }
 
+    /// Reports the "nesting is too deep" diagnostic at `span`.
+    fn report_too_deep(&mut self, span: Span) {
+        self.diagnostics.push(Diagnostic::error(
+            format!("Expression nesting is too deep (maximum {MAX_NESTING_DEPTH} levels)"),
+            span,
+        ));
+    }
+
+    /// Whether parsing the body of a group opened just now would exceed
+    /// [`MAX_NESTING_DEPTH`]: the body's [`Self::parse_expression`] would
+    /// report "nesting is too deep" without consuming anything.
+    pub(super) fn group_body_too_deep(&self) -> bool {
+        self.nesting_depth >= MAX_NESTING_DEPTH
+    }
+
+    /// The body of the parenthesised expression or block that `opener` (just
+    /// consumed) opened, when it is too deep to parse
+    /// ([`Self::group_body_too_deep`]): reports it once and skips it up to,
+    /// not including, the group's own closer, which the caller then expects
+    /// as usual. Answers an error node for the body.
+    ///
+    /// Without the skip every closer left over is reported again ("Expected
+    /// ')'", "found )"): about one diagnostic per level, each rendered with
+    /// the whole line, quadratic in the depth (BT-5779).
+    pub(super) fn skip_too_deep_group_body(&mut self, opener: TokenKind) -> Expression {
+        let start = self.current_token().span();
+        self.report_too_deep(start);
+        let end = self.skip_group_tokens(vec![opener], true);
+        Self::nesting_error(start.merge(end))
+    }
+
     fn nesting_error(span: Span) -> Expression {
         Expression::Error {
             message: "Expression nesting too deep".into(),
@@ -1804,7 +1983,15 @@ impl Parser {
     /// do not unbalance the count. The scan stops early, leaving the token,
     /// at a line that starts a method definition, which no group spans.
     pub(super) fn skip_bracketed_group(&mut self) -> Span {
-        let mut open: Vec<TokenKind> = Vec::new();
+        self.skip_group_tokens(Vec::new(), false)
+    }
+
+    /// The scan behind [`Self::skip_bracketed_group`], starting inside the
+    /// groups already `open`. With `stop_at_outer_closer` it stops before
+    /// the closer of the outermost of those groups, leaving it unconsumed;
+    /// otherwise it consumes that closer too. Answers the span of the last
+    /// token consumed (the current token's, when none is).
+    fn skip_group_tokens(&mut self, mut open: Vec<TokenKind>, stop_at_outer_closer: bool) -> Span {
         let mut last = self.current_token().span();
         let mut previous_is_operand = false;
         loop {
@@ -1823,6 +2010,9 @@ impl Parser {
             } else if (kind.is_closing_bracket() || kind == TokenKind::GtGt)
                 && let Some(at) = open.iter().rposition(|opener| closes(opener, &kind))
             {
+                if at == 0 && stop_at_outer_closer {
+                    return last;
+                }
                 open.truncate(at);
             }
             last = self.advance().span();
@@ -2023,6 +2213,57 @@ impl Parser {
         self.type_depths
             .close(mark, span, std::mem::discriminant(&error), 1);
         error
+    }
+
+    /// Reports `token`, just consumed, as unexpected where `expected` was
+    /// wanted. A lexer error token reports the lexer's own message (an
+    /// unterminated string names the construct and where it starts,
+    /// BT-5182); a raw source fragment (an unknown character, or `$` at end
+    /// of input) or any other token is "Unexpected token: expected …".
+    /// Returns the message and the token's span.
+    pub(super) fn report_unexpected_token(
+        &mut self,
+        token: Token,
+        expected: &str,
+    ) -> (EcoString, Span) {
+        let span = token.span();
+        let message: EcoString = match token.into_kind() {
+            TokenKind::Error(text) if super::lexer::is_message_error(&text) => text,
+            TokenKind::Error(text) => {
+                format!("Unexpected token: expected {expected}, found `{text}`").into()
+            }
+            kind => format!("Unexpected token: expected {expected}, found {kind}").into(),
+        };
+        self.diagnostics
+            .push(Diagnostic::error(message.clone(), span));
+        (message, span)
+    }
+
+    /// In a class or protocol body, reports a lexer error token between
+    /// declarations (a `/*` line, BT-5229) and says whether the body goes
+    /// on after it (BT-5782). The lexer resumes on the next line, so an
+    /// indented line after it is still a member; a line at column 0 (or the
+    /// end of input) ends the body, as before. Comments written above the
+    /// error line (a `///` doc comment) move to the next token, so they
+    /// still document the declaration they were written for.
+    pub(super) fn skip_error_line_in_body(&mut self, expected: &str) -> bool {
+        let error_idx = self.current;
+        let carried = self.current_token().leading_trivia().to_vec();
+        let token = self.advance();
+        self.report_unexpected_token(token, expected);
+        if self.is_at_end() || self.current_token().indentation_after_newline() == Some(0) {
+            return false;
+        }
+        let next = &mut self.tokens[self.current];
+        let mut trivia = carried;
+        trivia.extend_from_slice(next.leading_trivia());
+        next.set_leading_trivia(trivia);
+        // A doc comment moved with the trivia is now the next token's to
+        // attach (or to be warned about as unattached).
+        if self.unattached_doc_comment_indices.remove(&error_idx) {
+            self.unattached_doc_comment_indices.insert(self.current);
+        }
+        true
     }
 
     /// Synchronizes parser to a safe recovery point.

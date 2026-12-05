@@ -370,20 +370,14 @@ mod tests {
             // server, this fake requires that surface for the shutdown flow.
             // Its `describe` answers below are deliberately stale to prove
             // the exemption: a version-checking `connect` would fail here.
-            let shutdown_surface = match ws.read() {
-                Ok(Message::Text(text)) => {
-                    serde_json::from_str::<serde_json::Value>(&text)
-                        .ok()
-                        .and_then(|auth| {
-                            auth.get("client")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string)
-                        })
-                        .unwrap_or_default()
-                        == "shutdown"
-                }
-                _ => false,
-            };
+            let shutdown_surface = crate::commands::test_support::read_auth_frame(&mut ws)
+                .and_then(|auth| {
+                    auth.get("client")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default()
+                == "shutdown";
             if !shutdown_surface {
                 send(
                     &mut ws,
