@@ -627,7 +627,7 @@ cannot be guessed (LiveView sends 144 random bits).
 
 **Request:**
 ```json
-{"op": "cancel-tests", "run": "8f1c2b", "id": "msg-054"}
+{"op": "cancel-tests", "run": "q3Vt8kR2xLm9ZpW4yN7cBf1H", "id": "msg-054"}
 ```
 
 **Response:** `stopped` is how many run processes were signalled: 0 when the

@@ -135,43 +135,56 @@ stop_with(Parent, Run) ->
 
 %% Record the stop for a run that has not registered yet (see the moduledoc).
 %% One marker per id: a later stop of the same id restarts the marker's period
-%% rather than adding a process, so repeated stops never pile up markers.
+%% rather than adding a process, so stops one after another never pile up
+%% markers (two at once may each add one; `consume_stop/1` clears them all).
 -spec mark_stopped(binary()) -> ok.
 mark_stopped(RunId) ->
     Group = stop_group(RunId),
     case lists:any(fun refresh_mark/1, beamtalk_local_pg:local_members(Group)) of
         true -> ok;
-        false -> beamtalk_local_pg:join(Group, spawn(fun stop_mark/0))
+        false -> beamtalk_local_pg:join(Group, spawn(fun() -> stop_mark(Group) end))
     end.
 
-%% Restart a marker's period; false if it had already ended, so the caller
-%% records the stop with a new one.
+%% Restart a marker's period; false if it has ended or been consumed, so the
+%% caller records the stop with a new one. Refresh and consume both go through
+%% the marker's mailbox, so a refresh it acknowledges came before any consume.
 -spec refresh_mark(pid()) -> boolean().
 refresh_mark(Mark) ->
+    ask_mark(Mark, refresh).
+
+%% Send `Request` to `Mark` and wait for its answer: true if it answered, false
+%% if it had ended first.
+-spec ask_mark(pid(), refresh | consume) -> boolean().
+ask_mark(Mark, Request) ->
     MRef = monitor(process, Mark),
-    Mark ! {refresh, self(), MRef},
+    Mark ! {Request, self(), MRef},
     receive
-        {refreshed, MRef} ->
+        {done, MRef} ->
             demonitor(MRef, [flush]),
             true;
         {'DOWN', MRef, process, Mark, _} ->
             false
     end.
 
-%% A stop marker: lives `?STOP_MARK_TTL_MS` after its last stop.
--spec stop_mark() -> ok.
-stop_mark() ->
+%% A stop marker: lives `?STOP_MARK_TTL_MS` after its last stop. When consumed
+%% it leaves `Group` itself before it answers, so the stop is gone by the time
+%% `consume_stop/1` returns: `pg` would otherwise drop it only when the scope
+%% handles the marker's `'DOWN'`, so a run started with the same id straight
+%% after could still see it and be refused.
+-spec stop_mark(term()) -> ok.
+stop_mark(Group) ->
     receive
         {refresh, From, Ref} ->
-            From ! {refreshed, Ref},
-            stop_mark()
+            From ! {done, Ref},
+            stop_mark(Group);
+        {consume, From, Ref} ->
+            _ = beamtalk_local_pg:leave(Group, self()),
+            From ! {done, Ref},
+            ok
     after ?STOP_MARK_TTL_MS -> ok
     end.
 
-%% Whether a stop was recorded for `RunId`; clears it if so. Each marker leaves
-%% the group synchronously before it is killed: `pg` would otherwise drop it
-%% only when the scope handles the marker's `'DOWN'`, so a run started with the
-%% same id straight after could still see it and be refused.
+%% Whether a stop was recorded for `RunId`; clears it if so.
 -spec consume_stop(binary()) -> boolean().
 consume_stop(RunId) ->
     Group = stop_group(RunId),
@@ -181,8 +194,8 @@ consume_stop(RunId) ->
         Marks ->
             lists:foreach(
                 fun(M) ->
-                    _ = beamtalk_local_pg:leave(Group, M),
-                    exit(M, kill)
+                    %% One that ended on its own may still be listed: drop it.
+                    _ = ask_mark(M, consume) orelse beamtalk_local_pg:leave(Group, M)
                 end,
                 Marks
             ),
