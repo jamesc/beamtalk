@@ -766,7 +766,11 @@ fn hidden_client_command(
         .args(args)
         // BT-5127: pin this client's distribution listener to loopback too.
         .args(beamtalk_workspace::loopback_dist_args())
-        .current_dir(project_root);
+        // BT-5756: a named client starts epmd when none answers; spawned in
+        // the project, that epmd would hold the project directory open on
+        // Windows. The client only makes RPCs with absolute paths, so it
+        // needs no project cwd of its own.
+        .current_dir(repl_startup::ErlSpawnDir::for_project(project_root).cwd());
     cookie_home.apply(&mut cmd);
     cmd
 }
@@ -1200,6 +1204,19 @@ mod tests {
     #[test]
     fn test_node_name_flag_no_host() {
         assert_eq!(node_name_flag("beamtalk_workspace_abc"), "-sname");
+    }
+
+    #[test]
+    fn test_hidden_client_command_is_not_spawned_in_the_project_bt_5756() {
+        let project = tempfile::TempDir::new().unwrap();
+        let home = cookie_env::CookieHome::new("c").unwrap();
+        let cmd = hidden_client_command(&[], project.path(), &home);
+        let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
+        assert!(
+            !cwd.starts_with(project.path()),
+            "the hidden client must not be spawned inside the project: {}",
+            cwd.display()
+        );
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 
 use crate::commands::cookie_env;
 
-use beamtalk_cli::repl_startup::{BeamPaths, beam_pa_args, pa_args};
+use beamtalk_cli::repl_startup::{BeamPaths, ErlSpawnDir, beam_pa_args, pa_args};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -88,7 +88,14 @@ pub(super) fn build_detached_node_command(
     // Add extra code paths (e.g. package ebin from auto-compile)
     cmd.args(pa_args(extra_code_paths));
 
-    cmd.arg("-eval").arg(cookie_env::restore_then(eval_cmd));
+    // BT-5756: the node is spawned outside the project and moves into it
+    // first thing, so an epmd it starts does not hold the project directory
+    // open on Windows (`ErlSpawnDir`).
+    let spawn_dir = ErlSpawnDir::for_project(project_root);
+    cmd.arg("-eval").arg(cookie_env::restore_then(&format!(
+        "{}{eval_cmd}",
+        spawn_dir.enter_fragment()
+    )));
 
     // Security: clear inherited environment, then allowlist only required vars.
     // Prevents leaking AWS_*, DATABASE_URL, SSH_AUTH_SOCK, etc.
@@ -160,7 +167,7 @@ pub(super) fn build_detached_node_command(
         }
     }
 
-    cmd.current_dir(project_root)
+    cmd.current_dir(spawn_dir.cwd())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -366,6 +373,51 @@ mod tests {
         )
     }
 
+    /// BT-5756 / BT-5757 (uat repl.startup EBUSY on Windows): the node is not
+    /// spawned in the project, so an epmd it starts (which keeps the spawn's
+    /// cwd on Windows and outlives the node) does not hold the project
+    /// directory; the node moves into the project before anything else.
+    #[test]
+    fn node_is_spawned_outside_the_project_and_enters_it_at_boot() {
+        let project = tempfile::TempDir::new().unwrap();
+        let beam_dir = project.path().join("beam");
+        let paths = beamtalk_cli::repl_startup::beam_paths(&beam_dir);
+        let cmd = build_detached_node_command(
+            "test_node@localhost",
+            &cookie_env::CookieHome::new("test-cookie").unwrap(),
+            &paths,
+            &[],
+            "ok.",
+            project.path(),
+            false,
+        );
+        let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
+        assert!(
+            !cwd.starts_with(project.path()),
+            "erl must not be spawned inside the project: {}",
+            cwd.display()
+        );
+        assert_eq!(
+            cwd.parent(),
+            None,
+            "spawned at a filesystem root: {}",
+            cwd.display()
+        );
+        let eval = cmd
+            .get_args()
+            .skip_while(|a| *a != OsStr::new("-eval"))
+            .nth(1)
+            .expect("an -eval argument")
+            .to_string_lossy()
+            .into_owned();
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(project.path());
+        assert!(
+            !enter.enter_fragment().is_empty()
+                && eval.contains(&format!("{}ok.", enter.enter_fragment())),
+            "the node must enter the project before its startup code: {eval}"
+        );
+    }
+
     /// BT-5389 (uat J3): `beamtalk run .` starts its service in a node that
     /// sees the caller's environment (`PORT=4517 beamtalk run .`), less the
     /// variables that would change how the node boots. Any other workspace
@@ -477,9 +529,16 @@ mod tests {
             args.contains(&OsStr::new("-eval")),
             "must include -eval arg"
         );
+        // The home restore, then the move into the project (BT-5756), then
+        // the eval command.
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(&std::env::temp_dir());
+        let expected = format!(
+            "beamtalk_cookie_home:restore(), {}ok.",
+            enter.enter_fragment()
+        );
         assert!(
-            args.contains(&OsStr::new("beamtalk_cookie_home:restore(), ok.")),
-            "must include the eval command, prefixed by the home restore"
+            args.contains(&OsStr::new(&expected)),
+            "must include the eval command, prefixed by the home restore: {args:?}"
         );
     }
 
