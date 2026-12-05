@@ -1150,7 +1150,7 @@ details}` in Elixir.
 | `details` | map: extra context for that `kind` | **Internal**, except `formatted`. Other keys differ per kind and may change; display them, do not match on them. |
 | `details.formatted` | `binary()`: the error's full display text, `beamtalk_error:format/1` of the record | **Stable** (BT-5801). Set on every error that `request/3,4`, `start_session/2` and `session_bindings/1` return. |
 
-`details.formatted` is the text a client shows. The workspace computes it when it builds the reply, so it includes what only the workspace can work out: the class-side hint for a `does_not_understand` ("'new' is a class-side message; …") and the `Reason:` line for `signal:reason:`. A client renders it with no remote call (LiveView's `BtAttach.ErrorMessage`). The WebSocket wire does not carry `details`: its `error` field is already the same text. For any other record, render with `beamtalk_error:format/1`, or
+`details.formatted` is the text a client shows. The workspace computes it when it builds the reply, so it includes what only the workspace can work out: the class-side hint for a `does_not_understand` ("'superclass' is a class-side message; …") and the `Reason:` line for `signal:reason:`. A client renders it with no remote call (LiveView's `BtAttach.ErrorMessage`). The WebSocket wire does not carry `details`: its `error` field is already the same text. For any other record, render with `beamtalk_error:format/1`, or
 `beamtalk_repl_ops:render(error, Reason)`. A crash inside a handler is a bug, not
 an `{error, _}`: it reaches a remote caller as an exception (`{badrpc, _}` /
 `erpc` error), and the WebSocket edge logs it.

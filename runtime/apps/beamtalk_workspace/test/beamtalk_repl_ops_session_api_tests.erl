@@ -205,9 +205,10 @@ error_replies_carry_the_formatted_text(_) ->
             ok = beamtalk_test_boot:compiler(),
             {ok, Session} = beamtalk_repl_ops:start_session(<<"api-fmt">>, #{}),
             Formatted = fun(Err) -> maps:get(formatted, Err#beamtalk_error.details) end,
-            %% The class-side hint `format/1` looks up for a DNU.
+            %% The class-side hint `format/1` looks up for a DNU: `superclass`
+            %% is a message to a class, not to an Integer.
             {error, Dnu, _, _} =
-                beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"3 new">>}, Session),
+                beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => <<"3 superclass">>}, Session),
             ?assertEqual(beamtalk_error:format(Dnu), Formatted(Dnu)),
             ?assertNotEqual(nomatch, binary:match(Formatted(Dnu), <<"is a class-side message">>)),
             %% The `Reason:` line `format/1` prints for `signal:reason:`.

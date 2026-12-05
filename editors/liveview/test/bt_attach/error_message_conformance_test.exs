@@ -54,7 +54,7 @@ defmodule BtAttach.ErrorMessageConformanceTest do
 
     try do
       for {code, expected} <- [
-            {"3 new", "is a class-side message"},
+            {"3 superclass", "is a class-side message"},
             {"Error signal: \"closed\" reason: #econnreset", "\nReason: "}
           ] do
         assert {:error, {:beamtalk_error, _, _, _, _, _, _} = reason, _out, _warnings} =
