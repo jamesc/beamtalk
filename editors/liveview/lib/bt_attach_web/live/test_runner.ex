@@ -418,12 +418,13 @@ defmodule BtAttachWeb.Live.TestRunner do
   # (BT-5728). A run still going is stopped first: only the latest one runs.
   defp start_test_op(socket, op) do
     run = new_run_id()
-    prev = socket.assigns[:test_op_run]
-    ctx = RequestContext.build(socket)
+    # A run still going is stopped first. The cancel is started here, in its
+    # own unlinked task, so a later replace or Stop that kills the new run's
+    # task cannot lose it; the new run's task waits for it before sending, so
+    # the two requests are ordered and never overlap on the workspace. Nothing
+    # here blocks the socket.
+    cancel = cancel_previous_run(socket)
 
-    # A run still going is stopped inside the new run's own task, before the
-    # new one is sent: the two requests are then ordered, so they never overlap
-    # on the workspace, and the socket is not held up either.
     socket
     |> assign(
       tests_running: true,
@@ -432,14 +433,35 @@ defmodule BtAttachWeb.Live.TestRunner do
       test_op_run: run
     )
     |> cancel_async(:test_op, :cancelled)
-    |> start_async(:test_op, fn -> run_op(op, run, prev, ctx) end)
+    |> start_async(:test_op, fn -> run_op(op, run, cancel) end)
+  end
+
+  # Start the cancel of the run still going, if any: its task pid, or nil.
+  defp cancel_previous_run(socket) do
+    case socket.assigns[:test_op_run] do
+      prev when is_binary(prev) ->
+        ctx = RequestContext.build(socket)
+        {:ok, pid} = Task.start(fn -> cancel_run(prev, ctx) end)
+        pid
+
+      _ ->
+        nil
+    end
   end
 
   @doc false
-  # The body of a `:test_op` task: stop the previous run `prev` (if any), then
-  # send the new one. Public only so a test can check the order.
-  def run_op(op, run, prev, ctx) do
-    if is_binary(prev), do: cancel_run(prev, ctx)
+  # The body of a `:test_op` task: wait for the previous run's cancel task
+  # (`cancel`, or nil) to finish, then send the new run. Public only so a test
+  # can check the order.
+  def run_op(op, run, cancel) do
+    if is_pid(cancel) do
+      ref = Process.monitor(cancel)
+
+      receive do
+        {:DOWN, ^ref, :process, ^cancel, _} -> :ok
+      end
+    end
+
     op.(run)
   end
 

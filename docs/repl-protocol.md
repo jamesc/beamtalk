@@ -621,15 +621,19 @@ request answers an `interrupted` error (`Test run stopped`). If `cancel-tests`
 reaches the node before the run has registered, the run does not start and
 answers the same error. Without `run`, a test op cannot be stopped this way.
 `cancel-tests` is `execute`, like the ops it stops; LiveView's Tests pane Stop
-sends it.
+sends it. Run ids are node-wide, not per session or connection, so any `execute`
+client that knows an id can stop that run: a client should use an id that
+cannot be guessed (LiveView sends 144 random bits).
 
 **Request:**
 ```json
 {"op": "cancel-tests", "run": "8f1c2b", "id": "msg-054"}
 ```
 
-**Response:** `stopped` is how many running processes were stopped: 0 when the
-run had already finished or had not started yet.
+**Response:** `stopped` is how many run processes were signalled: 0 when the
+run had already finished or had not started yet. It is a count of processes
+signalled, not a guarantee that a run was interrupted: a run that finishes at
+the moment the stop lands has already sent its result, and is still counted.
 ```json
 {"id": "msg-054", "value": {"stopped": 1}, "status": ["done"]}
 ```
