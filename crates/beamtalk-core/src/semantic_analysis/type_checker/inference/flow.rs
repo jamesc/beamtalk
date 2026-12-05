@@ -471,17 +471,37 @@ impl TypeChecker {
         }
     }
 
-    /// Per-position element types of `ty` if it is a `Tuple(..)` of exactly
-    /// `arity` positions, or a union of only such tuples (element-wise union).
-    fn tuple_positions(ty: &InferredType, arity: usize) -> Option<Vec<InferredType>> {
+    /// The arity of a `Tuple(A, B, ...)` type, or of a union whose every
+    /// member is a `Tuple` of that one arity; `None` for anything else.
+    /// The one rule for "a tuple of known arity" shared by destructure
+    /// element typing ([`Self::tuple_positions`]) and the BT-5831
+    /// destructure length check.
+    pub(in crate::semantic_analysis::type_checker) fn tuple_arity(
+        ty: &InferredType,
+    ) -> Option<usize> {
         match ty {
             InferredType::Known {
                 class_name,
                 type_args,
                 ..
-            } if class_name == "Tuple" && type_args.len() == arity && arity > 0 => {
-                Some(type_args.clone())
+            } if class_name == "Tuple" && !type_args.is_empty() => Some(type_args.len()),
+            InferredType::Union { members, .. } => {
+                let mut arities = members.iter().map(Self::tuple_arity);
+                let first = arities.next()??;
+                arities.all(|a| a == Some(first)).then_some(first)
             }
+            _ => None,
+        }
+    }
+
+    /// Per-position element types of `ty` if it is a `Tuple(..)` of exactly
+    /// `arity` positions, or a union of only such tuples (element-wise union).
+    fn tuple_positions(ty: &InferredType, arity: usize) -> Option<Vec<InferredType>> {
+        if Self::tuple_arity(ty) != Some(arity) {
+            return None;
+        }
+        match ty {
+            InferredType::Known { type_args, .. } => Some(type_args.clone()),
             InferredType::Union { members, .. } => {
                 let rows: Vec<Vec<InferredType>> = members
                     .iter()

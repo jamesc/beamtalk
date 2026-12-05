@@ -6,15 +6,28 @@
 
 TestCase subclass: PatternMismatchTest
 
+  // `opaque:` hides the tuple's arity from the compiler; with a literal the
+  // mismatch is a compile error (BT-5831).
+  opaque: x => x
+
   testTupleSizeMismatchKind =>
+    t := self opaque: {1, 2, 3}
     result := [
-      {_a, _b} := {1, 2, 3}
+      {_a, _b} := t
       #did_not_raise
     ] on: Error do: [:e | e kind]
     self assert: result equals: #pattern_mismatch
 
   testTupleSizeMismatchRaises =>
-    self should: [{_a, _b} := {1, 2, 3}] raise: #pattern_mismatch
+    t := self opaque: {1, 2, 3}
+    self should: [{_a, _b} := t] raise: #pattern_mismatch
+
+  testTupleDestructureOfNonTupleRaises =>
+    // A value that is not a tuple fails the shape check, like a `match:`
+    // arm: `#pattern_mismatch`, not an Erlang `badarg` (BT-5831).
+    xs := self opaque: #(1, 2)
+    self should: [{_a, _b} := xs] raise: #pattern_mismatch
+    self should: [{_c, _d} := (self opaque: nil)] raise: #pattern_mismatch
 
   testTupleLiteralSlotMismatchKind =>
     result := [

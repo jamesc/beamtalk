@@ -808,6 +808,24 @@ fn leaves_string_open_reads_strings_as_written() {
 }
 
 #[test]
+fn entry_line_keeps_whitespace_inside_an_open_string() {
+    use crate::source_analysis::entry_line;
+    // Outside a string, a line is trimmed as REPL input always was.
+    assert_eq!(entry_line("", "  x := 1  "), "x := 1");
+    assert_eq!(entry_line("x := (1 +", "  2)  "), "2)");
+    // Inside an open string the line is kept as typed (BT-5836).
+    let entry = "s := \"doc\nObject subclass: Foo";
+    assert_eq!(entry_line(entry, "  bar => 1  "), "  bar => 1  ");
+    // The line that closes the string keeps its leading whitespace, which is
+    // inside the string, and loses the trailing whitespace after the quote.
+    assert_eq!(entry_line(entry, "  end\"  "), "  end\"");
+    // A line that opens a string keeps the trailing whitespace inside it.
+    assert_eq!(entry_line("", "  s := \"doc  "), "s := \"doc  ");
+    // A blank line inside a string is kept as typed.
+    assert_eq!(entry_line("s := \"doc", "   "), "   ");
+}
+
+#[test]
 fn number_errors_are_complete_but_invalid_input() {
     assert!(is_input_complete("x := 1e"));
     assert!(is_input_complete("x := 16r"));

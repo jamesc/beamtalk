@@ -733,9 +733,11 @@ While the input leaves a string literal open, the continuation prompt is `.."> `
 ```beamtalk
 > s := "doc
 .."> Object subclass: Foo
-.."> bar => 1
+..">   bar => 1
 .."> "
 ```
+
+Each line is added as typed while a string is open, so indentation and trailing spaces inside the string are kept; other lines are trimmed (BT-5836).
 
 Use **Ctrl+C** to cancel multi-line input without submitting, for example after a missing `"`.
 

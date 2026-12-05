@@ -222,13 +222,18 @@ assemble_class_result_no_trailing_test() ->
     ).
 
 assemble_class_result_with_trailing_test() ->
-    %% With trailing={ok, TrailingBin, ModName}, adds trailing keys
+    %% With trailing={ok, TrailingBin, ModName, Info}, adds trailing keys
     Result = beamtalk_repl_compiler:assemble_class_result(
-        <<"bin">>, my_mod, [], [], {ok, <<"trailing">>, trail_mod}
+        <<"bin">>, my_mod, [], [], {ok, <<"trailing">>, trail_mod, #{step_assignments => []}}
     ),
     ?assertMatch(
         {ok, class_definition,
-            #{trailing_binary := <<"trailing">>, trailing_module_name := trail_mod}, []},
+            #{
+                trailing_binary := <<"trailing">>,
+                trailing_module_name := trail_mod,
+                trailing_expression_info := #{step_assignments := []}
+            },
+            []},
         Result
     ).
 
@@ -333,7 +338,9 @@ compile_for_codegen_noproc_test() ->
 compile_standard_expression_bad_core_test() ->
     %% Invalid core erlang → compile_core_erlang fails → {error, _}
     Result = beamtalk_repl_compiler:compile_standard_expression(
-        <<"not valid core erlang">>, [], #{assigned_var => none}
+        <<"not valid core erlang">>,
+        [],
+        #{assigned_var => none, step_assignments => [], step_classes => []}
     ),
     ?assertMatch({error, _}, Result).
 
@@ -525,11 +532,19 @@ compile_standard_expression_ok() ->
     {ok, CoreErlang, _, _} =
         beamtalk_compiler:compile_expression(<<"40 + 2">>, <<"std_expr_core">>, []),
     Result = beamtalk_repl_compiler:compile_standard_expression(
-        CoreErlang, [<<"w">>], #{assigned_var => <<"v">>}
+        CoreErlang,
+        [<<"w">>],
+        #{
+            assigned_var => <<"v">>,
+            step_assignments => [<<"v">>],
+            step_classes => [<<"Integer">>]
+        }
     ),
     {ok, Binary, ExprInfo, Warnings} = Result,
-    %% The compiler's assigned-variable answer arrives decoded to an atom.
-    ?assertEqual(#{assigned_var => v}, ExprInfo),
+    %% The compiler's assigned-variable answers arrive decoded to atoms.
+    ?assertEqual(
+        #{assigned_var => v, step_assignments => [v], step_classes => [<<"Integer">>]}, ExprInfo
+    ),
     ?assert(is_binary(Binary)),
     ?assertEqual([<<"w">>], Warnings).
 

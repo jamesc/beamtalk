@@ -1030,8 +1030,9 @@ fn parse_cons_destructure_is_a_list_pattern() {
 
 #[test]
 fn parse_fixed_list_destructure_keeps_positional_array_form() {
-    // A fixed-length `#(a, b) := xs` keeps its positional `at:` meaning,
-    // annotated (now through the pattern parser) or not.
+    // A fixed-length `#(a, b) := xs` stays the positional array form,
+    // annotated (now through the pattern parser) or not: it reads a List or
+    // an Array of exactly that length (BT-5831).
     for src in ["#(a, b) := xs", "#(a :: Integer, b) := xs"] {
         assert!(
             matches!(

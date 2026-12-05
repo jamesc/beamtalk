@@ -13,9 +13,11 @@ including expression compilation, file compilation, and codegen display.
 Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
 """.
 
--type expression_info() ::
-    #{assigned_var := atom() | none}
-    | #{step_assignments := [atom() | none], step_ends := [non_neg_integer()]}.
+-type expression_info() :: #{
+    assigned_var := atom() | none,
+    step_assignments := [atom() | none],
+    step_classes := [binary() | none]
+}.
 -export_type([expression_info/0]).
 
 -export([
@@ -156,7 +158,8 @@ Compile a Beamtalk expression in trace mode.
 Like `compile_expression/3' but the generated module's `eval/1' returns
 `{[{<<"src0">>, Val0}, ...], FinalState}' — one step per top-level statement.
 A definition is handled exactly as `compile_expression/3' handles it: a class or
-protocol is compiled to bytecode and its alias xref edges are registered.
+protocol is compiled to bytecode and its alias xref edges are registered. The
+info carries the same keys as a plain compile's (`expression_info()`).
 """.
 -spec compile_expression_trace(string(), atom(), map()) ->
     {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]}
@@ -174,8 +177,9 @@ Compile a Beamtalk expression in trace mode, with earlier-turn type aliases.
 One path with `compile_expression/4' (BT-5790): the same request, and the same
 handling of class, method, protocol and type alias definitions, which answer
 exactly as for a plain compile. Only a plain expression's module differs: its
-`eval/1' returns one step per top-level statement, and its info carries
-`step_assignments' in place of `assigned_var'.
+`eval/1' returns one step per top-level statement. Its info has the same keys
+as a plain compile's: `step_assignments' and `step_classes' per statement, and
+`assigned_var' always `none'.
 """.
 -spec compile_expression_trace(string(), atom(), map(), [binary()]) ->
     {ok, binary(), expression_info(), [beamtalk_repl_protocol:warning()]}
@@ -650,14 +654,19 @@ compile_class_definition_result(ClassInfo, ModuleName) ->
 
 %% Compile trailing expressions attached to a class definition.
 -spec compile_trailing_expressions(map(), atom()) ->
-    {ok, binary(), atom()} | {error, binary()} | none.
+    {ok, binary(), atom(), expression_info()} | {error, binary()} | none.
 compile_trailing_expressions(ClassInfo, ModuleName) ->
     % elp:fixme W0032 maps:find with complex branch logic
     case maps:find(trailing_core_erlang, ClassInfo) of
         {ok, TrailingCoreErlang} ->
             case beamtalk_compiler:compile_core_erlang(TrailingCoreErlang) of
                 {ok, _TCompiledMod, TBinary} ->
-                    {ok, TBinary, ModuleName};
+                    TrailingInfo = maps:get(
+                        trailing_expression_info,
+                        ClassInfo,
+                        #{assigned_var => none, step_assignments => [], step_classes => []}
+                    ),
+                    {ok, TBinary, ModuleName, decode_expression_info(TrailingInfo)};
                 {error, Reason} ->
                     {error, format_core_error(Reason)}
             end;
@@ -674,10 +683,11 @@ assemble_class_result(Binary, ClassModName, Classes, Warnings, TrailingResult) -
     BaseInfo = #{binary => Binary, module_name => ClassModName, classes => Classes},
     ClassInfo2 =
         case TrailingResult of
-            {ok, TrailingBinary, TrailingModName} ->
+            {ok, TrailingBinary, TrailingModName, TrailingInfo} ->
                 BaseInfo#{
                     trailing_binary => TrailingBinary,
-                    trailing_module_name => TrailingModName
+                    trailing_module_name => TrailingModName,
+                    trailing_expression_info => TrailingInfo
                 };
             none ->
                 BaseInfo
@@ -706,10 +716,14 @@ compile_standard_expression(CoreErlang, Warnings, ExprInfo) ->
 
 %% The compiler names variables as binaries; the workspace binds them by atom.
 -spec decode_expression_info(beamtalk_compiler_port:expression_info()) -> expression_info().
-decode_expression_info(#{assigned_var := Name}) ->
-    #{assigned_var => binding_name(Name)};
-decode_expression_info(#{step_assignments := Names, step_ends := Ends}) ->
-    #{step_assignments => [binding_name(Name) || Name <- Names], step_ends => Ends}.
+decode_expression_info(#{
+    assigned_var := Name, step_assignments := Names, step_classes := Classes
+}) ->
+    #{
+        assigned_var => binding_name(Name),
+        step_assignments => [binding_name(N) || N <- Names],
+        step_classes => Classes
+    }.
 
 -spec binding_name(binary() | none) -> atom() | none.
 binding_name(none) ->
