@@ -48,6 +48,8 @@ edit_ops_test_() ->
             fun revert_nothing_to_revert/0},
         {"save-class refuses a path outside the project", fun save_class_bad_path/0},
         {"reload-file reloads a file's classes", fun reload_file_reloads/0},
+        {"reload-file returns the warnings its reload queued (BT-5776)",
+            fun reload_file_reports_warnings/0},
         {"save-class returns no warnings key when the ChangeLog append is clean",
             fun save_class_clean_has_no_warnings/0},
         {"collect_changelog_warnings returns the queue and cleans up after a raise",
@@ -56,7 +58,17 @@ edit_ops_test_() ->
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
         {"reload-file refuses a symlink out of the project",
-            fun reload_file_refuses_symlink_out_of_project/0}
+            fun reload_file_refuses_symlink_out_of_project/0},
+        {"an eval in a session started with an author records that author (BT-5805)",
+            {timeout, 60, fun eval_in_authored_session_records_its_author/0}},
+        {"an eval in a session started without an author records repl (BT-5805)",
+            {timeout, 60, fun eval_in_plain_session_records_repl/0}},
+        {"a session's author meta is bounded, and a non-String one dropped (BT-5805)",
+            fun session_author_meta_is_bounded/0},
+        {"a session's author is not shown by Session info (BT-5805)",
+            {timeout, 60, fun session_info_hides_the_author/0}},
+        {"the author context falls back to the session meta's author (BT-5805)",
+            fun author_context_reads_session_meta/0}
     ]}.
 
 setup() ->
@@ -468,8 +480,12 @@ revert_undoes_save() ->
         <<"EditOpsRevert">>, <<"v">>, <<"instance">>
     ),
     ?assertMatch({error, #beamtalk_error{kind = revert_not_possible}}, Direct),
+    %% The op reply also carries the formatted text (BT-5801).
+    {error, #beamtalk_error{details = Details} = DirectErr} = Direct,
     ?assertEqual(
-        Direct,
+        {error, DirectErr#beamtalk_error{
+            details = Details#{formatted => beamtalk_error:format(DirectErr)}
+        }},
         request(<<"revert-method">>, #{
             <<"class">> => <<"EditOpsRevert">>,
             <<"selector">> => <<"v">>,
@@ -511,6 +527,31 @@ reload_file_reloads() ->
         ),
         ?assertEqual(11, current_v(<<"EditOpsReloaded">>))
     after
+        _ = file:delete(File)
+    end.
+
+%% BT-5776: a reload whose protocol recheck kept its classes on the old
+%% provisions queues a warning; the op returns it with the reloaded classes.
+reload_file_reports_warnings() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    File = filename:join([Project, "src", "edit_ops_reload_warn.bt"]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, <<"Value subclass: EditOpsReloadWarn\n  v => 1\n">>),
+    Warning = <<"Loaded, but EditOpsReloadWarn kept the old provisions of P.">>,
+    meck:new(beamtalk_repl_eval, [passthrough]),
+    meck:expect(beamtalk_repl_eval, reload_file, fun(Path) ->
+        beamtalk_refactor_support:note_changelog_result({warning, Warning}),
+        meck:passthrough([Path])
+    end),
+    try
+        ?assertEqual(
+            {value, #{
+                <<"classes">> => [<<"EditOpsReloadWarn">>], <<"warnings">> => [Warning]
+            }},
+            request(<<"reload-file">>, #{<<"path">> => <<"src/edit_ops_reload_warn.bt">>})
+        )
+    after
+        meck:unload(beamtalk_repl_eval),
         _ = file:delete(File)
     end.
 
@@ -597,3 +638,102 @@ collect_changelog_warnings_returns_queued_and_cleans_up() ->
         beamtalk_refactor_support:collect_changelog_warnings(fun() -> erlang:error(boom) end)
     ),
     ?assertEqual(undefined, erlang:get('$beamtalk_changelog_eval')).
+
+%%% BT-5805: the author a session's evals record
+
+%% A session under the session supervisor, as LiveView starts one.
+with_session(Meta, Fun) ->
+    ok = beamtalk_session_table:new(),
+    %% Stop only a supervisor this helper started.
+    {Sup, Owned} =
+        case whereis(beamtalk_session_sup) of
+            undefined ->
+                {ok, Started} = beamtalk_session_sup:start_link(),
+                unlink(Started),
+                {Started, true};
+            Running ->
+                {Running, false}
+        end,
+    {ok, Session} = beamtalk_repl_ops:start_session(
+        iolist_to_binary(["edit-author-", beamtalk_test_unique:id()]), Meta
+    ),
+    try
+        Fun(Session)
+    after
+        case Owned of
+            true -> beamtalk_test_proc:shutdown(Sup);
+            false -> beamtalk_session_sup:stop_session(Session)
+        end
+    end.
+
+%% `Name >> v => 9` evaluated in `Session`, then the authors recorded on `Name`.
+patch_in_session(Name, Session) ->
+    define_class(Name),
+    Code = <<Name/binary, " >> v => 9">>,
+    ?assertMatch(
+        {ok, _, _, _}, beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => Code}, Session)
+    ),
+    ?assertEqual(9, current_v(Name)),
+    recorded_authors(Name).
+
+eval_in_authored_session_records_its_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+        ?assertEqual([Author], patch_in_session(<<"EditOpsSessionAuthor">>, Session))
+    end).
+
+eval_in_plain_session_records_repl() ->
+    with_session(#{kind => <<"repl">>}, fun(Session) ->
+        ?assertEqual([<<"repl">>], patch_in_session(<<"EditOpsSessionPlain">>, Session))
+    end).
+
+session_author_meta_is_bounded() ->
+    Long = binary:copy(<<"a">>, 1000),
+    with_session(#{author => Long}, fun(Session) ->
+        {ok, #{author := Bounded}} = session_meta(Session),
+        ?assertEqual(binary:part(Long, 0, 256), Bounded)
+    end),
+    with_session(#{author => 42}, fun(Session) ->
+        {ok, Meta} = session_meta(Session),
+        ?assertNot(maps:is_key(author, Meta))
+    end).
+
+session_meta(Session) ->
+    {ok, _Id, Meta} = beamtalk_repl_shell:get_session_meta(Session),
+    {ok, Meta}.
+
+session_info_hides_the_author() ->
+    with_session(#{kind => <<"liveview">>, author => <<"liveview:alice@example.com">>}, fun(
+        Session
+    ) ->
+        {ok, Info, _, _} = beamtalk_repl_ops:request(
+            <<"eval">>, #{<<"code">> => <<"Session current info">>}, Session
+        ),
+        ?assertNot(maps:is_key(author, Info)),
+        ?assertEqual(<<"liveview">>, maps:get(kind, Info))
+    end).
+
+%% A process-bound class method runs in its class process with the caller's
+%% `beamtalk_session_meta` (`beamtalk_class_session`), not its
+%% `'$beamtalk_author'`: the meta alone must name the author.
+author_context_reads_session_meta() ->
+    Prev = erase(beamtalk_session_meta),
+    try
+        ?assertEqual({<<"repl">>, human}, beamtalk_refactor_support:current_author_context()),
+        put(beamtalk_session_meta, #{author => <<"liveview:alice@example.com">>}),
+        ?assertEqual(
+            {<<"liveview:alice@example.com">>, human},
+            beamtalk_refactor_support:current_author_context()
+        ),
+        %% An explicit stamp (an op's `author` param) still wins.
+        put('$beamtalk_author', <<"mcp:save_method">>),
+        ?assertEqual(
+            {<<"mcp:save_method">>, human}, beamtalk_refactor_support:current_author_context()
+        )
+    after
+        erase('$beamtalk_author'),
+        case Prev of
+            undefined -> erase(beamtalk_session_meta);
+            _ -> put(beamtalk_session_meta, Prev)
+        end
+    end.

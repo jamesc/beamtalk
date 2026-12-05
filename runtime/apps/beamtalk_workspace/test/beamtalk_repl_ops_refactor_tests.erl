@@ -453,19 +453,23 @@ process_tree_test_() ->
             {"process-tree answers asDictionaries rows as JSON values", fun process_tree_rows/0},
             {"process-tree-system answers at least the default scope's rows",
                 fun process_tree_system_rows/0},
+            {"process-tree builds at most the cap's rows and says it cut",
+                fun process_tree_caps_rows/0},
+            {"process-tree answers a non-structured raise as a structured error",
+                fun process_tree_structures_any_raise/0},
             {"nodes answers a row per connected node", fun nodes_rows/0}
         ]}.
 
 process_tree_rows() ->
-    {value, Rows} = request(<<"process-tree">>, #{}),
+    {value, #{<<"nodes">> := Rows, <<"truncated">> := false}} = request(<<"process-tree">>, #{}),
     ?assert(is_list(Rows)),
     lists:foreach(fun assert_tree_row/1, Rows).
 
 %% The system scope is never empty (the runtime's own supervisors are in it),
 %% so its rows prove the shape: JSON objects, not display strings.
 process_tree_system_rows() ->
-    {value, Default} = request(<<"process-tree">>, #{}),
-    {value, System} = request(<<"process-tree-system">>, #{}),
+    {value, #{<<"nodes">> := Default}} = request(<<"process-tree">>, #{}),
+    {value, #{<<"nodes">> := System}} = request(<<"process-tree-system">>, #{}),
     ?assert(length(System) >= length(Default)),
     ?assertMatch([_ | _], System),
     lists:foreach(fun assert_tree_row/1, System).
@@ -487,6 +491,30 @@ assert_tree_row(Row) ->
     ),
     #{<<"pid">> := Pid} = Row,
     ?assert(Pid =:= null orelse is_binary(Pid)).
+
+%% BT-5821: past the cap only the first rows are built, and `truncated` says
+%% so; under it the reply is whole.
+process_tree_caps_rows() ->
+    {value, #{<<"nodes">> := All, <<"truncated">> := false}} =
+        beamtalk_repl_ops_process:process_tree(system, 1000000),
+    ?assert(length(All) > 1),
+    {value, #{<<"nodes">> := [First], <<"truncated">> := true}} =
+        beamtalk_repl_ops_process:process_tree(system, 1),
+    assert_tree_row(First).
+
+%% BT-5821: a raise that is not a `#beamtalk_error{}` (here, from projecting
+%% the rows) is answered as a structured error, not let out of the handler.
+process_tree_structures_any_raise() ->
+    meck:new(beamtalk_repl_wire, [passthrough]),
+    try
+        meck:expect(beamtalk_repl_wire, project, fun(_) -> exit(projection_crashed) end),
+        ?assertMatch(
+            {error, #beamtalk_error{}},
+            beamtalk_test_log:quietly(fun() -> request(<<"process-tree">>, #{}) end)
+        )
+    after
+        meck:unload(beamtalk_repl_wire)
+    end.
 
 nodes_rows() ->
     {value, Rows} = request(<<"nodes">>, #{}),

@@ -242,26 +242,14 @@ emit_new_class_entry(ClassNameBin, Source, SourceFile) ->
 %% Audit author for a new-class entry. MCP `save_class` stamps `agent` into the
 %% process dictionary at the submission boundary (same mechanism `compile:source:`
 %% uses); a direct REPL call defaults to `human`/`repl`.
+%% The same resolution every other ChangeLog entry uses (BT-5805).
 -spec new_class_author() -> binary().
 new_class_author() ->
-    case erlang:get('$beamtalk_author') of
-        A when is_binary(A) -> A;
-        _ -> new_class_default_author()
-    end.
-
--spec new_class_default_author() -> binary().
-new_class_default_author() ->
-    case erlang:get('$beamtalk_author_kind') of
-        agent -> <<"agent">>;
-        _ -> <<"repl">>
-    end.
+    element(1, beamtalk_refactor_support:current_author_context()).
 
 -spec new_class_author_kind() -> human | agent.
 new_class_author_kind() ->
-    case erlang:get('$beamtalk_author_kind') of
-        agent -> agent;
-        _ -> human
-    end.
+    element(2, beamtalk_refactor_support:current_author_context()).
 
 %% Emit a ChangeLog entry for a live in-memory method patch (ADR 0082 Phase 1).
 %%

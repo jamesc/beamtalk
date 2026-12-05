@@ -66,7 +66,10 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   # session on a dead pid, so resume never claims success on a session that is
   # already gone.
   defp resume_or_start(token, meta) do
-    case token && SessionRegistry.checkout(token) do
+    # BT-5805: only a session started for this same signed-in user resumes; a
+    # tab token another user left behind starts a fresh session (whose register
+    # closes the old one), so edits are never recorded under the wrong name.
+    case token && SessionRegistry.checkout(token, meta.author) do
       {:resumed, session_id, pid} ->
         if Workspace.session_alive?(pid) and attach_resumed(pid) do
           {:ok, session_id, pid, :resumed}
@@ -96,8 +99,15 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   # `liveview` kind and Phoenix `node`, plus the authenticated `user` when one is
   # assigned (a plain binary, or extracted from a user struct's id/username).
   # Surfaced by `Workspace sessions` / `Session info` on the workspace side.
+  # `author` (BT-5805) is the ChangeLog author the session's evals record their
+  # entries under: the signed-in user, as the facade sets it for a save.
   defp session_meta(socket) do
-    base = %{kind: "liveview", node: node(), connected_at: System.system_time(:microsecond)}
+    base = %{
+      kind: "liveview",
+      node: node(),
+      connected_at: System.system_time(:microsecond),
+      author: BtAttach.AuditAuthor.for_user(socket.assigns[:current_user])
+    }
 
     case socket.assigns[:current_user] do
       user when is_binary(user) -> Map.put(base, :user, user)
@@ -115,7 +125,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
         # Register before binding so a crash mid-bind can't leak: the registry
         # owns the close, keyed by the tab token (a nil token simply skips
         # registration — that session is non-resumable and closed in terminate/2).
-        SessionRegistry.register(token, session_id, pid)
+        SessionRegistry.register(token, session_id, pid, meta.author)
         {:ok, session_id, pid, :fresh}
 
       {:error, reason} ->
@@ -510,6 +520,8 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # load never shells out to git for users who never open the tab. The
       # status/log loads run off-socket via `start_async` (BT-2590), so opening
       # the tab / refreshing never blocks other socket events while git runs.
+      # BT-5825: the Processes pane (dock), loaded on first open.
+      |> assign(BtAttachWeb.Live.Dock.Processes.initial_assigns())
       |> assign(:git_status, nil)
       |> assign(:git_log, [])
       |> assign(:git_error, nil)

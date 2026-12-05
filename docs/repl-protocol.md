@@ -268,7 +268,7 @@ Compile a Beamtalk expression and return the generated Core Erlang source withou
 
 #### `load-source` — Load Inline Source
 
-Compile and load Beamtalk source from an inline string (no file path needed). Used by the Phoenix LiveView IDE Editor pane (the Phase-1 vanilla-JS browser workspace was removed in BT-2415).
+Compile and load Beamtalk source from an inline string (no file path needed). No client in this repository sends it: LiveView's sender was removed in BT-5728, and loading a file goes through `Workspace load:` with `eval`. It is kept, documented, for WebSocket clients that send class source with no file behind it (BT-5825).
 
 **Request:**
 ```json
@@ -279,6 +279,8 @@ Compile and load Beamtalk source from an inline string (no file path needed). Us
 ```json
 {"id": "msg-005", "classes": ["Counter"], "status": ["done"]}
 ```
+
+The response carries `warnings` (string[]) when the load has any: class collisions, or a protocol recheck that kept a class on the old provisions (BT-5776), as `load-project` describes.
 
 **Error (parse error):**
 ```json
@@ -316,7 +318,7 @@ Incrementally compile and load all `.bt` and native `.erl` files in a Beamtalk p
 | `classes` | string[] | Names of classes that were (re)loaded |
 | `errors` | object[] | Structured per-file errors (empty on full success) |
 | `summary` | string | Human-readable one-line summary |
-| `warnings` | string[] | (Optional) Class collision warnings — emitted when `load-project` redefines a class that was already registered from a different module (e.g., when loading a second project that defines a class of the same name). Only present when there is at least one warning. |
+| `warnings` | string[] | (Optional) Load warnings. Class collision warnings — emitted when `load-project` redefines a class that was already registered from a different module (e.g., when loading a second project that defines a class of the same name) — and protocol recheck warnings: a class whose protocol was reloaded while it loaded, and which does not compile against the reloaded protocol, keeps the old provisions and the warning names it and why (BT-5776). Only present when there is at least one warning. |
 
 **Response (no `beamtalk.toml`):**
 ```json
@@ -645,11 +647,13 @@ the moment the stop lands has already sent its result, and is still counted.
 ```
 
 A node that cannot record the stop (BT-5826: its stop-recording process is
-not running) still kills a run already registered, but answers a
-`runtime_error` instead, since a run not yet registered would not see the stop.
-A client that gets no answer at all should send `cancel-tests` again: the
-request may still be queued on the node, so the run may still start (LiveView
-resends it, BT-5827).
+not running; BT-5830: it already holds 10 000 live stops, each kept for a
+minute) still kills a run already registered, but answers a
+`stop_not_recorded` error instead, since a run not yet registered would not see
+the stop. (At the cap, the stop of a run already registered is recorded all
+the same, so that run answers `interrupted`.) A client that gets
+`stop_not_recorded`, or no answer at all, should send `cancel-tests` again: the
+run may still start (LiveView resends it, BT-5827, BT-5830).
 
 ### Navigation Operations
 
@@ -1045,7 +1049,9 @@ distribution-attached caller never calls it and never sees JSON.
   (`actors`, `inspect`, the browse ops, …) ignore it; the caller passes `self()`.
 
 A handler cannot tell `request/3` from a WebSocket frame: it is `dispatch/4` with
-the `protocol_msg()` built on the workspace node. The client therefore never
+the `protocol_msg()` built on the workspace node. The one difference in the reply:
+an error from `request/3` also carries its formatted text in `details.formatted`
+(BT-5801; see Errors below). The client therefore never
 needs the record's definition, and does not call `beamtalk_repl_protocol:decode/1`
 or `get_params/1`. A client written in Elixir passes its params through the OTP
 `json` module once (`:json.decode(:json.encode(params))`) so atoms take the shape
@@ -1061,9 +1067,11 @@ the client to the `protocol_msg()` record. It is gone.
 
 ### Result shapes
 
-`flush` takes at most one of `class`, `file` or `kind` (two is `invalid_argument`), or a `selector` (a method selector such as `increment` or `at:put:`, with or without a leading `#`) that scopes the flush to that method's entries in every class, or in one class when combined with `class` (BT-5297); a `selector` with `file` or `kind` is `invalid_argument`. It also takes `confirm_destructive`; the destructive tier is applied only for a boolean `true`, and any other value is `invalid_argument`. A scope param must be a non-empty String: `""` is `invalid_argument`, never read as "no scope" (BT-5206). `kind` is one of five `ChangeEntry` kinds: `new-class`, `remove-method`, `remove-class`, `rename-class` or `rename-method` (a leading `#` and quotes, as in `#'new-class'`, are accepted); any other name is `invalid_argument`. The result is a `FlushResult` summary (`flushed`, `files`, `skipped`, `conflicts`): a client that gets a non-empty `conflicts` list shows the conflicts, not a success, because those files were not written. The CLI REPL's `:flush [<Class>|#kind|#selector|<Class>>>#selector|#{ #file => "path" }]` and `:flush-destructive` send this operation, as the MCP `flush` tool and the LiveView "Save All to Disk" button do. `save-method` takes an optional `side` (`instance`, the default, or `class`; anything else is `invalid_argument`), and a `source` whose header says `class` is refused unless `side` is `class`, so a class-side method is never installed on the instance side (BT-5421). `save-method` and `save-class` take optional `author` and `author_kind` (`human` | `agent`) for the ChangeLog audit trail (ADR 0082); the MCP tools send `agent`, and a request that names none is recorded as the connection's own (`repl`, `human`). The `{value, Map}` of both also carries `warnings` (a list of texts) when the change went live but its ChangeLog entry could not be recorded, so `flush` will not write it.
+`flush` takes at most one of `class`, `file` or `kind` (two is `invalid_argument`), or a `selector` (a method selector such as `increment` or `at:put:`, with or without a leading `#`) that scopes the flush to that method's entries in every class, or in one class when combined with `class` (BT-5297); a `selector` with `file` or `kind` is `invalid_argument`. It also takes `confirm_destructive`; the destructive tier is applied only for a boolean `true`, and any other value is `invalid_argument`. A scope param must be a non-empty String: `""` is `invalid_argument`, never read as "no scope" (BT-5206). `kind` is one of five `ChangeEntry` kinds: `new-class`, `remove-method`, `remove-class`, `rename-class` or `rename-method` (a leading `#` and quotes, as in `#'new-class'`, are accepted); any other name is `invalid_argument`. The result is a `FlushResult` summary (`flushed`, `files`, `skipped`, `conflicts`, plus `warnings` when a class the flush reloaded kept the old provisions of a protocol reloaded meanwhile, BT-5776): a client that gets a non-empty `conflicts` list shows the conflicts, not a success, because those files were not written. The CLI REPL's `:flush [<Class>|#kind|#selector|<Class>>>#selector|#{ #file => "path" }]` and `:flush-destructive` send this operation, as the MCP `flush` tool and the LiveView "Save All to Disk" button do. `save-method` takes an optional `side` (`instance`, the default, or `class`; anything else is `invalid_argument`), and a `source` whose header says `class` is refused unless `side` is `class`, so a class-side method is never installed on the instance side (BT-5421). `save-method` and `save-class` take optional `author` and `author_kind` (`human` | `agent`) for the ChangeLog audit trail (ADR 0082); the MCP tools send `agent`, and a request that names none is recorded as the connection's own (`repl`, `human`). The `{value, Map}` of both also carries `warnings` (a list of texts) when the change went live but its ChangeLog entry could not be recorded, so `flush` will not write it. The `reload-file` value carries `warnings` too, when the reload has any (a protocol recheck that kept the classes on the old provisions, BT-5776).
 
-**Save author (BT-5728).** `save-method` and `save-class` record their ChangeLog entry under the optional `author` (a String) and `author_kind` (`human` or `agent`). An absent, `null` or empty `author` is the calling process's own (`repl` / `human` when nothing stamps it), and an absent or `null` `author_kind` is its kind. An `author` longer than 256 bytes is cut to at most 256 bytes on a character boundary, and the save goes ahead under the shorter name. An `author` that is not a UTF-8 String, or an `author_kind` that is neither value, is `invalid_argument` and nothing is saved. The author is audit metadata a client supplies, not an authenticated identity: MCP sends `mcp:save_method` / `mcp:save_class` (`agent`), the LSP `lsp` (`human`), and LiveView `liveview:<user>` (`human`), where Phoenix takes `<user>` from the signed-in user's `email` claim when `email_verified` is true and from the `sub` claim otherwise, or sends plain `liveview` when sign-in is off.
+**Save author (BT-5728).** `save-method` and `save-class` record their ChangeLog entry under the optional `author` (a String) and `author_kind` (`human` or `agent`). An absent, `null` or empty `author` is the calling process's own (`repl` / `human` when nothing stamps it), and an absent or `null` `author_kind` is its kind. An `author` longer than 256 bytes is cut to at most 256 bytes on a character boundary, and the save goes ahead under the shorter name. An `author` that is not a UTF-8 String, or an `author_kind` that is neither value, is `invalid_argument` and nothing is saved. The author is audit metadata a client supplies, not an authenticated identity: MCP sends `mcp:save_method` / `mcp:save_class` (`agent`), the LSP `lsp` (`human`), and LiveView `liveview:<user>` (`human`), where Phoenix takes `<user>` from the signed-in user's `email` claim when `email_verified` is true (the boolean, or the string `"true"`) and from the `sub` claim otherwise, or sends plain `liveview` when sign-in is off.
+
+**Session author (BT-5805).** A session can be started with an `author` in its metadata (`beamtalk_repl_ops:start_session(SessionId, #{author => Author})`). A ChangeLog entry made by the session's own eval worker is recorded under it, kind `human`, and so is one made by a process-bound class method the eval calls, which carries the session metadata into its class process. That covers a `Class >> sel => …` patch and a refactor primitive sent in an eval. An entry made by an actor or a forked process the session spawned still records `repl`: those processes do not carry the session metadata (BT-5842). An explicit `author` stamp, such as an op's `author` param, still wins. The author is not shown by `Session info` or `Workspace sessions`. LiveView starts each tab's session with the same author it sends on a save, so an edit made at its REPL records the signed-in user, not `repl`. A tab resumes a session only for the user it was started for: a different user signed in on the same tab gets a fresh session. The bound is the one the ops use: at most 256 bytes, cut on a character boundary. A value that is not a non-empty String is dropped, and the session's evals then record `repl`. A WebSocket session's metadata never carries an `author`: the client cannot set one.
 
 **Structural refactors (BT-5728).** `remove-method` (`class`, `selector`), `remove-class` (`class`), `rename-class` (`class`, `new_name`) and `rename-method` (`class`, `selector`, `new_selector`) run the primitive behind `removeSelector:`, `removeFromSystem`, `renameTo:` and `renameSelector:to:` on the named class, or, for `remove-method` / `rename-method` with `side: class`, on its metaclass (`side` is `instance`, the default, or `class`; anything else is `invalid_argument`). The names are params: the class is looked up (one that is not loaded is `class_not_found`) and the selectors are passed as Symbols, never spliced into a Beamtalk expression, so a name can only ever be a name. Refusals, ChangeLog recording and its warnings are the primitive's own: an absent selector is `selector_not_found`, a collision, a stdlib class or a class with subclasses is refused with the message's structured error. Each takes `author` / `author_kind` like `save-method`. Replies: `remove-method` `{class, selector, side}`; `remove-class` `{class, flushable}` (`flushable` is the recorded entry's flag, absent when the entry could not be recorded); `rename-class` `{class, old_class}` (`class` is the new name); `rename-method` `{class, selector, old_selector, side}` (`selector` is the new one); each with `warnings` as `save-method` has them. The removal and renames are memory-only: reaching disk takes a `flush` with `confirm_destructive: true` (a `remove-method` entry is flushed by an ordinary `flush`). LiveView's Remove and Rename actions and the MCP `remove_method`, `remove_class`, `rename_class` and `rename_method` tools send these operations.
 
@@ -1071,7 +1079,7 @@ the client to the `protocol_msg()` record. It is gone.
 
 **Process navigation (BT-5205).** `children` takes `supervisor` and answers `{children: [Row], truncated}` (at most 500 rows, and only those rows are built); a row is `{label, className, kind, pid, registeredName, childCount, isSupervisor, handle}`, where `handle` is `null` for a foreign or restarting child and otherwise `{kind: "supervisor" | "actor", class, pid}` on the wire (a client attached over Erlang distribution receives the live `{beamtalk_supervisor | beamtalk_object, Class, Module, Pid}` term instead). `process-info` takes `pid` and answers `{pid, alive, status, message_queue_len, memory, reductions}`; a dead pid is `{pid, alive: false}`. A pid param (`supervisor`, `pid`, and `actor` for `inspect`, `kill`, `pid-stats`) is the node-local text `<0.123.0>` or, over distribution, the live pid.
 
-**Supervision tree and node list (BT-5728).** `process-tree` and `process-tree-system` take no params and answer `ProcessNavigation default tree asDictionaries` and `ProcessNavigation system tree asDictionaries` (the messages are sent, not re-implemented) as a JSON list: one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and `parentPid`. `process-tree` filters runtime plumbing and is `read`; `process-tree-system` shows every process on the node and is `execute` (ADR 0092). `nodes` takes no params and answers `[{name, skewCount}]`, one row per visible connected node, with 0 for a node that dropped between the two reads; it is `read`. The MCP `supervision_tree` and `nodes` tools send these operations.
+**Supervision tree and node list (BT-5728).** `process-tree` and `process-tree-system` take no params and answer `ProcessNavigation default tree` and `ProcessNavigation system tree` as `{nodes, truncated}` (the messages are sent, not re-implemented): `nodes` is a JSON list of at most 500 rows from `SupervisionTree>>asDictionariesUpTo:`, one per node with `pid`, `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and `parentPid`, and `truncated` says whether the tree had more (only the kept rows are built, as for `children`, though the snapshot itself walks every process in scope; BT-5821). Before BT-5821 the reply was the bare list; the MCP `supervision_tree` tool is its only client and passes the object through. Any other raise (an unexpected crash; a supervisor exiting mid-walk gives a partial tree, not a raise) is logged and answered as a structured error. `process-tree` filters runtime plumbing and is `read`; `process-tree-system` shows every process on the node and is `execute` (ADR 0092). `nodes` takes no params and answers `[{name, skewCount}]`, one row per visible connected node, with 0 for a node that dropped between the two reads; it is `read`. The MCP `supervision_tree` and `nodes` tools send these operations.
 
 Every op returns one of these tagged terms. The tag and the arity are the
 contract; the table gives the shape per operation family.
@@ -1085,7 +1093,7 @@ contract; the table gives the shape per operation family.
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
-| Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, [Row]}` |
+| Process navigation | `children`, `process-info`, `process-tree`, `process-tree-system`, `nodes` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` · `{value, #{nodes => [Row], truncated}}` (process trees) · `{value, [Row]}` (`nodes`) |
 | Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests`, `cancel-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
@@ -1160,9 +1168,10 @@ details}` in Elixir.
 | `selector` | atom or `undefined`: the failing selector | Stable position and type. |
 | `message` | `{beamtalk_string, binary()}`: the human-readable text | Stable position and type; the wording is not. |
 | `hint` | `{beamtalk_string, binary()}` or `undefined` | Stable position and type; the wording is not. |
-| `details` | map: extra context for that `kind` | **Internal.** Keys differ per kind and may change; display it, do not match on it. |
+| `details` | map: extra context for that `kind` | **Internal**, except `formatted`. Other keys differ per kind and may change; display them, do not match on them. |
+| `details.formatted` | `binary()`: the error's full display text, `beamtalk_error:format/1` of the record | **Stable** (BT-5801). Set on every error that `request/3,4`, `start_session/2` and `session_bindings/1` return. |
 
-Render an error for display with `beamtalk_error:format/1`, or
+`details.formatted` is the text a client shows. The workspace computes it when it builds the reply, so it includes what only the workspace can work out: the class-side hint for a `does_not_understand` ("'superclass' is a class-side message; …") and the `Reason:` line for `signal:reason:`. A client renders it with no remote call (LiveView's `BtAttach.ErrorMessage`). The WebSocket wire does not carry `details`: its `error` field is already the same text. For any other record, render with `beamtalk_error:format/1`, or
 `beamtalk_repl_ops:render(error, Reason)`. A crash inside a handler is a bug, not
 an `{error, _}`: it reaches a remote caller as an exception (`{badrpc, _}` /
 `erpc` error), and the WebSocket edge logs it.

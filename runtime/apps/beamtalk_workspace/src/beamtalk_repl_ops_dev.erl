@@ -615,18 +615,28 @@ handle_load_tests() ->
     %% against the wrong process. Omitting it selects the stateless load path
     %% (`load_files_stateless` → `beamtalk_repl_loader`), exactly as the
     %% `Workspace sync` primitive does.
+    %%
+    %% The stateless loads run in this process, so a protocol recheck queues its
+    %% warning here (BT-5776): collect it, and return it with the sync's own
+    %% collision warnings (BT-5839).
     case
-        beamtalk_workspace_project_sync:sync_project(".", #{
-            include_tests => true
-        })
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_workspace_project_sync:sync_project(".", #{
+                include_tests => true
+            })
+        end)
     of
-        {ok, Result} ->
-            {value, #{
-                <<"classes">> => maps:get(classes, Result, []),
-                <<"errors">> => maps:get(errors, Result, []),
-                <<"summary">> => maps:get(summary, Result, <<>>)
-            }};
-        {error, Err} ->
+        {{ok, Result}, LoadWarnings} ->
+            {value,
+                beamtalk_repl_ops:with_warnings(
+                    #{
+                        <<"classes">> => maps:get(classes, Result, []),
+                        <<"errors">> => maps:get(errors, Result, []),
+                        <<"summary">> => maps:get(summary, Result, <<>>)
+                    },
+                    maps:get(warnings, Result, []) ++ LoadWarnings
+                )};
+        {{error, Err}, _LoadWarnings} ->
             {error, Err}
     end.
 

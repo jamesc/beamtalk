@@ -47,6 +47,7 @@ maps.
     includes/2,
     print_string/1,
     slice_from/2,
+    destructure_fits/3,
     reversed/1,
     'indexOf'/2,
     take/2,
@@ -376,6 +377,38 @@ slice_from(Seq, _From) ->
         'sliceFrom:',
         <<"Rest pattern (...rest) needs a List or an Array">>
     ).
+
+-doc """
+Whether `Value` is a List or an Array whose length fits a positional
+destructure (BT-5831): exactly `N` elements when `Mode` is `exact`, at least
+`N` when it is `at_least` (the pattern ends in `...rest`). The same rule as a
+`match:` arm, so `#(a, b) := xs` needs exactly two elements. Any other value
+answers `false`, so codegen raises the same `#pattern_mismatch` a wrong length
+does.
+
+A List is walked at most `N + 1` cells (`N` for `at_least`), so a check over a
+long list costs as much as the elements the pattern reads, not the whole list.
+An improper list answers `false` when its tail lies within those cells; past
+them it is not inspected.
+""".
+-spec destructure_fits(term(), non_neg_integer(), exact | at_least) -> boolean().
+destructure_fits(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N, exact) ->
+    maps:size(Data) =:= N;
+destructure_fits(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N, at_least) ->
+    maps:size(Data) >= N;
+destructure_fits(List, N, Mode) when is_list(List) ->
+    list_fits(List, N, Mode);
+destructure_fits(_, _N, _Mode) ->
+    false.
+
+%% Walk the first `N` cells, then look at what is left.
+-spec list_fits(term(), non_neg_integer(), exact | at_least) -> boolean().
+list_fits([_ | T], N, Mode) when N > 0 -> list_fits(T, N - 1, Mode);
+list_fits(_, N, _Mode) when N > 0 -> false;
+list_fits([], 0, _Mode) -> true;
+list_fits([_ | _], 0, exact) -> false;
+list_fits(Rest, 0, at_least) -> is_list(Rest);
+list_fits(_, 0, _Mode) -> false.
 
 -spec slice_class(term()) -> atom().
 slice_class(#{?BT_CLASS_TAG_KEY := 'Array'}) -> 'Array';

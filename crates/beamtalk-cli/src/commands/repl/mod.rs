@@ -61,7 +61,9 @@ use beamtalk_repl_protocol::ActorInfo;
 
 use crate::commands::workspace;
 
-use beamtalk_core::source_analysis::{is_input_complete, needs_blank_line_to_complete};
+use beamtalk_core::source_analysis::{
+    entry_line, is_input_complete, leaves_string_open, needs_blank_line_to_complete,
+};
 
 /// Maximum retries when connecting to REPL backend.
 const MAX_CONNECT_RETRIES: u32 = 10;
@@ -775,6 +777,33 @@ fn say_goodbye() {
     let _ = writeln!(std::io::stdout(), "Goodbye!");
 }
 
+/// The prompt for a new entry.
+pub(super) const PROMPT: &str = "> ";
+/// The prompt for the next line of an incomplete entry.
+pub(super) const CONTINUATION_PROMPT: &str = "..> ";
+/// The continuation prompt while the entry leaves a string literal open, so
+/// a missing `"` is visible before it swallows the next lines (BT-5778).
+/// Ctrl+C cancels the entry, as on any continuation.
+pub(super) const STRING_CONTINUATION_PROMPT: &str = "..\"> ";
+
+/// The prompt for the next line, given the lines of the entry so far.
+fn prompt_for(line_buffer: &[String]) -> &'static str {
+    if line_buffer.is_empty() {
+        PROMPT
+    } else if leaves_string_open(&line_buffer.join("\n")) {
+        STRING_CONTINUATION_PROMPT
+    } else {
+        CONTINUATION_PROMPT
+    }
+}
+
+/// Add the typed `line` to the entry's lines: trimmed, except for whitespace
+/// inside an open string literal (BT-5836, [`entry_line`]).
+fn add_entry_line(line_buffer: &mut Vec<String>, line: &str) {
+    let line = entry_line(&line_buffer.join("\n"), line).to_string();
+    line_buffer.push(line);
+}
+
 /// Shared REPL loop used by both `beamtalk repl` and `beamtalk workspace attach`.
 ///
 /// Reads lines from a [`LineSource`] (rustyline with tab completion and
@@ -804,7 +833,7 @@ pub(crate) fn repl_loop(
     // Main REPL loop
     let mut line_buffer: Vec<String> = Vec::new();
     loop {
-        let prompt = if line_buffer.is_empty() { "> " } else { "..> " };
+        let prompt = prompt_for(&line_buffer);
         let readline = input.readline(prompt);
 
         // Handle readline errors (Ctrl+C, Ctrl+D, I/O errors)
@@ -839,7 +868,11 @@ pub(crate) fn repl_loop(
                 break;
             }
         };
-        let line = line.trim();
+        // The line as typed is kept for the entry (whitespace inside an open
+        // string is part of it, BT-5836); commands and blank lines are
+        // recognised on the trimmed line.
+        let typed = line;
+        let line = typed.trim();
 
         // Empty line at the top level — ignore it
         if line.is_empty() && line_buffer.is_empty() {
@@ -885,7 +918,7 @@ pub(crate) fn repl_loop(
         }
 
         // Accumulate input for multi-line expression detection
-        line_buffer.push(line.to_string());
+        add_entry_line(&mut line_buffer, &typed);
         let accumulated = line_buffer.join("\n");
 
         if !is_input_complete(&accumulated) {
@@ -915,6 +948,43 @@ mod tests {
     use color::ColorGuard;
     use process::DEFAULT_REPL_PORT;
     use serial_test::serial;
+
+    #[test]
+    fn entry_lines_keep_indentation_inside_a_string() {
+        let mut buffer = Vec::new();
+        for line in ["  s := \"doc", "Object subclass: Foo", "  bar => 1", "\"  "] {
+            add_entry_line(&mut buffer, line);
+        }
+        assert_eq!(
+            buffer.join("\n"),
+            "s := \"doc\nObject subclass: Foo\n  bar => 1\n\""
+        );
+        let mut buffer = Vec::new();
+        for line in ["  x := (1 +", "    2)  "] {
+            add_entry_line(&mut buffer, line);
+        }
+        assert_eq!(buffer.join("\n"), "x := (1 +\n2)");
+    }
+
+    #[test]
+    fn prompt_shows_an_open_string() {
+        let lines = |ls: &[&str]| ls.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(prompt_for(&[]), PROMPT);
+        assert_eq!(prompt_for(&lines(&["x := (1 +"])), CONTINUATION_PROMPT);
+        assert_eq!(
+            prompt_for(&lines(&["s := \"doc"])),
+            STRING_CONTINUATION_PROMPT
+        );
+        // A string holding class source stays open over the definition line.
+        assert_eq!(
+            prompt_for(&lines(&["s := \"doc", "Object subclass: Foo", "bar => 1"])),
+            STRING_CONTINUATION_PROMPT
+        );
+        assert_eq!(
+            prompt_for(&lines(&["Object subclass: Foo", "bar => \"a\""])),
+            CONTINUATION_PROMPT
+        );
+    }
 
     #[test]
     #[serial(color)]

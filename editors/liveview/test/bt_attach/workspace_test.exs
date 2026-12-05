@@ -139,6 +139,19 @@ defmodule BtAttach.WorkspaceTest do
       assert Workspace.format_flush_summary(summary) == "Flushed 1 change(s) across 1 file(s)"
     end
 
+    test "a summary's warnings are listed after the counts (BT-5776)" do
+      summary = %{
+        "flushed" => 1,
+        "files" => ["a.bt"],
+        "skipped" => [],
+        "conflicts" => [],
+        "warnings" => ["Loaded, but Shape kept the old provisions of Greeting."]
+      }
+
+      assert Workspace.format_flush_summary(summary) ==
+               "Flushed 1 change(s) across 1 file(s) · Warning: Loaded, but Shape kept the old provisions of Greeting."
+    end
+
     test "an unexpected non-map shape degrades to inspect/1 rather than crashing" do
       assert Workspace.format_flush_summary({:error, :boom}) == "{:error, :boom}"
     end
@@ -450,7 +463,7 @@ defmodule BtAttach.WorkspaceTest do
     # graceful degradation the read wrappers use), not crash.
     test "new_class against an unreachable workspace returns an unreachable error" do
       assert {:error, {:unreachable, _}} =
-               Workspace.new_class("Object subclass: Greeter", "src/greeter.bt")
+               Workspace.new_class("Object subclass: Greeter", "src/greeter.bt", "liveview")
     end
 
     test "revert against an unreachable workspace returns an unreachable error" do
@@ -466,11 +479,11 @@ defmodule BtAttach.WorkspaceTest do
       # apply/3 keeps the deliberately mistyped arguments opaque to the compiler's
       # type checker, which would otherwise warn against the binary() guards.
       assert_raise FunctionClauseError, fn ->
-        apply(Workspace, :new_class, ["Object subclass: G", :path])
+        apply(Workspace, :new_class, ["Object subclass: G", :path, "liveview"])
       end
 
       assert_raise FunctionClauseError, fn ->
-        apply(Workspace, :new_class, [42, "src/g.bt"])
+        apply(Workspace, :new_class, [42, "src/g.bt", "liveview"])
       end
 
       assert_raise FunctionClauseError, fn ->

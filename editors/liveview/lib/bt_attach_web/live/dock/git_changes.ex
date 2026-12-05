@@ -110,11 +110,17 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   # cleared) and a reload-failure note (or nil). A reload failure (a deleted
   # file, a file with a compile error at HEAD) is non-fatal: the working
   # tree was still reverted, and the subsequent refresh re-reads what the
-  # image can serve; the note is surfaced afterwards.
+  # image can serve; the note is surfaced afterwards. So are the reload's
+  # warnings (a protocol recheck that kept the classes on the old
+  # provisions, BT-5776).
   defp reload_reverted_path(socket, path) do
     case Facade.dispatch(:reload, %{path: path}, RequestContext.build(socket)) do
-      {:ok, class_names} when is_list(class_names) ->
+      {:ok, class_names, []} when is_list(class_names) ->
         {reloaded_tab_keys(socket.assigns.tabs, class_names), nil}
+
+      {:ok, class_names, warnings} when is_list(class_names) ->
+        {reloaded_tab_keys(socket.assigns.tabs, class_names),
+         "Reverted #{path}. Warning: #{Enum.join(warnings, "\n")}"}
 
       {:error, reason} ->
         {MapSet.new(), "Reverted #{path}, but reload failed: #{FacadeError.render(reason)}"}

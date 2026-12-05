@@ -862,6 +862,98 @@ ordinary_class_rename_discovers_sites_under_lock(#{proj_dir := ProjDir}) ->
         )
     ].
 
+%%====================================================================
+%% BT-5829: the new name is locked with the sites, and the collision check
+%% runs again under the locks. A class loaded under the new name while the
+%% rename waited is refused, not overwritten. Before the fix the check ran
+%% once, before the locks, and the rename installed the renamed class over the
+%% one just loaded.
+%%====================================================================
+
+rename_refuses_a_class_loaded_under_the_new_name_meanwhile_test_() ->
+    {setup, fun setup_with_changelog_and_class_lock/0,
+        fun(Fixture) ->
+            stop_class('Bt5829WidgetZed'),
+            teardown_with_changelog_and_class_lock(Fixture)
+        end,
+        fun rename_refuses_a_class_loaded_under_the_new_name_meanwhile/1}.
+
+rename_refuses_a_class_loaded_under_the_new_name_meanwhile(#{proj_dir := ProjDir}) ->
+    %% `Bt5829WidgetZed` sorts after `Bt3278WidgetUser`, so the rename waits
+    %% for the site's lock without holding the new name's, and the load of the
+    %% new name below does not wait for the rename.
+    Holder = hold_class_lock(<<"Bt3278WidgetUser">>),
+    Parent = self(),
+    ClassObj = widget_class_object(),
+    Renamer = spawn_link(fun() ->
+        Parent !
+            {bt5829_renamed,
+                try beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt5829WidgetZed') of
+                    Renamed -> {returned, Renamed}
+                catch
+                    error:Raised -> {raised, Raised}
+                end}
+    end),
+    try
+        ok = await_waiting_for_lock(Renamer),
+        ZedPath = filename:join(ProjDir, "bt5829_widget_zed.bt"),
+        ok = file:write_file(ZedPath, <<"Value subclass: Bt5829WidgetZed\n  zed => 1">>),
+        {ok, _, _} = beamtalk_repl_loader:handle_load(
+            ZedPath, beamtalk_repl_state:new(undefined, 0)
+        )
+    after
+        Holder ! release
+    end,
+    Outcome = receive_tagged(bt5829_renamed),
+    [
+        ?_assertMatch(
+            {raised, #{error := #beamtalk_error{kind = class_already_exists}}}, Outcome
+        ),
+        %% Nothing moved: the class keeps its name and the loaded class keeps
+        %% its own method.
+        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278Widget')),
+        ?_assert(
+            beamtalk_class_registry:class_object_from_pid(
+                beamtalk_class_registry:whereis_class('Bt5829WidgetZed')
+            ) =/= undefined
+        ),
+        ?_assertMatch(
+            {ok, 1, _, _, _},
+            beamtalk_repl_eval:do_eval(
+                "Bt5829WidgetZed new zed", beamtalk_repl_state:new(undefined, 0)
+            )
+        ),
+        ?_assertEqual([], beamtalk_workspace_changelog:active_entries())
+    ].
+
+%% The revert of a `'rename-class'` entry refuses, before anything changes,
+%% when a class was loaded under the name it would restore. Before the fix it
+%% installed the class back over that one.
+rename_revert_refuses_a_class_loaded_under_the_old_name_test_() ->
+    {setup, fun setup_with_changelog_and_class_lock/0, fun teardown_with_changelog_and_class_lock/1,
+        fun rename_revert_refuses_a_class_loaded_under_the_old_name/1}.
+
+rename_revert_refuses_a_class_loaded_under_the_old_name(_Fixture) ->
+    _ = beamtalk_class_refactor:classRenameTo(widget_class_object(), 'Bt3278WidgetRenamed'),
+    %% A class with no source file, so the revert's sites still resolve and
+    %% only the collision check can refuse it.
+    {_, TakenPid} = register_dynamic_class('Bt3278Widget'),
+    Outcome = beamtalk_workspace_interface_primitives:revert_method(
+        <<"Bt3278WidgetRenamed">>, <<"new-class">>
+    ),
+    [
+        ?_assertMatch({error, #beamtalk_error{}}, Outcome),
+        ?_assertNotEqual(
+            nomatch,
+            binary:match(
+                iolist_to_binary(io_lib:format("~p", [Outcome])), <<"class_already_exists">>
+            )
+        ),
+        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278WidgetRenamed')),
+        ?_assertEqual(TakenPid, beamtalk_class_registry:whereis_class('Bt3278Widget')),
+        ?_assertEqual(1, length(beamtalk_workspace_changelog:active_entries()))
+    ].
+
 %% A site's lock that the rename of an ordinary class cannot take in order
 %% (the rename runs inside another edit) is refused before anything changes,
 %% as the workspace's busy error.

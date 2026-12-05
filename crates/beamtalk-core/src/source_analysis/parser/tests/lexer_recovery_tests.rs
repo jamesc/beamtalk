@@ -770,15 +770,23 @@ fn unterminated_string_is_still_incomplete_input() {
 }
 
 #[test]
-fn string_cut_off_by_a_definition_is_complete_but_invalid_input() {
-    // No later line can close a string the lexer stops at a definition
-    // header, so the REPL must report the error, not wait for more input.
+fn string_cut_off_by_a_definition_is_incomplete_input() {
+    // Header recovery stops the string at the definition line only because
+    // the input, read as written, leaves it open at the end: a closing quote
+    // typed on a later line still closes it, so the REPL waits for more
+    // input instead of reporting the error (BT-5778).
     let source = "s := \"doc\nObject subclass: Foo\n  bar => 1";
-    assert!(is_input_complete(source));
-    // A class header without methods still waits, but a blank line submits.
-    assert!(crate::source_analysis::needs_blank_line_to_complete(
+    assert!(!is_input_complete(source));
+    assert!(crate::source_analysis::leaves_string_open(source));
+    // A blank line is part of the open string, so it does not submit either.
+    assert!(!crate::source_analysis::needs_blank_line_to_complete(
         "s := \"doc\nObject subclass: Foo"
     ));
+    // The closing quote completes it: the string holds the class source.
+    let closed = format!("{source}\n\"");
+    assert!(is_input_complete(&closed));
+    assert!(!crate::source_analysis::leaves_string_open(&closed));
+    // Submitted as it is, a whole file still reports the cut-off string.
     let (_, diagnostics) = parse_file(source);
     assert!(
         diagnostics.iter().any(|d| d.message
@@ -786,6 +794,35 @@ fn string_cut_off_by_a_definition_is_complete_but_invalid_input() {
                 on line 2: add a closing \""),
         "{diagnostics:?}"
     );
+}
+
+#[test]
+fn leaves_string_open_reads_strings_as_written() {
+    use crate::source_analysis::leaves_string_open;
+    assert!(leaves_string_open("x := \"abc"));
+    assert!(leaves_string_open("x := \"abc\nProtocol define: P"));
+    assert!(!leaves_string_open("x := \"abc\""));
+    assert!(!leaves_string_open("x := \"a\nObject subclass: Foo\n\""));
+    assert!(!leaves_string_open("x := [1"));
+    assert!(!leaves_string_open(""));
+}
+
+#[test]
+fn entry_line_keeps_whitespace_inside_an_open_string() {
+    use crate::source_analysis::entry_line;
+    // Outside a string, a line is trimmed as REPL input always was.
+    assert_eq!(entry_line("", "  x := 1  "), "x := 1");
+    assert_eq!(entry_line("x := (1 +", "  2)  "), "2)");
+    // Inside an open string the line is kept as typed (BT-5836).
+    let entry = "s := \"doc\nObject subclass: Foo";
+    assert_eq!(entry_line(entry, "  bar => 1  "), "  bar => 1  ");
+    // The line that closes the string keeps its leading whitespace, which is
+    // inside the string, and loses the trailing whitespace after the quote.
+    assert_eq!(entry_line(entry, "  end\"  "), "  end\"");
+    // A line that opens a string keeps the trailing whitespace inside it.
+    assert_eq!(entry_line("", "  s := \"doc  "), "s := \"doc  ");
+    // A blank line inside a string is kept as typed.
+    assert_eq!(entry_line("s := \"doc", "   "), "   ");
 }
 
 #[test]

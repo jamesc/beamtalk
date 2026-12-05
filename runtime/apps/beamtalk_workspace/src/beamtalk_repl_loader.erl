@@ -295,14 +295,19 @@ reload_class_method_definition(MethodInfo, Warnings, _Expression, State) ->
                                 " carries no method_source">>},
                         <<>>, Warnings, State};
                 _ ->
+                    %% BT-5805: with no author on the definition, the
+                    %% evaluating process's own (a session started for a
+                    %% signed-in user carries that user), else `repl`/human.
+                    {DefaultAuthor, DefaultKind} =
+                        beamtalk_refactor_support:current_author_context(),
                     beamtalk_repl_loader_methods:install_method_with_source(
                         ClassNameBin,
                         maps:get(selector, MethodInfo),
                         ?ENTRIES:method_source_binary(MethodInfo),
                         ClassSource,
                         maps:get(intent, MethodInfo, durable),
-                        maps:get(author, MethodInfo, <<"repl">>),
-                        maps:get(author_kind, MethodInfo, human),
+                        maps:get(author, MethodInfo, DefaultAuthor),
+                        maps:get(author_kind, MethodInfo, DefaultKind),
                         Warnings,
                         State,
                         maps:get(is_class_method, MethodInfo, false)

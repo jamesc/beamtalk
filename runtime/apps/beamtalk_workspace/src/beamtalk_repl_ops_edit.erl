@@ -42,9 +42,8 @@ they are workspace-global, like the browse ops.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
--include_lib("kernel/include/logger.hrl").
 
--export([handle/4, handle_term/4, describe_ops/0]).
+-export([handle/4, handle_term/4, describe_ops/0, bound_author/1]).
 
 %% The longest audit `author` a save records, in bytes (`author/2`, BT-5728).
 %% A longer one is cut to this on a character boundary. Documented in
@@ -158,9 +157,19 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
         {ok, [Path]} ->
             case project_bt_path(Path) of
                 {ok, AbsPath} ->
-                    case beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath)) of
+                    %% BT-5776: a protocol recheck that kept the reloaded
+                    %% classes on the old provisions queues a warning.
+                    {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(
+                        fun() ->
+                            beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath))
+                        end
+                    ),
+                    case Result of
                         {ok, ClassNames} ->
-                            {value, #{<<"classes">> => ClassNames}};
+                            {value,
+                                beamtalk_repl_ops:with_warnings(
+                                    #{<<"classes">> => ClassNames}, Warnings
+                                )};
                         {error, Reason} ->
                             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
                     end;
@@ -361,30 +370,16 @@ run_refactor(Op, Class, ClassObject, Fun) ->
         try
             {ok, Fun(ClassObject)}
         catch
-            error:#{error := #beamtalk_error{} = Err} ->
-                {error, Err};
             Kind:Reason:Stack ->
-                ?LOG_ERROR(
-                    #{
-                        msg => "refactor op failed",
-                        op => Op,
-                        class => Class,
-                        kind => Kind,
-                        reason => Reason,
-                        stacktrace => Stack
-                    },
-                    #{domain => [beamtalk, runtime]}
-                ),
-                {error, beamtalk_repl_errors:ensure_structured_error({eval_error, Kind, Reason})}
+                {error,
+                    beamtalk_repl_errors:from_raise(Kind, Reason, Stack, #{
+                        msg => "refactor op failed", op => Op, class => Class
+                    })}
         end
     end),
     case Result of
         {ok, Value} ->
-            {value,
-                case Warnings of
-                    [] -> Value;
-                    _ -> Value#{<<"warnings">> => Warnings}
-                end};
+            {value, beamtalk_repl_ops:with_warnings(Value, Warnings)};
         {error, _} = Err ->
             Err
     end.
@@ -525,12 +520,10 @@ save_method(Class, Selector, Source, Side, Params) ->
             end),
             case Result of
                 {ok, ClassName} ->
-                    Value = #{<<"class">> => ClassName, <<"selector">> => Selector},
                     {value,
-                        case Warnings of
-                            [] -> Value;
-                            _ -> Value#{<<"warnings">> => Warnings}
-                        end};
+                        beamtalk_repl_ops:with_warnings(
+                            #{<<"class">> => ClassName, <<"selector">> => Selector}, Warnings
+                        )};
                 {error, Reason} ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
             end;
@@ -553,12 +546,7 @@ save_class(Source, Path, Author) ->
     end),
     case Collected of
         {{ok, _ClassObjects}, Warnings} ->
-            Value = #{<<"path">> => Path},
-            {value,
-                case Warnings of
-                    [] -> Value;
-                    _ -> Value#{<<"warnings">> => Warnings}
-                end};
+            {value, beamtalk_repl_ops:with_warnings(#{<<"path">> => Path}, Warnings)};
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.
@@ -622,12 +610,22 @@ author_name(null, Default) ->
     {ok, Default};
 author_name(<<>>, Default) ->
     {ok, Default};
-author_name(Name, _Default) when is_binary(Name) ->
+author_name(Name, _Default) ->
+    bound_author(Name).
+
+-doc """
+A client-supplied audit author, bounded: a UTF-8 String is cut to at most
+`?AUTHOR_MAX_BYTES` bytes on a character boundary; anything else is `error`.
+The one bound for every author a client names: an op's `author` param here,
+and a session's `author` meta (`beamtalk_session_sup:start_session/2`, BT-5805).
+""".
+-spec bound_author(term()) -> {ok, binary()} | error.
+bound_author(Name) when is_binary(Name) ->
     case unicode:characters_to_binary(Name, utf8, utf8) of
         Name -> {ok, beamtalk_text:utf8_prefix(Name, ?AUTHOR_MAX_BYTES)};
         _ -> error
     end;
-author_name(_Other, _Default) ->
+bound_author(_Other) ->
     error.
 
 -spec author_kind(binary(), term(), binary(), human | agent) ->

@@ -308,6 +308,30 @@ async fn load_project_success_lists_classes_and_summary() {
 }
 
 #[tokio::test]
+async fn load_project_lists_load_warnings() {
+    // BT-5776: a protocol recheck that kept a class on the old provisions is
+    // a load warning; MCP shows it as CLI `:sync` does.
+    let warning = "Loaded, but Counter kept the old provisions of Greeting.";
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "classes": ["Counter"],
+        "summary": "1 file compiled",
+        "warnings": [warning]
+    })))
+    .await;
+    let result = mcp
+        .load_project(Parameters(LoadProjectParams {
+            path: ".".to_string(),
+            include_tests: None,
+            force: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false));
+    let text = call_text(&result);
+    assert!(text.contains(&format!("Warning: {warning}")), "{text}");
+}
+
+#[tokio::test]
 async fn load_project_partial_errors_reports_failed_files() {
     // `errors` non-empty with an overall `status: done` (no top-level
     // error flag) is the per-file-partial-failure shape `check_response!`
@@ -472,12 +496,15 @@ async fn list_actors_error() {
 // --- supervision_tree ---
 
 /// BT-5728: the snapshot is the `process-tree` operation, answered as JSON
-/// rows; nothing is evaluated.
+/// rows with `truncated` (BT-5821); nothing is evaluated.
 #[tokio::test]
 async fn supervision_tree_default_scope() {
     let (_fake, mcp) = fake_mcp(respond_only_to(
         serde_json::json!({"op": "process-tree"}),
-        serde_json::json!({"value": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}]}),
+        serde_json::json!({"value": {
+            "nodes": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}],
+            "truncated": false
+        }}),
     ))
     .await;
     let result = mcp
@@ -486,13 +513,14 @@ async fn supervision_tree_default_scope() {
         .unwrap();
     assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
     assert!(call_text(&result).contains("\"pid\": \"<0.1.0>\""));
+    assert!(call_text(&result).contains("\"truncated\": false"));
 }
 
 #[tokio::test]
 async fn supervision_tree_system_scope() {
     let (_fake, mcp) = fake_mcp(respond_only_to(
         serde_json::json!({"op": "process-tree-system"}),
-        serde_json::json!({"value": []}),
+        serde_json::json!({"value": {"nodes": [], "truncated": false}}),
     ))
     .await;
     let result = mcp

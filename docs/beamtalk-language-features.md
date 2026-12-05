@@ -91,7 +91,7 @@ crlf := "\r\n"                   // 1 grapheme — byte-identical to (Character 
 //   "hello"  →  {beamtalk_string, <<"hello">>}
 ```
 
-**Source text and literal limits (BT-5182).** A source file may start with a UTF-8 byte-order mark, which is ignored, and may use CRLF line endings; the `\r` is never part of a comment's text. A string literal may span lines, including lines that look like a class or protocol definition (`Object subclass: Foo`, `Protocol define: P`, at column 1), so a string can hold class source. Only in a file that leaves a string open at its end (some string is missing its closing `"`) does recovery stop every string at the next such definition line, so one missing quote cannot swallow the definitions after it (BT-5726). A string holding such a line gets a warning, because that is also what a missing quote looks like when later quotes happen to pair up. In the REPL, a string holding such a line must be entered in one submission: typed line by line, the input is reported at the definition line before the closing quote arrives. A string with no closing `"` is reported as `unterminated string literal starting at line L, column C` (or, when a definition line comes first, `string literal starting at line L, column C is not closed before the definition on line M`), covering only the line it opens on; parsing resumes on the next line, so the definitions after a missing quote still compile and still show in the editor. Block comments (`/* */`) do not exist: a `/*` is reported as `block comments are not supported; use `//` on each line`, covering the `/*` to the end of its line, and parsing resumes on the next line (BT-5229). Integer literals have no size limit: `100000000000000000000` and `16rFFFFFFFFFFFFFFFFFF` are BEAM bignums, up to 10,000 digits, and a `-` written directly before a radix literal is part of it (`-16rFF` is -255). Brackets and other nested constructs (`( )`, `[ ]` blocks, `{ }`, `#( )`, `#[ ]`, `#{ }`, `<< >>`, string interpolation, type annotations, patterns, a right-associative `**` chain) nest at most 64 levels deep, counting the statement itself as one level (so a value inside 63 nested `( )` or `[ ]` parses, and inside 64 does not), and one expression's tree at most 512 levels (which also caps a flat chain such as `a + b + c ...`). Past the limit the construct is reported once, as `Expression nesting is too deep (maximum 64 levels)` at its first token past the limit; the rest of it, up to its matching closer, is skipped, and parsing goes on after it. Brackets left unclosed are reported where the input ends, once for each kind of missing closer, not once per bracket (BT-5181, BT-5779). The CLI, the language server and MCP all parse with these limits and report the same diagnostic.
+**Source text and literal limits (BT-5182).** A source file may start with a UTF-8 byte-order mark, which is ignored, and may use CRLF line endings; the `\r` is never part of a comment's text. A string literal may span lines, including lines that look like a class or protocol definition (`Object subclass: Foo`, `Protocol define: P`, at column 1), so a string can hold class source. Only in a file that leaves a string open at its end (some string is missing its closing `"`) does recovery stop every string at the next such definition line, so one missing quote cannot swallow the definitions after it (BT-5726). A string holding such a line gets a warning, because that is also what a missing quote looks like when later quotes happen to pair up. In the REPL, such a string can be typed line by line or pasted: while the input read as written leaves a string open, the REPL waits for the closing `"` with a `.."> ` continuation prompt (BT-5778), and Ctrl+C cancels the entry after a genuine missing quote. A string with no closing `"` is reported as `unterminated string literal starting at line L, column C` (or, when a definition line comes first, `string literal starting at line L, column C is not closed before the definition on line M`), covering only the line it opens on; parsing resumes on the next line, so the definitions after a missing quote still compile and still show in the editor. Block comments (`/* */`) do not exist: a `/*` is reported as `block comments are not supported; use `//` on each line`, covering the `/*` to the end of its line, and parsing resumes on the next line (BT-5229). Integer literals have no size limit: `100000000000000000000` and `16rFFFFFFFFFFFFFFFFFF` are BEAM bignums, up to 10,000 digits, and a `-` written directly before a radix literal is part of it (`-16rFF` is -255). Brackets and other nested constructs (`( )`, `[ ]` blocks, `{ }`, `#( )`, `#[ ]`, `#{ }`, `<< >>`, string interpolation, type annotations, patterns, a right-associative `**` chain) nest at most 64 levels deep, counting the statement itself as one level (so a value inside 63 nested `( )` or `[ ]` parses, and inside 64 does not), and one expression's tree at most 512 levels (which also caps a flat chain such as `a + b + c ...`). Past the limit the construct is reported once, as `Expression nesting is too deep (maximum 64 levels)` at its first token past the limit; the rest of it, up to its matching closer, is skipped, and parsing goes on after it. Brackets left unclosed are reported where the input ends, once for each kind of missing closer, not once per bracket (BT-5181, BT-5779). The CLI, the language server and MCP all parse with these limits and report the same diagnostic.
 
 ### Character Encoding
 
@@ -5573,9 +5573,9 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Negative number | `-1` | Negative integer/float match |
 | Variable | `x` | Binds matched value to name |
 | Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals) |
-| Array | `#[a, b]` | Match and destructure an Array by exact size; nested arrays supported; element names must be distinct in destructuring (BT-5052) |
+| Array | `#[a, b]` | Match and destructure an Array by exact size (in `:=`, a List of that size too, BT-5831); nested arrays supported; element names must be distinct in destructuring (BT-5052) |
 | List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
-| Array rest | `#[a, ...rest]` | Destructure first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
+| Array rest | `#[a, ...rest]`, `#(a, ..._)` | Destructure at least the first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
 | Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
 | Constructor | `Result ok: v` | Match sealed type by constructor (Phase 1: Result only) |
 | Binary | `<<n:8, payload:n/binary>>` | Match bytes/bits; sizes may name earlier segments, params/locals, or parenthesized exprs; `bits` for unaligned tails; `utf8`/`utf16`/`utf32` and `unit:N`; integer, float, character and string literal values; a misfit literal warns (BT-663, BT-4096, BT-4097, BT-4143, BT-4376) |
@@ -5697,7 +5697,9 @@ t match: [{#ok, v} -> v; {#error, _} -> 0]
 
 **Annotated elements (BT-5284):** a tuple, array or map destructuring element may carry `name :: Type`, the same `::` form as the match-arm type pattern: `{_, sid :: Integer, es :: Boolean} := frame`, `#[a :: Integer, b] := xs`, `#{#id => i :: Integer} := m`. Here the annotation is the declared type of the local, trusted exactly like `x :: T := expr`: it is not a runtime class test (a match arm's `x :: T` is), so a value of another class still binds. A tuple position whose type is known and clashes with the annotation draws the usual assignment type-mismatch warning. A `#( ... )` list destructure takes them too (`#(n :: Integer | t) := xs`, `#(a :: Integer, b) := xs`, BT-5301). Annotations on a `...rest` element are not supported.
 
-**Pattern failures (BT-3943):** a destructuring assignment whose tuple size, literal slot or array shape does not match, and a `match:` with no matching arm, raise a structured `#pattern_mismatch` error (class `RuntimeError`, the offending value in the error details). A map destructure with a missing key raises `#key_error` instead.
+**One length rule for `:=` and `match:` (BT-5831):** a tuple, array or list pattern needs exactly as many elements as it names, in a destructuring assignment exactly as in a `match:` arm. `{a, b} := t`, `#[a, b] := xs` and `#(a, b) := xs` each need exactly two elements. To keep a prefix, end the pattern with a rest element: `#(a, b, ...rest) := xs` binds the remainder, and `#(a, b, ..._) := xs` discards it; either needs at least two elements. When the right-hand side's length is known at compile time (a tuple, list or array literal without a spread, or a `Tuple(A, B, C)` type), a mismatch is a compile error (`Destructuring pattern needs exactly 2 elements, but the value has 3`). Otherwise it raises `#pattern_mismatch` at runtime, before any element is bound.
+
+**Pattern failures (BT-3943):** a destructuring assignment whose tuple size, literal slot, array or list length does not match, and a `match:` with no matching arm, raise a structured `#pattern_mismatch` error (class `RuntimeError`, the offending value in the error details). A map destructure with a missing key raises `#key_error` instead.
 
 ```beamtalk
 [{#ok, _v} := {#error, 42}] on: Error do: [:e | e kind]
@@ -5810,11 +5812,11 @@ coverage warns as unreachable.
 #(h | t) := #()                // raises #pattern_mismatch
 ```
 
-A fixed-length `#(a, b) := xs` keeps its older positional meaning: it reads `xs at: 1`,
-`xs at: 2`, ... from any sequence (List or Array) and ignores extra elements, annotated or not.
-Use a cons pattern for an exact list shape. As elsewhere in destructuring, `x :: T` is a trusted
-annotation, not a runtime test (BT-5284), and the positional form may still end in `...rest`
-(`#(a :: Integer, ...rest) := xs`). A cons or empty destructure may nest tuple, list and map
+A fixed-length `#(a, b) := xs` needs exactly two elements, annotated or not, the same as a
+`match:` arm (BT-5831). Unlike a cons pattern it reads a List or an Array (`#(a, b) := #[1, 2]`
+binds both); any other value raises `#pattern_mismatch`. To keep a prefix, end it in `...rest` or
+`..._` (`#(a :: Integer, ...rest) := xs`). As elsewhere in destructuring, `x :: T` is a trusted
+annotation, not a runtime test (BT-5284). A cons or empty destructure may nest tuple, list and map
 patterns; an array, binary or constructor pattern inside one is a compile error (match the
 value with `match:` instead). The positional form takes no nested patterns, like `#[a, b] :=`.
 In a `match:` arm a list pattern takes its tail with `|`; `...rest` there is rejected.
@@ -5848,7 +5850,7 @@ The rest element must be the last in the pattern. Rest patterns are supported in
 #(a, b, ...rest) := #(1, 2)    // rest = #()
 ```
 
-A source with fewer elements than the positional slots raises `#index_out_of_bounds` from the positional read. A source that is neither a List nor an Array (`#(...rest) := 42`) raises a structured `#type_error`, never an internal error. For an exact list shape, use a cons pattern (`#(h | t) := xs`, see [List Patterns](#list-patterns-bt-5301)).
+A rest pattern needs at least as many elements as the slots before `...`; a shorter source raises `#pattern_mismatch` (a literal one is a compile error). A source that is neither a List nor an Array (`#(...rest) := 42`) raises `#pattern_mismatch` too (BT-5831). Without a rest element the pattern needs an exact length, see [Destructuring in Match Arms](#destructuring-in-match-arms) (BT-5831).
 
 **Duplicate names in destructuring patterns (BT-5052, BT-5050).** Every element and rest name in a destructuring array pattern must be distinct. `#[a, a] := #[1, 2]` and `#[a, ...a] := #[1, 2, 3]` are compile errors ("Variable 'a' is bound multiple times in pattern"). Nested arrays are covered: `#[a, #[b, a]] := ...` is also an error. `match:` arms are unaffected — `#[a, a] -> ...` still matches only when both elements are equal.
 
@@ -7124,6 +7126,20 @@ Counter renameSelector: #bogus to: #anything
 Counter renameSelector: #bogus to: #anything ifAbsent: ["not found"]
 // => "not found"
 ```
+
+The new name is checked again once the rename holds its locks, so a class
+another session loads under that name while the rename waits is refused
+rather than overwritten (BT-5829). Reverting a `rename-class` entry likewise
+refuses when a class already has the name it would restore.
+
+`renameSelector:to:` renames the definition and every `self`/`super` send it
+can prove reaches it, or nothing. When one of those sends cannot be rewritten
+the rename is refused before anything changes, rather than leaving that send
+on the old selector to raise `does_not_understand` (BT-5819, BT-5832). That
+happens when the send is in source the rename cannot rewrite: a default method
+of a protocol the class `uses:`, or a live patch not yet in the class's tracked
+source. It also happens when the compiler cannot answer, and with no compiler
+the refusal is `no_workspace`. Update that send first, then rename.
 
 **`renameTo:` rewrites every in-project reference it can find, immediately, in
 memory** — constructor/message sends, type annotations (including generic

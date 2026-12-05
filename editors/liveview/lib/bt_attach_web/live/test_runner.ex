@@ -201,6 +201,7 @@ defmodule BtAttachWeb.Live.TestRunner do
   defp dismiss_key_to_assign("eval_warnings"), do: :eval_warnings
   defp dismiss_key_to_assign("changes_error"), do: :changes_error
   defp dismiss_key_to_assign("git_error"), do: :git_error
+  defp dismiss_key_to_assign("processes_error"), do: :processes_error
   defp dismiss_key_to_assign("save_result"), do: :save_result
   defp dismiss_key_to_assign("save_error"), do: :save_error
   defp dismiss_key_to_assign("flush_result"), do: :flush_result
@@ -599,8 +600,10 @@ defmodule BtAttachWeb.Live.TestRunner do
   # Send `cancel_tests` for `run` until the workspace answers it: `:ok`, or
   # `:unstopped` if it never did. An unreachable workspace (a timeout above
   # all: the request may still be queued there, so the run may still start)
-  # does not count as an answer (BT-5827): the op is sent again after a pause,
-  # for up to `give_up_ms/0` while the LiveView is open and
+  # does not count as an answer (BT-5827), and neither does a workspace that
+  # could not record the stop (`stop_not_recorded`, BT-5830: the run may not
+  # have registered yet, so it may still start): the op is sent again after a
+  # pause, for up to `give_up_ms/0` while the LiveView is open and
   # `@orphan_cancel_attempts` times once it has gone. Any other error is a
   # definite answer (an RBAC denial, say) that resending cannot change. A
   # failure is logged, never raised.
@@ -610,11 +613,16 @@ defmodule BtAttachWeb.Live.TestRunner do
   end
 
   defp stop_run(run, ctx, owner, deadline, [delay | rest] = delays, orphan_left) do
-    case send_cancel(run, ctx) do
-      {:error, {:unreachable, _} = reason} ->
-        orphan_left = if Process.alive?(owner), do: orphan_left, else: orphan_left - 1
+    with {:error, reason} <- send_cancel(run, ctx) do
+      orphan_left = if Process.alive?(owner), do: orphan_left, else: orphan_left - 1
+      now = System.monotonic_time(:millisecond)
 
-        if orphan_left > 0 and System.monotonic_time(:millisecond) + delay < deadline do
+      cond do
+        not resend?(reason) ->
+          log_cancel_failure(run, reason)
+          :ok
+
+        orphan_left > 0 and now + delay < deadline ->
           Logger.warning(
             "stopping test run #{run} got no answer (#{inspect(reason)}); sending it again",
             domain: [:beamtalk, :liveview]
@@ -623,19 +631,22 @@ defmodule BtAttachWeb.Live.TestRunner do
           Process.sleep(delay)
           next = if rest == [], do: delays, else: rest
           stop_run(run, ctx, owner, deadline, next, orphan_left)
-        else
+
+        true ->
           log_cancel_failure(run, reason)
           :unstopped
-        end
-
-      {:error, reason} ->
-        log_cancel_failure(run, reason)
-        :ok
-
-      _ ->
-        :ok
+      end
+    else
+      _ -> :ok
     end
   end
+
+  # Whether a `cancel_tests` error is no answer, so the op is sent again: no
+  # reply from the workspace, or a stop it could not record (a
+  # `#beamtalk_error{}` of kind `stop_not_recorded`, BT-5830).
+  defp resend?({:unreachable, _}), do: true
+  defp resend?({:beamtalk_error, :stop_not_recorded, _, _, _, _, _}), do: true
+  defp resend?(_), do: false
 
   # The op itself; a raise (a broken client) is a definite answer too.
   defp send_cancel(run, ctx) do
@@ -688,21 +699,23 @@ defmodule BtAttachWeb.Live.TestRunner do
   # freshly-loaded classes, and pass `keep_error?: true` so the later
   # `handle_async(:test_discover, …)` fold doesn't clear this partial-load
   # banner on a successful re-discovery.
-  defp apply_test_load(socket, {:ok, %{"errors" => [_ | _] = errors}}),
-    do:
-      socket
-      |> assign(
-        test_classes: nil,
-        tests_error: load_tests_error(errors),
-        tests_error_owner: :run_load
-      )
-      |> discover_test_classes(true)
+  #
+  # A load's warnings (class collisions, a protocol recheck that kept a class on
+  # the old provisions, BT-5839) ride the same banner.
+  defp apply_test_load(socket, {:ok, result}) when is_map(result) do
+    case load_tests_notice(result) do
+      nil ->
+        # A clean load simply re-discovers the catalogue off-socket; the
+        # `handle_async(:test_discover, …)` fold clears any stale `tests_error`
+        # on success (via `apply_test_classes/3`) and sets it on failure.
+        socket |> assign(test_classes: nil) |> discover_test_classes()
 
-  # A clean load simply re-discovers the catalogue off-socket; the
-  # `handle_async(:test_discover, …)` fold clears any stale `tests_error` on
-  # success (via `apply_test_classes/3`) and sets it on failure.
-  defp apply_test_load(socket, {:ok, _result}),
-    do: socket |> assign(test_classes: nil) |> discover_test_classes()
+      notice ->
+        socket
+        |> assign(test_classes: nil, tests_error: notice, tests_error_owner: :run_load)
+        |> discover_test_classes(true)
+    end
+  end
 
   defp apply_test_load(socket, {:error, reason}),
     do: assign(socket, tests_error: FacadeError.render(reason), tests_error_owner: :run_load)
@@ -713,6 +726,18 @@ defmodule BtAttachWeb.Live.TestRunner do
         tests_error: FacadeError.render(:unexpected_test_result),
         tests_error_owner: :run_load
       )
+
+  # The banner for a test load: its compile errors, then its warnings, or nil.
+  defp load_tests_notice(result) do
+    errors = Map.get(result, "errors", [])
+    warnings = Map.get(result, "warnings", [])
+
+    parts =
+      if(errors == [], do: [], else: [load_tests_error(errors)]) ++
+        Enum.map(warnings, &"Warning: #{&1}")
+
+    if parts == [], do: nil, else: Enum.join(parts, " · ")
+  end
 
   # Summarise compile errors from a partial test load into one line. Each error
   # is a `%{"path" => ..., "message" => ...}` map (the load-project error shape).

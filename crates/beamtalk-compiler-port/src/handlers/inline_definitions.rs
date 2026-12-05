@@ -103,6 +103,24 @@ pub(crate) fn handle_inline_class_definition(
         .map(|c| (c.name.name.to_string(), c.superclass_name().to_string()))
         .collect();
 
+    // The trailing statements' facts, as a plain expression compile reports
+    // them (BT-5833, BT-5834): what each assigns and its value's class. Read
+    // before `analysis` is handed to codegen; no classes when it is stale.
+    // Owned: `module` is lowered in place before the response is built.
+    let trailing_assignments: Vec<Option<String>> = module
+        .expressions
+        .iter()
+        .map(|s| super::expression::assigned_variable(&s.expression).map(str::to_string))
+        .collect();
+    let trailing_assignments: Vec<Option<&str>> =
+        trailing_assignments.iter().map(Option::as_deref).collect();
+    let trailing_classes = analysis.as_ref().map(|a| {
+        beamtalk_language_service::queries::completion_provider::statement_classes(
+            &module,
+            &a.type_map,
+        )
+    });
+
     // Compile trailing expressions (after class body) so the Erlang side
     // can evaluate them and return their result instead of the class name.
     let mut trailing_verifier_diagnostics = Vec::new();
@@ -168,7 +186,13 @@ pub(crate) fn handle_inline_class_definition(
                 &code,
                 &class_module_name,
                 &classes,
-                trailing_core_erlang.as_deref(),
+                trailing_core_erlang.as_deref().map(|core_erlang| {
+                    crate::respond::TrailingStatements {
+                        core_erlang,
+                        assignments: &trailing_assignments,
+                        classes: trailing_classes.as_deref(),
+                    }
+                }),
                 &with_verifier_warnings(&warnings, &verifier_diagnostics),
                 referenced_aliases,
             )

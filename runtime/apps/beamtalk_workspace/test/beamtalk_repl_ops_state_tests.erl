@@ -61,6 +61,10 @@ state_ops_test_() ->
         fun(_Ctx) ->
             {"flush with an unknown kind is a structured error", fun flush_unknown_kind/0}
         end,
+        fun(_Ctx) ->
+            {"flush returns the warnings its reloads queued (BT-5776)",
+                fun flush_reports_load_warnings/0}
+        end,
         fun(Ctx) ->
             {"changes lists entries wire-shaped", fun() -> changes_entries(Ctx) end}
         end,
@@ -310,6 +314,25 @@ flush_selector_refusals(#{proj_dir := ProjDir}) ->
         ]
     ),
     ?assert(filelib:is_regular(File)).
+
+%% BT-5776: a flush that reloads a moved class whose protocol recheck kept it
+%% on the old provisions queues a warning; the FlushResult carries it.
+flush_reports_load_warnings() ->
+    Warning = <<"Loaded, but Shape kept the old provisions of Greeting.">>,
+    Summary = #{flushed => 0, files => [], skipped => [], conflicts => []},
+    meck:new(beamtalk_workspace_flush, [passthrough]),
+    meck:expect(beamtalk_workspace_flush, flush, fun() ->
+        beamtalk_refactor_support:note_changelog_result({warning, Warning}),
+        {ok, Summary}
+    end),
+    try
+        ?assertMatch(
+            {value, #{<<"flushed">> := 0, <<"warnings">> := [Warning]}},
+            request(<<"flush">>, #{})
+        )
+    after
+        meck:unload(beamtalk_workspace_flush)
+    end.
 
 flush_unknown_kind() ->
     ?assertMatch(

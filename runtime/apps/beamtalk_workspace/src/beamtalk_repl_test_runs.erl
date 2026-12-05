@@ -74,6 +74,11 @@ The `cancel-tests` op: stop the run registered under the `run` id `Run`, or the
 one that registers under it next. Answers `{value, #{<<"stopped">> => N}}`, N
 being how many running processes were stopped (0 when the run had finished or
 not yet started). `run` is required.
+
+When the stop cannot be recorded (no `beamtalk_repl_test_stops` server, or it
+holds its cap of live stops and the run has not registered, BT-5830), a
+registered run is still killed but the answer is a `stop_not_recorded`
+error: a run that has not registered yet would not see the stop.
 """.
 -spec cancel(term()) -> beamtalk_repl_ops:op_result().
 cancel(Run) ->
@@ -81,20 +86,23 @@ cancel(Run) ->
         {ok, RunId} ->
             Marked = beamtalk_repl_test_stops:mark(RunId),
             Running = beamtalk_local_pg:local_members(run_group(RunId)),
+            Recorded =
+                case {Marked, Running} of
+                    %% Too many stops held (BT-5830), but the run is here:
+                    %% record its stop all the same, so it answers a Stop.
+                    {{error, full}, [_ | _]} -> beamtalk_repl_test_stops:mark_running(RunId);
+                    _ -> Marked
+                end,
             lists:foreach(fun(Pid) -> exit(Pid, kill) end, Running),
-            case Marked of
+            case Recorded of
                 ok ->
                     {value, #{<<"stopped">> => length(Running)}};
-                {error, not_running} ->
-                    %% A registered run is killed all the same, but with no
-                    %% stop recorded one not yet registered would still start:
-                    %% say so rather than answer a stop that may not hold.
-                    {error,
-                        beamtalk_repl_errors:make(
-                            runtime_error,
-                            'TestRunner',
-                            <<"The test run's stop could not be recorded on this node">>
-                        )}
+                {error, _} ->
+                    %% No stop recorded (no server, or too many held): a
+                    %% registered run is killed all the same, but one not yet
+                    %% registered would still start, so say so rather than
+                    %% answer a stop that may not hold.
+                    {error, stop_not_recorded_error()}
             end;
         none ->
             {error, invalid_run_error(<<"'run' is required">>)};
@@ -174,6 +182,16 @@ failed_error(RunId, Reason) ->
 
 -spec run_group(binary()) -> {?MODULE, run, binary()}.
 run_group(RunId) -> {?MODULE, run, RunId}.
+
+%% A distinct kind, so a client can tell "send it again" from a refusal.
+-spec stop_not_recorded_error() -> #beamtalk_error{}.
+stop_not_recorded_error() ->
+    beamtalk_repl_errors:make(
+        stop_not_recorded,
+        'TestRunner',
+        <<"The test run's stop could not be recorded on this node">>,
+        <<"A run that has not started yet may still start: send cancel-tests again.">>
+    ).
 
 -spec stopped_error() -> #beamtalk_error{}.
 stopped_error() ->

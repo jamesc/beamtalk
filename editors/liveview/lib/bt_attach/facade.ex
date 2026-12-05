@@ -71,6 +71,17 @@ defmodule BtAttach.Facade do
     inspect: :read,
     bindings: :read,
     actors: :read,
+    # BT-5825 (ADR 0092): the dock's Processes pane. `processes` is the
+    # default-scope supervision-tree snapshot (runtime plumbing filtered), a
+    # read of process structure that runs no user code, scoped like `actors`.
+    # `processes_system` is the whole-node view (runtime internals, other
+    # sessions' supervisors, foreign processes), so it is `:execute`:
+    # Owner-only, as the workspace's own access class for it is. `nodes` lists
+    # the connected cluster nodes with their shape-skew counts (ADR 0126), a
+    # `:read`.
+    processes: :read,
+    processes_system: :execute,
+    nodes: :read,
     complete: :read,
     # BT-2555: live-image hover docs for the cockpit editors. Like `complete`,
     # it triggers no user code (pure reflection over the live class registry +
@@ -257,6 +268,9 @@ defmodule BtAttach.Facade do
     inspect: ["inspect", "process-info", "children"],
     bindings: :local,
     actors: ["actors"],
+    processes: ["process-tree"],
+    processes_system: ["process-tree-system"],
+    nodes: ["nodes"],
     complete: ["complete"],
     hover: ["hover"],
     diagnostics: ["diagnostics"],
@@ -377,6 +391,12 @@ defmodule BtAttach.Facade do
   # `:admin` (Owner-only); `actors` is an Observer read.
   defp invoke(:kill, %{term: term}, _ctx), do: client().kill_actor(term)
   defp invoke(:actors, _params, _ctx), do: client().actors()
+
+  # BT-5825 (ADR 0092): the Processes pane's supervision tree, each scope its
+  # own wire op (`process-tree`, `process-tree-system`), and the node list.
+  defp invoke(:processes, _params, _ctx), do: client().supervision_tree()
+  defp invoke(:processes_system, _params, _ctx), do: client().system_supervision_tree()
+  defp invoke(:nodes, _params, _ctx), do: client().nodes()
 
   # ADR 0105 Phase 1 (BT-2779): current live snapshot of reload-induced
   # findings — the workspace/cockpit UI's initial-load / manual-refresh

@@ -281,3 +281,44 @@ fn piped_need_input_answer_is_one_line_bt_5764() {
         );
     }
 }
+
+/// A string literal holding class source is read up to its closing quote,
+/// whether typed line by line (Enter as uat's Windows driver sends it) or
+/// pasted in one go (`\n` line ends): the column-1 `Object subclass: Foo`
+/// line does not cut the string off, and each line after the opening quote
+/// is prompted for with the open-string continuation prompt (BT-5778). The
+/// indentation inside the string is kept (BT-5836).
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn piped_string_holding_class_source_waits_for_its_closing_quote_bt_5778() {
+    for (how, end) in [
+        ("typed, Enter as \\r", "\r"),
+        ("pasted, \\n line ends", "\n"),
+    ] {
+        let out = run_piped_repl(format!(
+            "s := \"doc{end}Object subclass: Foo{end}  bar => 1{end}\"{end}s size{end}"
+        ));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let both = format!("--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}");
+        assert_eq!(out.status.code(), Some(0), "{how}: exit\n{both}");
+        assert!(
+            !both.contains("is not closed before the definition"),
+            "{how}: the string was submitted before its closing quote\n{both}"
+        );
+        assert_eq!(
+            stdout.matches("..\"> ").count(),
+            3,
+            "{how}: each line inside the string should get the open-string prompt\n{both}"
+        );
+        // 36: the indentation of `  bar => 1` is inside the string, so it
+        // is kept (BT-5836); trimmed, the string was 34.
+        assert!(
+            own_line(&stdout, "36").is_some(),
+            "{how}: `s size` was not 36 (the string with the class source, indentation kept)\n{both}"
+        );
+    }
+}

@@ -1094,7 +1094,8 @@ defmodule BtAttach.Workspace do
   it `:execute` (Owner-only) — the same gate `run_tests` uses.
 
   Returns `{:ok, %{"classes" => [binary], "errors" => [map], "summary" =>
-  binary}}` on success, or `{:error, reason}` on a dispatch failure. `run`
+  binary}}` (plus `"warnings" => [binary]` when the load has any, BT-5839) on
+  success, or `{:error, reason}` on a dispatch failure. `run`
   (BT-5728) is an id the load can be stopped by, as for `run_tests/2`.
   """
   @spec load_tests(String.t() | nil) :: {:ok, map()} | {:error, term()}
@@ -1822,10 +1823,11 @@ defmodule BtAttach.Workspace do
 
   `selector` is the method selector (e.g. `"increment"` or `"at:put:"`), `source`
   the method definition body, and `side` the side it belongs to: `"instance"`
-  (the default) or `"class"` (BT-5421 — a class-side tab must say so, or the
+  or `"class"` (BT-5421 — a class-side tab must say so, or the
   method compiles onto the instance side). `author` is the ChangeLog author, kind
   `human`: the facade sets it from the signed-in user (`BtAttach.AuditAuthor`,
-  BT-5728); it defaults to `"liveview"`.
+  BT-5728). Both are required (BT-5805): a caller that left the author out
+  would record an anonymous `"liveview"` edit.
 
   Returns:
 
@@ -1843,8 +1845,8 @@ defmodule BtAttach.Workspace do
         class,
         selector,
         source,
-        side \\ "instance",
-        author \\ BtAttach.AuditAuthor.anonymous()
+        side,
+        author
       )
       when is_binary(class) and is_binary(selector) and is_binary(source) and
              side in ["instance", "class"] and is_binary(author) do
@@ -1891,7 +1893,7 @@ defmodule BtAttach.Workspace do
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone
   """
-  def new_class(source, path, author \\ BtAttach.AuditAuthor.anonymous())
+  def new_class(source, path, author)
       when is_binary(source) and is_binary(path) and is_binary(author) do
     params = %{
       "source" => source,
@@ -1962,14 +1964,17 @@ defmodule BtAttach.Workspace do
   workspace_meta class-source cache. `path` is the project-relative `.bt` path
   git just restored.
 
-  Returns `{:ok, [class_name]}` (the reloaded class-name binaries) or
-  `{:error, reason_term}` (a structured `#beamtalk_error{}` for a compile failure
-  / missing file, or `{:unreachable, _}` if the workspace is gone).
+  Returns `{:ok, [class_name], [warning]}` (the reloaded class-name binaries
+  and the reload's warning texts, such as a protocol recheck that kept the
+  classes on the old provisions, BT-5776) or `{:error, reason_term}` (a
+  structured `#beamtalk_error{}` for a compile failure / missing file, or
+  `{:unreachable, _}` if the workspace is gone).
   """
   def reload_file(path) when is_binary(path) do
     case dispatch_browse("reload-file", %{"path" => path}) do
-      {:value, %{"classes" => class_names}} when is_list(class_names) ->
-        {:ok, Enum.map(class_names, &to_string/1)}
+      {:value, %{"classes" => class_names} = value} when is_list(class_names) ->
+        warnings = Map.get(value, "warnings", [])
+        {:ok, Enum.map(class_names, &to_string/1), Enum.map(warnings, &to_string/1)}
 
       other ->
         edit_error(other)
@@ -1995,8 +2000,8 @@ defmodule BtAttach.Workspace do
   def remove_method(
         class,
         selector,
-        side \\ "instance",
-        author \\ BtAttach.AuditAuthor.anonymous()
+        side,
+        author
       )
       when is_binary(class) and is_binary(selector) and side in ["instance", "class"] and
              is_binary(author) do
@@ -2014,10 +2019,10 @@ defmodule BtAttach.Workspace do
   @doc """
   Remove a class from memory (`removeFromSystem`, ADR 0113) through the
   `remove-class` operation; its file is deleted by a later confirmed flush.
-  Returns as `remove_method/3` does.
+  Returns as `remove_method/4` does.
   """
   @spec remove_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def remove_class(class, author \\ BtAttach.AuditAuthor.anonymous())
+  def remove_class(class, author)
       when is_binary(class) and is_binary(author) do
     refactor_result(
       dispatch_browse("remove-class", %{
@@ -2030,11 +2035,11 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Rename a class (`renameTo:`, ADR 0114) through the `rename-class` operation.
-  Returns as `remove_method/3` does.
+  Returns as `remove_method/4` does.
   """
   @spec rename_class(String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def rename_class(class, new_name, author \\ BtAttach.AuditAuthor.anonymous())
+  def rename_class(class, new_name, author)
       when is_binary(class) and is_binary(new_name) and is_binary(author) do
     refactor_result(
       dispatch_browse("rename-class", %{
@@ -2049,7 +2054,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Rename a method (`renameSelector:to:`, ADR 0114) through the `rename-method`
   operation: `side` `"class"` renames the class-side method. Returns as
-  `remove_method/3` does.
+  `remove_method/4` does.
   """
   @spec rename_method(String.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
@@ -2057,8 +2062,8 @@ defmodule BtAttach.Workspace do
         class,
         selector,
         new_selector,
-        side \\ "instance",
-        author \\ BtAttach.AuditAuthor.anonymous()
+        side,
+        author
       )
       when is_binary(class) and is_binary(selector) and is_binary(new_selector) and
              side in ["instance", "class"] and is_binary(author) do
@@ -2159,6 +2164,52 @@ defmodule BtAttach.Workspace do
       _other -> false
     end
   end
+
+  @doc """
+  Snapshot the live supervision tree (ADR 0092) for the dock's Processes pane
+  (BT-5825).
+
+  This is the `default` scope: the workspace tree with runtime plumbing
+  filtered, the `process-tree` operation. `system_supervision_tree/0` is the
+  whole node, which the facade gates to Owners. The rows
+  are the ones MCP's `supervision_tree` shows: binary-keyed maps with `pid`,
+  `registeredName`, `kind`, `class`, `childCount`, `isSupervisor` and
+  `parentPid`. The workspace answers at most 500 (BT-5821).
+
+  Returns `{:ok, rows, truncated}`, where `truncated` is the workspace's own
+  flag, or `{:error, reason}`.
+  """
+  @spec supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
+  def supervision_tree, do: tree_result(dispatch_browse("process-tree", %{}))
+
+  @doc """
+  `supervision_tree/0` for the `system` scope: every process on the node,
+  runtime internals included, through the `process-tree-system` operation
+  (ADR 0092). The facade gates it to Owners.
+  """
+  @spec system_supervision_tree() :: {:ok, [map()], boolean()} | {:error, term()}
+  def system_supervision_tree, do: tree_result(dispatch_browse("process-tree-system", %{}))
+
+  @doc """
+  The connected visible cluster nodes with their shape-skew counts (ADR 0126
+  §8/§10), through the `nodes` operation, for the Processes pane (BT-5825).
+  Returns `{:ok, rows}` (`%{"name" => _, "skewCount" => _}` maps) or
+  `{:error, reason}`.
+  """
+  @spec nodes() :: {:ok, [map()]} | {:error, term()}
+  def nodes do
+    case dispatch_browse("nodes", %{}) do
+      {:value, rows} when is_list(rows) -> {:ok, rows}
+      {:error, _} = error -> error
+      other -> {:error, {:unexpected_reply, other}}
+    end
+  end
+
+  defp tree_result({:value, %{"nodes" => rows} = reply}) when is_list(rows),
+    do: {:ok, rows, Map.get(reply, "truncated", false) == true}
+
+  defp tree_result({:error, _} = error), do: error
+  defp tree_result(other), do: {:error, {:unexpected_reply, other}}
 
   @doc """
   The workspace's identity and settings, through the `info` operation: its
@@ -2559,6 +2610,9 @@ defmodule BtAttach.Workspace do
     files = summary |> summary_field(:files, []) |> List.wrap()
     conflicts = summary |> summary_field(:conflicts, []) |> List.wrap()
     skipped = summary |> summary_field(:skipped, []) |> List.wrap()
+    # BT-5776: a reload the flush ran (a moved class) whose protocol recheck
+    # kept the class on the old provisions.
+    warnings = summary |> summary_field(:warnings, []) |> List.wrap()
 
     base = "Flushed #{flushed} change(s) across #{length(files)} file(s)"
 
@@ -2567,7 +2621,7 @@ defmodule BtAttach.Workspace do
       |> maybe_append(conflicts != [], "#{length(conflicts)} conflict(s)")
       |> maybe_append(skipped != [], "#{length(skipped)} skipped")
 
-    Enum.join(parts, " · ")
+    Enum.join(parts ++ Enum.map(warnings, &"Warning: #{&1}"), " · ")
   end
 
   def format_flush_summary(other), do: inspect(other)

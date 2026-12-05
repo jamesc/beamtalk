@@ -25,8 +25,11 @@ defmodule BtAttachWeb.Live.Dock do
     * **Git** (ADR 0082 Amendment 1, BT-2586) — `"git_refresh"`, `"git_diff"`,
       `"git_stage"`, `"git_unstage"`, `"git_revert"`, `"git_commit"`, plus the
       off-socket `:git_load` async panel refresh (`handle_async/3`).
+    * **Processes** (BT-5825, ADR 0092) — `"processes_refresh"`,
+      `"processes_scope"` and the off-socket `:processes_load`, in
+      `BtAttachWeb.Live.Dock.Processes`.
     * **`"dock_tab"`** — switches the dock's active tab, including the lazy
-      first-open refreshes for the Git/Changes/Tests tabs.
+      first-open refreshes for the Git/Changes/Tests/Processes tabs.
 
   Every workspace read/write goes through `BtAttach.Facade.dispatch/3` (ADR
   0091 Decision 3) with `BtAttachWeb.Live.RequestContext` — never a raw
@@ -77,6 +80,7 @@ defmodule BtAttachWeb.Live.Dock do
   alias BtAttach.Facade
   alias BtAttach.Workspace
   alias BtAttachWeb.Live.Dock.GitChanges
+  alias BtAttachWeb.Live.Dock.Processes
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Inspector
   alias BtAttachWeb.Live.RequestContext
@@ -159,6 +163,11 @@ defmodule BtAttachWeb.Live.Dock do
 
   # ADR 0082 Amendment 1 (BT-2586): opening the Git tab refreshes the panel
   # from real git on the workspace project root (lazy first-open, like Tests).
+  # BT-5825: opening the Processes tab loads the supervision tree and nodes.
+  def handle_event("dock_tab", %{"tab" => "processes"}, socket) do
+    {:noreply, socket |> assign(dock_tab: "processes") |> Processes.load()}
+  end
+
   def handle_event("dock_tab", %{"tab" => "git"}, socket) do
     {:noreply, socket |> assign(dock_tab: "git") |> GitChanges.assign_git()}
   end
@@ -186,6 +195,21 @@ defmodule BtAttachWeb.Live.Dock do
   # Read events (refresh, diff) are available to every role; the mutating
   # events (stage/unstage/commit/revert) are gated by the Facade `:execute`
   # capability *and* hidden in the template for the Observer role.
+
+  # ── Processes pane events (BT-5825) ──────────────────────────────────────────
+  # Both are reads. The `system` scope is the Owner-only `processes_system`
+  # facade op; the template offers it only to an Owner, and the facade refuses
+  # it for anyone else, which the pane shows as its error.
+
+  def handle_event("processes_refresh", _params, socket) do
+    {:noreply, Processes.load(socket)}
+  end
+
+  def handle_event("processes_scope", %{"scope" => scope}, socket) do
+    {:noreply, Processes.load(socket, scope)}
+  end
+
+  def handle_event("processes_scope", _params, socket), do: {:noreply, socket}
 
   def handle_event("git_refresh", _params, socket) do
     {:noreply, GitChanges.assign_git(socket)}
@@ -520,6 +544,9 @@ defmodule BtAttachWeb.Live.Dock do
   # reset BOTH status and log so the panel can't show a stale commit list
   # beside the error banner (a torn read).
   def handle_async(:git_load, {:exit, :cancelled}, socket), do: {:noreply, socket}
+
+  # BT-5825: the Processes pane's load.
+  def handle_async(:processes_load, result, socket), do: Processes.handle_async(result, socket)
 
   def handle_async(:git_load, {:exit, reason}, socket) do
     Logger.error("git panel load crashed: #{inspect(reason)}", domain: [:beamtalk, :liveview])

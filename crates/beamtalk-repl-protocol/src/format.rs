@@ -350,6 +350,7 @@ pub fn format_trace_step(step: &serde_json::Value, mode: OutputMode) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlushReport {
     /// The summary line, then one line per conflict and per skipped entry.
+    /// Then a `Warning:` line per warning.
     pub text: String,
     /// Whether any file was left unwritten for a conflict (an external edit,
     /// or a target that already exists). The caller reports this as a failure
@@ -358,7 +359,7 @@ pub struct FlushReport {
 }
 
 /// Render the `FlushResult` map a `flush` operation answers (`flushed`,
-/// `files`, `skipped`, `conflicts`).
+/// `files`, `skipped`, `conflicts`, and `warnings` when it has any).
 ///
 /// A flush that returned conflicts is not a clean success: the report leads
 /// with the conflicts, so a surface never shows "Flushed N change(s)" over a
@@ -406,6 +407,18 @@ pub fn format_flush_result(value: &serde_json::Value) -> FlushReport {
             "  skipped: {} ({})",
             text_of(entry, "class").unwrap_or_else(|| "?".to_string()),
             text_of(entry, "reason").unwrap_or_else(|| "unknown".to_string())
+        ));
+    }
+    // BT-5776: a reload the flush ran (a moved class) whose protocol recheck
+    // kept the class on the old provisions.
+    for warning in list("warnings")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+    {
+        lines.push(format_warning(
+            warning,
+            OutputMode::Plain,
+            WarningStyle::Prefixed,
         ));
     }
     FlushReport {
@@ -534,6 +547,20 @@ mod tests {
         assert_eq!(lines[1], "  conflict: src/b.bt (external_edit)");
         assert_eq!(lines[2], "Flushed 1 change(s) across 1 file(s)");
         assert_eq!(lines[3], "  skipped: Gone (destructive)");
+    }
+
+    #[test]
+    fn flush_result_lists_its_warnings() {
+        let value = serde_json::json!({
+            "flushed": 1, "files": ["a"], "skipped": [], "conflicts": [],
+            "warnings": ["Loaded, but Shape kept the old provisions of Greeting."]
+        });
+        let report = super::format_flush_result(&value);
+        assert!(!report.has_conflicts);
+        assert_eq!(
+            report.text,
+            "Flushed 1 change(s) across 1 file(s)\nWarning: Loaded, but Shape kept the old provisions of Greeting."
+        );
     }
 
     #[test]
