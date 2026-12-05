@@ -1025,6 +1025,7 @@ lint-repo: \
     test-determine-version \
     test-install-script \
     test-lint-stamp \
+    test-liveview-workspace-files \
     test-promote-verify \
     test-publish-guard \
     test-publish-rolling-release \
@@ -1096,6 +1097,17 @@ test-lint-stamp:
 [windows]
 test-lint-stamp:
     @echo "test-lint-stamp: skipped on Windows (covered by Linux CI)"
+
+# Test (BT-5838): liveview-e2e.yml's non-browser `:workspace` step runs every
+# LiveView test file with a `:workspace` tag (scripts/ci/liveview-workspace-
+# test-files.sh), not a hand-kept list. Needs only bash and grep.
+[unix]
+test-liveview-workspace-files:
+    @bash scripts/ci/test-liveview-workspace-test-files.sh
+
+[windows]
+test-liveview-workspace-files:
+    @echo "test-liveview-workspace-files: skipped on Windows (covered by Linux CI)"
 
 # Test (BT-4813): scripts/refresh-edge.sh reinstalls only when the published
 # edge checksum differs from the install marker, and never fails the session.

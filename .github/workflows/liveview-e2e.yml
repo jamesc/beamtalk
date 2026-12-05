@@ -7,7 +7,9 @@ name: LiveView IDE e2e (workspace + browser)
 # workspace node, covering two tag-gated suites that a bare `mix test` skips:
 #
 #   * `:workspace` — the Attach-topology eval / inspect / bindings / method-editor
-#     / session-isolation tests (workspace_live_test.exs). Needs a live workspace
+#     / session-isolation tests (workspace_live_test.exs), and every other
+#     non-browser `:workspace` file, such as the error-message conformance test
+#     (BT-5838). Needs a live workspace
 #     + its cookie; runs through the Phoenix LiveView stack, no browser.
 #   * `:playwright` — PhoenixTest + Playwright driving a real Chromium against the
 #     connected IDE. The connected-only JS hooks (CodeEditor, KeyboardShortcuts,
@@ -46,12 +48,14 @@ on:
       - 'editors/liveview/**'
       - 'runtime/apps/beamtalk_workspace/**'
       - '.github/workflows/liveview-e2e.yml'
+      - 'scripts/ci/liveview-workspace-test-files.sh'
   pull_request:
     branches: [main]
     paths:
       - 'editors/liveview/**'
       - 'runtime/apps/beamtalk_workspace/**'
       - '.github/workflows/liveview-e2e.yml'
+      - 'scripts/ci/liveview-workspace-test-files.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -158,15 +162,24 @@ jobs:
           mix assets.build
 
       # The `:workspace`-only suite (no browser): runs the LiveView e2e tests
-      # against the live workspace booted above. Scoped to the file by path
-      # because the browser file (workspace_browser_test.exs) is tagged BOTH
+      # against the live workspace booted above. Scoped by file path because
+      # the browser file (workspace_browser_test.exs) is tagged BOTH
       # `:workspace` and `:playwright`, and ExUnit's `--only`/`--include` wins
       # over `--exclude` — so a tag filter can't subtract it out. It needs the
-      # Playwright driver and is covered by the browser step below. `--only
-      # workspace` then selects the `:workspace` tests within that file.
+      # Playwright driver and is covered by the browser step below. BT-5838:
+      # the files are every test file with a `:workspace` tag that is not a
+      # `:playwright` browser file (scripts/ci/liveview-workspace-test-files.sh),
+      # so a new one (e.g. error_message_conformance_test.exs) is never left
+      # out. `--only workspace` then selects the `:workspace` tests in them.
       - name: Run workspace e2e suite (non-browser)
         working-directory: editors/liveview
-        run: mix test --only workspace test/bt_attach_web/workspace_live_test.exs
+        run: |
+          # Captured first so a script failure fails the step (bash -e).
+          list="$(../../scripts/ci/liveview-workspace-test-files.sh)"
+          mapfile -t files <<<"$list"
+          if [ -z "$list" ]; then echo "::error::no :workspace test files found"; exit 1; fi
+          printf 'Running %s\n' "${files[@]}"
+          mix test --only workspace "${files[@]}"
 
       # The Playwright CLI lives under assets/node_modules; install it + the
       # Chromium browser (with OS deps) the e2e suite drives.
