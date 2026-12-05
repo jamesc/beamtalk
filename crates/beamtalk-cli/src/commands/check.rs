@@ -93,9 +93,9 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // and the rest under the project build lock for its whole run, as
     // `build` does (BT-5813: a `check` beside a `test`'s build raced it on
     // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`). Outside
-    // a package too: the native step still writes `_build/` when the project
-    // has a `native/` directory (BT-5815).
-    let _project_lock = lock_check_build(path)?;
+    // a package the native step runs only under the lock, which is taken
+    // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
+    let project_lock = lock_check_build(path)?;
 
     let env = setup_build_environment(path)?;
 
@@ -118,7 +118,9 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // exists. Only `erlc` over `native/*.erl`, writing under `_build`: no
     // rebar3, no network, no `beamtalk.lock` rewrite, and failures are
     // warnings so every `.bt` file is still checked.
-    compile_own_native_for_check(&env, &dep_ctx, &index.class_module_index);
+    if project_lock.run_native_step() {
+        compile_own_native_for_check(&env, &dep_ctx, &index.class_module_index);
+    }
 
     // Same Pass 2 inputs as `build`: project-known Erlang modules for the
     // `unresolved_ffi` check, plus the ADR 0075 FFI type registry (read from
