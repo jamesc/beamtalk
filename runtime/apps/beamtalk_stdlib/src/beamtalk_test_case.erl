@@ -148,20 +148,22 @@ fail(Message) ->
 
 %% The text of a `fail:`/`skip:` argument (BT-5806). A String is the tagged
 %% `{beamtalk_string, Bin}` and its text is `Bin`, not its printString (which
-%% adds quotes); a Symbol is its name; any other value is its printString.
-%% A bare binary is a Binary: its bytes are the text only when they are valid
-%% UTF-8, else its printString (hex), so the reason is always valid text
-%% (BT-5837; `with_message/2` wraps it as a String unchecked).
+%% adds quotes); a Symbol is its name; a bare binary (a Binary) is its bytes;
+%% any other value is its printString. Bytes that are not valid UTF-8 (a
+%% Binary, or a String built unchecked) give their printString (hex) instead,
+%% so the reason is always valid text the `test` op can encode (BT-5837).
 -spec reason_text(term()) -> binary().
-reason_text({beamtalk_string, Bin} = Reason) when is_binary(Bin) -> beamtalk_text:to_binary(Reason);
+reason_text({beamtalk_string, Bin}) when is_binary(Bin) -> bytes_text(Bin);
+reason_text(Reason) when is_binary(Reason) -> bytes_text(Reason);
 reason_text(Reason) when is_atom(Reason) -> beamtalk_text:to_binary(Reason);
-reason_text(Reason) when is_binary(Reason) ->
-    case beamtalk_primitive:is_utf8(Reason) of
-        true -> Reason;
-        false -> beamtalk_primitive:print_string(Reason)
-    end;
-reason_text(Reason) ->
-    beamtalk_primitive:print_string(Reason).
+reason_text(Reason) -> beamtalk_primitive:print_string(Reason).
+
+-spec bytes_text(binary()) -> binary().
+bytes_text(Bin) ->
+    case beamtalk_primitive:is_utf8(Bin) of
+        true -> Bin;
+        false -> beamtalk_primitive:print_string(Bin)
+    end.
 
 -doc """
 Signal that the current test should be skipped.
