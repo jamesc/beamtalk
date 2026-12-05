@@ -17,7 +17,16 @@ delete, and lookup operations go through this module so that:
   * The common "resolve session ID → live PID" pattern lives in one place.
 """.
 
--export([new/0, insert/2, delete/1, delete/2, delete_pid/1, lookup/1, lookup_alive/1, resolve_pid/2]).
+-export([
+    new/0,
+    insert/2,
+    delete/1, delete/2,
+    delete_pid/1,
+    lookup/1,
+    lookup_alive/1,
+    resolve_pid/2,
+    list_alive/0
+]).
 
 -doc """
 Create the session ETS table if it does not already exist.
@@ -104,6 +113,25 @@ lookup_alive(SessionId) when is_binary(SessionId) ->
         end
     catch
         _:_ -> error
+    end.
+
+-doc """
+Every registered session whose process is alive, as `{SessionId, Pid}` sorted
+by id (BT-5807).
+
+These are exactly the ids `lookup_alive/1`, `resume`, `close` with a `session`
+field and `Session withId:` can act on, so the `sessions` op lists this set and
+nothing else. Returns `[]` when the table does not exist.
+""".
+-spec list_alive() -> [{binary(), pid()}].
+list_alive() ->
+    try
+        lists:sort([
+            {Id, Pid}
+         || {Id, Pid} <- ets:tab2list(beamtalk_sessions), is_pid(Pid), is_process_alive(Pid)
+        ])
+    catch
+        error:badarg -> []
     end.
 
 -doc """

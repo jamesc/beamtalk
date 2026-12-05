@@ -131,6 +131,10 @@ examples() ->
                 <<"Loaded 1 class, 1 failed">>, []}},
         {<<"sessions">>, <<"sessions">>, {sessions, [#{id => <<"sess-1">>}]}},
         {<<"close">>, <<"close">>, {status, ok}},
+        %% BT-5807: `close` naming an id no live session has. VS Code's
+        %% `closeSession` reads this reply as "already gone".
+        {<<"close/not-found-error">>, <<"close">>,
+            {error, beamtalk_repl_ops_session:session_not_found_error(<<"sess-9">>)}},
         {<<"health">>, <<"health">>, {health, <<"ws-1">>, <<"nonce-1">>}},
         {<<"actors">>, <<"actors">>,
             {actors, [

@@ -233,6 +233,9 @@ shapes_setup() ->
     try
         SessionId = list_to_binary("term-shapes-" ++ beamtalk_test_unique:id()),
         {ok, Session} = beamtalk_repl_ops:start_session(SessionId, #{kind => <<"repl">>}),
+        %% Registered as the WebSocket handler does, so `sessions` (which lists
+        %% only registered sessions, BT-5807) has a sample to check.
+        true = beamtalk_session_table:insert(SessionId, Session),
         {ok, ActorPid} = beamtalk_actor:safe_spawn_linked(test_counter, 0),
         unlink(ActorPid),
         Suffix = beamtalk_test_unique:id(),
