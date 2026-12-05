@@ -860,11 +860,9 @@ setup_send_miss() ->
         {"bt5819_send_miss_class.bt", send_miss_source()}
     ]),
     meck:new(beamtalk_compiler, [passthrough]),
-    meck:new(beamtalk_class_refactor, [passthrough]),
     Fixture.
 
 teardown_send_miss(_Fixture) ->
-    meck:unload(beamtalk_class_refactor),
     meck:unload(beamtalk_compiler),
     stop_classes(['Bt5819SendMissClass']),
     stop_meta().
@@ -895,6 +893,26 @@ rename_selector_refuses_send_miss(_Fixture) ->
             meck:delete(beamtalk_compiler, find_selector_send_spans, 3)
         end
     end,
+    RefusedSpan = fun(Kind, Result, MessagePart) ->
+        meck:expect(beamtalk_compiler, resolve_method_span, fun
+            (_Source, <<"Bt5819SendMissClass">>, <<"callPing">>, instance) ->
+                Result;
+            (Source, ClassBin, MethodBin, Side) ->
+                meck:passthrough([Source, ClassBin, MethodBin, Side])
+        end),
+        try
+            try beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2) of
+                Renamed -> ?assertEqual(refused, Renamed)
+            catch
+                error:#{error := #beamtalk_error{kind = Kind, message = Msg}} ->
+                    {beamtalk_string, MsgBin} = Msg,
+                    ?assertNotEqual(nomatch, binary:match(MsgBin, MessagePart))
+            end,
+            Unchanged()
+        after
+            meck:delete(beamtalk_compiler, resolve_method_span, 4)
+        end
+    end,
     [
         ?_test(
             Refused(runtime_error, fun(_, _, _) -> {error, timeout, <<"stubbed timeout">>} end)
@@ -909,23 +927,17 @@ rename_selector_refuses_send_miss(_Fixture) ->
         %% The index says `callPing` sends `ping`, but no send is found in
         %% its tracked source (stale or unparseable).
         ?_test(Refused(runtime_error, fun(_, _, _) -> {ok, []} end)),
-        ?_test(begin
-            meck:expect(beamtalk_class_refactor, method_token_span, fun
-                (_Source, <<"Bt5819SendMissClass">>, <<"callPing">>, instance) ->
-                    not_found;
-                (Source, ClassBin, MethodBin, Side) ->
-                    meck:passthrough([Source, ClassBin, MethodBin, Side])
-            end),
-            try
-                ?assertBtError(
-                    runtime_error,
-                    beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
-                ),
-                Unchanged()
-            after
-                meck:delete(beamtalk_class_refactor, method_token_span, 4)
-            end
-        end)
+        %% The sending method's own span (BT-5832): a method the class's
+        %% tracked source does not have refuses with a message that names the
+        %% cause, a missing compiler is `no_workspace`, and a transport error
+        %% is a `runtime_error` naming it.
+        ?_test(
+            RefusedSpan(
+                runtime_error, {error, selector_not_found, <<"stubbed miss">>}, <<"cannot rewrite">>
+            )
+        ),
+        ?_test(RefusedSpan(no_workspace, {error, noproc, <<"stubbed noproc">>}, <<"workspace">>)),
+        ?_test(RefusedSpan(runtime_error, {error, timeout, <<"stubbed timeout">>}, <<"timeout">>))
     ].
 
 %% BT-5819: no compiler server (`noproc`) on the definition side is the same
@@ -949,3 +961,72 @@ rename_selector_definition_noproc_is_no_workspace_test_() ->
             end)
         ]
     end}.
+
+%%====================================================================
+%% BT-5832: a real trait. A protocol's default method `callPing` sends
+%% `self ping`, and a class `uses:` the protocol and defines `ping`.
+%% Renaming `ping` on the class is refused with a message naming the cause:
+%% the send is in the protocol's source, which the rename cannot rewrite.
+%% Before BT-5819 the send was skipped and the trait method then raised
+%% `does_not_understand`.
+%%====================================================================
+
+%% Two files, loaded with one REPL state so the class sees the protocol (a
+%% class and a protocol cannot share a file).
+setup_trait() ->
+    Fixture = start_fixture("bt5832-trait", []),
+    ProjDir = maps:get(proj_dir, Fixture),
+    ProtoPath = filename:join(ProjDir, "bt5832_pinger.bt"),
+    UserPath = filename:join(ProjDir, "bt5832_trait_user.bt"),
+    ok = file:write_file(
+        ProtoPath,
+        <<"Protocol define: Bt5832Pinger\n  ping -> Integer\n  callPing -> Integer => self ping\n">>
+    ),
+    ok = file:write_file(
+        UserPath,
+        <<"Value subclass: Bt5832TraitUser\n  uses: Bt5832Pinger\n  ping -> Integer => 7\n">>
+    ),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, beamtalk_repl_state:new(undefined, 0)
+    ),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(UserPath, State1),
+    Fixture.
+
+rename_selector_sent_from_a_trait_method_test_() ->
+    {setup, fun setup_trait/0,
+        fun(_Fixture) ->
+            stop_classes(['Bt5832TraitUser']),
+            stop_meta()
+        end,
+        fun(_Fixture) ->
+            Outcome =
+                try
+                    beamtalk_selector_refactor:classRenameSelector(
+                        class_object('Bt5832TraitUser'), ping, pong
+                    )
+                of
+                    _ -> renamed
+                catch
+                    error:#{
+                        error := #beamtalk_error{
+                            kind = runtime_error, message = {beamtalk_string, Msg}
+                        }
+                    } ->
+                        {refused, Msg}
+                end,
+            [
+                %% Refused, naming why: the trait method's send is in source
+                %% the rename cannot rewrite.
+                ?_assertMatch({refused, _}, Outcome),
+                ?_assertNotEqual(
+                    nomatch, binary:match(element(2, Outcome), <<"cannot rewrite">>)
+                ),
+                %% Nothing changed: the trait method still sends `ping`.
+                ?_assertMatch(
+                    {ok, 7, _, _, _},
+                    beamtalk_repl_eval:do_eval(
+                        "Bt5832TraitUser new callPing", beamtalk_repl_state:new(undefined, 0)
+                    )
+                )
+            ]
+        end}.

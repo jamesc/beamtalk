@@ -768,7 +768,7 @@ definition_selector_span_call(Source, ClassNameBin, OldSelectorBin, NewSelectorB
 %% (`noproc`) are one case, `workspace_unavailable`, refused the same way on
 %% both the definition and the send side (BT-5819).
 -spec compiler_call(atom(), [term()]) ->
-    {ok, term()} | {error, workspace_unavailable} | {error, atom(), binary()}.
+    term() | {error, workspace_unavailable} | {error, atom(), binary()}.
 compiler_call(Function, Args) ->
     try erlang:apply(beamtalk_compiler, Function, Args) of
         {error, noproc, _Message} -> {error, workspace_unavailable};
@@ -860,10 +860,12 @@ owner_method_rewrite_sites(
         Source ->
             OwnerSide = class_side_atom(IsClassSide),
             MethodBin = atom_to_binary(Method, utf8),
-            case
-                beamtalk_class_refactor:method_token_span(Source, OwnerBin, MethodBin, OwnerSide)
-            of
-                {ok, {MStart, MEnd}} ->
+            %% The method's span is resolved through `compiler_call/2`, not
+            %% `beamtalk_class_refactor:method_token_span/4`, which reads every
+            %% compiler failure as "not found": a missing compiler is then the
+            %% no-compiler refusal and a transport error names itself (BT-5832).
+            case compiler_call(resolve_method_span, [Source, OwnerBin, MethodBin, OwnerSide]) of
+                {ok, #{start := MStart, 'end' := MEnd}, _PrevSource} ->
                     MethodText = binary:part(Source, MStart, MEnd - MStart),
                     SourceFile = beamtalk_class_refactor:class_source_file_for(OwnerBin),
                     Occurrences =
@@ -908,18 +910,35 @@ owner_method_rewrite_sites(
                      || SpansForOneOccurrence <- Occurrences,
                         #{start := S, 'end' := E, new_text := NewText} <- SpansForOneOccurrence
                     ];
-                not_found ->
-                    %% Also a method a used trait provides: its text is in
-                    %% the trait's source, not the class's.
+                {error, workspace_unavailable} ->
+                    raise_no_compiler(ClassNameBin);
+                {error, Reason, _Message} when
+                    Reason =:= class_not_found;
+                    Reason =:= selector_not_found;
+                    Reason =:= ambiguous
+                ->
+                    %% The index has the send, but the method is not in the
+                    %% class's tracked source: a method a used trait provides
+                    %% (its text is in the trait's source), or an unsynced live
+                    %% patch.
                     raise_unresolved_send(
                         ClassNameBin,
                         OwnerBin,
                         OwnerSide,
                         MethodBin,
                         <<
-                            "the method is not in the class's tracked source; a method a trait "
-                            "provides is renamed on the trait"
+                            "the send is in source this rename cannot rewrite, such as a trait "
+                            "or an unsynced live patch; update that send to the new selector "
+                            "first, or rename it there"
                         >>
+                    );
+                {error, Reason, Message} ->
+                    raise_unresolved_send(
+                        ClassNameBin,
+                        OwnerBin,
+                        OwnerSide,
+                        MethodBin,
+                        [atom_to_binary(Reason, utf8), <<": ">>, Message]
                     )
             end
     end.
