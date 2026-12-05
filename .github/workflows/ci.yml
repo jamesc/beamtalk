@@ -243,7 +243,10 @@ jobs:
           # send path, the wire codec, shape migration, node events, the
           # future protocol), the stdlib classes it calls, and the generated
           # actor callbacks the wire decodes into, and the release launcher the run
-          # starts its nodes with.
+          # starts its nodes with. BT-5729: `just lint-cluster-gate`
+          # (scripts/ci/check-cluster-gate.sh) fails if a runtime module the
+          # distribution tests call, or one listed in
+          # scripts/ci/cluster-gate-modules.txt, is not matched here.
           cluster=$(flag matches 'examples/cluster/*' \
               'runtime/apps/beamtalk_runtime/src/beamtalk_actor*' \
               'runtime/apps/beamtalk_runtime/src/beamtalk_node*' \
@@ -253,8 +256,25 @@ jobs:
               runtime/apps/beamtalk_runtime/src/beamtalk_pid.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_announcements.erl \
               runtime/apps/beamtalk_runtime/src/beamtalk_call_failure.erl \
-              runtime/apps/beamtalk_runtime/src/beamtalk_class_registry.erl \
+              'runtime/apps/beamtalk_runtime/src/beamtalk_class_*' \
+              'runtime/apps/beamtalk_runtime/src/beamtalk_dist_*' \
+              'runtime/apps/beamtalk_runtime/src/beamtalk_release*' \
               'runtime/apps/beamtalk_runtime/src/beamtalk_supervisor*' \
+              runtime/apps/beamtalk_runtime/src/beamtalk_behaviour_intrinsics.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_bounded.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_erlang_proxy.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_local_pg.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_message_dispatch.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_module_activation.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_process_navigation.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_stop.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_telemetry.erl \
+              runtime/apps/beamtalk_runtime/src/beamtalk_version.erl \
+              runtime/apps/beamtalk_stdlib/src/beamtalk_array.erl \
+              runtime/apps/beamtalk_stdlib/src/beamtalk_ets.erl \
+              runtime/apps/beamtalk_stdlib/src/beamtalk_interface.erl \
+              runtime/apps/beamtalk_stdlib/src/beamtalk_result.erl \
+              scripts/ci/check-cluster-gate.sh scripts/ci/cluster-gate-modules.txt \
               runtime/apps/beamtalk_workspace/src/beamtalk_release_launcher.erl \
               stdlib/src/pid.bt stdlib/src/actor.bt stdlib/src/node.bt stdlib/src/node_up.bt \
               stdlib/src/node_down.bt stdlib/src/system_announcer.bt \

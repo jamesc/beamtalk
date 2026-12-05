@@ -19,7 +19,8 @@ defmodule BtAttachWeb.ReadinessController do
       (the `info` operation's `version`, BT-2991, BT-5204) so the broker can warn/refuse on a
       runtime/protocol mismatch.
     * `503` — not reachable, with a machine-readable `reason` distinguishing
-      *epmd absent*, *bad cookie*, *cookie unreadable*, *workspace too old* and
+      *epmd absent*, *bad cookie*, *cookie unreadable*, *workspace too old*,
+      *long-name target* (a `RELEASE_DISTRIBUTION=tls` node, BT-5729) and
       *dead workspace*
       (`BtAttach.Workspace.readiness/0`'s taxonomy) so the broker can show a
       precise error instead of a generic "connection failed". A too-old workspace
@@ -56,6 +57,18 @@ defmodule BtAttachWeb.ReadinessController do
           message:
             "This app cannot read the workspace's cookie file (BT_WORKSPACE_COOKIE_FILE), " <>
               "or it is empty."
+        })
+
+      {:error, :long_name_target} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> json(%{
+          status: "error",
+          reason: "long_name_target",
+          message:
+            BtAttach.Workspace.describe_connect_error(
+              {:long_name_target, BtAttach.Workspace.node_name()}
+            )
         })
 
       {:error, reason} ->

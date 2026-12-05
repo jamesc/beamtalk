@@ -48,7 +48,10 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
           end
 
         {:error, reason} ->
-          assign(socket, connected: false, error: "attach failed: #{inspect(reason)}")
+          assign(socket,
+            connected: false,
+            error: "attach failed: #{Workspace.describe_connect_error(reason)}"
+          )
       end
 
     {:ok, socket}

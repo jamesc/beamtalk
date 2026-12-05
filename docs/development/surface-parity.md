@@ -187,7 +187,10 @@ ChangeLog `warnings` as `save-class`, and MCP and LiveView show them. `flush`
 refuses an empty `class`/`file`/`kind`, and the CLI REPL's `:flush` and
 `:flush-destructive` send the `flush` op, as MCP and LiveView do, and show
 conflicts as a failure to write those files. `GET /readiness` answers
-`workspace_too_old` for a workspace without the operation layer.
+`workspace_too_old` for a workspace without the operation layer, and
+`long_name_target` for a `BT_WORKSPACE_NODE` with a long name (such as a
+`RELEASE_DISTRIBUTION=tls` release), which the short-names, plain-TCP front
+cannot attach to (BT-5729).
 
 ### Desktop attach client (native shell over the LiveView IDE, ADR 0097)
 

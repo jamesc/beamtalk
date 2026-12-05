@@ -99,7 +99,10 @@ builtin table (`sendability.rs:153-170`).
 the WebSocket auth token and the distribution cookie — "a valid cookie = full
 RCE". ADR 0091/0125: remote attach **must** use TLS distribution or a tunnel,
 "never a `-name` on a routable interface". The ADR 0097 attach front connects
-as a *visible* (non-hidden) node via `:rpc.call`.
+as a *hidden* node (`:net_kernel.start/2` with `hidden: true`, BT-3616; see
+§9 item 5) via `:rpc.call`, with short names over plain TCP, so it cannot
+attach to a `RELEASE_DISTRIBUTION=tls` node and refuses one with a clear error
+(BT-5729).
 
 **Propagated context** (ADR 0069) travels inside every sync message as
 `{Selector, Args, PropCtx}`; `restore_propagated_ctx/1` ignores unknown keys,
@@ -448,9 +451,16 @@ not a lookup feature, and belong with a future "cluster announcements" ADR.
 
 The runtime's own internal groups (`beamtalk_classes` for class enumeration,
 `beamtalk_repl_shells` for class-removed notices, the spawn-family supervisor
-instances) are **node-local** (BT-5192). They use `pg`'s default scope, which
-`pg` synchronises with every connected node, so every read takes
-`pg:get_local_members/1`: class enumeration (`all_classes`, `live_class_entries`,
+instances) are **node-local** (BT-5192). `pg` synchronises a scope with the
+scope of the same name on every connected node, sending the whole membership
+at connect and every later join and leave, so a group in the default scope
+costs O(members × peers) memory and connect-time sync even when nothing reads
+another node's members. The class and supervisor-instance groups therefore
+live in a scope whose name is unique to the VM (`beamtalk_local_pg`, BT-5729),
+which no peer runs and so nothing replicates. `beamtalk_repl_shells` stays in
+the default scope (a workspace has a handful of shells, not one member per
+class) and is read with `pg:get_local_members/1`. Every read is node-local:
+class enumeration (`all_classes`, `live_class_entries`,
 `user_classes` and what is built on them — browse, the shape manifest,
 `project_class_names`) lists only this node's classes and makes no remote call,
 and a class removed on one node is not announced to another node's REPL shells,

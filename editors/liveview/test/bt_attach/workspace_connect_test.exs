@@ -110,6 +110,53 @@ defmodule BtAttach.WorkspaceConnectTest do
     end
   end
 
+  # BT-5729: this front is a short-names, plain-TCP node, so it cannot reach a
+  # long-named node, and every RELEASE_DISTRIBUTION=tls release is one. The
+  # connect is refused up front, before distribution starts or anything is
+  # sent, rather than failing the handshake as a bad cookie.
+  describe "connect/0 — a long-named (TLS release) target is refused (BT-5729)" do
+    setup do
+      previous = System.get_env("BT_WORKSPACE_NODE")
+
+      on_exit(fn ->
+        if previous,
+          do: System.put_env("BT_WORKSPACE_NODE", previous),
+          else: System.delete_env("BT_WORKSPACE_NODE")
+      end)
+
+      :ok
+    end
+
+    for target <- ["app@node1.example.com", "app@10.0.0.5", "app@fd00::5"] do
+      test "#{target} is refused before distribution starts, and readiness says why" do
+        System.put_env("BT_WORKSPACE_NODE", unquote(target))
+        node = String.to_atom(unquote(target))
+
+        :meck.expect(Node, :alive?, fn -> flunk("must not start distribution") end)
+        :meck.expect(Node, :connect, fn _node -> flunk("must not connect") end)
+
+        assert Workspace.connect() == {:error, {:long_name_target, node}}
+        assert Workspace.readiness() == {:error, :long_name_target}
+
+        message = Workspace.describe_connect_error({:long_name_target, node})
+        assert message =~ unquote(target)
+        assert message =~ "RELEASE_DISTRIBUTION=tls"
+        assert message =~ "short names over plain TCP"
+      end
+    end
+
+    test "a short-named target is not a long name" do
+      refute Workspace.long_name_node?(:beamtalk_workspace_demo@localhost)
+      refute Workspace.long_name_node?(:app@myhost)
+      refute Workspace.long_name_node?(:nonode@nohost)
+      assert Workspace.long_name_node?(:"app@host.example.com")
+    end
+
+    test "other connect errors are described by inspect/1" do
+      assert Workspace.describe_connect_error(:epmd_absent) == ":epmd_absent"
+    end
+  end
+
   describe "connect/0 — BT_WORKSPACE_COOKIE_FILE cannot be used (BT-5730)" do
     test "a missing file fails the connect, and readiness says why" do
       missing = Path.join(System.tmp_dir!(), "bt5730-none-#{System.unique_integer([:positive])}")

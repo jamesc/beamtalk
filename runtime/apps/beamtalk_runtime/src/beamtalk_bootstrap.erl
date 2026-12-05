@@ -60,13 +60,17 @@ Bootstrap order: ProtoObject → Object → Behaviour → Class → Metaclass �
 """.
 -spec init(pid()) -> no_return().
 init(Parent) ->
-    %% Ensure pg is started (required by beamtalk_object_class for class registry)
+    %% Ensure pg's default scope is started (the workspace's
+    %% `beamtalk_repl_shells` group uses it).
     case whereis(pg) of
         undefined ->
             {ok, _Pid} = pg:start_link();
         _ ->
             ok
     end,
+    %% The node-local scope (BT-5729) for the class and supervisor-instance
+    %% groups, which no peer replicates.
+    ok = beamtalk_local_pg:ensure_started(),
 
     %% ADR 0032 Phase 0: Register the 'Class' stub.
     %% This is safe to call before stdlib loads — the module is part of
