@@ -23,6 +23,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
   require Logger
 
   alias BtAttach.Facade
+  alias BtAttach.Rbac
   alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.RequestContext
 
@@ -35,6 +36,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
       process_rows: [],
       process_truncated: false,
       process_nodes: [],
+      process_nodes_error: nil,
       processes_error: nil,
       processes_loading: false
     ]
@@ -45,7 +47,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
   list, off the LiveView process. An unknown scope reloads the current one.
   """
   def load(socket, scope \\ nil) do
-    scope = if scope in @scopes, do: scope, else: socket.assigns[:process_scope] || "default"
+    scope = scope_for(socket.assigns[:role], scope, socket.assigns[:process_scope])
     ctx = RequestContext.build(socket)
 
     socket
@@ -55,6 +57,22 @@ defmodule BtAttachWeb.Live.Dock.Processes do
       # Runs in a Task: only the captured `ctx`, never `socket`.
       {read_tree(scope, ctx), Facade.dispatch(:nodes, %{}, ctx)}
     end)
+  end
+
+  @doc """
+  The scope to load: `requested` when it is known and `role` may read it, else
+  `current` (or `"default"`). Only an Owner (`:execute`) may read `"system"`;
+  the facade refuses it for anyone else too, but this keeps an Observer from
+  being left on a scope every refresh would refuse.
+  """
+  def scope_for(role, requested, current) do
+    current = if current in @scopes, do: current, else: "default"
+
+    cond do
+      requested not in @scopes -> current
+      requested == "system" and :execute not in Rbac.grants(role) -> current
+      true -> requested
+    end
   end
 
   # Each scope is its own facade op, dispatched by name.
@@ -79,6 +97,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
        process_rows: [],
        process_truncated: false,
        process_nodes: [],
+       process_nodes_error: nil,
        processes_loading: false,
        processes_error: "Couldn't load the process tree — the load failed unexpectedly."
      )}
@@ -97,11 +116,15 @@ defmodule BtAttachWeb.Live.Dock.Processes do
 
   defp apply_tree(socket, other), do: apply_tree(socket, {:error, {:unexpected_reply, other}})
 
-  # A failed node read keeps the tree: the node list is secondary.
+  # A failed node read keeps the tree (the node list is secondary) and says it
+  # failed, rather than claiming no node is connected.
   defp apply_nodes(socket, {:ok, rows}) when is_list(rows),
-    do: assign(socket, process_nodes: rows)
+    do: assign(socket, process_nodes: Enum.map(rows, &present/1), process_nodes_error: nil)
 
-  defp apply_nodes(socket, _other), do: assign(socket, process_nodes: [])
+  defp apply_nodes(socket, {:error, reason}),
+    do: assign(socket, process_nodes: [], process_nodes_error: FacadeError.render(reason))
+
+  defp apply_nodes(socket, other), do: apply_nodes(socket, {:error, {:unexpected_reply, other}})
 
   @doc """
   The tree's rows in display order, each with its `depth` below the root(s).
@@ -113,7 +136,7 @@ defmodule BtAttachWeb.Live.Dock.Processes do
   tested directly.
   """
   def tree_rows(rows) when is_list(rows) do
-    rows = Enum.filter(rows, &is_map/1)
+    rows = rows |> Enum.filter(&is_map/1) |> Enum.map(&present/1)
     pids = MapSet.new(rows, &Map.get(&1, "pid"))
 
     children =
@@ -129,7 +152,8 @@ defmodule BtAttachWeb.Live.Dock.Processes do
     Enum.flat_map(rows, fn row ->
       pid = Map.get(row, "pid")
 
-      if MapSet.member?(seen, pid) do
+      # A restarting child has no pid: never a parent, so never a cycle.
+      if pid != nil and MapSet.member?(seen, pid) do
         []
       else
         seen = MapSet.put(seen, pid)
@@ -142,13 +166,25 @@ defmodule BtAttachWeb.Live.Dock.Processes do
     end)
   end
 
-  @doc "A row's display label: its registered name, else its class, else its pid."
+  # The workspace sends an absent value as JSON `null`, which reaches Elixir as
+  # the atom `:null`; the pane shows it as nothing, never the text "null".
+  defp present(row) when is_map(row),
+    do: Map.new(row, fn {k, v} -> {k, if(v == :null, do: nil, else: v)} end)
+
+  @doc """
+  A row's display label: its registered name, else its class, else its pid, else
+  "restarting" (a supervised child between restarts has no pid).
+  """
   def label(row) do
-    Enum.find_value(["registeredName", "class"], Map.get(row, "pid", "?"), fn key ->
+    Enum.find_value(["registeredName", "class", "pid"], "restarting", fn key ->
       case Map.get(row, key) do
         value when is_binary(value) and value != "" -> value
         _ -> nil
       end
     end)
   end
+
+  @doc "A row's pid cell: the pid, or \"restarting\" when it has none."
+  def pid_text(%{"pid" => pid}) when is_binary(pid) and pid != "", do: pid
+  def pid_text(_row), do: "restarting"
 end

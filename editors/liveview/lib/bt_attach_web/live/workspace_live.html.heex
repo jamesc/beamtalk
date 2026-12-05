@@ -1071,12 +1071,6 @@
                   </table>
                 </div>
               </div>
-              <%!-- TESTS tab (BT-2557): the cockpit Test Runner. Discovery
-                   (`list_tests`, :read) lists the live image's TestCase
-                   subclasses; running (`run_tests`, :execute) is owner-gated
-                   like the eval form. The last run's per-case results render
-                   above the catalogue; a failing case opens in the method
-                   editor. --%>
               <%!-- PROCESSES tab (BT-5825, ADR 0092): a read-only snapshot of
                    the supervision tree and the connected nodes. --%>
               <div class="dock-pane panel-body processes-pane" hidden={@dock_tab != "processes"}>
@@ -1130,12 +1124,15 @@
                       <td>{row["kind"]}</td>
                       <td>{row["class"]}</td>
                       <td>{if row["isSupervisor"] == true, do: row["childCount"], else: ""}</td>
-                      <td class="mono">{row["pid"]}</td>
+                      <td class="mono">{BtAttachWeb.Live.Dock.Processes.pid_text(row)}</td>
                     </tr>
                   </tbody>
                 </table>
                 <h4 class="processes-nodes-head">Connected nodes</h4>
-                <p :if={@process_nodes == []} class="muted-note">
+                <p :if={@process_nodes_error} class="muted-note processes-nodes-error">
+                  Couldn't load the node list: {@process_nodes_error}
+                </p>
+                <p :if={@process_nodes == [] and !@process_nodes_error} class="muted-note">
                   No other nodes are connected.
                 </p>
                 <ul :if={@process_nodes != []} class="processes-nodes">
@@ -1148,6 +1145,12 @@
                 </ul>
               </div>
 
+              <%!-- TESTS tab (BT-2557): the cockpit Test Runner. Discovery
+                   (`list_tests`, :read) lists the live image's TestCase
+                   subclasses; running (`run_tests`, :execute) is owner-gated
+                   like the eval form. The last run's per-case results render
+                   above the catalogue; a failing case opens in the method
+                   editor. --%>
               <div class="dock-pane panel-body test-pane" hidden={@dock_tab != "tests"}>
                 <div class="test-toolbar">
                   <%!-- BT-2597: disabled while a run/load is in flight off-socket

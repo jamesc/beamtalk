@@ -209,6 +209,8 @@ defmodule BtAttachWeb.Live.Dock do
     {:noreply, Processes.load(socket, scope)}
   end
 
+  def handle_event("processes_scope", _params, socket), do: {:noreply, socket}
+
   def handle_event("git_refresh", _params, socket) do
     {:noreply, GitChanges.assign_git(socket)}
   end
