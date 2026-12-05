@@ -145,15 +145,15 @@ with_class_edit_lock_forwards_to_registered_module_test() ->
 with_free_class_edit_lock_runs_fun_without_workspace_test() ->
     ok = beamtalk_workspace_callback:unregister(),
     ?assertEqual(
-        ran, beamtalk_workspace_callback:with_free_class_edit_lock('Foo', fun() -> ran end)
+        ran, beamtalk_workspace_callback:with_free_class_edit_lock(['Foo'], fun() -> ran end)
     ).
 
 with_free_class_edit_lock_forwards_to_registered_module_test() ->
     with_registration(fun() ->
         ok = beamtalk_workspace_callback:register(?MODULE),
         ?assertEqual(
-            {echo, with_free_class_edit_lock, ['Foo', ran]},
-            beamtalk_workspace_callback:with_free_class_edit_lock('Foo', fun() -> ran end)
+            {echo, with_free_class_edit_lock, [['Foo'], ran]},
+            beamtalk_workspace_callback:with_free_class_edit_lock(['Foo'], fun() -> ran end)
         )
     end).
 
