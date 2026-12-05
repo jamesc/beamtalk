@@ -192,7 +192,8 @@ against the runtime op table's `access` column
 **Close-out (BT-5206).** MCP `save_method` and `save_class` are recorded in the
 ChangeLog as `agent` (`author` `mcp:save_method` / `mcp:save_class`, ADR 0082)
 through the `save-method` / `save-class` `author` and `author_kind` params; a
-request that names none is `repl`/`human`. `save-method` returns the same
+request that names none is `repl`/`human`. The LSP `beamtalk.saveClass`
+command stamps `lsp` / `human`, as LiveView stamps `liveview` (BT-5774). `save-method` returns the same
 ChangeLog `warnings` as `save-class`, and MCP and LiveView show them. `flush`
 refuses an empty `class`/`file`/`kind`, and the CLI REPL's `:flush` and
 `:flush-destructive` send the `flush` op, as MCP and LiveView do, and show
