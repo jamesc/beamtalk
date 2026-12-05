@@ -126,11 +126,19 @@ sealed typed Collection(E) subclass: List(E)
 
   // === Sorting and reordering ===
 
-  /// Sort the list in ascending order.
+  /// Sort the list in ascending order, as the elements' `<` orders them.
+  ///
+  /// A list of only numbers, only Strings or only Symbols sorts natively.
+  /// Anything else sends `<`, so a user type's `<` is honoured and an
+  /// element that cannot be ordered raises, as `max` and `3 < nil` do:
+  /// `#(3, nil) sort` raises, and so does a list of Lists, Tuples or
+  /// Booleans, which have no `<`. The sort is stable. To order by anything
+  /// else, use `sort:` with a block (`pairs sort: [:a :b | a first <= b first]`).
   ///
   /// ## Examples
   /// ```beamtalk
   /// #(3, 1, 2) sort          // => #(1, 2, 3)
+  /// #("pear", "fig") sort    // => #("fig", "pear")
   /// ```
   sort -> List(E) => @primitive
 

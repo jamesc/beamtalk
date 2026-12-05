@@ -30,6 +30,14 @@ TestCase subclass: Adr0127StdlibTraitTest
     self assert: ((self rank: 1) min: (self rank: 3)) level equals: 1
     self assert: ((self rank: 1) max: (self rank: 3)) level equals: 3
 
+  // BT-5732: the provided `between:and:` compares both bounds, so a bad
+  // `max` raises even when the receiver is already below `min`.
+  testComparableBetweenChecksBothBounds =>
+    @expect type
+    self should: [
+      (self rank: 1) between: (self rank: 3) and: nil
+    ] raise: #does_not_understand
+
   // --- `uses: Enumerable(Integer)` on a Value ---
   testEnumerableQueries =>
     self assert: self bag size equals: 3

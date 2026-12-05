@@ -78,8 +78,8 @@ pub fn find_selector_send_sites(
     )
 }
 
-/// [`find_selector_send_sites`] over arbitrary root expressions (state and
-/// class-variable defaults are single expressions, not statement lists).
+/// [`find_selector_send_sites`] over arbitrary root expressions (state
+/// defaults are single expressions, not statement lists).
 #[must_use]
 pub fn find_selector_send_sites_in<'a>(
     roots: impl IntoIterator<Item = &'a Expression>,

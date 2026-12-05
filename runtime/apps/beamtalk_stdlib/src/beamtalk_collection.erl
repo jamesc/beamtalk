@@ -22,6 +22,9 @@ Provides the numeric aggregates `sum/1`, `maximum/1`, `minimum/1`,
 and `average/1` — backing the `@primitive` `sum`/`max`/`min`/`average` on
 Collection. They fold over `to_list/1`; `max`/`min`/`average` raise
 `empty_collection` on an empty collection.
+
+Provides `sort/2`, the default `sort` of List and Array, which orders by the
+same rule as `max`/`min`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
@@ -32,6 +35,7 @@ Collection. They fold over `to_list/1`; `max`/`min`/`average` raise
     inject_into/3,
     maximum/1,
     minimum/1,
+    sort/2,
     sum/1,
     to_list/1,
     to_list_for_threading/2,
@@ -175,6 +179,56 @@ is_symbol(nil) -> false;
 is_symbol(true) -> false;
 is_symbol(false) -> false;
 is_symbol(A) -> is_atom(A).
+
+-doc """
+Sort `List` into ascending order. Backs the default `sort` of List and Array;
+`Class` names the receiver's class in a type error.
+
+The same rule as `maximum/1`: when every element is a number, or every element
+is a String, or every element is a Symbol, this is `lists:sort/1` (native
+order, which is what their `<` answers). Any other mix is sorted with a
+dispatched `<` (`A` stays before `B` unless `B < A`), so a user type's `<` and
+the `lessThanFromNumber:` hooks are honoured, and `#(3, nil) sort` raises what
+`nil < 3` raises instead of ordering by BEAM term order (BT-5732). The
+dispatched sort is stable. A `<` that answers a non-Boolean raises a
+`type_error`.
+
+Cost: the all-number path is one `lists:sort/1` plus one `lists:last/1`; the
+String and Symbol paths add one `lists:all/2` pass. Only a mixed or user-type
+list pays a dispatched send per comparison.
+""".
+-spec sort(atom(), list()) -> list().
+sort(_Class, []) ->
+    [];
+sort(Class, [First | _] = List) when is_number(First) ->
+    Sorted = lists:sort(List),
+    %% Every non-number sorts above every number in term order, so a number
+    %% last proves the whole list is numbers (as in `maximum/1`).
+    case lists:last(Sorted) of
+        Last when is_number(Last) -> Sorted;
+        _ -> sort_dispatched(Class, List)
+    end;
+sort(Class, [First | Rest] = List) ->
+    case native_orderable(First, Rest) of
+        true -> lists:sort(List);
+        false -> sort_dispatched(Class, List)
+    end.
+
+-spec sort_dispatched(atom(), list()) -> list().
+sort_dispatched(Class, List) ->
+    lists:sort(fun(A, B) -> not dispatched_less(Class, B, A) end, List).
+
+-spec dispatched_less(atom(), term(), term()) -> boolean().
+dispatched_less(Class, A, B) ->
+    case beamtalk_message_dispatch:send(A, '<', [B]) of
+        Bool when is_boolean(Bool) ->
+            Bool;
+        Other ->
+            Hint = beamtalk_error:chars_to_binary(
+                io_lib:format("sort: `<` must answer a Boolean, got ~tp", [Other])
+            ),
+            beamtalk_error:raise_type_error(Class, sort, Hint)
+    end.
 
 -spec fold_dispatched(list(), term(), '>' | '<') -> term().
 fold_dispatched([], Acc, _Op) ->
