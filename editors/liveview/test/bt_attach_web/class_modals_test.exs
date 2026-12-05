@@ -34,10 +34,12 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
 
-    def remove_method(_class, _selector, _side), do: {:error, :selector_not_found}
-    def remove_class(_class), do: {:error, :selector_not_found}
-    def rename_class(_class, _new_name), do: {:error, :selector_not_found}
-    def rename_method(_class, _selector, _new_selector, _side), do: {:error, :selector_not_found}
+    def remove_method(_class, _selector, _side, _author), do: {:error, :selector_not_found}
+    def remove_class(_class, _author), do: {:error, :selector_not_found}
+    def rename_class(_class, _new_name, _author), do: {:error, :selector_not_found}
+
+    def rename_method(_class, _selector, _new_selector, _side, _author),
+      do: {:error, :selector_not_found}
   end
 
   # A refactor op that went live but could not record its ChangeLog entry.
@@ -45,7 +47,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
 
-    def remove_method(_class, _selector, _side), do: {:ok, ["not recorded"]}
+    def remove_method(_class, _selector, _side, _author), do: {:ok, ["not recorded"]}
   end
 
   # The calls the stub recorded, oldest first.
@@ -62,13 +64,13 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
   defp forbid_eval, do: Application.put_env(:bt_attach, :workspace_client, NoEvalClient)
 
-  # `new_class/2` fails — `dispatch_new_class/5`'s error branch, kept
+  # `new_class/3` fails — `dispatch_new_class/5`'s error branch, kept
   # in-modal (never the method-editor's shared `save_error`).
   defmodule NewClassErrorClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
 
-    def new_class(_source, _path), do: {:error, :disk_full}
+    def new_class(_source, _path, _author), do: {:error, :disk_full}
   end
 
   setup do

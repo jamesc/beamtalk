@@ -1540,6 +1540,44 @@ fn check_native_module_names(
     Ok(())
 }
 
+/// Every package that defines each native Erlang module: module name (its
+/// `native/<module>.erl` file stem, [`discover_native_modules`]) → the names
+/// of the packages whose `native/` holds it — the root package
+/// (`root_package_name` at `project_root`) first, then each of `deps`
+/// (`(name, root)`) in order. More than one owner is a collision, which
+/// [`check_native_module_collisions`] rejects before a build; `beamtalk
+/// release` stages each beam into its single owner's app (BT-5784).
+///
+/// [`discover_native_modules`]: crate::beam_compiler::discover_native_modules
+///
+/// # Errors
+///
+/// Returns an error if a package's `native/` directory cannot be listed.
+pub(crate) fn native_module_owners<'a>(
+    project_root: &Utf8Path,
+    root_package_name: &str,
+    deps: impl IntoIterator<Item = (&'a str, &'a Utf8Path)>,
+) -> Result<HashMap<String, Vec<String>>> {
+    use crate::beam_compiler::discover_native_modules;
+
+    let mut module_owners: HashMap<String, Vec<String>> = HashMap::new();
+    for module in discover_native_modules(project_root)? {
+        module_owners
+            .entry(module)
+            .or_default()
+            .push(root_package_name.to_string());
+    }
+    for (name, root) in deps {
+        for module in discover_native_modules(root)? {
+            module_owners
+                .entry(module)
+                .or_default()
+                .push(name.to_string());
+        }
+    }
+    Ok(module_owners)
+}
+
 /// ADR 0072 Phase 1: Check for native Erlang module name collisions across
 /// packages in the dependency graph.
 ///
@@ -1569,25 +1607,13 @@ pub(crate) fn check_native_module_collisions(
         }
     }
 
-    // Collect native modules from each dependency
-    let mut module_owners: HashMap<String, Vec<String>> = HashMap::new();
-
-    for module in &root_modules {
-        module_owners
-            .entry(module.clone())
-            .or_default()
-            .push(root_package_name.to_string());
-    }
-
-    for dep in resolved_deps {
-        let dep_modules = discover_native_modules(&dep.root)?;
-        for module in &dep_modules {
-            module_owners
-                .entry(module.clone())
-                .or_default()
-                .push(dep.name.clone());
-        }
-    }
+    let module_owners = native_module_owners(
+        project_root,
+        root_package_name,
+        resolved_deps
+            .iter()
+            .map(|dep| (dep.name.as_str(), dep.root.as_path())),
+    )?;
 
     // Find collisions: modules owned by more than one package
     let mut collisions: Vec<(String, Vec<String>)> = module_owners

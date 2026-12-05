@@ -393,6 +393,27 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.rename_method("Counter", "a", "b") == {:ok, ["not recorded"]}
     end
 
+    test "each refactor op sends the author it is given, kind human" do
+      me = self()
+
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          send(me, {:sent, op, params["author"], params["author_kind"]})
+          {:value, %{}}
+        end
+      })
+
+      author = "liveview:alice@example.com"
+      assert Workspace.remove_method("C", "m", "instance", author) == {:ok, []}
+      assert Workspace.remove_class("C", author) == {:ok, []}
+      assert Workspace.rename_class("C", "D", author) == {:ok, []}
+      assert Workspace.rename_method("C", "m", "n", "instance", author) == {:ok, []}
+
+      for op <- ["remove-method", "remove-class", "rename-class", "rename-method"] do
+        assert_received {:sent, ^op, ^author, "human"}
+      end
+    end
+
     test "a structured refusal is the error" do
       err = {:beamtalk_error, :selector_not_found}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
@@ -1065,7 +1086,9 @@ defmodule BtAttach.WorkspaceRpcTest do
             assert request == %{
                      "op" => "save-class",
                      "source" => "Object subclass: Greeter",
-                     "path" => "src/greeter.bt"
+                     "path" => "src/greeter.bt",
+                     "author" => "liveview",
+                     "author_kind" => "human"
                    }
           end,
           {:value, %{"path" => "src/greeter.bt"}}
@@ -1074,6 +1097,30 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt") ==
                {:ok, "src/greeter.bt"}
+    end
+
+    test "save_method/5 and new_class/3 send the author they are given (BT-5728)" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request["author"] == "liveview:alice@example.com"
+            assert request["author_kind"] == "human"
+          end,
+          {:value, %{"class" => "Counter", "path" => "src/c.bt"}}
+        )
+      )
+
+      assert Workspace.save_method(
+               "Counter",
+               "inc",
+               "1",
+               "instance",
+               "liveview:alice@example.com"
+             ) ==
+               {:ok, "Counter"}
+
+      assert Workspace.new_class("Object subclass: C", "src/c.bt", "liveview:alice@example.com") ==
+               {:ok, "src/c.bt"}
     end
 
     test "new_class/2 returns the ChangeLog warnings the operation reports" do

@@ -114,6 +114,8 @@ functions that call OTP APIs from the caller's process context.
 -ifdef(TEST).
 -export([
     check_max_children/2,
+    ignored_pool_start_result/3,
+    ignored_restart_result/3,
     remember_pool_global_name/1,
     classify_call_failure/2,
     to_otp_shutdown/3,
@@ -1238,6 +1240,16 @@ because another node holds its name answers `name_registered` instead
 is the decision that very start recorded (`start_global_actor_child/5`), so
 it agrees with the `SupervisionChildNameHeld` announcement: a start ignored
 for a registration timeout answers `{ok, nil}`.
+The start's reason is read back after `supervisor:restart_child/2` answers,
+in a separate step. A start of the same name that succeeds in between does
+not change it (BT-5817). One that is itself ignored in between (a concurrent
+`restartChild:` of the same child, or a `one_for_all` / `rest_for_one`
+restart) replaces it, and the answer is then that start's: `name_registered`
+naming the node holding the name at that later start, or `{ok, nil}` if that
+start's registration timed out. A `deleteChild:` in between, of this child or
+of another spec registering the same name, erases it, and the answer is
+`{ok, nil}`. Either way the answer describes the name when the start ran:
+by the time it is read, the name may be free or held by another child.
 Errors: `child_not_found` (details `#{id => Id}`)
 when no spec has that id, which includes any terminated `#temporary` child
 (OTP deletes its spec when it exits); `child_running` (details
@@ -1353,11 +1365,13 @@ ignored_start_result(Self, Selector, Id, GlobalName) ->
 %% starts recorded in the supervisor's process dictionary (BT-5729). The key
 %% lives in the supervisor process, so the erase runs there
 %% (`sys:replace_state/3`, state unchanged). Best-effort: a supervisor that has
-%% gone has no dictionary left to clean. Only `deleteChild:` erases it: when
-%% OTP drops a spec itself (a `#temporary` child that exited), there is no hook,
-%% and the entry stays until the next start of that name overwrites or erases
-%% it. It is keyed by the global name, so a supervisor holds at most one entry
-%% per name it has started.
+%% gone has no dictionary left to clean. Only `deleteChild:` erases it: a start
+%% that is not ignored keeps it (BT-5817), and when OTP drops a spec itself (a
+%% `#temporary` child that exited) there is no hook. It is keyed by the global
+%% name, so a supervisor holds at most one entry per name whose start it has
+%% ignored. A DynamicSupervisor pool has no `deleteChild:`, so its one entry
+%% (for the pool's one name) stays for the pool's life once a start of it was
+%% ignored, even after a later start succeeds.
 -spec forget_global_child_outcome(pid(), {ok, atom()} | none) -> ok.
 forget_global_child_outcome(SupPid, {ok, Name}) ->
     try
@@ -2338,10 +2352,11 @@ siblings as the strategy says.
 
 `start_global_child/4` is the `{global, Name}` start `spec_to_otp/2` records:
 it also carries the child's OTP id, for the announcement. A `{global, Name}`
-start through `start_actor_child/3` announces a `nil` child id. Each start
-records why it was ignored (or that it was not) in the calling supervisor's
+start through `start_actor_child/3` announces a `nil` child id. Each ignored
+start records why it was ignored in the calling supervisor's
 process dictionary, under `?GLOBAL_CHILD_IGNORED_KEY(Name)`, which is what
-`restartChild/2` answers from.
+`restartChild/2` answers from. A start that is not ignored leaves that record
+alone (BT-5817), so only a later ignored start of the same name replaces it.
 A `{global, Name}` start whose registration timed out (`global`'s lock held
 on another node, BT-5192) also answers `ignore` with a logged warning, for the
 same reason.
@@ -2415,15 +2430,19 @@ start_global_actor_child(Name, ChildModule, Args, ChildId, Retries) ->
     end.
 
 %% Record why the `{global, Name}` start in this (supervisor) process was
-%% ignored, or that it was not, for `restartChild/2` (BT-5729).
+%% ignored, for `restartChild/2` and the pool `startChild` (BT-5729). A start
+%% that was not ignored leaves the record alone (BT-5817): the caller of an
+%% ignored start reads it in a separate step, and a start of the same name
+%% that succeeds in between (another caller's, or an OTP restart) must not
+%% erase the reason that caller is about to read. Nobody reads the record
+%% after a start that was not ignored: that caller has its child or its error.
 -spec record_global_child_outcome(
     atom(), {ok, pid()} | {ignore, global_child_ignored()} | {error, term()}
 ) -> ok.
 record_global_child_outcome(Name, {ignore, Why}) ->
     put(?GLOBAL_CHILD_IGNORED_KEY(Name), Why),
     ok;
-record_global_child_outcome(Name, _Started) ->
-    erase(?GLOBAL_CHILD_IGNORED_KEY(Name)),
+record_global_child_outcome(_Name, _NotIgnored) ->
     ok.
 
 -spec try_start_global_actor_child(

@@ -23,20 +23,26 @@ defmodule BtAttach.FacadeTest do
     def actors, do: record({:actors}) && {:ok, []}
     def sessions, do: record({:sessions}) && {:ok, [%{id: "s1"}]}
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
-    def save_method(c, s, src, side), do: record({:save, c, s, src, side}) && {:ok, c}
+
+    def save_method(c, s, src, side, author),
+      do: record({:save, c, s, src, side, author}) && {:ok, c}
+
     def load_source(pid, src), do: record({:load_source, pid, src}) && {:ok, [], []}
 
     # ADR 0082 Phase 5 (BT-2293): the New File + ChangeLog revert affordances.
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
-    def new_class(src, path), do: record({:new_class, src, path}) && {:ok, path}
+    def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
-    # BT-5728: the structural refactors.
-    def remove_method(c, s, side), do: record({:remove_method, c, s, side}) && {:ok, []}
-    def remove_class(c), do: record({:remove_class, c}) && {:ok, []}
-    def rename_class(c, n), do: record({:rename_class, c, n}) && {:ok, []}
+    # BT-5728: the structural refactors. Each records its ChangeLog author
+    # last, as the save calls above do.
+    def remove_method(c, s, side, author),
+      do: record({:remove_method, c, s, side, author}) && {:ok, []}
 
-    def rename_method(c, s, n, side),
-      do: record({:rename_method, c, s, n, side}) && {:ok, []}
+    def remove_class(c, author), do: record({:remove_class, c, author}) && {:ok, []}
+    def rename_class(c, n, author), do: record({:rename_class, c, n, author}) && {:ok, []}
+
+    def rename_method(c, s, n, side, author),
+      do: record({:rename_method, c, s, n, side, author}) && {:ok, []}
 
     def subscribe_transcript(pid), do: record({:sub_t, pid}) && :ok
     def subscribe_bindings(pid), do: record({:sub_b, pid}) && :ok
@@ -860,6 +866,68 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
+  describe "ChangeLog author (BT-5728)" do
+    # Every facade op that records a ChangeLog entry under an author: those whose
+    # wire ops (`wire_ops/1`) include one of the workspace ops below. The facade
+    # ops are found from `wire_ops/1`, but this list of authored wire ops is kept
+    # by hand: a new authored wire op must be added here, and the "are exactly"
+    # test below fails until it is, since its expected list pins the facade ops.
+    @save_wire_ops [
+      "save-method",
+      "save-class",
+      "remove-method",
+      "remove-class",
+      "rename-class",
+      "rename-method"
+    ]
+
+    defp save_ops do
+      Enum.filter(Facade.ops(), fn op ->
+        case Facade.wire_ops(op) do
+          wire when is_list(wire) -> Enum.any?(wire, &(&1 in @save_wire_ops))
+          _ -> false
+        end
+      end)
+    end
+
+    defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
+    defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
+    defp save_params(:remove_method), do: %{class: "C", selector: "m"}
+    defp save_params(:remove_class), do: %{class: "C"}
+    defp save_params(:rename_class), do: %{class: "C", new_name: "D"}
+    defp save_params(:rename_method), do: %{class: "C", selector: "m", new_selector: "n"}
+
+    defp recorded_author do
+      [call] = RecordingClient.calls()
+      elem(call, tuple_size(call) - 1)
+    end
+
+    test "the authored ops are exactly the saves, removals and renames" do
+      assert Enum.sort(save_ops()) ==
+               [:new_class, :remove_class, :remove_method, :rename_class, :rename_method, :save]
+    end
+
+    test "every authored op records the signed-in user, never an author from the browser" do
+      for op <- save_ops() do
+        Process.put(:facade_calls, [])
+        user = %{"sub" => "u-123", "email" => "alice@example.com", "email_verified" => true}
+        # A crafted event cannot name its own author: params are ignored for it.
+        params = Map.merge(save_params(op), %{author: "mallory", author_kind: "agent"})
+
+        Facade.dispatch(op, params, %{user: user, role: :owner})
+        assert recorded_author() == "liveview:alice@example.com", "op #{op}"
+      end
+    end
+
+    test "every authored op falls back to liveview without a signed-in user" do
+      for op <- save_ops() do
+        Process.put(:facade_calls, [])
+        Facade.dispatch(op, save_params(op))
+        assert recorded_author() == "liveview", "op #{op}"
+      end
+    end
+  end
+
   describe "structural refactors and process/node reads (BT-5728)" do
     test "remove/rename route to their own client call with the names as values" do
       assert Facade.dispatch(:remove_method, %{class: "Counter", selector: "inc"}) == {:ok, []}
@@ -874,11 +942,11 @@ defmodule BtAttach.FacadeTest do
                {:ok, []}
 
       assert RecordingClient.calls() |> Enum.reverse() == [
-               {:remove_method, "Counter", "inc", "instance"},
-               {:remove_method, "Counter", "make", "class"},
-               {:remove_class, "Counter"},
-               {:rename_class, "Counter", "Acc"},
-               {:rename_method, "C", "a", "b c", "instance"}
+               {:remove_method, "Counter", "inc", "instance", "liveview"},
+               {:remove_method, "Counter", "make", "class", "liveview"},
+               {:remove_class, "Counter", "liveview"},
+               {:rename_class, "Counter", "Acc", "liveview"},
+               {:rename_method, "C", "a", "b c", "instance", "liveview"}
              ]
     end
 
@@ -927,7 +995,7 @@ defmodule BtAttach.FacadeTest do
 
       assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) == {:ok, "Counter"}
 
-      assert {:new_class, "Object subclass: G", "src/g.bt"} in RecordingClient.calls()
+      assert {:new_class, "Object subclass: G", "src/g.bt", "liveview"} in RecordingClient.calls()
       # No `side` key in params — the client sees `nil` (the old side-agnostic
       # behavior), not a crash / missing arg.
       assert {:revert, "Counter", "value", nil} in RecordingClient.calls()

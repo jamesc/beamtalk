@@ -22,6 +22,7 @@ use beamtalk_cli::repl_startup;
 
 use super::super::deps::collect_dep_ebin_paths;
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::compilation::DependencyMap;
 use beamtalk_package::manifest::{PackageManifest, ReleaseConfig};
 
 /// One OTP application staged into the release's `lib/` tree.
@@ -52,6 +53,14 @@ pub struct StagedApp {
     /// `<project_root>/priv/` (BT-5107; its ebin lives in `_build/`, so the
     /// sibling rule never finds it).
     pub source_priv: Option<Utf8PathBuf>,
+    /// Native Erlang `.beam` files this app owns, staged into its `ebin/`
+    /// beside its `source_ebins`. `beamtalk build` compiles the project's and
+    /// every dependency's `native/*.erl` into one shared
+    /// `_build/dev/native/ebin`, so each beam there is assigned to the package
+    /// whose `native/` holds its source ([`partition_native_beams`], BT-5784).
+    /// (The generated `.app`'s `{modules, …}` does not list native modules
+    /// yet, ADR 0072; this places the file in the right app's `ebin`.)
+    pub native_beams: Vec<Utf8PathBuf>,
 }
 
 /// The computed application closure for a release build.
@@ -107,6 +116,7 @@ pub fn is_runtime_app(app_name: &str) -> bool {
 pub fn compute_app_closure(
     layout: &BuildLayout,
     pkg: &PackageManifest,
+    dependencies: &DependencyMap,
     release_cfg: &ReleaseConfig,
 ) -> Result<AppClosure> {
     let repl_startup::DiscoveredRuntime { paths, .. } = repl_startup::discover_beam_paths()?;
@@ -154,23 +164,20 @@ pub fn compute_app_closure(
 
     // The project's own app: the one `.rel` entry whose dependencies (via
     // `{applications, …}`) include everything above.
-    // `native/*.erl` (the project's own and every BT dependency's, compiled
-    // together by `compile_native_erlang_with_deps`) lands in a separate
-    // `_build/dev/native/ebin`; stage it into this app's `ebin` so
-    // `(Erlang foo)` doesn't `undef` at runtime (BT-5072). Those beams are
-    // not split per originating package at build time, so they ship with the
-    // project app.
-    let mut project_ebins = vec![layout.ebin_dir()];
-    let native_ebin = layout.native_ebin_dir();
-    if native_ebin.is_dir() {
-        project_ebins.push(native_ebin);
-    }
-    let mut project_app = read_staged_app(&pkg.name, &project_ebins)?;
+    let mut project_app = read_staged_app(&pkg.name, &[layout.ebin_dir()])?;
     let project_priv = layout.project_root().join("priv");
     if project_priv.is_dir() {
         project_app.source_priv = Some(project_priv);
     }
     staged.push(project_app);
+
+    // `native/*.erl` (the project's own and every BT dependency's, compiled
+    // together by `compile_native_erlang_with_deps`) lands in one shared
+    // `_build/dev/native/ebin`; stage each beam into its own package's app
+    // `ebin` so `(Erlang foo)` doesn't `undef` at runtime (BT-5072) and the
+    // module belongs to the application that ships it (BT-5784).
+    let owners = native_module_owner_index(layout.project_root(), &pkg.name, dependencies)?;
+    partition_native_beams(&layout.native_ebin_dir(), &owners, &pkg.name, &mut staged)?;
 
     let mut host_apps = vec![
         "kernel".to_string(),
@@ -188,6 +195,101 @@ pub fn compute_app_closure(
         host_apps,
         staged_apps: staged,
     })
+}
+
+/// The owning package of each native module: module name → package name,
+/// for the project (`project_name`) and every dependency in its graph, found
+/// on disk the same way `beamtalk build` resolved it
+/// ([`discover_dependency_graph`]). Ownership is the build's own rule
+/// ([`native_module_owners`]); the build has already rejected a module two
+/// packages define, so each has one owner.
+///
+/// A dependency whose checkout the offline walk cannot find (moved since the
+/// build) has no entry, so its beams would fall back to the project's app:
+/// warn rather than stage them there silently.
+///
+/// [`discover_dependency_graph`]: beamtalk_project::dependency_graph::discover_dependency_graph
+/// [`native_module_owners`]: crate::commands::build::native::native_module_owners
+fn native_module_owner_index(
+    project_root: &Utf8Path,
+    project_name: &str,
+    dependencies: &DependencyMap,
+) -> Result<std::collections::HashMap<String, String>> {
+    let graph = beamtalk_project::dependency_graph::discover_dependency_graph(
+        project_root,
+        dependencies.clone(),
+    );
+    if !graph.all_found {
+        eprintln!(
+            "warning: not every dependency of '{project_name}' was found on disk; the native \
+             modules of a missing one are staged into '{project_name}'s app"
+        );
+    }
+    let owners = crate::commands::build::native::native_module_owners(
+        project_root,
+        project_name,
+        graph
+            .found
+            .iter()
+            .map(|dep| (dep.name.as_str(), dep.root.as_path())),
+    )?;
+    Ok(owners
+        .into_iter()
+        .filter_map(|(module, names)| Some((module, names.into_iter().next()?)))
+        .collect())
+}
+
+/// Assign every `.beam` in the shared native ebin to the staged app that owns
+/// it ([`StagedApp::native_beams`]): the package `owners` names when that
+/// package is staged, otherwise the project app `project_name` (its own
+/// `native/` modules, and any beam no staged dependency claims).
+///
+/// # Errors
+///
+/// Returns an error if the native ebin cannot be read, or the app a beam
+/// falls to is not in `staged`.
+fn partition_native_beams(
+    native_ebin: &Utf8Path,
+    owners: &std::collections::HashMap<String, String>,
+    project_name: &str,
+    staged: &mut [StagedApp],
+) -> Result<()> {
+    if !native_ebin.is_dir() {
+        return Ok(());
+    }
+    let entries = std::fs::read_dir(native_ebin.as_std_path())
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to read native ebin '{native_ebin}'"))?;
+    let mut beams: Vec<Utf8PathBuf> = Vec::new();
+    for entry in entries {
+        let entry = entry.into_diagnostic()?;
+        if !entry.file_type().into_diagnostic()?.is_file() {
+            continue;
+        }
+        let Ok(path) = Utf8PathBuf::from_path_buf(entry.path()) else {
+            continue;
+        };
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("beam"))
+        {
+            beams.push(path);
+        }
+    }
+    beams.sort();
+    for beam in beams {
+        let module = beam.file_stem().unwrap_or_default();
+        let owner = owners
+            .get(module)
+            .filter(|dep| staged.iter().any(|a| &a.name == *dep))
+            .map_or(project_name, String::as_str)
+            .to_string();
+        let Some(app) = staged.iter_mut().find(|a| a.name == owner) else {
+            miette::bail!("No staged app '{owner}' to stage native module '{beam}' into");
+        };
+        app.native_beams.push(beam);
+    }
+    Ok(())
 }
 
 /// Resolve every declared dependency a `staged` app names but this closure
@@ -398,6 +500,7 @@ fn read_staged_app(name: &str, source_ebins: &[Utf8PathBuf]) -> Result<StagedApp
         source_ebins: source_ebins.to_vec(),
         declared_deps,
         source_priv: None,
+        native_beams: Vec::new(),
     })
 }
 
@@ -447,6 +550,115 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    fn staged_named(name: &str) -> StagedApp {
+        StagedApp {
+            name: name.to_string(),
+            vsn: "0.1.0".to_string(),
+            source_ebins: vec![],
+            native_beams: vec![],
+            declared_deps: vec![],
+            source_priv: None,
+        }
+    }
+
+    fn native_beam_names(app: &StagedApp) -> Vec<&str> {
+        app.native_beams
+            .iter()
+            .filter_map(|b| b.file_name())
+            .collect()
+    }
+
+    /// BT-5784: each beam of the shared native ebin goes to its owner's app;
+    /// a beam whose owner is not staged, or with no owner, to the project's;
+    /// non-beam files nowhere.
+    #[test]
+    fn partition_native_beams_assigns_each_beam_to_its_owners_app() {
+        let dir = TempDir::new().unwrap();
+        let ebin = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        for f in [
+            "own.beam",
+            "dep_mod.beam",
+            "gone_mod.beam",
+            "stray.beam",
+            "notes.txt",
+        ] {
+            fs::write(ebin.join(f).as_std_path(), "x").unwrap();
+        }
+        let owners: std::collections::HashMap<String, String> = [
+            ("own", "app"),
+            ("dep_mod", "helper"),
+            ("gone_mod", "unstaged_dep"),
+        ]
+        .into_iter()
+        .map(|(m, o)| (m.to_string(), o.to_string()))
+        .collect();
+        let mut staged = vec![staged_named("helper"), staged_named("app")];
+        partition_native_beams(&ebin, &owners, "app", &mut staged).unwrap();
+        assert_eq!(native_beam_names(&staged[0]), vec!["dep_mod.beam"]);
+        assert_eq!(
+            native_beam_names(&staged[1]),
+            vec!["gone_mod.beam", "own.beam", "stray.beam"]
+        );
+    }
+
+    #[test]
+    fn partition_native_beams_without_a_native_ebin_stages_nothing() {
+        let dir = TempDir::new().unwrap();
+        let missing = Utf8PathBuf::from_path_buf(dir.path().join("none")).unwrap();
+        let mut staged = vec![staged_named("app")];
+        partition_native_beams(
+            &missing,
+            &std::collections::HashMap::new(),
+            "app",
+            &mut staged,
+        )
+        .unwrap();
+        assert!(staged[0].native_beams.is_empty());
+    }
+
+    #[test]
+    fn partition_native_beams_refuses_to_drop_a_beam() {
+        let dir = TempDir::new().unwrap();
+        let ebin = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        fs::write(ebin.join("m.beam").as_std_path(), "x").unwrap();
+        let mut staged = vec![staged_named("other")];
+        assert!(
+            partition_native_beams(&ebin, &std::collections::HashMap::new(), "app", &mut staged)
+                .is_err()
+        );
+    }
+
+    /// The owner index follows the dependency graph on disk: a path
+    /// dependency's `native/` modules are its own, the project's are the
+    /// project's.
+    #[test]
+    fn native_module_owner_index_maps_modules_to_their_packages() {
+        let dir = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap();
+        let app = root.join("app");
+        let helper = root.join("helper");
+        fs::create_dir_all(app.join("native").as_std_path()).unwrap();
+        fs::create_dir_all(helper.join("native").as_std_path()).unwrap();
+        fs::write(app.join("native/own.erl").as_std_path(), "").unwrap();
+        fs::write(helper.join("native/helper_native.erl").as_std_path(), "").unwrap();
+        fs::write(
+            helper.join("beamtalk.toml").as_std_path(),
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let deps = beamtalk_project::dependencies::parse_manifest_dependencies(
+            "[dependencies]\nhelper = { path = \"../helper\" }\n",
+            &app.join("beamtalk.toml"),
+        )
+        .unwrap();
+        let owners = native_module_owner_index(&app, "app", &deps).unwrap();
+        assert_eq!(owners.get("own").map(String::as_str), Some("app"));
+        assert_eq!(
+            owners.get("helper_native").map(String::as_str),
+            Some("helper")
+        );
+    }
 
     #[test]
     fn extract_erlang_string_field_finds_vsn() {
@@ -783,6 +995,7 @@ mod tests {
             name: "http".to_string(),
             vsn: "0.1.5".to_string(),
             source_ebins: vec![],
+            native_beams: vec![],
             declared_deps: vec!["kernel".to_string(), "gun".to_string()],
             source_priv: None,
         }];
@@ -813,6 +1026,7 @@ mod tests {
             name: "ranch".to_string(),
             vsn: "1.8.0".to_string(),
             source_ebins: vec![],
+            native_beams: vec![],
             declared_deps: vec!["ssl".to_string()],
             source_priv: None,
         }];
@@ -849,7 +1063,7 @@ mod tests {
         // `compute_app_closure` only when a runtime is discoverable; skip
         // otherwise (Rust unit tests run outside `just build`'s runtime
         // build in some contexts).
-        if let Ok(closure) = compute_app_closure(&layout, &pkg, &cfg) {
+        if let Ok(closure) = compute_app_closure(&layout, &pkg, &DependencyMap::new(), &cfg) {
             assert!(
                 !closure
                     .staged_apps

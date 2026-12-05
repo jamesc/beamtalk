@@ -106,7 +106,7 @@ begin_init(Module, ClassName, Args) ->
 %% If the scope cannot be started, `join/2` raises `{scope_not_started, _}`:
 %% that is deliberately not caught, so it fails this supervisor's `init/1`.
 %% The catch below covers only a scope that dies between being started and
-%% the join.
+%% the join (`local_members/1` never raises: it answers `[]` with no scope).
 -spec join_instances_group() -> ok.
 
 join_instances_group() ->
@@ -118,7 +118,6 @@ join_instances_group() ->
             false -> beamtalk_local_pg:join(?INSTANCES_GROUP, self())
         end
     catch
-        error:badarg -> ok;
         exit:{noproc, _} -> ok
     end.
 
