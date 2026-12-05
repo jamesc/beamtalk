@@ -168,14 +168,276 @@ fn float_exponents_keep_their_spelling() {
 }
 
 #[test]
-fn number_spellings_survive_in_every_literal_position() {
-    assert_kept("x := #(16rFF, 1e3, -1.5e3)\n");
-    assert_kept("x := #[16rFF, 1e3]\n");
-    assert_kept("x := {16rFF, 1e3}\n");
-    assert_kept("x := #{#a => 16rFF}\n");
-    assert_kept("x := <<16rFF:8, 1e3/float>>\n");
-    assert_kept("x := 16rFF + 1e3\n");
-    assert_kept("x foo: 16rFF bar: 2r1\n");
+fn map_pattern_defaults_keep_their_spelling() {
+    // BT-5726: the default was respelled (`16r50` became `80`), so the
+    // safety net refused the output and `fmt` failed on a valid file.
+    assert_kept("x match: [\n  #{?#port => port = 16r50} -> port;\n  _ -> 0\n]\n");
+    assert_kept("x match: [\n  #{?#a => a = 1.50, ?#b => b = 1e3} -> a;\n  _ -> 0\n]\n");
+    assert_kept("x match: [\n  #{?#a => a = -16r50} -> a;\n  _ -> 0\n]\n");
+}
+
+/// Every place in the AST that stores a number the source spells, each with
+/// sources writing a number there in a non-canonical spelling.
+/// [`every_ast_number_position_is_covered`] reads the AST type definitions
+/// and fails when a field or variant holding a `Literal` or a number has no
+/// row here (or in [`NOT_SOURCE_NUMBERS`]), so a new position cannot be
+/// added without a fidelity sample (BT-5726).
+const NUMBER_POSITIONS: &[(&str, &[&str])] = &[
+    (
+        "Expression::Literal",
+        &[
+            "x := 16rFF + 1e3\n",
+            "x foo: 16rFF bar: 2r1\n",
+            "x := #(16rFF, 1e3, -1.5e3)\n",
+            "x := #[16rFF, 1e3]\n",
+            "x := {16rFF, 1e3}\n",
+            "x := #{#a => 16rFF}\n",
+            "x := <<16rFF:8, 1e3/float>>\n",
+        ],
+    ),
+    (
+        "Pattern::Literal",
+        &[
+            "x match: [\n  16rFF -> 1;\n  -1e3 -> 2;\n  _ -> 0\n]\n",
+            "x match: [\n  {16rFF, 1.50} -> 1;\n  _ -> 0\n]\n",
+            "x match: [\n  <<16rFF:8>> -> 1;\n  _ -> 0\n]\n",
+        ],
+    ),
+    (
+        "MapPatternDefault::Literal",
+        &["x match: [\n  #{?#port => port = 16r50} -> port;\n  _ -> 0\n]\n"],
+    ),
+    ("BinarySegment::unit", &["x := <<y:2/unit:16r8>>\n"]),
+    (
+        "ShapeVersionDeclaration::version",
+        &["Object subclass: Foo\n  shapeVersion: 16r2\n\n  bar => 1\n"],
+    ),
+];
+
+/// AST members the scan finds that hold no source-spelled number of their
+/// own, with the reason.
+const NOT_SOURCE_NUMBERS: &[(&str, &str)] = &[
+    (
+        "Literal::Integer",
+        "the number itself; its positions are listed",
+    ),
+    (
+        "Literal::Float",
+        "the number itself; its positions are listed",
+    ),
+    (
+        "Literal::List",
+        "the parser builds one only for the empty `#()` map-pattern default",
+    ),
+    (
+        "ConstantValue::Integer",
+        "derived from a `Literal`, never printed",
+    ),
+    (
+        "ConstantValue::Float",
+        "derived from a `Literal`, never printed",
+    ),
+    ("BlockId", "a compiler-assigned id"),
+    ("LiteralComments::literals", "a span-keyed side table"),
+    ("LiteralComments::spellings", "a span-keyed side table"),
+    ("LiteralComments::gaps", "a span-keyed side table"),
+    ("PipelineSends::sends", "a span-keyed side table"),
+];
+
+/// The AST type definitions, read as text.
+const AST_SOURCES: &[(&str, &str)] = &[
+    ("class.rs", include_str!("../../ast/class.rs")),
+    ("expression.rs", include_str!("../../ast/expression.rs")),
+    (
+        "literal_comments.rs",
+        include_str!("../../ast/literal_comments.rs"),
+    ),
+    ("method.rs", include_str!("../../ast/method.rs")),
+    ("mod.rs", include_str!("../../ast/mod.rs")),
+    ("pattern.rs", include_str!("../../ast/pattern.rs")),
+    ("pipeline.rs", include_str!("../../ast/pipeline.rs")),
+    ("span_table.rs", include_str!("../../ast/span_table.rs")),
+    ("visitor.rs", include_str!("../../ast/visitor.rs")),
+    ("well_known.rs", include_str!("../../ast/well_known.rs")),
+    ("normalize.rs", include_str!("../../ast/normalize.rs")),
+];
+
+/// `true` if the type text `ty` names `Literal` or a primitive number type.
+fn holds_number(ty: &str) -> bool {
+    ty.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| {
+            matches!(
+                word,
+                "Literal"
+                    | "i8"
+                    | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+                    | "usize"
+                    | "isize"
+                    | "f32"
+                    | "f64"
+            )
+        })
+}
+
+/// `Owner::member` for every line of a top-level struct or enum in
+/// `source` whose text holds a number type (see [`holds_number`]). An item
+/// starts at its column-0 `struct` / `enum` line and ends at the next
+/// column-0 `}`. The declaration line itself reports `Owner` (a tuple
+/// struct, `pub struct BlockId(u64);`, or a one-line braced item); a body
+/// line reports `Owner::name` with `name` its first word (the field, or the
+/// variant of `Variant(i64),` and `Variant { n: i64 },`; a field of a
+/// multi-line struct variant reports as `Enum::field`). Line-based on
+/// purpose: any body line naming a number type is reported, whatever its
+/// shape, so a new position cannot slip past a parser that misreads it.
+fn number_members(source: &str) -> Vec<String> {
+    const ITEM_PREFIXES: &[&str] = &[
+        "pub struct ",
+        "pub enum ",
+        "pub(crate) struct ",
+        "pub(crate) enum ",
+        "pub(super) struct ",
+        "pub(super) enum ",
+        "struct ",
+        "enum ",
+    ];
+    fn first_word(s: &str) -> &str {
+        let end = s
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(s.len());
+        &s[..end]
+    }
+    let mut out = Vec::new();
+    let mut owner: Option<&str> = None;
+    for line in source.lines() {
+        if let Some(decl) = ITEM_PREFIXES.iter().find_map(|p| line.strip_prefix(p)) {
+            let name = first_word(decl);
+            if holds_number(&decl[name.len()..]) {
+                out.push(name.to_string());
+            }
+            // An item whose body continues on later lines.
+            owner = (!decl.trim_end().ends_with(';') && !decl.trim_end().ends_with('}'))
+                .then_some(name);
+            continue;
+        }
+        if line.starts_with('}') {
+            owner = None;
+            continue;
+        }
+        let Some(owner) = owner else { continue };
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || trimmed.starts_with('#') {
+            continue;
+        }
+        let member = ["pub ", "pub(crate) ", "pub(super) "]
+            .iter()
+            .find_map(|p| trimmed.strip_prefix(p))
+            .unwrap_or(trimmed);
+        let name = first_word(member);
+        // The member's own name (the `Literal` of `StringSegment::Literal`)
+        // is not its type.
+        if !holds_number(&member[name.len()..]) {
+            continue;
+        }
+        assert!(
+            !name.is_empty(),
+            "cannot name the member on {line:?} of {owner}"
+        );
+        out.push(format!("{owner}::{name}"));
+    }
+    out
+}
+
+#[test]
+fn number_member_scan_sees_every_declaration_shape() {
+    let source = "pub enum E {\n    Radix { base: u32, digits: EcoString },\n    Lit(Literal, Span),\n    \
+                  Text(EcoString),\n    Shape {\n        width: usize,\n    },\n}\n\
+                  pub struct One { pub n: u32 }\n\
+                  pub struct Id<T>(u64, PhantomData<T>);\n\
+                  pub struct S {\n    pub(crate) count: Option<i64>,\n    name: EcoString,\n}\n";
+    assert_eq!(
+        number_members(source),
+        ["E::Radix", "E::Lit", "E::width", "One", "Id", "S::count"]
+    );
+}
+
+#[test]
+fn every_ast_number_position_is_covered() {
+    let ast_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ast");
+    let mut on_disk: Vec<String> = std::fs::read_dir(&ast_dir)
+        .expect("read src/ast")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext == "rs")
+        })
+        .collect();
+    on_disk.sort();
+    let subdirectories: Vec<_> = std::fs::read_dir(&ast_dir)
+        .expect("read src/ast")
+        .filter_map(|entry| entry.ok().filter(|e| e.path().is_dir()))
+        .map(|entry| entry.file_name())
+        .collect();
+    assert!(
+        subdirectories.is_empty(),
+        "the scan reads only src/ast/*.rs; list the files of {subdirectories:?} too"
+    );
+    let mut scanned: Vec<String> = AST_SOURCES
+        .iter()
+        .map(|(name, _)| (*name).to_string())
+        .collect();
+    scanned.sort();
+    assert_eq!(
+        scanned, on_disk,
+        "AST_SOURCES must list every file in src/ast"
+    );
+    let mut found: Vec<String> = AST_SOURCES
+        .iter()
+        .flat_map(|(_, source)| number_members(source))
+        .collect();
+    found.sort();
+    found.dedup();
+    let listed: Vec<&str> = NUMBER_POSITIONS
+        .iter()
+        .map(|(position, _)| *position)
+        .chain(NOT_SOURCE_NUMBERS.iter().map(|(member, _)| *member))
+        .collect();
+    let missing: Vec<&String> = found
+        .iter()
+        .filter(|member| !listed.contains(&member.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "AST members holding a number with no fidelity sample: {missing:?}; \
+         add a row to NUMBER_POSITIONS (or NOT_SOURCE_NUMBERS with a reason)"
+    );
+    let stale: Vec<&&str> = listed
+        .iter()
+        .filter(|member| !found.iter().any(|f| f == *member))
+        .collect();
+    assert!(stale.is_empty(), "rows naming no AST member: {stale:?}");
+}
+
+#[test]
+fn number_spellings_survive_in_every_ast_position() {
+    for (position, samples) in NUMBER_POSITIONS {
+        assert!(!samples.is_empty(), "{position} has no sample");
+        for sample in *samples {
+            assert_eq!(
+                fmt(sample).as_deref(),
+                Some(*sample),
+                "fmt changed the number spelling at {position}"
+            );
+        }
+    }
 }
 
 #[test]
