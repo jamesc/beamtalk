@@ -472,12 +472,15 @@ async fn list_actors_error() {
 // --- supervision_tree ---
 
 /// BT-5728: the snapshot is the `process-tree` operation, answered as JSON
-/// rows; nothing is evaluated.
+/// rows with `truncated` (BT-5821); nothing is evaluated.
 #[tokio::test]
 async fn supervision_tree_default_scope() {
     let (_fake, mcp) = fake_mcp(respond_only_to(
         serde_json::json!({"op": "process-tree"}),
-        serde_json::json!({"value": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}]}),
+        serde_json::json!({"value": {
+            "nodes": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}],
+            "truncated": false
+        }}),
     ))
     .await;
     let result = mcp
@@ -486,13 +489,14 @@ async fn supervision_tree_default_scope() {
         .unwrap();
     assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
     assert!(call_text(&result).contains("\"pid\": \"<0.1.0>\""));
+    assert!(call_text(&result).contains("\"truncated\": false"));
 }
 
 #[tokio::test]
 async fn supervision_tree_system_scope() {
     let (_fake, mcp) = fake_mcp(respond_only_to(
         serde_json::json!({"op": "process-tree-system"}),
-        serde_json::json!({"value": []}),
+        serde_json::json!({"value": {"nodes": [], "truncated": false}}),
     ))
     .await;
     let result = mcp

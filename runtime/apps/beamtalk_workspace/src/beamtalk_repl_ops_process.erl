@@ -19,8 +19,8 @@ used to make by evaluating a fixed Beamtalk expression.
 |----|------------|
 | `children` | `beamtalk_process_navigation:child_handles/2` |
 | `process-info` | `erlang:process_info/2` |
-| `process-tree` | `ProcessNavigation default tree asDictionaries` |
-| `process-tree-system` | `ProcessNavigation system tree asDictionaries` |
+| `process-tree` | `ProcessNavigation default tree asDictionariesUpTo:` |
+| `process-tree-system` | `ProcessNavigation system tree asDictionariesUpTo:` |
 | `nodes` | `beamtalk_node:connected/0`, `beamtalk_node:shapeSkew/1` |
 
 Both take a pid as the node-local text (`<0.123.0>`) or, from a client
@@ -51,13 +51,18 @@ was live a moment ago.
 
 ## `process-tree` and `process-tree-system`
 
-No params. `{value, [Row]}`: the snapshot as `SupervisionTree>>asDictionaries`
-builds it (the messages are sent, not re-implemented), in the wire shape
+No params. `{value, #{<<"nodes">> => [Row], <<"truncated">> => boolean()}}`:
+the snapshot as `SupervisionTree>>asDictionariesUpTo:` builds it (the
+messages are sent, not re-implemented), in the wire shape
 (`beamtalk_repl_wire:project/1`: binary keys, `null` for `nil`, symbols as
 text): one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`,
-`isSupervisor` and `parentPid`. `process-tree` is the `default` scope (runtime
-plumbing filtered); `process-tree-system` is the `system` scope, everything on
-the node, so its access class is `execute`, not `read` (ADR 0092).
+`isSupervisor` and `parentPid`, at most 500 rows, as `children` (`truncated`
+says whether it cut; only the kept rows are built, BT-5821). `process-tree` is
+the `default` scope (runtime plumbing filtered); `process-tree-system` is the
+`system` scope, everything on the node, so its access class is `execute`, not
+`read` (ADR 0092). A `#beamtalk_error{}` raised by the walk is the answer; any
+other raise (a supervisor exiting mid-walk) is logged and answered as a
+structured error, as the refactor ops do.
 
 ## `nodes`
 
@@ -67,10 +72,16 @@ visible connected node (`Node connected`), with `Node>>shapeSkew`'s count, or
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0, wire_children/1]).
 
--define(MAX_CHILDREN, 500).
+-ifdef(TEST).
+-export([process_tree/2]).
+-endif.
+
+%% Most rows one `children` or process-tree reply builds.
+-define(MAX_ROWS, 500).
 
 -doc """
 WebSocket-edge wrapper: encodes the term result to JSON. A `children` result's
@@ -86,7 +97,7 @@ handle(Op, Params, Msg, SessionPid) ->
 handle_term(<<"children">>, Params, _Msg, _SessionPid) ->
     case beamtalk_repl_params:process_pid(Params, <<"supervisor">>) of
         {ok, _Pid, PidBin} ->
-            case beamtalk_process_navigation:child_handles(PidBin, ?MAX_CHILDREN) of
+            case beamtalk_process_navigation:child_handles(PidBin, ?MAX_ROWS) of
                 {ok, Rows, Truncated} ->
                     {children, #{<<"children">> => Rows, <<"truncated">> => Truncated}};
                 {error, Reason} ->
@@ -113,10 +124,14 @@ handle_term(<<"nodes">>, _Params, _Msg, _SessionPid) ->
 %% Results
 %%====================================================================
 
-%% `ProcessNavigation <Scope> tree asDictionaries`, sent as messages so the row
-%% shape stays `SupervisionTree>>asDictionaries`'s own.
+%% `ProcessNavigation <Scope> tree asDictionariesUpTo: ?MAX_ROWS`, sent as
+%% messages so the row shape stays `SupervisionTree>>asDictionaries`'s own.
 -spec process_tree(default | system) -> beamtalk_repl_ops:op_result().
 process_tree(Scope) ->
+    process_tree(Scope, ?MAX_ROWS).
+
+-spec process_tree(default | system, pos_integer()) -> beamtalk_repl_ops:op_result().
+process_tree(Scope, MaxRows) ->
     case beamtalk_class_registry:resolve_class_object('ProcessNavigation') of
         undefined ->
             {error, beamtalk_repl_errors:class_not_found('ProcessNavigation', repl)};
@@ -124,11 +139,31 @@ process_tree(Scope) ->
             try
                 Nav = beamtalk_message_dispatch:send(Navigation, Scope, []),
                 Tree = beamtalk_message_dispatch:send(Nav, tree, []),
-                Rows = beamtalk_message_dispatch:send(Tree, asDictionaries, []),
-                {value, beamtalk_repl_wire:project(Rows)}
+                Size = beamtalk_message_dispatch:send(Tree, size, []),
+                Rows = beamtalk_message_dispatch:send(Tree, 'asDictionariesUpTo:', [MaxRows]),
+                {value, #{
+                    <<"nodes">> => beamtalk_repl_wire:project(Rows),
+                    <<"truncated">> => Size > MaxRows
+                }}
             catch
                 error:#{error := #beamtalk_error{} = Err} ->
-                    {error, Err}
+                    {error, Err};
+                %% BT-5821: anything else (a supervisor exiting mid-walk) is
+                %% logged and answered as a structured error, as the refactor
+                %% ops do (`beamtalk_repl_ops_edit:run_refactor/4`).
+                Kind:Reason:Stack ->
+                    ?LOG_ERROR(
+                        #{
+                            msg => "process-tree op failed",
+                            scope => Scope,
+                            kind => Kind,
+                            reason => Reason,
+                            stacktrace => Stack
+                        },
+                        #{domain => [beamtalk, runtime]}
+                    ),
+                    {error,
+                        beamtalk_repl_errors:ensure_structured_error({eval_error, Kind, Reason})}
             end
     end.
 
