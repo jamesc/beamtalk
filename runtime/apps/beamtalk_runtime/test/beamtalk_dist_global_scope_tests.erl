@@ -616,6 +616,72 @@ supervised_child_name_held_at_boot(Peer, PeerNode) ->
     end.
 
 %%====================================================================
+%% An ignored start's reason survives a later start of the name (BT-5817)
+%%====================================================================
+
+-doc """
+BT-5817: `restartChild:` reads the reason its ignored start recorded in a
+step of its own, after `supervisor:restart_child/2` answers. Here two specs
+of one supervisor register the same `#global` name, which the peer holds at
+boot, so both starts are ignored. The peer then frees the name and
+`restartChild: #other` starts its child. Reading `#child`'s answer after that
+is the interleaving the issue describes (caller A's start ignored, caller
+B's start of the same name succeeds, then A reads): A must still answer
+`name_registered` naming the node that held the name at its start. Before the
+fix B's successful start erased the record and A answered `{ok, nil}`.
+""".
+ignored_start_reason_survives_a_later_start_test_() ->
+    {timeout, 120,
+        {setup, fun setup_conflict/0, fun cleanup_conflict/1, fun({Peer, PeerNode}) ->
+            [
+                {timeout, 60, fun() ->
+                    ignored_start_reason_survives_a_later_start(Peer, PeerNode)
+                end}
+            ]
+        end}}.
+
+ignored_start_reason_survives_a_later_start(Peer, PeerNode) ->
+    Name = beamtalk_test_unique:atom("bt5817_restart"),
+    ok = global:sync(),
+    {ok, PeerPid} = peer:call(Peer, erlang, apply, [
+        fun() ->
+            {ok, P} = beamtalk_actor_registry:'spawnAsGlobal'(Name, test_counter, 0),
+            unlink(P),
+            {ok, P}
+        end,
+        []
+    ]),
+    ok = global:sync(),
+    ?assertEqual(PeerPid, global:whereis_name(Name)),
+    Spec = fun(Id) ->
+        #{
+            id => Id,
+            start => {beamtalk_supervisor, start_global_child, [test_counter, 0, Name, Id]},
+            restart => permanent
+        }
+    end,
+    {ok, Sup} = beamtalk_test_log:with_capture(warning, fun() ->
+        beamtalk_dist_test_helper:start_test_supervisor([Spec(child), Spec(other)])
+    end),
+    unlink(Sup),
+    Self = {beamtalk_supervisor, 'BT5817Sup', ?MODULE, Sup},
+    try
+        ?assertEqual(undefined, child_pid(Sup, child)),
+        ?assertEqual(undefined, child_pid(Sup, other)),
+        ok = peer:call(Peer, gen_server, stop, [PeerPid]),
+        ok = beamtalk_test_wait:until(fun() -> global:whereis_name(Name) =:= undefined end),
+        %% Caller B: its start of the same name succeeds.
+        {ok, Other} = beamtalk_supervisor:restartChild(Self, other),
+        ?assertEqual(global:whereis_name(Name), element(4, Other)),
+        %% Caller A reads the answer for its own (ignored) start.
+        assert_name_held_error(
+            Name, PeerNode, beamtalk_supervisor:ignored_restart_result(Self, 'restartChild:', child)
+        )
+    after
+        beamtalk_test_proc:stop(Sup)
+    end.
+
+%%====================================================================
 %% A #global named DynamicSupervisor pool child held on another node (BT-5729)
 %%====================================================================
 
@@ -681,7 +747,15 @@ global_pool_child_name_held(Peer, PeerNode) ->
         ok = beamtalk_test_wait:until(fun() -> global:whereis_name(Name) =:= undefined end),
         {ok, Child} = beamtalk_supervisor:startChild(Self),
         ?assert(is_pid(element(4, Child))),
-        ?assertEqual({ok, 1}, beamtalk_supervisor:countChildren(Self))
+        ?assertEqual({ok, 1}, beamtalk_supervisor:countChildren(Self)),
+        %% BT-5817: the ignored start's answer, read after this later start of
+        %% the same name succeeded (another caller's, interleaved between the
+        %% ignored start and its read), is still its own `name_registered`.
+        %% Before the fix the success erased the record: `{ok, nil}`.
+        ?assertEqual(
+            {error, Details},
+            beamtalk_supervisor:ignored_pool_start_result(Self, startChild, 'Counter')
+        )
     after
         unlink(Pool),
         beamtalk_test_proc:stop(Pool)
