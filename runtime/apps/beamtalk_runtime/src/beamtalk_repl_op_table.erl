@@ -229,9 +229,7 @@ ops() ->
         %% params and are looked up, never spliced into an `eval` expression. Each
         %% calls the primitive behind `removeSelector:`, `removeFromSystem`,
         %% `renameTo:` and `renameSelector:to:`, so the capability class is that
-        %% primitive's (a method removal recompiles the class). A method rename
-        %% always needs the compiler to resolve its sites, so it is `compiler`
-        %% like `remove-method`: a node with none does not advertise it (BT-5819).
+        %% primitive's (a method removal recompiles the class).
         e(
             <<"remove-method">>,
             beamtalk_repl_ops_edit,
@@ -264,7 +262,7 @@ ops() ->
             beamtalk_repl_ops_edit,
             [<<"class">>, <<"selector">>, <<"new_selector">>],
             [<<"side">>, <<"author">>, <<"author_kind">>],
-            compiler,
+            workspace,
             execute,
             <<"`renameSelector:to:` on the class, or its metaclass with `side: class`.">>
         ),

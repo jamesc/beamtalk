@@ -922,7 +922,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `remove-method` | `class`, `selector` | `side`, `author`, `author_kind` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
 | `remove-class` | `class` | `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
 | `rename-class` | `class`, `new_name` | `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
-| `rename-method` | `class`, `selector`, `new_selector` | `side`, `author`, `author_kind` | `compiler` | `execute` | `beamtalk_repl_ops_edit` |
+| `rename-method` | `class`, `selector`, `new_selector` | `side`, `author`, `author_kind` | `workspace` | `execute` | `beamtalk_repl_ops_edit` |
 | `flush` | — | `class`, `file`, `kind`, `selector`, `confirm_destructive` | `workspace` | `execute` | `beamtalk_repl_ops_state` |
 | `changes` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |
 | `info` | — | — | `always` | `read` | `beamtalk_repl_ops_state` |

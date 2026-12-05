@@ -644,20 +644,10 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% Degrading would rename the self/super sends but not the
                     %% definition, so every rewritten send would raise
                     %% `does_not_understand`: refuse; nothing has changed.
-                    beamtalk_error:raise(
-                        beamtalk_error:with_message(
-                            beamtalk_error:new(
-                                runtime_error,
-                                binary_to_existing_atom(ClassNameBin, utf8),
-                                'renameSelector:to:'
-                            ),
-                            iolist_to_binary([
-                                <<"Cannot rename: the method definition could not be resolved (">>,
-                                atom_to_binary(Reason, utf8),
-                                <<"): ">>,
-                                Message
-                            ])
-                        )
+                    raise_unresolved(
+                        ClassNameBin,
+                        <<"the method definition">>,
+                        [atom_to_binary(Reason, utf8), <<": ">>, Message]
                     )
             end
     end.
@@ -778,12 +768,12 @@ raise_no_compiler(ClassNameBin) ->
         'renameSelector:to:', binary_to_existing_atom(ClassNameBin, utf8)
     ).
 
-%% A confirmed self/super send that cannot be resolved to its rewrite spans.
-%% Renaming the definition without it would leave the send on `OldSelector`,
-%% which then raises `does_not_understand`, so the rename is refused before
-%% anything is rewritten (BT-5819), as an unresolved definition is.
--spec raise_unresolved_send(binary(), binary(), binary(), iodata()) -> no_return().
-raise_unresolved_send(ClassNameBin, OwnerBin, MethodBin, Why) ->
+%% Refuse a rename whose definition or confirmed self/super send cannot be
+%% resolved to its rewrite spans. Renaming one without the other would leave
+%% a send on `OldSelector`, which then raises `does_not_understand`, so the
+%% rename is refused before anything is rewritten (BT-5728, BT-5819).
+-spec raise_unresolved(binary(), iodata(), iodata()) -> no_return().
+raise_unresolved(ClassNameBin, What, Why) ->
     beamtalk_error:raise(
         beamtalk_error:with_message(
             beamtalk_error:new(
@@ -792,15 +782,25 @@ raise_unresolved_send(ClassNameBin, OwnerBin, MethodBin, Why) ->
                 'renameSelector:to:'
             ),
             iolist_to_binary([
-                <<"Cannot rename: the self/super send in ">>,
-                OwnerBin,
-                <<">>">>,
-                MethodBin,
-                <<" could not be resolved (">>,
-                Why,
-                <<")">>
+                <<"Cannot rename: ">>, What, <<" could not be resolved (">>, Why, <<")">>
             ])
         )
+    ).
+
+%% `raise_unresolved/3` for the confirmed send in `Owner>>Method` (or
+%% `Owner class>>Method` on the class side).
+-spec raise_unresolved_send(binary(), binary(), instance | class, binary(), iodata()) ->
+    no_return().
+raise_unresolved_send(ClassNameBin, OwnerBin, Side, MethodBin, Why) ->
+    SideText =
+        case Side of
+            instance -> <<>>;
+            class -> <<" class">>
+        end,
+    raise_unresolved(
+        ClassNameBin,
+        [<<"the self/super send in ">>, OwnerBin, SideText, <<">>">>, MethodBin],
+        Why
     ).
 
 %% Every CONFIRMED self/super site, resolved to exact `rewrite_site()` maps
@@ -855,14 +855,28 @@ owner_method_rewrite_sites(
                                 MethodText, OldSelectorBin, NewSelectorBin
                             ])
                         of
-                            {ok, Found} ->
+                            {ok, [_ | _] = Found} ->
                                 Found;
+                            {ok, []} ->
+                                %% The index says this method sends
+                                %% `OldSelector`, but its tracked source has
+                                %% no such send (stale after an unsynced live
+                                %% patch, or unparseable): refuse, as the
+                                %% definition side does for stale source.
+                                raise_unresolved_send(
+                                    ClassNameBin,
+                                    OwnerBin,
+                                    OwnerSide,
+                                    MethodBin,
+                                    <<"its tracked source has no such send">>
+                                );
                             {error, workspace_unavailable} ->
                                 raise_no_compiler(ClassNameBin);
                             {error, Reason, Message} ->
                                 raise_unresolved_send(
                                     ClassNameBin,
                                     OwnerBin,
+                                    OwnerSide,
                                     MethodBin,
                                     [atom_to_binary(Reason, utf8), <<": ">>, Message]
                                 )
@@ -878,8 +892,17 @@ owner_method_rewrite_sites(
                         #{start := S, 'end' := E, new_text := NewText} <- SpansForOneOccurrence
                     ];
                 not_found ->
+                    %% Also a method a used trait provides: its text is in
+                    %% the trait's source, not the class's.
                     raise_unresolved_send(
-                        ClassNameBin, OwnerBin, MethodBin, <<"method not found in its source">>
+                        ClassNameBin,
+                        OwnerBin,
+                        OwnerSide,
+                        MethodBin,
+                        <<
+                            "the method is not in the class's tracked source; a method a trait "
+                            "provides is renamed on the trait"
+                        >>
                     )
             end
     end.

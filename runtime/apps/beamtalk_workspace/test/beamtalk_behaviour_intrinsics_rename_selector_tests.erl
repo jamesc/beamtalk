@@ -886,9 +886,14 @@ rename_selector_refuses_send_miss(_Fixture) ->
     end,
     Refused = fun(Kind, Stub) ->
         StubSends(Stub),
-        ?assertBtError(Kind, beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)),
-        Unchanged(),
-        meck:delete(beamtalk_compiler, find_selector_send_spans, 3)
+        try
+            ?assertBtError(
+                Kind, beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
+            ),
+            Unchanged()
+        after
+            meck:delete(beamtalk_compiler, find_selector_send_spans, 3)
+        end
     end,
     [
         ?_test(
@@ -901,6 +906,9 @@ rename_selector_refuses_send_miss(_Fixture) ->
         %% `no_workspace` refusal the definition side gives.
         ?_test(Refused(no_workspace, fun(_, _, _) -> {error, noproc, <<"stubbed noproc">>} end)),
         ?_test(Refused(no_workspace, fun(_, _, _) -> erlang:error(undef) end)),
+        %% The index says `callPing` sends `ping`, but no send is found in
+        %% its tracked source (stale or unparseable).
+        ?_test(Refused(runtime_error, fun(_, _, _) -> {ok, []} end)),
         ?_test(begin
             meck:expect(beamtalk_class_refactor, method_token_span, fun
                 (_Source, <<"Bt5819SendMissClass">>, <<"callPing">>, instance) ->
@@ -908,11 +916,15 @@ rename_selector_refuses_send_miss(_Fixture) ->
                 (Source, ClassBin, MethodBin, Side) ->
                     meck:passthrough([Source, ClassBin, MethodBin, Side])
             end),
-            ?assertBtError(
-                runtime_error, beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
-            ),
-            Unchanged(),
-            meck:delete(beamtalk_class_refactor, method_token_span, 4)
+            try
+                ?assertBtError(
+                    runtime_error,
+                    beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
+                ),
+                Unchanged()
+            after
+                meck:delete(beamtalk_class_refactor, method_token_span, 4)
+            end
         end)
     ].
 
