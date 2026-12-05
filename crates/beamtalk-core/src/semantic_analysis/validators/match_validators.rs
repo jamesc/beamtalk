@@ -8,7 +8,9 @@
 //! Validates pattern match exhaustiveness for sealed types.
 
 use super::structural_validators::unresolved_class_diagnostic;
-use crate::ast::{Expression, ExpressionStatement, Identifier, MethodDefinition, Module, Pattern};
+use crate::ast::{
+    Expression, ExpressionStatement, Identifier, MatchArm, MethodDefinition, Module, Pattern,
+};
 use crate::ast_walker::{walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
@@ -52,25 +54,76 @@ pub(crate) fn sealed_type_all_constructors(class: &str) -> Option<&'static [&'st
     }
 }
 
+/// Whether an unguarded `_` or variable arm matches every value, which
+/// suppresses exhaustiveness checking. A guarded wildcard (`_ when: [cond] ->
+/// body`) is conditional and does NOT guarantee coverage of the remaining
+/// cases. Shared by every exhaustiveness check (pattern- and type-based).
+pub(crate) fn has_unguarded_catch_all(arms: &[MatchArm]) -> bool {
+    arms.iter().any(|arm| {
+        arm.guard.is_none() && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
+    })
+}
+
+/// How far a sealed-constructor arm (`Result ok: <sub-pattern>`) covers its
+/// variant (BT-5725).
+///
+/// Shared by the pattern-based [`check_match_exhaustiveness`] validator and the
+/// type checker's `Result` coverage check, so both agree on which nested
+/// patterns are irrefutable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConstructorArmCoverage<'a> {
+    /// Every sub-pattern is a variable or `_`: the arm matches every value of
+    /// the variant.
+    Total,
+    /// The single sub-pattern is a type pattern (`n :: Integer`). It covers the
+    /// variant only when the scrutinee's type already guarantees that class;
+    /// the pattern-based validator cannot see types, so it defers this case to
+    /// the type checker.
+    IfTypeGuarantees(&'a str),
+    /// A literal, tuple, collection, nested constructor or `nil` sub-pattern:
+    /// some values of the variant fall through.
+    Refutable,
+}
+
+/// Classify a sealed-constructor arm's sub-patterns (BT-5725).
+pub(crate) fn constructor_arm_coverage(
+    keywords: &[(Identifier, Pattern)],
+) -> ConstructorArmCoverage<'_> {
+    match keywords {
+        [(_, Pattern::Type { class, .. })] => {
+            ConstructorArmCoverage::IfTypeGuarantees(class.name.as_str())
+        }
+        _ if keywords
+            .iter()
+            .all(|(_, p)| matches!(p, Pattern::Wildcard(_) | Pattern::Variable(_))) =>
+        {
+            ConstructorArmCoverage::Total
+        }
+        _ => ConstructorArmCoverage::Refutable,
+    }
+}
+
 /// Visitor for match exhaustiveness.
 fn visit_match_exhaustiveness(expr: &Expression, diagnostics: &mut Vec<Diagnostic>) {
     let Expression::Match { arms, span, .. } = expr else {
         return;
     };
 
-    // An unguarded wildcard arm suppresses exhaustiveness checking.
-    // A guarded wildcard (`_ when: [cond] -> body`) is conditional and does
-    // NOT guarantee coverage of all remaining cases.
-    if arms.iter().any(|arm| {
-        arm.guard.is_none() && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
-    }) {
+    if has_unguarded_catch_all(arms) {
         return;
     }
 
     // Collect covered constructor selectors by class name.
     // Only unguarded arms count: a guarded constructor arm (`Result ok: v when: [v > 0] -> ...`)
     // is conditional and does not guarantee coverage of that variant.
-    let mut covered: std::collections::HashMap<&str, Vec<String>> =
+    //
+    // BT-5725: an arm covers its variant only when its nested patterns are
+    // irrefutable. `Result ok: 0`, `Result ok: {a, b}` or `Result ok: (Result
+    // ok: x)` leave other `ok:` values unmatched. A type pattern
+    // (`Result ok: n :: Integer`) is counted here and proven (or reported) by
+    // the type checker, which knows the scrutinee's type.
+    // Each entry: (selector, arm covers every value of the variant).
+    let mut used: std::collections::HashMap<&str, Vec<(String, bool)>> =
         std::collections::HashMap::new();
     for arm in arms {
         if arm.guard.is_some() {
@@ -81,15 +134,17 @@ fn visit_match_exhaustiveness(expr: &Expression, diagnostics: &mut Vec<Diagnosti
         } = &arm.pattern
         {
             let selector: String = keywords.iter().map(|(kw, _)| kw.name.as_str()).collect();
-            covered
-                .entry(class.name.as_str())
+            let covers = constructor_arm_coverage(keywords) != ConstructorArmCoverage::Refutable;
+            used.entry(class.name.as_str())
                 .or_default()
-                .push(selector);
+                .push((selector, covers));
         }
     }
 
     // For each sealed class with constructor arms, check that all variants are covered.
-    for (class_name, used_selectors) in &covered {
+    let mut classes: Vec<_> = used.into_iter().collect();
+    classes.sort_by_key(|(class_name, _)| *class_name);
+    for (class_name, used_selectors) in &classes {
         let Some(all_selectors) = sealed_type_all_constructors(class_name) else {
             // Not a known sealed type — codegen already emits an error for unknown classes.
             continue;
@@ -98,8 +153,43 @@ fn visit_match_exhaustiveness(expr: &Expression, diagnostics: &mut Vec<Diagnosti
         let missing: Vec<&str> = all_selectors
             .iter()
             .copied()
-            .filter(|sel| !used_selectors.iter().any(|u| u == *sel))
+            .filter(|sel| !used_selectors.iter().any(|(u, _)| u == *sel))
             .collect();
+        let refutable_only: Vec<&str> = all_selectors
+            .iter()
+            .copied()
+            .filter(|sel| {
+                let arms_for: Vec<bool> = used_selectors
+                    .iter()
+                    .filter(|(u, _)| u == *sel)
+                    .map(|(_, covers)| *covers)
+                    .collect();
+                !arms_for.is_empty() && !arms_for.iter().any(|c| *c)
+            })
+            .collect();
+
+        if !refutable_only.is_empty() {
+            let refutable_str = refutable_only.join(", ");
+            diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "Non-exhaustive match: on sealed type `{class_name}` — {refutable_str} \
+                         {} only matched by a nested pattern that may not match every value.",
+                        if refutable_only.len() == 1 {
+                            "is"
+                        } else {
+                            "are"
+                        }
+                    ),
+                    *span,
+                )
+                .with_hint(
+                    "Add an arm that binds the whole value (e.g. `Result ok: v`), or a \
+                     wildcard `_ ->` arm to handle remaining cases."
+                        .to_string(),
+                ),
+            );
+        }
 
         if !missing.is_empty() {
             let missing_str = missing.join(", ");
@@ -579,6 +669,58 @@ mod tests {
     use crate::source_analysis::lex_with_eof;
     use crate::source_analysis::parse;
     use crate::test_helpers::test_support::parse_ok;
+
+    // ── BT-5725: refutable nested patterns do not cover a `Result` variant ────
+
+    fn exhaustiveness_diags(src: &str) -> Vec<Diagnostic> {
+        let module = parse_ok(src);
+        let mut diagnostics = Vec::new();
+        check_match_exhaustiveness(&module, &mut diagnostics);
+        diagnostics
+    }
+
+    #[test]
+    fn result_refutable_nested_pattern_does_not_cover_variant() {
+        for ok_pattern in ["0", "\"x\"", "#done", "{a, b}", "{#id, n}", "#{#k => v}"] {
+            for keyword in ["match:", "matchExhaustive:"] {
+                let src =
+                    format!("r {keyword} [Result ok: {ok_pattern} -> [1]; Result error: _ -> [0]]");
+                let diags = exhaustiveness_diags(&src);
+                assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+                assert_eq!(diags[0].severity, Severity::Error, "{src}");
+                assert!(
+                    diags[0].message.contains("ok:") && diags[0].message.contains("nested pattern"),
+                    "{src}: {diags:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn result_refutable_arm_plus_irrefutable_arm_covers_variant() {
+        let diags = exhaustiveness_diags(
+            "r match: [Result ok: 0 -> [1]; Result ok: v -> [v]; Result error: _ -> [0]]",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    #[test]
+    fn result_refutable_error_arm_and_missing_ok_both_reported() {
+        let diags = exhaustiveness_diags("r match: [Result error: #timeout -> [0]]");
+        assert_eq!(diags.len(), 2, "{diags:?}");
+        assert!(diags.iter().any(|d| d.message.contains("missing arm")));
+        assert!(diags.iter().any(|d| d.message.contains("nested pattern")));
+    }
+
+    /// A type pattern is proven (or reported) by the type checker, which
+    /// knows the scrutinee's type; the pattern validator leaves it alone.
+    #[test]
+    fn result_type_pattern_is_deferred_to_the_type_checker() {
+        let diags = exhaustiveness_diags(
+            "r match: [Result ok: n :: Integer -> [n]; Result error: _ -> [0]]",
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+    }
 
     // ── BT-4797: static-only handle classes in type patterns ──────────────────
 

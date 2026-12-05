@@ -11,6 +11,7 @@ TestCase subclass: ResultNestedPatternTest
     self
       assert: (r match: [
         Result ok: {a, b} -> a + b;
+        Result ok: _ -> -1;
         Result error: _ -> 0
       ])
       equals: 7
@@ -20,7 +21,8 @@ TestCase subclass: ResultNestedPatternTest
     self
       assert: (r match: [
         Result ok: _ -> 0;
-        Result error: {a, b} -> a + b
+        Result error: {a, b} -> a + b;
+        Result error: _ -> -1
       ])
       equals: 3
 

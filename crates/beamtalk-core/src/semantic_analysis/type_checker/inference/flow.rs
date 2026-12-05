@@ -894,6 +894,9 @@ impl TypeChecker {
             self.check_asserted_match_exhaustiveness(&scrutinee_ty, arms, span, hierarchy);
         } else {
             self.check_singleton_match_exhaustiveness(&scrutinee_ty, arms, span, hierarchy);
+            // BT-5725: a `Result` variant matched only by a type pattern the
+            // scrutinee's type does not guarantee is not covered.
+            self.check_result_type_pattern_coverage(&scrutinee_ty, arms, span, hierarchy);
         }
 
         // ADR 0107 Phase A: a `nil` arm narrows the

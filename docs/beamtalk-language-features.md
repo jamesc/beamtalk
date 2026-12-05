@@ -5368,9 +5368,12 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
 
 // The sub-pattern after `ok:` / `error:` may be a variable, `_`, a literal,
 // or a nested tuple `{a, b}` / map `#{#k => v}` pattern (BT-5277). Array
-// (`#[...]`) and binary sub-patterns are not supported there.
+// (`#[...]`) and binary sub-patterns are not supported there. Such a
+// sub-pattern does not cover the variant on its own: add `Result ok: _`
+// (or `_`) for the values it does not match (BT-5725).
 (Result ok: {3, 4}) match: [
   Result ok: {a, b} -> a + b;
+  Result ok: _      -> -1;
   Result error: _   -> 0
 ]
 // => 7
@@ -5588,7 +5591,12 @@ r match: [Result ok: v -> v + 1; Result error: _ -> 0]
 
 // Fine: wildcard suppresses the check
 r match: [Result ok: v -> v + 1; _ -> 0]
+
+// Compile error: `ok: 0` leaves every other `ok:` value unmatched
+r match: [Result ok: 0 -> #zero; Result error: _ -> #failed]
 ```
+
+An arm covers a variant only when its nested pattern matches every value of that variant (BT-5725): a variable or `_` does; a literal, tuple, map or nested constructor (`Result ok: 0`, `Result ok: {a, b}`) does not, so the variant still needs an arm such as `Result ok: v`. A type pattern (`Result ok: n :: Integer`) covers the variant only when the scrutinee's type already guarantees it — `r :: Result(Integer, Error)`, or a payload type that is a subclass (or a union of subclasses) of the pattern's class. Over an untyped scrutinee it is the same compile error, naming the variant and the type pattern.
 
 **Advisory singleton-union exhaustiveness (BT-2745, ADR 0102):** when the type checker knows a `match:` scrutinee is a closed union of `#symbol` singletons, it emits a **warning** (never an error) for any uncovered members:
 
@@ -5638,10 +5646,10 @@ If the scrutinee's type is **not** a closed union of `#symbol` singletons (`Dyna
 x matchExhaustive: [#ok -> 1; _ -> 0]
 // ⛔ Error: cannot verify `matchExhaustive:` is exhaustive — scrutinee type
 //    `Dynamic` is not a closed union of symbol singletons, `nil`, or
-//    concrete leaf classes
+//    concrete leaf classes, nor a `List` or `Result`
 ```
 
-**`Result` is a closed pair (BT-5278).** A `Result(T, E)` scrutinee is accepted when the arms are `Result ok:` / `Result error:` constructor patterns: `ok:` and `error:` are the two variants, exactly as for plain `match:`. A missing variant is the usual compile error (`Non-exhaustive match: on sealed type \`Result\``), an arm after both variants are covered is flagged as unreachable, and a variant matched only by a refutable nested pattern (`Result ok: {a, b}`) is an error because the checker cannot prove it total — add `Result ok: v` or a `_` arm:
+**`Result` is a closed pair (BT-5278).** A `Result(T, E)` scrutinee is accepted when the arms are `Result ok:` / `Result error:` constructor patterns: `ok:` and `error:` are the two variants, exactly as for plain `match:`. A missing variant is the usual compile error (`Non-exhaustive match: on sealed type \`Result\``), an arm after both variants are covered is flagged as unreachable, and a variant matched only by a refutable nested pattern (`Result ok: {a, b}`, or a type pattern that `T`/`E` does not guarantee) is an error because the checker cannot prove it total — add `Result ok: v` or a `_` arm. The same rule applies to plain `match:` (see Exhaustiveness checking above):
 
 ```beamtalk
 r matchExhaustive: [
