@@ -46,11 +46,12 @@ name cannot reach outside it.
 The reply is bounded: `git-diff` returns at most 1 MiB per side
 (`truncated` is `true` when it cut), `git-log` at most 500 commits (the
 `limit` it applied is in the reply) and `git-status` at most 5000 files
-(`truncated`). The cap is on the reply, not on what git prints: `beamtalk_git`
-still buffers git's output (bounded in time by its 30 s timeout). A diff read as
-Latin-1 is longer than the bytes git printed, so a side can take up to 2 MiB. Diff text is
-always valid UTF-8; bytes that are not are read as Latin-1. A commit message
-is at most 64 KiB.
+(`truncated`). So is the work (BT-5728): `beamtalk_git` reads at most 1 MiB of
+each diff side and 8 MiB of status output, stopping git there (a cut status
+also sets `truncated`), drops a mutating command's output past 8 MiB, and
+every git call an op makes shares one 30 s deadline. A diff read as Latin-1 is longer than the bytes git printed, so a
+side can take up to 2 MiB. Diff text is always valid UTF-8; bytes that are not
+are read as Latin-1. A commit message is at most 64 KiB.
 
 ## Results
 
@@ -72,7 +73,6 @@ is at most 64 KiB.
 -export([bounded_text/1]).
 -endif.
 
--define(MAX_DIFF_BYTES, 1048576).
 -define(MAX_LOG_COUNT, 500).
 -define(DEFAULT_LOG_COUNT, 20).
 -define(MAX_STATUS_FILES, 5000).
@@ -94,14 +94,15 @@ handle_term(<<"git-status">>, _Params, _Msg, _SessionPid) ->
 handle_term(<<"git-diff">>, Params, _Msg, _SessionPid) ->
     with_path(<<"git-diff">>, Params, fun(Path) ->
         case beamtalk_git:git_diff(Path) of
-            {ok, #{worktree := Worktree, staged := Staged}} ->
+            {ok, #{worktree := Worktree, staged := Staged, truncated := GitCut}} ->
+                %% `beamtalk_git` already cut each side at its byte cap.
                 {WorktreeText, WorktreeCut} = bounded_text(Worktree),
                 {StagedText, StagedCut} = bounded_text(Staged),
                 {value, #{
                     <<"path">> => Path,
                     <<"worktree">> => WorktreeText,
                     <<"staged">> => StagedText,
-                    <<"truncated">> => WorktreeCut orelse StagedCut
+                    <<"truncated">> => GitCut orelse WorktreeCut orelse StagedCut
                 }};
             {error, Reason} ->
                 {error, structured(Reason)}
@@ -224,20 +225,21 @@ structured(Reason) ->
 
 -spec status(map()) -> map().
 status(#{files := Files} = Status) ->
+    %% `beamtalk_git` already stopped reading past its byte cap.
+    GitCut = maps:get(truncated, Status, false),
     {Kept, Truncated} =
         case length(Files) > ?MAX_STATUS_FILES of
             true -> {lists:sublist(Files, ?MAX_STATUS_FILES), true};
-            false -> {Files, false}
+            false -> {Files, GitCut}
         end,
-    (beamtalk_repl_wire:project(maps:without([files], Status)))#{
+    (beamtalk_repl_wire:project(maps:without([files, truncated], Status)))#{
         <<"files">> => beamtalk_repl_wire:project(Kept),
         <<"truncated">> => Truncated
     }.
 
-%% One side of a diff, cut at the cap and made valid UTF-8 (the wire is JSON).
+%% One side of a diff (already cut at its cap by `beamtalk_git`) made valid
+%% UTF-8, since the wire is JSON.
 -spec bounded_text(binary()) -> {binary(), boolean()}.
-bounded_text(Bin) when byte_size(Bin) > ?MAX_DIFF_BYTES ->
-    {utf8(binary:part(Bin, 0, ?MAX_DIFF_BYTES)), true};
 bounded_text(Bin) ->
     Text = utf8(Bin),
     %% Whole characters only: bytes dropped from an incomplete tail are a cut too.

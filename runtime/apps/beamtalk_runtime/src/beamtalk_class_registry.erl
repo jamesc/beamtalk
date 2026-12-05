@@ -112,24 +112,23 @@ whereis_class(ClassName) ->
 -doc """
 Get all class processes on this node.
 
-Reads the *local* members of the `beamtalk_classes` group only (BT-5192).
-`pg` synchronises a scope with the same-named scope on every connected node,
-so `pg:get_members/1` would also return every peer's class processes, and
-each caller would then message (or block on) another node's classes; during a
-silent partition that stalls reflection for the call timeout per remote class.
-A class process is always started on the node that loads its module, so the
-local members are exactly this node's classes.
+Reads the `beamtalk_classes` group in the node-local `pg` scope
+(`beamtalk_local_pg`, BT-5729), which is never replicated to a peer. Listing a
+peer's class processes (BT-5192) would make each caller message (or block on)
+another node's classes; during a silent partition that stalls reflection for
+the call timeout per remote class. A class process is always started on the
+node that loads its module, so the members are exactly this node's classes.
 """.
 -spec all_classes() -> [pid()].
 all_classes() ->
-    pg:get_local_members(beamtalk_classes).
+    beamtalk_local_pg:local_members(beamtalk_classes).
 
 -doc """
 Fetch all live class entries from the registry.
 
 Returns a list of {Name, ModuleName, Pid} tuples for all registered class
 processes that are still alive. Dead processes (noproc, timeout) are silently
-filtered out. Returns [] if the pg process group is not running (`pg:get_local_members/1` returns [] for an unstarted scope, it does not exit).
+filtered out. Returns [] if the class `pg` scope is not running (`beamtalk_local_pg:local_members/1` returns [] for an unstarted scope, it does not exit).
 
 Sends no messages to local class processes (BT-3820): name and module come from the
 metadata ETS rows (`class_name_safe/1`, `module_name_safe/1`), and a dead local
@@ -174,7 +173,7 @@ live_class_entries() ->
 %% reported, exactly as a class dying right after the old call-based read.
 %%
 %% A remote pid is skipped without a message (BT-5192): class enumeration is
-%% node-local (`all_classes/0` reads `pg:get_local_members/1`), so a remote pid
+%% node-local (`all_classes/0` reads the node-local scope), so a remote pid
 %% only reaches here from a caller passing one in, and the node-local ETS rows
 %% cannot name it. Resolving it by `gen_server:call` cost one blocking call per
 %% peer class (5 s each while the peer was silently partitioned) and broke the
@@ -204,7 +203,7 @@ Return all loaded user classes (those with a source file recorded).
 Excludes stdlib and ClassBuilder-created classes (they have no source file).
 Returns a list of {beamtalk_object, ClassTag, ModuleName, Pid} tuples for
 all user-defined classes that are still alive. Dead processes are silently
-filtered out. Returns [] if the pg process group is not running (`pg:get_local_members/1` returns [] for an unstarted scope, it does not exit).
+filtered out. Returns [] if the class `pg` scope is not running (`beamtalk_local_pg:local_members/1` returns [] for an unstarted scope, it does not exit).
 """.
 -type user_class_entry() :: {beamtalk_object, atom(), module(), pid()}.
 -spec user_classes() -> [user_class_entry()].
@@ -314,20 +313,12 @@ registry_name(ClassName) ->
 %%====================================================================
 
 -doc """
-Ensure pg (process groups) is started.
-pg is used for tracking all class processes.
+Ensure the node-local `pg` scope (`beamtalk_local_pg`) is started.
+It holds the `beamtalk_classes` group that tracks every class process.
 """.
 -spec ensure_pg_started() -> ok.
 ensure_pg_started() ->
-    case whereis(pg) of
-        undefined ->
-            case pg:start_link() of
-                {ok, _Pid} -> ok;
-                {error, {already_started, _}} -> ok
-            end;
-        _Pid ->
-            ok
-    end.
+    beamtalk_local_pg:ensure_started().
 
 -doc """
 Ensure the class collision warnings ETS table exists.
@@ -1245,12 +1236,12 @@ unregisters its name. This function reconstructs a minimal ClassInfo from:
   2. The ETS hierarchy table (ClassName → Superclass mapping)
   3. The compiled module's `__beamtalk_meta/0` (static metadata baked into BEAM)
 
-Hot-patched methods and class variable state are lost — only compiled state
-is recovered. Logs a warning so the user knows recovery happened.
+Hot-patched methods are lost — only compiled state is recovered (a class
+holds no other state of its own, ADR 0153). Logs a warning so the user knows recovery happened.
 
 A module-less class (built at runtime through `ClassBuilder`: its module has
 no code and no `__beamtalk_meta/0`) cannot be restarted. Its instance-side
-funs, fields and class variables lived only in the dead process, so a restart
+funs and fields lived only in the dead process, so a restart
 would register a class with every method gone. It is removed instead
 (BT-4646): `ClassRemoved` is announced, every registry row is dropped, and
 `{error, {module_less_class_removed, ClassName}}` is returned. The user's
@@ -1363,7 +1354,7 @@ restart_compiled_class(ClassName, Module, Superclass, Meta) ->
         {ok, NewPid} ->
             ?LOG_WARNING(
                 "Class process for '~p' crashed and was auto-restarted "
-                "(hot-patched methods and class variable state were lost)",
+                "(hot-patched methods were lost)",
                 [ClassName],
                 #{
                     class => ClassName,

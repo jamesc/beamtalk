@@ -154,7 +154,7 @@ pub struct Module {
     /// Comments at the end of the file, after the last class/method/expression.
     pub file_trailing_comments: Vec<Comment>,
     /// The sends outside any method that were written with `|>` (ADR 0145):
-    /// in top-level and REPL expressions and in state and class-variable
+    /// in top-level and REPL expressions and in state
     /// initialisers. A method's own are on
     /// [`MethodDefinition::pipeline_sends`].
     pub pipeline_sends: PipelineSends,
@@ -216,7 +216,7 @@ impl Module {
             .chain(self.method_definitions.iter().map(|s| &s.method))
     }
 
-    /// Every state and class-variable default expression in this module
+    /// Every state default expression in this module
     /// (BT-5026). Defaults are not method bodies, so [`Self::all_methods`] and
     /// the statement-sequence walkers never reach them; this is the one shared
     /// enumeration of them.
@@ -360,6 +360,31 @@ pub struct Comment {
     pub kind: CommentKind,
     /// Whether this comment was preceded by a blank line in the source.
     pub preceding_blank_line: bool,
+    /// Whether a line comment's text follows `//` with no space and starts
+    /// with punctuation (`//// banner`, `//!`, `//-----`): the marker is
+    /// then part of how the comment is spelled, and it is printed glued to
+    /// `//` as written rather than as `// text` (BT-5726). See
+    /// [`comment_body_is_glued`].
+    pub glued: bool,
+}
+
+/// `true` if a line comment's text after its `//` (`body`) is glued to the
+/// marker: it starts with a character that is neither whitespace nor
+/// alphanumeric, as in `//// banner`, `//!` or `//-----`. Such a comment is
+/// kept exactly as written; any other comment is printed `// text` (BT-5726).
+/// The one rule the parser ([`Comment::glued`]) and the formatter's
+/// round-trip check both apply.
+///
+/// `//=>` is not glued: `fmt` keeps repairing it to `// =>`, the spelling
+/// test runners read as an assertion. `///` doc comments are out of scope:
+/// their text is Markdown documentation, printed `/// text`.
+#[must_use]
+pub fn comment_body_is_glued(body: &str) -> bool {
+    !body.starts_with("=>")
+        && body
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && !c.is_alphanumeric())
 }
 
 impl Comment {
@@ -371,6 +396,7 @@ impl Comment {
             span,
             kind: CommentKind::Line,
             preceding_blank_line: false,
+            glued: false,
         }
     }
 
@@ -389,6 +415,7 @@ impl Comment {
             span,
             kind: CommentKind::Doc,
             preceding_blank_line: false,
+            glued: false,
         }
     }
 }

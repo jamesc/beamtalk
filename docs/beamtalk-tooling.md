@@ -71,7 +71,23 @@ Every generated project includes a `Justfile` with these targets:
 | `publish` | `git push origin --tags` | Push release tags |
 | `run` | `beamtalk run` | Run the application (**`--app` only**) |
 
-**`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings. The LSP's document formatting applies the same check and returns no edits when it fails.
+**`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. A binary-selector symbol in an expression or a match pattern keeps its spelling too: `#+` stays `#+` and `#'+'` stays `#'+'` (BT-5781). A bare one that would land directly before a `,` (written `#+ ,`) prints quoted, since `#+,` reads as the one symbol `+,`; so does one used as a map-pattern key or in a `uses:` selector list, and `#\` (in an interpolation, `#\}` would read as the escape `\}`). If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings, and a file that starts with a UTF-8 byte order mark keeps it (BT-5788). A line comment keeps its exact prefix when the text after `//` starts with a symbol (`//// banner`, `//! note`, `//-----`); `//note` becomes `// note` (BT-5726). The LSP's document formatting applies the same check and returns no edits when it fails.
+
+**Comment positions `fmt` supports (BT-5788).** A comment in one of these places is kept (it may move to its own line or to the end of the line before):
+
+- before or after a statement, at the end of a file, and on the first line of a method or block body;
+- before a class, a method or a class method, between methods, at the end of a class, after a method body and after a `state:` declaration;
+- inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:` and after a match arm;
+- between the pairs of a map literal and after a pair's `=>`, and between the elements of a list or array literal.
+
+A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
+
+- inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
+- inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
+- inside a string interpolation (`"a{x // c\n}"`);
+- inside a map pattern or a destructuring pattern (`{a, // c\n b} := t`).
+
+Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comment_positions.rs`.
 
 **`beamtalk run --raw-mfa`** (script and `--connect` modes) follows an uncaught error's message with the complete stack, one `  at Class>>selector (file:line)  [module:function/arity]` line per frame, hidden frames included. Without it the message is followed by the visible frames, `  at Class>>selector (file:line)`, and `(N frames hidden; --raw-mfa shows all)` when some were left out, as `beamtalk test` prints. Put the flag before the program arguments (`beamtalk run Greeter main: --raw-mfa Alice`); after the first argument it is passed to the program. It is rejected for service mode (`beamtalk run .`).
 
@@ -344,7 +360,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 | `releases/RELEASES` | OTP release metadata |
 | `bin/<name>` | POSIX launcher script |
 | `bin/<name>.cmd` | Windows launcher script |
-| `<name>-<vsn>.tar.gz` | Distributable tarball |
+| `<name>-<vsn>.tar.gz` | Distributable tarball: the same release as the directory, launcher included — unpack it anywhere and run `bin/<name>`. It leaves out `releases/RELEASES` (absolute paths of the build host's directory) and the `.beamtalk-release` output marker |
 
 ### Launcher Commands
 
@@ -1005,7 +1021,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 
 | MCP Tool | Description |
 |----------|-------------|
-| `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values) |
+| `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values). A request is at most 1 MiB; a bigger one is refused, unsent, with a "Request too large" error naming the limit (BT-5780, [REPL protocol § Transport](repl-protocol.md#transport)) |
 | `complete` | Autocompletion suggestions for partial input |
 | `interrupt` | Cancel a running evaluation |
 | `inspect` | Inspect a running actor's state by PID |

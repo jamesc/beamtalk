@@ -118,6 +118,9 @@ impl Backend {
             let Some(path) = uri_to_path(&event.uri) else {
                 continue;
             };
+            self.root_preload_failures
+                .lock_recover()
+                .note_disk_change(&path);
             match path.file_name() {
                 Some("beamtalk.toml") => manifest_changed = true,
                 _ if path.extension() == Some("bt") && !open.contains(&path) => {
@@ -144,38 +147,32 @@ impl Backend {
             }
         }
 
-        let indexed: HashSet<Utf8PathBuf> = {
-            let svc = self.service.lock_recover();
-            candidates
-                .iter()
-                .filter(|(p, _)| svc.file_source(p).is_some())
-                .map(|(p, _)| p.clone())
-                .collect()
-        };
-
-        // Disk reads — and `preload_covers`, which reads `beamtalk.toml` —
-        // stay off the async executor; one batch after a `git pull` can be
-        // many files.
-        #[cfg(test)]
-        let inject_failure = self
-            .fail_next_watched_batch
-            .swap(false, std::sync::atomic::Ordering::SeqCst);
-        let actions = match tokio::task::spawn_blocking(move || {
-            #[cfg(test)]
-            assert!(!inject_failure, "injected watched-files batch failure");
-            resolve_actions(candidates, &indexed, &created_dirs, &open, &roots)
-        })
-        .await
+        // BT-5774: a failed batch task is retried once; if the retry fails
+        // too, the roots the batch touched are rescanned, so its changes are
+        // not lost. (BT-5188: the manifest reload and republish below run
+        // whatever happens here — a `beamtalk.toml` change in this batch is
+        // not part of the task.)
+        let actions = match self
+            .resolve_batch(&candidates, &created_dirs, &open, &roots)
+            .await
         {
             Ok(actions) => actions,
             Err(e) => {
-                // BT-5131: never drop a batch silently. The index may now
-                // lag the disk until the next event for these files.
-                // BT-5188: the manifest reload and republish below still
-                // run — a `beamtalk.toml` change in this batch is not part
-                // of the failed task.
-                tracing::error!(%e, "watched-files batch task failed; its file changes were dropped");
-                Vec::new()
+                tracing::warn!(%e, "watched-files batch task failed; retrying it once");
+                match self
+                    .resolve_batch(&candidates, &created_dirs, &open, &roots)
+                    .await
+                {
+                    Ok(actions) => actions,
+                    Err(e) => {
+                        tracing::error!(
+                            %e,
+                            "watched-files batch task failed twice; rescanning the roots it touched"
+                        );
+                        self.rescan_roots(&candidates, &created_dirs, &open, &roots)
+                            .await
+                    }
+                }
             }
         };
 
@@ -222,6 +219,130 @@ impl Backend {
             self.republish_open_diagnostics().await;
         }
     }
+
+    /// Reads the files of a batch on a blocking task (disk reads — and
+    /// `preload_covers`, which reads `beamtalk.toml` — stay off the async
+    /// executor; one batch after a `git pull` can be many files). `Err` when
+    /// the task fails (panics or is cancelled).
+    async fn resolve_batch(
+        &self,
+        candidates: &[(Utf8PathBuf, bool)],
+        created_dirs: &[Utf8PathBuf],
+        open: &HashSet<Utf8PathBuf>,
+        roots: &[std::path::PathBuf],
+    ) -> Result<Vec<Action>, tokio::task::JoinError> {
+        let indexed: HashSet<Utf8PathBuf> = {
+            let svc = self.service.lock_recover();
+            candidates
+                .iter()
+                .filter(|(p, _)| svc.file_source(p).is_some())
+                .map(|(p, _)| p.clone())
+                .collect()
+        };
+        #[cfg(test)]
+        let inject_failure = self
+            .fail_watched_batches
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |n| n.checked_sub(1),
+            )
+            .is_ok();
+        let (candidates, created_dirs, open, roots) = (
+            candidates.to_vec(),
+            created_dirs.to_vec(),
+            open.clone(),
+            roots.to_vec(),
+        );
+        tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            assert!(!inject_failure, "injected watched-files batch failure");
+            resolve_actions(candidates, &indexed, &created_dirs, &open, &roots)
+        })
+        .await
+    }
+
+    /// The fallback when a batch's own task failed twice (BT-5774): the
+    /// batch again, plus every indexed closed file under the preloaded
+    /// directories of the roots it touched, plus a walk of those directories
+    /// for new files (capped like a created-directory walk).
+    async fn rescan_roots(
+        &self,
+        candidates: &[(Utf8PathBuf, bool)],
+        created_dirs: &[Utf8PathBuf],
+        open: &HashSet<Utf8PathBuf>,
+        roots: &[std::path::PathBuf],
+    ) -> Vec<Action> {
+        // `preload_dirs` reads each root's manifest: off the executor.
+        let dirs = {
+            let (candidates, created_dirs, roots) =
+                (candidates.to_vec(), created_dirs.to_vec(), roots.to_vec());
+            tokio::task::spawn_blocking(move || {
+                preload_dirs(&affected_roots(&candidates, &created_dirs, &roots))
+                    .into_iter()
+                    .filter_map(|d| Utf8PathBuf::from_path_buf(d).ok())
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!(
+                    %e,
+                    "finding the roots a failed watched-files batch touched failed; \
+                     retrying the batch alone"
+                );
+                Vec::new()
+            })
+        };
+        let mut seen: HashSet<Utf8PathBuf> = candidates.iter().map(|(p, _)| p.clone()).collect();
+        let mut rescan = candidates.to_vec();
+        for f in self.indexed_files_under(&dirs, open) {
+            if seen.insert(f.clone()) {
+                rescan.push((f, false));
+            }
+        }
+        let mut walk = created_dirs.to_vec();
+        walk.extend(dirs);
+        match self.resolve_batch(&rescan, &walk, open, roots).await {
+            Ok(actions) => actions,
+            Err(e) => {
+                tracing::error!(
+                    %e,
+                    "rescan after a failed watched-files batch failed too; its file changes \
+                     were dropped, and the index may lag the disk until they change again"
+                );
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// The workspace roots a batch touched: a path of the batch lies in the root
+/// (or in one of its preloaded directories, which can be outside it), or a
+/// created directory contains the root or one of those directories (a
+/// package renamed into place, as in [`walk_targets`]).
+fn affected_roots(
+    candidates: &[(Utf8PathBuf, bool)],
+    created_dirs: &[Utf8PathBuf],
+    roots: &[std::path::PathBuf],
+) -> Vec<std::path::PathBuf> {
+    let paths: Vec<&std::path::Path> = candidates
+        .iter()
+        .map(|(p, _)| p.as_std_path())
+        .chain(created_dirs.iter().map(|d| d.as_std_path()))
+        .collect();
+    roots
+        .iter()
+        .filter(|root| {
+            let dirs = preload_dirs(std::slice::from_ref(*root));
+            paths
+                .iter()
+                .any(|p| p.starts_with(root) || dirs.iter().any(|d| p.starts_with(d)))
+                || created_dirs
+                    .iter()
+                    .any(|c| root.starts_with(c) || dirs.iter().any(|d| d.starts_with(c)))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Cap on `.bt` files collected from directories reported as created.
@@ -337,8 +458,8 @@ fn walk_created_dirs(
         tracing::warn!(
             files = walk.files.len(),
             visited = walk.visited,
-            "created-directory walk hit its cap; some new files were not indexed and \
-             will be picked up when opened or changed"
+            "directory walk for a watched-files batch hit its cap; some new files were \
+             not indexed and will be picked up when opened or changed"
         );
     }
     walk
@@ -377,6 +498,29 @@ fn resolve_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-5774: the roots a failed batch touched, for the rescan, include
+    /// one inside a directory reported as created (a package renamed into
+    /// place), not only roots containing a reported path.
+    #[test]
+    fn affected_roots_include_a_root_inside_a_created_directory() {
+        let ws = std::env::temp_dir().join("bt-5774-affected");
+        let (pkg, other) = (ws.join("libs").join("pkg"), ws.join("app"));
+        let roots = vec![pkg.clone(), other.clone()];
+        assert_eq!(
+            affected_roots(&[], &[utf8(ws.join("libs"))], &roots),
+            vec![pkg.clone()]
+        );
+        assert_eq!(
+            affected_roots(
+                &[(utf8(other.join("src").join("a.bt")), false)],
+                &[],
+                &roots
+            ),
+            vec![other]
+        );
+        assert!(affected_roots(&[(utf8(ws.join("x.bt")), false)], &[], &roots).is_empty());
+    }
     use beamtalk_core::test_helpers::unique_temp_dir;
 
     fn utf8(p: std::path::PathBuf) -> Utf8PathBuf {

@@ -267,7 +267,8 @@ freshly (re-)registered for a same-name class-group.
         | {invalid_or_overlapping_span, binary(), rewrite_span()}
         | {validation_failed, [{binary(), term()}]}
         | {partial_install_failure, binary(), term(), [binary()]}
-        | {stale_snapshot, binary()}}.
+        | {stale_snapshot, binary()}
+        | #beamtalk_error{}}.
 rewrite_sites(undefined, []) ->
     {error, no_sites};
 rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
@@ -278,12 +279,16 @@ rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
     %% (An `undefined` definition site matches no `#{class := _}` and is skipped.)
     %% Each site's class and the other classes of its module, all reloaded.
     Classes = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
-    beamtalk_repl_loader_support:with_module_classes_locked(Classes, fun() ->
-        case validate_and_group_sites(DefinitionSite, ReferenceSites) of
-            {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
-            {error, _} = Err -> Err
-        end
-    end).
+    beamtalk_repl_loader_support:with_module_classes_locked(
+        Classes,
+        fun() ->
+            case validate_and_group_sites(DefinitionSite, ReferenceSites) of
+                {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
+                {error, _} = Err -> Err
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 -doc """
 Run `rewrite_sites/2`'s own validation pass (grouping + the non-mutating
@@ -918,6 +923,9 @@ move_class_dependency_refusal_error(ClassName, Reason) ->
     ).
 
 -spec move_class_rewrite_failed_error(atom(), term()) -> #beamtalk_error{}.
+move_class_rewrite_failed_error(_ClassName, #beamtalk_error{} = Error) ->
+    %% Already structured (a busy class, BT-5749): keep its message and hint.
+    Error;
 move_class_rewrite_failed_error(ClassName, Reason) ->
     ClassNameBin = atom_to_binary(ClassName, utf8),
     move_class_error(
@@ -1067,19 +1075,52 @@ revert_rename_sites(Entry, DefinitionSite, ReferenceSites) ->
 -spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry(), [rewrite_site()]) ->
     {ok, binary()} | {error, term()}.
 revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
-    case validate_sites(undefined, ReferenceSites) of
-        ok ->
-            case finish_rename_revert(Entry) of
-                {ok, _RevertedClassNameBin} = Ok ->
-                    case do_revert_rewrite(undefined, ReferenceSites) of
-                        {ok, _RewriteResult} -> Ok;
-                        {error, _} = Err -> Err
+    %% The sites' classes are locked around all three steps, as the forward
+    %% rename does (BT-5777): a lock refused in order is then answered before
+    %% the identity moves back, as the busy "nothing changed, try again" error.
+    SiteClasses = [Class || #{class := Class} <- ReferenceSites],
+    beamtalk_repl_loader_support:with_module_classes_locked(
+        SiteClasses,
+        fun() ->
+            case validate_sites(undefined, ReferenceSites) of
+                ok ->
+                    case finish_rename_revert(Entry) of
+                        {ok, RevertedClassNameBin} = Ok ->
+                            revert_rewrite_after_identity_move(
+                                Entry, RevertedClassNameBin, ReferenceSites, Ok
+                            );
+                        {error, _} = Err ->
+                            Err
                     end;
                 {error, _} = Err ->
                     Err
-            end;
-        {error, _} = Err ->
-            Err
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
+
+%% The reference-site splice once the identity has moved back. It goes
+%% through the forward rename's own post-move rewrite, so any failure here,
+%% a lock refused or a raw busy raised inside it included, is reported as the
+%% same partial-state error ("the identity has already moved; investigate
+%% before retrying"), never as "nothing changed, try again" (BT-5777).
+-spec revert_rewrite_after_identity_move(
+    beamtalk_workspace_changelog:entry(), binary(), [rewrite_site()], {ok, binary()}
+) -> {ok, binary()} | {error, #beamtalk_error{}}.
+revert_rewrite_after_identity_move(Entry, RevertedClassNameBin, ReferenceSites, Ok) ->
+    %% Both names are live atoms: `finish_rename_revert/1` just moved one to
+    %% the other.
+    From = binary_to_existing_atom(beamtalk_workspace_changelog:entry_class(Entry), utf8),
+    To = binary_to_existing_atom(RevertedClassNameBin, utf8),
+    case
+        beamtalk_class_refactor:rewrite_after_identity_move(
+            From, undefined, ReferenceSites, #{not_flushable_reason => <<"dynamic">>}
+        )
+    of
+        {ok, _RewriteResult} ->
+            Ok;
+        {error, Reason} ->
+            {error, beamtalk_class_refactor:rename_partial_failure_error(From, To, Reason)}
     end.
 
 -spec revert_rename_sites_splice_first(

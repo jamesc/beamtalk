@@ -301,7 +301,7 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
     docs.push(header);
 
     // `uses:` lines (ADR 0127 §2) — one per line, immediately after the
-    // header and before any state/class-var/method, matching where the
+    // header and before any state/method, matching where the
     // parser requires them.
     for use_line in &class.uses {
         docs.push(nest(2, docvec![line(), unparse_protocol_use(use_line)]));

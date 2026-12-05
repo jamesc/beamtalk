@@ -20,6 +20,11 @@ layer into two halves:
   directly over Erlang distribution, where JSON is both overhead and *lossy*
   (a live `{beamtalk_object, Class, Module, Pid}` carries a real remote pid
   that JSON would flatten to a dead display string).
+* `dispatch_async/5` — the streaming variant of `dispatch/4` for the
+  WebSocket transport (BT-5728): the same capability check, then the op's
+  streaming handler, whose result reaches a subscriber as messages. Only
+  `eval` streams; `run-entry` and `stdin` are WebSocket-only ops served by
+  `beamtalk_ws_handler` itself.
 * `request/3` — the entry point for a dist-attached caller: builds the
   request from an op name and a flat params map, then calls `dispatch/4`.
 * `render/2` — the one rendering function for such a caller (display text for
@@ -58,9 +63,9 @@ leak compiler/runtime internals.
 | inspect | `{inspect, map() \| binary()}` | `inspect` |
 | status | `{status, ok}` | `kill`, `interrupt`, `close`, `shutdown` |
 | value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings` |
-| loaded | `{loaded, Classes, Warnings}` | `load-source` |
+| loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
-| sessions | `{sessions, [SessionMeta]}` | `sessions` |
+| sessions | `{sessions, [SessionMeta]}` (`SessionMeta` = `#{id}`) | `sessions` |
 | health | `{health, WorkspaceId, Nonce}` | `health` |
 | completions | `{completions, [binary()]}` | `complete`, `erlang-complete` |
 | diagnostics | `{diagnostics, [map()]}` | `diagnostics` |
@@ -73,6 +78,11 @@ leak compiler/runtime internals.
 | describe | `{describe, Ops, Versions}` | `describe` |
 | error | `{error, #beamtalk_error{}}` | any op |
 | error+io | `{error, #beamtalk_error{}, Output, Warnings}` | `eval`, `show-codegen` |
+
+The keys and value types of the maps inside these terms (`SessionMeta`,
+`ActorMeta`, `LoadedClass`, `TestResult` and its `TestEntry` rows) are
+tabulated once, in `docs/repl-protocol.md` § "Inner shapes";
+`beamtalk_repl_op_term_contract_tests` checks live replies against that table.
 
 `Value` and `inspect` payloads are live terms — over distribution they retain
 messageable pids and structure; only `encode/2` flattens them to JSON. The
@@ -101,6 +111,7 @@ dist-attached clients consume the live terms directly without any JSON step.
 
 -export([
     dispatch/4,
+    dispatch_async/5,
     request/3,
     request/4,
     check_access/2,
@@ -371,6 +382,39 @@ dispatch(Op, Params, Msg, SessionPid) ->
     case beamtalk_capability:check(Op) of
         ok -> route(Op, Params, Msg, SessionPid);
         {error, Err} -> {error, Err}
+    end.
+
+-doc """
+Start a streaming op: the same capability check as `dispatch/4`, then the op's
+streaming handler, which sends `Subscriber` the streamed output and one
+terminal message (see `beamtalk_repl_ops_eval:handle_async/5`). Returns `ok`
+once the op has started, or `{error, #beamtalk_error{}}` — in which case
+nothing is sent to `Subscriber`. The op table names the handler; an op whose
+handler exports no `handle_async/5` is refused as unknown.
+""".
+-spec dispatch_async(binary(), map(), protocol_msg(), pid(), pid()) ->
+    ok | {error, #beamtalk_error{}}.
+dispatch_async(Op, Params, Msg, SessionPid, Subscriber) ->
+    case beamtalk_capability:check(Op) of
+        ok -> route_async(Op, Params, Msg, SessionPid, Subscriber);
+        {error, Err} -> {error, Err}
+    end.
+
+-spec route_async(binary(), map(), protocol_msg(), pid(), pid()) ->
+    ok | {error, #beamtalk_error{}}.
+route_async(Op, Params, Msg, SessionPid, Subscriber) ->
+    %% The op table names the handler, as for `route/4`; an op streams when its
+    %% handler exports `handle_async/5`.
+    case beamtalk_repl_op_table:handler(Op) of
+        {ok, Handler} ->
+            %% `function_exported/3` is false for a module not yet loaded.
+            _ = code:ensure_loaded(Handler),
+            case erlang:function_exported(Handler, handle_async, 5) of
+                true -> Handler:handle_async(Op, Params, Msg, SessionPid, Subscriber);
+                false -> unknown_op(Op)
+            end;
+        error ->
+            unknown_op(Op)
     end.
 
 -doc """

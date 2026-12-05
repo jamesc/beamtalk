@@ -230,7 +230,7 @@ Your own `beamtalk.toml` is checked strictly: an unknown key or table is an erro
 
 A CLI build, `beamtalk test`, a `deps` command and an editor-triggered build can run against one project at once. They share `_build/` and `beamtalk.lock`, so every operation that writes either takes one exclusive OS file lock, `_build/.build.lock`:
 
-- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `lint`/`check` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
+- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `check` (for its whole run: it compiles `native/*.erl` into `_build/`), `lint` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
 - **Reads without it:** `deps list`, the LSP and MCP servers. Every file they read (`beamtalk.lock`, the cache sidecars, the `.app`, the corpus) is replaced by writing a temp file in the same directory and renaming it, so a reader sees the whole old file or the whole new one.
 
 A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `version set`/`bump` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (on Windows `clean --all` keeps it, and `_build/`, while another beamtalk process has it open). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
@@ -513,10 +513,17 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 
 ## Collision Detection
 
-Beamtalk prevents silent class name shadowing. The compiler checks for collisions at two levels:
+Beamtalk prevents silent class name shadowing. The compiler checks for collisions at three levels:
 
 1. **Cross-package collisions:** Two dependencies exporting the same class name is an error at the use site, resolvable with qualified names.
 2. **Stdlib reservation:** Dependency classes cannot shadow stdlib names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.). A dependency exporting a reserved name triggers a compile error.
+3. **Project vs. dependency:** A class your package defines cannot share its name with a class any dependency (direct or transitive) exports. A running system has one class per name, so one would silently replace the other. This is checked eagerly — `beamtalk build`, `check` and `test` fail even if no code references the name:
+
+   ```text
+   error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+     help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+   ```
 
 ## Transitive Dependencies
 

@@ -173,7 +173,7 @@ pub(crate) fn project_build_lock_path(project_root: &Utf8Path) -> camino::Utf8Pa
 
 /// Take the exclusive project build lock (`_build/.build.lock`), the one lock
 /// that serialises every beamtalk operation that writes `_build/` or
-/// `beamtalk.lock` for this project (build, test, lint's dependency
+/// `beamtalk.lock` for this project (build, test, check, lint's dependency
 /// resolution, release, clean, `deps add`/`deps update`).
 ///
 /// Blocks while another beamtalk process holds it, printing
@@ -246,7 +246,6 @@ fn open_and_lock(
     const MAX_REPLACED: u32 = 16;
     let mut announce = Some(announce);
     let mut directory_vanished = 0;
-    let mut sharing_waits = 0;
     let mut replaced = 0;
     loop {
         // `clean --all` may have removed `_build/` itself since the last pass.
@@ -262,28 +261,24 @@ fn open_and_lock(
                 )
             })?;
         }
-        let file = match std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(lock_path)
-        {
+        // Windows: `clean --all` holds the lock file open unshared for the
+        // moment it takes to delete it (`remove_unopened_lock_file`), and the
+        // file is then delete-pending until every last handle (even an
+        // access-0 one, such as `canonicalize`'s) closes. Bounded, so a real
+        // permission problem is still reported, after ~5 s.
+        let open = || {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(lock_path)
+        };
+        let file = match crate::commands::fs_retry::retry_transient(LOCK_OPEN_RETRY_FOR, open) {
             Ok(file) => file,
             // `clean --all` removed the (empty) directory between the
             // `create_dir_all` above and this open: recreate it and retry.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && directory_vanished < 8 => {
                 directory_vanished += 1;
-                continue;
-            }
-            // Windows: `clean --all` holds the lock file open unshared for the
-            // moment it takes to delete it (`remove_unopened_lock_file`), and
-            // the file is then delete-pending until every last handle (even an
-            // access-0 one, such as `canonicalize`'s) closes. Bounded, so a
-            // real permission problem is still reported, after ~5 s.
-            Err(e) if is_transient_lock_open_error(&e) && sharing_waits < 500 => {
-                sharing_waits += 1;
-                // sleep: the deleting handle closes within microseconds
-                std::thread::sleep(std::time::Duration::from_millis(10));
                 continue;
             }
             Err(e) => {
@@ -345,12 +340,11 @@ fn is_sharing_violation(e: &std::io::Error) -> bool {
     e.raw_os_error() == Some(32)
 }
 
-/// An open of the lock file that fails only while `clean --all` deletes it
-/// (Windows): a sharing violation (its unshared handle is open), access
-/// denied or `ERROR_DELETE_PENDING` (the file is delete-pending).
-fn is_transient_lock_open_error(e: &std::io::Error) -> bool {
-    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 303))
-}
+/// How long [`open_and_lock`] retries an open of the lock file that fails
+/// only while `clean --all` deletes it (Windows): a sharing violation (its
+/// unshared handle is open), access denied or `ERROR_DELETE_PENDING` (the
+/// file is delete-pending).
+const LOCK_OPEN_RETRY_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Delete the project build lock file at `path` if, and only if, no other
 /// process uses it (Windows, `clean --all`, BT-5561): open it with no

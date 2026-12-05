@@ -21,6 +21,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "SPDX-License-Identifier: Apache-2.0",
@@ -30,6 +31,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "Test error cases: stored closures should NOT allow mutations",
@@ -39,6 +41,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                     Comment {
                         content: "Per BT-90 design: only literal blocks in control flow positions can mutate",
@@ -48,6 +51,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: false,
+                        glued: false,
                     },
                     Comment {
                         content: "ERROR: Field Assignment in Stored Closure",
@@ -57,6 +61,7 @@ Module {
                         },
                         kind: Line,
                         preceding_blank_line: true,
+                        glued: false,
                     },
                 ],
                 trailing: None,

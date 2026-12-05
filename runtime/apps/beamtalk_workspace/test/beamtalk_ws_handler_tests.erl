@@ -400,7 +400,8 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
         ?assertEqual({ok, skipped}, held(New)),
         ?assertEqual({beamtalk_ws_conn_cap, evicted}, held(Old)),
         ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
-        %% An evicted socket that then authenticates is refused.
+        %% A fourth socket evicts the next oldest unauthenticated one, never
+        %% the authenticated one.
         Old ! stop,
         Auth = holder(self(), true),
         ?assertEqual({ok, ok}, held(Auth)),
@@ -408,6 +409,70 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
         ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
         [P ! stop || P <- [Mid, New, Auth]]
     end).
+
+%% BT-5744: a socket whose pre-auth slot is evicted while its auth is in
+%% flight (the frame is already being handled) is still admitted: eviction
+%% never refuses a correct auth. Before the fix `promote/0` returned
+%% `{error, evicted}` here and the handler closed the socket with 1013.
+ws_conn_cap_promote_after_eviction_admits_test() ->
+    with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, 2}], fun() ->
+        Client = pending_auth(self()),
+        Flood = [holder(self(), false) || _ <- [1, 2]],
+        [?assertEqual({ok, skipped}, held(F)) || F <- Flood],
+        %% The client's slot has gone to the flood...
+        ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
+        %% ...but its auth, already received, still gets in.
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
+        ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
+        %% A repeat promote is a no-op, not a second authenticated count.
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
+        %% Every count is given back: nothing leaked or double-counted.
+        [P ! stop || P <- [Client | Flood]],
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+    end).
+
+%% BT-5744: under a flood several times the pre-auth budget arriving during
+%% one client's round trip, the client still completes once its auth frame
+%% is handled (bounded: 4x the budget, all of it after the client connected).
+ws_conn_cap_flood_does_not_refuse_an_authenticating_client_test() ->
+    Budget = 4,
+    with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, Budget}], fun() ->
+        Client = pending_auth(self()),
+        Flood = [holder(self(), false) || _ <- lists:seq(1, 4 * Budget)],
+        [?assertEqual({ok, skipped}, held(F)) || F <- Flood],
+        ?assertEqual(Budget, beamtalk_ws_conn_cap:count(pre_auth)),
+        Client ! promote,
+        ?assertEqual(ok, held(Client)),
+        ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
+        [P ! stop || P <- [Client | Flood]],
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+    end).
+
+%% A process that takes a pre-auth slot, then promotes when told to (its auth
+%% frame arriving) and reports the result; `stop` releases.
+pending_auth(Parent) ->
+    Pid = spawn_link(fun() ->
+        ok = beamtalk_ws_conn_cap:acquire(),
+        Parent ! {self(), acquired},
+        pending_auth_loop(Parent)
+    end),
+    ?assertEqual(acquired, held(Pid)),
+    Pid.
+
+pending_auth_loop(Parent) ->
+    receive
+        promote ->
+            Parent ! {self(), beamtalk_ws_conn_cap:promote()},
+            pending_auth_loop(Parent);
+        stop ->
+            beamtalk_ws_conn_cap:release();
+        _Evicted ->
+            pending_auth_loop(Parent)
+    end.
 
 %% BT-5185: two sockets racing for the last authenticated slot: exactly one
 %% wins, every time (the old insert-then-size check could fail both).
@@ -934,7 +999,10 @@ eval_empty_code_returns_error_test() ->
 eval_non_binary_code_returns_error_test() ->
     Json = op_json(<<"eval">>, #{<<"code">> => 42}),
     {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
-    ?assertMatch([{text, _} | _], Frames).
+    ?assertMatch([{text, _} | _], Frames),
+    ?assertNotEqual(
+        nomatch, binary:match(maps:get(<<"error">>, first_text(Frames)), <<"Invalid code type">>)
+    ).
 
 eval_with_dead_session_returns_session_down_test() ->
     Json = op_json(<<"eval">>, #{<<"code">> => <<"1 + 1">>}),
@@ -947,11 +1015,32 @@ eval_with_live_session_sets_pending_test() ->
     %% session_pid = self() is alive; eval_async is a cast to our own mailbox.
     {ok, State1} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
     ?assertNotEqual(undefined, State1#ws_state.pending_eval),
-    %% Drain the cast we sent ourselves.
-    receive
-        {'$gen_cast', {eval_async, _, _}} -> ok
-    after 0 -> ok
-    end.
+    %% The cast we sent ourselves: a plain (non-trace) streaming eval.
+    ?awaitMessage({'$gen_cast', {eval_async, "1 + 1", _, #{trace := false}}}, 0).
+
+%% BT-5728: `trace` reaches the streaming eval, and a non-String `code` is the
+%% same structured `invalid_code` error the synchronous path returns.
+eval_with_trace_requests_trace_mode_test() ->
+    Json = op_json(<<"eval">>, #{<<"code">> => <<"1 + 1">>, <<"trace">> => true}),
+    {ok, State1} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
+    ?assertNotEqual(undefined, State1#ws_state.pending_eval),
+    ?awaitMessage({'$gen_cast', {eval_async, "1 + 1", _, #{trace := true}}}, 0).
+
+eval_trace_done_sends_steps_and_clears_pending_test() ->
+    State = (authed_state())#ws_state{pending_eval = make_msg(<<"eval">>)},
+    {Frames, State1} = beamtalk_ws_handler:websocket_info(
+        {eval_trace_done, [{<<"1 + 1">>, 2}], <<>>, []}, State
+    ),
+    ?assertEqual(undefined, State1#ws_state.pending_eval),
+    ?assertMatch(
+        #{<<"steps">> := [#{<<"src">> := <<"1 + 1">>, <<"value">> := 2}]}, first_text(Frames)
+    ).
+
+late_eval_trace_done_dropped_test() ->
+    State = authed_state(),
+    ?assertEqual(
+        {ok, State}, beamtalk_ws_handler:websocket_info({eval_trace_done, [], <<>>, []}, State)
+    ).
 
 eval_when_already_pending_returns_busy_test() ->
     Json = op_json(<<"eval">>, #{<<"code">> => <<"2 + 2">>}),
@@ -1943,6 +2032,13 @@ ws_handler_closes_when_evicted_or_owner_restarts_test() ->
         {[{close, 1013, _}], _},
         beamtalk_ws_handler:websocket_info({beamtalk_ws_conn_cap, evicted}, #ws_state{})
     ),
+    %% BT-5744: a notice that arrives after the socket authenticated (it was
+    %% evicted while its auth frame was being handled) is ignored.
+    Authed = #ws_state{authenticated = true},
+    ?assertEqual(
+        {ok, Authed},
+        beamtalk_ws_handler:websocket_info({beamtalk_ws_conn_cap, evicted}, Authed)
+    ),
     Ref = make_ref(),
     ?assertMatch(
         {[{close, 1012, _}], #ws_state{cap_owner_mon = undefined}},
@@ -1950,3 +2046,66 @@ ws_handler_closes_when_evicted_or_owner_restarts_test() ->
             {'DOWN', Ref, process, self(), shutdown}, #ws_state{cap_owner_mon = Ref}
         )
     ).
+
+%%% ===========================================================================
+%%% BT-5728: WebSocket eval goes through the op layer — trace parity
+%%% ===========================================================================
+%%%
+%%% One eval-with-trace over both transports: the WebSocket async path
+%%% (`websocket_handle/2` → streaming terminal → `websocket_info/2`) and the
+%%% synchronous term path dist clients use (`beamtalk_repl_ops:dispatch/4`,
+%%% encoded with `beamtalk_repl_ops:encode/2`). The two replies must agree,
+%%% trace steps included.
+
+eval_trace_parity_setup() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_test_boot:compiler(),
+    ok = beamtalk_test_wait:class('Object'),
+    {ok, SessionPid} = beamtalk_repl_shell:start_link(<<"test-ws-eval-trace-parity">>),
+    unlink(SessionPid),
+    SessionPid.
+
+eval_trace_parity_cleanup(SessionPid) ->
+    beamtalk_test_proc:stop(SessionPid),
+    _ = application:stop(beamtalk_compiler),
+    ok.
+
+ws_eval_trace_matches_op_dispatch_test_() ->
+    {setup, fun eval_trace_parity_setup/0, fun eval_trace_parity_cleanup/1, fun(SessionPid) ->
+        ?_test(begin
+            Json = op_json(<<"eval">>, #{<<"code">> => <<"x := 3. x + 1">>, <<"trace">> => true}),
+            State0 = (authed_state())#ws_state{session_pid = SessionPid},
+            {ok, State1} = beamtalk_ws_handler:websocket_handle({text, Json}, State0),
+            Msg = State1#ws_state.pending_eval,
+            {[{text, WsReply}], State2} =
+                beamtalk_ws_handler:websocket_info(await_eval_terminal(), State1),
+            ?assertEqual(undefined, State2#ws_state.pending_eval),
+            SyncReply = beamtalk_repl_ops:encode(
+                beamtalk_repl_ops:dispatch(
+                    <<"eval">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
+                ),
+                Msg
+            ),
+            WsDecoded = json:decode(WsReply),
+            ?assertEqual(json:decode(SyncReply), WsDecoded),
+            ?assertMatch(
+                [#{<<"src">> := _, <<"value">> := 3}, #{<<"src">> := _, <<"value">> := 4}],
+                maps:get(<<"steps">>, WsDecoded, missing)
+            )
+        end)
+    end}.
+
+%% The first terminal message of a streaming eval, skipping streamed output.
+await_eval_terminal() ->
+    receive
+        {eval_out, _} ->
+            await_eval_terminal();
+        {Tag, _, _, _} = Terminal when
+            Tag =:= eval_done;
+            Tag =:= eval_trace_done;
+            Tag =:= eval_error;
+            Tag =:= eval_script_exit
+        ->
+            Terminal
+    after 10000 -> error(no_eval_terminal)
+    end.

@@ -7,6 +7,7 @@ The Beamtalk REPL uses a JSON-based message protocol over WebSocket for communic
 - **Protocol:** WebSocket (RFC 6455) over TCP
 - **Endpoint:** `ws://127.0.0.1:{port}/ws`
 - **Encoding:** JSON, one message per WebSocket text frame
+- **Frame size limit (BT-5066, BT-5780):** before auth, a frame may be at most 4096 bytes (an `auth` message is a few hundred). Once authenticated, a request frame may be at most 1 MiB (1,048,576 bytes; `?WS_MAX_FRAME_BYTES` in `beamtalk.hrl`). A bigger frame is refused with close code 1009 (message too big) and the connection is dropped. The Rust clients (`beamtalk-mcp`, `beamtalk-cli`) check the serialized request first, refuse it with a "Request too large" error that names the limit, and send nothing (`beamtalk_repl_protocol::frame_limit`); a 1009 close is reported with the same error. Code larger than this belongs in a source file, loaded with `Workspace load: "path"` (via `eval`) or the MCP `load_file` tool.
 - **Binding:** `127.0.0.1` (loopback only, for security)
 - **Default port:** OS-assigned (port 0); override with `--port` or `BEAMTALK_REPL_PORT`
 
@@ -15,7 +16,7 @@ The Beamtalk REPL uses a JSON-based message protocol over WebSocket for communic
 1. **TCP connect** to `127.0.0.1:{port}`
 2. **WebSocket upgrade** to `ws://127.0.0.1:{port}/ws`
 3. **Read auth-required** — server sends `{"op":"auth-required"}` (no session yet)
-   - **Optional: identity check (BT-5188)** — a client that knows the workspace's port-file nonce (the second line of `~/.beamtalk/workspaces/<id>/port`) sends `{"type":"identify","challenge":"<16-256 bytes, fresh random hex>"}` first. The server replies `{"type":"identity","proof":"<hex>"}`, where `proof` is the lowercase hex SHA-256 of `beamtalk-workspace-identity\n<nonce>\n<challenge>`, and the connection stays unauthenticated. The client sends its cookie only if the proof matches. This way a process that took over a dead workspace's port never receives the cookie. The MCP server does this whenever it connects to a workspace by id or through auto-discovery, and its liveness probe ends the check without authenticating. The proof vector is pinned in `ws_auth_handshake_wire_corpus.json` for both the Erlang and the Rust implementation.
+   - **Optional: identity check (BT-5188)** — a client that knows the workspace's port-file nonce (the second line of `~/.beamtalk/workspaces/<id>/port`) sends `{"type":"identify","challenge":"<16-256 bytes, fresh random hex>"}` first. The server replies `{"type":"identity","proof":"<hex>"}`, where `proof` is the lowercase hex SHA-256 of `beamtalk-workspace-identity\n<nonce>\n<challenge>`, and the connection stays unauthenticated. The client sends its cookie only if the proof matches. This way a process that took over a dead workspace's port never receives the cookie. Every client that knows which workspace it is reaching does this (BT-5731), sharing one rule (`handshake::expected_nonce`): the port file must name the port being dialled and carry a nonce, otherwise the cookie is not sent. The MCP server checks whenever it connects to a workspace by id or through auto-discovery, and its liveness probe ends the check without authenticating. The LSP checks the workspace it discovers for the project. The CLI (`repl`, `transcript`, `workspace stop` and the other `ProtocolClient` callers) finds the workspace whose `cookie` file holds the cookie it was given; the version-exempt `shutdown` surface alone still reaches a port file without any nonce. A node that writes a nonce but predates `identify` rejects the check, and the client does not fall back to a plain `auth` (an impostor could reject `identify` to get the cookie); `workspace stop` then stops it through its pid-verified kill. The VS Code extension re-reads the port file's nonce on every (re)connect. A cookie no local workspace owns (an explicit `--port`/`--cookie`) is sent without the check. The desktop broker attaches over Erlang distribution, whose challenge-response handshake never sends the cookie, so it has no check. The proof vector is pinned in `ws_auth_handshake_wire_corpus.json` for the Erlang, Rust and TypeScript implementations.
 4. **Send auth** — client sends `{"type":"auth","cookie":"<cookie>",...}` as first message (or right after the identity check; fields below)
 5. **Read auth response** — server replies `{"type":"auth_ok"}` on success, or `{"type":"auth_error","message":"..."}` + connection close on failure. A stale toolchain is rejected here (see Version lock).
 6. **Read session-started** — after auth_ok, server sends `{"op":"session-started","session":"<id>"}`
@@ -100,7 +101,7 @@ Every op has an access class (`read`, `execute` or `admin`; the *Access* column 
 | `id` | string | Echoed from request (if provided) |
 | `session` | string | Echoed from request (if provided) |
 | `status` | string[] | Status flags: `["done"]` for final message. Absent on intermediate streaming messages. |
-| `value` | any | Result value (for eval, and the `{value, _}` ops such as nav, browse and tracing) |
+| `value` | any | Result value (for eval, and the `{value, _}` ops such as nav, browse and tracing). A live actor shows its own `printString` override, or `Actor(ClassName, pid)` when it has none, is dead, or does not answer within a short timeout |
 | `value_type` | string | Optional type tag for `value` on `eval` results (BT-4912): one of `string`, `integer`, `float`, `boolean`, `nil`, `symbol`, `character`, `list`, `block`, `actor`, `future`, `class`, `error`, `object` (a tagged value object). Additive: the protocol version stays `2.0`, and servers, ops that do not classify the value, and shapes with no useful tag (a plain Dictionary, a tuple) omit it. It describes the value, not the rendered text, so a user `printString` answering `3.14` is `object`, not `float`. Only the top-level value is tagged; the elements of a `list` are not. Clients that colour or format `value` should prefer the tag and fall back to inspecting `value` when it is absent or unrecognised (the CLI REPL does). |
 | `output` | string | Captured stdout from evaluation (omitted if empty). Present in the final message for backward compatibility. Streaming clients should prefer `out` messages. |
 | `out` | string | Streaming stdout chunk (BT-696). Sent as intermediate messages during eval, before the final `done` message. No `status` field. |
@@ -166,6 +167,23 @@ If the expression produces no stdout, the response is a single message (unchange
                       "hint": "missing: class defaultPort"}],
  "status": ["done"]}
 ```
+
+**Trace mode (`trace: true`):**
+
+With `"trace": true` the reply carries one step per top-level statement, each
+with its source and value, in place of `value`. Output streams as `out` chunks
+exactly as for a plain eval; errors and `Program exit:` replies are unchanged.
+
+```json
+{"op": "eval", "id": "msg-002", "code": "x := 3. x + 1", "trace": true}
+{"id": "msg-002", "steps": [{"src": "x := 3", "value": 3},
+                            {"src": "x + 1", "value": 4}], "status": ["done"]}
+```
+
+The WebSocket handler serves `eval` through the same op handler
+(`beamtalk_repl_ops_eval`, via `beamtalk_repl_ops:dispatch_async/5`) and the
+same encoder as the term path dist-attached clients use, so `trace` and every
+other parameter mean the same on both (BT-5728).
 
 **Interactive input (stdin, BT-698):**
 
@@ -961,7 +979,7 @@ distribution-attached caller never calls it and never sees JSON.
 |----------|-----|
 | `beamtalk_repl_ops:request(Op, Params, SessionPid)` | **The entry point for a distribution-attached caller.** Builds the request and dispatches it; returns an `op_result()`. |
 | `beamtalk_repl_ops:dispatch(Op, Params, Msg, SessionPid)` | What `request/3` calls, and what the WebSocket handlers call with the `protocol_msg()` they decoded from a frame. Not for a remote caller: it needs the `protocol_msg()` record. |
-| `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup` and registers the id; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. A session is not an op: it exists before any op can run in it. |
+| `beamtalk_repl_ops:start_session(SessionId, Meta)` | **Start a session** (BT-5202): the one implementation behind a WebSocket auth and a LiveView mount. Starts the shell under `beamtalk_session_sup`; returns `{ok, SessionPid}` or `{error, #beamtalk_error{}}`. It does **not** register the id in `beamtalk_session_table`, the table `resume`, `close` with a `session` field and `Session withId:` look ids up in: the WebSocket handler inserts that row itself once the session has started (`beamtalk_ws_handler:create_session/3`). Nothing registers a distribution-attached caller's session, so a LiveView session is private to its front (which keeps its own id → pid registry) and those lookups do not find it. A session is not an op: it exists before any op can run in it. |
 | `beamtalk_repl_ops:attach_session(SessionPid, OwnerPid)` | **Attach an owner** (BT-5202): the shell monitors `OwnerPid` and never idles out while one is attached. Returns `ok`, `gone` (the shell stopped first) or `timeout` (a busy shell did not answer in 5 s; it is alive, keep it). |
 | `beamtalk_repl_ops:session_bindings(SessionPid)` | **Read the live bindings** (BT-5202): `{ok, #{atom() => term()}}` or `{error, #beamtalk_error{}}`. A term-only API, not a wire op (BT-2369 removed the `bindings` op; other surfaces read them with `eval`). |
 | `beamtalk_repl_ops:render(Kind, Term)` | The one rendering function: display text for a live term or an error (see below). |
@@ -997,9 +1015,9 @@ the client to the `protocol_msg()` record. It is gone.
 
 `flush` takes at most one of `class`, `file` or `kind` (two is `invalid_argument`), or a `selector` (a method selector such as `increment` or `at:put:`, with or without a leading `#`) that scopes the flush to that method's entries in every class, or in one class when combined with `class` (BT-5297); a `selector` with `file` or `kind` is `invalid_argument`. It also takes `confirm_destructive`; the destructive tier is applied only for a boolean `true`, and any other value is `invalid_argument`. A scope param must be a non-empty String: `""` is `invalid_argument`, never read as "no scope" (BT-5206). `kind` is one of five `ChangeEntry` kinds: `new-class`, `remove-method`, `remove-class`, `rename-class` or `rename-method` (a leading `#` and quotes, as in `#'new-class'`, are accepted); any other name is `invalid_argument`. The result is a `FlushResult` summary (`flushed`, `files`, `skipped`, `conflicts`): a client that gets a non-empty `conflicts` list shows the conflicts, not a success, because those files were not written. The CLI REPL's `:flush [<Class>|#kind|#selector|<Class>>>#selector|#{ #file => "path" }]` and `:flush-destructive` send this operation, as the MCP `flush` tool and the LiveView "Save All to Disk" button do. `save-method` takes an optional `side` (`instance`, the default, or `class`; anything else is `invalid_argument`), and a `source` whose header says `class` is refused unless `side` is `class`, so a class-side method is never installed on the instance side (BT-5421). `save-method` and `save-class` take optional `author` and `author_kind` (`human` | `agent`) for the ChangeLog audit trail (ADR 0082); the MCP tools send `agent`, and a request that names none is recorded as the connection's own (`repl`, `human`). The `{value, Map}` of both also carries `warnings` (a list of texts) when the change went live but its ChangeLog entry could not be recorded, so `flush` will not write it.
 
-**Git ops (BT-5205).** `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit` and `git-revert-file` run system `git` in the project root (never through a shell; pathspecs are literal), and see and touch the project only (BT-5727). When the project is a subdirectory of a larger repository (a monorepo), `git-status` and `git-log` report only the project, every path in and out is relative to the project root, and `git-commit` is refused (`invalid_argument`, naming the paths) while a change outside the project is staged. Whole-repository scope is not offered; use git directly for the rest of the repository. A `path` must be relative to the project root, with no `..` segment, no NUL byte, not empty, and inside the project root once symlinks are followed (case-insensitively on a case-insensitive file system); `git-diff` and `git-revert-file` also take only a path `git-status` reports. Anything else is `invalid_argument` and git is not started. `reload-file` takes the same project-relative path, resolved against the project root (not the node's working directory) under the same check. `git-status` answers `{branch, upstream, ahead, behind, files: [{path, index, worktree}], truncated}` (at most 5000 files); `git-diff` `{path, worktree, staged, truncated}` (at most 1 MiB per side, valid UTF-8); `git-log` takes an optional positive `count` (default 20, capped at 500) and answers `{commits: [{sha, short_sha, subject, author, ts}], limit}`; `git-stage`, `git-unstage` and `git-revert-file` answer `{path}`; `git-commit` takes `message` (a String, at most 64 KiB) and answers `{committed: true}`.
+**Git ops (BT-5205).** `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit` and `git-revert-file` run system `git` in the project root (never through a shell; pathspecs are literal), and see and touch the project only (BT-5727). When the project is a subdirectory of a larger repository (a monorepo), `git-status` and `git-log` report only the project, every path in and out is relative to the project root, and `git-commit` is refused (`invalid_argument`, naming the paths) while a change outside the project is staged. Whole-repository scope is not offered; use git directly for the rest of the repository. A `path` must be relative to the project root, with no `..` segment, no NUL byte, not empty, and inside the project root once symlinks are followed (case-insensitively on a case-insensitive file system); `git-diff` and `git-revert-file` also take only a path `git-status` reports. Anything else is `invalid_argument` and git is not started. `reload-file` takes the same project-relative path, resolved against the project root (not the node's working directory) under the same check. `git-status` answers `{branch, upstream, ahead, behind, files: [{path, index, worktree}], truncated}` (at most 5000 files); `git-diff` `{path, worktree, staged, truncated}` (at most 1 MiB per side, valid UTF-8); `git-log` takes an optional positive `count` (default 20, capped at 500) and answers `{commits: [{sha, short_sha, subject, author, ts}], limit}`; `git-stage`, `git-unstage` and `git-revert-file` answer `{path}`; `git-commit` takes `message` (a String, at most 64 KiB) and answers `{committed: true}`. The work is bounded too (BT-5728): git is stopped once a diff side passes 1 MiB or status output passes 8 MiB (a cut status sets `truncated`; the output of a mutating op past 8 MiB is dropped while git runs on; any other git output past 8 MiB is an error), and all the git calls of one op share a single 30 s deadline. A mutating op (`git-stage`, `git-unstage`, `git-commit`, `git-revert-file`) gives its git command 25 s past that deadline, so a commit hook has room to finish and the op still ends within 55 s, under LiveView's 60 s wait. A hook still running then is stopped, and can leave `.git/index.lock` behind.
 
-**Process navigation (BT-5205).** `children` takes `supervisor` and answers `{children: [Row], truncated}` (at most 500 rows); a row is `{label, className, kind, pid, registeredName, childCount, isSupervisor, handle}`, where `handle` is `null` for a foreign or restarting child and otherwise `{kind: "supervisor" | "actor", class, pid}` on the wire (a client attached over Erlang distribution receives the live `{beamtalk_supervisor | beamtalk_object, Class, Module, Pid}` term instead). `process-info` takes `pid` and answers `{pid, alive, status, message_queue_len, memory, reductions}`; a dead pid is `{pid, alive: false}`. A pid param (`supervisor`, `pid`, and `actor` for `inspect`, `kill`, `pid-stats`) is the node-local text `<0.123.0>` or, over distribution, the live pid.
+**Process navigation (BT-5205).** `children` takes `supervisor` and answers `{children: [Row], truncated}` (at most 500 rows, and only those rows are built); a row is `{label, className, kind, pid, registeredName, childCount, isSupervisor, handle}`, where `handle` is `null` for a foreign or restarting child and otherwise `{kind: "supervisor" | "actor", class, pid}` on the wire (a client attached over Erlang distribution receives the live `{beamtalk_supervisor | beamtalk_object, Class, Module, Pid}` term instead). `process-info` takes `pid` and answers `{pid, alive, status, message_queue_len, memory, reductions}`; a dead pid is `{pid, alive: false}`. A pid param (`supervisor`, `pid`, and `actor` for `inspect`, `kill`, `pid-stats`) is the node-local text `<0.123.0>` or, over distribution, the live pid.
 
 Every op returns one of these tagged terms. The tag and the arity are the
 contract; the table gives the shape per operation family.
@@ -1009,12 +1027,12 @@ contract; the table gives the shape per operation family.
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
-| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, pid}`; the wire carries `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
-| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file` | `{loaded, Classes, Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
-| Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries}` · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
+| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id}`: every session under `beamtalk_session_sup`, a LiveView one included; the wire carries the same `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
+| Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
+| Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
 | Process navigation | `children`, `process-info` | `{children, #{children, truncated}}` (rows keep a live `handle` over distribution; `encode/2` sends its stable id) · `{value, #{pid, alive, ...}}` |
-| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, map()}` · `{value, JsonValue}` |
+| Developer reads | `complete`, `erlang-complete`, `hover`, `erlang-help`, `diagnostics`, `describe`, `methods`, `inherited-methods`, `list-classes`, `show-codegen`, `test`, `test-all`, `list-tests`, `load-tests` | `{completions, [binary()]}` · `{docs, binary()}` · `{diagnostics, [map()]}` · `{describe, Ops, Versions}` · `{methods, Methods, StateVars}` · `{inherited_methods, Methods}` · `{class_list, [ClassInfo]}` · `{codegen, CoreErlang, Warnings}` · `{test_results, TestResult}` · `{value, JsonValue}` |
 | Browse and navigation | `browse-*`, `nav-query`, `nav-symbols`, `reload-findings`, `export-traces` | `{value, JsonValue}` |
 
 The complete tag table is in `beamtalk_repl_ops`'s module doc and `op_result()`
@@ -1027,6 +1045,48 @@ type. Three rules hold across families:
   lists, binaries, numbers, booleans, `null`); it is the same value the WebSocket
   frame carries, with no inspect-string round trip.
 * `Output` is captured stdout as a `binary()`; `Warnings` is a list.
+
+#### Inner shapes
+
+The tag and arity say which term an op returns; this table says what is inside
+the maps a client pattern-matches: `SessionMeta`, `ActorMeta`, `LoadedClass`,
+`TestResult` and its `TestEntry` rows (the LiveView front matches `ActorMeta`'s
+`class` and `pid_text`, and reads every `TestResult` and `TestEntry` key below).
+Keys are atoms. A key whose *Present* column starts with "always" is in every
+map of that shape; any other key is present only in the case the row names. A
+client ignores a key it does not know. Where the wire differs, the row says so.
+
+`beamtalk_repl_op_term_contract_tests:inner_shapes_match_doc_test_/0` reads this
+table and checks live replies from `request/3` against it: every key a reply
+carries is listed, every "always" key is present, every listed key occurs, and
+every value has the listed type.
+
+<!-- term-shapes:begin -->
+| Shape | Key | Type | Present |
+|-------|-----|------|---------|
+| `SessionMeta` | `id` | `binary()` | always: the protocol session id (see `start_session/2` above for which ids `resume` accepts) |
+| `ActorMeta` | `pid` | `pid()` | always: the live pid; the wire sends it as text |
+| `ActorMeta` | `class` | `atom()` | always |
+| `ActorMeta` | `module` | `atom()` | always: the class's backing module, `undefined` when the class is not loaded |
+| `ActorMeta` | `spawned_at` | `integer() \| null` | always: seconds since the epoch, `null` for an actor that never wrote a start time (a `native:` actor) |
+| `ActorMeta` | `system` | `boolean()` | always: `true` for an actor the runtime started (`Transcript`); the wire carries the key only when `true` |
+| `ActorMeta` | `pid_text` | `binary()` | always: the pid as the workspace node prints it (`<0.123.0>`); not on the wire, whose `pid` is this text |
+| `LoadedClass` | `name` | `string()` | always: a charlist; the wire's `classes` list carries it as a string |
+| `LoadedClass` | `superclass` | `string()` | always: a charlist; not on the wire |
+| `TestResult` | `'$beamtalk_class'` | `'TestResult'` | always: the value-object tag; not on the wire |
+| `TestResult` | `total` | `non_neg_integer()` | always |
+| `TestResult` | `passed` | `non_neg_integer()` | always |
+| `TestResult` | `failed` | `non_neg_integer()` | always |
+| `TestResult` | `skipped` | `non_neg_integer()` | always |
+| `TestResult` | `duration` | `float()` | always: seconds |
+| `TestResult` | `tests` | `[TestEntry]` | always |
+| `TestEntry` | `name` | `atom()` | always: the test selector (the class name for the synthetic entry of a class whose test worker crashed) |
+| `TestEntry` | `class` | `atom()` | for a test method's entry; absent on the synthetic entry of a crashed class worker |
+| `TestEntry` | `status` | `pass \| fail \| skip` | always; the wire sends it as a string |
+| `TestEntry` | `error` | `binary()` | when `status` is `fail`: the failure message |
+| `TestEntry` | `frames` | `[map()]` | when a failing test method's stack was captured; not on the wire |
+| `TestEntry` | `reason` | `binary() \| {beamtalk_string, binary()}` | when `status` is `skip`: the skip reason. A `skip:` sent from Beamtalk currently gives the tagged form, holding the reason's `printString` (quotes included), and the wire then carries that tuple's `~tp` text; this is a known bug (BT-5806), not the contract, so a client accepts both forms until it is fixed |
+<!-- term-shapes:end -->
 
 ### Errors
 
@@ -1072,9 +1132,9 @@ The remote helpers LiveView used before (`beamtalk_repl_protocol:decode/get_para
 ### What is stable and what is internal
 
 **Stable:** the `request/3` signature and its flat-params rule; the result tags and
-arities above; the `#beamtalk_error{}` tag, field order and the `kind`
-discriminator; the `render/2` modes; the live-pid guarantee for `Value` and
-`inspect`.
+arities above, and the keys, types and presence of the inner shapes; the
+`#beamtalk_error{}` tag, field order and the `kind` discriminator; the `render/2`
+modes; the live-pid guarantee for `Value` and `inspect`.
 
 **Internal, do not depend on it:** `dispatch/4`'s `protocol_msg()` argument; the
 op handler modules (`beamtalk_repl_ops_*`) and their `handle_term/4`; `details`

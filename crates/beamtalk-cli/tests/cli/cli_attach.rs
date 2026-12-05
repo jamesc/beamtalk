@@ -89,3 +89,16 @@ fn attach_port_conflicts_with_positional_name() {
         .failure()
         .stderr(contains("cannot be used with").or(contains("conflicts")));
 }
+
+/// BT-5733: `workspace attach --help` states the binding scope (each shell
+/// has its own session, ADR 0081) and points to `Workspace bind:as:` for
+/// sharing a value between shells.
+#[test]
+fn attach_help_states_binding_scope_and_bind_as_bt_5733() {
+    cli_common::beamtalk()
+        .args(["workspace", "attach", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("this shell has its own session"))
+        .stdout(contains("Workspace bind: x as: #name"));
+}

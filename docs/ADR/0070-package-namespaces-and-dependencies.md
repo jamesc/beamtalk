@@ -149,6 +149,14 @@ This applies only to classes that are actually **referenced** in the depending p
 
 Stdlib class names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.) are reserved. A dependency that exports a class with a stdlib name triggers a compile error when depended upon — this extends the existing stdlib shadowing protection (ADR 0031, BT-738).
 
+**Project class vs. dependency class (BT-5786, amendment for owner review).** A class the depending package defines itself must not share its name with a class any dependency (direct or transitive) exports. The runtime class registry is keyed by bare class name, so whichever module loads last would silently replace the other — for the project's code and for the dependency's own references alike. Like the stdlib reservation, this is checked **eagerly** at build time and is an error, whether or not the name is referenced: the clash exists as soon as both classes load.
+
+```text
+error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+   = help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+```
+
 ### 4. Qualified Names: `package@Class`
 
 When a collision exists (or for explicitness), classes can be referenced by their package-qualified name using the `@` separator:

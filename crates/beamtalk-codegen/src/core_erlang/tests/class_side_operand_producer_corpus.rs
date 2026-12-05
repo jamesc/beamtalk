@@ -5,7 +5,8 @@
 //!
 //! `self take: ([n > 0] whileTrue: [n := n - 1])` in a class method failed `erlc`
 //! with an unbound `_nN`, the verifier silent. A class-side self-send (like a
-//! class-variable write) is bound in an ordered `let` of its own to pin its order
+//! class-variable write, since removed by ADR 0153) is bound in an ordered `let`
+//! of its own to pin its order
 //! against its siblings (`class_method_prelude_producer`, ADR 0130). Only a
 //! write's value was sequenced ahead of that `let`; a send's arguments were
 //! compiled inside it, so a loop, fold, conditional or exception construct there
@@ -52,8 +53,7 @@ const PRODUCERS: &[&str] = &[
 
 /// Where the producer sits (`PROD`): the arguments of a self-send of every arity
 /// and nesting, around a sibling that reads `n`, inside a binary operand, as an
-/// assignment's value, as a class-variable write's value (class-side only),
-/// as an argument of a send to the class by name, and in an arm and a loop body
+/// assignment's value, as an argument of a send to the class by name, and in an arm and a loop body
 /// frame of its own (followed by a read of `n` in that frame). (A class-side closure that
 /// writes an outer local is a structured rejection, BT-3743.)
 ///
@@ -296,7 +296,7 @@ fn class_side_operand_producers_report_the_pre_fix_lowering() {
 }
 
 /// BT-4014: over every class-side row, at every position (nested sends, the
-/// arm and loop-body frames, the class-variable writes), the pre-fix
+/// arm and loop-body frames), the pre-fix
 /// lowering ([`Fault::ClassSendOperandsInPlace`]) is never a silent
 /// miscompile: either some verifier check reports it, or its output still
 /// compiles through `erlc`. A frame body checks its own statements

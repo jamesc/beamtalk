@@ -908,6 +908,99 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     );
 }
 
+/// BT-5783: the tarball is the same release as the directory. An operator
+/// copies `<name>-<vsn>.tar.gz` to a server and unpacks it; before the fix it
+/// held only `erts-*/`, `lib/` and `releases/` (what `systools:make_tar/2`
+/// archives) — no `bin/<name>` launcher, no `vm.args` — so the unpacked
+/// release could not be started.
+#[test]
+fn release_tarball_unpacks_to_the_whole_startable_release_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    make_releasable(project.path());
+    add_exiter_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    // A fresh directory well away from the build, as on a server.
+    let server = tempfile::tempdir().expect("tempdir");
+    let unpacked = server.path().join("app");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    let tarball = project.path().join("cli_subprocess_fixture-0.1.0.tar.gz");
+    tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(&tarball).expect("release tarball"),
+    ))
+    .unpack(&unpacked)
+    .expect("unpack the release tarball");
+
+    for wanted in [
+        "bin/cli_subprocess_fixture",
+        "bin/cli_subprocess_fixture.cmd",
+        "releases/0.1.0/vm.args",
+    ] {
+        assert!(
+            unpacked.join(wanted).is_file(),
+            "the unpacked tarball has no {wanted}"
+        );
+    }
+    // Every file of the release directory is in the tarball, except the two
+    // that describe the build host's directory: `RELEASES` (absolute lib
+    // paths under it) and the output marker.
+    let host_only = [
+        std::path::Path::new("releases").join("RELEASES"),
+        std::path::PathBuf::from(".beamtalk-release"),
+    ];
+    for f in &host_only {
+        assert!(
+            !unpacked.join(f).exists(),
+            "{f:?} must not be in the tarball"
+        );
+    }
+    let missing: Vec<std::path::PathBuf> = walk_files(&output_dir)
+        .into_iter()
+        .filter(|rel| !host_only.contains(rel) && !unpacked.join(rel).is_file())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "files of {output_dir:?} not in the tarball: {missing:#?}"
+    );
+
+    // And the unpacked launcher boots the release.
+    let out = isolated_launcher(&unpacked, "cli_subprocess_fixture", "t5783")
+        .args(["eval", "Exiter run"])
+        .output()
+        .expect("spawn the unpacked bin/<name> eval");
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "eval from the unpacked tarball: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Every regular file under `root`, relative to it.
+fn walk_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path.strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+    }
+    files
+}
+
 /// Add a `Quitter` actor and a `Trigger` entry class (BT-3634): `Trigger
 /// exitFromActor` makes the actor call `Program exit: 3`; `Trigger haltNode`
 /// makes it call `System halt: 4`.
@@ -1599,7 +1692,7 @@ fn release_output_in_place_after_stop_test() {
     let name = "cli_subprocess_fixture";
     let cookie = format!("bt5381_test_cookie_{}", std::process::id());
     let node = format!("bt5381_node_{}", std::process::id());
-    let epmd = PrivateEpmd::new();
+    let epmd = cli_common::PrivateEpmd::new();
     let epmd_port = epmd.0.to_string();
     let path = path_without_epmd();
     let mut env: Vec<(&str, &std::ffi::OsStr)> = vec![("ERL_EPMD_PORT", epmd_port.as_ref())];
@@ -1708,38 +1801,6 @@ fn write_tls_optfiles(dir: &std::path::Path) {
     assert!(status.success(), "writing the TLS option files failed");
 }
 
-/// An epmd port for one test, and on drop a kill request to whatever epmd
-/// listens there. epmd honours it only once no node is registered, so the
-/// request is retried briefly (a stopped node's registration closes a moment
-/// later), and an epmd that is still there afterwards is reported.
-struct PrivateEpmd(u16);
-impl PrivateEpmd {
-    fn new() -> Self {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("pick a free port");
-        Self(listener.local_addr().expect("local addr").port())
-    }
-}
-impl Drop for PrivateEpmd {
-    fn drop(&mut self) {
-        use std::io::{Read, Write};
-        for _ in 0..50 {
-            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.0)) else {
-                return; // nothing listening: no epmd was started, or it is gone
-            };
-            // EPMD_KILL_REQ: a 2-byte length, then 'k'; epmd answers OK or NO.
-            let mut reply = [0u8; 2];
-            if stream.write_all(&[0, 1, b'k']).is_ok()
-                && stream.read_exact(&mut reply).is_ok()
-                && &reply == b"OK"
-            {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: wait for the stopped node to deregister
-        }
-        eprintln!("warning: the test's epmd on port {} did not stop", self.0);
-    }
-}
-
 /// BT-5233 (ADR 0126 amendment D2): with `RELEASE_DISTRIBUTION=tls` the
 /// launcher refuses to start when the option file is missing or leaves out
 /// `verify_peer` on either side or `fail_if_no_peer_cert`, each with an
@@ -1764,7 +1825,7 @@ fn release_launcher_tls_distribution_opt_in_test() {
     // follows the interface, so the test runs its own epmd on a private port
     // and stops it at the end: the host's shared epmd is never widened.
     let interface = if cfg!(unix) { "0.0.0.0" } else { "127.0.0.1" };
-    let epmd = PrivateEpmd::new();
+    let epmd = cli_common::PrivateEpmd::new();
     let epmd_port = epmd.0.to_string();
     let tls_env = |optfile: &std::path::Path| -> Vec<(&'static str, std::ffi::OsString)> {
         vec![

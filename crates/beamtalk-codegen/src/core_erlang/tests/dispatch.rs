@@ -3734,7 +3734,8 @@ fn test_bt2276_class_methods_wrong_arity_block_rejected_table() {
 /// A well-formed `classMethods:` value compiles. A computed (non-block) value cannot have
 /// its arity checked at compile time, so it must NOT be rejected — its arity is validated at
 /// registration time (`beamtalk_class_builder`). A correct literal block lowers to a
-/// class-method fun that, per ADR 0130 §3, takes no `ClassVars` parameter.
+/// class-method fun that takes no `ClassVars` parameter (a class has no state
+/// of its own, ADR 0153).
 #[test]
 fn test_bt2276_class_methods_accepted_values_compile_table() {
     // (label, source, must contain, must not contain)

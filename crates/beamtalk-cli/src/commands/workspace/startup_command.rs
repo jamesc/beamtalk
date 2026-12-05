@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 
 use crate::commands::cookie_env;
 
-use beamtalk_cli::repl_startup::{BeamPaths, beam_pa_args, pa_args};
+use beamtalk_cli::repl_startup::{BeamPaths, ErlSpawnDir, beam_pa_args, pa_args};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -88,7 +88,14 @@ pub(super) fn build_detached_node_command(
     // Add extra code paths (e.g. package ebin from auto-compile)
     cmd.args(pa_args(extra_code_paths));
 
-    cmd.arg("-eval").arg(cookie_env::restore_then(eval_cmd));
+    // BT-5756: the node is spawned outside the project and moves into it
+    // first thing, so an epmd it starts does not hold the project directory
+    // open on Windows (`ErlSpawnDir`).
+    let spawn_dir = ErlSpawnDir::for_project(project_root);
+    cmd.arg("-eval").arg(cookie_env::restore_then(&format!(
+        "{}{eval_cmd}",
+        spawn_dir.enter_fragment()
+    )));
 
     // Security: clear inherited environment, then allowlist only required vars.
     // Prevents leaking AWS_*, DATABASE_URL, SSH_AUTH_SOCK, etc.
@@ -160,7 +167,7 @@ pub(super) fn build_detached_node_command(
         }
     }
 
-    cmd.current_dir(project_root)
+    cmd.current_dir(spawn_dir.cwd())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -178,16 +185,23 @@ pub(super) fn build_detached_node_command(
     // Security: set umask and create new session for proper daemon behavior
     #[cfg(unix)]
     {
-        // SAFETY: setsid() and umask() are async-signal-safe per POSIX.
-        // They are safe to call in pre_exec (between fork and exec).
+        // Computed here, in the parent: listing `/dev/fd` allocates, which
+        // the forked child must not do.
+        let highest_fd = highest_open_fd();
+        // SAFETY: setsid(), umask() and fcntl() are async-signal-safe per
+        // POSIX, and getrlimit() is a plain system call that does not
+        // allocate. They are safe to call in pre_exec (between fork and exec).
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 // Restrictive umask: workspace files are owner-only (0077)
                 libc::umask(0o077);
                 // New session: fully detach from controlling terminal.
                 // Note: -detached already calls setsid() internally; this is
                 // harmless (returns EPERM) but we need pre_exec for umask anyway.
                 libc::setsid();
+                // BT-5739: the node outlives this CLI, so it must not keep
+                // any descriptor the CLI inherited from its caller.
+                mark_inherited_fds_cloexec(highest_fd);
                 Ok(())
             });
         }
@@ -207,6 +221,84 @@ pub(super) fn build_detached_node_command(
     cookie_home.apply_cleared(&mut cmd);
 
     cmd
+}
+
+/// Descriptor numbers [`mark_inherited_fds_cloexec`] checks at least, in
+/// the child, whatever the parent saw: up to the descriptor limit, capped.
+#[cfg(unix)]
+const FD_SCAN_CAP: libc::c_int = 65_536;
+
+/// The highest file descriptor open in this process when the command is
+/// built, so an inherited descriptor above [`FD_SCAN_CAP`] is still marked.
+///
+/// Reads the live descriptor table (`/proc/self/fd` on Linux, `/dev/fd`
+/// elsewhere; on macOS `/dev/fd` is the live fdescfs). Returns 2 when the
+/// listing cannot be read or shows nothing above stderr (a static devfs
+/// `/dev/fd` lists only 0-2); the child's own limit-based bound covers that.
+#[cfg(unix)]
+fn highest_open_fd() -> libc::c_int {
+    let dir = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<libc::c_int>().ok())
+                .max()
+        })
+        .unwrap_or(2)
+}
+
+/// The soft `RLIMIT_NOFILE`, capped at [`FD_SCAN_CAP`]: no descriptor can be
+/// opened at or above the soft limit, so this bounds any descriptor another
+/// thread opened after [`highest_open_fd`] ran. Called in the forked child:
+/// `getrlimit` is a plain system call and does not allocate.
+#[cfg(unix)]
+fn fd_limit_in_child() -> libc::c_int {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only to `lim`, which is a valid rlimit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+        return FD_SCAN_CAP;
+    }
+    libc::c_int::try_from(lim.rlim_cur).map_or(FD_SCAN_CAP, |n| n.min(FD_SCAN_CAP))
+}
+
+/// Mark every descriptor from 3 up close-on-exec, so the detached node starts
+/// with only stdin, stdout and stderr (BT-5739). The bound is the larger of
+/// `highest_fd` (what the parent saw open) and [`fd_limit_in_child`], taken
+/// in the child after the fork, so a pipe another thread opened in between,
+/// not yet close-on-exec, is covered too.
+///
+/// A descriptor this CLI inherited without `FD_CLOEXEC` would otherwise stay
+/// open in the node for its whole life. The case that hung macOS CI: the
+/// caller's `Command::output()` stdout pipe. On macOS Rust's std creates a
+/// pipe with `pipe()` and sets `FD_CLOEXEC` in a second call, so another
+/// thread's concurrent spawn can inherit the write end. When that spawn is
+/// `workspace create --background`, the node held the write end and the
+/// caller's `output()` never saw EOF until the node stopped.
+///
+/// Marks the descriptors rather than closing them: std's exec-error pipe
+/// (already close-on-exec) must stay usable if the exec fails. Runs in the
+/// forked child, so it calls only `getrlimit` and `fcntl`, neither of which
+/// allocates or takes a lock; on a
+/// descriptor that is not open `fcntl` fails with `EBADF`, which is ignored.
+#[cfg(unix)]
+fn mark_inherited_fds_cloexec(highest_fd: libc::c_int) {
+    for fd in 3..=highest_fd.max(fd_limit_in_child() - 1) {
+        // SAFETY: fcntl on any integer is defined; an unopened fd is EBADF.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 && flags & libc::FD_CLOEXEC == 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
 }
 
 /// Variables a node started with `caller_env` still does not inherit: they
@@ -279,6 +371,51 @@ mod tests {
             &tmp,
             caller_env,
         )
+    }
+
+    /// BT-5756 / BT-5757 (uat repl.startup EBUSY on Windows): the node is not
+    /// spawned in the project, so an epmd it starts (which keeps the spawn's
+    /// cwd on Windows and outlives the node) does not hold the project
+    /// directory; the node moves into the project before anything else.
+    #[test]
+    fn node_is_spawned_outside_the_project_and_enters_it_at_boot() {
+        let project = tempfile::TempDir::new().unwrap();
+        let beam_dir = project.path().join("beam");
+        let paths = beamtalk_cli::repl_startup::beam_paths(&beam_dir);
+        let cmd = build_detached_node_command(
+            "test_node@localhost",
+            &cookie_env::CookieHome::new("test-cookie").unwrap(),
+            &paths,
+            &[],
+            "ok.",
+            project.path(),
+            false,
+        );
+        let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
+        assert!(
+            !cwd.starts_with(project.path()),
+            "erl must not be spawned inside the project: {}",
+            cwd.display()
+        );
+        assert_eq!(
+            cwd.parent(),
+            None,
+            "spawned at a filesystem root: {}",
+            cwd.display()
+        );
+        let eval = cmd
+            .get_args()
+            .skip_while(|a| *a != OsStr::new("-eval"))
+            .nth(1)
+            .expect("an -eval argument")
+            .to_string_lossy()
+            .into_owned();
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(project.path());
+        assert!(
+            !enter.enter_fragment().is_empty()
+                && eval.contains(&format!("{}ok.", enter.enter_fragment())),
+            "the node must enter the project before its startup code: {eval}"
+        );
     }
 
     /// BT-5389 (uat J3): `beamtalk run .` starts its service in a node that
@@ -392,9 +529,16 @@ mod tests {
             args.contains(&OsStr::new("-eval")),
             "must include -eval arg"
         );
+        // The home restore, then the move into the project (BT-5756), then
+        // the eval command.
+        let enter = beamtalk_cli::repl_startup::ErlSpawnDir::for_project(&std::env::temp_dir());
+        let expected = format!(
+            "beamtalk_cookie_home:restore(), {}ok.",
+            enter.enter_fragment()
+        );
         assert!(
-            args.contains(&OsStr::new("beamtalk_cookie_home:restore(), ok.")),
-            "must include the eval command, prefixed by the home restore"
+            args.contains(&OsStr::new(&expected)),
+            "must include the eval command, prefixed by the home restore: {args:?}"
         );
     }
 

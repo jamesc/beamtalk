@@ -514,7 +514,16 @@ EUnit tests for the Erlang runtime modules.
 ```bash
 just test-runtime                              # every suite (what CI runs)
 cd runtime && rebar3 eunit --module=beamtalk_actor_tests   # one suite
+# a two-node suite (beamtalk_dist_*, beamtalk_node_tests, ...) needs a private epmd:
+cd runtime && ERL_EPMD_PORT=4373 rebar3 eunit --module=beamtalk_dist_wire_tests
 ```
+
+**Two-node suites use a private epmd (BT-5729).** `beamtalk_dist_test_helper`
+refuses to make the test node distributed on the host's shared epmd port
+(4369), so a test run neither registers in nor depends on the epmd every other
+Erlang node uses. `just test-runtime`, `just coverage-runtime` and `just
+test-isolation` set `ERL_EPMD_PORT` (default 4373, `BEAMTALK_TEST_EPMD_PORT`
+picks another); set it yourself when running one of those suites directly.
 
 **Every suite runs — the test set is generated (BT-3896).** `just test-runtime`,
 `just coverage-runtime` and CI run a bare `rebar3 eunit` (no `--app`), which
@@ -1030,7 +1039,7 @@ agent must add each one.
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
-| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
 
 `uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
@@ -1162,18 +1171,79 @@ number that goes stale. Shape and relative speed are stable and shown below:
 | **BUnit tests** | **`find stdlib/test -maxdepth 1 -name '*.bt' \| wc -l`** | **—** | **Language features (TestCase classes)** |
 | E2E tests | `find tests/repl-protocol/cases -name '*.btscript' \| wc -l` | ~50s | REPL/workspace integration |
 
-### Cross-Repo Package Tests
+### Acceptance gate (beamtalk-uat)
 
-The [cross-repo workflow](../../.github/workflows/cross-repo.yml) tests first-party packages that have been extracted to their own repositories (per [ADR 0073](../ADR/0073-package-distribution-and-discovery.md)). It builds the compiler from source, then checks out and tests each package against it.
+[beamtalk-uat](https://github.com/jamesc/beamtalk-uat) is the external acceptance gate
+([ADR 0154](../ADR/0154-uat-external-acceptance-gate-for-full-environments.md)). Every
+suite above builds from the commit it tests and asks "is the code right?". uat installs
+the **published** bundle and asks "does the shipped thing work for a user?".
 
-**Runs on:** push to main + nightly schedule (7am UTC)
+**The user-only rule (ADR 0154 § 1).** A uat test may use only what a user has: the
+bundle for its target installed the documented way (`install.sh`, or the Windows zip
+plus `PATH`), an Erlang/OTP the user installs themselves within `otp-support.toml`'s
+window, the IDE archive, `.vsix` and image, the public registry and package
+repositories, documented commands, flags and environment variables, and the OS's own
+tools. It never checks out beamtalk source, sets an undocumented variable or calls an
+internal function. A test that needs one is a finding (a `docs` Bug or a missing
+feature), not a reason to reach into the repo.
 
-**Current packages tested:**
-- [`beamtalk-http`](https://github.com/jamesc/beamtalk-http) — HTTP client and server
+**What it tests** (ADR 0154 § 5–§ 8):
 
-**Adding a new package:** Add a new job to `cross-repo.yml` following the `beamtalk-http` job as a template. Each job checks out the compiler, builds it, installs the binary, then checks out and tests the package.
+- **Layer 1 contracts:** one file per CLI command: flags, exit codes, stream routing,
+  file-system effects and Zod-validated `--format json`.
+- **Journeys:** J1 install, J2 project lifecycle, J3 an app on a registry package,
+  J4 releases (including TLS), J5 clusters, J6 live development (REPL, MCP, LSP),
+  J7 the LiveView IDE, J8 upgrades, J10 workspaces, and **J9 downstream canaries**:
+  every package in the [registry index](https://github.com/jamesc/beamtalk-registry),
+  beamtalk-http included, built and tested at its latest tag and default branch, once
+  as a consumer and once with `--warnings-as-errors`.
+- **Adversarial:** path traversal, injection, signals and atomic writes, locks,
+  concurrency and hot reload, exhaustion and corrupt state, and a malicious registry.
+- **User-level performance:** see [benchmarks.md](benchmarks.md#where-benchmarks-live).
 
-**Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds this canary on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); the cross-repo job doesn't set it, so `Test beamtalk-http` is a plain `beamtalk test` with no retry wrapper.
+J9, J3 and the malicious-registry tests run third-party code, so they run only in
+uat's isolated `j9.yml` jobs (no token permissions, no secrets).
+
+**When it runs:**
+
+| Run | Toolchain | What | Result |
+|-----|-----------|------|--------|
+| `edge-fast.yml` | each edge publish (a newer edge cancels the run in flight) | the `@fast` set (contracts, J1, J2, J4) on linux | uat's Actions run |
+| `edge-hourly.yml` | the latest edge, hourly, only if edge moved | J9 (linux, 4 shards), J3, J6 | `uat/edge/<version>` status on the merged commit |
+| `edge-hourly-macos.yml` | the latest macOS edge build, hourly, only if it changed | the `@fast` set on macos-arm64 | uat's Actions run |
+| `gate.yml` nightly | the nightly | every layer on every target; J9 on linux | `uat/nightly/<version>` status |
+| `gate.yml` release candidate | the candidate | every layer on every target; J9 on linux | `uat/release/<version>` status and the `uat-gate` dispatch that `promote.yml` acts on |
+| `gate.yml` weekly | `latest` | the gate again; J9 on every target (linux, both macOS, Windows) | uat's Actions run |
+| `post-promotion.yml` | the release `promote.yml` just made `latest` | J1 unflagged, the documented install, on every target | a priority-2 Bug on a red |
+| `uat-pr.yml` (here, `ci:uat` label) | the PR's linux bundle | contracts, J2, J4, `@fast` adversarial | an informational check on the PR |
+
+**Where results appear.** On beamtalk commits, as `uat/<channel>/<version>` commit
+statuses (display only, except that a release candidate's result gates promotion). A
+red is triaged by uat's `triage.yml`, which files a Linear `BT` Bug by failure class
+(`toolchain`, `performance`, `security`, `docs`), or files in the package's own repo
+for a J9 `downstream` red with a `BT` Bug linking it. `harness` reds are uat issues.
+Only `blocking` tests count toward a result; `incubating` and `advisory` reds are
+filed but never block.
+
+**How it relates to the in-repo suites.** The in-repo suites stay the place to pin a
+behaviour precisely and fast, before merge. uat does not re-assert at finer grain what
+a fast in-repo test already pins. It covers what lies between the source tree and the
+user: packaging and `install.sh`, the archive layout, the user's own OTP, release-build
+settings, the registry index, the separately released IDE and editor extension, and
+the satellite packages' own builds. A uat red that an in-repo test could have caught
+should come with that in-repo test in the fix.
+
+#### `cross-repo.yml` (until J9 retires it)
+
+The [cross-repo workflow](../../.github/workflows/cross-repo.yml) still builds the
+compiler from source on every push to main and daily at 7am UTC, then builds and tests
+[`beamtalk-http`](https://github.com/jamesc/beamtalk-http)'s default branch with it.
+J9 covers the same package from the latest published edge bundle, hourly (so one run
+can span several merges), and ADR 0154 retires this workflow once J9 has covered
+beamtalk-http in the hourly edge run for a week with no gaps (BT-5312). Don't add new packages to it: publish them to the registry, and J9
+picks them up with no edit.
+
+**Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds this canary (and J9) on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); neither the cross-repo job nor J9 sets it.
 
 ---
 

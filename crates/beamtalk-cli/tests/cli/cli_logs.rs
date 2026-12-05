@@ -6,9 +6,9 @@
 //! `logs` is a pure file-reading command. Most tests here cover the
 //! resolution/validation surface reachable without a live node: missing
 //! workspace, unknown workspace name, and invalid `--level`/`--format`
-//! argument values. Two go further: a closed-stdout test that writes a log
-//! file by hand, and `logs_of_a_freshly_started_workspace_are_not_empty`
-//! (BT-5507), which starts a real BEAM node and stops it on drop.
+//! argument values. Others go further: a closed-stdout test that writes a log
+//! file by hand, and the BT-5507 and BT-5739 tests, which start real BEAM
+//! nodes and stop them on drop.
 
 use crate::cli_common;
 
@@ -362,5 +362,94 @@ fn logs_after_create_background_see_startup_lines_under_parallel_load() {
         failures.len(),
         PARALLEL * ROUNDS,
         failures.join("\n")
+    );
+}
+
+/// BT-5739 regression: the detached workspace node must not keep a
+/// descriptor that `workspace create --background` inherited from its caller.
+///
+/// The hang it fixes: on macOS Rust's std creates a pipe with `pipe()` and
+/// sets `FD_CLOEXEC` in a second call, so in
+/// `logs_after_create_background_see_startup_lines_under_parallel_load` one
+/// thread's `create` could inherit another thread's `output()` stdout pipe.
+/// The node it started then held that pipe's write end, so the other thread's
+/// `output()` waited for an EOF that came only when the node stopped, after
+/// all threads had joined: a deadlock, killed by nextest's 600 s timeout.
+///
+/// This test leaks the write end on purpose (any platform), so the mechanism
+/// is deterministic: once `create` has exited and this process has dropped
+/// its copy, the read end must see EOF while the node is still running.
+#[cfg(unix)]
+#[test]
+fn detached_node_does_not_hold_descriptors_inherited_by_create() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+
+    let root = tempfile::tempdir().expect("root tempdir");
+    let env = IsolatedEnv::new(root.path());
+    let project = new_isolated_project(&env, root.path());
+    let name = format!("logs-fd-{}", std::process::id());
+    let _stop = StopWorkspaceOnDrop {
+        env: &env,
+        project: project.clone(),
+        name: name.clone(),
+    };
+
+    let (mut reader, writer) = std::io::pipe().expect("pipe");
+    let writer_fd = writer.as_raw_fd();
+    // Make the write end inheritable in the `create` child only, as the macOS
+    // race leaves it; in this process it stays close-on-exec, so no other
+    // test's child (under a threaded `cargo test`) can pick it up.
+    let mut create = cli_common::beamtalk_std();
+    create
+        .current_dir(&project)
+        .envs(env.vars.iter().cloned())
+        .args(["workspace", "create", &name, "--background"]);
+    // SAFETY: the closure calls only fcntl, which is async-signal-safe.
+    unsafe {
+        create.pre_exec(move || {
+            if libc::fcntl(writer_fd, libc::F_SETFD, 0) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+    let created = create.output().expect("run create");
+    assert!(
+        created.status.success(),
+        "create --background failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    drop(writer);
+
+    // Read on a thread so a held pipe fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut sink = Vec::new();
+        let _ = tx.send(reader.read_to_end(&mut sink).map(|_| ()));
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap_or_else(|e| {
+            panic!(
+                "no EOF 20 s after `create --background` exited ({e}): the detached \
+                 node '{name}' holds the pipe its launcher inherited (BT-5739)"
+            )
+        })
+        .expect("read inherited pipe");
+
+    // The node must still be up: EOF has to come from the node not holding
+    // the pipe, not from the node having died.
+    let status = env
+        .command(&project)
+        .args(["workspace", "status", &name])
+        .output()
+        .expect("run status");
+    let stdout = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        stdout.contains("Status:    running"),
+        "workspace '{name}' should still be running; status stdout: {stdout}; stderr: {}",
+        String::from_utf8_lossy(&status.stderr)
     );
 }

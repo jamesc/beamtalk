@@ -1,0 +1,36 @@
+# Runtime modules the distribution tests exercise only indirectly (BT-5729).
+#
+# `scripts/ci/check-cluster-gate.sh` collects every `beamtalk_*` module that
+# runtime/apps/*/test/beamtalk_dist_*_tests.erl and examples/cluster call by
+# name. The modules below are on the same paths but are reached only through
+# other runtime modules, so the scan cannot see them. Each one must be matched
+# by a glob in ci.yml's `cluster=` filter like the scanned ones.
+#
+# A module the tests also name directly does not belong here (the check fails
+# on it): of BT-5729's list, beamtalk_telemetry, beamtalk_version,
+# beamtalk_release, beamtalk_release_shapes, beamtalk_dist_tls and
+# beamtalk_dist_address are scanned, so only the rest are listed.
+#
+# One module name per line; `#` starts a comment. Add a module here when a
+# change to it could break the three-node run (`just test-cluster`) but no
+# distribution test names it.
+
+# Bounded waits on a peer's reply: remote spawn and `Node` calls
+# (beamtalk_actor_start, beamtalk_node), the BT-5192 partition fix.
+beamtalk_bounded
+
+# Bounded stop of a local or remote actor (beamtalk_actor, beamtalk_actor_send,
+# beamtalk_supervisor).
+beamtalk_stop
+
+# Unregistration of a class process when it stops: every class the tests
+# start on a peer (beamtalk_object_class:start/2) is torn down through it.
+beamtalk_object_class_teardown
+
+# Starts pg and registers the stub classes on every node the runtime
+# application starts on, peers included.
+beamtalk_bootstrap
+
+# Class crash recovery; class processes are node-local (BT-5192, BT-5729) and
+# re-adopted from the node-local class group.
+beamtalk_class_monitor

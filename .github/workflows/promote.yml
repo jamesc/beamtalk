@@ -20,8 +20,9 @@
 #   * `run_id` is a completed, successful gate.yml run on uat's main, started
 #     by a repository_dispatch, for this exact version;
 #   * that run's own record of what it tested, the manifest.json in its
-#     `beamtalk-artifact-<run_id>-<attempt>` artifact (uat's resolve job hashes
-#     every asset it downloads), names this tag, version, sha and image and
+#     `beamtalk-manifest-<run_id>-<attempt>` artifact (or, for a run from before
+#     beamtalk-uat #109, its `beamtalk-artifact-<run_id>-<attempt>` bundle; uat's
+#     resolve job hashes every asset it downloads), names this tag, version, sha and image and
 #     exactly the payload's asset hashes (BT-5713). The payload only points at
 #     the run; the run's manifest is what the release is held to;
 #   * `rc-<sha>` resolves to `ide_image` (skipped when it is null);
@@ -54,12 +55,12 @@
 # through the same Environment approval, and the reason is appended to the
 # release notes.
 #
-# Nothing here publishes unless the repository variable RELEASE_PUBLISH_MODE is
-# exactly `promote`; scripts/ci/publish-mode.sh is its one parser (BT-5714).
-# When it is `legacy` (an explicit opt-in), release.yml's `interim-*` jobs
-# publish on the tag push instead and this run does nothing. Unset, empty or
-# any other value fails the run. The owner sets the variable once the
-# Environment exists (docs/development/releasing.md § Promotion).
+# This is the only publish path for a release: release.yml's `interim-*` jobs
+# and the `legacy` mode that ran them are gone (BT-5394). Nothing here
+# publishes unless the repository variable RELEASE_PUBLISH_MODE is exactly
+# `promote`; scripts/ci/publish-mode.sh is its one parser (BT-5714). Unset,
+# empty or any other value (`legacy` included) fails the run, so the variable
+# is the owner's kill switch (docs/development/releasing.md § Promotion).
 #
 # Related: release.yml, release-vscode.yml, liveview-docker.yml,
 #          liveview-release.yml, desktop-release.yml, scripts/ci/promote_verify.py
@@ -100,16 +101,14 @@ permissions: {}
 
 jobs:
   # The one place promote.yml reads RELEASE_PUBLISH_MODE. `promote` lets
-  # verify run; `legacy` means release.yml already published on the tag push,
-  # so promoting here too would publish twice; anything else (unset, empty,
-  # misspelt) fails here with the accepted values (fail closed, BT-5714).
+  # verify run; anything else (unset, empty, misspelt, the removed `legacy`)
+  # fails here with the accepted value (fail closed, BT-5714), and file-bug
+  # files it.
   publish-mode:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-    outputs:
-      mode: ${{ steps.mode.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,23 +117,16 @@ jobs:
           persist-credentials: false
 
       - name: Read RELEASE_PUBLISH_MODE
-        id: mode
         env:
           RELEASE_PUBLISH_MODE: ${{ vars.RELEASE_PUBLISH_MODE }}
-        run: |
-          set -euo pipefail
-          mode="$(scripts/ci/publish-mode.sh)"
-          if [ "${mode}" = legacy ]; then
-            echo "::notice::RELEASE_PUBLISH_MODE is 'legacy' (explicit opt-in): release.yml's interim jobs publish this release without the uat gate, so promote.yml does nothing (docs/development/releasing.md)."
-          fi
+        run: scripts/ci/publish-mode.sh
 
   # ─── Verify every claim in the dispatch ─────────────────────────────────
   verify:
     needs: publish-mode
-    if: ${{ needs.publish-mode.outputs.mode == 'promote' }}
     runs-on: ubuntu-24.04
-    # The Gate run's resolve artifact holds every tested asset, so its manifest
-    # costs one more download of the release's bytes on top of the re-hash.
+    # The Gate run's manifest is a few KB (beamtalk-manifest-*); only a run from
+    # before beamtalk-uat #109 costs a download of its whole resolve bundle.
     timeout-minutes: 45
     permissions:
       contents: read # read the release and download its assets
@@ -293,7 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${MODE_RESULT}" = failure ]; then
-            REFUSAL='["RELEASE_PUBLISH_MODE is unset or not an accepted value (promote | legacy), so nothing was promoted. The owner sets it, then re-runs this Promote run (docs/development/releasing.md)."]'
+            REFUSAL='["RELEASE_PUBLISH_MODE is unset or not exactly promote, so nothing was promoted. The owner sets it, then re-runs this Promote run (docs/development/releasing.md)."]'
           fi
           # The verifier died before recording a refusal: say so, not nothing.
           printf '%s' "${REFUSAL:-[\"promote.yml failed before the verifier recorded its reasons; see the run\"]}" > refusal.json

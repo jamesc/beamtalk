@@ -396,6 +396,7 @@ fn collect_lint_diagnostics_with_stdlib_flag(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamtalk_core::source_analysis::{DiagnosticCategory, Severity};
 
     #[test]
     fn expect_type_suppresses_dnu_hint_in_lint() {
@@ -627,10 +628,11 @@ mod tests {
     }
 
     #[test]
-    fn expect_all_not_stale_with_cross_file_actor_class() {
+    fn expect_all_keeps_cross_file_actor_new_error() {
         // When cross-file class info tells lint that MyActor is an Actor,
-        // `@expect all` on `MyActor new` should not be stale — the
-        // instantiation_error diagnostic is emitted.
+        // `MyActor new` is an ActorNew error. `@expect all` cannot remove an
+        // error (BT-5725): the error stays, and the directive is reported as
+        // unable to suppress it, not as stale.
         let actor_source = "Actor subclass: MyActor\n  run => 42\n";
         let actor_tokens = lex_with_eof(actor_source);
         let (actor_module, _) = parse(actor_tokens);
@@ -655,10 +657,20 @@ mod tests {
             },
         )
         .0;
-        let stale = diags.iter().any(|d| d.message.contains("stale @expect"));
         assert!(
-            !stale,
-            "@expect all should not be stale when cross-file Actor class info is provided, got: {diags:?}"
+            diags.iter().any(|d| d.severity == Severity::Error
+                && d.category == Some(DiagnosticCategory::ActorNew)),
+            "the ActorNew error must survive `@expect all`, got: {diags:?}"
+        );
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.starts_with("@expect cannot suppress an error")),
+            "expected the cannot-suppress warning, got: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.message.contains("stale @expect")),
+            "got: {diags:?}"
         );
     }
 

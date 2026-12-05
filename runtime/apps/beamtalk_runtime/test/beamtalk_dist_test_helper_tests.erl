@@ -150,3 +150,29 @@ accept_loop() ->
         {initial_call, {_, accept_loop, _}} <- [process_info(P, initial_call)]
     ],
     Accept.
+
+%% BT-5729: two-node tests use a private epmd, never the host's shared 4369,
+%% and every peer is started on the same private port.
+private_epmd_port_test_() ->
+    [
+        ?_assertEqual(4373, beamtalk_dist_test_helper:epmd_port_from({ok, [["4373"]]})),
+        ?_assertError(
+            {shared_epmd_port, _}, beamtalk_dist_test_helper:epmd_port_from({ok, [["4369"]]})
+        ),
+        ?_assertError({shared_epmd_port, _}, beamtalk_dist_test_helper:epmd_port_from(error))
+    ].
+
+peer_uses_the_private_epmd_port_test_() ->
+    {timeout, 90, fun() ->
+        Port = beamtalk_dist_test_helper:epmd_port(),
+        ?assertNotEqual(4369, Port),
+        {ok, Peer, PeerNode} = beamtalk_dist_test_helper:start_peer("bt5729_epmd"),
+        try
+            %% `erl` may list it twice (from ERL_EPMD_PORT and from the
+            %% argument the harness passes); every entry is the private port.
+            {ok, Args} = rpc:call(PeerNode, init, get_argument, [epmd_port], 10000),
+            ?assertEqual([[integer_to_list(Port)]], lists:usort(Args))
+        after
+            beamtalk_dist_test_helper:stop_peer(Peer)
+        end
+    end}.

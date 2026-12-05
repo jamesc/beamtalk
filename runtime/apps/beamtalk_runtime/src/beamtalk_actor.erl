@@ -113,6 +113,7 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 | self spawn/spawnWith: | safe_spawn/2, unlinked (or linked if inside a `withClassMethod:` supervisor factory) | Class method | Yes |
 | self spawnAs:/spawnWith:as: | safe_spawn_named/5, unlinked after (or stays linked, same exception) | Class method | Yes |
 | withName: supervisor child | beamtalk_supervisor:start_actor_child/3 → beamtalk_actor_registry:spawnAs/3 | Supervised | Yes |
+| withName:scope: #global supervisor child | beamtalk_supervisor:start_global_child/4 → beamtalk_actor_registry:spawnAsGlobal/3 | Supervised | Yes |
 | Supervisor child (unnamed, plain spawn/spawnWith:) | beamtalk_supervisor:start_actor_child/2 → gen_server:start_link → init/1 | Supervised | Yes |
 | withClassMethod: supervisor child | start_child_via_class_method/4 → factory's `self spawn`/`spawnWith:`/`spawnAs:`/`spawnWith:as:` → safe_spawn/2 or safe_spawn_named/5, linked | Supervised | Yes |
 
@@ -355,6 +356,7 @@ decode/encode helpers and the pending-action helpers.
     normalize_stop_reason/1,
     request_continuation/4,
     stop_timeout_type_error/1,
+    stop_outcome/4,
     sync_stop/4
 ]).
 
@@ -716,7 +718,7 @@ cast_send(Ref, Selector, Args) when ?IS_PROXY_REF(Ref) ->
             case beamtalk_actor_send:resolve_proxy(Ref) of
                 {ok, Pid} -> cast_send(Pid, Selector, Args);
                 undefined -> ok;
-                {node_down, _Node} -> ok
+                {unreachable, _Node, _Failure} -> ok
             end
     end;
 cast_send(ActorPid, Selector, Args) ->
@@ -897,13 +899,9 @@ for a failed stop (`beamtalk_actor_send:lifecycle_exit_error/3`: `node_down`,
 """.
 -spec sync_stop(pid(), term(), timeout(), atom()) -> ok.
 sync_stop(ActorPid, Reason, Timeout, Selector) ->
-    case stop_actor(ActorPid, Reason, Timeout) of
-        ok ->
-            ok;
-        {exit, Other} ->
-            beamtalk_exception_handler:reraise(
-                beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)
-            )
+    case stop_outcome(ActorPid, Reason, Timeout, Selector) of
+        {ok, ok} -> ok;
+        {error, Error} -> beamtalk_exception_handler:reraise(Error)
     end.
 
 -doc """
@@ -912,15 +910,26 @@ it with the same structured error `sync_stop/4` raises.
 """.
 -spec async_stop(pid(), term(), timeout(), atom(), pid()) -> ok.
 async_stop(ActorPid, Reason, Timeout, Selector, FuturePid) ->
-    case stop_actor(ActorPid, Reason, Timeout) of
-        ok ->
-            beamtalk_future:resolve(FuturePid, ok);
-        {exit, Other} ->
-            beamtalk_future:reject(
-                FuturePid, beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)
-            )
+    case stop_outcome(ActorPid, Reason, Timeout, Selector) of
+        {ok, ok} -> beamtalk_future:resolve(FuturePid, ok);
+        {error, Error} -> beamtalk_future:reject(FuturePid, Error)
     end,
     ok.
+
+-doc """
+stop_actor/3 as `{ok, ok}`, or `{error, Error}` with the structured error for
+a failed stop (`beamtalk_actor_send:lifecycle_exit_error/3`: `node_down`,
+`timeout` or `actor_dead`). Shared by `sync_stop/4`, `async_stop/5` and the
+off-sender async stop of a remote actor (BT-5729).
+""".
+-spec stop_outcome(pid(), term(), timeout(), atom()) -> {ok, ok} | {error, #beamtalk_error{}}.
+stop_outcome(ActorPid, Reason, Timeout, Selector) ->
+    case stop_actor(ActorPid, Reason, Timeout) of
+        ok ->
+            {ok, ok};
+        {exit, Other} ->
+            {error, beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)}
+    end.
 
 -doc "Whether `Timeout` is a valid `gen_server:stop/3` timeout.".
 -spec is_stop_timeout(term()) -> boolean().

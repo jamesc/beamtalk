@@ -9,7 +9,7 @@
 //! - Abstract class instantiation
 //! - Actor `new` vs `spawn` usage
 //! - Field name validation in `new:` maps
-//! - Class variable access
+//! - `self.x` in a class method (a class has no slots, ADR 0153)
 //! - Stdlib name shadowing
 //! - Value type slot assignment
 //! - Cast on value types

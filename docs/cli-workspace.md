@@ -54,7 +54,10 @@ Options:
           - unresponsive: The node's process is alive but not answering; `stop --force` kills it
 
       --project <PROJECT>
-          Only show workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
+          Only show workspaces whose project path or ID contains this substring (case-insensitive). A path to an existing directory, such as `.`, names the project that contains it: the nearest enclosing directory with a `beamtalk.toml` or `.beamtalk`, else the directory itself
+
+      --nested
+          With a directory `--project`, also match every project at or below that directory, not only the project that contains it
 
   -h, --help
           Print help (see a summary with '-h')
@@ -107,6 +110,8 @@ Options:
       --cookie <COOKIE>  Erlang cookie for authentication (required with --port)
       --no-color         Disable colored output (also respects `NO_COLOR` environment variable)
   -h, --help             Print help
+
+Bindings: this shell has its own session, so `x := ...` stays here. To share a value with other shells, use `Workspace bind: x as: #name`.
 ```
 
 ## `beamtalk workspace transcript`
@@ -198,7 +203,10 @@ Options:
           Increase logging verbosity (-v: debug, -vv+: trace)
 
       --project <PROJECT>
-          Only prune workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
+          Only prune workspaces whose project path or ID contains this substring (case-insensitive). A path to an existing directory, such as `.`, names the project that contains it: the nearest enclosing directory with a `beamtalk.toml` or `.beamtalk`, else the directory itself. A path that does not exist is an error
+
+      --nested
+          With a directory `--project`, also prune every project at or below that directory, not only the project that contains it
 
   -h, --help
           Print help (see a summary with '-h')

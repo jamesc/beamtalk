@@ -84,7 +84,7 @@ if defined RELEASE_NODE (
 
 rem BT-5077: reject a RELEASE_COOKIE containing whitespace, quotes or
 rem backslashes (see :export_cookie below), exactly as launcher.sh's
-rem `export_cookie` does. Delayed
+rem `check_cookie` does. Delayed
 rem expansion only, for the same reason as the RELEASE_NODE check above: the
 rem value is never expanded where cmd.exe tokenizes operators. Each
 rem character is stripped with a substitution and the result compared with
@@ -111,7 +111,29 @@ if "!RELEASE_COOKIE:~0,1!"=="-" goto :cookie_dash
 if "!RELEASE_COOKIE:~0,1!"=="+" goto :cookie_dash
 rem `set /p "=..."` (export_cookie) cannot write a value starting with `=`.
 if "!RELEASE_COOKIE:~0,1!"=="=" goto :cookie_equals
+rem BT-5744: OTP's `auth` turns the cookie file into an atom, which holds at
+rem most 255 characters; a longer cookie crashes the node at boot (and the
+rem crash report prints it). A 256th character means it is too long.
+if not "!RELEASE_COOKIE:~255,1!"=="" goto :cookie_long
+rem BT-5769: OTP's `auth` accepts only printable ASCII in the cookie file;
+rem anything else fails at boot ("Bad characters in cookie"). Each of the at
+rem most 255 characters is compared with `==` (exact, unlike the
+rem case-insensitive `!VAR:x=!` substitution, which can fold a non-ASCII
+rem letter such as U+0131 onto an ASCII one) against every printable ASCII
+rem character the checks above still allow, in :cookie_char_check, which
+rem returns at the first match. The list is written with `^!` and `^^`
+rem (delayed expansion turns them into `!` and `^`) and `%%`.
+set "CK_ALLOWED=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789^!#$%%&()*+,-./:;<=>?@[]^^_`{|}~"
+set "CK_BAD="
+for /l %%I in (0,1,254) do if not defined CK_BAD if not "!RELEASE_COOKIE:~%%I,1!"=="" call :cookie_char_check %%I
+if defined CK_BAD goto :cookie_not_ascii
 goto :cookie_ok
+:cookie_not_ascii
+echo error: RELEASE_COOKIE must contain only printable ASCII characters 1>&2
+exit /b 2
+:cookie_long
+echo error: RELEASE_COOKIE must be at most 255 characters 1>&2
+exit /b 2
 :cookie_dash
 echo error: RELEASE_COOKIE must not start with '-' or '+' 1>&2
 exit /b 2
@@ -119,6 +141,12 @@ exit /b 2
 echo error: RELEASE_COOKIE must not start with '=' on Windows 1>&2
 exit /b 2
 :cookie_ok
+rem BT-5769: CK_CHECK holds a copy of the cookie. :export_cookie unsets
+rem RELEASE_COOKIE so that no process erl starts inherits it; clear the
+rem copy and the other check helpers for the same reason.
+set "CK_CHECK="
+set "CK_ALLOWED="
+set "CK_BAD="
 
 set "VERB=%~1"
 if "%VERB%"=="" set "VERB=foreground"
@@ -132,6 +160,13 @@ if /I "%VERB%"=="eval" goto :eval
 if /I "%VERB%"=="rpc" goto :rpc
 if /I "%VERB%"=="version" goto :version
 goto :usage
+
+rem BT-5769: sets CK_BAD unless the cookie character at the index passed in is one of
+rem CK_ALLOWED (exact `==`); `goto :eof` returns at the first match.
+:cookie_char_check
+for /l %%J in (0,1,90) do if "!RELEASE_COOKIE:~%1,1!"=="!CK_ALLOWED:~%%J,1!" goto :eof
+set "CK_BAD=1"
+goto :eof
 
 :check_otp_window
 if /I not "%USING_HOST_ERTS%"=="true" exit /b 0

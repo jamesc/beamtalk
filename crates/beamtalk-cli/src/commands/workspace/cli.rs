@@ -30,10 +30,16 @@ pub enum WorkspaceCommand {
         status: Option<super::lifecycle::WorkspaceStatus>,
 
         /// Only show workspaces whose project path or ID contains this substring
-        /// (case-insensitive). A relative path such as `.` is resolved to the
-        /// directory it names
+        /// (case-insensitive). A path to an existing directory, such as `.`,
+        /// names the project that contains it: the nearest enclosing directory
+        /// with a `beamtalk.toml` or `.beamtalk`, else the directory itself
         #[arg(long)]
         project: Option<String>,
+
+        /// With a directory `--project`, also match every project at or below
+        /// that directory, not only the project that contains it
+        #[arg(long, requires = "project")]
+        nested: bool,
     },
 
     /// Stop a running workspace
@@ -53,6 +59,7 @@ pub enum WorkspaceCommand {
     },
 
     /// Attach a REPL to a running workspace (without starting one)
+    #[command(after_help = attach::BINDING_SCOPE_NOTE)]
     Attach {
         /// Workspace name or ID (default: current project's workspace)
         name: Option<String>,
@@ -149,10 +156,17 @@ pub enum WorkspaceCommand {
         dry_run: bool,
 
         /// Only prune workspaces whose project path or ID contains this
-        /// substring (case-insensitive). A relative path such as `.` is
-        /// resolved to the directory it names
+        /// substring (case-insensitive). A path to an existing directory,
+        /// such as `.`, names the project that contains it: the nearest
+        /// enclosing directory with a `beamtalk.toml` or `.beamtalk`, else the
+        /// directory itself. A path that does not exist is an error
         #[arg(long)]
         project: Option<String>,
+
+        /// With a directory `--project`, also prune every project at or below
+        /// that directory, not only the project that contains it
+        #[arg(long, requires = "project")]
+        nested: bool,
     },
 }
 
@@ -163,13 +177,19 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             format,
             status,
             project,
+            nested,
         } => run_list(
             format == crate::commands::OutputFormat::Json,
             status,
             project.as_deref(),
+            nested,
         ),
         WorkspaceCommand::Stop { name, force } => stop_workspace(name.as_deref(), force),
-        WorkspaceCommand::Prune { dry_run, project } => run_prune(dry_run, project.as_deref()),
+        WorkspaceCommand::Prune {
+            dry_run,
+            project,
+            nested,
+        } => run_prune(dry_run, project.as_deref(), nested),
         WorkspaceCommand::Status { name } => run_status(name.as_deref()),
         WorkspaceCommand::Attach {
             name,
@@ -246,23 +266,45 @@ fn display_project_path(path: &std::path::Path, max_width: usize) -> String {
 
 /// Apply the `--status`/`--project` filters to a workspace listing.
 ///
-/// The project filter is a case-insensitive substring matched against the
-/// project path or workspace ID.
+/// The project filter is parsed by
+/// [`ProjectFilter::parse`](super::lifecycle::ProjectFilter::parse).
+/// Returns the matching rows, and how many more a single-project directory
+/// filter would match with `--nested` (BT-5731).
 fn apply_list_filters(
     workspaces: Vec<super::lifecycle::WorkspaceSummary>,
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
     project_filter: Option<&str>,
-) -> Vec<super::lifecycle::WorkspaceSummary> {
-    let project_filter = project_filter.map(super::lifecycle::ProjectFilter::parse);
-    workspaces
+    nested: bool,
+) -> Result<(Vec<super::lifecycle::WorkspaceSummary>, usize)> {
+    let project_filter = project_filter
+        .map(|raw| super::lifecycle::ProjectFilter::parse(raw, nested, false))
+        .transpose()?;
+    let widened = project_filter
+        .as_ref()
+        .and_then(super::lifecycle::ProjectFilter::widened);
+    let (shown, hidden): (Vec<_>, Vec<_>) = workspaces
         .into_iter()
         .filter(|ws| status_filter.is_none_or(|wanted| ws.status == wanted))
-        .filter(|ws| {
+        .partition(|ws| {
             project_filter
                 .as_ref()
                 .is_none_or(|filter| ws.matches_project_filter(filter))
-        })
-        .collect()
+        });
+    let only_with_nested = widened.map_or(0, |w| {
+        hidden
+            .iter()
+            .filter(|ws| ws.matches_project_filter(&w))
+            .count()
+    });
+    Ok((shown, only_with_nested))
+}
+
+/// The hint printed when a directory `--project` matched nothing but
+/// `--nested` would have matched `count` workspaces.
+fn nested_hint(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!("{count} workspace(s) of projects below that directory match with --nested.")
+    })
 }
 
 /// One rendered row of the `workspace list` table.
@@ -439,22 +481,27 @@ fn print_list_table(mut rows: Vec<ListRow>, total: usize) {
 /// List all workspaces with formatted output.
 ///
 /// `status_filter` is validated by clap (`running`/`stopped`/`stale`/`unresponsive`,
-/// case-insensitive);
-/// `project_filter` is a case-insensitive substring matched against the
-/// project path or workspace ID. Both filters also apply to `--format json` output
-/// so scripts can use them too.
+/// case-insensitive); `project_filter` (with `nested`) is parsed by
+/// [`ProjectFilter::parse`](super::lifecycle::ProjectFilter::parse). Both
+/// filters also apply to `--format json` output so scripts can use them too.
 fn run_list(
     json: bool,
     status_filter: Option<super::lifecycle::WorkspaceStatus>,
     project_filter: Option<&str>,
+    nested: bool,
 ) -> Result<()> {
     let listing = list_workspaces()?;
+    let total = listing.workspaces.len();
+    let (workspaces, only_with_nested) =
+        apply_list_filters(listing.workspaces, status_filter, project_filter, nested)?;
     // A workspace whose metadata.json cannot be read is never skipped
     // silently (BT-5787): warn on stderr, naming the file, with the hint
     // `workspace status` gives, and keep listing the rest. `--project`
     // narrows the warnings as it narrows the rows; `--status` cannot (an
     // unreadable workspace's status is not shown).
-    let filter = project_filter.map(super::lifecycle::ProjectFilter::parse);
+    let filter = project_filter
+        .map(|raw| super::lifecycle::ProjectFilter::parse(raw, nested, false))
+        .transpose()?;
     let unreadable: Vec<_> = listing
         .unreadable
         .iter()
@@ -464,9 +511,6 @@ fn run_list(
         eprintln!("{}", ws.warning());
     }
     let unreadable = unreadable.len();
-    let workspaces = listing.workspaces;
-    let total = workspaces.len();
-    let workspaces = apply_list_filters(workspaces, status_filter, project_filter);
 
     if json {
         let output = serde_json::to_string_pretty(&workspaces)
@@ -484,6 +528,9 @@ fn run_list(
             println!("Start a REPL to create one: beamtalk repl");
         } else {
             println!("No workspaces match the given filters ({total} total).");
+            if let Some(hint) = nested_hint(only_with_nested) {
+                println!("{hint}");
+            }
         }
         return Ok(());
     }
@@ -502,11 +549,14 @@ fn run_list(
 }
 
 /// Delete on-disk state for stopped workspaces.
-fn run_prune(dry_run: bool, project_filter: Option<&str>) -> Result<()> {
-    let report = super::prune_workspaces(dry_run, project_filter)?;
+fn run_prune(dry_run: bool, project_filter: Option<&str>, nested: bool) -> Result<()> {
+    let report = super::prune_workspaces(dry_run, project_filter, nested)?;
 
     if report.removed.is_empty() && report.failed.is_empty() {
         println!("Nothing to prune.");
+        if let Some(hint) = nested_hint(report.only_with_nested) {
+            println!("{hint}");
+        }
     } else {
         for id in &report.removed {
             let note = if report.removed_unreadable.contains(id) {
@@ -765,14 +815,16 @@ mod tests {
         let name = format!("run-list-test-{}", std::process::id());
         run_create(&name).expect("seed workspace should be created");
 
-        run_list(false, None, None).expect("table output should succeed");
-        run_list(true, None, None).expect("json output should succeed");
+        run_list(false, None, None, false).expect("table output should succeed");
+        run_list(true, None, None, false).expect("json output should succeed");
         // Filters that match / don't match the seeded workspace.
-        run_list(false, Some(ListStatus::Stopped), None).expect("status filter should succeed");
-        run_list(false, None, Some(&name)).expect("project filter should succeed");
-        run_list(false, None, Some("no-such-project-xyz"))
+        run_list(false, Some(ListStatus::Stopped), None, false)
+            .expect("status filter should succeed");
+        run_list(false, None, Some(&name), false).expect("project filter should succeed");
+        run_list(false, None, Some("no-such-project-xyz"), false)
             .expect("non-matching filter should succeed with empty table");
-        run_list(true, Some(ListStatus::Running), None).expect("json with filter should succeed");
+        run_list(true, Some(ListStatus::Running), None, false)
+            .expect("json with filter should succeed");
     }
 
     /// The KIND column only renders when workspace and release rows are
@@ -847,14 +899,14 @@ mod tests {
         // `listener` is held to end of scope: keeps the port accepting.
 
         // Dry run reports but deletes nothing.
-        run_prune(true, None).expect("dry run should succeed");
+        run_prune(true, None, false).expect("dry run should succeed");
         assert!(
             workspace_exists(&stopped).unwrap(),
             "dry run must not delete the stopped workspace"
         );
 
         // Scoped to the stopped one by --project: running is out of scope.
-        run_prune(false, Some("prune-stopped")).expect("scoped prune should succeed");
+        run_prune(false, Some("prune-stopped"), false).expect("scoped prune should succeed");
         assert!(
             !workspace_exists(&stopped).unwrap(),
             "stopped workspace should be pruned"
@@ -865,7 +917,7 @@ mod tests {
         );
 
         // Nothing left to prune now except the running workspace.
-        run_prune(false, None).expect("second prune should succeed");
+        run_prune(false, None, false).expect("second prune should succeed");
         assert!(
             workspace_exists(&running).unwrap(),
             "running workspace must survive an unscoped prune too"
@@ -939,7 +991,7 @@ mod tests {
             WorkspaceStatus::Stale
         );
         assert_eq!(WorkspaceStatus::Stale.to_string(), "stale");
-        run_list(false, Some(WorkspaceStatus::Stale), None).expect("--status stale filters");
+        run_list(false, Some(WorkspaceStatus::Stale), None, false).expect("--status stale filters");
         // `--status` is a clap value enum: the new values parse, any case.
         assert_eq!(
             <WorkspaceStatus as clap::ValueEnum>::from_str("STALE", true),
@@ -949,9 +1001,9 @@ mod tests {
             <WorkspaceStatus as clap::ValueEnum>::from_str("unresponsive", true),
             Ok(WorkspaceStatus::Unresponsive)
         );
-        run_list(false, None, None).expect("table with a stale row prints");
+        run_list(false, None, None, false).expect("table with a stale row prints");
 
-        run_prune(false, Some("stale-killed")).expect("prune");
+        run_prune(false, Some("stale-killed"), false).expect("prune");
         assert!(
             !workspace_exists(&stale).unwrap(),
             "prune removes a stale workspace"
@@ -999,7 +1051,7 @@ mod tests {
             workspace_status(Some(&hung)).unwrap().status,
             WorkspaceStatus::Unresponsive
         );
-        run_prune(false, Some("hung-")).expect("prune");
+        run_prune(false, Some("hung-"), false).expect("prune");
         assert!(
             workspace_exists(&hung).unwrap(),
             "prune spares a hung node's workspace"
@@ -1019,67 +1071,121 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// BT-5423: `--project .` names the current directory's project, like
-    /// `--project "$PWD"`; stored project paths are canonical and absolute,
-    /// so the relative `.` never matched as a substring.
+    /// BT-5423, BT-5731: a directory `--project` names the project that
+    /// contains it — the same walk up to `beamtalk.toml` a workspace records
+    /// its project with — and matches that project only, from its root or a
+    /// subdirectory. A parent of several projects matches none of them
+    /// unless `--nested` is given. `list` and `prune` share this filter.
     #[test]
-    fn project_filter_dot_matches_the_current_directory_project() {
+    fn project_filter_names_the_enclosing_project() {
         use super::super::lifecycle::{
             ProjectFilter, WorkspaceKind, WorkspaceStatus, WorkspaceSummary,
         };
 
-        let cwd = beamtalk_core::paths::canonicalize(std::env::current_dir().unwrap()).unwrap();
-        let here = WorkspaceSummary {
-            workspace_id: "here".to_string(),
-            project_path: Some(cwd.clone()),
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let parent = beamtalk_core::paths::canonicalize(tmp.path()).expect("canonical");
+        let project = |name: &str| {
+            let root = parent.join(name);
+            std::fs::create_dir_all(root.join("src").join("deep")).expect("dirs");
+            std::fs::write(
+                root.join("beamtalk.toml"),
+                format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+            )
+            .expect("manifest");
+            root
+        };
+        let app = project("app");
+        let other = project("other");
+        // `/u/app` vs `/u/app2`: a string prefix, a different project.
+        let app2 = project("app2");
+        // A project nested inside `app`'s tree is its own project.
+        let inner = app.join("examples").join("inner");
+        std::fs::create_dir_all(&inner).expect("inner");
+        std::fs::write(
+            inner.join("beamtalk.toml"),
+            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("manifest");
+
+        let row = |id: &str, path: &std::path::Path| WorkspaceSummary {
+            workspace_id: id.to_string(),
+            project_path: Some(path.to_path_buf()),
             kind: WorkspaceKind::Workspace,
-            status: WorkspaceStatus::Running,
-            port: Some(1),
-            pid: Some(1),
+            status: WorkspaceStatus::Stopped,
+            port: None,
+            pid: None,
             created_at: Some(0),
         };
-        let elsewhere = WorkspaceSummary {
-            workspace_id: "elsewhere".to_string(),
-            project_path: Some(std::path::PathBuf::from("/no/such/beamtalk/project")),
-            ..here.clone()
+        let rows = vec![
+            row("app", &app),
+            row("app2", &app2),
+            row("other", &other),
+            row("inner", &inner),
+        ];
+        let matched = |dir: &std::path::Path, nested: bool| {
+            let (shown, _) =
+                apply_list_filters(rows.clone(), None, Some(dir.to_str().unwrap()), nested)
+                    .expect("filter");
+            let mut ids: Vec<String> = shown.into_iter().map(|w| w.workspace_id).collect();
+            ids.sort();
+            ids
         };
 
-        // A sibling whose path has the cwd's path as a string prefix
-        // (`/u/app` vs `/u/app2`) is a different project.
-        let mut sibling_path = cwd.clone().into_os_string();
-        sibling_path.push("2");
-        let sibling = WorkspaceSummary {
-            workspace_id: "sibling".to_string(),
-            project_path: Some(std::path::PathBuf::from(sibling_path)),
-            ..here.clone()
-        };
-
-        let shown = apply_list_filters(
-            vec![here.clone(), elsewhere.clone(), sibling],
-            None,
-            Some("."),
-        );
-        let ids: Vec<_> = shown.iter().map(|w| w.workspace_id.as_str()).collect();
-        assert_eq!(ids, ["here"], "--project . selects the cwd's project only");
-
-        let by_pwd = apply_list_filters(vec![here, elsewhere], None, Some(cwd.to_str().unwrap()));
+        assert_eq!(matched(&app, false), ["app"], "from the project root");
         assert_eq!(
-            by_pwd.len(),
-            1,
-            "--project \"$PWD\" agrees with --project ."
+            matched(&app.join("src").join("deep"), false),
+            ["app"],
+            "from a subdirectory: the enclosing project"
+        );
+        assert_eq!(
+            matched(&parent, false),
+            Vec::<String>::new(),
+            "a parent of several projects is not one of them"
+        );
+        assert_eq!(
+            matched(&parent, true),
+            ["app", "app2", "inner", "other"],
+            "--nested matches every project below the directory"
+        );
+        assert_eq!(
+            matched(&app, true),
+            ["app", "inner"],
+            "--nested from a root includes projects nested in it, not a string-prefix sibling"
         );
 
-        assert_eq!(ProjectFilter::parse("."), ProjectFilter::Dir(cwd));
+        assert_eq!(
+            matched(&app.join("src").join("deep"), true),
+            ["app"],
+            "--nested from a subdirectory still includes the enclosing project"
+        );
+        let (_, only_with_nested) =
+            apply_list_filters(rows.clone(), None, Some(parent.to_str().unwrap()), false)
+                .expect("filter");
+        assert_eq!(
+            only_with_nested, 4,
+            "the --nested hint counts what it would add"
+        );
+
+        // `.` resolves against the cwd like "$PWD" does.
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            ProjectFilter::parse(".", false, false).unwrap(),
+            ProjectFilter::parse(cwd.to_str().unwrap(), false, false).unwrap()
+        );
         // A bare word stays a plain case-insensitive substring.
         assert_eq!(
-            ProjectFilter::parse("MyApp"),
+            ProjectFilter::parse("MyApp", false, true).unwrap(),
             ProjectFilter::Substring("myapp".to_string())
         );
-        // A path that does not exist stays as typed.
+        // A path that does not exist stays as typed for `list`, but is an
+        // error for `prune` (strict) and with `--nested`.
         assert_eq!(
-            ProjectFilter::parse("./no-such-dir-xyz"),
+            ProjectFilter::parse("./no-such-dir-xyz", false, false).unwrap(),
             ProjectFilter::Substring("./no-such-dir-xyz".to_string())
         );
+        assert!(ProjectFilter::parse("./no-such-dir-xyz", false, true).is_err());
+        assert!(ProjectFilter::parse("./no-such-dir-xyz", true, false).is_err());
+        assert!(ProjectFilter::parse("myapp", true, false).is_err());
     }
 
     /// Sibling checkouts must stay distinguishable: the table keeps the

@@ -7,8 +7,8 @@
 //!
 //! Shared leaf module (see `architecture-principles.md` § Duplication &
 //! the Shared-Leaf-Module Pattern): the `is_*` classifiers that recognize a
-//! *syntactic* shape of an `Expression` — a field assignment, a class-var
-//! assignment, a self-send that dispatches, a Character-typed receiver, and
+//! *syntactic* shape of an `Expression` — a field assignment, a class-side
+//! effect, a self-send that dispatches, a Character-typed receiver, and
 //! so on. None of these are dispatch-specific; they previously lived in
 //! `dispatch_codegen.rs` only because dispatch was the first (and widest)
 //! caller. "Module X sits below Y in the dependency graph" is not a reason
@@ -698,9 +698,9 @@ impl CoreErlangGenerator {
         is_self_clear_field(&self.shape_ctx(), expr)
     }
 
-    /// See [`is_field_assignment`]. ADR 0130 §3: `false` in a class method,
-    /// where `self.x := v` writes a class variable through a plain expression
-    /// (`generate_field_assignment`) and is never a state-threaded producer.
+    /// See [`is_field_assignment`]. `false` in a class method, where
+    /// `self.x := v` is a compile error (a class has no slots, ADR 0153) and
+    /// never a state-threaded producer.
     pub(super) fn is_field_assignment(&self, expr: &Expression) -> bool {
         !self.in_class_method() && !self.in_cell_closure() && is_field_assignment(expr)
     }

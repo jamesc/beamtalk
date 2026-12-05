@@ -18,7 +18,7 @@ module loading to beamtalk_repl_loader.
 
 -export([
     do_eval/2, do_eval/3,
-    do_eval_trace/2,
+    do_eval_trace/2, do_eval_trace/3,
     do_dispatch/5,
     dispatch_sync/3,
     dispatch_sync/4,
@@ -552,9 +552,24 @@ or `{error, Reason, Output, Warnings, State}' on failure.
     | {script_exit, non_neg_integer(), binary(), [beamtalk_repl_protocol:warning()],
         beamtalk_repl_state:state()}.
 do_eval_trace(Expression, State) ->
-    with_changelog_warnings(fun() -> do_eval_trace_expression(Expression, State) end).
+    do_eval_trace(Expression, State, undefined).
 
-do_eval_trace_expression(Expression, State) ->
+-doc """
+`do_eval_trace/2` with an optional streaming subscriber, which receives the
+eval's output as it is written (as for `do_eval/3`).
+""".
+-spec do_eval_trace(string(), beamtalk_repl_state:state(), pid() | undefined) ->
+    {ok, [{binary(), term()}], binary(), [beamtalk_repl_protocol:warning()],
+        beamtalk_repl_state:state()}
+    | {error, term(), binary(), [beamtalk_repl_protocol:warning()], beamtalk_repl_state:state()}
+    | {script_exit, non_neg_integer(), binary(), [beamtalk_repl_protocol:warning()],
+        beamtalk_repl_state:state()}.
+do_eval_trace(Expression, State, Subscriber) ->
+    with_changelog_warnings(fun() ->
+        do_eval_trace_expression(Expression, State, Subscriber)
+    end).
+
+do_eval_trace_expression(Expression, State, Subscriber) ->
     Counter = beamtalk_repl_state:get_eval_counter(State),
     ModuleName = beamtalk_module_name:repl_eval_module(Counter),
     NewState = beamtalk_repl_state:increment_eval_counter(State),
@@ -569,7 +584,7 @@ do_eval_trace_expression(Expression, State) ->
         {ok, Binary, #{step_assignments := StepAssignments}, Warnings} ->
             case code:load_binary(ModuleName, "", Binary) of
                 {module, ModuleName} ->
-                    CaptureRef = beamtalk_io_capture:start(undefined),
+                    CaptureRef = beamtalk_io_capture:start(Subscriber),
                     EvalResult =
                         try
                             {RawSteps, UpdatedBindings} = apply(ModuleName, eval, [
@@ -1415,10 +1430,9 @@ compiler (release node), or query failure falls back to the raw integer
 (today's display). Non-integers and out-of-range integers skip the query
 entirely.
 
-Lives here (not in `beamtalk_repl_ops_eval`) so both the sync `handle_term`
-path and the async WebSocket eval path (`beamtalk_ws_handler` →
-`beamtalk_repl_shell:eval_async`, which bypasses `handle_term`) share one
-tagging site. Bindings are unaffected: callers store the raw value and tag
+Lives here (not in `beamtalk_repl_ops_eval`) so the sync `handle_term` path
+and the streaming `handle_async` path (`beamtalk_repl_shell:eval_async/4`, which
+returns no value to the op handler) share one tagging site. Bindings are unaffected: callers store the raw value and tag
 only the returned display value.
 
 Known scope boundaries (matching `class` dispatch, which also uses static

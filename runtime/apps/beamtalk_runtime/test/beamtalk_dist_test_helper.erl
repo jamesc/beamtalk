@@ -49,6 +49,8 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 """.
 
 -include_lib("kernel/include/logger.hrl").
+-include("beamtalk_supervisor_internal.hrl").
+-include("beamtalk_supervisor_capacity.hrl").
 
 -export([
     ensure_distribution/0,
@@ -58,8 +60,17 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     stop_peer/1,
     partition/1,
     heal/2,
-    unreachable_pid/1
+    epmd_port/0,
+    epmd_port_from/1,
+    unreachable_pid/1,
+    peer_prefix_below_this_node/1,
+    start_test_supervisor/1,
+    start_test_global_pool/3
 ]).
+
+%% `supervisor` callback for `start_test_supervisor/1` and
+%% `start_test_global_pool/3`.
+-export([init/1]).
 
 %% `peer:start/1`'s boot budget — see start_peer/2's doc.
 -define(PEER_WAIT_BOOT_MS, 60000).
@@ -98,16 +109,24 @@ peer_cookie() ->
 
 -doc """
 Make this (test) node distributed if it isn't already. Starts epmd first
-(idempotent: `epmd -daemon` against an epmd that is already listening on
-4369 just logs and exits 0), then `net_kernel:start/1` with a unique short
-name so repeated `just test` runs and parallel CI jobs on the same host
-never collide on a stale node name. No-op (returns the existing node name)
-if this node is already distributed.
+(idempotent: `epmd -daemon` against an epmd already listening on the port
+just logs and exits 0), then `net_kernel:start/1` with a unique short name
+so repeated `just test` runs and parallel CI jobs on the same host never
+collide on a stale node name. No-op (returns the existing node name) if this
+node is already distributed.
+
+BT-5729: the test node and its peers use a private epmd, never the host's
+shared one on 4369 (`epmd_port/0`), so a test run neither depends on nor
+registers names in the epmd every other Erlang node on the host uses. The
+port comes from this node's `-epmd_port` argument, which `erl` sets from
+`ERL_EPMD_PORT` (`just test-runtime` and the other EUnit recipes set it); a
+node started without one fails here with `{shared_epmd_port, Hint}`.
 """.
 -spec ensure_distribution() -> node().
 ensure_distribution() ->
     case node() of
         'nonode@nohost' ->
+            _ = epmd_port(),
             ensure_epmd(),
             Name = unique_node_name("beamtalk_dist_test"),
             case net_kernel:start([Name, shortnames]) of
@@ -118,6 +137,82 @@ ensure_distribution() ->
         Existing ->
             Existing
     end.
+
+-doc """
+A `start_peer/1,2` name prefix (`Base` behind a one-character lead) whose
+peer node name sorts below this node's (BT-5729). `global`'s conflict
+resolver keeps the registrant on the lower-named node, so a test that needs
+the peer to win a heal conflict boots it under this prefix. Makes this node
+distributed first (`ensure_distribution/0`), since the order is against its
+real name. The lead is `A`, or `0` for a node whose name starts at or below
+`A`; a node name that starts at or below `0` cannot be undercut and fails
+with `{no_lower_peer_prefix, Node}`.
+""".
+-spec peer_prefix_below_this_node(string()) -> string().
+peer_prefix_below_this_node(Base) ->
+    Node = ensure_distribution(),
+    [First | _] = atom_to_list(Node),
+    Lead =
+        if
+            First > $A -> "A";
+            First > $0 -> "0";
+            true -> error({no_lower_peer_prefix, Node})
+        end,
+    Lead ++ "_" ++ Base.
+
+-doc """
+Start (linked) a `one_for_one` supervisor (intensity 3 per 5 s) over plain
+OTP `ChildSpecs`: the harness the two-node supervised `#global` child tests
+share (BT-5729).
+""".
+-spec start_test_supervisor([supervisor:child_spec()]) -> {ok, pid()} | {error, term()}.
+start_test_supervisor(ChildSpecs) ->
+    supervisor:start_link(?MODULE, ChildSpecs).
+
+-doc """
+Start (linked) a DynamicSupervisor-shaped `simple_one_for_one` pool whose
+child class names its child `withName: GlobalName scope: #global` (BT-5729),
+over the `test_counter` fixture, with a `maxChildren` of `Max`. It sets up the
+supervisor's process dictionary and template as `dynamic_init/3` does for a
+Beamtalk class (`ChildClass` is the child class name), through the
+same runtime calls: `beamtalk_supervisor:remember_pool_global_name/1`,
+`beamtalk_supervisor_capacity:init_child_capacity/1` and
+`wrap_capped_child_spec/3`. Drive it with `beamtalk_supervisor:startChild/1`
+on a `{beamtalk_supervisor, SupClass, ?MODULE, Pid}` handle.
+""".
+-spec start_test_global_pool(atom(), atom(), non_neg_integer() | infinity) ->
+    {ok, pid()} | {error, term()}.
+start_test_global_pool(ChildClass, GlobalName, Max) ->
+    supervisor:start_link(?MODULE, {global_pool, ChildClass, GlobalName, Max}).
+
+-doc false.
+init({global_pool, ChildClass, GlobalName, Max}) ->
+    put(?CHILD_CLASS_KEY, {ChildClass, test_counter, actor}),
+    put(?MAX_CHILDREN_KEY, Max),
+    Capacity = beamtalk_supervisor_capacity:init_child_capacity(Max),
+    case Capacity of
+        none -> ok;
+        {_Tid, _MonPid} = State -> put(?MAX_CHILDREN_STATE_KEY, State)
+    end,
+    [Template] = beamtalk_supervisor:remember_pool_global_name([
+        #{
+            id => pool_child,
+            start =>
+                {beamtalk_supervisor, start_dynamic_named_child, [
+                    test_counter, 0, {global, GlobalName, pool_child}
+                ]},
+            restart => permanent,
+            type => worker,
+            modules => [test_counter]
+        }
+    ]),
+    {ok,
+        {
+            #{strategy => simple_one_for_one, intensity => 3, period => 5},
+            [beamtalk_supervisor_capacity:wrap_capped_child_spec(Template, Max, Capacity)]
+        }};
+init(ChildSpecs) ->
+    {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, ChildSpecs}}.
 
 -doc "Same as start_peer/1 with the default name prefix.".
 -spec start_peer() -> {ok, peer:server_ref(), node()} | {error, term()}.
@@ -240,7 +335,15 @@ start_peer(NamePrefix, Opts) ->
     true = erlang:set_cookie(list_to_atom(atom_to_list(PeerName) ++ "@" ++ Host), PeerCookie),
     %% Warning level so an ERTS dist-rejection warning on the peer shows (BT-3937).
     CookieArgs = [
-        "-setcookie", atom_to_list(PeerCookie), "-kernel", "logger_level", "warning"
+        "-setcookie",
+        atom_to_list(PeerCookie),
+        "-kernel",
+        "logger_level",
+        "warning",
+        %% BT-5729: the peer registers with, and looks nodes up in, this
+        %% node's private epmd.
+        "-epmd_port",
+        integer_to_list(epmd_port())
     ],
     ExtraArgs = maps:get(extra_args, Opts, []),
     PeerOpts0 = #{
@@ -417,8 +520,38 @@ itself never *introduces* one.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
-    _ = os:cmd("ERL_EPMD_ADDRESS=127.0.0.1 epmd -daemon"),
+    %% `-address` rather than an `ERL_EPMD_ADDRESS=` prefix, which only a
+    %% POSIX shell understands: os:cmd/1 runs cmd.exe on Windows.
+    _ = os:cmd("epmd -daemon -address 127.0.0.1 -port " ++ integer_to_list(epmd_port())),
     ok.
+
+-doc """
+The private epmd port this test node uses (BT-5729): its `-epmd_port`
+argument (`erl` sets it from `ERL_EPMD_PORT`). Fails with
+`{shared_epmd_port, Hint}` when the node has none, or names the shared 4369:
+a two-node test must not register in, or depend on, the host's shared epmd.
+""".
+-spec epmd_port() -> pos_integer().
+epmd_port() ->
+    epmd_port_from(init:get_argument(epmd_port)).
+
+-doc "`epmd_port/0` on an `init:get_argument(epmd_port)` answer (for its test).".
+-spec epmd_port_from({ok, [[string()]]} | error) -> pos_integer().
+epmd_port_from({ok, [[PortStr | _] | _]}) ->
+    case list_to_integer(PortStr) of
+        4369 -> shared_epmd_port();
+        Port -> Port
+    end;
+epmd_port_from(error) ->
+    shared_epmd_port().
+
+-spec shared_epmd_port() -> no_return().
+shared_epmd_port() ->
+    error(
+        {shared_epmd_port,
+            "two-node tests need a private epmd: set ERL_EPMD_PORT to a free port "
+            "other than 4369 (just test-runtime does)"}
+    ).
 
 -doc """
 Partition this node from `PeerNode` (BT-5192): the peer keeps running, but

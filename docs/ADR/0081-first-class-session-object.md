@@ -1,7 +1,7 @@
 # ADR 0081: First-Class Session Object — Walkable Binding Layers
 
 ## Status
-Accepted (2026-06-01), Implemented — all 7 phases shipped (BT-2365–BT-2369)
+Accepted (2026-06-01), Implemented — all 7 phases shipped (BT-2365–BT-2369); amended 2026-12-02 (BT-5733: shells attached to one workspace keep per-session bindings)
 
 ## Context
 
@@ -175,6 +175,15 @@ Workspace sessions collect: [:s | s id]
 Cross-session access concerns the **session-locals** layer only (globals are shared — any session reads them via `Workspace globals`). It is **read-only**: the reads (`bindings keys`, `bindings at:`, `resolve:`, `id`) work against any live session; the mutators on another session's `bindings` view (`at:put:`, `removeKey:`) and `clear` raise `cross_session_mutation_unsupported` (see Consequences → Negative → "Cross-session writes"). The LSP/completion use case needs only reads, and cross-session writes would race the target session's in-flight eval. `withId:` itself performs a liveness check and returns `nil` for an unknown *or* dead session id; a previously-captured `Session` whose shell later dies raises `session_not_found` on its next send.
 
 The LSP and any other client that previously called the `bindings` / `clear` protocol ops moves to `Session withId:` + instance methods in the same release.
+
+### Shells attached to one workspace (BT-5733, decided 2026-12-02)
+
+Every shell that connects to a workspace (`beamtalk repl --workspace <name>`, `beamtalk workspace attach <name>`, an MCP client, a LiveView page) gets **its own session and its own locals**. A `:=` in one shell is not visible in another, even when both are attached to the same workspace. This is the isolation the LiveView and MCP sessions rely on.
+
+- **Sharing a value between shells** goes through the workspace-globals layer: `Workspace bind: x as: #name` in one shell, then `name` in any other.
+- **`workspace attach` says so**: it prints one line on connect, and `workspace attach --help` carries the same line (`attach::BINDING_SCOPE_NOTE`, the one source for both). `repl --workspace` does not print it.
+- **Rejected:** sharing session locals across every shell attached to a workspace. It would break the per-session isolation above, and two shells would race each other's evals on one binding map.
+- **Later, separate feature:** an explicit join (`workspace attach --session <id>`, or a `:join` command) that attaches a second shell to an *existing* session and shares its locals and eval queue. Opting in keeps per-session the default.
 
 ### REPL Examples
 

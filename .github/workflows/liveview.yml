@@ -10,6 +10,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/ci/liveview-server-smoke.sh'
+      # BT-5767: the version mix.exs embeds comes from these.
+      - 'scripts/ci/test-liveview-version.sh'
+      - 'scripts/version.escript'
       - 'editors/liveview/**'
       - 'tests/conformance/**'
       - 'runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json'
@@ -20,6 +23,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/ci/liveview-server-smoke.sh'
+      # BT-5767: the version mix.exs embeds comes from these.
+      - 'scripts/ci/test-liveview-version.sh'
+      - 'scripts/version.escript'
       - 'editors/liveview/**'
       - 'tests/conformance/**'
       - 'runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json'
@@ -76,6 +82,12 @@ jobs:
           key: ${{ runner.os }}-liveview-mix-${{ hashFiles('editors/liveview/mix.lock') }}
           restore-keys: |
             ${{ runner.os }}-liveview-mix-
+
+      # BT-5767: a channel build (nightly) embeds `<VERSION>-<channel>+<sha>`,
+      # a plain build the bare VERSION. Loads only mix.exs.
+      - name: Check the embedded version
+        working-directory: .
+        run: scripts/ci/test-liveview-version.sh
 
       - name: Fetch deps
         run: mix deps.get

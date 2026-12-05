@@ -36,6 +36,25 @@ pub fn file_url(path: &Path) -> String {
     format!("file://{s}")
 }
 
+/// Run `git <args>` in `dir` with a fixed test identity, assert it succeeded,
+/// and return its trimmed stdout. The one git helper for subprocess tests
+/// that build local dependency repositories.
+#[allow(dead_code)] // some test binaries don't call every helper
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.email=test@example.com", "-c", "user.name=test"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 /// Path to the `beamtalk` binary, for tests that spawn it via
 /// `std::process::Command` rather than `assert_cmd`.
 ///
@@ -499,5 +518,40 @@ impl Drop for WorkspaceStopGuard {
             .args(self.name.as_deref())
             .timeout(std::time::Duration::from_mins(1))
             .output();
+    }
+}
+
+/// An epmd port for one test, and on drop a kill request to whatever epmd
+/// listens there. epmd honours it only once no node is registered, so the
+/// request is retried briefly (a stopped node's registration closes a moment
+/// later), and an epmd that is still there afterwards is reported. Shared by
+/// the release launcher tests and the REPL project-directory tests (BT-5756).
+#[allow(dead_code)] // some test binaries don't call every helper
+pub struct PrivateEpmd(pub u16);
+#[allow(dead_code)]
+impl PrivateEpmd {
+    pub fn new() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("pick a free port");
+        Self(listener.local_addr().expect("local addr").port())
+    }
+}
+impl Drop for PrivateEpmd {
+    fn drop(&mut self) {
+        use std::io::{Read, Write};
+        for _ in 0..50 {
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.0)) else {
+                return; // nothing listening: no epmd was started, or it is gone
+            };
+            // EPMD_KILL_REQ: a 2-byte length, then 'k'; epmd answers OK or NO.
+            let mut reply = [0u8; 2];
+            if stream.write_all(&[0, 1, b'k']).is_ok()
+                && stream.read_exact(&mut reply).is_ok()
+                && &reply == b"OK"
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: wait for the stopped node to deregister
+        }
+        eprintln!("warning: the test's epmd on port {} did not stop", self.0);
     }
 }

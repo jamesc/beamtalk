@@ -93,47 +93,6 @@ impl Drop for ScratchDir {
     }
 }
 
-/// Register the unknown-key `tracing::warn!` callsite exactly once, under a
-/// subscriber that enables it, before any test can race its first
-/// registration (BT-5272).
-///
-/// `warn!` skips its callsite entirely while the process-wide max level is
-/// `OFF` (no subscriber anywhere), so the callsite is registered by whichever
-/// thread first reaches it while *some* test's scoped subscriber has raised
-/// that level. If that thread is another test's, which has no subscriber of
-/// its own, `tracing` computes the callsite's cached `Interest` from that
-/// thread's dispatcher (none) and stores `never` for every thread: the test
-/// that installed the subscriber silently receives nothing. Registering it
-/// here, on one thread, inside a scoped WARN subscriber gives it a correct
-/// interest first; `Once::call_once` blocks every other caller until that is
-/// done. Call this first in every test that reads a dependency manifest with
-/// unknown keys (`parse_dependency_manifest_full`).
-pub(crate) fn register_unknown_key_callsite() {
-    static REGISTERED: std::sync::Once = std::sync::Once::new();
-    REGISTERED.call_once(|| {
-        let Ok(temp) = tempfile::tempdir() else {
-            return;
-        };
-        let path = temp.path().join("beamtalk.toml");
-        let text = "[package]\nname = \"prime\"\nversion = \"0.1.0\"\nprime_only_key = 1\n";
-        let Ok(path) = Utf8PathBuf::from_path_buf(path) else {
-            return;
-        };
-        if std::fs::write(&path, text).is_err() {
-            return;
-        }
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::WARN)
-            .with_writer(std::io::sink)
-            .finish();
-        // Only the registration matters, not the parse result; never panic
-        // inside `call_once` (that would poison it for every other caller).
-        tracing::subscriber::with_default(subscriber, || {
-            let _ = beamtalk_package::manifest::parse_dependency_manifest_full(&path);
-        });
-    });
-}
-
 /// Guards concurrent access to the real `~/.beamtalk` directory versus a
 /// `BEAMTALK_HOME`-overridden hermetic tempdir, across this crate's whole
 /// test binary. `cargo test` runs tests as threads within one
@@ -333,7 +292,15 @@ impl WorkspaceFixture {
             project_fingerprint: None,
         })
         .expect("save metadata");
-        save_workspace_cookie(&id, "cookie").expect("save cookie");
+        // A cookie of its own, as a real workspace has: the CLI finds which
+        // workspace it is talking to by cookie (BT-5731), so fixtures must
+        // not share one.
+        save_workspace_cookie(&id, &format!("cookie-{id}")).expect("save cookie");
+        // The port file a running node writes, with the nonce the fake nodes
+        // below prove (BT-5731).
+        let dir = super::workspace::storage::workspace_dir(&id).expect("workspace dir");
+        std::fs::write(dir.join("port"), format!("{port}\n{FAKE_NODE_NONCE}\n"))
+            .expect("save port file");
         save_node_info(
             &id,
             &NodeInfo {
@@ -366,6 +333,24 @@ pub(crate) fn send_json(ws: &mut WebSocket<std::net::TcpStream>, value: &serde_j
     let _ = ws.send(Message::Text(value.to_string().into()));
 }
 
+pub(crate) use beamtalk_repl_protocol::test_ports::FAKE_NONCE as FAKE_NODE_NONCE;
+
+/// Read the client's auth frame, first answering an `identify` (BT-5731)
+/// with a proof of [`FAKE_NODE_NONCE`], as the workspace that wrote the
+/// fixture's port file would. `None` once the peer is gone.
+pub(crate) fn read_auth_frame(
+    ws: &mut WebSocket<std::net::TcpStream>,
+) -> Option<serde_json::Value> {
+    let frame = read_json(ws)?;
+    match beamtalk_repl_protocol::test_ports::identity_reply_to(&frame, FAKE_NODE_NONCE) {
+        Some(reply) => {
+            send_json(ws, &reply);
+            read_json(ws)
+        }
+        None => Some(frame),
+    }
+}
+
 /// Server side of a fake workspace node's ADR 0020 handshake (BT-4382):
 /// `auth-required` -> read the client's `auth` -> `auth_ok` ->
 /// `session-started` (session `sess-test`).
@@ -378,10 +363,7 @@ pub(crate) fn fake_node_handshake(
     ws: &mut WebSocket<std::net::TcpStream>,
 ) -> Option<serde_json::Value> {
     send_json(ws, &serde_json::json!({"op": "auth-required"}));
-    let Ok(Message::Text(text)) = ws.read() else {
-        return None;
-    };
-    let auth = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+    let auth = read_auth_frame(ws)?;
     let claimed = |key: &str| auth.get(key).cloned().unwrap_or_default();
     let versions = serde_json::json!({
         "beamtalk": claimed("beamtalk_version"),
@@ -486,7 +468,7 @@ pub(crate) fn spawn_auth_error_server(message: &'static str) -> u16 {
                             .to_string()
                             .into(),
                     ));
-                    let _ = ws.read();
+                    let _ = read_auth_frame(&mut ws);
                     let _ = ws.send(Message::Text(
                         serde_json::json!({"type": "auth_error", "message": message})
                             .to_string()

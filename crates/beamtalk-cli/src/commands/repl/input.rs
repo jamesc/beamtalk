@@ -14,6 +14,7 @@
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use rustyline::error::ReadlineError;
 use rustyline::history::FileHistory;
@@ -28,10 +29,10 @@ pub(super) enum LineSource {
         rl: Box<Editor<ReplHelper, FileHistory>>,
         history_file: PathBuf,
     },
-    /// Any non-terminal stdin. Stdin is locked only while a line is read, so
-    /// a confirmation prompt or the server's request for input can read it
-    /// too.
-    Piped(PipedLines),
+    /// Any non-terminal stdin, read through [`read_piped_stdin`], which the
+    /// confirmation prompt and the server's request for input share
+    /// (BT-5764).
+    Piped,
 }
 
 impl LineSource {
@@ -53,12 +54,12 @@ impl LineSource {
 
     /// A plain reader of stdin, for any non-terminal stdin.
     pub(super) fn piped() -> Self {
-        Self::Piped(PipedLines::default())
+        Self::Piped
     }
 
     /// Whether this reads a non-terminal stdin.
     pub(super) fn is_piped(&self) -> bool {
-        matches!(self, Self::Piped(_))
+        matches!(self, Self::Piped)
     }
 
     /// The next line, after showing `prompt`. `Err(ReadlineError::Eof)` at
@@ -66,9 +67,7 @@ impl LineSource {
     pub(super) fn readline(&mut self, prompt: &str) -> Result<String, ReadlineError> {
         match self {
             Self::Editor { rl, .. } => rl.readline(prompt),
-            Self::Piped(lines) => {
-                lines.readline(&mut std::io::stdin().lock(), prompt, &mut std::io::stdout())
-            }
+            Self::Piped => read_piped_stdin(prompt),
         }
     }
 
@@ -96,6 +95,58 @@ impl LineSource {
     }
 }
 
+/// The line state of this process's stdin when it is not a terminal.
+///
+/// Stdin is one stream for the whole process, and every prompt that reads it
+/// (the REPL's `> `, the `[y/N]` confirmation, the server's request for input)
+/// must split it the same way and carry the same `\r` state: a `\n` left over
+/// from the `\r\n` that ended a command is not an empty answer to the prompt
+/// that command raised (BT-5764). So the state lives with stdin, not with one
+/// of its readers.
+static STDIN_LINES: Mutex<PipedLines> = Mutex::new(PipedLines { after_cr: false });
+
+/// Show `prompt` and read one line of a non-terminal stdin, as
+/// [`PipedLines::readline`] does, through the process's one [`STDIN_LINES`].
+fn read_piped_stdin(prompt: &str) -> Result<String, ReadlineError> {
+    STDIN_LINES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .readline(&mut std::io::stdin().lock(), prompt, &mut std::io::stdout())
+}
+
+/// Show `prompt` and read the answer to it from stdin, for a prompt other than
+/// the REPL's own (a `[y/N]` confirmation, the server's request for input).
+/// The line comes without its terminator; `Ok(None)` at end of input.
+///
+/// A terminal reads in cooked mode, where its echo of Enter ends the prompt's
+/// line. Any other stdin goes through the same line reader as the REPL's
+/// prompt (BT-5764): a line also ends at a lone `\r`, the `\n` of a `\r\n`
+/// that ended the previous line is not read as an empty answer, and the
+/// prompt's line is ended once the answer is in.
+pub(super) fn read_answer(prompt: &str) -> std::io::Result<Option<String>> {
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let mut out = std::io::stdout();
+        let _ = write!(out, "{prompt}").and_then(|()| out.flush());
+        let mut line = String::new();
+        let read = std::io::stdin().lock().read_line(&mut line);
+        if !matches!(read, Ok(n) if n > 0) {
+            // Ctrl-D or a read error: nothing echoed an Enter, so end the
+            // prompt's line here.
+            let _ = writeln!(out).and_then(|()| out.flush());
+            return read.map(|_| None);
+        }
+        let end = line.trim_end_matches(['\n', '\r']).len();
+        line.truncate(end);
+        return Ok(Some(line));
+    }
+    match read_piped_stdin(prompt) {
+        Ok(line) => Ok(Some(line)),
+        Err(ReadlineError::Eof) => Ok(None),
+        Err(ReadlineError::Io(e)) => Err(e),
+        Err(e) => Err(std::io::Error::other(e)),
+    }
+}
+
 /// Lines of a non-terminal input. A line ends at `\n`, `\r\n` or a lone `\r`
 /// (what a terminal's Enter sends, and what a driver typing into a pipe
 /// sends), or at end of input.
@@ -105,7 +156,7 @@ impl LineSource {
 /// waiting for the answer). A `\n` that turns out to follow it is dropped at
 /// the start of the next line.
 #[derive(Default)]
-pub(super) struct PipedLines {
+struct PipedLines {
     after_cr: bool,
 }
 
@@ -115,13 +166,29 @@ impl PipedLines {
     /// without its terminator. `Err(ReadlineError::Eof)` when the input is
     /// exhausted. A prompt that cannot be written (stdout closed, as when
     /// `beamtalk-mcp --start` has read the port and gone) is not an error.
-    pub(super) fn readline(
+    ///
+    /// Once the line, end of input or a read error has come, the prompt's
+    /// line is ended with a newline, as a terminal's echo of Enter would end it.
+    /// Nothing echoes piped input, so without it the answer would be printed
+    /// on the prompt's line (`> 2`) rather than on a line of its own (BT-5753).
+    /// An empty prompt (the server's request for input often has none) or one
+    /// that already ends its line leaves no line open, so nothing is added.
+    fn readline(
         &mut self,
         reader: &mut impl BufRead,
         prompt: &str,
         out: &mut impl Write,
     ) -> Result<String, ReadlineError> {
         let _ = write!(out, "{prompt}").and_then(|()| out.flush());
+        let read = self.read_line(reader);
+        if !prompt.is_empty() && !prompt.ends_with('\n') {
+            let _ = writeln!(out).and_then(|()| out.flush());
+        }
+        read
+    }
+
+    /// One line of `reader` without its terminator; see [`Self::readline`].
+    fn read_line(&mut self, reader: &mut impl BufRead) -> Result<String, ReadlineError> {
         let mut line = Vec::new();
         let mut saw_any = false;
         loop {
@@ -186,15 +253,63 @@ mod tests {
     fn a_cr_terminated_line_then_eof() {
         let (got, out) = lines(b"1 + 1\r");
         assert_eq!(got, ["1 + 1"]);
-        // A prompt before the line, and another before end of input.
-        assert_eq!(out, "> > ");
+        // A prompt before the line, and another before end of input, each
+        // ended once its input was read, so the answer gets a line of its
+        // own (BT-5753).
+        assert_eq!(out, "> \n> \n");
+    }
+
+    /// Every prompt, the `..> ` continuation one included, is ended once its
+    /// line has been read, so what is printed next starts a line (BT-5753).
+    #[test]
+    fn each_prompt_is_ended_once_its_line_is_read() {
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut input: &[u8] = b"a\nb\n";
+        src.readline(&mut input, "> ", &mut out).unwrap();
+        out.extend_from_slice(b"value-a\n");
+        src.readline(&mut input, "..> ", &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "> \nvalue-a\n..> \n");
+    }
+
+    /// A read error still ends the prompt's line, so the error message that
+    /// follows does not join it.
+    #[test]
+    fn a_read_error_ends_the_prompt_line() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("broken pipe"))
+            }
+        }
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut reader = std::io::BufReader::new(Broken);
+        assert!(matches!(
+            src.readline(&mut reader, "> ", &mut out),
+            Err(ReadlineError::Io(_))
+        ));
+        assert_eq!(String::from_utf8(out).unwrap(), "> \n");
+    }
+
+    /// A prompt that leaves no line open, such as the empty prompt of
+    /// `Console readLine`, gets no newline after its answer: it would print
+    /// as a blank line (BT-5764).
+    #[test]
+    fn a_prompt_with_no_open_line_is_not_ended() {
+        let mut src = PipedLines::default();
+        let mut out = Vec::new();
+        let mut input: &[u8] = b"a\nb\n";
+        src.readline(&mut input, "", &mut out).unwrap();
+        src.readline(&mut input, "Name?\n", &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "Name?\n");
     }
 
     #[test]
     fn empty_input_is_eof_after_one_prompt() {
         let (got, out) = lines(b"");
         assert!(got.is_empty());
-        assert_eq!(out, "> ");
+        assert_eq!(out, "> \n");
     }
 
     /// A `\r` returns its line without waiting for another byte: the reader

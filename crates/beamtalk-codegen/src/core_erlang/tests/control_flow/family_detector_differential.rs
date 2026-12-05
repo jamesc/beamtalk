@@ -19,8 +19,8 @@
 //! differ from, the other has no body walk at all. This test covers the
 //! loop/`Foldl*` sites `ThreadingPlan::new_impl` already builds.
 //!
-//! Class variables are not a threaded family any more (ADR 0130 §3): they
-//! are written in place in the class process, so a class method's loop and
+//! Class variables stopped being a threaded family (ADR 0130 §3) and were
+//! then removed (ADR 0153), so a class method's loop and
 //! fold bodies thread no family, and the `ClassVars` half of this harness —
 //! with the reviewed exception list it used to carry (a class-variable
 //! mutation nested in a construct the loop could not carry out) — was

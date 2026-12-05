@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 pub use beamtalk_repl_protocol::ReplResponse;
+use beamtalk_repl_protocol::frame_limit;
 use beamtalk_repl_protocol::handshake;
 use beamtalk_repl_protocol::ws_client;
 use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
@@ -442,6 +443,9 @@ impl ReplClient {
     pub async fn send(&self, request: &serde_json::Value) -> Result<ReplResponse, String> {
         let request_str =
             serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&request_str)?;
 
         // Attempt once, and on failure try to reconnect and retry exactly once.
         for attempt in 0..2 {
@@ -478,8 +482,12 @@ impl ReplClient {
             match tokio::time::timeout(REPL_IO_TIMEOUT, io_future).await {
                 Ok(Ok(resp)) => return Ok(resp),
                 Ok(Err(e)) => {
-                    // Don't retry on parse/deserialization errors — reconnecting won't help
-                    if e.starts_with("Failed to parse") || e.starts_with("Failed to deserialize") {
+                    // Don't retry on parse/deserialization errors, or a 1009 close
+                    // (BT-5780) — reconnecting won't help.
+                    if e.starts_with("Failed to parse")
+                        || e.starts_with("Failed to deserialize")
+                        || e == frame_limit::request_too_large_message(None)
+                    {
                         return Err(e);
                     }
                     if attempt == 0 {
@@ -856,6 +864,9 @@ impl ReplClient {
     ) -> Result<ReplResponse, String> {
         let request_str =
             serde_json::to_string(request).map_err(|e| format!("Failed to serialize: {e}"))?;
+        // BT-5780: over the workspace's frame limit the server drops the
+        // connection without a reply; refuse here, before anything is sent.
+        frame_limit::check_request_size(&request_str)?;
 
         for attempt in 0..2 {
             let mut inner = self.inner.lock().await;
@@ -1055,7 +1066,16 @@ where
             .map_err(|e| e.to_string())
     };
     let recv = async |ws: &mut tokio_tungstenite::WebSocketStream<S>| {
-        read_text_message_with_timeout(ws, REPL_IO_TIMEOUT).await
+        read_text_message_with_timeout(ws, REPL_IO_TIMEOUT)
+            .await
+            .map_err(|e| {
+                // A 1009 here is the pre-auth frame cap, not the request limit.
+                if e == frame_limit::request_too_large_message(None) {
+                    HANDSHAKE_FRAME_TOO_BIG.to_string()
+                } else {
+                    e
+                }
+            })
     };
     match nonce {
         Some(nonce) => {
@@ -1075,40 +1095,7 @@ where
     }
 }
 
-/// A fresh, unpredictable identity challenge: 16 random bytes, hex.
-fn fresh_challenge() -> String {
-    use rand::Rng;
-    let mut bytes = [0u8; 16];
-    rand::rng().fill_bytes(&mut bytes);
-    beamtalk_workspace::hex_encode(&bytes)
-}
-
-/// The nonce a server on `port` must prove it knows before it gets the
-/// cookie (BT-5188).
-///
-/// `Ok(None)` without a workspace id (an explicit `--port`: nothing to check
-/// against). With one, the port file must name `port` and carry a nonce;
-/// otherwise this is an error and the cookie is not sent — the workspace
-/// moved or stopped, and whatever now listens on `port` is unverified.
-pub fn expected_nonce(workspace_id: Option<&str>, port: u16) -> Result<Option<String>, String> {
-    let Some(id) = workspace_id else {
-        return Ok(None);
-    };
-    match beamtalk_workspace::read_port_file(id).ok().flatten() {
-        Some((file_port, Some(nonce))) if file_port == port => Ok(Some(nonce)),
-        Some((file_port, _)) if file_port != port => Err(format!(
-            "Workspace '{id}' is no longer on port {port} (its port file names {file_port}); \
-             the cookie was not sent."
-        )),
-        Some(_) => Err(format!(
-            "Workspace '{id}' has no nonce in its port file, so it cannot be verified; the \
-             cookie was not sent. Restart it with `beamtalk workspace stop {id}`."
-        )),
-        None => Err(format!(
-            "Workspace '{id}' has no port file (it is not running); the cookie was not sent."
-        )),
-    }
-}
+pub use handshake::{expected_nonce, fresh_challenge};
 
 /// What an identity probe found on a port (BT-5188).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1196,6 +1183,11 @@ where
     .await
 }
 
+/// A 1009 close during the auth handshake: the workspace's pre-auth frame cap
+/// (BT-5066), not the post-auth request limit.
+const HANDSHAKE_FRAME_TOO_BIG: &str =
+    "the workspace refused an auth handshake frame as too big (close 1009)";
+
 /// Read the next text message from a WebSocket stream.
 async fn read_text_message<S>(
     ws: &mut tokio_tungstenite::WebSocketStream<S>,
@@ -1207,6 +1199,7 @@ where
         ws_client::ReadError::Closed => "REPL WebSocket connection closed (the server may have \
              restarted or the connection timed out)"
             .to_string(),
+        ws_client::ReadError::TooLarge => frame_limit::request_too_large_message(None),
         ws_client::ReadError::Ended => "WebSocket stream ended".to_string(),
         ws_client::ReadError::Failed(e) => format!("WebSocket read error: {e}"),
     })

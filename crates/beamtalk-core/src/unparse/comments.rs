@@ -11,8 +11,11 @@ use super::{Comment, CommentAttachment, CommentKind, Document, docvec, leaf, lin
 /// Builds a [`Document`] for a single [`Comment`].
 ///
 /// Line comments become `// content`, doc-style leading comments become `/// content`.
+/// A [`Comment::glued`] line comment is printed as written, `//` then its
+/// text with no space (`//// banner`, BT-5726).
 pub(super) fn unparse_comment(comment: &Comment) -> Document<'static> {
     match comment.kind {
+        CommentKind::Line if comment.glued => docvec!["//", leaf::raw_text(&comment.content)],
         CommentKind::Line => {
             if comment.content.is_empty() {
                 Document::Str("//")

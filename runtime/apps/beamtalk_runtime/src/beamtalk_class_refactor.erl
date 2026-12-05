@@ -69,6 +69,11 @@ Beamtalk-visible surface.
     %% `erlang:apply/3` indirection is needed) rather than duplicating its
     %% whereis/stop/purge sequence.
     install_class_rename/3,
+    %% The same revert's post-move rewrite and its partial-state error, so a
+    %% failure after the identity moved back is reported as the forward path
+    %% reports it (BT-5777).
+    rewrite_after_identity_move/4,
+    rename_partial_failure_error/3,
     classCompileSource/3,
     classTryCompileSource/3,
     classPrecheckCompileSource/3,
@@ -81,10 +86,6 @@ Beamtalk-visible surface.
     rewrite_class_sites/5,
     selector_not_found_error/2
 ]).
-
--ifdef(TEST).
--export([rewrite_after_identity_move/4]).
--endif.
 
 -doc """
 Remove `Selector` from the receiver, raising if it is not defined locally.
@@ -401,7 +402,8 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    identity from `OldName` to `NewName` second (`install_class_rename/3` —
    see its own doc for the dynamic-vs-compiled split), and only then
    performs the real rewrite — see `do_rename_and_rewrite/7`'s own doc for
-   why.
+   why. All three run holding the sites' class locks, so a lock refused
+   there (a busy class) moves nothing (BT-5777).
 6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
    `log_local_removal/3`'s placement — the rename is already live in memory
    by this point, so a logging failure must never surface to the caller.
@@ -490,25 +492,33 @@ do_rename_and_rewrite(
     ReferenceSites,
     #{not_flushable_reason := <<"dynamic">>} = Classification
 ) ->
-    case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
-        ok ->
-            NewPid = install_class_rename(OldName, NewName, Classification),
-            case
-                rewrite_after_identity_move(
-                    OldName, DefinitionSite, ReferenceSites, Classification
-                )
-            of
-                {ok, RewriteResult} ->
-                    log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
-                    beamtalk_class_registry:class_object_from_pid(NewPid);
-                {error, Reason} ->
-                    beamtalk_error:raise(
-                        rename_partial_failure_error(OldName, NewName, Reason)
+    %% The sites' classes are locked around all three steps (BT-5777): a lock
+    %% the rewrite could not take in order (this rename running inside another
+    %% edit) is then refused here, before the identity moves, as the
+    %% workspace's "nothing changed, try again" busy error. Taken only by the
+    %% rewrite, it was refused after the move and reported as a partial rename.
+    SiteClasses = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
+    beamtalk_workspace_callback:with_classes_edit_lock(SiteClasses, fun() ->
+        case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
+            ok ->
+                NewPid = install_class_rename(OldName, NewName, Classification),
+                case
+                    rewrite_after_identity_move(
+                        OldName, DefinitionSite, ReferenceSites, Classification
                     )
-            end;
-        {error, Reason} ->
-            beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
-    end;
+                of
+                    {ok, RewriteResult} ->
+                        log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
+                        beamtalk_class_registry:class_object_from_pid(NewPid);
+                    {error, Reason} ->
+                        beamtalk_error:raise(
+                            rename_partial_failure_error(OldName, NewName, Reason)
+                        )
+                end;
+            {error, Reason} ->
+                beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+        end
+    end);
 do_rename_and_rewrite(
     OldName, OldNameBin, NewName, NewNameBin, DefinitionSite, ReferenceSites, Classification
 ) ->
@@ -611,11 +621,19 @@ rename_partial_failure_error(OldName, NewName, Reason) ->
         io_lib:format(
             "Renamed ~tp to ~tp, but rewriting its reference sites failed after "
             "validation passed (partial state — the class's own identity has "
-            "already moved; investigate before retrying): ~tp",
-            [OldName, NewName, Reason]
+            "already moved; investigate before retrying): ~ts",
+            [OldName, NewName, reason_text(Reason)]
         )
     ),
     beamtalk_error:with_message(Error0, Msg).
+
+%% `Reason` as text for a message: a structured error's own message (a busy
+%% class, BT-5749), anything else printed as a term.
+-spec reason_text(term()) -> unicode:chardata().
+reason_text(#beamtalk_error{message = {beamtalk_string, Message}}) when is_binary(Message) ->
+    Message;
+reason_text(Reason) ->
+    io_lib:format("~tp", [Reason]).
 
 %% Full site list: the union of `referencesTo:`/`direct_subclasses/1`
 %% translated into `rewrite_site()` maps, plus the class's own declaration
@@ -884,7 +902,8 @@ rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, _Classification, Se
 %% workspace stopped between validation and this rewrite) must not escape as
 %% a bare raise: it is reported as `{error, workspace_unavailable}` so the
 %% caller raises `rename_partial_failure_error/3`, which tells the user the
-%% class HAS been renamed but its reference sites were not rewritten.
+%% class HAS been renamed but its reference sites were not rewritten. So is a
+%% raw `{class_lock_busy, _}` raised from inside the rewrite.
 -spec rewrite_after_identity_move(atom(), map() | undefined, [map()], map()) ->
     {ok, map()} | {error, term()}.
 rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classification) ->
@@ -893,7 +912,12 @@ rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classificat
         Result -> Result
     catch
         error:#{error := #beamtalk_error{kind = no_workspace}} ->
-            {error, workspace_unavailable}
+            {error, workspace_unavailable};
+        error:{class_lock_busy, _} = Busy ->
+            %% A lock refused once the sites' locks are held (a class the
+            %% rewrite could not know in advance): the identity has moved, so
+            %% this is a partial rename, not "nothing changed" (BT-5777).
+            {error, Busy}
     end.
 
 %% `rewrite_class_sites/4`'s own non-mutating validation half — same shape

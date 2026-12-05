@@ -36,7 +36,7 @@ remove_class_registration(ClassName) ->
         %% Only this (terminating) process leaves the group. The dead-class
         %% path never does: pg drops dead members itself, and its caller
         %% may be an unrelated live class.
-        pg:leave(beamtalk_classes, Pid)
+        beamtalk_local_pg:leave(beamtalk_classes, Pid)
     end).
 
 -doc """

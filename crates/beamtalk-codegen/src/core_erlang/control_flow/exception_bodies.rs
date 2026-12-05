@@ -615,7 +615,7 @@ impl CoreErlangGenerator {
                     // ADR 0118 phase 2a: thread every
                     // state-effecting sub-expression (`1 + (self bump)`) —
                     // AND, since ADR 0118 phase 5b widened
-                    // `subexpr_needs_prelude` to recognize a class-var
+                    // `subexpr_needs_prelude` to recognize a class-side
                     // producer too, a bare class-method self-send with no
                     // enclosing assignment (e.g. `self bump` as this try
                     // body's last statement) — as real `Bind`s ahead of the
