@@ -36,7 +36,8 @@ bootstrap_starts_pg_test_() ->
         [
             ?_test(begin
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
-                ?assert(is_pid(whereis(pg)))
+                ?assert(is_pid(whereis(pg))),
+                ?assert(is_pid(beamtalk_local_pg:whereis_scope()))
             end)
         ]
     end}.
@@ -126,7 +127,7 @@ all_three_classes_in_pg_group_test_() ->
                 {ok, _Pid} = beamtalk_bootstrap:start_link(),
                 beamtalk_stdlib:init(),
 
-                Members = pg:get_members(beamtalk_classes),
+                Members = beamtalk_local_pg:local_members(beamtalk_classes),
 
                 ProtoObjectClassPid = beamtalk_class_registry:whereis_class('ProtoObject'),
                 ObjectClassPid = beamtalk_class_registry:whereis_class('Object'),

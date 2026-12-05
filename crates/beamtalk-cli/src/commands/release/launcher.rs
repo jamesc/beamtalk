@@ -175,7 +175,9 @@ mod tests {
     /// `#[serial(cwd)]` test (`with_cwd`) can hold the process cwd in a temp
     /// directory it is about to delete; a shell spawned then inherits it and
     /// reports `getcwd() failed` on stderr (BT-5780, seen in
-    /// `test-hermetic-home`).
+    /// `test-hermetic-home`; BT-5813; BT-5820). The one helper every launcher
+    /// test spawns its shell through; `launcher_tests_ignore_a_deleted_process_cwd`
+    /// fails if a shell inherits the cwd.
     #[cfg(unix)]
     fn shell(program: &str) -> std::process::Command {
         let mut cmd = std::process::Command::new(program);

@@ -210,7 +210,7 @@ start_link_group() ->
                 superclass => none
             },
             {ok, Pid} = beamtalk_object_class:start_link('PgMembershipTestClass', ClassInfo),
-            Members = pg:get_members(beamtalk_classes),
+            Members = beamtalk_local_pg:local_members(beamtalk_classes),
             ?assert(lists:member(Pid, Members))
         end),
         %% BT-3810 regression guard: stopping a class that `beamtalk_class_monitor` is

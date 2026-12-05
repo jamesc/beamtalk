@@ -1010,6 +1010,7 @@ lint-repo: \
     lint-banned-patterns \
     lint-beamtalk-stdlib \
     lint-binary-literal-encoding \
+    lint-cluster-gate \
     lint-compiler-made-names \
     lint-coverage-skips \
     lint-duplicate-erlang-modules \
@@ -1317,6 +1318,19 @@ lint-banned-patterns:
 [windows]
 lint-banned-patterns:
     @echo "lint-banned-patterns: skipped on Windows (covered by Linux CI)"
+
+# Guard (BT-5729): ci.yml's `cluster` path filter (which gates the three-node
+# test-cluster job) matches every runtime module the distribution tests call
+# (runtime/apps/*/test/beamtalk_dist_*_tests.erl, examples/cluster) and every
+# module in scripts/ci/cluster-gate-modules.txt (those reached only indirectly).
+# Unix-only (bash); Linux CI covers it.
+[unix]
+lint-cluster-gate:
+    @bash scripts/ci/check-cluster-gate.sh
+
+[windows]
+lint-cluster-gate:
+    @echo "lint-cluster-gate: skipped on Windows (covered by Linux CI)"
 
 # Guard (BT-4671): every Erlang module name under runtime/apps/*/{src,test} is
 # unique — the BEAM loads one module per name, so a second copy's tests silently

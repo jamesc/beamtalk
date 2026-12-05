@@ -858,7 +858,7 @@ join_class_registry() ->
     beamtalk_class_registry:ensure_pid_table(),
     beamtalk_class_registry:ensure_loaded_classes_table(),
     beamtalk_class_registry:ensure_backing_module_index_table(),
-    ok = pg:join(beamtalk_classes, self()).
+    ok = beamtalk_local_pg:join(beamtalk_classes, self()).
 
 %% The class's `__beamtalk_meta/0` map, preferring the one the compiler baked into
 %% `ClassInfo` (shared by init/1 and apply_class_info/2).

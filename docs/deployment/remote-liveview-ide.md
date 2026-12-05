@@ -148,6 +148,22 @@ an SSH tunnel; a network overlay (Tailscale/WireGuard); or reintroduce TLS
 distribution (`inet_tls_dist`, removed in PR #1401 — not in the tree). The
 platform does not depend on any of these.
 
+### TLS-distributed nodes are not supported (BT-5729)
+
+The front starts its own distribution with **short names over plain TCP**. It
+cannot attach to a node started with a long name, and every release started
+with `RELEASE_DISTRIBUTION=tls` is one (its `RELEASE_HOST` is fully qualified
+or an IP address; see [Deploying](../development/deploying.md#clustering-across-hosts)).
+When `BT_WORKSPACE_NODE` has a long name (`app@web1.example.com`,
+`app@10.0.0.5`), the front refuses it before starting distribution: the IDE
+shows *attach failed* with the reason, and `GET /readiness` answers `503` with
+reason `long_name_target`, the node and a message, instead of a misleading
+`bad_cookie`. A front you started with long names yourself
+(`RELEASE_DISTRIBUTION=name`) is not refused: it can still reach a long-named
+plain-TCP workspace.
+For a TLS-distributed release, use its own `remote_console` (which joins
+over TLS) instead.
+
 ## 3. Cookie provisioning (infrastructure secret)
 
 The dist cookie is shared between the two **trusted hosts**, not a user

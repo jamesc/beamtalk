@@ -54,8 +54,8 @@ pub(crate) use class_index::{
     scan_source_file,
 };
 pub(crate) use environment::{
-    BuildEnvironment, DependencyContext, package_identity, resolve_and_validate_dependencies,
-    setup_build_environment,
+    BuildEnvironment, DependencyContext, lock_package_build, package_identity,
+    resolve_and_validate_dependencies, setup_build_environment,
 };
 pub(crate) use native::{
     Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources, compile_own_native_for_check,
@@ -127,13 +127,7 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
     // the lock. Taken *before* the manifest and source list are read (BT-5133),
     // so a build that waited on `deps add` sees the manifest it left behind.
     // Held to the end of `build`; released on every exit path.
-    let _project_lock = if environment::is_package_build(path) {
-        Some(crate::commands::dir_lock::lock_project_build(
-            &environment::project_root_of(path),
-        )?)
-    } else {
-        None
-    };
+    let _project_lock = environment::lock_package_build(path)?;
 
     let env = setup_build_environment(path)?;
     crate::diagnostic::collect_fact("output_dir", env.build_dir.as_str().into());
