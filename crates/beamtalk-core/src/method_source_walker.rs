@@ -37,7 +37,7 @@ use crate::ast::{
 };
 use crate::ast_walker::walk_expression;
 use crate::source_analysis::{
-    MethodSide, Span, SpanResolveError, TokenKind, lex_with_eof, parse, validate_selector_input,
+    MethodSide, Span, SpanResolveError, lex_with_eof, parse, validate_selector_input,
 };
 
 // ---------------------------------------------------------------------------
@@ -654,51 +654,9 @@ pub fn find_selector_send_spans(
         .collect())
 }
 
-/// Whether `new_selector` lexes as one selector, by the lexer itself (not a
-/// second copy of the selector grammar): exactly one identifier, exactly one
-/// binary selector, or only keyword tokens, covering the whole text with
-/// nothing between them. `validate_selector_input` lets through text such as
-/// `a:b`, `1abc` or `:run`, which lexes as something else: spliced as a
-/// method's selector, `a:b` would turn `greet => 1` into a keyword method with
-/// a new parameter `b` (BT-5728).
-///
-/// A binary selector is any token the parser takes as a binary method's
-/// selector (`declarations.rs`' method-start check): a `BinarySelector`, `->`
-/// (`Arrow`, ADR 0047) or `>>` (`GtGt`), so `>>` and `->` methods can be
-/// renamed to and from.
-fn lexes_as_one_selector(new_selector: &str) -> bool {
-    let tokens: Vec<_> = lex_with_eof(new_selector)
-        .into_iter()
-        .filter(|t| !t.kind().is_eof())
-        .collect();
-    let mut end = 0;
-    for token in &tokens {
-        if token.span().start() != end {
-            return false;
-        }
-        end = token.span().end();
-    }
-    if end as usize != new_selector.len() {
-        return false;
-    }
-    match tokens.as_slice() {
-        [] => false,
-        [t] if matches!(
-            t.kind(),
-            TokenKind::Identifier(_)
-                | TokenKind::BinarySelector(_)
-                | TokenKind::Arrow
-                | TokenKind::GtGt
-        ) =>
-        {
-            true
-        }
-        ts => ts.iter().all(|t| matches!(t.kind(), TokenKind::Keyword(_))),
-    }
-}
-
 /// The one rule for a rename's replacement selector (BT-5728): it passes
-/// [`validate_selector_input`] and lexes as exactly one selector. The
+/// [`validate_selector_input`], which since BT-5809 requires the text to lex
+/// as exactly one selector. The
 /// selector resolvers below return it as `new_text`, which a rewrite splices
 /// into source verbatim, so anything else could add code. The runtime checks
 /// a rename's new selector without the compiler
@@ -713,15 +671,7 @@ fn lexes_as_one_selector(new_selector: &str) -> bool {
 ///
 /// A message saying why `new_selector` is not a selector.
 pub fn validate_rename_selector(new_selector: &str) -> Result<(), String> {
-    validate_selector_input(new_selector)?;
-    if lexes_as_one_selector(new_selector) {
-        Ok(())
-    } else {
-        Err(format!(
-            "'{new_selector}' is not one selector: use a unary (name), keyword (at:put:) \
-             or binary (+) selector"
-        ))
-    }
+    validate_selector_input(new_selector)
 }
 
 /// Refuse a rename's replacement selector that is not a selector
