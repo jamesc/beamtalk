@@ -7,6 +7,7 @@ The Beamtalk REPL uses a JSON-based message protocol over WebSocket for communic
 - **Protocol:** WebSocket (RFC 6455) over TCP
 - **Endpoint:** `ws://127.0.0.1:{port}/ws`
 - **Encoding:** JSON, one message per WebSocket text frame
+- **Frame size limit (BT-5066, BT-5780):** before auth, a frame may be at most 4096 bytes (an `auth` message is a few hundred). Once authenticated, a request frame may be at most 1 MiB (1,048,576 bytes; `?WS_MAX_FRAME_BYTES` in `beamtalk.hrl`). A bigger frame is refused with close code 1009 (message too big) and the connection is dropped. The Rust clients (`beamtalk-mcp`, `beamtalk-cli`) check the serialized request first, refuse it with a "Request too large" error that names the limit, and send nothing (`beamtalk_repl_protocol::frame_limit`); a 1009 close is reported with the same error. Code larger than this belongs in a source file, loaded with `Workspace load: "path"` (via `eval`) or the MCP `load_file` tool.
 - **Binding:** `127.0.0.1` (loopback only, for security)
 - **Default port:** OS-assigned (port 0); override with `--port` or `BEAMTALK_REPL_PORT`
 

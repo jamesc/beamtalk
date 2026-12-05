@@ -24,6 +24,51 @@ async fn evaluate_returns_value_and_output() {
     assert!(text.contains("Output: hi"), "expected output in {text:?}");
 }
 
+/// BT-5780: code over the workspace's frame limit is refused before it is
+/// sent, with an error that names the limit; the connection stays usable.
+#[tokio::test]
+async fn evaluate_over_the_frame_limit_is_refused_with_the_limit() {
+    use beamtalk_repl_protocol::frame_limit::MAX_REQUEST_FRAME_BYTES;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let largest_eval = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&largest_eval);
+    let (_fake, mcp) = fake_mcp(Box::new(move |req| {
+        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        seen.fetch_max(code.len(), Ordering::SeqCst);
+        serde_json::json!({"value": "2"})
+    }))
+    .await;
+    let err = mcp
+        .evaluate(Parameters(EvaluateParams {
+            code: "x".repeat(MAX_REQUEST_FRAME_BYTES + 1),
+            trace: None,
+            timeout_secs: None,
+        }))
+        .await
+        .expect_err("an over-limit request is an error");
+    assert!(err.message.contains("too large"), "{err:?}");
+    assert!(
+        err.message.contains(&MAX_REQUEST_FRAME_BYTES.to_string()),
+        "the error names the limit: {err:?}"
+    );
+    assert!(!err.message.contains("connection closed"), "{err:?}");
+    assert!(
+        largest_eval.load(Ordering::SeqCst) < MAX_REQUEST_FRAME_BYTES,
+        "nothing over the limit reached the workspace"
+    );
+
+    let result = mcp
+        .evaluate(Parameters(EvaluateParams {
+            code: "1 + 1".to_string(),
+            trace: None,
+            timeout_secs: None,
+        }))
+        .await
+        .expect("the connection is still usable");
+    assert!(call_text(&result).contains('2'));
+}
+
 #[tokio::test]
 async fn evaluate_renders_warning_with_its_hint() {
     // BT-4449: `warnings` stays message strings; the hint arrives in
