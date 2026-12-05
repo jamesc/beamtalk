@@ -352,6 +352,15 @@ impl Parser {
             && !is_uses_keyword(self.current_kind())
             && !self.is_at_late_modifier()
             && !(self.in_class_body && self.current_token().indentation_after_newline() == Some(0))
+            // A lexer error on a line of its own at member indentation (a
+            // `/*` line, BT-5229) is between members, not in this body: the
+            // class or protocol body reports it and goes on (BT-5782).
+            && !(self.in_class_body
+                && matches!(self.current_kind(), TokenKind::Error(_))
+                && self
+                    .current_token()
+                    .indentation_after_newline()
+                    .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2)))
         {
             let pos_before = self.current;
             // Detect blank lines (2+ newlines) before this statement

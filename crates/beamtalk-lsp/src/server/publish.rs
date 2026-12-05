@@ -36,6 +36,37 @@ pub(in crate::server) struct Publisher {
     pub(in crate::server) stdlib_paths: Arc<Mutex<HashSet<Utf8PathBuf>>>,
     pub(in crate::server) reload_diagnostics: Arc<Mutex<ReloadDiagnosticsByUriAndOrigin>>,
     pub(in crate::server) publish_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Open files whose analysis panicked during a republish pass (BT-5774).
+    pub(in crate::server) panicked_files: Arc<Mutex<PanickedFiles>>,
+    /// Test seam: observes, and can fail, each file's analysis.
+    #[cfg(test)]
+    pub(in crate::server) analysis_probe: Arc<AnalysisProbe>,
+}
+
+/// Test seam for [`Publisher::publish`]: records each URI analysed and
+/// panics for the URIs in `panic_on`.
+#[cfg(test)]
+#[derive(Default)]
+pub(in crate::server) struct AnalysisProbe {
+    pub(in crate::server) panic_on: Mutex<HashSet<Url>>,
+    pub(in crate::server) analysed: Mutex<Vec<Url>>,
+}
+
+#[cfg(test)]
+impl AnalysisProbe {
+    fn before_analysis(&self, uri: &Url) {
+        self.analysed.lock_recover().push(uri.clone());
+        let fail = self.panic_on.lock_recover().contains(uri);
+        assert!(!fail, "injected analysis panic for {uri}");
+    }
+
+    pub(in crate::server) fn count(&self, uri: &Url) -> usize {
+        self.analysed
+            .lock_recover()
+            .iter()
+            .filter(|u| *u == uri)
+            .count()
+    }
 }
 
 impl Publisher {
@@ -134,6 +165,8 @@ impl Publisher {
             }
         }
         let version = self.file_version_for_uri(uri);
+        #[cfg(test)]
+        self.analysis_probe.before_analysis(uri);
         // BT-5078: analysis runs outside the lock; only the open-check plus
         // the send is serialised with `did_close`'s clearing publish, so a
         // publish that raced a close can't resurrect diagnostics on the
@@ -156,6 +189,34 @@ impl Publisher {
             .await;
     }
 
+    /// Replaces `uri`'s diagnostics with one saying its analysis failed
+    /// (BT-5774), so a file the republish pass skips does not keep showing
+    /// stale diagnostics with nothing to say why.
+    async fn publish_analysis_failed(&self, uri: &Url, version: i32) {
+        let _publishing = self.publish_lock.lock().await;
+        if !self.is_open_uri(uri) || self.file_version_for_uri(uri) != Some(version) {
+            return;
+        }
+        let diagnostic = tower_lsp::lsp_types::Diagnostic {
+            range: tower_lsp::lsp_types::Range::default(),
+            severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
+            source: Some("beamtalk".to_string()),
+            message: "Internal error: analysing this file failed, so its diagnostics are \
+                      not shown. It is checked again when you edit it. Please report this \
+                      with the server log."
+                .to_string(),
+            ..Default::default()
+        };
+        self.client
+            .publish_diagnostics(uri.clone(), vec![diagnostic], Some(version))
+            .await;
+    }
+
+    /// Tries every file whose analysis panicked again on the next pass.
+    pub(in crate::server) fn forget_panicked_files(&self) {
+        self.panicked_files.lock_recover().versions.clear();
+    }
+
     /// Re-publishes diagnostics for every open file.
     ///
     /// `versions` is keyed by the internal path returned by
@@ -166,19 +227,79 @@ impl Publisher {
     /// correctly — in particular, stdlib docs must not be republished under
     /// `file://`, which would bypass the stdlib early-return and leak
     /// diagnostics for sources the user never opened.
+    ///
+    /// BT-5774: a file whose analysis panics is recorded in
+    /// [`PanickedFiles`], shown an "analysis failed" diagnostic, and the pass
+    /// goes on to the rest. Later passes skip it until it is edited, reopened,
+    /// or something outside the editor changes the index
+    /// ([`Self::forget_panicked_files`]): a deterministic panic used to abort
+    /// every pass at the same file, so the files after it were never
+    /// republished.
     pub(in crate::server) async fn republish_open(&self) {
-        let paths: Vec<Utf8PathBuf> = self.versions.lock_recover().keys().cloned().collect();
-        for path in paths {
+        let open: Vec<(Utf8PathBuf, i32)> = self
+            .versions
+            .lock_recover()
+            .iter()
+            .map(|(p, v)| (p.clone(), *v))
+            .collect();
+        self.panicked_files
+            .lock_recover()
+            .retain_open(open.iter().map(|(p, _)| p));
+        for (path, version) in open {
+            if self.panicked_files.lock_recover().skips(&path, version) {
+                continue;
+            }
             let is_stdlib = self.stdlib_paths.lock_recover().contains(&path);
             let uri = if is_stdlib {
                 path_to_stdlib_uri(&path)
             } else {
                 path_to_uri(&path)
             };
-            if let Some(uri) = uri {
-                self.publish(&uri).await;
+            if let Some(uri) = uri
+                && let Err(panic) = super::guard::catch_panic(self.publish(&uri)).await
+            {
+                tracing::error!(
+                    path = %path,
+                    version,
+                    %panic,
+                    "analysis panicked while republishing; skipping this file until it changes"
+                );
+                self.panicked_files.lock_recover().record(path, version);
+                self.publish_analysis_failed(&uri, version).await;
             }
         }
+    }
+}
+
+/// Open files whose analysis panicked in a republish pass, with the version
+/// that panicked (BT-5774). Like `RootPreloadFailures`, a deterministic
+/// failure is not retried until its input changes: here, until the editor
+/// sends a new version, the file is closed or reopened, or the index changes
+/// behind the editor (preload, a package root load, a disk change).
+#[derive(Debug, Default)]
+pub(in crate::server) struct PanickedFiles {
+    versions: HashMap<Utf8PathBuf, i32>,
+}
+
+impl PanickedFiles {
+    /// Tries `path` again on the next pass (it was reopened).
+    pub(in crate::server) fn forget(&mut self, path: &Utf8PathBuf) {
+        self.versions.remove(path);
+    }
+
+    fn record(&mut self, path: Utf8PathBuf, version: i32) {
+        self.versions.insert(path, version);
+    }
+
+    /// True while `path` is still at the version whose analysis panicked.
+    fn skips(&self, path: &Utf8PathBuf, version: i32) -> bool {
+        self.versions.get(path) == Some(&version)
+    }
+
+    /// Forgets files no longer open, so a reopened file is tried again.
+    fn retain_open<'a>(&mut self, open: impl Iterator<Item = &'a Utf8PathBuf>) {
+        let open: HashSet<&Utf8PathBuf> = open.collect();
+        self.versions.retain(|p, _| open.contains(p));
     }
 }
 
@@ -266,5 +387,84 @@ async fn settle(requests: &std::sync::atomic::AtomicU64) {
         {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::Backend;
+
+    /// Waits (up to 10 s) until `uri` has been analysed `n` times.
+    async fn analysed(publisher: &Publisher, uri: &Url, n: usize) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        while publisher.analysis_probe.count(uri) < n {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{uri} analysed {} times, expected {n}",
+                publisher.analysis_probe.count(uri)
+            );
+            // sleep: poll for the background republish worker.
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// BT-5774: a file whose analysis panics is skipped by the cross-file
+    /// republish pass; the files after it are still republished, and it is
+    /// not analysed again until its version changes.
+    #[tokio::test]
+    async fn republish_skips_a_panicking_file_until_it_changes() {
+        let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+        let backend: &Backend = service.inner();
+        let publisher = backend.publisher.clone();
+        let dir = std::env::temp_dir().join("bt-5774-republish-panic");
+        let paths: Vec<Utf8PathBuf> = (0..8)
+            .map(|i| Utf8PathBuf::from_path_buf(dir.join(format!("f{i}.bt"))).expect("utf8"))
+            .collect();
+        for p in &paths {
+            publisher.versions.lock_recover().insert(p.clone(), 1);
+        }
+        // Fail the file the pass visits first, so every other file comes
+        // after it.
+        let order: Vec<Utf8PathBuf> = publisher.versions.lock_recover().keys().cloned().collect();
+        let bad = path_to_uri(&order[0]).expect("uri");
+        let last = path_to_uri(&order[7]).expect("uri");
+        publisher
+            .analysis_probe
+            .panic_on
+            .lock_recover()
+            .insert(bad.clone());
+
+        backend.request_cross_file_republish();
+        analysed(&publisher, &last, 1).await;
+        for p in &order[1..] {
+            let uri = path_to_uri(p).expect("uri");
+            assert_eq!(
+                publisher.analysis_probe.count(&uri),
+                1,
+                "{uri} after the panicking file is republished once"
+            );
+        }
+
+        // A second pass does not retry the unchanged file. (Before the fix
+        // the worker restarted after the panic and re-ran the pass, which
+        // the 1 s wait would also catch.)
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        backend.request_cross_file_republish();
+        analysed(&publisher, &last, 2).await;
+        assert_eq!(
+            publisher.analysis_probe.count(&bad),
+            1,
+            "the panicking file is not retried while unchanged"
+        );
+
+        // Once it changes, it is analysed again.
+        publisher.analysis_probe.panic_on.lock_recover().clear();
+        publisher
+            .versions
+            .lock_recover()
+            .insert(order[0].clone(), 2);
+        backend.request_cross_file_republish();
+        analysed(&publisher, &bad, 2).await;
     }
 }

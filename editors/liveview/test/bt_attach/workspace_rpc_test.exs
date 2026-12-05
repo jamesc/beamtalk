@@ -209,9 +209,20 @@ defmodule BtAttach.WorkspaceRpcTest do
                {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "start_session/2 wraps any other reply as-is" do
-      mock_rpc(%{{:beamtalk_repl_ops, :start_session} => {:error, :quota_exceeded}})
-      assert Workspace.start_session("sess-1", %{}) == {:error, {:error, :quota_exceeded}}
+    test "start_session/2 passes a structured error through, wrapped once (BT-5728)" do
+      err =
+        {:beamtalk_error, :session_limit, :REPL, :undefined,
+         {:beamtalk_string, "Too many sessions"}, :undefined, %{}}
+
+      mock_rpc(%{{:beamtalk_repl_ops, :start_session} => {:error, err}})
+      assert Workspace.start_session("sess-1", %{}) == {:error, err}
+    end
+
+    test "start_session/2 names an off-contract reply as unexpected" do
+      mock_rpc(%{{:beamtalk_repl_ops, :start_session} => :surprise})
+
+      assert Workspace.start_session("sess-1", %{}) ==
+               {:error, {:unexpected_reply, :surprise}}
     end
   end
 
@@ -1615,18 +1626,21 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.render_term(:some_value) == inspect(:some_value)
     end
 
-    test "render_error/1 returns the formatted message on success" do
-      mock_rpc(%{
-        {:beamtalk_repl_ops, :render} =>
-          {{:beamtalk_error, :dnu}, "Counter does not understand #foo"}
-      })
+    test "render_error/1 renders a structured error locally, with no remote call (BT-5728)" do
+      # Any rpc here would be a remote call on the error path: fail the test.
+      :meck.expect(:erpc, :call, fn _node, mod, fun, args, _timeout ->
+        flunk("render_error/1 made a remote call: #{mod}:#{fun}/#{length(args)}")
+      end)
 
-      assert Workspace.render_error({:beamtalk_error, :dnu}) == "Counter does not understand #foo"
-    end
+      err =
+        {:beamtalk_error, :does_not_understand, :Counter, :foo,
+         {:beamtalk_string, "Counter does not understand #foo"},
+         {:beamtalk_string, "Check spelling"}, %{}}
 
-    test "render_error/1 falls back to inspect/1 for a non-binary / unreachable reply" do
-      mock_rpc(%{{:beamtalk_repl_ops, :render} => {:badrpc, :mock_scripted}})
-      assert Workspace.render_error(:some_reason) == inspect(:some_reason)
+      assert Workspace.render_error(err) ==
+               "Counter does not understand #foo\nHint: Check spelling"
+
+      assert Workspace.render_error({:unreachable, :nodedown}) =~ "not reachable"
     end
   end
 

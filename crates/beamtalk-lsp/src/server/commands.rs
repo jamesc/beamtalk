@@ -10,14 +10,6 @@ use beamtalk_core::tool_expr::{
 };
 use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
 
-/// The `ChangeLog` author of an LSP `beamtalk.saveClass` (ADR 0082, BT-5728):
-/// named for the surface and tool, as MCP's `mcp:save_class` is, but `human`,
-/// since a person at the editor asked for the save.
-const LSP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
-    name: "lsp:save_class",
-    kind: AuthorKind::Human,
-};
-
 /// ADR 0082 Phase 3: LSP `workspace/executeCommand` identifiers
 /// surfaced to clients. Each command compiles to a Beamtalk expression
 /// submitted via the workspace's existing `evaluate` REPL op, except
@@ -55,6 +47,16 @@ pub(crate) const BEAMTALK_LSP_COMMANDS: &[&str] = &[
     CMD_RECHECK_IMAGE,
     CMD_REMOVE_METHOD,
 ];
+
+/// The `ChangeLog` author of an LSP `beamtalk.saveClass` (BT-5774), so its
+/// `new-class` entry is not recorded as the default `repl`. Like LiveView's
+/// `liveview`, the bare surface name, and `human`: the LSP cannot tell a
+/// person at an editor from a program driving it. (Commands sent through
+/// `eval`, such as `beamtalk.removeMethod`, still record the default.)
+const LSP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
+    name: "lsp",
+    kind: AuthorKind::Human,
+};
 
 /// What an `executeCommand` invocation sends to the workspace: a Beamtalk
 /// expression for the `eval` op, or a dedicated structured operation whose
