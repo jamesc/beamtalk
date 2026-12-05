@@ -36,6 +36,17 @@ impl BuildEnvironment {
     pub(crate) fn pkg_manifest(&self) -> Option<&manifest::PackageManifest> {
         self.full_manifest.as_ref().map(|m| &m.package)
     }
+
+    /// The build scope's provenance stamp (ADR 0098): `_build/dev/` for a
+    /// package, the `build/` output directory for a manifest-less build
+    /// (BT-5794), so both get the same toolchain/flags/OTP gate.
+    pub(crate) fn stamp_path(&self) -> Utf8PathBuf {
+        if self.full_manifest.is_some() {
+            self.layout.stamp_path()
+        } else {
+            beamtalk_core::build_layout::stamp_path_in(&self.build_dir)
+        }
+    }
 }
 
 /// Resolved dependencies and their associated metadata. Produced by
@@ -101,6 +112,25 @@ pub(crate) fn project_root_of(path: &str) -> Utf8PathBuf {
 /// lock can be taken before the manifest is parsed.
 pub(crate) fn is_package_build(path: &str) -> bool {
     project_root_of(path).join("beamtalk.toml").exists()
+}
+
+/// Take the project build lock for a command over `path` that writes `_build/`
+/// (`build`, and `check`, which resolves dependencies and `erlc`-compiles the
+/// package's own `native/*.erl` there): `None` when `path` is not a package
+/// build. Held by the caller to its end; released on every exit path.
+///
+/// # Errors
+///
+/// Returns an error if the lock cannot be taken (see
+/// [`crate::commands::dir_lock::lock_project_build`]).
+pub(crate) fn lock_package_build(
+    path: &str,
+) -> Result<Option<crate::commands::dir_lock::ProjectBuildLock>> {
+    if is_package_build(path) {
+        crate::commands::dir_lock::lock_project_build(&project_root_of(path)).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Phase 1-3: Discover source files, resolve the project root and manifest,

@@ -50,26 +50,6 @@ async fn save_method_error() {
     assert_eq!(result.is_error, Some(true));
 }
 
-/// A fake REPL that answers only the exact request `expected` (compared on
-/// every field but the per-request `id`): any other request, such as an `eval`
-/// carrying a spliced expression, gets an error reply.
-fn respond_only_to(expected: serde_json::Value, reply: serde_json::Value) -> FakeReplResponder {
-    Box::new(move |req| {
-        let mut got = req.clone();
-        if let Some(map) = got.as_object_mut() {
-            map.remove("id");
-        }
-        if got == expected {
-            reply.clone()
-        } else {
-            serde_json::json!({
-                "status": ["done", "error"],
-                "error": format!("unexpected request: {got}")
-            })
-        }
-    })
-}
-
 #[tokio::test]
 async fn save_method_dispatches_the_save_method_op_with_structured_params() {
     // The body carries a quote, a brace and a backslash: it must reach the
@@ -253,21 +233,47 @@ async fn save_class_error() {
 
 // --- remove_method / remove_class / rename_class / rename_method ---
 
+/// BT-5728: the plain removal is the `remove-method` operation with the names
+/// as params, recorded as the agent's; nothing is evaluated.
 #[tokio::test]
-async fn remove_method_success_and_with_if_absent() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
-    let plain = mcp
+async fn remove_method_dispatches_the_remove_method_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "remove-method",
+            "class": "Counter",
+            "selector": "increment",
+            "author": "mcp:remove_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "selector": "increment", "side": "instance"}}),
+    ))
+    .await;
+    let result = mcp
         .remove_method(Parameters(RemoveMethodParams {
             class: "Counter".to_string(),
-            selector: "increment".to_string(),
+            selector: "#increment".to_string(),
             if_absent: None,
         }))
         .await
         .unwrap();
-    assert!(call_text(&plain).contains("removed"));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("Method Counter>>#increment removed"));
+}
 
-    let (_fake2, mcp2) = fake_mcp(respond_value(serde_json::json!("nil"))).await;
-    let with_fallback = mcp2
+/// `if_absent` is Beamtalk code, so that form still evaluates
+/// `removeSelector:ifAbsent:`.
+#[tokio::test]
+async fn remove_method_with_if_absent_evaluates_the_fallback_form() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
+        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        if req["op"] == "eval" && code == "Counter removeSelector: #increment ifAbsent: [nil]" {
+            serde_json::json!({"value": "nil"})
+        } else {
+            serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")})
+        }
+    }))
+    .await;
+    let result = mcp
         .remove_method(Parameters(RemoveMethodParams {
             class: "Counter".to_string(),
             selector: "increment".to_string(),
@@ -275,7 +281,7 @@ async fn remove_method_success_and_with_if_absent() {
         }))
         .await
         .unwrap();
-    assert_eq!(with_fallback.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
 }
 
 #[tokio::test]
@@ -293,19 +299,30 @@ async fn remove_method_error() {
 }
 
 #[tokio::test]
-async fn remove_class_success_and_error() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
+async fn remove_class_dispatches_the_remove_class_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "remove-class",
+            "class": "Counter",
+            "author": "mcp:remove_class",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "flushable": true}}),
+    ))
+    .await;
     let ok = mcp
         .remove_class(Parameters(RemoveClassParams {
             class: "Counter".to_string(),
         }))
         .await
         .unwrap();
-    assert!(call_text(&ok).contains("not yet flushed"));
+    let text = call_text(&ok);
     assert!(
-        call_text(&ok).contains("Workspace: "),
-        "names the workspace"
+        text.contains("Counter (remove-class) (flushable)"),
+        "{text}"
     );
+    assert!(text.contains("not yet flushed"));
+    assert!(text.contains("Workspace: "), "names the workspace");
 
     let (_fake2, mcp2) = fake_mcp(respond_error("sealed class")).await;
     let error = mcp2
@@ -318,8 +335,18 @@ async fn remove_class_success_and_error() {
 }
 
 #[tokio::test]
-async fn rename_class_success_and_error() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("Accumulator"))).await;
+async fn rename_class_dispatches_the_rename_class_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "rename-class",
+            "class": "Counter",
+            "new_name": "Accumulator",
+            "author": "mcp:rename_class",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Accumulator", "old_class": "Counter"}}),
+    ))
+    .await;
     let ok = mcp
         .rename_class(Parameters(RenameClassParams {
             class: "Counter".to_string(),
@@ -327,7 +354,8 @@ async fn rename_class_success_and_error() {
         }))
         .await
         .unwrap();
-    assert!(call_text(&ok).contains("Accumulator"));
+    assert_eq!(ok.is_error, Some(false), "{}", call_text(&ok));
+    assert!(call_text(&ok).contains("Counter renamed to Accumulator"));
 
     let (_fake2, mcp2) = fake_mcp(respond_error("name collision")).await;
     let error = mcp2
@@ -341,17 +369,31 @@ async fn rename_class_success_and_error() {
 }
 
 #[tokio::test]
-async fn rename_method_success_and_error() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("Counter"))).await;
+async fn rename_method_dispatches_the_rename_method_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "rename-method",
+            "class": "Counter",
+            "selector": "increment",
+            "new_selector": "incrementBy:",
+            "author": "mcp:rename_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {
+            "class": "Counter", "selector": "incrementBy:", "old_selector": "increment", "side": "instance"
+        }}),
+    ))
+    .await;
     let ok = mcp
         .rename_method(Parameters(RenameMethodParams {
             class: "Counter".to_string(),
-            selector: "increment".to_string(),
-            new_selector: "incrementBy".to_string(),
+            selector: "#increment".to_string(),
+            new_selector: "incrementBy:".to_string(),
         }))
         .await
         .unwrap();
-    assert!(call_text(&ok).contains("Counter"));
+    assert_eq!(ok.is_error, Some(false), "{}", call_text(&ok));
+    assert!(call_text(&ok).contains("Counter>>#increment renamed to #incrementBy:"));
 
     let (_fake2, mcp2) = fake_mcp(respond_error("selector collision")).await;
     let error = mcp2

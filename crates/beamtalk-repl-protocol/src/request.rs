@@ -379,6 +379,88 @@ impl RequestBuilder {
         })
     }
 
+    // --- Structural refactor operations (BT-5728) ---
+
+    /// Build a `remove-method` request: remove the instance-side `selector`
+    /// (bare, no leading `#`) from `class`, recorded in the `ChangeLog` as
+    /// `author`. The names are params, never spliced into an expression.
+    #[must_use]
+    pub fn remove_method_by(class: &str, selector: &str, author: Author<'_>) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({
+                "op": "remove-method",
+                "id": next_msg_id(),
+                "class": class,
+                "selector": selector
+            }),
+            author,
+        )
+    }
+
+    /// Build a `remove-class` request: remove `class` from memory (the file is
+    /// deleted by a later confirmed `flush`), recorded as `author`.
+    #[must_use]
+    pub fn remove_class_by(class: &str, author: Author<'_>) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({"op": "remove-class", "id": next_msg_id(), "class": class}),
+            author,
+        )
+    }
+
+    /// Build a `rename-class` request: rename `class` to `new_name`, recorded
+    /// as `author`.
+    #[must_use]
+    pub fn rename_class_by(class: &str, new_name: &str, author: Author<'_>) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({
+                "op": "rename-class",
+                "id": next_msg_id(),
+                "class": class,
+                "new_name": new_name
+            }),
+            author,
+        )
+    }
+
+    /// Build a `rename-method` request: rename the instance-side `selector` of
+    /// `class` to `new_selector` (both bare), recorded as `author`.
+    #[must_use]
+    pub fn rename_method_by(
+        class: &str,
+        selector: &str,
+        new_selector: &str,
+        author: Author<'_>,
+    ) -> serde_json::Value {
+        Self::with_author(
+            serde_json::json!({
+                "op": "rename-method",
+                "id": next_msg_id(),
+                "class": class,
+                "selector": selector,
+                "new_selector": new_selector
+            }),
+            author,
+        )
+    }
+
+    /// Build a supervision-tree request: `process-tree` (runtime plumbing
+    /// filtered) or, with `system`, the privileged `process-tree-system`.
+    #[must_use]
+    pub fn process_tree(system: bool) -> serde_json::Value {
+        Self::no_param(if system {
+            "process-tree-system"
+        } else {
+            "process-tree"
+        })
+    }
+
+    /// Build a `nodes` request: the visible connected nodes with their
+    /// shape-skew counts.
+    #[must_use]
+    pub fn nodes() -> serde_json::Value {
+        Self::no_param("nodes")
+    }
+
     // --- Workspace state operations (BT-5204) ---
 
     /// Build a `flush` request: write pending `ChangeLog` entries to disk.
@@ -1287,6 +1369,10 @@ mod tests {
     /// a param name is not in the server's op table.
     fn every_builder_request() -> Vec<serde_json::Value> {
         let args = vec!["a".to_string()];
+        let agent = Author {
+            name: "a",
+            kind: AuthorKind::Agent,
+        };
         vec![
             RequestBuilder::eval("1"),
             RequestBuilder::eval_with_trace("1", true),
@@ -1312,23 +1398,15 @@ mod tests {
             RequestBuilder::unload("m"),
             RequestBuilder::save_method("C", "s", "1"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),
-            RequestBuilder::save_method_by(
-                "C",
-                "s",
-                "1",
-                Author {
-                    name: "a",
-                    kind: AuthorKind::Agent,
-                },
-            ),
-            RequestBuilder::save_class_by(
-                "Object subclass: C",
-                "src/c.bt",
-                Author {
-                    name: "a",
-                    kind: AuthorKind::Agent,
-                },
-            ),
+            RequestBuilder::save_method_by("C", "s", "1", agent),
+            RequestBuilder::save_class_by("Object subclass: C", "src/c.bt", agent),
+            RequestBuilder::remove_method_by("C", "s", agent),
+            RequestBuilder::remove_class_by("C", agent),
+            RequestBuilder::rename_class_by("C", "D", agent),
+            RequestBuilder::rename_method_by("C", "s", "t", agent),
+            RequestBuilder::process_tree(false),
+            RequestBuilder::process_tree(true),
+            RequestBuilder::nodes(),
             RequestBuilder::flush(FlushScope::Class("C"), true),
             RequestBuilder::changes(),
             RequestBuilder::info(),

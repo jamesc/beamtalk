@@ -687,16 +687,15 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     triple_html = submit_and_settle(view, "#eval-form", %{expr: "#{name} triple"})
     assert triple_html =~ "3"
 
-    # Click "Remove Method": dispatches `#{class} removeSelector: #triple`
-    # through the same `evaluate` op the REPL `:remove-method` meta-command,
-    # the MCP `remove_method` tool, and the LSP `beamtalk.removeMethod`
-    # command all use — no dedicated workspace-side op (ADR 0112).
+    # Click "Remove Method": dispatches the `remove-method` op (class
+    # `#{class}`, selector `triple`), the one the MCP `remove_method` tool
+    # sends (ADR 0112, BT-5728).
     _ =
       view
       |> element(~s(button[phx-click="remove_method"]))
       |> render_click()
 
-    # BT-5129: the eval folds off-process; wait for it.
+    # BT-5129: the op folds off-process; wait for it.
     remove_html = render_async(view, 10_000)
 
     assert remove_html =~ "Removed triple from #{class}"
@@ -747,9 +746,8 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     refute spawn_html =~ "does_not_understand"
     refute spawn_html =~ "beamtalk_error"
 
-    # Click "Remove Class": dispatches `#{class} removeFromSystem` through the
-    # same `evaluate` op the REPL `:remove-class` meta-command and the MCP
-    # `remove_class` tool use — no dedicated workspace-side op (ADR 0113).
+    # Click "Remove Class": dispatches the `remove-class` op, the one the MCP
+    # `remove_class` tool sends (ADR 0113, BT-5728).
     _ =
       view
       |> element(~s(button[phx-click="remove_class"]))
@@ -901,7 +899,7 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     refute rename_html =~ "beamtalk_error"
 
     # The renamed class's def tab reopens under the new name, mirroring "New
-    # Class"'s own open-and-select success path (`rename_class_eval/4`
+    # Class"'s own open-and-select success path (`dispatch_rename_class/4`
     # calls `open_definition/2` the same way `dispatch_new_class/5` does).
     assert rename_html =~ "def:#{new_name}"
     refute rename_html =~ "def:#{class}\""
@@ -1202,9 +1200,9 @@ defmodule BtAttachWeb.WorkspaceLiveTest do
     #
     # BT-3287: the raw eval form (`#eval-form`, used above) drives `removeSelector:`
     # through the generic `handle_event("eval", ...)` -> `eval_success/5` path,
-    # which — unlike the "Remove Method" button's own `remove_method_eval/6`
-    # (which calls `assign_changes/1` synchronously right after its own
-    # `Facade.dispatch(:eval, ...)`) — never refreshes the Changes pane itself.
+    # which — unlike the "Remove Method" button's own `remove_method/5`
+    # (which calls `assign_changes/1` right after its own
+    # `remove_method` op folds) — never refreshes the Changes pane itself.
     # The new ChangeLog entry only becomes visible once the class-lifecycle
     # broadcast this same removal triggers arrives back as the coalesced
     # `:do_source_refresh` push (BT-2600, ~60ms debounce + round-trip) and its
