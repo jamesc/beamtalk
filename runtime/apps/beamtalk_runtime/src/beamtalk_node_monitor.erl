@@ -284,8 +284,8 @@ is never refused.
 %% last reload round against the peer was dispatched, each with its
 %% `reload_ask()`; `retry` the classes a round asked to re-read, each with
 %% the `erlang:monotonic_time(millisecond)` from which it may go back into
-%% `pending` (BT-5818), waiting for the retry timer; and `reload_worker` the process running the peer's
-%% round, if one is (BT-5729).
+%% `pending` (BT-5818), waiting for the retry timer; and `reload_worker`
+%% the process running the peer's round, if one is (BT-5729).
 -type peer_entry() :: #{
     gen := reference(),
     baseline := pending | done,
@@ -604,7 +604,8 @@ first of these that applies.
    there (`merge_ask/2`), keeping the newer change's fresh budget and a
    `removed` origin.
 2. The class is already waiting in `retry`: the two asks merge there, and
-   it waits until `?RELOAD_RETRY_MS` from now.
+   it waits until `?RELOAD_RETRY_MS` from now, unless this ask has no
+   retries left (it then only adds its origin, and the wait is unchanged).
 3. The ask has no retries left: it is dropped, and the tally keeps its
    result.
 4. Otherwise it joins `PeerNode`'s `retry` set, due `?RELOAD_RETRY_MS`
@@ -629,9 +630,17 @@ queue_retries(PeerNode, Gen, Asks, #state{skew = Skew} = State) ->
                             %% A newer change is pending: keep its budget,
                             %% and the removal if this ask carries it.
                             {PendingAcc#{ClassName := merge_ask(PendingAsk, Ask)}, RetryAcc};
-                        {_, #{ClassName := {_OldDue, RetryAsk}}} ->
+                        {_, #{ClassName := {OldDue, RetryAsk}}} ->
+                            %% An exhausted ask adds at most its `removed`
+                            %% origin, not a round of its own: it does not
+                            %% postpone the waiting one.
+                            MergedDue =
+                                case Left of
+                                    0 -> OldDue;
+                                    _ -> Due
+                                end,
                             {PendingAcc, RetryAcc#{
-                                ClassName := {Due, merge_ask(RetryAsk, Ask)}
+                                ClassName := {MergedDue, merge_ask(RetryAsk, Ask)}
                             }};
                         _ when Left =:= 0 ->
                             {PendingAcc, RetryAcc};
@@ -647,7 +656,7 @@ queue_retries(PeerNode, Gen, Asks, #state{skew = Skew} = State) ->
             },
             case NewRetry =:= Retry of
                 true -> State1;
-                false -> arm_retry_timer(State1)
+                false -> arm_retry_timer(Due, State1)
             end;
         _ ->
             State
@@ -668,19 +677,26 @@ merge_ask({Left1, Origin1}, {Left2, Origin2}) ->
     {max(Left1, Left2), Origin}.
 
 %% Arm the retry timer, if it is not armed, for the earliest due time of any
-%% waiting retry (BT-5818). An armed timer is left alone: it fires no later
-%% than the earliest due time it was armed for, and `start_retries/1`
-%% re-arms it for whatever is still waiting.
+%% waiting retry (BT-5818), after the timer fired. An armed timer is left
+%% alone: it fires no later than the earliest due time it was armed for, and
+%% `start_retries/1` re-arms it for whatever is still waiting.
 -spec arm_retry_timer(#state{}) -> #state{}.
 arm_retry_timer(#state{retry_timer = undefined, skew = Skew} = State) ->
     case [Due || #{retry := Retry} <- maps:values(Skew), {Due, _Ask} <- maps:values(Retry)] of
-        [] ->
-            State;
-        Dues ->
-            Delay = max(lists:min(Dues) - erlang:monotonic_time(millisecond), 0),
-            State#state{retry_timer = erlang:start_timer(Delay, self(), retry_reloads)}
+        [] -> State;
+        Dues -> arm_retry_timer(lists:min(Dues), State)
     end;
 arm_retry_timer(State) ->
+    State.
+
+%% Arm the retry timer for `Due`, if it is not armed. From `queue_retries/4`,
+%% where an unarmed timer means nothing else is waiting (`start_retries/1`
+%% re-arms it while anything is), so `Due` is the earliest.
+-spec arm_retry_timer(integer(), #state{}) -> #state{}.
+arm_retry_timer(Due, #state{retry_timer = undefined} = State) ->
+    Delay = max(Due - erlang:monotonic_time(millisecond), 0),
+    State#state{retry_timer = erlang:start_timer(Delay, self(), retry_reloads)};
+arm_retry_timer(_Due, State) ->
     State.
 
 -doc """
@@ -692,8 +708,8 @@ waiting, and the timer is re-armed for it (BT-5818).
 -spec start_retries(#state{}) -> #state{}.
 start_retries(#state{skew = Skew} = State) ->
     Now = erlang:monotonic_time(millisecond),
-    NewSkew = maps:map(
-        fun(_Peer, #{pending := Pending, retry := Retry} = Entry) ->
+    {NewSkew, Moved} = maps:fold(
+        fun(Peer, #{pending := Pending, retry := Retry} = Entry, {SkewAcc, MovedAcc}) ->
             {DueRetry, Waiting} = maps:fold(
                 fun
                     (ClassName, {Due, Ask}, {DueAcc, WaitingAcc}) when Due =< Now ->
@@ -709,12 +725,18 @@ start_retries(#state{skew = Skew} = State) ->
                 DueRetry,
                 Pending
             ),
-            Entry#{pending := Merged, retry := Waiting}
+            {
+                SkewAcc#{Peer => Entry#{pending := Merged, retry := Waiting}},
+                MovedAcc orelse map_size(DueRetry) > 0
+            }
         end,
+        {#{}, false},
         Skew
     ),
     State1 = arm_retry_timer(State#state{skew = NewSkew}),
-    case lists:any(fun(#{pending := P}) -> map_size(P) > 0 end, maps:values(NewSkew)) of
+    %% A firing that moved nothing (a waiting class's wait was extended since
+    %% the timer was armed) leaves the reload timer alone.
+    case Moved of
         true -> schedule_reload_round(State1);
         false -> State1
     end.
