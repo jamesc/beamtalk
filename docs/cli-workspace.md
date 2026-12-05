@@ -54,7 +54,10 @@ Options:
           - unresponsive: The node's process is alive but not answering; `stop --force` kills it
 
       --project <PROJECT>
-          Only show workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
+          Only show workspaces whose project path or ID contains this substring (case-insensitive). A path to an existing directory, such as `.`, names the project that contains it (walking up to its `beamtalk.toml`)
+
+      --nested
+          With a directory `--project`, match every project at or below that directory instead of only the project that contains it
 
   -h, --help
           Print help (see a summary with '-h')
@@ -198,7 +201,10 @@ Options:
           Increase logging verbosity (-v: debug, -vv+: trace)
 
       --project <PROJECT>
-          Only prune workspaces whose project path or ID contains this substring (case-insensitive). A relative path such as `.` is resolved to the directory it names
+          Only prune workspaces whose project path or ID contains this substring (case-insensitive). A path to an existing directory, such as `.`, names the project that contains it (walking up to its `beamtalk.toml`)
+
+      --nested
+          With a directory `--project`, prune every project at or below that directory instead of only the project that contains it
 
   -h, --help
           Print help (see a summary with '-h')

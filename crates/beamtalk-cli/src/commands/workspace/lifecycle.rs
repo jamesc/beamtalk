@@ -646,33 +646,48 @@ pub(crate) enum ProjectFilter {
     /// Case-insensitive substring of the project path or workspace ID (the
     /// lowercased needle).
     Substring(String),
-    /// A directory: matches projects at that canonical path or below it,
+    /// One project: matches workspaces whose project path is exactly this
+    /// canonical project root (BT-5731).
+    Project(PathBuf),
+    /// Every project at or below this canonical directory (`--nested`),
     /// compared by path components, so `/u/app` never matches `/u/app2`.
-    Dir(PathBuf),
+    Under(PathBuf),
 }
 
 impl ProjectFilter {
-    /// Parse a `--project` value (BT-5423).
+    /// Parse a `--project` value (BT-5423, BT-5731).
     ///
     /// Stored project paths are canonical and absolute, so a relative path
     /// (`.`, `..`, `./app`, `sub/dir`) never matched as a substring. A value
     /// written as a path (`.`/`..`, absolute, or containing a separator)
-    /// that names an existing directory becomes [`ProjectFilter::Dir`], so
-    /// `--project .` means "this project", like `--project "$PWD"`. Anything
-    /// else (a bare word such as `myapp`, or a path that does not exist)
-    /// stays the plain substring it always was.
-    pub(crate) fn parse(raw: &str) -> Self {
+    /// that names an existing directory is resolved the way a workspace
+    /// records its project — walking up to the enclosing project root
+    /// ([`beamtalk_project::discover_project_root`]) — and matches that
+    /// project only, so `--project .` from a subdirectory means "this
+    /// project", like `--project "$PWD"` from its root. With `nested`, it
+    /// instead matches every project at or below the directory itself (a
+    /// parent of several projects). Anything else (a bare word such as
+    /// `myapp`, or a path that does not exist) stays the plain substring it
+    /// always was.
+    pub(crate) fn parse(raw: &str, nested: bool) -> Self {
         let path = Path::new(raw);
         let looks_like_path = raw == "."
             || raw == ".."
             || path.is_absolute()
             || raw.contains('/')
             || raw.contains(std::path::MAIN_SEPARATOR);
-        looks_like_path
+        let Some(dir) = looks_like_path
             .then(|| beamtalk_core::paths::canonicalize(path).ok())
             .flatten()
             .filter(|p| p.is_dir())
-            .map_or_else(|| Self::Substring(raw.to_lowercase()), Self::Dir)
+        else {
+            return Self::Substring(raw.to_lowercase());
+        };
+        if nested {
+            Self::Under(dir)
+        } else {
+            Self::Project(beamtalk_project::discover_project_root(&dir))
+        }
     }
 }
 
@@ -680,7 +695,8 @@ impl WorkspaceSummary {
     /// Whether this row matches a `--project` filter.
     pub(crate) fn matches_project_filter(&self, filter: &ProjectFilter) -> bool {
         match filter {
-            ProjectFilter::Dir(dir) => self
+            ProjectFilter::Project(root) => self.project_path.as_ref() == Some(root),
+            ProjectFilter::Under(dir) => self
                 .project_path
                 .as_ref()
                 .is_some_and(|p| p.starts_with(dir)),
@@ -715,8 +731,15 @@ impl WorkspaceSummary {
 /// and releases are only counted, never touched. With `dry_run`, nothing
 /// is deleted and `removed` names what would be. A per-workspace failure
 /// is recorded in [`PruneReport::failed`] and the loop carries on.
-pub fn prune_workspaces(dry_run: bool, project_filter: Option<&str>) -> Result<PruneReport> {
-    let filter = project_filter.map(ProjectFilter::parse);
+///
+/// `nested` widens a directory `project_filter` from its enclosing project
+/// to every project at or below it (see [`ProjectFilter::parse`]).
+pub fn prune_workspaces(
+    dry_run: bool,
+    project_filter: Option<&str>,
+    nested: bool,
+) -> Result<PruneReport> {
+    let filter = project_filter.map(|raw| ProjectFilter::parse(raw, nested));
     let mut report = PruneReport::default();
 
     for ws in list_workspaces()? {
@@ -1272,7 +1295,7 @@ mod tests {
 
         let (tx, rx) = mpsc::channel();
         let pruner = std::thread::spawn(move || {
-            let report = prune_workspaces(false, Some("prune-lock-race"));
+            let report = prune_workspaces(false, Some("prune-lock-race"), false);
             let _ = tx.send(());
             report
         });
@@ -1337,7 +1360,7 @@ mod tests {
         fs::write(stuck.join("held"), b"x").unwrap();
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
 
-        let report = prune_workspaces(false, Some("prune-partial-failure")).unwrap();
+        let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.failed.len(), 1, "{report:?}");
         assert!(
             workspace_exists(&ws_id).unwrap(),
@@ -1352,7 +1375,7 @@ mod tests {
         );
 
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let report = prune_workspaces(false, Some("prune-partial-failure")).unwrap();
+        let report = prune_workspaces(false, Some("prune-partial-failure"), false).unwrap();
         assert_eq!(report.removed, vec![ws_id.clone()], "{report:?}");
         assert!(!workspace_dir(&ws_id).unwrap().exists(), "retry removes it");
     }
@@ -1372,10 +1395,10 @@ mod tests {
         )
         .unwrap();
 
-        let report = prune_workspaces(true, Some("no-such-project")).unwrap();
+        let report = prune_workspaces(true, Some("no-such-project"), false).unwrap();
         assert_eq!(report.skipped_releases, 0, "release is outside the filter");
 
-        let report = prune_workspaces(true, Some("prune-release")).unwrap();
+        let report = prune_workspaces(true, Some("prune-release"), false).unwrap();
         assert_eq!(report.skipped_releases, 1, "release is inside the filter");
         assert!(report.removed.is_empty());
     }
