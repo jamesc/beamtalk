@@ -78,7 +78,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback emit_rewrite_change_entry(map(), map()) -> emit_result().
 -callback capture_class_removal_snapshot(binary()) -> map().
 -callback emit_remove_class_change_entry(binary(), map(), binary(), human | agent) ->
-    emit_result().
+    emit_result() | {appended, non_neg_integer()}.
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
 -callback with_discovered_classes_edit_lock(
@@ -199,7 +199,7 @@ capture_class_removal_snapshot(ClassNameBin) ->
     invoke(capture_class_removal_snapshot, [ClassNameBin]).
 
 -spec emit_remove_class_change_entry(binary(), map(), binary(), human | agent) ->
-    emit_result() | no_workspace().
+    emit_result() | {appended, non_neg_integer()} | no_workspace().
 emit_remove_class_change_entry(ClassNameBin, Snapshot, Author, AuthorKind) ->
     invoke(emit_remove_class_change_entry, [ClassNameBin, Snapshot, Author, AuthorKind]).
 

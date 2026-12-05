@@ -57,6 +57,19 @@ fail_with_integer_test() ->
 fail_with_tuple_test() ->
     ?assertBtError(assertion_failed, beamtalk_test_case:fail({some, tuple})).
 
+%% BT-5806: `self fail: "boom"` passes a tagged String. The message is its
+%% text, not its printString, so it carries no quotes.
+fail_with_string_test() ->
+    ?assertError(
+        #{
+            '$beamtalk_class' := _,
+            error := #beamtalk_error{
+                kind = assertion_failed, message = {beamtalk_string, <<"boom">>}
+            }
+        },
+        beamtalk_test_case:fail({beamtalk_string, <<"boom">>})
+    ).
+
 %%% ============================================================================
 %%% should_raise/2 — type-error clauses (lines 99–115)
 %%% ============================================================================
@@ -677,6 +690,26 @@ skip_test_ffi_with_atom_test() ->
             }
         },
         beamtalk_test_case:skipTest(unix_only)
+    ).
+
+%% BT-5806: `self skip: "later"` passes a tagged String. The reason is its
+%% text, not its printString, so it carries no quotes.
+skip_test_ffi_with_string_test() ->
+    ?assertError(
+        #{
+            '$beamtalk_class' := _,
+            error := #beamtalk_error{
+                kind = bunit_skip, message = {beamtalk_string, <<"later">>}
+            }
+        },
+        beamtalk_test_case:skipTest({beamtalk_string, <<"later">>})
+    ).
+
+%% BT-5806: the Erlang-side `skip/1` takes a tagged String the same way.
+skip_with_string_test() ->
+    ?assertThrow(
+        {bunit_skip, <<"later">>},
+        beamtalk_test_case:skip({beamtalk_string, <<"later">>})
     ).
 
 %% Line 1145-1146: skipTest(Reason) catch-all → print_string → raise bunit_skip

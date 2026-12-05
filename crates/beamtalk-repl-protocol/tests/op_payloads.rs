@@ -257,7 +257,6 @@ fn sessions_decode_into_session_info() {
     assert_eq!(sessions.len(), 1);
     // A session id (what `resume` accepts), not a pid string (BT-5012).
     assert_eq!(sessions[0].id, "sess-1");
-    assert_eq!(sessions[0].created_at, None);
 }
 
 #[test]

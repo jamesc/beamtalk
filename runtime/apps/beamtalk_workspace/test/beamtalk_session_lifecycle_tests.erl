@@ -15,6 +15,7 @@ No fixed waits: the idle period is set to 0 where a stop is expected, and the
 tests wait on process death / state, never a sleep.
 """.
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %%====================================================================
 %% Fixture
@@ -39,6 +40,7 @@ lifecycle_test_() ->
         fun close_with_session_stops_that_session/1,
         fun close_with_unknown_session_stops_nothing/1,
         fun sessions_op_lists_ids_that_resume_accepts/1,
+        fun sessions_op_omits_unregistered_session/1,
         fun idle_monitor_sees_detached_only_workspace_as_idle/1,
         fun idle_monitor_keeps_attached_session_alive/1,
         fun idle_monitor_keeps_unattached_and_busy_sessions_alive/1,
@@ -232,13 +234,19 @@ close_with_session_stops_that_session(_) ->
     end}.
 
 close_with_unknown_session_stops_nothing(_) ->
-    {"close naming an unknown session never falls back to the caller (BT-5199)", fun() ->
-        Caller = new_session(<<"lc-7-alone">>),
-        Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-3">>, <<"lc-no-such">>),
-        ?assertEqual({status, ok}, beamtalk_repl_ops:dispatch(<<"close">>, #{}, Msg, Caller)),
-        ok = beamtalk_test_wait:sync(Caller),
-        ?assert(is_process_alive(Caller))
-    end}.
+    {"close naming an unknown session is refused, never falls back to the caller (BT-5199, BT-5807)",
+        fun() ->
+            Caller = new_session(<<"lc-7-alone">>),
+            Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-3">>, <<"lc-no-such">>),
+            ?assertMatch(
+                {error, #beamtalk_error{
+                    kind = session_not_found, details = #{session := <<"lc-no-such">>}
+                }},
+                beamtalk_repl_ops:dispatch(<<"close">>, #{}, Msg, Caller)
+            ),
+            ok = beamtalk_test_wait:sync(Caller),
+            ?assert(is_process_alive(Caller))
+        end}.
 
 close_aborts_running_eval(_) ->
     {"close mid-eval kills the eval worker instead of orphaning it (BT-5084)", fun() ->
@@ -330,6 +338,30 @@ idle_period_is_settable_from_environment(_) ->
             os:unsetenv("BEAMTALK_SESSION_IDLE_SECONDS")
         end
     end}.
+
+sessions_op_omits_unregistered_session(_) ->
+    {"sessions lists only ids close and resume can act on; an unregistered (LiveView) session is omitted (BT-5807)",
+        fun() ->
+            Registered = new_session(<<"lc-9-ws">>),
+            %% A LiveView mount starts a session but never registers its id.
+            {ok, Private} = beamtalk_repl_ops:start_session(<<"lc-9-lv">>, #{kind => <<"liveview">>}),
+            Msg = beamtalk_test_repl:make_msg(<<"sessions">>, <<"s-2">>, undefined),
+            {sessions, List} = beamtalk_repl_ops:dispatch(<<"sessions">>, #{}, Msg, self()),
+            ?assertEqual([#{id => <<"lc-9-ws">>}], List),
+            %% Every listed id is one `close` with a `session` field accepts.
+            CloseMsg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-9">>, <<"lc-9-ws">>),
+            ?assertEqual(
+                {status, ok}, beamtalk_repl_ops:dispatch(<<"close">>, #{}, CloseMsg, self())
+            ),
+            beamtalk_test_wait:dead(Registered),
+            %% And the unlisted one is refused, not silently "closed".
+            LvMsg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-10">>, <<"lc-9-lv">>),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = session_not_found}},
+                beamtalk_repl_ops:dispatch(<<"close">>, #{}, LvMsg, self())
+            ),
+            ?assert(is_process_alive(Private))
+        end}.
 
 sessions_op_lists_ids_that_resume_accepts(_) ->
     {"sessions returns session ids, not pids", fun() ->

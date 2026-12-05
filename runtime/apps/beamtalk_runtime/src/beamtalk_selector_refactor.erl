@@ -431,10 +431,16 @@ half-renamed definition. A resolution FAILURE (`class_not_found` /
 `selector_not_found` / `ambiguous` against the tracked source — e.g. stale
 source after an unsynced live patch) or a compiler that cannot answer is
 refused with a `runtime_error` ("Cannot rename: the method definition could
-not be resolved"), and no compiler at all with `no_workspace` (BT-5728):
+not be resolved"), and no compiler at all (no module, or no compiler server
+running) with `no_workspace` (BT-5728, BT-5819):
 continuing without the definition site would rewrite the self/super sends to
 `NewSelector` while the definition keeps `OldSelector`, so every rewritten
 send would raise `does_not_understand`. Nothing has changed when it refuses.
+
+The send side refuses the same way (BT-5819): a confirmed self/super send
+whose method or spans cannot be resolved refuses the rename before anything
+is rewritten, since renaming the definition without it would leave that send
+on `OldSelector`.
 """.
 -spec discover_rename_selector_sites(
     atom(), binary(), instance | class, atom(), binary(), atom(), binary()
@@ -484,7 +490,7 @@ discover_rename_selector_sites(
                     ReferenceSites =
                         ExtraDefinitionSites ++
                             confirmed_reference_rewrite_sites(
-                                ConfirmedSelfSuper, OldSelectorBin, NewSelectorBin
+                                ClassNameBin, ConfirmedSelfSuper, OldSelectorBin, NewSelectorBin
                             ),
                     CandidateSites = candidate_site_maps(OtherSites ++ CandidateSelfSuper),
                     {ok, DefinitionSite, ReferenceSites, CandidateSites};
@@ -647,9 +653,7 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% No compiler at all: the definition cannot be resolved,
                     %% so refuse as the no-workspace case. Degrading would
                     %% rename the sends but not the definition.
-                    beamtalk_capability:raise_no_workspace(
-                        'renameSelector:to:', binary_to_existing_atom(ClassNameBin, utf8)
-                    );
+                    raise_no_compiler(ClassNameBin);
                 {error, Reason, Message} ->
                     %% The resolver missed the definition (`class_not_found`,
                     %% `selector_not_found`, `ambiguous`) or the compiler could
@@ -657,20 +661,10 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% Degrading would rename the self/super sends but not the
                     %% definition, so every rewritten send would raise
                     %% `does_not_understand`: refuse; nothing has changed.
-                    beamtalk_error:raise(
-                        beamtalk_error:with_message(
-                            beamtalk_error:new(
-                                runtime_error,
-                                binary_to_existing_atom(ClassNameBin, utf8),
-                                'renameSelector:to:'
-                            ),
-                            iolist_to_binary([
-                                <<"Cannot rename: the method definition could not be resolved (">>,
-                                atom_to_binary(Reason, utf8),
-                                <<"): ">>,
-                                Message
-                            ])
-                        )
+                    raise_unresolved(
+                        ClassNameBin,
+                        <<"the method definition">>,
+                        [atom_to_binary(Reason, utf8), <<": ">>, Message]
                     )
             end
     end.
@@ -765,13 +759,66 @@ invalid_selector_error(ClassName, Sent, Message) ->
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
     {ok, [map()]} | {error, workspace_unavailable} | {error, atom(), binary()}.
 definition_selector_span_call(Source, ClassNameBin, OldSelectorBin, NewSelectorBin, Side) ->
-    try
-        erlang:apply(beamtalk_compiler, find_definition_selector_spans, [
-            Source, ClassNameBin, OldSelectorBin, NewSelectorBin, Side
-        ])
+    compiler_call(find_definition_selector_spans, [
+        Source, ClassNameBin, OldSelectorBin, NewSelectorBin, Side
+    ]).
+
+%% Call the compiler for a rename's span resolution. No compiler on this node
+%% (`undef`: the module is not loaded) and no compiler server running
+%% (`noproc`) are one case, `workspace_unavailable`, refused the same way on
+%% both the definition and the send side (BT-5819).
+-spec compiler_call(atom(), [term()]) ->
+    {ok, term()} | {error, workspace_unavailable} | {error, atom(), binary()}.
+compiler_call(Function, Args) ->
+    try erlang:apply(beamtalk_compiler, Function, Args) of
+        {error, noproc, _Message} -> {error, workspace_unavailable};
+        Result -> Result
     catch
         error:undef -> {error, workspace_unavailable}
     end.
+
+%% The refusal when the compiler cannot resolve a rename's spans at all: the
+%% `no_workspace` capability error, whichever side asked (BT-5819).
+-spec raise_no_compiler(binary()) -> no_return().
+raise_no_compiler(ClassNameBin) ->
+    beamtalk_capability:raise_no_workspace(
+        'renameSelector:to:', binary_to_existing_atom(ClassNameBin, utf8)
+    ).
+
+%% Refuse a rename whose definition or confirmed self/super send cannot be
+%% resolved to its rewrite spans. Renaming one without the other would leave
+%% a send on `OldSelector`, which then raises `does_not_understand`, so the
+%% rename is refused before anything is rewritten (BT-5728, BT-5819).
+-spec raise_unresolved(binary(), iodata(), iodata()) -> no_return().
+raise_unresolved(ClassNameBin, What, Why) ->
+    beamtalk_error:raise(
+        beamtalk_error:with_message(
+            beamtalk_error:new(
+                runtime_error,
+                binary_to_existing_atom(ClassNameBin, utf8),
+                'renameSelector:to:'
+            ),
+            iolist_to_binary([
+                <<"Cannot rename: ">>, What, <<" could not be resolved (">>, Why, <<")">>
+            ])
+        )
+    ).
+
+%% `raise_unresolved/3` for the confirmed send in `Owner>>Method` (or
+%% `Owner class>>Method` on the class side).
+-spec raise_unresolved_send(binary(), binary(), instance | class, binary(), iodata()) ->
+    no_return().
+raise_unresolved_send(ClassNameBin, OwnerBin, Side, MethodBin, Why) ->
+    SideText =
+        case Side of
+            instance -> <<>>;
+            class -> <<" class">>
+        end,
+    raise_unresolved(
+        ClassNameBin,
+        [<<"the self/super send in ">>, OwnerBin, SideText, <<">>">>, MethodBin],
+        Why
+    ).
 
 %% Every CONFIRMED self/super site, resolved to exact `rewrite_site()` maps
 %% by (a) deduping to distinct `{Owner, ClassSide, Method}` sending-method
@@ -781,21 +828,31 @@ definition_selector_span_call(Source, ClassNameBin, OldSelectorBin, NewSelectorB
 %% span once and running `find_selector_send_spans` against its sliced text
 %% to recover EVERY occurrence within it in one AST walk — this is what
 %% makes per-occurrence `line` correlation unnecessary entirely.
--spec confirmed_reference_rewrite_sites([map()], binary(), binary()) -> [map()].
-confirmed_reference_rewrite_sites(ConfirmedSelfSuperSites, OldSelectorBin, NewSelectorBin) ->
+-spec confirmed_reference_rewrite_sites(binary(), [map()], binary(), binary()) -> [map()].
+confirmed_reference_rewrite_sites(
+    ClassNameBin, ConfirmedSelfSuperSites, OldSelectorBin, NewSelectorBin
+) ->
     Triples = lists:usort([
         {Owner, ClassSide, Method}
      || #{owner := Owner, class_side := ClassSide, method := Method} <- ConfirmedSelfSuperSites
     ]),
     lists:flatmap(
         fun({Owner, IsClassSide, Method}) ->
-            owner_method_rewrite_sites(Owner, IsClassSide, Method, OldSelectorBin, NewSelectorBin)
+            owner_method_rewrite_sites(
+                ClassNameBin, Owner, IsClassSide, Method, OldSelectorBin, NewSelectorBin
+            )
         end,
         Triples
     ).
 
--spec owner_method_rewrite_sites(atom(), boolean(), atom(), binary(), binary()) -> [map()].
-owner_method_rewrite_sites(Owner, IsClassSide, Method, OldSelectorBin, NewSelectorBin) ->
+%% A confirmed site's owner with no tracked source has nothing to rewrite
+%% (a dynamic class's method has no source text). A confirmed method whose
+%% span or sends cannot be resolved refuses the rename (BT-5819).
+-spec owner_method_rewrite_sites(binary(), atom(), boolean(), atom(), binary(), binary()) ->
+    [map()].
+owner_method_rewrite_sites(
+    ClassNameBin, Owner, IsClassSide, Method, OldSelectorBin, NewSelectorBin
+) ->
     OwnerBin = atom_to_binary(Owner, utf8),
     case beamtalk_class_refactor:current_class_source(OwnerBin) of
         undefined ->
@@ -809,9 +866,38 @@ owner_method_rewrite_sites(Owner, IsClassSide, Method, OldSelectorBin, NewSelect
                 {ok, {MStart, MEnd}} ->
                     MethodText = binary:part(Source, MStart, MEnd - MStart),
                     SourceFile = beamtalk_class_refactor:class_source_file_for(OwnerBin),
-                    Occurrences = selector_send_spans_call(
-                        MethodText, OldSelectorBin, NewSelectorBin
-                    ),
+                    Occurrences =
+                        case
+                            compiler_call(find_selector_send_spans, [
+                                MethodText, OldSelectorBin, NewSelectorBin
+                            ])
+                        of
+                            {ok, [_ | _] = Found} ->
+                                Found;
+                            {ok, []} ->
+                                %% The index says this method sends
+                                %% `OldSelector`, but its tracked source has
+                                %% no such send (stale after an unsynced live
+                                %% patch, or unparseable): refuse, as the
+                                %% definition side does for stale source.
+                                raise_unresolved_send(
+                                    ClassNameBin,
+                                    OwnerBin,
+                                    OwnerSide,
+                                    MethodBin,
+                                    <<"its tracked source has no such send">>
+                                );
+                            {error, workspace_unavailable} ->
+                                raise_no_compiler(ClassNameBin);
+                            {error, Reason, Message} ->
+                                raise_unresolved_send(
+                                    ClassNameBin,
+                                    OwnerBin,
+                                    OwnerSide,
+                                    MethodBin,
+                                    [atom_to_binary(Reason, utf8), <<": ">>, Message]
+                                )
+                        end,
                     [
                         #{
                             class => OwnerBin,
@@ -823,21 +909,19 @@ owner_method_rewrite_sites(Owner, IsClassSide, Method, OldSelectorBin, NewSelect
                         #{start := S, 'end' := E, new_text := NewText} <- SpansForOneOccurrence
                     ];
                 not_found ->
-                    []
+                    %% Also a method a used trait provides: its text is in
+                    %% the trait's source, not the class's.
+                    raise_unresolved_send(
+                        ClassNameBin,
+                        OwnerBin,
+                        OwnerSide,
+                        MethodBin,
+                        <<
+                            "the method is not in the class's tracked source; a method a trait "
+                            "provides is renamed on the trait"
+                        >>
+                    )
             end
-    end.
-
--spec selector_send_spans_call(binary(), binary(), binary()) -> [[map()]].
-selector_send_spans_call(MethodText, OldSelectorBin, NewSelectorBin) ->
-    try
-        erlang:apply(beamtalk_compiler, find_selector_send_spans, [
-            MethodText, OldSelectorBin, NewSelectorBin
-        ])
-    of
-        {ok, Occurrences} -> Occurrences;
-        {error, _Reason, _Message} -> []
-    catch
-        error:undef -> []
     end.
 
 %% Every CANDIDATE site (`other`/`erlang_ffi` sends, plus any self/super

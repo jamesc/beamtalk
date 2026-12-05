@@ -437,9 +437,6 @@ pub struct ClassInfo {
 pub struct SessionInfo {
     /// Unique session identifier.
     pub id: String,
-    /// Unix timestamp when the session was created.
-    #[serde(default)]
-    pub created_at: Option<i64>,
 }
 
 #[cfg(test)]

@@ -1156,7 +1156,7 @@ defmodule BtAttachWeb.WorkspaceLive do
   # Fold a completed `:changes` read into the socket. Pure (no dispatch); shared by
   # `handle_async(:mount_load, …)` and every direct-write caller (`save_method`,
   # `ClassModals`, `Dock`'s git-panel refreshes, `:do_source_refresh`).
-  defp apply_changes(socket, rows) when is_list(rows) do
+  defp apply_changes(socket, {:ok, rows, truncated}) when is_list(rows) do
     # Prune expanded-diff carets for rows that have left @changes (flush /
     # revert), so a re-saved method doesn't re-appear already-expanded. Keyed
     # by `{class, selector, side}` (BT-3195), matching the toggle handler and
@@ -1171,6 +1171,8 @@ defmodule BtAttachWeb.WorkspaceLive do
     # to `false` here): see `bind_session/3`'s flag-init comment.
     assign(socket,
       changes: rows,
+      # BT-5791: the workspace cut the history at 500 entries; the pane says so.
+      changes_truncated: truncated == true,
       changes_error: nil,
       expanded_changes: expanded,
       changes_loaded: true
@@ -1180,6 +1182,7 @@ defmodule BtAttachWeb.WorkspaceLive do
   defp apply_changes(socket, {:error, reason}) do
     assign(socket,
       changes: [],
+      changes_truncated: false,
       changes_error: Workspace.render_error(reason),
       expanded_changes: MapSet.new()
     )
@@ -1195,6 +1198,7 @@ defmodule BtAttachWeb.WorkspaceLive do
 
     assign(socket,
       changes: [],
+      changes_truncated: false,
       changes_error: Workspace.render_error(:unexpected_response),
       expanded_changes: MapSet.new()
     )

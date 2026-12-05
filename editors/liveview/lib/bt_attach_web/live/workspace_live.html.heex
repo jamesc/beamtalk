@@ -632,6 +632,12 @@
                 <%= if @changes == [] do %>
                   <p class="muted-note">No pending changes. Save a method to record one.</p>
                 <% else %>
+                  <%!-- BT-5791: the workspace caps the changes reply, pending
+                       entries first; this shows only when pending ones were cut. --%>
+                  <p :if={@changes_truncated} class="muted-note changes-truncated">
+                    There are more pending changes than the workspace sends at once, so this list
+                    is incomplete.
+                  </p>
                   <table class="bt-table bt-changes-table">
                     <thead>
                       <tr>

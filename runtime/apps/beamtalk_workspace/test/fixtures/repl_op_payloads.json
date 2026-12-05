@@ -135,6 +135,18 @@
         "value": "ok"
       }
     },
+    "close/not-found-error": {
+      "op": "close",
+      "response": {
+        "error": "Session not found\nHint: No live session has that id; `sessions` lists the ids `close` accepts.",
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done",
+          "error"
+        ]
+      }
+    },
     "complete": {
       "op": "complete",
       "response": {

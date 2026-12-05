@@ -116,6 +116,7 @@ that the Behaviour/Class libraries can rely on.
     classDocForMethod/2,
     %% Class removal
     classRemoveFromSystem/1,
+    remove_class_recorded/1,
     %% Programmatic class removal by name (for workspace/MCP unload)
     classRemoveFromSystemByName/1,
     %% ADR 0040 Phase 2 — class-based reload
@@ -1386,10 +1387,22 @@ Delegates to classRemoveFromSystemByName/1 after extracting the class name.
 """.
 -spec classRemoveFromSystem(#beamtalk_object{}) -> 'nil'.
 classRemoveFromSystem(Self) ->
+    _ = remove_class_recorded(Self),
+    nil.
+
+-doc """
+`classRemoveFromSystem/1`, answering the seq of the `remove-class` ChangeLog
+entry the removal appended, or `undefined` when it appended none (no
+workspace, a failed append, or a class whose pending entries were retired
+instead). The `remove-class` op reads that entry's `flushable` flag by this
+seq, so it never reads another session's entry (BT-5819).
+""".
+-spec remove_class_recorded(#beamtalk_object{}) -> non_neg_integer() | undefined.
+remove_class_recorded(Self) ->
     ClassPid = erlang:element(4, Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, removeFromSystem),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    classRemoveFromSystemByName(ClassName).
+    remove_class_by_name_recorded(ClassName).
 
 -doc """
 Remove a class from the system by name, performing full cleanup.
@@ -1413,6 +1426,11 @@ Cleanup sequence:
 """.
 -spec classRemoveFromSystemByName(atom()) -> 'nil'.
 classRemoveFromSystemByName(ClassName) ->
+    _ = remove_class_by_name_recorded(ClassName),
+    nil.
+
+-spec remove_class_by_name_recorded(atom()) -> non_neg_integer() | undefined.
+remove_class_by_name_recorded(ClassName) ->
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
@@ -1424,7 +1442,7 @@ classRemoveFromSystemByName(ClassName) ->
         remove_from_system_locked(ClassName)
     end).
 
--spec remove_from_system_locked(atom()) -> 'nil'.
+-spec remove_from_system_locked(atom()) -> non_neg_integer() | undefined.
 remove_from_system_locked(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
@@ -1537,8 +1555,7 @@ remove_from_system_locked(ClassName) ->
                             publish_class_removed(ClassName, Module),
                             beamtalk_refactor_support:log_class_removal(
                                 ClassNameBin, RemovalSnapshot
-                            ),
-                            nil;
+                            );
                         Subclasses ->
                             NameBins = [atom_to_binary(S, utf8) || S <- Subclasses],
                             NamesStr = iolist_to_binary(lists:join(<<", ">>, NameBins)),
