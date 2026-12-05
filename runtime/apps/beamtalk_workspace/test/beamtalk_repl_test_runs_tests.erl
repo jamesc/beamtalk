@@ -108,6 +108,20 @@ a_stop_before_the_run_keeps_it_from_starting_test() ->
         beamtalk_repl_test_runs:run(RunId, fun() -> error(must_not_run) end)
     ).
 
+%% Repeated stops of one id keep one marker, not one process each.
+repeated_stops_keep_one_marker_test() ->
+    RunId = run_id(),
+    Group = {beamtalk_repl_test_runs, stop, RunId},
+    lists:foreach(
+        fun(_) -> {value, _} = beamtalk_repl_test_runs:cancel(RunId) end, lists:seq(1, 5)
+    ),
+    ?assertMatch([_], beamtalk_local_pg:local_members(Group)),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = interrupted}},
+        beamtalk_repl_test_runs:run(RunId, fun() -> error(must_not_run) end)
+    ),
+    ?assertEqual([], beamtalk_local_pg:local_members(Group)).
+
 a_crashing_run_is_a_structured_error_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = runtime_error, class = 'TestRunner'}},

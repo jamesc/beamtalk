@@ -134,16 +134,39 @@ stop_with(Parent, Run) ->
     ok.
 
 %% Record the stop for a run that has not registered yet (see the moduledoc).
-%% Each stop gets a marker of its own, so a later stop is remembered for its own
-%% full period.
+%% One marker per id: a later stop of the same id restarts the marker's period
+%% rather than adding a process, so repeated stops never pile up markers.
 -spec mark_stopped(binary()) -> ok.
 mark_stopped(RunId) ->
-    Mark = spawn(fun() ->
-        receive
-        after ?STOP_MARK_TTL_MS -> ok
-        end
-    end),
-    beamtalk_local_pg:join(stop_group(RunId), Mark).
+    Group = stop_group(RunId),
+    case lists:any(fun refresh_mark/1, beamtalk_local_pg:local_members(Group)) of
+        true -> ok;
+        false -> beamtalk_local_pg:join(Group, spawn(fun stop_mark/0))
+    end.
+
+%% Restart a marker's period; false if it had already ended, so the caller
+%% records the stop with a new one.
+-spec refresh_mark(pid()) -> boolean().
+refresh_mark(Mark) ->
+    MRef = monitor(process, Mark),
+    Mark ! {refresh, self(), MRef},
+    receive
+        {refreshed, MRef} ->
+            demonitor(MRef, [flush]),
+            true;
+        {'DOWN', MRef, process, Mark, _} ->
+            false
+    end.
+
+%% A stop marker: lives `?STOP_MARK_TTL_MS` after its last stop.
+-spec stop_mark() -> ok.
+stop_mark() ->
+    receive
+        {refresh, From, Ref} ->
+            From ! {refreshed, Ref},
+            stop_mark()
+    after ?STOP_MARK_TTL_MS -> ok
+    end.
 
 %% Whether a stop was recorded for `RunId`; clears it if so. Each marker leaves
 %% the group synchronously before it is killed: `pg` would otherwise drop it
