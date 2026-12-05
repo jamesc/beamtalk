@@ -509,8 +509,67 @@ teardown_dynamic_with_reference_and_class_lock(Fixture) ->
     teardown_dynamic_with_reference(Fixture).
 
 dynamic_class_rename_busy_refusal_moves_nothing(#{class_obj := ClassObj}) ->
+    Outcome = with_site_class_held(fun() ->
+        try
+            beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, fun() ->
+                beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed')
+            end)
+        of
+            Renamed -> {returned, Renamed}
+        catch
+            error:Raised -> {raised, Raised}
+        end
+    end),
+    [
+        %% The workspace's busy error, unchanged: not the partial-rename one.
+        ?_assertMatch(
+            {raised, #{error := #beamtalk_error{kind = load_error, class = 'Workspace'}}},
+            Outcome
+        ),
+        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource')),
+        ?_assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynRenamed'))
+    ].
+
+%% As above for reverting the rename: the refusal comes before the identity
+%% moves back, so the class keeps its new name and the entry can be reverted
+%% again once the other edit has finished.
+dynamic_class_rename_revert_busy_refusal_moves_nothing_test_() ->
+    {setup,
+        fun() ->
+            Fixture = setup_dynamic_with_reference_and_class_lock(),
+            Fixture#{changelog_ws => beamtalk_test_fs:start_changelog_workspace()}
+        end,
+        fun(#{changelog_ws := Ws} = Fixture) ->
+            beamtalk_test_fs:stop_changelog_workspace(Ws),
+            teardown_dynamic_with_reference_and_class_lock(Fixture)
+        end,
+        fun dynamic_class_rename_revert_busy_refusal_moves_nothing/1}.
+
+dynamic_class_rename_revert_busy_refusal_moves_nothing(#{class_obj := ClassObj}) ->
+    _ = beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed'),
+    Revert = fun() ->
+        beamtalk_workspace_interface_primitives:revert_method(
+            <<"Bt3278DynRenamed">>, <<"new-class">>
+        )
+    end,
+    Refused = with_site_class_held(fun() ->
+        beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, Revert)
+    end),
+    Renamed = beamtalk_class_registry:whereis_class('Bt3278DynRenamed'),
+    Source = beamtalk_class_registry:whereis_class('Bt3278DynSource'),
+    [
+        ?_assertNotMatch({ok, _}, Refused),
+        ?_assertNotEqual(undefined, Renamed),
+        ?_assertEqual(undefined, Source),
+        %% Nothing moved, so a retry once the lock is free succeeds.
+        ?_assertMatch({ok, _}, Revert())
+    ].
+
+%% Run `Fun` while another process holds the reference site's class lock
+%% (`Bt3278DynUser`), which sorts before the caller's `ZzzBt5777Caller`.
+with_site_class_held(Fun) ->
     Parent = self(),
-    Holder = spawn(fun() ->
+    Holder = spawn_link(fun() ->
         beamtalk_workspace_class_lock:with_class(<<"Bt3278DynUser">>, fun() ->
             Parent ! {holding, self()},
             receive
@@ -518,25 +577,15 @@ dynamic_class_rename_busy_refusal_moves_nothing(#{class_obj := ClassObj}) ->
             end
         end)
     end),
-    receive
-        {holding, Holder} -> ok
-    after 10000 -> error(hold_timeout)
-    end,
-    ?_test(
-        try
-            ?assertBtError(
-                load_error,
-                'Workspace',
-                beamtalk_workspace_class_lock:with_class(<<"ZzzBt5777Caller">>, fun() ->
-                    beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed')
-                end)
-            ),
-            ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource')),
-            ?assertEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynRenamed'))
-        after
-            Holder ! release
-        end
-    ).
+    try
+        receive
+            {holding, Holder} -> ok
+        after 10000 -> error(hold_timeout)
+        end,
+        Fun()
+    after
+        Holder ! release
+    end.
 
 %%====================================================================
 %% ADR 0114 Phase 4: `revert_rename_sites/1`

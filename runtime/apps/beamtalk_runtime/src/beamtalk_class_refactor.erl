@@ -901,7 +901,8 @@ rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, _Classification, Se
 %% workspace stopped between validation and this rewrite) must not escape as
 %% a bare raise: it is reported as `{error, workspace_unavailable}` so the
 %% caller raises `rename_partial_failure_error/3`, which tells the user the
-%% class HAS been renamed but its reference sites were not rewritten.
+%% class HAS been renamed but its reference sites were not rewritten. So is a
+%% raw `{class_lock_busy, _}` raised from inside the rewrite.
 -spec rewrite_after_identity_move(atom(), map() | undefined, [map()], map()) ->
     {ok, map()} | {error, term()}.
 rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classification) ->
@@ -910,7 +911,12 @@ rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classificat
         Result -> Result
     catch
         error:#{error := #beamtalk_error{kind = no_workspace}} ->
-            {error, workspace_unavailable}
+            {error, workspace_unavailable};
+        error:{class_lock_busy, _} = Busy ->
+            %% A lock refused once the sites' locks are held (a class the
+            %% rewrite could not know in advance): the identity has moved, so
+            %% this is a partial rename, not "nothing changed" (BT-5777).
+            {error, Busy}
     end.
 
 %% `rewrite_class_sites/4`'s own non-mutating validation half — same shape

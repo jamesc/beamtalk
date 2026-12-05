@@ -1075,20 +1075,30 @@ revert_rename_sites(Entry, DefinitionSite, ReferenceSites) ->
 -spec revert_dynamic_class_rename_sites(beamtalk_workspace_changelog:entry(), [rewrite_site()]) ->
     {ok, binary()} | {error, term()}.
 revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
-    case validate_sites(undefined, ReferenceSites) of
-        ok ->
-            case finish_rename_revert(Entry) of
-                {ok, _RevertedClassNameBin} = Ok ->
-                    case do_revert_rewrite(undefined, ReferenceSites) of
-                        {ok, _RewriteResult} -> Ok;
-                        {error, _} = Err -> Err
+    %% The sites' classes are locked around all three steps, as the forward
+    %% rename does (BT-5777): a lock refused in order is then answered before
+    %% the identity moves back, as the busy "nothing changed, try again" error.
+    SiteClasses = [Class || #{class := Class} <- ReferenceSites],
+    beamtalk_repl_loader_support:with_module_classes_locked(
+        SiteClasses,
+        fun() ->
+            case validate_sites(undefined, ReferenceSites) of
+                ok ->
+                    case finish_rename_revert(Entry) of
+                        {ok, _RevertedClassNameBin} = Ok ->
+                            case do_revert_rewrite(undefined, ReferenceSites) of
+                                {ok, _RewriteResult} -> Ok;
+                                {error, _} = Err -> Err
+                            end;
+                        {error, _} = Err ->
+                            Err
                     end;
                 {error, _} = Err ->
                     Err
-            end;
-        {error, _} = Err ->
-            Err
-    end.
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 -spec revert_rename_sites_splice_first(
     beamtalk_workspace_changelog:entry(), rewrite_site() | undefined, [rewrite_site()]
