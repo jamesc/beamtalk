@@ -64,6 +64,8 @@ Used by protocol handlers and op modules.
     class_not_found_message/1,
     empty_expression/1,
     session_down/1,
+    eval_busy/0,
+    eval_busy/1,
     ensure_structured_error/1,
     ensure_structured_error/2,
     format_name/1,
@@ -103,6 +105,19 @@ The one `empty_expression` error: `Empty expression` plus an op-specific hint.
 -spec empty_expression(binary()) -> #beamtalk_error{}.
 empty_expression(Hint) ->
     make(empty_expression, 'REPL', <<"Empty expression">>, Hint).
+
+-doc """
+The one `eval_busy` error: the session is already evaluating, so a second
+eval is refused. The hint says to interrupt the running evaluation.
+""".
+-spec eval_busy() -> #beamtalk_error{}.
+eval_busy() ->
+    eval_busy(<<"Use Ctrl-C to interrupt the current evaluation.">>).
+
+-doc "`eval_busy/0` with an op-specific `Hint`.".
+-spec eval_busy(binary()) -> #beamtalk_error{}.
+eval_busy(Hint) ->
+    make(eval_busy, 'REPL', <<"An evaluation is already in progress">>, Hint).
 
 -doc """
 The one `session_down` error: the request's REPL session process has died.

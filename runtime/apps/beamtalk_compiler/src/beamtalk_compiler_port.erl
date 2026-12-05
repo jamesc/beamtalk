@@ -70,8 +70,18 @@ verification that BEAM can invoke the Rust compiler via a port.
 %% into one string here — each REPL surface renders the hint itself.
 -type warning() :: #{message := binary(), hint => binary()}.
 -type expression_info() ::
-    #{assigned_var := binary() | none} | #{step_assignments := [binary() | none]}.
--export_type([warning/0, expression_info/0]).
+    #{assigned_var := binary() | none}
+    | #{step_assignments := [binary() | none], step_ends := [non_neg_integer()]}.
+%% What `compile_expression/4,5' and `compile_expression_trace/4,5' answer:
+%% one shape for both commands (BT-5790).
+-type expression_result() ::
+    {ok, binary(), [warning()], expression_info()}
+    | {ok, class_definition, map()}
+    | {ok, method_definition, map()}
+    | {ok, protocol_definition, map()}
+    | {ok, type_alias_definition, map()}
+    | {error, [map()]}.
+-export_type([warning/0, expression_info/0, expression_result/0]).
 
 -type transport_failure() :: malformed | exited | timeout | unavailable.
 -type shape() :: diag | port | unknown | fun((transport_failure()) -> term()).
@@ -222,12 +232,7 @@ or `{error, Diagnostics}' on failure, where each diagnostic is a map with
 `message', `line' (1-based), and optionally `hint'.
 """.
 -spec compile_expression(port(), binary(), binary(), [binary()]) ->
-    {ok, binary(), [warning()], expression_info()}
-    | {ok, class_definition, map()}
-    | {ok, method_definition, map()}
-    | {ok, protocol_definition, map()}
-    | {ok, type_alias_definition, map()}
-    | {error, [map()]}.
+    expression_result().
 compile_expression(Port, Source, ModuleName, KnownVars) ->
     compile_expression(Port, Source, ModuleName, KnownVars, #{}).
 
@@ -246,15 +251,17 @@ inline class definitions correctly resolve inherited types and module names
 from already-loaded files.
 """.
 -spec compile_expression(port(), binary(), binary(), [binary()], map()) ->
-    {ok, binary(), [warning()], expression_info()}
-    | {ok, class_definition, map()}
-    | {ok, method_definition, map()}
-    | {ok, protocol_definition, map()}
-    | {ok, type_alias_definition, map()}
-    | {error, [map()]}.
+    expression_result().
 compile_expression(Port, Source, ModuleName, KnownVars, Options) ->
+    expression_roundtrip(compile_expression, Port, Source, ModuleName, KnownVars, Options).
+
+%% The one request builder behind `compile_expression/5' and
+%% `compile_expression_trace/5' (BT-5790): both commands send the same fields,
+%% so a traced compile sees the same aliases, indexes and module-name override
+%% as a plain one and answers definitions the same way.
+expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
     Request0 = #{
-        command => compile_expression,
+        command => Command,
         source => Source,
         module => ModuleName,
         known_vars => KnownVars
@@ -269,7 +276,7 @@ compile_expression(Port, Source, ModuleName, KnownVars, Options) ->
                 (add_compile_options(Request0, Options))#{module_name => ModuleNameOverride}
         end,
     port_roundtrip(
-        Port, Request, compile_expression, ?PORT_TIMEOUT_MS, fun handle_response/1, diag
+        Port, Request, Command, ?PORT_TIMEOUT_MS, fun handle_response/1, diag
     ).
 
 %% Forward the optional compile-time context shared by `compile_expression/5',
@@ -303,30 +310,22 @@ add_compile_options(Request, Options) ->
 -doc """
 Compile a REPL expression in trace mode.
 
-Same request format as `compile_expression/4' but sends the
-`compile_expression_trace' command.  The returned Core Erlang module's
-`eval/1' returns `{[{<<"src0">>, Val0}, ...], FinalState}' instead of
+Same request format and options as `compile_expression/5' but sends the
+`compile_expression_trace' command. Definitions answer exactly as for
+`compile_expression/5'; a plain expression's Core Erlang module `eval/1'
+returns `{[{<<"src0">>, Val0}, ...], FinalState}' instead of
 `{Result, FinalState}'.
 """.
 -spec compile_expression_trace(port(), binary(), binary(), [binary()]) ->
-    {ok, binary(), [warning()], expression_info()} | {error, [map()]}.
+    expression_result().
 compile_expression_trace(Port, Source, ModuleName, KnownVars) ->
     compile_expression_trace(Port, Source, ModuleName, KnownVars, #{}).
 
 -doc "Compile in trace mode with optional compilation options.".
 -spec compile_expression_trace(port(), binary(), binary(), [binary()], map()) ->
-    {ok, binary(), [warning()], expression_info()} | {error, [map()]}.
+    expression_result().
 compile_expression_trace(Port, Source, ModuleName, KnownVars, Options) ->
-    Request0 = #{
-        command => compile_expression_trace,
-        source => Source,
-        module => ModuleName,
-        known_vars => KnownVars
-    },
-    Request = add_compile_options(Request0, Options),
-    port_roundtrip(
-        Port, Request, compile_expression_trace, ?PORT_TIMEOUT_MS, fun handle_response/1, diag
-    ).
+    expression_roundtrip(compile_expression_trace, Port, Source, ModuleName, KnownVars, Options).
 
 -doc """
 Resolve the type of an expression for REPL completion fallback.
@@ -1265,6 +1264,7 @@ reply_atoms() ->
         start,
         status,
         step_assignments,
+        step_ends,
         super,
         superclass,
         target_module,
@@ -1487,11 +1487,12 @@ handle_response(Other) ->
 %% so the workspace never re-parses it. `assigned_var' (`compile_expression')
 %% is the binary name of the variable a single `name := ...' statement assigns,
 %% or `none'; `step_assignments' (`compile_expression_trace') is one such entry
-%% per trace step. A response from an older port binary that omits the keys
+%% per trace step, and `step_ends' each step's end as a byte offset into the
+%% source (BT-5790). A response from an older port binary that omits the keys
 %% decodes as "no assignment".
 -spec expression_info(map()) -> expression_info().
-expression_info(#{step_assignments := Steps}) when is_list(Steps) ->
-    #{step_assignments => Steps};
+expression_info(#{step_assignments := Steps} = Response) when is_list(Steps) ->
+    #{step_assignments => Steps, step_ends => maps:get(step_ends, Response, [])};
 expression_info(Response) ->
     #{assigned_var => maps:get(assigned_var, Response, none)}.
 

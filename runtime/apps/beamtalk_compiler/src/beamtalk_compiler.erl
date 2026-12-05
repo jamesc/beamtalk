@@ -98,18 +98,18 @@ compile_expression(Source, ModuleName, KnownVars, Options) ->
 -doc """
 Compile a REPL expression in trace mode.
 
-Returns `{ok, CoreErlang, Warnings, ExprInfo}' where the generated module's `eval/1'
-returns `{[{<<"src0">>, Val0}, ...], FinalState}' instead of `{Result, FinalState}'.
+Answers exactly as `compile_expression/3,4' does for a definition (BT-5790).
+For plain statements returns `{ok, CoreErlang, Warnings, ExprInfo}' where the
+generated module's `eval/1' returns `{[{<<"src0">>, Val0}, ...], FinalState}'
+instead of `{Result, FinalState}'.
 """.
 -spec compile_expression_trace(binary(), binary(), [binary()]) ->
-    {ok, binary(), [beamtalk_compiler_port:warning()], beamtalk_compiler_port:expression_info()}
-    | {error, [map()]}.
+    beamtalk_compiler_port:expression_result().
 compile_expression_trace(Source, ModuleName, KnownVars) ->
     beamtalk_compiler_server:compile_expression_trace(Source, ModuleName, KnownVars, #{}).
 
 -spec compile_expression_trace(binary(), binary(), [binary()], map()) ->
-    {ok, binary(), [beamtalk_compiler_port:warning()], beamtalk_compiler_port:expression_info()}
-    | {error, [map()]}.
+    beamtalk_compiler_port:expression_result().
 compile_expression_trace(Source, ModuleName, KnownVars, Options) ->
     beamtalk_compiler_server:compile_expression_trace(Source, ModuleName, KnownVars, Options).
 

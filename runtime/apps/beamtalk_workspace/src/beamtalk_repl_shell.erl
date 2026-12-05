@@ -507,21 +507,11 @@ handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
     end),
     {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
 handle_call({eval_trace, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
-    Err = beamtalk_repl_errors:make(
-        eval_busy,
-        'REPL',
-        <<"An evaluation is already in progress">>,
-        <<"Use Ctrl-C to interrupt the current evaluation.">>
-    ),
+    Err = beamtalk_repl_errors:eval_busy(),
     {reply, {error, Err, <<>>, []}, FullState};
 handle_call({eval, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
     %% Already evaluating — reject concurrent eval
-    Err = beamtalk_repl_errors:make(
-        eval_busy,
-        'REPL',
-        <<"An evaluation is already in progress">>,
-        <<"Use Ctrl-C to interrupt the current evaluation.">>
-    ),
+    Err = beamtalk_repl_errors:eval_busy(),
     {reply, {error, Err, <<>>, []}, FullState};
 handle_call(interrupt, _From, {SessionId, State, {WorkerPid, MonRef, EvalFrom}}) ->
     %% Kill the worker process and reply to the waiting eval caller
@@ -655,12 +645,7 @@ handle_call({remove_from_tracker, Module}, _From, {SessionId, State, undefined})
     {reply, ok, {SessionId, NewState, undefined}};
 handle_call({show_codegen, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
     %% Reject if eval is in progress
-    Err = beamtalk_repl_errors:make(
-        eval_busy,
-        'REPL',
-        <<"An evaluation is already in progress">>,
-        <<"Wait for the current evaluation to complete.">>
-    ),
+    Err = beamtalk_repl_errors:eval_busy(<<"Wait for the current evaluation to complete.">>),
     {reply, {error, Err, []}, FullState};
 handle_call({show_codegen, Expression}, _From, {SessionId, State, undefined}) ->
     case beamtalk_repl_eval:do_show_codegen(Expression, State) of
@@ -699,12 +684,7 @@ handle_cast(
     {eval_async, _Expression, Subscriber, _Opts}, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     %% Already evaluating — reject concurrent eval
-    Err = beamtalk_repl_errors:make(
-        eval_busy,
-        'REPL',
-        <<"An evaluation is already in progress">>,
-        <<"Use Ctrl-C to interrupt the current evaluation.">>
-    ),
+    Err = beamtalk_repl_errors:eval_busy(),
     Subscriber ! {eval_error, Err, <<>>, []},
     {noreply, FullState};
 handle_cast(
@@ -734,12 +714,7 @@ handle_cast(
     {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     %% Already evaluating — reject concurrent dispatch (parity with eval_async)
-    Err = beamtalk_repl_errors:make(
-        eval_busy,
-        'REPL',
-        <<"An evaluation is already in progress">>,
-        <<"Use Ctrl-C to interrupt the current evaluation.">>
-    ),
+    Err = beamtalk_repl_errors:eval_busy(),
     Subscriber ! {eval_error, Err, <<>>, []},
     {noreply, FullState};
 handle_cast(_Msg, State) ->

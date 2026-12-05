@@ -75,7 +75,10 @@ expression_info_trace_steps_test() ->
             beamtalk_compiler_port:compile_expression_trace(
                 Port, <<"a := 1. a + 1. b := 2">>, <<"t">>, []
             ),
-        ?assertEqual(#{step_assignments => [<<"a">>, none, <<"b">>]}, Info)
+        %% BT-5790: step_ends is each step's byte end in the source.
+        ?assertEqual(
+            #{step_assignments => [<<"a">>, none, <<"b">>], step_ends => [6, 13, 21]}, Info
+        )
     end).
 
 %% An older port binary that omits the new keys decodes as "no assignment".
