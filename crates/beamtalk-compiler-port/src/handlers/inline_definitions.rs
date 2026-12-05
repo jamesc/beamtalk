@@ -186,12 +186,12 @@ pub(crate) fn handle_inline_class_definition(
                 &code,
                 &class_module_name,
                 &classes,
-                trailing_core_erlang.as_deref().map(|code| {
-                    (
-                        code,
-                        trailing_assignments.as_slice(),
-                        trailing_classes.as_deref(),
-                    )
+                trailing_core_erlang.as_deref().map(|core_erlang| {
+                    crate::respond::TrailingStatements {
+                        core_erlang,
+                        assignments: &trailing_assignments,
+                        classes: trailing_classes.as_deref(),
+                    }
                 }),
                 &with_verifier_warnings(&warnings, &verifier_diagnostics),
                 referenced_aliases,

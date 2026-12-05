@@ -171,11 +171,20 @@ fn ok_response_map(
 /// name — every alias name this class's own method-signature annotations
 /// transitively depended on, so the Erlang side can register the same
 /// `beamtalk_alias_xref` dependency edges a file-defining compile gets.
+/// The trailing expressions after an inline class definition: their Core
+/// Erlang and the same per-statement facts a plain expression response
+/// carries (BT-5833, BT-5834). `classes` is `None` when the analysis was stale.
+pub(crate) struct TrailingStatements<'a> {
+    pub(crate) core_erlang: &'a str,
+    pub(crate) assignments: &'a [Option<&'a str>],
+    pub(crate) classes: Option<&'a [Option<String>]>,
+}
+
 pub(crate) fn class_definition_ok_response(
     core_erlang: &str,
     module_name: &str,
     classes: &[(String, String)],
-    trailing: Option<(&str, &[Option<&str>], Option<&[Option<String>]>)>,
+    trailing: Option<TrailingStatements<'_>>,
     warnings: &[Warning],
     referenced_aliases: &[ecow::EcoString],
 ) -> Term {
@@ -197,12 +206,13 @@ pub(crate) fn class_definition_ok_response(
             Term::from(List::from(build_referenced_alias_terms(referenced_aliases))),
         ),
     ]);
-    // Trailing expressions carry the same per-statement facts as a plain
-    // expression response (BT-5833, BT-5834); classes are omitted when the
-    // analysis was stale.
-    if let Some((trailing_code, assignments, classes)) = trailing {
-        map.insert(atom("trailing_core_erlang"), binary(trailing_code));
-        insert_statement_facts(&mut map, assignments, classes.unwrap_or(&[]));
+    if let Some(trailing) = trailing {
+        map.insert(atom("trailing_core_erlang"), binary(trailing.core_erlang));
+        insert_statement_facts(
+            &mut map,
+            trailing.assignments,
+            trailing.classes.unwrap_or(&[]),
+        );
     }
     Term::from(Map::from(map))
 }
