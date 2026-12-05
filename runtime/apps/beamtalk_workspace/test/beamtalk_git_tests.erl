@@ -524,6 +524,51 @@ diff_shares_the_operation_deadline_test() ->
         ?assertMatch({ok, #{truncated := false}}, beamtalk_git:diff(Fresh, RelFile))
     end).
 
+%% A mutating command is not bound by the operation's read deadline: a commit
+%% whose hook runs past it must not be killed mid-run (it would leave
+%% `.git/index.lock` behind), so `mutate/4` still runs once the deadline has
+%% passed.
+mutate_is_not_bound_by_the_operation_deadline_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        ok = file:write_file(filename:join(Top, RelFile), <<"changed\n">>),
+        Spent = #{dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond)},
+        ?assertEqual(
+            {ok, nil},
+            beamtalk_git:mutate(
+                git_stage, [<<"add">>, <<"--">>, RelFile], <<"stage failed">>, Spent
+            )
+        )
+    end).
+
+%% Under `idle_ms` the wait restarts on every packet: a child that keeps
+%% printing runs past `idle_ms` in total, and is only stopped once it goes quiet
+%% for longer than that.
+run_git_in_idle_timeout_restarts_on_output_test_() ->
+    case os:type() of
+        {unix, _} ->
+            {timeout, 30, fun() ->
+                with_repo_root_project(fun(Top, _RelFile) ->
+                    Limits = #{idle_ms => 1500, max_bytes => 65536, overflow => drop},
+                    Chatty = <<"alias.chatty=!for i in 1 2 3 4 5 6; do echo $i; sleep 0.5; done">>,
+                    ?assertMatch(
+                        {ok, <<"1\n2\n3\n4\n5\n6\n">>, 0},
+                        beamtalk_git:run_git_in(
+                            git_commit, [<<"-c">>, Chatty, <<"chatty">>], Top, Limits
+                        )
+                    ),
+                    Quiet = <<"alias.quiet=!sleep 5">>,
+                    ?assertMatch(
+                        {error, #beamtalk_error{kind = timeout}},
+                        beamtalk_git:run_git_in(
+                            git_commit, [<<"-c">>, Quiet, <<"quiet">>], Top, Limits
+                        )
+                    )
+                end)
+            end};
+        _ ->
+            []
+    end.
+
 %% A diff side past 1 MiB is cut at 1 MiB and reported.
 diff_cuts_a_side_at_one_mib_test() ->
     with_repo_root_project(fun(Top, RelFile) ->

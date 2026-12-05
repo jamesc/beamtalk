@@ -93,6 +93,7 @@ never crashed.
     %% gen_server, exercising cwd/pathspec consistency end to end.
     run_git_in/3,
     run_git_in/4,
+    mutate/4,
     diff/2,
     whole_records/1,
     repo_prefix/2,
@@ -113,7 +114,9 @@ never crashed.
 %% included, may run before we give up and return a structured timeout error
 %% rather than blocking the caller. The calls of one operation share a single
 %% deadline (BT-5728), so an op that runs git several times (`git_diff/1`: the
-%% prefix, status and both diff sides) still ends within this budget.
+%% prefix, status and both diff sides) still ends within this budget. A
+%% mutating command (stage, commit, revert) instead waits on an idle timeout of
+%% the same length, restarted by its output: see `mutate/4`.
 -define(GIT_TIMEOUT_MS, 30000).
 
 %% Most bytes of output kept from one git invocation (BT-5728). Past it the
@@ -496,10 +499,14 @@ printable(Bin) ->
     end.
 
 %% A mutating command's stdout is only read for an error message, so past the
-%% cap it is dropped, never a reason to stop git midway (BT-5728).
+%% cap it is dropped, never a reason to stop git midway (BT-5728). For the same
+%% reason it is not held to the operation's read deadline: `git commit` holds
+%% `.git/index.lock` while its hooks run, and killing it there leaves the lock
+%% behind. It waits on an idle timeout instead, restarted by every packet, so a
+%% hook that keeps printing runs to its end and only a silent one is stopped.
 -spec mutate(atom(), [binary()], binary(), project()) -> {ok, nil} | {error, #beamtalk_error{}}.
-mutate(Selector, Args, FailMsg, #{dir := Dir, deadline := Deadline}) ->
-    Limits = #{deadline => Deadline, max_bytes => ?MAX_OUTPUT_BYTES, overflow => drop},
+mutate(Selector, Args, FailMsg, #{dir := Dir}) ->
+    Limits = #{idle_ms => ?GIT_TIMEOUT_MS, max_bytes => ?MAX_OUTPUT_BYTES, overflow => drop},
     case run_git_in(Selector, Args, Dir, Limits) of
         {ok, _Stdout, 0} ->
             {ok, nil};
@@ -529,12 +536,16 @@ mutate(Selector, Args, FailMsg, #{dir := Dir, deadline := Deadline}) ->
 %% `deadline` (monotonic ms) bounds every git call of the operation.
 -type project() :: #{dir := binary(), prefix := binary(), deadline := integer()}.
 
-%% The bounds of one git call: an absolute deadline (monotonic ms) and the most
-%% stdout bytes kept. Past `max_bytes` git is killed and the call answers
+%% The bounds of one git call: an absolute deadline (monotonic ms), or for a
+%% mutating command an idle timeout restarted by every packet (`idle_ms`), and
+%% the most stdout bytes kept. Past `max_bytes` git is killed and the call answers
 %% `{truncated, _}` (`overflow => kill`, the default), or the rest of stdout is
 %% dropped and git runs to its exit (`overflow => drop`).
 -type limits() :: #{
-    deadline := integer(), max_bytes := pos_integer(), overflow => kill | drop
+    deadline => integer(),
+    idle_ms => pos_integer(),
+    max_bytes := pos_integer(),
+    overflow => kill | drop
 }.
 
 -spec with_project(atom(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})) ->
@@ -738,6 +749,8 @@ run_git_in(Selector, Args, Dir) ->
 %% `{truncated, FirstMaxBytes}`; git is never read to the end (BT-5728).
 -spec run_git_in(atom(), [binary()], binary(), limits()) ->
     {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
+run_git_in(Selector, Args, Dir, #{idle_ms := _} = Limits) ->
+    spawn_git(Selector, Args, Dir, Limits);
 run_git_in(Selector, Args, Dir, #{deadline := Deadline} = Limits) ->
     case Deadline > erlang:monotonic_time(millisecond) of
         true -> spawn_git(Selector, Args, Dir, Limits);
@@ -807,8 +820,8 @@ collect(Selector, Port, ChildId, Limits) ->
 -spec collect(atom(), port(), non_neg_integer(), limits(), binary(), binary()) ->
     {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
 collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
-    #{deadline := Deadline, max_bytes := MaxBytes} = Limits,
-    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    #{max_bytes := MaxBytes} = Limits,
+    Remaining = wait_ms(Limits),
     receive
         {Port, {data, Packet}} ->
             case erlang:binary_to_term(Packet, [safe]) of
@@ -852,6 +865,12 @@ collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
         }),
         {error, timeout_error(Selector)}
     end.
+
+%% How long to wait for the next packet: up to the absolute deadline, or the
+%% whole idle timeout (each packet restarts it).
+-spec wait_ms(limits()) -> non_neg_integer().
+wait_ms(#{idle_ms := IdleMs}) -> IdleMs;
+wait_ms(#{deadline := Deadline}) -> max(0, Deadline - erlang:monotonic_time(millisecond)).
 
 %% stdout has passed `max_bytes`: keep its first `max_bytes`, then kill git
 %% and answer `{truncated, _}`, or drop the rest and wait for git's exit.
