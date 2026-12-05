@@ -63,9 +63,9 @@ leak compiler/runtime internals.
 | inspect | `{inspect, map() \| binary()}` | `inspect` |
 | status | `{status, ok}` | `kill`, `interrupt`, `close`, `shutdown` |
 | value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings` |
-| loaded | `{loaded, Classes, Warnings}` | `load-source` |
+| loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
-| sessions | `{sessions, [SessionMeta]}` | `sessions` |
+| sessions | `{sessions, [SessionMeta]}` (`SessionMeta` = `#{id}`) | `sessions` |
 | health | `{health, WorkspaceId, Nonce}` | `health` |
 | completions | `{completions, [binary()]}` | `complete`, `erlang-complete` |
 | diagnostics | `{diagnostics, [map()]}` | `diagnostics` |
@@ -78,6 +78,11 @@ leak compiler/runtime internals.
 | describe | `{describe, Ops, Versions}` | `describe` |
 | error | `{error, #beamtalk_error{}}` | any op |
 | error+io | `{error, #beamtalk_error{}, Output, Warnings}` | `eval`, `show-codegen` |
+
+The keys and value types of the maps inside these terms (`SessionMeta`,
+`ActorMeta`, `LoadedClass`, `TestResult` and its `TestEntry` rows) are
+tabulated once, in `docs/repl-protocol.md` § "Inner shapes";
+`beamtalk_repl_op_term_contract_tests` checks live replies against that table.
 
 `Value` and `inspect` payloads are live terms — over distribution they retain
 messageable pids and structure; only `encode/2` flattens them to JSON. The
