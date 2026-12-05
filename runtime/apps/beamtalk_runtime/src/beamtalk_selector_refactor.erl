@@ -191,62 +191,79 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             %% refused earlier, by `discover_rename_selector_sites/6` itself
             %% — see `definition_selector_sites/4`'s own doc for why.
             Classification = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
-            case
-                discover_rename_selector_sites(
-                    ClassName,
-                    ClassNameBin,
-                    Side,
-                    OldSelector,
-                    OldSelectorBin,
-                    NewSelector,
-                    NewSelectorBin
-                )
-            of
-                {error, selector_shape_mismatch} ->
-                    beamtalk_error:raise(
-                        rename_selector_shape_mismatch_error(
-                            ClassName, OldSelectorBin, NewSelectorBin
-                        )
-                    );
-                {error, dynamic_class_no_source} ->
-                    beamtalk_error:raise(
-                        rename_selector_dynamic_no_source_error(ClassName, OldSelectorBin)
-                    );
-                {error, {target_selector_collision, Collisions}} ->
-                    beamtalk_error:raise(
-                        rename_selector_target_collision_error(
-                            ClassName, NewSelectorBin, Collisions
-                        )
-                    );
-                {ok, DefinitionSite, ReferenceSites, CandidateSites} ->
-                    case
-                        beamtalk_class_refactor:rewrite_class_sites(
-                            ClassName,
-                            DefinitionSite,
-                            ReferenceSites,
-                            Classification,
-                            'renameSelector:to:'
-                        )
-                    of
-                        {ok, RewriteResult} ->
-                            log_selector_rename(
-                                ClassNameBin,
-                                Side,
-                                OldSelectorBin,
-                                NewSelectorBin,
-                                CandidateSites,
-                                RewriteResult
-                            ),
-                            renamed;
-                        {error, Reason} ->
-                            beamtalk_error:raise(
-                                rename_selector_rewrite_failed_error(
-                                    ClassName, OldSelectorBin, Reason
-                                )
+            %% The sites are found under their classes' locks (BT-5824): the
+            %% spans then match the source `rewrite_sites/2` snapshots under
+            %% the same locks, so an edit that landed while the rename waited
+            %% is not spliced over at stale offsets, and a method that came to
+            %% send `OldSelector` meanwhile is locked and rewritten too.
+            beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+                fun() ->
+                    Found = discover_rename_selector_sites(
+                        ClassName,
+                        ClassNameBin,
+                        Side,
+                        OldSelector,
+                        OldSelectorBin,
+                        NewSelector,
+                        NewSelectorBin
+                    ),
+                    {found_site_classes(Found), Found}
+                end,
+                fun
+                    ({error, selector_shape_mismatch}) ->
+                        beamtalk_error:raise(
+                            rename_selector_shape_mismatch_error(
+                                ClassName, OldSelectorBin, NewSelectorBin
                             )
-                    end
-            end
+                        );
+                    ({error, dynamic_class_no_source}) ->
+                        beamtalk_error:raise(
+                            rename_selector_dynamic_no_source_error(ClassName, OldSelectorBin)
+                        );
+                    ({error, {target_selector_collision, Collisions}}) ->
+                        beamtalk_error:raise(
+                            rename_selector_target_collision_error(
+                                ClassName, NewSelectorBin, Collisions
+                            )
+                        );
+                    ({ok, DefinitionSite, ReferenceSites, CandidateSites}) ->
+                        case
+                            beamtalk_class_refactor:rewrite_class_sites(
+                                ClassName,
+                                DefinitionSite,
+                                ReferenceSites,
+                                Classification,
+                                'renameSelector:to:'
+                            )
+                        of
+                            {ok, RewriteResult} ->
+                                log_selector_rename(
+                                    ClassNameBin,
+                                    Side,
+                                    OldSelectorBin,
+                                    NewSelectorBin,
+                                    CandidateSites,
+                                    RewriteResult
+                                ),
+                                renamed;
+                            {error, Reason} ->
+                                beamtalk_error:raise(
+                                    rename_selector_rewrite_failed_error(
+                                        ClassName, OldSelectorBin, Reason
+                                    )
+                                )
+                        end
+                end
+            )
     end.
+
+%% The classes whose locks a selector rename holds: its sites' classes. A
+%% refused discovery rewrites nothing and locks nothing.
+-spec found_site_classes(term()) -> [binary()].
+found_site_classes({ok, DefinitionSite, ReferenceSites, _CandidateSites}) ->
+    beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites);
+found_site_classes({error, _}) ->
+    [].
 
 %% Collision refusal (ADR 0114 § Decision): `renameSelector: #a to: #b` when
 %% `#b` is already locally defined on the same side raises rather than
