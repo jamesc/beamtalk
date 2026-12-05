@@ -1042,23 +1042,76 @@ revert_rename_sites(Entry) ->
     %% rather than being spliced from a stale read. A lock refused in order is
     %% answered before anything moves, as the busy "nothing changed, try
     %% again" error.
+    %% A `'rename-class'` revert also locks the name it restores, and checks
+    %% under the locks that no class took that name meanwhile (BT-5829).
+    Restored = restored_class_name(Entry),
     beamtalk_repl_loader_support:with_discovered_module_classes_locked(
         fun() ->
             case build_revert_sites(Entry) of
                 {ok, {DefinitionSite, ReferenceSites}} = Ok ->
-                    {beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites), Ok};
+                    {
+                        Restored ++
+                            beamtalk_refactor_support:site_classes(
+                                DefinitionSite, ReferenceSites
+                            ),
+                        Ok
+                    };
                 {error, _} = Err ->
                     {[], Err}
             end
         end,
         fun
             ({ok, {DefinitionSite, ReferenceSites}}) ->
-                revert_rename_sites(Entry, DefinitionSite, ReferenceSites);
+                case restored_name_collision(Entry, Restored) of
+                    ok -> revert_rename_sites(Entry, DefinitionSite, ReferenceSites);
+                    {error, _} = Collision -> Collision
+                end;
             ({error, _} = Err) ->
                 Err
         end,
         fun(Busy) -> {error, Busy} end
     ).
+
+%% The name a `'rename-class'` revert gives the class back (`old_class`), when
+%% it differs from the current one: `[]` for a `'rename-method'` entry and for a
+%% `moveClass:to:` entry, whose names are the same.
+-spec restored_class_name(beamtalk_workspace_changelog:entry()) -> [binary()].
+restored_class_name(Entry) ->
+    case beamtalk_workspace_changelog:entry_kind(Entry) of
+        'rename-class' ->
+            Current = beamtalk_workspace_changelog:entry_class(Entry),
+            case beamtalk_workspace_changelog:entry_old_class(Entry) of
+                Current -> [];
+                Old -> [Old]
+            end;
+        'rename-method' ->
+            []
+    end.
+
+%% Refuse, before anything changes, a revert whose restored name already
+%% names a loaded class: restoring would install the class over it
+%% (BT-5829), the same refusal `renameTo:` gives for its new name.
+-spec restored_name_collision(beamtalk_workspace_changelog:entry(), [binary()]) ->
+    ok | {error, #beamtalk_error{}}.
+restored_name_collision(_Entry, []) ->
+    ok;
+restored_name_collision(Entry, [OldNameBin]) ->
+    case beamtalk_repl_errors:safe_to_existing_atom(OldNameBin) of
+        {ok, OldName} ->
+            case beamtalk_class_registry:whereis_class(OldName) of
+                undefined ->
+                    ok;
+                _ ->
+                    {ok, Current} = beamtalk_repl_errors:safe_to_existing_atom(
+                        beamtalk_workspace_changelog:entry_class(Entry)
+                    ),
+                    {error,
+                        beamtalk_refactor_support:rename_collision_error(class, Current, OldName)}
+            end;
+        _ ->
+            %% No atom, so no class can be registered under the name.
+            ok
+    end.
 
 %% `DefinitionSite =:= undefined` with a NON-empty `ReferenceSites` is the
 %% dynamic-class `'rename-class'` signature (ADR 0114's `sites[0] = null`

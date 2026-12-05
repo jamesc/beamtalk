@@ -510,6 +510,7 @@ do_rename_and_rewrite(
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
         locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
+            ok = ensure_rename_collision_free(OldName, NewName),
             case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
                 ok ->
                     NewPid = install_class_rename(OldName, NewName, Classification),
@@ -542,6 +543,7 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) 
     beamtalk_workspace_callback:with_discovered_classes_edit_lock(
         locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
         fun({DefinitionSite, ReferenceSites}) ->
+            ok = ensure_rename_collision_free(OldName, NewName),
             case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
                 {ok, RewriteResult} ->
                     NewPid = install_class_rename(OldName, NewName, Classification),
@@ -555,14 +557,20 @@ do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) 
 
 %% The discovery a rename runs before its sites' locks and again under them
 %% (`beamtalk_workspace_callback:with_discovered_classes_edit_lock/2`): the
-%% sites' classes, which it locks, and the sites themselves.
+%% sites' classes, which it locks, and the sites themselves. The new name is
+%% locked too, and its collision check runs again under the locks (BT-5829):
+%% a class loaded under the new name while the rename waited for its locks is
+%% then refused, not overwritten by the renamed class.
 -spec locked_rename_sites(atom(), binary(), binary(), map()) ->
     fun(() -> {[binary()], {map() | undefined, [map()]}}).
 locked_rename_sites(OldName, OldNameBin, NewNameBin, Classification) ->
     fun() ->
         {DefinitionSite, ReferenceSites} =
             Sites = discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
-        {beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites), Sites}
+        {
+            [NewNameBin | beamtalk_refactor_support:site_classes(DefinitionSite, ReferenceSites)],
+            Sites
+        }
     end.
 
 %% BT-5728: the new name is spliced into source (the declaration header, every
