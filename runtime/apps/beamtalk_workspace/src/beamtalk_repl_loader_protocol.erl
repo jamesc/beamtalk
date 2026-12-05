@@ -104,6 +104,11 @@ followed by every successfully-installed user's, in the same
 already promises its callers (`:reload`, `Counter reload`, `Workspace
 flush`) — so this is a drop-in superset of the single-protocol reload it
 replaces, not a breaking return-shape change.
+
+When it cannot take the protocol's or a user's lock in order (a caller already
+holding a class lock gets `with_available/2` semantics, which raise rather than
+wait), it installs nothing and answers `{error, class_busy_error(Key)}`
+(BT-5789). A busy error raised once the locks are held propagates unchanged.
 """.
 -spec reload_protocol_fanout({ok, protocol_definition, map()}, string(), string()) ->
     {ok, [map()]} | {error, #beamtalk_error{}}.
@@ -133,18 +138,32 @@ reload_protocol_fanout(
             %% compiled against the old protocol while this runs, re-checks
             %% the protocol's source under its lock after it installs:
             %% `recheck_users/3`, BT-5743.)
-            with_protocol_and_users(maps:get(protocols, ProtocolInfo), ProtocolAtoms, fun(Held) ->
-                {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
-                fanout_users(
-                    ProtocolResult,
-                    Path,
-                    Source,
-                    BatchOpts,
-                    ProtocolAtoms,
-                    TargetAtoms,
-                    SkippedNameBins
-                )
-            end)
+            %%
+            %% BT-5789: a caller already holding a class lock gets
+            %% `with_available/2` semantics, which raise rather than wait for a
+            %% lock it cannot take in order. That refusal answers a structured
+            %% busy error, as the protocol edit entry points do (BT-5775); a
+            %% busy error raised once the locks are held propagates unchanged.
+            beamtalk_repl_loader_support:answer_lock_refusal(
+                fun(Locked) ->
+                    with_protocol_and_users(
+                        maps:get(protocols, ProtocolInfo), ProtocolAtoms, Locked
+                    )
+                end,
+                fun(Held) ->
+                    {TargetAtoms, SkippedNameBins} = held_fanout_targets(ProtocolAtoms, Held),
+                    fanout_users(
+                        ProtocolResult,
+                        Path,
+                        Source,
+                        BatchOpts,
+                        ProtocolAtoms,
+                        TargetAtoms,
+                        SkippedNameBins
+                    )
+                end,
+                fun(Busy) -> {error, Busy} end
+            )
     end.
 
 -doc """
@@ -349,7 +368,9 @@ held_fanout_targets(ProtocolAtoms, Held) ->
 %% semantics, which raise rather than wait), the edit answers `{error,
 %% class_busy_error(Key)}` rather than letting a raw `{class_lock_busy, Key}`
 %% escape (BT-5775). A busy error raised inside `Fun` propagates unchanged
-%% (`beamtalk_repl_loader_support:answer_lock_refusal/3`).
+%% (`beamtalk_repl_loader_support:answer_lock_refusal/3`); the fan-out reload
+%% `Fun` may run answers its own lock refusal as `{error, class_busy_error(Key)}`
+%% (BT-5789).
 -spec with_protocol_locked(binary(), fun(() -> T)) -> T | {error, #beamtalk_error{}}.
 with_protocol_locked(ProtocolBin, Fun) ->
     ProtocolAtoms =
