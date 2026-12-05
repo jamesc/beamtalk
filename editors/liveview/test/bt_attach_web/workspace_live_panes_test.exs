@@ -101,6 +101,16 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
     end
   end
 
+  defmodule NodesDownClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def start_session(session_id, meta), do: SessionProbe.record(session_id, meta)
+
+    # BT-5825: the node read fails; the tree read does not.
+    def nodes, do: {:error, :nodedown}
+  end
+
   defmodule CrashingMountClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
@@ -384,6 +394,93 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       assert diffed =~ "diff-hunk"
       assert diffed =~ "diff-meta"
       assert diffed =~ "diff-add"
+    end
+  end
+
+  # ── processes pane (BT-5825, ADR 0092) ─────────────────────────────────────
+
+  describe "processes pane" do
+    defp tree_row(pid, parent, extra) do
+      Map.merge(
+        # Absent values arrive as `:null`, as the workspace sends them.
+        %{
+          "pid" => pid,
+          "parentPid" => parent,
+          "registeredName" => :null,
+          "kind" => "worker",
+          "class" => :null,
+          "childCount" => 0,
+          "isSupervisor" => false
+        },
+        extra
+      )
+    end
+
+    defp open_processes(conn) do
+      view = mount_cockpit(conn)
+      render_hook(view, "dock_tab", %{"tab" => "processes"})
+      render_async(view, 5_000)
+      view
+    end
+
+    test "opening the tab shows the supervision tree, indented, and the connected nodes",
+         %{conn: conn} do
+      StubWorkspaceClient.put_tree("default", [
+        tree_row("<0.10.0>", nil, %{
+          "registeredName" => "beamtalk_sup",
+          "kind" => "supervisor",
+          "isSupervisor" => true,
+          "childCount" => 1
+        }),
+        tree_row("<0.11.0>", "<0.10.0>", %{"class" => "Counter", "kind" => "actor"}),
+        # A child between restarts: no pid.
+        tree_row(:null, "<0.10.0>", %{})
+      ])
+
+      StubWorkspaceClient.put_nodes([%{"name" => "peer@host", "skewCount" => 2}])
+
+      html = render(open_processes(conn))
+
+      assert html =~ "bt-processes-table"
+      assert html =~ "beamtalk_sup"
+      assert html =~ "Counter"
+      # The child is indented one level below its supervisor.
+      assert html =~ ~r/padding-left: 1\.75rem"[^>]*>\s*Counter/
+      assert html =~ "peer@host"
+      assert html =~ "2 class shape skew(s)"
+      assert html =~ "restarting"
+      # `:null` is shown as nothing, never the text "null".
+      refute html =~ ">null<"
+      refute html =~ "processes-truncated"
+      assert {:supervision_tree, "default"} in StubWorkspaceClient.calls()
+    end
+
+    test "a failed node read says so rather than claiming no node is connected",
+         %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NodesDownClient)
+      html = render(open_processes(conn))
+
+      assert html =~ "processes-nodes-error"
+      refute html =~ "No other nodes are connected."
+    end
+
+    test "a cut tree says so", %{conn: conn} do
+      StubWorkspaceClient.put_tree("default", [tree_row("<0.10.0>", nil, %{})], true)
+      assert render(open_processes(conn)) =~ "processes-truncated"
+    end
+
+    test "an Owner can switch to every process on the node", %{conn: conn} do
+      StubWorkspaceClient.put_tree("system", [
+        tree_row("<0.1.0>", nil, %{"registeredName" => "kernel_sup"})
+      ])
+
+      view = open_processes(conn)
+      render_click(view, "processes_scope", %{"scope" => "system"})
+      html = render_async(view, 5_000)
+
+      assert html =~ "kernel_sup"
+      assert html =~ "Workspace only"
+      assert {:supervision_tree, "system"} in StubWorkspaceClient.calls()
     end
   end
 
