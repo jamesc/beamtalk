@@ -924,8 +924,10 @@ off-sender async stop of a remote actor (BT-5729).
 -spec stop_outcome(pid(), term(), timeout(), atom()) -> {ok, ok} | {error, #beamtalk_error{}}.
 stop_outcome(ActorPid, Reason, Timeout, Selector) ->
     case stop_actor(ActorPid, Reason, Timeout) of
-        ok -> {ok, ok};
-        {exit, Other} -> {error, beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)}
+        ok ->
+            {ok, ok};
+        {exit, Other} ->
+            {error, beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)}
     end.
 
 -doc "Whether `Timeout` is a valid `gen_server:stop/3` timeout.".

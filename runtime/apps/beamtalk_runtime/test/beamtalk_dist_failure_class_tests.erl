@@ -63,8 +63,7 @@ failure_class_test_() ->
                                 silent_node_is_timeout(PeerNode, OsPid)
                             end}},
                         {timeout, 120,
-                            {"a partitioned node is node_down for every selector and path",
-                                fun() ->
+                            {"a partitioned node is node_down for every selector and path", fun() ->
                                     partitioned_node_is_node_down(Peer, PeerNode)
                                 end}},
                         {timeout, 60,
@@ -270,7 +269,9 @@ async_kill_lands_before_next_send(PeerNode) ->
             Pid = target(pid, PeerNode),
             Future = beamtalk_future:new(),
             ok = beamtalk_actor:async_send(Pid, kill, [], Future),
-            ?assertEqual(actor_dead, outcome(fun() -> beamtalk_actor:sync_send(Pid, getValue, []) end)),
+            ?assertEqual(
+                actor_dead, outcome(fun() -> beamtalk_actor:sync_send(Pid, getValue, []) end)
+            ),
             ?assertEqual(ok, await(Future))
         end,
         lists:seq(1, 20)
