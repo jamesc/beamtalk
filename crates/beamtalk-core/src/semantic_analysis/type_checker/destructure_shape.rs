@@ -12,26 +12,31 @@
 //! cons or empty pattern (`#(h | t) := xs`, `#() := xs`) reads a List. A
 //! pattern needs exactly as many elements as it names; one that ends in
 //! `...rest` or a `| tail` needs at least that many. At runtime a mismatch
-//! raises `#pattern_mismatch`. When the right-hand side is known here, a
-//! mismatch is a compile error instead.
+//! raises `#pattern_mismatch` (`beamtalk_array:destructure_fits/3`, the
+//! `tuple_size` guard and the native list match in codegen
+//! `patterns/destructure.rs`).
 //!
-//! What is known:
+//! When the right-hand side is known here, a mismatch is reported at
+//! compile time instead. How it is reported depends on how it is known:
 //!
-//! - a tuple, list or array literal without a spread or a cons tail: its
-//!   kind and length;
-//! - a `Tuple(A, B, ...)` type, or a union whose every member is a `Tuple`
-//!   of one arity: kind and length;
-//! - a `Tuple`, `List` or `Array` type, or a union whose every member is of
-//!   one of those kinds: the kind only (BT-5843).
+//! - **A literal** (a tuple, list or array literal without a spread or a
+//!   cons tail) is certain, so a wrong kind or length is an **error**.
+//! - **A type.** A `Tuple(A, B, ...)` type (or a union of one arity) gives a
+//!   length, and a length mismatch is an **error** (BT-5831). A `Tuple`,
+//!   `List` or `Array` type (or a union of one kind, `Nil` dropped) gives a
+//!   kind, and a kind mismatch is a **warning** (category `type`, BT-5843):
+//!   a declared type is trusted, not tested, so a caller that passes another
+//!   kind gets only a warning at the call, and the destructure may still
+//!   match at runtime.
 //!
-//! The kind is checked first: a value of a kind the pattern does not read
-//! is reported whatever its length. Any other right-hand side (`Object`,
+//! The kind is checked first. Any other right-hand side (`Object`,
 //! `Dynamic`, a union of kinds, an unrelated class) is left to the runtime
 //! check.
 
 use crate::ast::{Expression, Literal, Pattern};
-use crate::source_analysis::{Diagnostic, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
+use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker};
 
 /// The kind of a sequence-like value a destructuring pattern can read.
@@ -44,10 +49,10 @@ enum Kind {
 
 impl Kind {
     fn of_class(class_name: &str) -> Option<Self> {
-        match class_name {
-            "Tuple" => Some(Self::Tuple),
-            "List" => Some(Self::List),
-            "Array" => Some(Self::Array),
+        match WellKnownClass::from_str(class_name)? {
+            WellKnownClass::Tuple => Some(Self::Tuple),
+            WellKnownClass::List => Some(Self::List),
+            WellKnownClass::Array => Some(Self::Array),
             _ => None,
         }
     }
@@ -61,12 +66,22 @@ impl Kind {
     }
 }
 
-/// What the right-hand side is statically known to be: its kind, and its
-/// length when that is known too.
+/// How a right-hand side's kind is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Certainty {
+    /// A literal: certain.
+    Literal,
+    /// A declared or inferred type: trusted, not tested at runtime.
+    Type,
+}
+
+/// What the right-hand side is statically known to be: its kind, its length
+/// when that is known too, and how it is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct KnownSource {
     kind: Kind,
     len: Option<usize>,
+    certainty: Certainty,
 }
 
 /// The length a destructuring pattern needs.
@@ -85,58 +100,93 @@ impl Needed {
     }
 }
 
-/// What a destructuring pattern reads.
+/// Which destructuring pattern it is, for the kind it reads and the hint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct PatternShape {
-    /// The kinds it accepts.
-    kinds: &'static [Kind],
-    /// How it is described in a kind mismatch.
-    reads: &'static str,
-    needed: Needed,
-    /// A positional pattern without a rest element: `..._` keeps a prefix.
-    positional_without_rest: bool,
+enum PatternForm {
+    /// `{a, b}`: reads a Tuple.
+    Tuple,
+    /// `#[a, b]`, `#(a, b)`, optionally ending in `...rest`: reads a List or
+    /// an Array.
+    Positional { has_rest: bool },
+    /// `#(h | t)`: reads a List.
+    Cons,
+    /// `#()`: reads a List.
+    Empty,
 }
 
-fn pattern_shape(pattern: &Pattern) -> Option<PatternShape> {
-    let needed = |count: usize, open: bool| {
-        if open {
-            Needed::AtLeast(count)
-        } else {
-            Needed::Exactly(count)
+impl PatternForm {
+    fn of(pattern: &Pattern) -> Option<(Self, Needed)> {
+        match pattern {
+            Pattern::Tuple { elements, .. } => Some((Self::Tuple, Needed::Exactly(elements.len()))),
+            Pattern::Array { elements, rest, .. } => Some(if rest.is_some() {
+                (
+                    Self::Positional { has_rest: true },
+                    Needed::AtLeast(elements.len()),
+                )
+            } else {
+                (
+                    Self::Positional { has_rest: false },
+                    Needed::Exactly(elements.len()),
+                )
+            }),
+            Pattern::List {
+                elements,
+                tail: Some(_),
+                ..
+            } => Some((Self::Cons, Needed::AtLeast(elements.len()))),
+            Pattern::List { elements, .. } => Some((Self::Empty, Needed::Exactly(elements.len()))),
+            _ => None,
         }
-    };
-    match pattern {
-        Pattern::Tuple { elements, .. } => Some(PatternShape {
-            kinds: &[Kind::Tuple],
-            reads: "a Tuple",
-            needed: Needed::Exactly(elements.len()),
-            positional_without_rest: false,
-        }),
-        Pattern::Array { elements, rest, .. } => Some(PatternShape {
-            kinds: &[Kind::List, Kind::Array],
-            reads: "a List or an Array",
-            needed: needed(elements.len(), rest.is_some()),
-            positional_without_rest: rest.is_none(),
-        }),
-        Pattern::List { elements, tail, .. } => Some(PatternShape {
-            kinds: &[Kind::List],
-            reads: "a List",
-            needed: needed(elements.len(), tail.is_some()),
-            positional_without_rest: false,
-        }),
-        _ => None,
+    }
+
+    fn kinds(self) -> &'static [Kind] {
+        match self {
+            Self::Tuple => &[Kind::Tuple],
+            Self::Positional { .. } => &[Kind::List, Kind::Array],
+            Self::Cons | Self::Empty => &[Kind::List],
+        }
+    }
+
+    /// "a Tuple", "a List or an Array", "a List".
+    fn reads(self) -> String {
+        self.kinds()
+            .iter()
+            .map(|k| k.name())
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
+    /// The pattern that reads `actual` instead.
+    fn kind_hint(self, actual: Kind) -> &'static str {
+        match (self, actual) {
+            (_, Kind::Tuple) => {
+                "A Tuple is destructured with a tuple pattern, `{a, b} := t`; \
+                 or read its elements with `t at: 1`"
+            }
+            (Self::Tuple, _) => {
+                "A List or an Array is destructured with a positional pattern, \
+                 `#(a, b) := xs`"
+            }
+            (Self::Empty, _) => "`#()` matches only an empty List. Test an Array with `xs isEmpty`",
+            // A cons pattern over an Array (a List is never a mismatch for
+            // a positional, cons or empty pattern).
+            _ => {
+                "A cons pattern `#(h | t)` reads only a List. A positional \
+                 pattern, `#(h, ...t) := xs`, reads an Array too"
+            }
+        }
     }
 }
 
 /// A statically detected mismatch (pure data; see
-/// [`TypeChecker::check_destructure_length`] for the diagnostic).
+/// [`TypeChecker::check_destructure_shape`] for the diagnostic).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DestructureMismatch {
     /// The value is of a kind the pattern does not read (BT-5843).
     Kind {
-        reads: &'static str,
-        pattern_kinds: &'static [Kind],
+        form: PatternForm,
         actual: Kind,
+        certainty: Certainty,
     },
     /// The value has the wrong number of elements (BT-5831).
     Length {
@@ -160,6 +210,7 @@ fn literal_source(value: &Expression) -> Option<KnownSource> {
         Some(KnownSource {
             kind,
             len: Some(len),
+            certainty: Certainty::Literal,
         })
     };
     match value {
@@ -204,7 +255,11 @@ fn known_source(value: &Expression, value_ty: &InferredType) -> Option<KnownSour
             Kind::Tuple => TypeChecker::tuple_arity(&ty),
             Kind::List | Kind::Array => None,
         };
-        Some(KnownSource { kind, len })
+        Some(KnownSource {
+            kind,
+            len,
+            certainty: Certainty::Type,
+        })
     })
 }
 
@@ -215,22 +270,22 @@ fn detect_destructure_mismatch(
     value: &Expression,
     value_ty: &InferredType,
 ) -> Option<DestructureMismatch> {
-    let shape = pattern_shape(pattern)?;
+    let (form, needed) = PatternForm::of(pattern)?;
     let source = known_source(value, value_ty)?;
-    if !shape.kinds.contains(&source.kind) {
+    if !form.kinds().contains(&source.kind) {
         return Some(DestructureMismatch::Kind {
-            reads: shape.reads,
-            pattern_kinds: shape.kinds,
+            form,
             actual: source.kind,
+            certainty: source.certainty,
         });
     }
     let actual = source.len?;
-    (!shape.needed.accepts(actual)).then_some(DestructureMismatch::Length {
-        needed: shape.needed,
+    (!needed.accepts(actual)).then_some(DestructureMismatch::Length {
+        needed,
         actual,
         // `..._` helps only when the value is too long.
-        suggest_rest: shape.positional_without_rest
-            && matches!(shape.needed, Needed::Exactly(n) if actual > n),
+        suggest_rest: form == PatternForm::Positional { has_rest: false }
+            && matches!(needed, Needed::Exactly(n) if actual > n),
     })
 }
 
@@ -242,31 +297,13 @@ fn elements(n: usize) -> String {
     }
 }
 
-/// The hint for a kind mismatch: the pattern that reads the value's kind.
-fn kind_hint(pattern_kinds: &[Kind], actual: Kind) -> &'static str {
-    match actual {
-        Kind::Tuple => {
-            "A Tuple is destructured with a tuple pattern, `{a, b} := t`; \
-             or read its elements with `t at: 1`"
-        }
-        Kind::List | Kind::Array if pattern_kinds == [Kind::Tuple] => {
-            "A List or an Array is destructured with a positional pattern, \
-             `#(a, b) := xs`"
-        }
-        Kind::Array => {
-            "A cons pattern `#(h | t)` reads only a List. Use a positional \
-             pattern, `#(h, ...t) := xs`, which reads an Array too"
-        }
-        Kind::List => "Use a pattern that reads a List",
-    }
-}
-
 impl TypeChecker {
     /// Report a destructuring assignment whose pattern cannot match its
     /// statically known right-hand side: a value of a kind the pattern does
-    /// not read (BT-5843), or of the wrong length (BT-5831). A hard error:
-    /// the assignment would always raise `#pattern_mismatch`.
-    pub(super) fn check_destructure_length(
+    /// not read (BT-5843), or of the wrong length (BT-5831). An error when
+    /// the assignment would always raise `#pattern_mismatch`; a `type`
+    /// warning when only a trusted type says the kind is wrong.
+    pub(super) fn check_destructure_shape(
         &mut self,
         pattern: &Pattern,
         value: &Expression,
@@ -278,17 +315,23 @@ impl TypeChecker {
         };
         let diagnostic = match mismatch {
             DestructureMismatch::Kind {
-                reads,
-                pattern_kinds,
+                form,
                 actual,
-            } => Diagnostic::error(
-                format!(
-                    "Destructuring pattern reads {reads}, but the value is {}",
+                certainty,
+            } => {
+                let message = format!(
+                    "Destructuring pattern reads {}, but the value is {}",
+                    form.reads(),
                     actual.name()
-                ),
-                span,
-            )
-            .with_hint(kind_hint(pattern_kinds, actual)),
+                );
+                let diagnostic = match certainty {
+                    Certainty::Literal => Diagnostic::error(message, span),
+                    Certainty::Type => {
+                        Diagnostic::warning(message, span).with_category(DiagnosticCategory::Type)
+                    }
+                };
+                diagnostic.with_hint(form.kind_hint(actual))
+            }
             DestructureMismatch::Length {
                 needed,
                 actual,
