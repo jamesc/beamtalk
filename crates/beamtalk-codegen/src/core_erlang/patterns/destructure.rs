@@ -282,27 +282,27 @@ impl CoreErlangGenerator {
                 // Pattern::Wildcard — no binding needed
             }
             Pattern::Tuple { elements, .. } => {
-                // Arity check: verify the tuple has the expected number of elements.
-                let expected_arity = index_lit(elements.len());
-                let size_ok_var = self.fresh_temp_var("SizeOk");
-                let bad_arity_var = self.fresh_temp_var("BadArity");
-                let arity_raise = self.pattern_mismatch_raise_doc(
-                    rhs_var,
-                    "destructure",
-                    "value does not match the destructuring pattern",
+                // Arity check: the value must be a tuple of exactly this size.
+                // `tuple_size/1` sits in the guard, so a value that is not a
+                // tuple fails the clause and raises `#pattern_mismatch` too,
+                // like a `match:` arm, never a raw `badarg` (BT-5831).
+                let tuple_var = self.fresh_temp_var("Tuple");
+                let accept = form::clause(
+                    [leaf::var(tuple_var.clone())],
+                    Some(form::call(
+                        "erlang",
+                        "=:=",
+                        [
+                            form::call("erlang", "tuple_size", [leaf::var(tuple_var)]),
+                            index_lit(elements.len()),
+                        ],
+                    )),
+                    leaf::atom("ok"),
+                    Layout::Flat,
                 );
                 docs.push(docvec![
                     indent,
-                    leaf::var(size_ok_var),
-                    " = case call 'erlang':'tuple_size'(",
-                    leaf::var(rhs_var.to_string()),
-                    ") of <",
-                    expected_arity,
-                    "> when 'true' -> 'ok' <",
-                    leaf::var(bad_arity_var),
-                    "> when 'true' -> ",
-                    arity_raise,
-                    " end",
+                    self.shape_check_doc(rhs_var, leaf::var(rhs_var.to_string()), accept),
                     terminator,
                 ]);
                 for (idx, elem) in elements.iter().enumerate() {
@@ -473,50 +473,49 @@ impl CoreErlangGenerator {
     /// BT-5831: the length check of a positional destructure
     /// (`#[a, b] := xs`, `#(a, b) := xs`), the same rule as a `match:` arm.
     ///
-    /// Without a rest element the value must hold exactly `count` elements;
-    /// with `...rest` at least `count`. A value that is neither a List nor
-    /// an Array has size `-1` (`beamtalk_array:destructure_size/1`), so it
-    /// fails the check too. A failure raises `#pattern_mismatch`, before
-    /// any element is read:
-    ///
-    /// `SizeOk = case call 'beamtalk_array':'destructure_size'(Rhs) of
-    ///   <N> when 'true' -> 'ok' <Other> when 'true' -> raise end`
-    /// (with rest, the first clause is `<S> when S >= N`).
+    /// Without a rest element the value must be a List or an Array of
+    /// exactly `count` elements; with `...rest`, at least `count`
+    /// (`beamtalk_array:destructure_fits/3`, which reads at most
+    /// `count + 1` list cells). Any other value fails the check too.
     fn positional_length_check_doc(
         &mut self,
         rhs_var: &str,
         count: usize,
         has_rest: bool,
     ) -> Document<'static> {
-        let ok_var = self.fresh_temp_var("SizeOk");
-        let other_var = self.fresh_temp_var("BadSize");
-        let size = form::call(
+        let mode = if has_rest { "at_least" } else { "exact" };
+        let fits = form::call(
             "beamtalk_array",
-            "destructure_size",
-            [leaf::var(rhs_var.to_string())],
+            "destructure_fits",
+            [
+                leaf::var(rhs_var.to_string()),
+                index_lit(count),
+                leaf::atom(mode),
+            ],
         );
-        let accept = if has_rest {
-            let size_var = self.fresh_temp_var("Size");
-            form::clause(
-                [leaf::var(size_var.clone())],
-                Some(form::call(
-                    "erlang",
-                    ">=",
-                    [leaf::var(size_var), index_lit(count)],
-                )),
-                leaf::atom("ok"),
-                Layout::Flat,
-            )
-        } else {
-            form::clause([index_lit(count)], None, leaf::atom("ok"), Layout::Flat)
-        };
+        let accept = form::clause([leaf::atom("true")], None, leaf::atom("ok"), Layout::Flat);
+        self.shape_check_doc(rhs_var, fits, accept)
+    }
+
+    /// `ShapeOk = case Scrutinee of <accept> <Other> when 'true' -> raise
+    /// #pattern_mismatch end`: the shape check that runs before a tuple or
+    /// positional destructure reads any element, so a value of the wrong
+    /// shape binds nothing (BT-3943, BT-5831).
+    fn shape_check_doc(
+        &mut self,
+        rhs_var: &str,
+        scrutinee: Document<'static>,
+        accept: Document<'static>,
+    ) -> Document<'static> {
+        let ok_var = self.fresh_temp_var("SizeOk");
+        let other_var = self.fresh_temp_var("BadShape");
         let raise = self.pattern_mismatch_raise_doc(
             rhs_var,
             "destructure",
             "value does not match the destructuring pattern",
         );
         let check = form::case_of(
-            size,
+            scrutinee,
             [
                 accept,
                 form::clause([leaf::var(other_var)], None, raise, Layout::Flat),

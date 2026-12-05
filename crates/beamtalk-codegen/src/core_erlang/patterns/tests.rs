@@ -417,11 +417,39 @@ fn destructure_array_wildcard_element_produces_no_bindings() {
     let (docs, bound) = generator
         .generate_pattern_extractions_from_var(&pat, "Arr1", "let ", " in ")
         .unwrap();
+    // BT-5831: the only binding is the length check, which runs even when
+    // no element is bound (`#[_] := xs` still needs exactly one element).
+    assert_eq!(docs.len(), 1, "only the length check. Got {docs:?}");
+    let out = docs[0].to_pretty_string();
     assert!(
-        docs.is_empty(),
-        "wildcard should emit no let-bindings. Got {docs:?}"
+        out.contains("'destructure_fits'(Arr1, 1, 'exact')"),
+        "should check the exact length. Got: {out}"
     );
     assert!(bound.is_empty(), "wildcard should produce no bound pairs");
+}
+
+// BT-5831: `...rest` checks at least the leading elements.
+#[test]
+fn destructure_array_rest_checks_at_least_its_elements() {
+    let mut generator = CoreErlangGenerator::new("test");
+    let pat = Pattern::Array {
+        elements: vec![Pattern::Wildcard(s()), Pattern::Wildcard(s())],
+        rest: Some(Box::new(Pattern::Wildcard(s()))),
+        list_syntax: true,
+        span: s(),
+    };
+    let (docs, _) = generator
+        .generate_pattern_extractions_from_var(&pat, "Arr1", "let ", " in ")
+        .unwrap();
+    let out: String = docs.iter().map(|d| d.to_pretty_string()).collect();
+    assert!(
+        out.contains("'destructure_fits'(Arr1, 2, 'at_least')"),
+        "should check at least two elements. Got: {out}"
+    );
+    assert!(
+        out.contains("'pattern_mismatch'"),
+        "a failed check raises pattern_mismatch. Got: {out}"
+    );
 }
 
 // Tuple Pattern::Literal: exercises the guard-check block in the Tuple branch.

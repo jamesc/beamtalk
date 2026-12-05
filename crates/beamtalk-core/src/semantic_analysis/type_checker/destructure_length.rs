@@ -57,7 +57,7 @@ struct DestructureLengthMismatch {
     needed: Needed,
     actual: usize,
     /// The pattern is a positional `#[...]` / `#(...)` without a rest
-    /// element, so a `..._` rest keeps a prefix.
+    /// element and the value is longer, so a `..._` rest keeps a prefix.
     suggest_rest: bool,
 }
 
@@ -87,24 +87,6 @@ fn literal_source(value: &Expression) -> Option<KnownSource> {
     }
 }
 
-/// The arity of a `Tuple(A, B, ...)` type, or of a union whose every member
-/// is a `Tuple` of that one arity.
-fn tuple_type_arity(ty: &InferredType) -> Option<usize> {
-    match ty {
-        InferredType::Known {
-            class_name,
-            type_args,
-            ..
-        } if class_name == "Tuple" && !type_args.is_empty() => Some(type_args.len()),
-        InferredType::Union { members, .. } => {
-            let mut arities = members.iter().map(tuple_type_arity);
-            let first = arities.next()??;
-            arities.all(|a| a == Some(first)).then_some(first)
-        }
-        _ => None,
-    }
-}
-
 /// Detect a length mismatch between a destructuring `pattern` and a
 /// right-hand side `value` of type `value_ty`.
 fn detect_destructure_length_mismatch(
@@ -113,7 +95,7 @@ fn detect_destructure_length_mismatch(
     value_ty: &InferredType,
 ) -> Option<DestructureLengthMismatch> {
     let source = literal_source(value).or_else(|| {
-        tuple_type_arity(&TypeChecker::non_nil_type(value_ty)).map(KnownSource::Tuple)
+        TypeChecker::tuple_arity(&TypeChecker::non_nil_type(value_ty)).map(KnownSource::Tuple)
     })?;
     let (needed, actual, suggest_rest) = match (pattern, source) {
         (Pattern::Tuple { elements, .. }, KnownSource::Tuple(len)) => {
@@ -128,7 +110,8 @@ fn detect_destructure_length_mismatch(
             } else {
                 Needed::Exactly(elements.len())
             };
-            (needed, len, rest.is_none())
+            // `..._` helps only when the value is too long.
+            (needed, len, rest.is_none() && len > elements.len())
         }
         (Pattern::List { elements, tail, .. }, KnownSource::List(len)) => {
             let needed = if tail.is_some() {

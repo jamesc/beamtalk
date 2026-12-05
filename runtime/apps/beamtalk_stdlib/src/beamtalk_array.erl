@@ -47,7 +47,7 @@ maps.
     includes/2,
     print_string/1,
     slice_from/2,
-    destructure_size/1,
+    destructure_fits/3,
     reversed/1,
     'indexOf'/2,
     take/2,
@@ -379,19 +379,35 @@ slice_from(Seq, _From) ->
     ).
 
 -doc """
-The element count of a List or an Array, or `-1` for any other value.
+Whether `Value` is a List or an Array whose length fits a positional
+destructure (BT-5831): exactly `N` elements when `Mode` is `exact`, at least
+`N` when it is `at_least` (the pattern ends in `...rest`). The same rule as a
+`match:` arm, so `#(a, b) := xs` needs exactly two elements. Any other value
+answers `false`, so codegen raises the same `#pattern_mismatch` a wrong length
+does.
 
-Used by codegen for the length check of a positional destructure (BT-5831):
-`#(a, b) := xs` and `#[a, b] := xs` need exactly two elements, and
-`#(a, b, ...rest) := xs` at least two, the same as a `match:` arm. A value
-that is neither a List nor an Array answers `-1`, which no length check
-accepts, so it raises the same `#pattern_mismatch` a wrong length does.
+A List is walked at most `N + 1` cells, so a check over a long list costs as
+much as the elements the pattern reads, not the whole list. An improper list
+answers `false`.
 """.
--spec destructure_size(term()) -> integer().
-destructure_size(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) -> maps:size(Data);
-%% `length/1` in a guard fails, rather than raises, on an improper list.
-destructure_size(List) when length(List) >= 0 -> length(List);
-destructure_size(_) -> -1.
+-spec destructure_fits(term(), non_neg_integer(), exact | at_least) -> boolean().
+destructure_fits(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N, exact) ->
+    maps:size(Data) =:= N;
+destructure_fits(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N, at_least) ->
+    maps:size(Data) >= N;
+destructure_fits(List, N, Mode) when is_list(List) ->
+    list_fits(List, N, Mode);
+destructure_fits(_, _N, _Mode) ->
+    false.
+
+%% Walk the first `N` cells, then look at what is left.
+-spec list_fits(term(), non_neg_integer(), exact | at_least) -> boolean().
+list_fits([_ | T], N, Mode) when N > 0 -> list_fits(T, N - 1, Mode);
+list_fits(_, N, _Mode) when N > 0 -> false;
+list_fits([], 0, _Mode) -> true;
+list_fits([_ | _], 0, exact) -> false;
+list_fits(Rest, 0, at_least) -> is_list(Rest);
+list_fits(_, 0, _Mode) -> false.
 
 -spec slice_class(term()) -> atom().
 slice_class(#{?BT_CLASS_TAG_KEY := 'Array'}) -> 'Array';

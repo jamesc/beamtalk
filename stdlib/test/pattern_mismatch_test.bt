@@ -22,6 +22,13 @@ TestCase subclass: PatternMismatchTest
     t := self opaque: {1, 2, 3}
     self should: [{_a, _b} := t] raise: #pattern_mismatch
 
+  testTupleDestructureOfNonTupleRaises =>
+    // A value that is not a tuple fails the shape check, like a `match:`
+    // arm: `#pattern_mismatch`, not an Erlang `badarg` (BT-5831).
+    xs := self opaque: #(1, 2)
+    self should: [{_a, _b} := xs] raise: #pattern_mismatch
+    self should: [{_c, _d} := (self opaque: nil)] raise: #pattern_mismatch
+
   testTupleLiteralSlotMismatchKind =>
     result := [
       {#ok, _v} := {#error, 42}

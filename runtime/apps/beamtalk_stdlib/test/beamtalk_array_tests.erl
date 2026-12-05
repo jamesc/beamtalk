@@ -485,15 +485,36 @@ slice_from_unsliceable_test() ->
     ?assertBtError(type_error, beamtalk_array:slice_from(<<"abc">>, 1)),
     ?assertBtError(type_error, beamtalk_array:slice_from(nil, 1)).
 
-%% BT-5831: destructure_size/1 answers the element count of a List or an
-%% Array, and -1 for anything else (an improper list included), so a
-%% positional destructure's length check rejects it.
-destructure_size_test() ->
-    ?assertEqual(3, beamtalk_array:destructure_size(make_array([1, 2, 3]))),
-    ?assertEqual(0, beamtalk_array:destructure_size(make_array([]))),
-    ?assertEqual(2, beamtalk_array:destructure_size([a, b])),
-    ?assertEqual(0, beamtalk_array:destructure_size([])),
-    ?assertEqual(-1, beamtalk_array:destructure_size([a | b])),
-    ?assertEqual(-1, beamtalk_array:destructure_size({a, b})),
-    ?assertEqual(-1, beamtalk_array:destructure_size(<<"ab">>)),
-    ?assertEqual(-1, beamtalk_array:destructure_size(42)).
+%% BT-5831: destructure_fits/3 accepts a List or an Array of exactly N
+%% elements (`exact`) or at least N (`at_least`), and nothing else (an
+%% improper list included).
+destructure_fits_test() ->
+    Arr = make_array([1, 2, 3]),
+    ?assert(beamtalk_array:destructure_fits(Arr, 3, exact)),
+    ?assertNot(beamtalk_array:destructure_fits(Arr, 2, exact)),
+    ?assertNot(beamtalk_array:destructure_fits(Arr, 4, exact)),
+    ?assert(beamtalk_array:destructure_fits(Arr, 2, at_least)),
+    ?assert(beamtalk_array:destructure_fits(Arr, 3, at_least)),
+    ?assertNot(beamtalk_array:destructure_fits(Arr, 4, at_least)),
+    ?assert(beamtalk_array:destructure_fits(make_array([]), 0, exact)),
+    ?assert(beamtalk_array:destructure_fits([a, b], 2, exact)),
+    ?assertNot(beamtalk_array:destructure_fits([a, b, c], 2, exact)),
+    ?assertNot(beamtalk_array:destructure_fits([a], 2, exact)),
+    ?assert(beamtalk_array:destructure_fits([a, b, c], 2, at_least)),
+    ?assert(beamtalk_array:destructure_fits([a, b], 2, at_least)),
+    ?assertNot(beamtalk_array:destructure_fits([a], 2, at_least)),
+    ?assert(beamtalk_array:destructure_fits([], 0, exact)),
+    ?assert(beamtalk_array:destructure_fits([], 0, at_least)),
+    ?assertNot(beamtalk_array:destructure_fits([a | b], 2, exact)),
+    ?assertNot(beamtalk_array:destructure_fits([a | b], 1, exact)),
+    ?assertNot(beamtalk_array:destructure_fits([a | b], 1, at_least)),
+    ?assertNot(beamtalk_array:destructure_fits({a, b}, 2, exact)),
+    ?assertNot(beamtalk_array:destructure_fits(<<"ab">>, 2, exact)),
+    ?assertNot(beamtalk_array:destructure_fits(42, 0, at_least)).
+
+%% Only the first N + 1 cells are read: a list whose improper tail lies past
+%% them still fits `at_least` (a full walk would reject it).
+destructure_fits_is_bounded_test() ->
+    Long = lists:seq(1, 1000) ++ improper_tail,
+    ?assert(beamtalk_array:destructure_fits(Long, 2, at_least)),
+    ?assertNot(beamtalk_array:destructure_fits(Long, 2, exact)).

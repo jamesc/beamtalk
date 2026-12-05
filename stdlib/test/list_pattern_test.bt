@@ -182,7 +182,7 @@ TestCase subclass: ListPatternTest
     self should: [#(_e :: Integer, _f) := xs] raise: #pattern_mismatch
 
   testAnnotatedPositionalDestructureKeepsRest =>
-    // The positional form reads any sequence; `...rest` slices an Array.
+    // The positional form reads a List or an Array; `...rest` slices an Array.
     #(a :: Integer, ...rest) := #[1, 2, 3]
     self assert: a equals: 1
     self assert: rest equals: #[2, 3]
