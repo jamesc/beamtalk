@@ -126,6 +126,13 @@ RELEASE_COOKIE=$(cat /run/secrets/orders_cookie) bin/orders foreground
 RELEASE_COOKIE=$(cat /run/secrets/orders_cookie) bin/orders stop
 ```
 
+Every verb, `version` and `eval` included, checks a set `RELEASE_COOKIE`
+before it does anything else, and exits 2 with an error if the cookie breaks
+a rule. A cookie must be at most 255 printable ASCII characters, with no
+whitespace, quotes or backslashes, and must not start with `-` or `+` (nor
+with `=` on Windows). These are the cookies OTP itself accepts and the
+launchers can pass on safely.
+
 The launcher never puts the cookie on `erl`'s command line. It writes it to a
 private directory under `$TMPDIR` (`%TEMP%` on Windows), starts `erl` with that
 directory as its home, and clears `RELEASE_COOKIE` so processes the node starts

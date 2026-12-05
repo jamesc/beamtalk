@@ -83,10 +83,7 @@ pub enum HandshakeMode {
     WrongIdentity,
 }
 
-/// The port-file nonce the fake server proves it knows when a client sends
-/// `identify` (BT-5188). Write it to a test port file to make the fake pass
-/// the client's identity check.
-pub const FAKE_NONCE: &str = "fake-workspace-nonce";
+pub use crate::test_ports::FAKE_NONCE;
 
 /// Frame(s) the fake server sends back for one received post-handshake
 /// request.
@@ -312,22 +309,16 @@ async fn serve_connection(
 
     // The client's auth frame, after an optional `identify` (BT-5188).
     let mut auth = read_json(&mut ws).await;
+    let nonce = if handshake == HandshakeMode::WrongIdentity {
+        "not-the-workspace"
+    } else {
+        FAKE_NONCE
+    };
     if let Some(frame) = &auth
-        && frame["type"] == crate::handshake::TYPE_IDENTIFY
+        && let Some(reply) = crate::test_ports::identity_reply_to(frame, nonce)
     {
         log.push(connection, frame.clone()).await;
-        let challenge = frame["challenge"].as_str().unwrap_or_default();
-        let nonce = if handshake == HandshakeMode::WrongIdentity {
-            "not-the-workspace"
-        } else {
-            FAKE_NONCE
-        };
-        let proof = crate::handshake::identity_proof(nonce, challenge);
-        let _ = ws
-            .send(text(
-                &json!({"type": crate::handshake::TYPE_IDENTITY, "proof": proof}),
-            ))
-            .await;
+        let _ = ws.send(text(&reply)).await;
         auth = read_json(&mut ws).await;
     }
     let Some(auth) = auth else {

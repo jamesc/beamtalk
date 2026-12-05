@@ -108,22 +108,60 @@ windows_case_cases(RootLink, Root) ->
             []
     end.
 
-%% BT-5122: the components `path_inside/2` compares. A case-insensitive file
-%% system (always Windows) folds case; otherwise each component is kept as
-%% written.
-fold_parts_test_() ->
-    Parts = fun beamtalk_workspace_file:fold_parts/2,
-    Win = true,
-    Unix = false,
+%% BT-5122, BT-5748: how `path_inside/2` compares components. On Windows the
+%% drive and the components above the root's name always fold, because a link
+%% target comes back in the system's own spelling; the root's name and below
+%% fold only when the root's directory ignores case. Elsewhere only the probe
+%% decides.
+parts_inside_test_() ->
+    %% Windows parts are spelled as `filename:split/1` gives them there (the
+    %% drive as `"c:/"`), so these cases hold on any host.
+    Inside = fun(RootParts, PathParts, Os, Insensitive) ->
+        beamtalk_workspace_file:parts_inside(RootParts, PathParts, Os, Insensitive)
+    end,
+    Unix = fun(Root, Path, Os, Insensitive) ->
+        Inside(filename:split(Root), filename:split(Path), Os, Insensitive)
+    end,
+    Win = {win32, nt},
+    Linux = {unix, linux},
     [
-        ?_assertEqual(Parts("c:/users/proj", Win), Parts("C:/Users/PROJ", Win)),
-        ?_assertEqual(Parts("c:/users/runneradmin", Win), Parts("C:/Users/RunnerAdmin", Win)),
+        %% A case-insensitive Windows directory (the default).
+        ?_assert(Inside(["C:/", "Users", "PROJ"], ["c:/", "users", "proj", "a.bt"], Win, true)),
+        ?_assert(
+            Inside(["C:/", "Users", "RunnerAdmin"], ["c:/", "users", "runneradmin", "x"], Win, true)
+        ),
         %% A different name is still different, whatever its case.
-        ?_assertNotEqual(Parts("C:/Users/proj", Win), Parts("C:/Users/proj-other", Win)),
-        %% Case is significant elsewhere.
-        ?_assertNotEqual(Parts("/home/Proj", Unix), Parts("/home/proj", Unix)),
-        ?_assertEqual(["/", "home", "Proj"], Parts("/home/Proj", Unix))
+        ?_assertNot(
+            Inside(["C:/", "Users", "proj"], ["C:/", "Users", "proj-other", "a.bt"], Win, true)
+        ),
+        %% A case-sensitive Windows directory: its case-swapped sibling is
+        %% another directory, not inside (BT-5748)...
+        ?_assertNot(
+            Inside(["C:/", "Users", "x", "proj"], ["C:/", "Users", "x", "PROJ", "a.bt"], Win, false)
+        ),
+        %% ...but the drive and the components above the root still fold.
+        ?_assert(
+            Inside(["C:/", "Users", "x", "proj"], ["c:/", "users", "X", "proj", "a.bt"], Win, false)
+        ),
+        %% A drive root is all drive, and a root directly under it keeps the
+        %% drive folded.
+        ?_assert(Inside(["C:/"], ["c:/", "proj", "a.bt"], Win, false)),
+        ?_assert(Inside(["C:/", "proj"], ["c:/", "proj", "a.bt"], Win, false)),
+        ?_assertNot(Inside(["C:/", "proj"], ["c:/", "PROJ", "a.bt"], Win, false)),
+        %% Case is significant elsewhere unless the probe says otherwise.
+        ?_assertNot(Unix("/home/Proj", "/home/proj/a.bt", Linux, false)),
+        ?_assertNot(Unix("/Home/proj", "/home/proj/a.bt", Linux, false)),
+        ?_assert(Unix("/Users/Proj", "/users/proj/a.bt", {unix, darwin}, true))
     ].
+
+%% BT-5748: a probe that cannot decide (here, a root that does not exist yet)
+%% folds on Windows, its default, and reads as case-sensitive elsewhere.
+root_folds_undecided_test() ->
+    Missing = filename:join(
+        beamtalk_test_fs:base_dir(), "bt5748-missing-" ++ beamtalk_test_unique:id()
+    ),
+    ?assert(beamtalk_workspace_file:root_folds(Missing, {win32, nt})),
+    ?assertNot(beamtalk_workspace_file:root_folds(Missing, {unix, linux})).
 
 make_link_fixture() ->
     Dir = beamtalk_test_fs:tmp_dir("bt5070_path_inside"),
@@ -554,4 +592,49 @@ case_insensitive_fs_probe_test() ->
         end
     after
         _ = file:del_dir_r(Dir)
+    end.
+
+%% BT-5748: a Windows directory marked case-sensitive holds `proj` and `PROJ`
+%% as two directories, so `path_inside/2` must not fold the root's name there.
+%% Skipped where `fsutil` cannot mark the directory (it needs the WSL feature)
+%% and off Windows, where `case_insensitive_fs_probe_test/0` covers the same.
+windows_case_sensitive_dir_test() ->
+    case os:type() of
+        {win32, _} ->
+            Dir = beamtalk_test_fs:tmp_dir("bt5748_case"),
+            try
+                _ = os:cmd(
+                    "fsutil file setCaseSensitiveInfo \"" ++ filename:nativename(Dir) ++
+                        "\" enable"
+                ),
+                Lower = filename:join(Dir, "proj"),
+                Upper = filename:join(Dir, "PROJ"),
+                ok = filelib:ensure_path(Lower),
+                case filelib:is_dir(Upper) of
+                    true ->
+                        %% `fsutil` could not mark it (it needs the WSL feature):
+                        %% an ordinary folding directory, nothing to check.
+                        ?debugMsg("skipped: fsutil could not mark a directory case-sensitive");
+                    false ->
+                        ?assertNot(beamtalk_workspace_file:case_insensitive_fs(Lower)),
+                        ?assertNot(
+                            beamtalk_workspace_file:path_inside(Lower, filename:join(Upper, "a.bt"))
+                        ),
+                        %% The drive and the components above the root still fold.
+                        ?assert(
+                            beamtalk_workspace_file:path_inside(
+                                Lower, filename:join(string:uppercase(Dir), "proj/a.bt")
+                            )
+                        ),
+                        ok = filelib:ensure_path(Upper),
+                        ?assertNot(beamtalk_workspace_file:case_insensitive_fs(Lower)),
+                        ?assertNot(
+                            beamtalk_workspace_file:path_inside(Lower, filename:join(Upper, "a.bt"))
+                        )
+                end
+            after
+                _ = file:del_dir_r(Dir)
+            end;
+        _ ->
+            ok
     end.

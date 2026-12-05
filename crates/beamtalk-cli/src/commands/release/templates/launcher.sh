@@ -177,6 +177,40 @@ client_sname() {
     printf '%s_%s_%s' "$RELEASE_NAME" "$1" "$$"
 }
 
+# BT-5077 / BT-5744 / BT-5769: the rules a RELEASE_COOKIE must meet, checked
+# once at top level before any verb runs (`launcher.cmd` does the same), so
+# every verb, `version` and `eval` included, refuses the same cookies. A
+# rejected cookie exits 2 before erl starts.
+check_cookie() {
+    [ -n "${RELEASE_COOKIE:-}" ] || return 0
+    case "$RELEASE_COOKIE" in
+        -* | +*)
+            echo "error: RELEASE_COOKIE must not start with '-' or '+'" >&2
+            exit 2
+            ;;
+        *[[:space:]\"\'\\]*)
+            echo "error: RELEASE_COOKIE must not contain whitespace, quotes or backslashes" >&2
+            exit 2
+            ;;
+    esac
+    # BT-5744: OTP's `auth` turns the cookie file into an atom as the kernel
+    # boots, and an atom holds at most 255 characters; a longer cookie crashes
+    # the node with a crash dump that prints the cookie.
+    if [ "${#RELEASE_COOKIE}" -gt 255 ]; then
+        echo "error: RELEASE_COOKIE must be at most 255 characters (it has ${#RELEASE_COOKIE})" >&2
+        exit 2
+    fi
+    # BT-5769: OTP's `auth` accepts only printable ASCII in the cookie file
+    # (`check_cookie/2`: `$\s..$~`); anything else fails at boot with "Bad
+    # characters in cookie". Byte-wise in the C locale, so a UTF-8 character
+    # is caught whatever the caller's locale (a bracket range in `case`
+    # follows the locale's collation).
+    if [ -n "$(printf '%s' "$RELEASE_COOKIE" | LC_ALL=C tr -d '\041-\176')" ]; then
+        echo "error: RELEASE_COOKIE must contain only printable ASCII characters" >&2
+        exit 2
+    fi
+}
+
 # BT-5126 / BT-5185: the cookie never goes on erl's command line (a cookie
 # flag, `ERL_AFLAGS` and `-args_file` all expand into the emulator's argv,
 # which any local user can read from `ps`), and the node never runs
@@ -198,31 +232,16 @@ client_sname() {
 COOKIE_HOME_DIR=""
 export_cookie() {
     [ -n "${RELEASE_COOKIE:-}" ] || return 0
-    case "$RELEASE_COOKIE" in
-        -* | +*)
-            echo "error: RELEASE_COOKIE must not start with '-' or '+'" >&2
-            exit 2
-            ;;
-        *[[:space:]\"\'\\]*)
-            echo "error: RELEASE_COOKIE must not contain whitespace, quotes or backslashes" >&2
-            exit 2
-            ;;
-    esac
-    # BT-5744: OTP's `auth` turns the cookie file into an atom as the kernel
-    # boots, and an atom holds at most 255 characters; a longer cookie crashes
-    # the node with a crash dump that prints the cookie.
-    if [ "${#RELEASE_COOKIE}" -gt 255 ]; then
-        echo "error: RELEASE_COOKIE must be at most 255 characters (it has ${#RELEASE_COOKIE})" >&2
-        exit 2
-    fi
-    cookie_home=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/__COOKIE_DIR_PREFIX__XXXXXX") || {
+    # From here on a signal (Ctrl-C, `timeout`, a supervisor) removes the
+    # directory, and stops a client `run_client` started. The traps go in
+    # before the directory is made, and `COOKIE_HOME_DIR` is set by the same
+    # command that makes it, so no signal falls between the two (BT-5769).
+    install_signal_traps
+    COOKIE_HOME_DIR=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/__COOKIE_DIR_PREFIX__XXXXXX") || {
         echo "error: could not create a private directory for the cookie" >&2
         exit 1
     }
-    COOKIE_HOME_DIR="$cookie_home"
-    # From here on a signal (Ctrl-C, `timeout`, a supervisor) removes the
-    # directory, and stops a client `run_client` started.
-    install_signal_traps
+    cookie_home="$COOKIE_HOME_DIR"
     if ! (umask 277 && printf '%s' "$RELEASE_COOKIE" > "$cookie_home/.erlang.cookie"); then
         rm -rf "$cookie_home"
         echo "error: could not write the cookie file" >&2
@@ -259,8 +278,19 @@ export_cookie() {
 # with or without `RELEASE_COOKIE`. A `kill` of an exited client must not
 # abort the trap under `set -e`. `exec` (the foreground node,
 # `remote_console`, `eval`) drops these traps: signals go straight to erl.
+# BT-5769: while `run_client` is starting erl (`client_starting` set, from
+# just before the `&` until `erl_pid` holds its pid) the signal is only
+# recorded in `pending_signal`; `run_client` handles it as soon as it has the
+# pid. Handling it there and then would exit without the pid and leave erl
+# running.
 erl_pid=
+client_starting=
+pending_signal=
 on_signal() {
+    if [ -n "$client_starting" ] && [ -z "$erl_pid" ]; then
+        pending_signal=${pending_signal:-$1}
+        return 0
+    fi
     [ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :
     cleanup_cookie_home
     trap - "$1"
@@ -285,8 +315,13 @@ run_client() {
     # ignored, so without the trap a Ctrl-C would kill the launcher and leave
     # the client running. These verbs are `-noshell` and read no stdin.
     install_signal_traps
+    # A trap runs between commands, so one can run after the `&` has started
+    # erl but before `erl_pid=$!`; `on_signal` defers it until here (BT-5769).
+    client_starting=1
     "$ERL" "$@" &
     erl_pid=$!
+    client_starting=
+    [ -z "$pending_signal" ] || on_signal "$pending_signal"
     wait "$erl_pid" || status=$?
     cleanup_cookie_home
     exit "$status"
@@ -416,6 +451,8 @@ usage() {
     echo "  an individual argument containing whitespace is not supported." >&2
     exit 2
 }
+
+check_cookie
 
 VERB="${1:-foreground}"
 if [ $# -gt 0 ]; then
