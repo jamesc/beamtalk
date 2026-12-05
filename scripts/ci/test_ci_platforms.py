@@ -7,8 +7,10 @@ across N jobs. These tests pin that:
 
 * the macOS matrix entries are shards 1..N of one N (N >= 2), and every other
   OS runs unsharded;
-* the test step runs the shard's partition, or the whole subset when unsharded;
-* shard 1 runs the partition check with the same N;
+* an unsharded leg runs the whole subset and lints; a shard runs its
+  partition, and the last shard lints;
+* shard 1 runs the partition check with the same N, and only one shard saves
+  the Rust cache the shards share;
 * scripts/ci/check_nextest_partition.py rejects a gap, an overlap or a stray
   test, and scripts/ci/nextest_slowest.py reads a nextest JUnit report.
 """
@@ -32,7 +34,7 @@ def job():
 
 
 def step(name):
-    steps = [s for s in job()["steps"] if s.get("name", "").startswith(name)]
+    steps = [s for s in job()["steps"] if s.get("name") == name or s.get("name", "").startswith(name + " (BT-")]
     assert len(steps) == 1, f"one step named {name!r}, found {len(steps)}"
     return steps[0]
 
@@ -60,17 +62,27 @@ class Matrix(unittest.TestCase):
 
 
 class Steps(unittest.TestCase):
-    def test_test_step_runs_the_shards_partition(self):
+    def test_unsharded_legs_run_the_whole_subset(self):
         s = step("Build, lint, and fast tests")
+        self.assertEqual(s["if"], "${{ !matrix.shard }}")
+        self.assertEqual(s["run"].strip(), "just build platform-lint test-rust-platform")
+
+    def test_a_shard_runs_its_partition_and_the_last_lints(self):
+        s = step("Build, lint, and fast tests (shard)")
+        self.assertEqual(s["if"], "${{ matrix.shard }}")
         self.assertEqual(s["env"]["SHARD"], "${{ matrix.shard }}")
         self.assertEqual(s["env"]["SHARDS"], "${{ matrix.shards }}")
         self.assertIn('just test-rust-platform-shard "count:$SHARD/$SHARDS"', s["run"])
-        self.assertIn("just test-rust-platform\n", s["run"])
+        self.assertIn('if [ "$SHARD" = "$SHARDS" ]; then\n  just platform-lint', s["run"])
 
     def test_shard_one_checks_the_partition(self):
         s = step("Shards cover every test once")
         self.assertEqual(s["if"], "matrix.shard == 1")
         self.assertEqual(s["run"].strip(), "just check-rust-platform-partition ${{ matrix.shards }}")
+
+    def test_one_shard_saves_the_shared_rust_cache(self):
+        s = step("Cache Rust dependencies")
+        self.assertIn("(!matrix.shard || matrix.shard == matrix.shards)", s["with"]["save-if"])
 
 
 class Partition(unittest.TestCase):

@@ -1746,6 +1746,28 @@ platform_filterset := fast_filterset + " & not (" + platform_skip_filterset + ")
 
 test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
 
+# The lint set ci-platforms.yml's platform-check runs on macOS and Windows after
+# `just build` (BT-5771 moved it here from the workflow so the unsharded Windows
+# leg and the macOS lint shard run one list).
+# On Windows, fmt-check skips Erlang/JS checks (platform-agnostic, Linux covers them).
+# lint-workaround-comments (BT-2347 ratchet) is a no-op on Windows and enforces
+# the same allowlist gate here that `just ci` enforces locally (BT-2841).
+# lint-binary-literal-encoding (BT-3026) likewise no-ops on Windows; it rejects
+# non-ASCII in Erlang binary literals lacking /utf8, which the compiler silently
+# truncates to a control character.
+# test-grammar (BT-3261) also no-ops on Windows (JS-only, Linux covers it): keeps
+# the TextMate section-divider grammar and parse_divider_name from silently
+# drifting apart, via a shared fixture run through the real Oniguruma engine.
+# lint-removed-facade-names (BT-3646, ADR 0129) also no-ops on Windows; it keeps the
+# retired injected-singleton names (see scripts/ci/lint-removed-facade-names.sh) out.
+# lint-nlr-tuple-matches (BT-3758) also no-ops on Windows; it rejects hand-rolled
+# `{'$bt_nlr', ...}` patterns in runtime sources (use the ?IS_NLR guard instead).
+# test-lint-stamp (BT-3926) also no-ops on Windows; the pre-push hook's lint
+# stamps must not depend on the cwd or the GIT_* variables a hook inherits.
+# test-install-script runs scripts/ci/test-install.sh; on Windows only its
+# unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
+platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
+
 # One shard of `test-rust-platform` (BT-5771): the macOS platform-check leg runs
 # the subset across jobs so it stays inside its step limit. PARTITION is a nextest
 # `--partition` spec such as `count:1/2`; nextest's partitions of one filterset
@@ -1763,12 +1785,14 @@ check-rust-platform-partition N:
     #!/usr/bin/env bash
     set -euo pipefail
     filter='{{ platform_filterset }}'
-    list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@" 2>/dev/null; }
+    # stdout is the JSON listing; build errors and warnings stay on stderr.
+    list() { cargo nextest list --lib --bins --tests --examples --message-format json -E "$filter" "$@"; }
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     list > "$tmp/full.json"
-    for i in $(seq 1 {{ N }}); do list --partition "count:$i/{{ N }}" > "$tmp/shard-$i.json"; done
-    python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "$tmp"/shard-*.json
+    shards=()
+    for i in $(seq 1 {{ N }}); do list --partition "count:$i/{{ N }}" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
+    python3 -I "{{ justfile_directory() }}/scripts/ci/check_nextest_partition.py" "$tmp/full.json" "${shards[@]}"
 
 [windows]
 check-rust-platform-partition N:
