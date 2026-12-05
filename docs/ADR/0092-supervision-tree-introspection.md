@@ -778,6 +778,19 @@ project's Phase-0 convention):
 Affected components: **runtime** (new shim), **stdlib** (one value class first,
 two more later + facade method), **docs/tests**. No parser or codegen changes.
 
+## Amendment (2026-12-05, BT-5825): the LiveView surface is the dock's Processes tab
+
+The LiveView `processes` / `processes_system` ops named under Surfaces had no
+caller in the IDE, so BT-5728 removed them. BT-5825 restores them with one: the
+dock's **Processes** tab. It shows the `default`-scope snapshot as an indented
+tree through `processes` (the `process-tree` operation, an Observer read). It
+offers the `system` scope to an Owner as "All processes" through
+`processes_system` (`process-tree-system`, `:execute`, as this ADR's role map
+requires). It lists the connected nodes with their shape-skew counts through
+`nodes`. The pane is a pull snapshot that reloads when the tab opens or on
+Refresh, as §8 intends; there is no push. The Inspector's per-supervisor
+children view (BT-2634) stays the drill-down into one supervisor.
+
 ## References
 - Related issues: BT-2395 (this ADR), BT-448 (supervision syntax, shipped),
   BT-1387 (OTP supervision tree runtime), BT-1191 (`Workspace startSupervisor:`),

@@ -359,7 +359,8 @@
                         {"transcript", "Transcript"},
                         {"changes", "Changes"},
                         {"git", "Git"},
-                        {"tests", "Tests"}
+                        {"tests", "Tests"},
+                        {"processes", "Processes"}
                       ]
                     }
                     type="button"
@@ -1070,6 +1071,80 @@
                   </table>
                 </div>
               </div>
+              <%!-- PROCESSES tab (BT-5825, ADR 0092): a read-only snapshot of
+                   the supervision tree and the connected nodes. --%>
+              <div class="dock-pane panel-body processes-pane" hidden={@dock_tab != "processes"}>
+                <div class="processes-toolbar">
+                  <button type="button" class="btn" phx-click="processes_refresh">Refresh</button>
+                  <button
+                    :if={@role == :owner}
+                    type="button"
+                    class={["btn", @process_scope == "system" && "on"]}
+                    phx-click="processes_scope"
+                    phx-value-scope={if @process_scope == "system", do: "default", else: "system"}
+                    title="Show every process on the node, runtime internals included"
+                  >
+                    {if @process_scope == "system", do: "Workspace only", else: "All processes"}
+                  </button>
+                  <span :if={@processes_loading} class="muted-note">Loading…</span>
+                </div>
+                <.notice
+                  :if={@processes_error}
+                  variant={:err}
+                  message={@processes_error}
+                  dismiss_attrs={
+                    %{"phx-click" => "dismiss_notice", "phx-value-key" => "processes_error"}
+                  }
+                />
+                <p :if={@process_truncated} class="muted-note processes-truncated">
+                  The tree has more processes than the workspace sends at once, so this
+                  list is incomplete.
+                </p>
+                <p
+                  :if={@process_rows == [] and !@processes_loading and !@processes_error}
+                  class="muted-note"
+                >
+                  No processes to show. Open this tab again or press Refresh to reload.
+                </p>
+                <table :if={@process_rows != []} class="bt-table bt-processes-table">
+                  <thead>
+                    <tr>
+                      <th>Process</th>
+                      <th>Kind</th>
+                      <th>Class</th>
+                      <th>Children</th>
+                      <th>Pid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr :for={row <- @process_rows} class="process-row">
+                      <td style={"padding-left: #{0.5 + row["depth"] * 1.25}rem"}>
+                        {BtAttachWeb.Live.Dock.Processes.label(row)}
+                      </td>
+                      <td>{row["kind"]}</td>
+                      <td>{row["class"]}</td>
+                      <td>{if row["isSupervisor"] == true, do: row["childCount"], else: ""}</td>
+                      <td class="mono">{BtAttachWeb.Live.Dock.Processes.pid_text(row)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <h4 class="processes-nodes-head">Connected nodes</h4>
+                <p :if={@process_nodes_error} class="muted-note processes-nodes-error">
+                  Couldn't load the node list: {@process_nodes_error}
+                </p>
+                <p :if={@process_nodes == [] and !@process_nodes_error} class="muted-note">
+                  No other nodes are connected.
+                </p>
+                <ul :if={@process_nodes != []} class="processes-nodes">
+                  <li :for={node <- @process_nodes}>
+                    <span class="mono">{node["name"]}</span>
+                    <span :if={node["skewCount"] not in [nil, 0]} class="chip warn">
+                      {node["skewCount"]} class shape skew(s)
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
               <%!-- TESTS tab (BT-2557): the cockpit Test Runner. Discovery
                    (`list_tests`, :read) lists the live image's TestCase
                    subclasses; running (`run_tests`, :execute) is owner-gated

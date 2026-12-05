@@ -35,6 +35,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
+              # BT-5825: Processes pane data, seeded by `put_tree/3`/`put_nodes/1`.
+              trees: %{},
+              tree_truncated: false,
+              nodes: [],
               # BT-5791: whether `change_history/0` reports the pending view cut.
               changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
@@ -193,6 +197,26 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # call; `actors` answers whatever `put_actors/1` seeded.
   def kill_actor(term), do: record({:kill_actor, term}) && :ok
   def actors, do: {:ok, get(:actors) || []}
+
+  # BT-5825: the Processes pane's supervision tree (per scope) and node list.
+  def supervision_tree, do: tree("default")
+  def system_supervision_tree, do: tree("system")
+
+  defp tree(scope) do
+    record({:supervision_tree, scope})
+    {:ok, Map.get(get(:trees) || %{}, scope, []), get(:tree_truncated) == true}
+  end
+
+  def nodes, do: {:ok, get(:nodes) || []}
+
+  @doc "Test helper (BT-5825): seed the rows `supervision_tree(scope)` answers."
+  def put_tree(scope, rows, truncated \\ false) when is_list(rows) do
+    update(:trees, fn trees -> Map.put(trees || %{}, scope, rows) end)
+    put(:tree_truncated, truncated)
+  end
+
+  @doc "Test helper (BT-5825): seed the rows `nodes/0` answers."
+  def put_nodes(rows) when is_list(rows), do: put(:nodes, rows)
 
   @doc "Test helper (BT-5199): seed the actor list the `actors` op answers."
   def put_actors(actors) when is_list(actors), do: put(:actors, actors)
