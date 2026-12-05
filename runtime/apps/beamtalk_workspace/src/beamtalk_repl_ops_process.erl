@@ -57,7 +57,8 @@ messages are sent, not re-implemented), in the wire shape
 (`beamtalk_repl_wire:project/1`: binary keys, `null` for `nil`, symbols as
 text): one row per node with `pid`, `registeredName`, `kind`, `class`, `childCount`,
 `isSupervisor` and `parentPid`, at most 500 rows, as `children` (`truncated`
-says whether it cut; only the kept rows are built, BT-5821). `process-tree` is
+says whether it cut; BT-5821). Only the kept rows are built, but the snapshot
+the rows come from still walks every process in scope. `process-tree` is
 the `default` scope (runtime plumbing filtered); `process-tree-system` is the
 `system` scope, everything on the node, so its access class is `execute`, not
 `read` (ADR 0092). A `#beamtalk_error{}` raised by the walk is the answer; any
@@ -72,7 +73,6 @@ visible connected node (`Node connected`), with `Node>>shapeSkew`'s count, or
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
--include_lib("kernel/include/logger.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0, wire_children/1]).
 
@@ -146,24 +146,14 @@ process_tree(Scope, MaxRows) ->
                     <<"truncated">> => Size > MaxRows
                 }}
             catch
-                error:#{error := #beamtalk_error{} = Err} ->
-                    {error, Err};
-                %% BT-5821: anything else (a supervisor exiting mid-walk) is
-                %% logged and answered as a structured error, as the refactor
-                %% ops do (`beamtalk_repl_ops_edit:run_refactor/4`).
+                %% BT-5821: a `#beamtalk_error{}` is the answer; anything else
+                %% (a supervisor exiting mid-walk) is logged and answered as a
+                %% structured error, as the refactor ops do.
                 Kind:Reason:Stack ->
-                    ?LOG_ERROR(
-                        #{
-                            msg => "process-tree op failed",
-                            scope => Scope,
-                            kind => Kind,
-                            reason => Reason,
-                            stacktrace => Stack
-                        },
-                        #{domain => [beamtalk, runtime]}
-                    ),
                     {error,
-                        beamtalk_repl_errors:ensure_structured_error({eval_error, Kind, Reason})}
+                        beamtalk_repl_errors:from_raise(Kind, Reason, Stack, #{
+                            msg => "process-tree op failed", scope => Scope
+                        })}
             end
     end.
 

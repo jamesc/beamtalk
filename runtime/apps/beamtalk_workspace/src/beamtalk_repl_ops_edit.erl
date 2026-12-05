@@ -42,7 +42,6 @@ they are workspace-global, like the browse ops.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
--include_lib("kernel/include/logger.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 
@@ -362,21 +361,11 @@ run_refactor(Op, Class, ClassObject, Fun) ->
         try
             {ok, Fun(ClassObject)}
         catch
-            error:#{error := #beamtalk_error{} = Err} ->
-                {error, Err};
             Kind:Reason:Stack ->
-                ?LOG_ERROR(
-                    #{
-                        msg => "refactor op failed",
-                        op => Op,
-                        class => Class,
-                        kind => Kind,
-                        reason => Reason,
-                        stacktrace => Stack
-                    },
-                    #{domain => [beamtalk, runtime]}
-                ),
-                {error, beamtalk_repl_errors:ensure_structured_error({eval_error, Kind, Reason})}
+                {error,
+                    beamtalk_repl_errors:from_raise(Kind, Reason, Stack, #{
+                        msg => "refactor op failed", op => Op, class => Class
+                    })}
         end
     end),
     case Result of

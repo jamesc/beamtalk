@@ -14,6 +14,7 @@ Used by protocol handlers and op modules.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 %% {Tag, Arity} pairs recognized by ensure_structured_error/1's
 %% specific clauses (excluding the map/#beamtalk_error{}/eval_error wrapper
@@ -66,6 +67,7 @@ Used by protocol handlers and op modules.
     session_down/1,
     ensure_structured_error/1,
     ensure_structured_error/2,
+    from_raise/4,
     format_name/1,
     normalize_diagnostic/1,
     safe_to_existing_atom/1,
@@ -76,6 +78,29 @@ Used by protocol handlers and op modules.
 -export_type([class_not_found_context/0]).
 
 %%% Public API
+
+-doc """
+The structured error answering a raise an op handler caught (BT-5821). A
+raised `#beamtalk_error{}` is the answer as it is. Anything else (a process
+exiting mid-walk, a crash in a helper) is logged with `Context` (its `msg` and
+the op's own keys) and answered as a structured eval error, so it never
+escapes the handler.
+
+Example:
+  try Fun()
+  catch Kind:Reason:Stack ->
+      {error, from_raise(Kind, Reason, Stack, #{msg => "refactor op failed", op => Op})}
+  end
+""".
+-spec from_raise(error | exit | throw, term(), list(), map()) -> #beamtalk_error{}.
+from_raise(error, #{error := #beamtalk_error{} = Err}, _Stack, _Context) ->
+    Err;
+from_raise(Kind, Reason, Stack, Context) ->
+    ?LOG_ERROR(
+        Context#{kind => Kind, reason => Reason, stacktrace => Stack},
+        #{domain => [beamtalk, runtime]}
+    ),
+    ensure_structured_error({eval_error, Kind, Reason}).
 
 -doc """
 Build a structured #beamtalk_error{} from a kind, source class, and message.
