@@ -270,7 +270,8 @@ export_cookie() {
 }
 
 # BT-5185 / BT-5744: on INT, TERM or HUP, stop the client `run_client`
-# started (once `erl_pid` is set), remove the private cookie home (if any),
+# started (once `erl_pid` is set; `stop_client` waits until it has exited, up
+# to about 5 s), remove the private cookie home (if any),
 # then die of the same signal (default action restored, re-raised at
 # ourselves), so a calling shell sees a signal death and stops too: a script
 # looping on `bin/<name> ping` ends on Ctrl-C. Installed by whichever comes
@@ -283,15 +284,50 @@ export_cookie() {
 # recorded in `pending_signal`; `run_client` handles it as soon as it has the
 # pid. Handling it there and then would exit without the pid and leave erl
 # running.
+# BT-5792: `stop_client` makes sure erl has stopped before the launcher dies,
+# instead of sending one TERM. A signal that reaches the forked child before
+# it has reset our traps runs no trap there and is lost when the child execs
+# erl. bash before 5.2 does this (macOS's /bin/sh and /bin/bash; 5.2 gives
+# the signal its default action instead), and other shells may too. So a TERM
+# sent just after the `&` can leave erl running. A watchdog sends TERM again
+# every 0.1 s while erl is up, and KILL after about 5 s (inside the common
+# 10 s supervisor grace), while we `wait` for erl: `wait` reaps it in every
+# shell, so a zombie never counts as running. Once erl is reaped we KILL the
+# watchdog (KILL: it cannot be lost the same way). The watchdog holds none of
+# our output open, and the `wait`s' job-death reports are discarded. Further
+# INT/TERM/HUP are ignored while we stop: we are already stopping, and a
+# nested trap would leave this one half done.
 erl_pid=
 client_starting=
 pending_signal=
+stop_client() {
+    [ -n "$erl_pid" ] || return 0
+    kill "$erl_pid" 2>/dev/null || return 0
+    (
+        waited=0
+        while [ "$waited" -lt 50 ]; do
+            if sleep 0.1 2>/dev/null; then
+                waited=$((waited + 1))
+            else
+                sleep 1 || :
+                waited=$((waited + 10))
+            fi
+            kill "$erl_pid" 2>/dev/null || exit 0
+        done
+        kill -s KILL "$erl_pid" 2>/dev/null || :
+    ) </dev/null >/dev/null 2>&1 &
+    stop_watchdog=$!
+    wait "$erl_pid" 2>/dev/null || :
+    kill -s KILL "$stop_watchdog" 2>/dev/null || :
+    wait "$stop_watchdog" 2>/dev/null || :
+}
 on_signal() {
     if [ -n "$client_starting" ] && [ -z "$erl_pid" ]; then
         pending_signal=${pending_signal:-$1}
         return 0
     fi
-    [ -z "$erl_pid" ] || kill "$erl_pid" 2>/dev/null || :
+    trap '' INT TERM HUP
+    stop_client
     cleanup_cookie_home
     trap - "$1"
     kill -s "$1" $$
@@ -323,6 +359,9 @@ run_client() {
     client_starting=
     [ -z "$pending_signal" ] || on_signal "$pending_signal"
     wait "$erl_pid" || status=$?
+    # Reaped: its pid may now be another process's, so a signal from here on
+    # must not send it TERM.
+    erl_pid=
     cleanup_cookie_home
     exit "$status"
 }
