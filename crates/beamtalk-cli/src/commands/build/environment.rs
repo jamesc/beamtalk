@@ -139,7 +139,9 @@ pub(crate) fn lock_package_build(
 /// The project build lock `check` holds for its run, and whether it may run
 /// the native step under it.
 pub(crate) struct CheckBuildLock {
-    _lock: Option<crate::commands::dir_lock::ProjectBuildLock>,
+    /// Held for its `Drop`, which releases the lock at the end of `check`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    lock: Option<crate::commands::dir_lock::ProjectBuildLock>,
     run_native_step: bool,
 }
 
@@ -154,7 +156,7 @@ impl CheckBuildLock {
     /// Whether the project build lock is held.
     #[cfg(test)]
     pub(crate) fn is_locked(&self) -> bool {
-        self._lock.is_some()
+        self.lock.is_some()
     }
 }
 
@@ -174,20 +176,20 @@ impl CheckBuildLock {
 pub(crate) fn lock_check_build(path: &str) -> Result<CheckBuildLock> {
     if is_package_build(path) {
         return Ok(CheckBuildLock {
-            _lock: lock_package_build(path)?,
+            lock: lock_package_build(path)?,
             run_native_step: true,
         });
     }
     let root = project_root_of(path);
     if !super::native::own_native_step_writes_build(&root) {
         return Ok(CheckBuildLock {
-            _lock: None,
+            lock: None,
             run_native_step: false,
         });
     }
     match crate::commands::dir_lock::lock_project_build(&root) {
         Ok(lock) => Ok(CheckBuildLock {
-            _lock: Some(lock),
+            lock: Some(lock),
             run_native_step: true,
         }),
         Err(e) => {
@@ -197,7 +199,7 @@ pub(crate) fn lock_check_build(path: &str) -> Result<CheckBuildLock> {
                  inferred as Dynamic"
             );
             Ok(CheckBuildLock {
-                _lock: None,
+                lock: None,
                 run_native_step: false,
             })
         }
