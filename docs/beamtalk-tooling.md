@@ -344,7 +344,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 | `releases/RELEASES` | OTP release metadata |
 | `bin/<name>` | POSIX launcher script |
 | `bin/<name>.cmd` | Windows launcher script |
-| `<name>-<vsn>.tar.gz` | Distributable tarball |
+| `<name>-<vsn>.tar.gz` | Distributable tarball: the same release as the directory, launcher included — unpack it anywhere and run `bin/<name>`. It leaves out `releases/RELEASES` (absolute paths of the build host's directory) and the `.beamtalk-release` output marker |
 
 ### Launcher Commands
 

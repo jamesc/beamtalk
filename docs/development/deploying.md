@@ -26,7 +26,10 @@ release is a long-running service.
 
 The output lands at `_build/release/<name>-<vsn>/` (override with
 `--output`), plus a `<name>-<vsn>.tar.gz` tarball next to it — the artifact
-you `COPY` into a container or copy to a server. An existing
+you `COPY` into a container or copy to a server. The tarball is the same
+release as the directory: unpack it anywhere and start it with
+`bin/<name> foreground`. Only `releases/RELEASES`, whose paths name the build
+host's directory, and the `.beamtalk-release` marker stay out. An existing
 `--output` directory is replaced only if it carries the `.beamtalk-release`
 marker the command writes (or an older release's provenance manifest); the
 previous output is kept until the new release is assembled, and restored if
