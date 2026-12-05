@@ -165,7 +165,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
 
       # The token was read off the connect params (a nil token skips
       # registration entirely), so the registry now owns this tab's session.
-      assert {:resumed, ^session_id, ^pid} = SessionRegistry.checkout(token)
+      assert {:resumed, ^session_id, ^pid} = SessionRegistry.checkout_for(token, "liveview")
     end
 
     test "a connect param that is not a `workspace_token` binary disables resume", %{conn: conn} do
@@ -214,7 +214,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       assert [%{session_id: ^first_id}, %{session_id: second_id}] = sessions()
       assert second_id != first_id
       # The stale entry was discarded and replaced by the fresh session.
-      assert {:resumed, ^second_id, _pid} = SessionRegistry.checkout(token)
+      assert {:resumed, ^second_id, _pid} = SessionRegistry.checkout_for(token, "liveview")
     end
 
     test "a resume whose session answers `gone` to the attach starts a fresh session", %{
@@ -235,7 +235,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       assert html =~ "Beamtalk Workspace"
       assert [%{session_id: ^first_id}, %{session_id: second_id}] = sessions()
       assert second_id != first_id
-      assert {:resumed, ^second_id, _pid} = SessionRegistry.checkout(token)
+      assert {:resumed, ^second_id, _pid} = SessionRegistry.checkout_for(token, "liveview")
     end
 
     test "a LiveView exit drops its subscription to every push stream (BT-5206)", %{conn: conn} do
@@ -268,7 +268,8 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       GenServer.stop(view.pid, :shutdown)
       assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
 
-      assert {:resumed, ^session_id, ^session_pid} = SessionRegistry.checkout(token)
+      assert {:resumed, ^session_id, ^session_pid} =
+               SessionRegistry.checkout_for(token, "liveview")
     end
   end
 
@@ -337,7 +338,7 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       assert html =~ "subscribe failed:"
       # A tokened session IS registry-owned, so the failure path discards the
       # entry (which closes it) rather than leaving it to the grace timer.
-      assert :miss = SessionRegistry.checkout(token)
+      assert :miss = SessionRegistry.checkout_for(token, "liveview")
     end
 
     test "the best-effort push streams and the findings snapshot degrade, not fail", %{conn: conn} do

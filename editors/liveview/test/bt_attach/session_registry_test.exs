@@ -78,6 +78,20 @@ defmodule BtAttach.SessionRegistryTest do
     assert {:resumed, "phoenix-1", ^pid} = SessionRegistry.checkout(reg, "tab-1")
   end
 
+  test "a session resumes only for the author it was registered for (BT-5805)", %{reg: reg} do
+    pid = fake_session()
+    alice = "liveview:alice@example.com"
+    :ok = SessionRegistry.register_for(reg, "tab-u", "phoenix-u", pid, alice)
+
+    # Another signed-in user (or none) holding the same tab token never gets it.
+    assert SessionRegistry.checkout_for(reg, "tab-u", "liveview:bob@example.com") == :miss
+    assert SessionRegistry.checkout_for(reg, "tab-u", "liveview") == :miss
+    assert SessionRegistry.checkout_for(reg, nil, alice) == :miss
+    assert Process.alive?(pid)
+
+    assert {:resumed, "phoenix-u", ^pid} = SessionRegistry.checkout_for(reg, "tab-u", alice)
+  end
+
   test "two tabs map to two isolated entries (multi-tab isolation)", %{reg: reg} do
     pid1 = fake_session()
     pid2 = fake_session()

@@ -1001,19 +1001,9 @@ seed_session_context(ShellPid, SessionId, Meta) ->
     put(beamtalk_session_id, SessionId),
     %% Origin/debug metadata so `Session current` mints a fully-populated value
     %% (kind, peer, …) without a round-trip back to the shell.
+    %% Also where a session `author` (BT-5805) is read from: see
+    %% `beamtalk_refactor_support:current_author_context/0`.
     put(beamtalk_session_meta, Meta),
-    seed_author(Meta).
-
-%% BT-5805: a session started with an `author` (a LiveView session passes its
-%% signed-in user; `beamtalk_session_sup` has already bounded it) stamps it
-%% where ChangeLog recording reads it (`current_author_context/0`), so the
-%% entries its evals make, refactor primitives included, record that user
-%% rather than the default `repl`. The kind stays the default, `human`.
--spec seed_author(map()) -> ok.
-seed_author(#{author := Author}) when is_binary(Author) ->
-    put('$beamtalk_author', Author),
-    ok;
-seed_author(_Meta) ->
     ok.
 
 -doc """

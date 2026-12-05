@@ -1822,10 +1822,11 @@ defmodule BtAttach.Workspace do
 
   `selector` is the method selector (e.g. `"increment"` or `"at:put:"`), `source`
   the method definition body, and `side` the side it belongs to: `"instance"`
-  (the default) or `"class"` (BT-5421 — a class-side tab must say so, or the
+  or `"class"` (BT-5421 — a class-side tab must say so, or the
   method compiles onto the instance side). `author` is the ChangeLog author, kind
   `human`: the facade sets it from the signed-in user (`BtAttach.AuditAuthor`,
-  BT-5728); it defaults to `"liveview"`.
+  BT-5728). Both are required (BT-5805): a caller that left the author out
+  would record an anonymous `"liveview"` edit.
 
   Returns:
 
@@ -2014,7 +2015,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Remove a class from memory (`removeFromSystem`, ADR 0113) through the
   `remove-class` operation; its file is deleted by a later confirmed flush.
-  Returns as `remove_method/3` does.
+  Returns as `remove_method/4` does.
   """
   @spec remove_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def remove_class(class, author)
@@ -2030,7 +2031,7 @@ defmodule BtAttach.Workspace do
 
   @doc """
   Rename a class (`renameTo:`, ADR 0114) through the `rename-class` operation.
-  Returns as `remove_method/3` does.
+  Returns as `remove_method/4` does.
   """
   @spec rename_class(String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
@@ -2049,7 +2050,7 @@ defmodule BtAttach.Workspace do
   @doc """
   Rename a method (`renameSelector:to:`, ADR 0114) through the `rename-method`
   operation: `side` `"class"` renames the class-side method. Returns as
-  `remove_method/3` does.
+  `remove_method/4` does.
   """
   @spec rename_method(String.t(), String.t(), String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}

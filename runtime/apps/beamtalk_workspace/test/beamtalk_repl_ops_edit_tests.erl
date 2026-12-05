@@ -62,7 +62,11 @@ edit_ops_test_() ->
         {"an eval in a session started without an author records repl (BT-5805)",
             {timeout, 60, fun eval_in_plain_session_records_repl/0}},
         {"a session's author meta is bounded, and a non-String one dropped (BT-5805)",
-            fun session_author_meta_is_bounded/0}
+            fun session_author_meta_is_bounded/0},
+        {"a session's author is not shown by Session info (BT-5805)",
+            {timeout, 60, fun session_info_hides_the_author/0}},
+        {"the author context falls back to the session meta's author (BT-5805)",
+            fun author_context_reads_session_meta/0}
     ]}.
 
 setup() ->
@@ -609,19 +613,26 @@ collect_changelog_warnings_returns_queued_and_cleans_up() ->
 %% A session under the session supervisor, as LiveView starts one.
 with_session(Meta, Fun) ->
     ok = beamtalk_session_table:new(),
-    {ok, Sup} =
+    %% Stop only a supervisor this helper started.
+    {Sup, Owned} =
         case whereis(beamtalk_session_sup) of
-            undefined -> beamtalk_session_sup:start_link();
-            Pid -> {ok, Pid}
+            undefined ->
+                {ok, Started} = beamtalk_session_sup:start_link(),
+                unlink(Started),
+                {Started, true};
+            Running ->
+                {Running, false}
         end,
-    unlink(Sup),
     {ok, Session} = beamtalk_repl_ops:start_session(
         iolist_to_binary(["edit-author-", beamtalk_test_unique:id()]), Meta
     ),
     try
         Fun(Session)
     after
-        beamtalk_test_proc:shutdown(Sup)
+        case Owned of
+            true -> beamtalk_test_proc:shutdown(Sup);
+            false -> beamtalk_session_sup:stop_session(Session)
+        end
     end.
 
 %% `Name >> v => 9` evaluated in `Session`, then the authors recorded on `Name`.
@@ -659,3 +670,39 @@ session_author_meta_is_bounded() ->
 session_meta(Session) ->
     {ok, _Id, Meta} = beamtalk_repl_shell:get_session_meta(Session),
     {ok, Meta}.
+
+session_info_hides_the_author() ->
+    with_session(#{kind => <<"liveview">>, author => <<"liveview:alice@example.com">>}, fun(
+        Session
+    ) ->
+        {ok, Info, _, _} = beamtalk_repl_ops:request(
+            <<"eval">>, #{<<"code">> => <<"Session current info">>}, Session
+        ),
+        ?assertNot(maps:is_key(author, Info)),
+        ?assertEqual(<<"liveview">>, maps:get(kind, Info))
+    end).
+
+%% A process-bound class method runs in its class process with the caller's
+%% `beamtalk_session_meta` (`beamtalk_class_session`), not its
+%% `'$beamtalk_author'`: the meta alone must name the author.
+author_context_reads_session_meta() ->
+    Prev = erase(beamtalk_session_meta),
+    try
+        ?assertEqual({<<"repl">>, human}, beamtalk_refactor_support:current_author_context()),
+        put(beamtalk_session_meta, #{author => <<"liveview:alice@example.com">>}),
+        ?assertEqual(
+            {<<"liveview:alice@example.com">>, human},
+            beamtalk_refactor_support:current_author_context()
+        ),
+        %% An explicit stamp (an op's `author` param) still wins.
+        put('$beamtalk_author', <<"mcp:save_method">>),
+        ?assertEqual(
+            {<<"mcp:save_method">>, human}, beamtalk_refactor_support:current_author_context()
+        )
+    after
+        erase('$beamtalk_author'),
+        case Prev of
+            undefined -> erase(beamtalk_session_meta);
+            _ -> put(beamtalk_session_meta, Prev)
+        end
+    end.
