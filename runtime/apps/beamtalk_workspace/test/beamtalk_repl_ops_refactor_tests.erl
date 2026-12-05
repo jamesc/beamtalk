@@ -507,7 +507,7 @@ process_tree_caps_rows() ->
 process_tree_structures_any_raise() ->
     meck:new(beamtalk_repl_wire, [passthrough]),
     try
-        meck:expect(beamtalk_repl_wire, project, fun(_) -> exit(supervisor_gone) end),
+        meck:expect(beamtalk_repl_wire, project, fun(_) -> exit(projection_crashed) end),
         ?assertMatch(
             {error, #beamtalk_error{}},
             beamtalk_test_log:quietly(fun() -> request(<<"process-tree">>, #{}) end)

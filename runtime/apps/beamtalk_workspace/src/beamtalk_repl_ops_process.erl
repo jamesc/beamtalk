@@ -62,8 +62,9 @@ the rows come from still walks every process in scope. `process-tree` is
 the `default` scope (runtime plumbing filtered); `process-tree-system` is the
 `system` scope, everything on the node, so its access class is `execute`, not
 `read` (ADR 0092). A `#beamtalk_error{}` raised by the walk is the answer; any
-other raise (a supervisor exiting mid-walk) is logged and answered as a
-structured error, as the refactor ops do.
+other raise (an unexpected crash, such as a helper bug; the walk itself
+gives a partial tree, never a raise, when a supervisor exits mid-walk) is
+logged and answered as a structured error, as the refactor ops do.
 
 ## `nodes`
 
@@ -147,8 +148,9 @@ process_tree(Scope, MaxRows) ->
                 }}
             catch
                 %% BT-5821: a `#beamtalk_error{}` is the answer; anything else
-                %% (a supervisor exiting mid-walk) is logged and answered as a
-                %% structured error, as the refactor ops do.
+                %% (an unexpected crash; the walk itself never raises on a
+                %% vanishing supervisor) is logged and answered as a structured
+                %% error, as the refactor ops do.
                 Kind:Reason:Stack ->
                     {error,
                         beamtalk_repl_errors:from_raise(Kind, Reason, Stack, #{
