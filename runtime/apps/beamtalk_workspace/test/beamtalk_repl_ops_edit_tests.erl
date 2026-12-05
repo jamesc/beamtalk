@@ -33,6 +33,11 @@ edit_ops_test_() ->
             fun save_class_records_author/0},
         {"save-class rejects a bad author_kind and leaves the caller unstamped",
             fun save_class_bad_author_kind/0},
+        {"every save op caps an over-long author at 256 bytes", fun every_save_op_caps_author/0},
+        {"every save op cuts a long multi-byte author on a character boundary",
+            fun every_save_op_cuts_author_on_character_boundary/0},
+        {"every save op refuses a non-String author",
+            fun every_save_op_refuses_non_string_author/0},
         {"save-method on an unknown class is a structured error", fun save_method_unknown_class/0},
         {"save-method rejects a bad author_kind", fun save_method_bad_author_kind/0},
         {"each op names the missing param in a structured error", fun missing_params/0},
@@ -275,6 +280,88 @@ save_class_bad_author_kind() ->
             <<"path">> => filename:join(Project, <<"EditOpsBadKind.bt">>),
             <<"author_kind">> => <<"robot">>
         })
+    ).
+
+%% BT-5728: the audit author is client-supplied, so the op layer bounds it for
+%% every save op. The save ops are the ones the op table says take `author`;
+%% `save_op_params/2` must know each of them, so a new save op cannot skip
+%% this check.
+save_ops() ->
+    Ops = lists:sort([
+        Op
+     || #{op := Op, optional := Optional} <- beamtalk_repl_op_table:ops(),
+        lists:member(<<"author">>, Optional)
+    ]),
+    ?assertEqual([<<"save-class">>, <<"save-method">>], Ops),
+    Ops.
+
+%% Params for one `Op` whose ChangeLog entry is recorded against class `Name`.
+save_op_params(<<"save-method">>, Name) ->
+    define_class(Name),
+    #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"source">> => <<"7">>};
+save_op_params(<<"save-class">>, Name) ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    #{
+        <<"source">> => <<"Value subclass: ", Name/binary>>,
+        <<"path">> => filename:join(Project, <<Name/binary, ".bt">>)
+    }.
+
+%% A per-op class name, so each op's entry is found on its own.
+save_op_class(Prefix, Op) ->
+    Suffix = binary:replace(Op, <<"-">>, <<>>),
+    <<Prefix/binary, Suffix/binary>>.
+
+recorded_authors(Class) ->
+    [
+        beamtalk_workspace_changelog:entry_author(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= Class
+    ].
+
+every_save_op_caps_author() ->
+    Long = binary:copy(<<"a">>, 1000),
+    lists:foreach(
+        fun(Op) ->
+            Class = save_op_class(<<"EditOpsCap">>, Op),
+            Params = save_op_params(Op, Class),
+            ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
+            ?assertEqual([binary:part(Long, 0, 256)], recorded_authors(Class))
+        end,
+        save_ops()
+    ).
+
+every_save_op_cuts_author_on_character_boundary() ->
+    %% "é" is two bytes, so byte 256 falls inside the 129th character.
+    Long = <<"x", (binary:copy(<<"é"/utf8>>, 200))/binary>>,
+    lists:foreach(
+        fun(Op) ->
+            Class = save_op_class(<<"EditOpsCut">>, Op),
+            Params = save_op_params(Op, Class),
+            ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
+            [Author] = recorded_authors(Class),
+            ?assertEqual(255, byte_size(Author)),
+            ?assertEqual(<<"x", (binary:copy(<<"é"/utf8>>, 127))/binary>>, Author)
+        end,
+        save_ops()
+    ).
+
+every_save_op_refuses_non_string_author() ->
+    lists:foreach(
+        fun(Op) ->
+            lists:foreach(
+                fun({Tag, Bad}) ->
+                    Class = save_op_class(<<"EditOpsBad", Tag/binary>>, Op),
+                    Params = save_op_params(Op, Class),
+                    ?assertMatch(
+                        {error, #beamtalk_error{kind = invalid_argument}},
+                        request(Op, Params#{<<"author">> => Bad})
+                    ),
+                    ?assertEqual([], recorded_authors(Class))
+                end,
+                [{<<"Int">>, 42}, {<<"Utf">>, <<255, 254>>}]
+            )
+        end,
+        save_ops()
     ).
 
 save_method_unknown_class() ->

@@ -1820,6 +1820,8 @@ mod tests {
         assert_eq!(request["op"], "save-class");
         assert_eq!(request["source"], "Object subclass: X \"{q}\"");
         assert_eq!(request["path"], "src/x.bt");
+        assert_eq!(request["author"], "lsp:save_class");
+        assert_eq!(request["author_kind"], "human");
         assert!(request.get("code").is_none());
     }
 

@@ -35,6 +35,11 @@ they are workspace-global, like the browse ops.
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 
+%% The longest audit `author` a save records, in bytes (`author/2`, BT-5728).
+%% A longer one is cut to this on a character boundary. Documented in
+%% `docs/repl-protocol.md`.
+-define(AUTHOR_MAX_BYTES, 256).
+
 -doc "WebSocket-edge wrapper: encodes the term result to JSON.".
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().
 handle(Op, Params, Msg, SessionPid) ->
@@ -51,6 +56,8 @@ Term-returning handler for the editing ops.
   patch is durable: installed in memory and logged
   as a keepable ChangeLog entry. Without `author` the author is the one the
   calling process is stamped with (`repl` / `human` when nothing stamps it).
+  An `author` over 256 bytes is cut to at most 256 bytes on a character
+  boundary; one that is not a String is refused (`invalid_argument`).
 * `save-class` (`source`, `path`; optional `author`, `author_kind` as for
   `save-method`) → `{value, #{<<"path">> => _}}`, plus `<<"warnings">>` when the
   ChangeLog entry could not be recorded.
@@ -279,31 +286,68 @@ restore_key(Key, Value) ->
     ok.
 
 %% The audit author: explicit `author` / `author_kind` params, else whatever
-%% the calling process is stamped with.
+%% the calling process is stamped with. Every save op (`save-method`,
+%% `save-class`) reads the client-supplied author here and nowhere else, so the
+%% bound lives here (BT-5728): an absent or empty `author` is the caller's own;
+%% a String longer than `?AUTHOR_MAX_BYTES` is cut to at most that many bytes on
+%% a character boundary (the save still happens, under the bounded name);
+%% anything that is not a UTF-8 String is refused, as a bad `author_kind` is.
 -spec author(binary(), map()) -> {ok, {binary(), human | agent}} | {error, #beamtalk_error{}}.
 author(Op, Params) ->
     {DefaultAuthor, DefaultKind} = beamtalk_refactor_support:current_author_context(),
-    Author =
-        case maps:get(<<"author">>, Params, undefined) of
-            A when is_binary(A), A =/= <<>> -> A;
-            _ -> DefaultAuthor
-        end,
-    case maps:get(<<"author_kind">>, Params, undefined) of
-        undefined ->
-            {ok, {Author, DefaultKind}};
-        <<"human">> ->
-            {ok, {Author, human}};
-        <<"agent">> ->
-            {ok, {Author, agent}};
-        _ ->
+    case author_name(maps:get(<<"author">>, Params, undefined), DefaultAuthor) of
+        {ok, Author} ->
+            author_kind(Op, maps:get(<<"author_kind">>, Params, undefined), Author, DefaultKind);
+        error ->
             {error,
                 beamtalk_repl_errors:make(
                     invalid_argument,
                     'Workspace',
-                    <<Op/binary, ": author_kind must be \"human\" or \"agent\"">>,
-                    <<"Omit author_kind to use the caller's own.">>
+                    <<Op/binary, ": author must be a String">>,
+                    <<"Omit author to use the caller's own.">>
                 )}
     end.
+
+-spec author_name(term(), binary()) -> {ok, binary()} | error.
+author_name(undefined, Default) ->
+    {ok, Default};
+author_name(<<>>, Default) ->
+    {ok, Default};
+author_name(Name, _Default) when is_binary(Name) ->
+    case unicode:characters_to_binary(Name, utf8, utf8) of
+        Name -> {ok, cap_author(Name)};
+        _ -> error
+    end;
+author_name(_Other, _Default) ->
+    error.
+
+%% `Name` is valid UTF-8; a cut that lands inside a character drops that
+%% character's leading bytes.
+-spec cap_author(binary()) -> binary().
+cap_author(Name) when byte_size(Name) =< ?AUTHOR_MAX_BYTES ->
+    Name;
+cap_author(Name) ->
+    case unicode:characters_to_binary(binary:part(Name, 0, ?AUTHOR_MAX_BYTES)) of
+        Cut when is_binary(Cut) -> Cut;
+        {incomplete, Cut, _Rest} -> Cut
+    end.
+
+-spec author_kind(binary(), term(), binary(), human | agent) ->
+    {ok, {binary(), human | agent}} | {error, #beamtalk_error{}}.
+author_kind(_Op, undefined, Author, DefaultKind) ->
+    {ok, {Author, DefaultKind}};
+author_kind(_Op, <<"human">>, Author, _DefaultKind) ->
+    {ok, {Author, human}};
+author_kind(_Op, <<"agent">>, Author, _DefaultKind) ->
+    {ok, {Author, agent}};
+author_kind(Op, _Other, _Author, _DefaultKind) ->
+    {error,
+        beamtalk_repl_errors:make(
+            invalid_argument,
+            'Workspace',
+            <<Op/binary, ": author_kind must be \"human\" or \"agent\"">>,
+            <<"Omit author_kind to use the caller's own.">>
+        )}.
 
 %% `{ok, Values}` when every required param is present, else the first missing
 %% one by name.

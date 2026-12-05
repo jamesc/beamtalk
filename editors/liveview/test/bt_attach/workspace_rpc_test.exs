@@ -989,7 +989,9 @@ defmodule BtAttach.WorkspaceRpcTest do
             assert request == %{
                      "op" => "save-class",
                      "source" => "Object subclass: Greeter",
-                     "path" => "src/greeter.bt"
+                     "path" => "src/greeter.bt",
+                     "author" => "liveview",
+                     "author_kind" => "human"
                    }
           end,
           {:value, %{"path" => "src/greeter.bt"}}
@@ -998,6 +1000,30 @@ defmodule BtAttach.WorkspaceRpcTest do
 
       assert Workspace.new_class("Object subclass: Greeter", "src/greeter.bt") ==
                {:ok, "src/greeter.bt"}
+    end
+
+    test "save_method/5 and new_class/3 send the author they are given (BT-5728)" do
+      mock_rpc(
+        decode_asserting(
+          fn request ->
+            assert request["author"] == "liveview:alice@example.com"
+            assert request["author_kind"] == "human"
+          end,
+          {:value, %{"class" => "Counter", "path" => "src/c.bt"}}
+        )
+      )
+
+      assert Workspace.save_method(
+               "Counter",
+               "inc",
+               "1",
+               "instance",
+               "liveview:alice@example.com"
+             ) ==
+               {:ok, "Counter"}
+
+      assert Workspace.new_class("Object subclass: C", "src/c.bt", "liveview:alice@example.com") ==
+               {:ok, "src/c.bt"}
     end
 
     test "new_class/2 returns the ChangeLog warnings the operation reports" do

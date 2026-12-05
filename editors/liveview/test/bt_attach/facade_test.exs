@@ -23,12 +23,15 @@ defmodule BtAttach.FacadeTest do
     def actors, do: record({:actors}) && {:ok, []}
     def sessions, do: record({:sessions}) && {:ok, [%{id: "s1"}]}
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
-    def save_method(c, s, src, side), do: record({:save, c, s, src, side}) && {:ok, c}
+
+    def save_method(c, s, src, side, author),
+      do: record({:save, c, s, src, side, author}) && {:ok, c}
+
     def load_source(pid, src), do: record({:load_source, pid, src}) && {:ok, [], []}
 
     # ADR 0082 Phase 5 (BT-2293): the New File + ChangeLog revert affordances.
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
-    def new_class(src, path), do: record({:new_class, src, path}) && {:ok, path}
+    def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
 
     def subscribe_transcript(pid), do: record({:sub_t, pid}) && :ok
@@ -827,6 +830,54 @@ defmodule BtAttach.FacadeTest do
     end
   end
 
+  describe "save author (BT-5728)" do
+    # Every facade op that records a ChangeLog entry under an author: the ones
+    # that dispatch a wire save op. Derived from `wire_ops/1`, so a new save op
+    # is covered here without editing the list.
+    @save_wire_ops ["save-method", "save-class"]
+
+    defp save_ops do
+      Enum.filter(Facade.ops(), fn op ->
+        case Facade.wire_ops(op) do
+          wire when is_list(wire) -> Enum.any?(wire, &(&1 in @save_wire_ops))
+          _ -> false
+        end
+      end)
+    end
+
+    defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
+    defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
+
+    defp recorded_author do
+      [call] = RecordingClient.calls()
+      elem(call, tuple_size(call) - 1)
+    end
+
+    test "the save ops are save and new_class" do
+      assert Enum.sort(save_ops()) == [:new_class, :save]
+    end
+
+    test "every save op records the signed-in user, never an author from the browser" do
+      for op <- save_ops() do
+        Process.put(:facade_calls, [])
+        user = %{"sub" => "u-123", "email" => "alice@example.com"}
+        # A crafted event cannot name its own author: params are ignored for it.
+        params = Map.merge(save_params(op), %{author: "mallory", author_kind: "agent"})
+
+        Facade.dispatch(op, params, %{user: user, role: :owner})
+        assert recorded_author() == "liveview:alice@example.com", "op #{op}"
+      end
+    end
+
+    test "every save op falls back to liveview without a signed-in user" do
+      for op <- save_ops() do
+        Process.put(:facade_calls, [])
+        Facade.dispatch(op, save_params(op))
+        assert recorded_author() == "liveview", "op #{op}"
+      end
+    end
+  end
+
   describe "New File + ChangeLog revert (ADR 0082 Phase 5, BT-2293)" do
     test "new_class/revert route to the client and pass their args through" do
       assert Facade.dispatch(:new_class, %{source: "Object subclass: G", path: "src/g.bt"}) ==
@@ -834,7 +885,7 @@ defmodule BtAttach.FacadeTest do
 
       assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) == {:ok, "Counter"}
 
-      assert {:new_class, "Object subclass: G", "src/g.bt"} in RecordingClient.calls()
+      assert {:new_class, "Object subclass: G", "src/g.bt", "liveview"} in RecordingClient.calls()
       # No `side` key in params — the client sees `nil` (the old side-agnostic
       # behavior), not a crash / missing arg.
       assert {:revert, "Counter", "value", nil} in RecordingClient.calls()

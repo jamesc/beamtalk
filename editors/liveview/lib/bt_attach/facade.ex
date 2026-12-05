@@ -689,16 +689,19 @@ defmodule BtAttach.Facade do
   defp invoke(:autoflush, _params, _ctx), do: client().autoflush()
 
   # `side` is the editor tab's side (BT-5421); a payload without one is the
-  # instance side.
-  defp invoke(:save, %{class: class, selector: selector, source: source} = params, _ctx),
-    do: client().save_method(class, selector, source, Map.get(params, :side, "instance"))
+  # instance side. The ChangeLog author is the signed-in user in `ctx`, never a
+  # value from `params` (BT-5728).
+  defp invoke(:save, %{class: class, selector: selector, source: source} = params, ctx) do
+    side = Map.get(params, :side, "instance")
+    client().save_method(class, selector, source, side, audit_author(ctx))
+  end
 
   # ADR 0082 Phase 5 (BT-2293): create a new class from source at a path
   # (`Workspace newClass:at:`). Both args are required binaries; a bad shape is
   # `:invalid_params` with no dist call, matching the browse ops.
-  defp invoke(:new_class, %{source: source, path: path}, _ctx) do
+  defp invoke(:new_class, %{source: source, path: path}, ctx) do
     if is_binary(source) and is_binary(path),
-      do: client().new_class(source, path),
+      do: client().new_class(source, path, audit_author(ctx)),
       else: {:error, :invalid_params}
   end
 
@@ -795,4 +798,6 @@ defmodule BtAttach.Facade do
   defp invoke(op, _params, _ctx), do: {:error, {:unsupported_op, op}}
 
   defp client, do: Application.get_env(:bt_attach, :workspace_client, BtAttach.Workspace)
+
+  defp audit_author(ctx), do: BtAttach.AuditAuthor.for_user(Map.get(ctx, :user))
 end

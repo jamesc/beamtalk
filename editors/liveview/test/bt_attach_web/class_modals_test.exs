@@ -50,13 +50,13 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
     def eval(_pid, _code), do: {:error, :unreachable}
   end
 
-  # `new_class/2` fails — `dispatch_new_class/5`'s error branch, kept
+  # `new_class/3` fails — `dispatch_new_class/5`'s error branch, kept
   # in-modal (never the method-editor's shared `save_error`).
   defmodule NewClassErrorClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
 
-    def new_class(_source, _path), do: {:error, :disk_full}
+    def new_class(_source, _path, _author), do: {:error, :disk_full}
   end
 
   setup do

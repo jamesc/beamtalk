@@ -172,6 +172,7 @@ release nodes do not start a workspace, so this code is a no-op there.
     size/0,
     epoch/0,
     entry_intent/1,
+    entry_author/1,
     entry_flushable/1,
     entry_not_flushable_reason/1,
     entry_flushed/1,
@@ -949,6 +950,11 @@ entry_flushable(#entry{flushable = V}) -> V.
 -ifdef(TEST).
 -spec entry_not_flushable_reason(entry()) -> binary() | undefined.
 entry_not_flushable_reason(#entry{not_flushable_reason = V}) -> V.
+-endif.
+
+-ifdef(TEST).
+-spec entry_author(entry()) -> binary().
+entry_author(#entry{author = V}) -> V.
 -endif.
 
 -spec entry_author_kind(entry()) -> author_kind().

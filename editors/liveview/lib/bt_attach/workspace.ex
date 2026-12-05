@@ -1832,8 +1832,9 @@ defmodule BtAttach.Workspace do
   `selector` is the method selector (e.g. `"increment"` or `"at:put:"`), `source`
   the method definition body, and `side` the side it belongs to: `"instance"`
   (the default) or `"class"` (BT-5421 — a class-side tab must say so, or the
-  method compiles onto the instance side). Author metadata is stamped as `liveview` / `human`
-  for the audit trail.
+  method compiles onto the instance side). `author` is the ChangeLog author, kind
+  `human`: the facade sets it from the signed-in user (`BtAttach.AuditAuthor`,
+  BT-5728); it defaults to `"liveview"`.
 
   Returns:
 
@@ -1847,15 +1848,15 @@ defmodule BtAttach.Workspace do
 
   The term contract is the only coupling: no JSON crosses the Attach path.
   """
-  def save_method(class, selector, source, side \\ "instance")
+  def save_method(class, selector, source, side \\ "instance", author \\ "liveview")
       when is_binary(class) and is_binary(selector) and is_binary(source) and
-             side in ["instance", "class"] do
+             side in ["instance", "class"] and is_binary(author) do
     params = %{
       "class" => class,
       "selector" => selector,
       "source" => source,
       "side" => side,
-      "author" => "liveview",
+      "author" => author,
       "author_kind" => "human"
     }
 
@@ -1880,7 +1881,8 @@ defmodule BtAttach.Workspace do
 
   Dispatches the `save-class` operation. `source` is the class definition (e.g.
   `"Object subclass: Greeter"`), `path` the in-project target (e.g.
-  `"src/Greeter.bt"`, as the LiveView derives from the class name).
+  `"src/Greeter.bt"`, as the LiveView derives from the class name). `author` is
+  the ChangeLog author, kind `human`, as for `save_method/5`.
 
   Returns:
 
@@ -1892,8 +1894,16 @@ defmodule BtAttach.Workspace do
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone
   """
-  def new_class(source, path) when is_binary(source) and is_binary(path) do
-    case dispatch_browse("save-class", %{"source" => source, "path" => path}) do
+  def new_class(source, path, author \\ "liveview")
+      when is_binary(source) and is_binary(path) and is_binary(author) do
+    params = %{
+      "source" => source,
+      "path" => path,
+      "author" => author,
+      "author_kind" => "human"
+    }
+
+    case dispatch_browse("save-class", params) do
       {:value, %{"path" => path_bin, "warnings" => [_ | _] = warnings}} ->
         {:ok, to_string(path_bin), Enum.map(warnings, &to_string/1)}
 

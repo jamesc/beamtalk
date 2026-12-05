@@ -8,7 +8,15 @@
 use beamtalk_core::tool_expr::{
     FlushFilter, flush_expr, precheck_method_expr, remove_method_expr, remove_method_if_absent_expr,
 };
-use beamtalk_repl_protocol::RequestBuilder;
+use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
+
+/// The `ChangeLog` author of an LSP `beamtalk.saveClass` (ADR 0082, BT-5728):
+/// named for the surface and tool, as MCP's `mcp:save_class` is, but `human`,
+/// since a person at the editor asked for the save.
+const LSP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
+    name: "lsp:save_class",
+    kind: AuthorKind::Human,
+};
 
 /// ADR 0082 Phase 3: LSP `workspace/executeCommand` identifiers
 /// surfaced to clients. Each command compiles to a Beamtalk expression
@@ -64,7 +72,9 @@ impl CommandCall {
     pub(crate) fn request(&self) -> serde_json::Value {
         match self {
             Self::Eval(expr) => RequestBuilder::eval(expr),
-            Self::SaveClass { source, path } => RequestBuilder::save_class(source, path),
+            Self::SaveClass { source, path } => {
+                RequestBuilder::save_class_by(source, path, LSP_SAVE_CLASS_AUTHOR)
+            }
         }
     }
 

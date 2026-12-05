@@ -379,7 +379,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source, side \\ "instance") do
+  def save_method(class, selector, source, side \\ "instance", _author \\ "liveview") do
     record({:save, class, selector, side})
 
     update(:changes, fn changes ->
@@ -534,7 +534,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   direct-write race against the mount-load fold's `browser_classes` read the
   same way the `eval`-driven push tests above already do.
   """
-  def new_class(source, path) do
+  def new_class(source, path, _author \\ "liveview") do
     case extract_class_name(source) do
       {:ok, class_name} -> update(:defined_classes, &MapSet.put(&1, class_name))
       :error -> :ok
