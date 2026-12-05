@@ -950,7 +950,7 @@ impl LanguageServer for Backend {
 }
 
 /// The warnings a command's reply carries, one log line each: an editing op's
-/// reply value `warnings` (`save-class`, `remove-method`: a ChangeLog entry
+/// reply value `warnings` (`save-class`, `remove-method`: a `ChangeLog` entry
 /// that could not be recorded), or an eval reply's warnings (a class load's
 /// protocol recheck that kept the old provisions, BT-5776, or a compile
 /// warning of the command's expression). `call` is the call that produced
