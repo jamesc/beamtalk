@@ -3,10 +3,10 @@
 
 defmodule BtAttachWeb.Live.FacadeError do
   @moduledoc """
-  Renders a `BtAttach.Facade` short-circuit (RBAC denial / off-vocabulary op)
-  as a clear, user-facing message. These are Phoenix-side decisions, so they
-  don't go through `BtAttach.Workspace`'s own error formatter except as a
-  fallback for reasons the facade didn't short-circuit itself.
+  Renders a `BtAttach.Facade` result's error as a clear, user-facing message.
+  Every reason (a facade short-circuit such as an RBAC denial, a structured
+  `#beamtalk_error{}` from the workspace, an unreachable workspace) goes through
+  the one local renderer, `BtAttach.ErrorMessage` (BT-5728).
 
   Extracted as a shared leaf module (BT-3291) so `BtAttachWeb.WorkspaceLive`
   and its extracted panes (e.g. `BtAttachWeb.Live.Inspector`) render the same
@@ -14,14 +14,10 @@ defmodule BtAttachWeb.Live.FacadeError do
   no-duplicate-implementations rule).
   """
 
-  alias BtAttach.Workspace
+  alias BtAttach.ErrorMessage
 
   @spec render(term()) :: String.t()
-  def render(:unauthorized),
-    do: "Not authorized: your role may not perform this operation."
-
-  def render(:forbidden_op), do: "Operation not permitted."
-  def render(reason), do: Workspace.render_error(reason)
+  defdelegate render(reason), to: ErrorMessage
 
   @doc """
   Renders the error branch of an `eval` (`Facade.dispatch(:eval, ...)`)
@@ -33,6 +29,6 @@ defmodule BtAttachWeb.Live.FacadeError do
   panes (BT-3318) into one shared helper.
   """
   @spec render_eval_error({:error, term(), term(), term()} | {:error, term()}) :: String.t()
-  def render_eval_error({:error, reason, _output, _warnings}), do: Workspace.render_error(reason)
+  def render_eval_error({:error, reason, _output, _warnings}), do: render(reason)
   def render_eval_error({:error, reason}), do: render(reason)
 end
