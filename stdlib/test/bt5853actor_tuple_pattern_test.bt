@@ -53,6 +53,6 @@ TestCase subclass: Bt5853ActorTuplePatternTest
     self should: [{_a, _b} := s] raise: #pattern_mismatch
 
   testDestructureStillBindsPlainTuple =>
-    {a, b, c, d} := {1, 2, 3, 4}
+    {a, _b, _c, d} := {1, 2, 3, 4}
     self assert: a equals: 1
     self assert: d equals: 4
