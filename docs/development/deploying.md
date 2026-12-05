@@ -147,6 +147,12 @@ point `TMPDIR` at it. Applications the boot script starts before
 `beamtalk_runtime` still see the private `HOME`, so they should not resolve
 paths from it while starting.
 
+On Unix, a client verb (`ping`, `rpc`, `stop`, …) that gets INT, TERM or HUP
+stops its `erl` before it exits: it sends TERM again while `erl` is still up,
+and KILL after about 5 s. A supervisor that stops a client verb should allow
+it that long before it sends KILL itself, or the private cookie directory can
+be left behind.
+
 ## Clustering across hosts
 
 By default a release never leaves its host: the node is `-sname

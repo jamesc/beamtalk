@@ -839,6 +839,33 @@ mod tests {
     /// tests (BT-5744, BT-5769).
     #[cfg(unix)]
     fn sh_release_with_sleeping_erl(temp: &TempDir) -> (Utf8PathBuf, String, std::path::PathBuf) {
+        sh_release_with_fake_erl(temp, "echo $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n")
+    }
+
+    /// Like [`sh_release_with_sleeping_erl`], but the fake `erl` ignores the
+    /// first TERM it gets, as erl does when the TERM reached its forked
+    /// child before the child had reset the launcher's traps (bash before
+    /// 5.2, macOS's `/bin/sh`: the signal is lost at `exec`, BT-5792).
+    #[cfg(unix)]
+    fn sh_release_with_erl_missing_first_term(
+        temp: &TempDir,
+    ) -> (Utf8PathBuf, String, std::path::PathBuf) {
+        sh_release_with_fake_erl(
+            temp,
+            "trap 'trap - TERM' TERM\necho $$ > \"$FAKE_ERL_PID\"\n\
+             while :; do sleep 0.1; done\n",
+        )
+    }
+
+    /// A release in `temp/rel` whose `erl` answers the host-ERTS root probe
+    /// in `export_cookie` at once and otherwise runs `body` (a `sh` script
+    /// that writes its pid to `$FAKE_ERL_PID`), plus an `epmd` that answers
+    /// nothing and a private `TMPDIR`.
+    #[cfg(unix)]
+    fn sh_release_with_fake_erl(
+        temp: &TempDir,
+        body: &str,
+    ) -> (Utf8PathBuf, String, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let base = Utf8PathBuf::from_path_buf(temp.path().join("rel")).unwrap();
         write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
@@ -847,8 +874,7 @@ mod tests {
         let erl = fake.join("erl");
         std::fs::write(
             &erl,
-            "#!/bin/sh\ncase \"$*\" in *erl-root*) exit 0 ;; esac\n\
-             echo $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n",
+            format!("#!/bin/sh\ncase \"$*\" in *erl-root*) exit 0 ;; esac\n{body}"),
         )
         .unwrap();
         std::fs::set_permissions(&erl, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1182,25 +1208,92 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn launcher_sh_client_verbs_forward_signals_to_erl() {
-        use std::time::{Duration, Instant};
         let temp = TempDir::new().unwrap();
         let (base, path, tmpdir) = sh_release_with_sleeping_erl(&temp);
+        assert_client_verbs_forward_signals(
+            &temp,
+            &base,
+            &path,
+            &tmpdir,
+            "",
+            &[("INT", 2), ("TERM", 15)],
+        );
+    }
 
-        for (signal, signo) in [("INT", 2), ("TERM", 15)] {
+    /// BT-5792: the launcher keeps sending TERM until erl has gone. A TERM
+    /// that reaches erl's forked child before the child has reset the
+    /// launcher's traps is lost at `exec` under bash before 5.2 (macOS's
+    /// `/bin/sh` and `/bin/bash`), so a signal just after the `&` left erl
+    /// running there. The fake erl here ignores its first TERM the same way,
+    /// so this fails on every platform if the launcher sends TERM only once.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_signal_stops_an_erl_that_missed_the_first_term() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_erl_missing_first_term(&temp);
+        assert_client_verbs_forward_signals(
+            &temp,
+            &base,
+            &path,
+            &tmpdir,
+            "missed TERM ",
+            &[("INT", 2), ("TERM", 15)],
+        );
+    }
+
+    /// BT-5792: an erl that never stops on TERM gets KILL after about 5 s,
+    /// so the launcher still stops it and exits in bounded time instead of
+    /// waiting forever. One signal only: each case waits out the 5 s.
+    #[test]
+    #[cfg(unix)]
+    fn launcher_sh_signal_kills_an_erl_that_ignores_term() {
+        let temp = TempDir::new().unwrap();
+        let (base, path, tmpdir) = sh_release_with_fake_erl(
+            &temp,
+            "trap '' TERM\necho $$ > \"$FAKE_ERL_PID\"\nexec sleep 60\n",
+        );
+        assert_client_verbs_forward_signals(
+            &temp,
+            &base,
+            &path,
+            &tmpdir,
+            "TERM ignored ",
+            &[("TERM", 15)],
+        );
+    }
+
+    /// Starts `bin/orders rpc` under `sh` with and without a cookie, sends
+    /// each of `signals` to the launcher once the fake erl is up, and checks that
+    /// the launcher dies of that signal, erl stops, no cookie home is left
+    /// and nothing is written to stderr. `label` prefixes the failure messages.
+    #[cfg(unix)]
+    fn assert_client_verbs_forward_signals(
+        temp: &TempDir,
+        base: &Utf8PathBuf,
+        path: &str,
+        tmpdir: &std::path::Path,
+        label: &str,
+        signals: &[(&str, i32)],
+    ) {
+        use std::time::{Duration, Instant};
+        for &(signal, signo) in signals {
             for cookie in [None, Some("s3cr3t-cookie")] {
                 let pid_file = temp
                     .path()
                     .join(format!("erl-{signal}-{}.pid", cookie.is_some()));
+                let stderr_file = temp
+                    .path()
+                    .join(format!("stderr-{signal}-{}.txt", cookie.is_some()));
                 let mut cmd = std::process::Command::new("sh");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
-                    .env("PATH", &path)
-                    .env("TMPDIR", &tmpdir)
+                    .env("PATH", path)
+                    .env("TMPDIR", tmpdir)
                     .env("FAKE_ERL_PID", &pid_file)
                     .env_remove("RELEASE_COOKIE")
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null());
+                    .stderr(std::fs::File::create(&stderr_file).unwrap());
                 if let Some(c) = cookie {
                     cmd.env("RELEASE_COOKIE", c);
                 }
@@ -1212,7 +1305,7 @@ mod tests {
                     {
                         break pid.trim().to_string();
                     }
-                    assert!(Instant::now() < deadline, "fake erl never started");
+                    assert!(Instant::now() < deadline, "{label}fake erl never started");
                     // sleep: polling for the fake erl's pid file.
                     std::thread::sleep(Duration::from_millis(20));
                 };
@@ -1227,7 +1320,7 @@ mod tests {
                     }
                     assert!(
                         Instant::now() < deadline,
-                        "{signal} (cookie {cookie:?}): launcher did not exit"
+                        "{label}{signal} (cookie {cookie:?}): launcher did not exit"
                     );
                     // sleep: polling for the launcher to exit.
                     std::thread::sleep(Duration::from_millis(20));
@@ -1235,11 +1328,25 @@ mod tests {
                 assert_eq!(
                     std::os::unix::process::ExitStatusExt::signal(&exit),
                     Some(signo),
-                    "{signal} (cookie {cookie:?}): {exit:?}"
+                    "{label}{signal} (cookie {cookie:?}): {exit:?}"
                 );
-                assert_stops(&erl_pid, deadline, &format!("{signal} (cookie {cookie:?})"));
-                let leftover: Vec<_> = std::fs::read_dir(&tmpdir).unwrap().collect();
-                assert!(leftover.is_empty(), "cookie home left behind: {leftover:?}");
+                assert_stops(
+                    &erl_pid,
+                    deadline,
+                    &format!("{label}{signal} (cookie {cookie:?})"),
+                );
+                let leftover: Vec<_> = std::fs::read_dir(tmpdir).unwrap().collect();
+                assert!(
+                    leftover.is_empty(),
+                    "{label}cookie home left behind: {leftover:?}"
+                );
+                // No shell job reports ("Killed", "Terminated", the
+                // watchdog's source) from stopping erl.
+                let stderr = std::fs::read_to_string(&stderr_file).unwrap();
+                assert!(
+                    stderr.is_empty(),
+                    "{label}{signal} (cookie {cookie:?}): stderr: {stderr}"
+                );
             }
         }
     }
