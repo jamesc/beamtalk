@@ -243,6 +243,63 @@ getOrPut_block_asking_for_own_key_raises_test() ->
         ?assertEqual(7, beamtalk_persistent_term:getOrPut(Key, fun() -> 7 end))
     end).
 
+%% BT-5732: a cycle across keys (A's block asks for B, whose block asks for A
+%% again) raises the structured error at the innermost request, so a handler
+%% inside B's block (an `on:do:`) sees a `runtime_error` naming A, never a raw
+%% `{recursive_lock, _}` from the lock table. Neither key is stored.
+getOrPut_cross_key_cycle_raises_structured_error_innermost_test() ->
+    with_key(fun(KeyA) ->
+        with_key(fun(KeyB) ->
+            Seen = beamtalk_persistent_term:getOrPut(KeyA, fun() ->
+                beamtalk_persistent_term:getOrPut(KeyB, fun() ->
+                    try beamtalk_persistent_term:getOrPut(KeyA, fun() -> inner end) of
+                        V -> {answered, V}
+                    catch
+                        Class:Reason -> {raised, Class, Reason}
+                    end
+                end)
+            end),
+            ?assertMatch(
+                {raised, error, #{
+                    error := #beamtalk_error{
+                        kind = runtime_error,
+                        class = 'PersistentTerm',
+                        selector = 'at:ifAbsentPut:',
+                        details = #{key := KeyA}
+                    }
+                }},
+                Seen
+            ),
+            %% The hint names the cycle, not "its own key": B's block asked for A.
+            {raised, error, #{error := #beamtalk_error{hint = {beamtalk_string, Hint}}}} = Seen,
+            ?assertNotEqual(nomatch, binary:match(Hint, <<"cycle">>)),
+            %% The handler answered, so both builds completed with its value.
+            ?assertEqual(Seen, beamtalk_persistent_term:getOrPut(KeyA, fun() -> other end)),
+            ?assertEqual(Seen, beamtalk_persistent_term:getOrPut(KeyB, fun() -> other end))
+        end)
+    end).
+
+%% BT-5732: without a handler, the same cycle propagates that one structured
+%% error out of both frames and stores neither key.
+getOrPut_cross_key_cycle_unhandled_stores_nothing_test() ->
+    with_key(fun(KeyA) ->
+        with_key(fun(KeyB) ->
+            ?assertBtErrorDetails(
+                runtime_error,
+                'PersistentTerm',
+                'at:ifAbsentPut:',
+                #{key := KeyA},
+                beamtalk_persistent_term:getOrPut(KeyA, fun() ->
+                    beamtalk_persistent_term:getOrPut(KeyB, fun() ->
+                        beamtalk_persistent_term:getOrPut(KeyA, fun() -> inner end)
+                    end)
+                end)
+            ),
+            ?assertNot(beamtalk_persistent_term:includesKey(KeyA)),
+            ?assertNot(beamtalk_persistent_term:includesKey(KeyB))
+        end)
+    end).
+
 %% A building process that dies hands the build to the next waiter.
 getOrPut_builder_death_lets_waiter_build_test() ->
     with_key(fun(Key) ->

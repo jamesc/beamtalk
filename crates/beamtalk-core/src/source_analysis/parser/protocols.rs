@@ -368,6 +368,7 @@ impl Parser {
     /// - A standalone method definition (`Class >>`)
     ///
     /// Returns `(instance_signatures, class_method_signatures, provided_methods)`.
+    #[allow(clippy::too_many_lines)] // one dispatch loop over several declaration kinds
     fn parse_protocol_body(
         &mut self,
     ) -> (
@@ -475,6 +476,16 @@ impl Parser {
                         "protocols are stateless — declare `slot -> Type` as a required method",
                         span,
                     ));
+                }
+                while self.match_token(&TokenKind::Period) {}
+                continue;
+            }
+
+            // A lexer error between signatures (a `/*`, BT-5229): report it
+            // and go on, as in a class body (BT-5782).
+            if matches!(self.current_kind(), TokenKind::Error(_)) {
+                if !self.skip_error_line_in_body("a method signature") {
+                    break;
                 }
                 while self.match_token(&TokenKind::Period) {}
                 continue;

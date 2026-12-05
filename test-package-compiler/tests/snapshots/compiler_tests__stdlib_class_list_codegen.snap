@@ -43,7 +43,7 @@ call 'beamtalk_list':'at'(Self, _index@1)
 call 'beamtalk_equality':'member'(_item@2, Self)
 
 'sort'/1 = fun (Self) ->
-call 'lists':'sort'(Self)
+call 'beamtalk_collection':'sort'('List', Self)
 
 'sort:'/2 = fun (Self, _comparator@3) ->
 call 'beamtalk_list':'sort_with'(Self, _comparator@3)

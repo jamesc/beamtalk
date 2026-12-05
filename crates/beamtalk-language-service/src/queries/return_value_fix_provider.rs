@@ -22,8 +22,8 @@
 //!   that is itself a statement,
 //! - the block's last statement is the reported assignment `t := e`, to a
 //!   plain local, and
-//! - that is the block's only assignment (none to another local, a field or a
-//!   class variable, at any depth).
+//! - that is the block's only assignment (none to another local or a field, at any
+//!   depth).
 //!
 //! Otherwise no action is offered and the diagnostic keeps its message.
 //!
@@ -316,8 +316,7 @@ mod tests {
         assert!(actions(source, "t := t + 1", "[u := 1. t := t + 1]").is_empty());
     }
 
-    /// A field write; a class variable is written the same way (`self.x :=`
-    /// in a class method), so this covers both.
+    /// A field write alongside the reported assignment.
     #[test]
     fn not_offered_for_a_field_write_alongside() {
         let source = "t := 0\nTwice twice: [self.n := 1. t := t + 1]\nt";

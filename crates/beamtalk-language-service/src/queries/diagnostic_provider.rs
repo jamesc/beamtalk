@@ -972,7 +972,7 @@ mod tests {
         );
     }
 
-    // ── Class variable access ──
+    // ── Actor new inside a method body ──
 
     #[test]
     fn error_actor_new_inside_method_body() {
