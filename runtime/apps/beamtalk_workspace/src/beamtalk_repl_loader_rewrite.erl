@@ -1085,11 +1085,10 @@ revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
             case validate_sites(undefined, ReferenceSites) of
                 ok ->
                     case finish_rename_revert(Entry) of
-                        {ok, _RevertedClassNameBin} = Ok ->
-                            case do_revert_rewrite(undefined, ReferenceSites) of
-                                {ok, _RewriteResult} -> Ok;
-                                {error, _} = Err -> Err
-                            end;
+                        {ok, RevertedClassNameBin} = Ok ->
+                            revert_rewrite_after_identity_move(
+                                Entry, RevertedClassNameBin, ReferenceSites, Ok
+                            );
                         {error, _} = Err ->
                             Err
                     end;
@@ -1099,6 +1098,30 @@ revert_dynamic_class_rename_sites(Entry, ReferenceSites) ->
         end,
         fun(Busy) -> {error, Busy} end
     ).
+
+%% The reference-site splice once the identity has moved back. It goes
+%% through the forward rename's own post-move rewrite, so any failure here,
+%% a lock refused or a raw busy raised inside it included, is reported as the
+%% same partial-state error ("the identity has already moved; investigate
+%% before retrying"), never as "nothing changed, try again" (BT-5777).
+-spec revert_rewrite_after_identity_move(
+    beamtalk_workspace_changelog:entry(), binary(), [rewrite_site()], {ok, binary()}
+) -> {ok, binary()} | {error, #beamtalk_error{}}.
+revert_rewrite_after_identity_move(Entry, RevertedClassNameBin, ReferenceSites, Ok) ->
+    %% Both names are live atoms: `finish_rename_revert/1` just moved one to
+    %% the other.
+    From = binary_to_existing_atom(beamtalk_workspace_changelog:entry_class(Entry), utf8),
+    To = binary_to_existing_atom(RevertedClassNameBin, utf8),
+    case
+        beamtalk_class_refactor:rewrite_after_identity_move(
+            From, undefined, ReferenceSites, #{not_flushable_reason => <<"dynamic">>}
+        )
+    of
+        {ok, _RewriteResult} ->
+            Ok;
+        {error, Reason} ->
+            {error, beamtalk_class_refactor:rename_partial_failure_error(From, To, Reason)}
+    end.
 
 -spec revert_rename_sites_splice_first(
     beamtalk_workspace_changelog:entry(), rewrite_site() | undefined, [rewrite_site()]

@@ -558,11 +558,57 @@ dynamic_class_rename_revert_busy_refusal_moves_nothing(#{class_obj := ClassObj})
     Renamed = beamtalk_class_registry:whereis_class('Bt3278DynRenamed'),
     Source = beamtalk_class_registry:whereis_class('Bt3278DynSource'),
     [
-        ?_assertNotMatch({ok, _}, Refused),
+        ?_assertMatch({error, #beamtalk_error{kind = load_error, class = 'Workspace'}}, Refused),
         ?_assertNotEqual(undefined, Renamed),
         ?_assertEqual(undefined, Source),
         %% Nothing moved, so a retry once the lock is free succeeds.
         ?_assertMatch({ok, _}, Revert())
+    ].
+
+%% Once the revert has moved the identity back, a failure of the reference
+%% splice, here a busy lock raised from inside it, is the partial-state error
+%% the forward rename gives, not a raw `{class_lock_busy, _}` or the "nothing
+%% changed, try again" busy error (BT-5777).
+dynamic_class_rename_revert_inner_busy_is_partial_test_() ->
+    {setup,
+        fun() ->
+            Fixture = setup_dynamic_with_reference_and_class_lock(),
+            Fixture#{changelog_ws => beamtalk_test_fs:start_changelog_workspace()}
+        end,
+        fun(#{changelog_ws := Ws} = Fixture) ->
+            beamtalk_test_fs:stop_changelog_workspace(Ws),
+            teardown_dynamic_with_reference_and_class_lock(Fixture)
+        end,
+        fun dynamic_class_rename_revert_inner_busy_is_partial/1}.
+
+dynamic_class_rename_revert_inner_busy_is_partial(#{class_obj := ClassObj}) ->
+    _ = beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed'),
+    ok = meck:new(beamtalk_repl_loader_support, [passthrough, no_link]),
+    Outcome =
+        try
+            meck:expect(beamtalk_repl_loader_support, store_class_source, fun(_, _) ->
+                error({class_lock_busy, <<"Bt5777Elsewhere">>})
+            end),
+            try
+                beamtalk_workspace_interface_primitives:revert_method(
+                    <<"Bt3278DynRenamed">>, <<"new-class">>
+                )
+            of
+                Result -> {returned, Result}
+            catch
+                error:Raised -> {raised, Raised}
+            end
+        after
+            meck:unload(beamtalk_repl_loader_support)
+        end,
+    [
+        ?_assertMatch({returned, {error, #beamtalk_error{kind = runtime_error}}}, Outcome),
+        ?_test(begin
+            {returned, {error, #beamtalk_error{message = {beamtalk_string, Message}}}} = Outcome,
+            ?assertNotEqual(nomatch, string:find(Message, <<"partial state">>))
+        end),
+        %% The identity did move back before the splice failed.
+        ?_assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt3278DynSource'))
     ].
 
 %% Run `Fun` while another process holds the reference site's class lock

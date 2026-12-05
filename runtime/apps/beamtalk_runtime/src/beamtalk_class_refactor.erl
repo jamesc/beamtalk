@@ -69,6 +69,11 @@ Beamtalk-visible surface.
     %% `erlang:apply/3` indirection is needed) rather than duplicating its
     %% whereis/stop/purge sequence.
     install_class_rename/3,
+    %% The same revert's post-move rewrite and its partial-state error, so a
+    %% failure after the identity moved back is reported as the forward path
+    %% reports it (BT-5777).
+    rewrite_after_identity_move/4,
+    rename_partial_failure_error/3,
     classCompileSource/3,
     classTryCompileSource/3,
     classPrecheckCompileSource/3,
@@ -81,10 +86,6 @@ Beamtalk-visible surface.
     rewrite_class_sites/5,
     selector_not_found_error/2
 ]).
-
--ifdef(TEST).
--export([rewrite_after_identity_move/4, rename_partial_failure_error/3]).
--endif.
 
 -doc """
 Remove `Selector` from the receiver, raising if it is not defined locally.
