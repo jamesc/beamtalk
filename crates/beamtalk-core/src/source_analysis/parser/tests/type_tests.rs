@@ -326,7 +326,6 @@ fn parse_protocol_printable() {
     let proto = &module.protocols[0];
     assert_eq!(proto.name.name, "Printable");
     assert!(proto.type_params.is_empty());
-    assert!(proto.extending.is_none());
     assert_eq!(proto.method_signatures.len(), 1);
 
     let sig = &proto.method_signatures[0];
@@ -410,21 +409,96 @@ fn parse_protocol_generic_collection() {
 }
 
 #[test]
-fn parse_protocol_extending() {
-    let module = parse_ok(
+fn protocol_extending_is_a_targeted_error_pointing_at_intersection_types() {
+    // BT-5354: `extending:` was removed (ADR 0068 amendment); the error must
+    // name the intersection-type replacement, not be a generic parse error.
+    let (module, diagnostics) = parse(lex_with_eof(
         "Protocol define: Sortable
   extending: Comparable
   /// The key used for sort ordering.
   sortKey -> Object",
+    ));
+    let diag = diagnostics
+        .iter()
+        .find(|d| d.message.contains("extending:"))
+        .unwrap_or_else(|| panic!("expected an `extending:` diagnostic, got {diagnostics:?}"));
+    assert!(
+        diag.message.contains("Sortable & Comparable") || diag.message.contains("P & Q"),
+        "message should point at `&`: {}",
+        diag.message
     );
+    assert!(diag.hint.as_deref().is_some_and(|h| h.contains('&')));
+    // Recovery: the body still parses.
     assert_eq!(module.protocols.len(), 1);
-    let proto = &module.protocols[0];
-    assert_eq!(proto.name.name, "Sortable");
-    assert!(proto.type_params.is_empty());
-    let extending = proto.extending.as_ref().unwrap();
-    assert_eq!(extending.name, "Comparable");
-    assert_eq!(proto.method_signatures.len(), 1);
-    assert_eq!(proto.method_signatures[0].selector.name(), "sortKey");
+    assert_eq!(module.protocols[0].method_signatures.len(), 1);
+}
+
+#[test]
+fn protocol_extending_without_parent_does_not_swallow_the_first_signature() {
+    let (module, diagnostics) = parse(lex_with_eof(
+        "Protocol define: Sortable
+  extending:
+  sortKey -> Object",
+    ));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("`extending:` has been removed")),
+        "{diagnostics:?}"
+    );
+    assert_eq!(module.protocols[0].method_signatures.len(), 1);
+    assert_eq!(
+        module.protocols[0].method_signatures[0].selector.name(),
+        "sortKey"
+    );
+}
+
+#[test]
+fn protocol_repeated_extending_reports_each_clause() {
+    let (_, diagnostics) = parse(lex_with_eof(
+        "Protocol define: P
+  extending: A
+  extending: B
+  foo -> Object",
+    ));
+    let n = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("`extending:` has been removed"))
+        .count();
+    assert_eq!(n, 2, "{diagnostics:?}");
+}
+
+#[test]
+fn protocol_extending_after_a_signature_is_also_a_targeted_error() {
+    let (_, diagnostics) = parse(lex_with_eof(
+        "Protocol define: P
+  foo -> Object
+  extending: Q",
+    ));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("`extending:` has been removed")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn protocol_requirement_named_extending_is_still_a_signature() {
+    // A genuine keyword requirement spelled `extending:` is not the removed
+    // clause (it has a parameter, not a protocol name).
+    let (module, diagnostics) = parse(lex_with_eof(
+        "Protocol define: Builder
+  build -> Object
+  extending: other :: Builder -> Builder",
+    ));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("`extending:` has been removed")),
+        "{diagnostics:?}"
+    );
+    assert_eq!(module.protocols[0].method_signatures.len(), 2);
 }
 
 #[test]
@@ -696,20 +770,6 @@ fn incomplete_protocol_define_with_multiple_methods() {
     // Still incomplete even with multiple methods — needs blank line to submit
     assert!(!is_input_complete(
         "Protocol define: Serializable\n  serialize -> String\n  deserialize: data :: String -> Self"
-    ));
-}
-
-#[test]
-fn incomplete_protocol_define_extending_only() {
-    assert!(!is_input_complete(
-        "Protocol define: PrettyPrintable\n  extending: Greetable"
-    ));
-}
-
-#[test]
-fn incomplete_protocol_define_extending_with_method() {
-    assert!(!is_input_complete(
-        "Protocol define: PrettyPrintable\n  extending: Greetable\n  prettyPrint -> String"
     ));
 }
 

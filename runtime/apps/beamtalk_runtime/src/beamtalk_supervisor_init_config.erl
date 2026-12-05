@@ -99,22 +99,25 @@ begin_init(Module, ClassName, Args) ->
     put(?SUP_CLASS_KEY, {ClassName, Module}),
     {beamtalk_supervisor, ClassName, Module, self()}.
 
-%% Join the default-scope `pg` group of top-level instances (see
-%% `instance_pids/0` for why the default scope). `pg` is started by
-%% `beamtalk_bootstrap`; without it (a bare test node) the instance is simply
-%% not listed.
+%% Join the `pg` group of top-level instances in the node-local scope (see
+%% `beamtalk_supervisor:instance_pids/0` for why that scope).
+%% `beamtalk_local_pg:join/2` starts the scope itself when it is not running,
+%% so the instance is listed on a bare node too (no `beamtalk_bootstrap`).
+%% If the scope cannot be started, `join/2` raises `{scope_not_started, _}`:
+%% that is deliberately not caught, so it fails this supervisor's `init/1`.
+%% The catch below covers only a scope that dies between being started and
+%% the join (`local_members/1` never raises: it answers `[]` with no scope).
 -spec join_instances_group() -> ok.
 
 join_instances_group() ->
     %% `init/1` can run again in the same process (a supervisor's
     %% `code_change` re-runs it with the stored args): join only once.
     try
-        case lists:member(self(), pg:get_local_members(?INSTANCES_GROUP)) of
+        case lists:member(self(), beamtalk_local_pg:local_members(?INSTANCES_GROUP)) of
             true -> ok;
-            false -> pg:join(?INSTANCES_GROUP, self())
+            false -> beamtalk_local_pg:join(?INSTANCES_GROUP, self())
         end
     catch
-        error:badarg -> ok;
         exit:{noproc, _} -> ok
     end.
 
@@ -123,18 +126,12 @@ Read one configuration setting by sending `Selector` to the supervisor being
 started (`Self`, its own handle): ordinary instance dispatch, in this
 process (ADR 0135 §2).
 
-The send runs under `beamtalk_class_vars:with_snapshot/2` (ADR 0130 §5), as
-the class-side configuration did. Any failure ends `init/1` via
-`config_step/3`.
+Any failure ends `init/1` via `config_step/3`.
 """.
 -spec read_config(tuple(), atom(), atom()) -> term().
 read_config(Self, ClassName, Selector) ->
-    Module = element(3, Self),
-    ClassSelf = beamtalk_supervisor_class_call:make_init_class_self(ClassName, Module),
     config_step(ClassName, Selector, fun() ->
-        beamtalk_class_vars:with_snapshot(ClassSelf, fun() ->
-            beamtalk_message_dispatch:send(Self, Selector, [])
-        end)
+        beamtalk_message_dispatch:send(Self, Selector, [])
     end).
 
 -doc """
@@ -199,9 +196,13 @@ child_class_entry_with_kind({ChildClass, ChildModule} = Entry) ->
 child_class_entry(ClassName, ChildClass) ->
     case is_tuple(ChildClass) andalso beamtalk_class_registry:is_class_object(ChildClass) of
         true ->
+            %% BT-5274: a child class from another node is this node's class.
+            %% `config_result/1` keeps this function's `exit(#beamtalk_error{})`
+            %% contract when the class is not registered here.
+            LocalClass = config_result(beamtalk_wire:localise_class_object(ChildClass)),
             {
-                beamtalk_object_class_read:class_name_safe(element(4, ChildClass)),
-                element(3, ChildClass)
+                beamtalk_object_class_read:class_name_safe(element(4, LocalClass)),
+                element(3, LocalClass)
             };
         false ->
             exit(

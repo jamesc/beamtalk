@@ -107,6 +107,14 @@ mod registry {
         ReplBoundaryOff,
 
         // ── Synced-call brackets and loop modes (`synced_call.rs`) ──────
+        /// BT-5291: `classify_inlined` caches a conditional's class under its
+        /// span alone and classifies with its receiver's own bindings unbound,
+        /// as before BT-5291, so a class decided by a probe run before an
+        /// enclosing `match:` arm or loop (or the conditional's receiver)
+        /// binds the names the conditional reads outlives the probe: the
+        /// window brackets nothing while the lowering runs the `^` block as a
+        /// closure (`UnbracketedNlrClosure`).
+        InlinedClassScopeBlind,
         /// No call is bracketed (every user-code call is a gap), so the
         /// invariant probe can be shown to see a missing bracket.
         NoBrackets,
@@ -187,6 +195,20 @@ mod registry {
         /// BT-5117: a `select:`/`reject:` accumulator conses the included item
         /// onto the result list twice (`FoldResultListConsMismatch`).
         FilterConsTwice,
+        /// BT-5190: a `select:`/`reject:` accumulator conses in neither arm
+        /// (`FoldResultListUndeclared`).
+        FilterConsNothing,
+        /// BT-5190: a `select:`/`reject:` accumulator conses in both arms
+        /// (`FoldResultListUndeclared`).
+        FilterConsBothArms,
+        /// BT-5190: a `select:`/`reject:` accumulator conses on the arm taken
+        /// when the block answers the other boolean
+        /// (`FoldResultListUndeclared`).
+        FilterArmsSwapped,
+        /// BT-5190: a `select:`/`reject:` accumulator conses the predicate's
+        /// answer instead of the lambda's element
+        /// (`FoldResultListWrongItem`).
+        FilterConsWrongItem,
         /// BT-3857: the producer's last `MapPut` rebind is rewritten into a
         /// `MapHeld` over the version that rebind would have produced, read
         /// through it. That version is never produced (a held rebind steps
@@ -239,7 +261,8 @@ mod registry {
         /// sequenced ahead, as before BT-4000: its prelude is rendered into
         /// the conditional's own tuple document, out of the frame's sight, so
         /// in a loop body the conditional's `State` extraction reads a version
-        /// the frame never binds (`UnboundVersion`).
+        /// the frame never binds (`UnboundVersion`). Also covers a `match:`
+        /// scrutinee, as before BT-5289.
         ReceiverPreludeInTuple,
         /// BT-4015: a `whileTrue:`/`whileFalse:` condition's outer-local (in
         /// the REPL, binding) write is not a carried effect, as before BT-4015,
@@ -270,7 +293,10 @@ mod registry {
         /// BT-4206: a `match:` producer reads its base `State` and seeds its
         /// scratch map before compiling its scrutinee, as before BT-4196, so
         /// the arms thread from the `State` the scrutinee's spliced prelude
-        /// has already stepped past (`StaleConstructSeed`).
+        /// has already stepped past (`StaleConstructSeed`). Since BT-5289 an
+        /// actor `match:`'s state-advancing scrutinee is sequenced ahead of
+        /// the producer, so this fault also restores the pre-BT-5289 routing
+        /// that let the producer compile it.
         SeedBeforeScrutinee,
         /// BT-4178: a tuple-accumulator fold does not capture its entry
         /// state for its body, as before BT-4178, so a field read there
@@ -331,6 +357,17 @@ mod registry {
         /// `State` `Bind` is closed into that lowering's argument list
         /// (`StateEffectEscapesExpression`).
         SuperArgsNotPresequenced,
+        /// BT-5339: a `late` field read counts as a stable operand, as before
+        /// BT-5339, so `#(self.a, self.b)` over two `late` fields stays in
+        /// place and erlc evaluates `self.b` first: unassigned, it raises for
+        /// `b` instead of `a` (`operand_order_check`'s `RacingOperands`).
+        LateFieldReadsStable,
+        /// BT-5339: `sequence_children` extends its hoisting point to the last
+        /// racing child only when a child is a live-capture block (BT-4722),
+        /// as before BT-5339, so a self-send's in-place argument list
+        /// (`capture_argument_list_doc`) evaluates two raising arguments
+        /// last-first (`operand_order_check`'s `RacingOperands`).
+        SequenceChildrenBlockCapturesOnly,
         /// BT-4591: `thread_subexprs` leaves operands in place even when two or
         /// more may run code — the in-place list builder BT-4296 removed — so a
         /// list cell or map literal evaluates its later operand first

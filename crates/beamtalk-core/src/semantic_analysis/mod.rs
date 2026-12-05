@@ -32,7 +32,6 @@ pub mod class_module_registry;
 pub mod collision_checker;
 pub mod consulted;
 pub mod definite_assignment;
-pub mod error;
 pub mod facts;
 pub mod initialize_assigns;
 pub mod lowering;
@@ -95,14 +94,14 @@ pub use class_module_registry::{
 };
 pub use collision_checker::{
     DepInfo, DependencyRegistry, ShadowedClassNames, build_dependency_registry,
-    build_dependency_registry_with_graph, check_collision_at_use_sites, check_stdlib_reservation,
-    check_transitive_dep_usage, shadowed_class_names, shadowed_class_names_in_scope,
+    build_dependency_registry_with_graph, check_collision_at_use_sites,
+    check_project_dependency_collisions, check_stdlib_reservation, check_transitive_dep_usage,
+    shadowed_class_names, shadowed_class_names_in_scope,
 };
 pub use definite_assignment::{
     admits_nil_type_annotation, is_nilable_type_annotation, is_nilable_type_name,
     requires_definite_assignment, requires_definite_assignment_for_declared_type,
 };
-pub use error::{SemanticError, SemanticErrorKind};
 pub use facts::{DispatchKind, SemanticFacts, compute_semantic_facts};
 pub use initialize_assigns::{analyze_initialize_assigns, has_dynamic_field_writer};
 pub use lowering::{
@@ -394,7 +393,7 @@ pub struct AnalysisContext<'a> {
     /// Full ASTs of carried protocols from outside this module —
     /// another file in the same package, or a dependency package (ADR 0127
     /// §10a; BT-3591). Unlike `pre_loaded_protocols` (name/signature metadata
-    /// only, for conformance/`extending:` resolution), this carries the
+    /// only, for conformance resolution), this carries the
     /// protocol's actual provided-method bodies, which `trait_expansion`'s
     /// [`trait_expansion::expand_module`] needs to flatten a cross-file or
     /// cross-package `uses:` — see that function's own doc. Empty for a
@@ -714,13 +713,6 @@ pub fn local_threading_diagnostics(module: &Module, hierarchy: &ClassHierarchy) 
 ///
 /// ADR 0075: When `ctx.native_type_registry` is `Some`, FFI calls (`Erlang <module> <function>:`)
 /// get return type inference and keyword mismatch warnings from the registry.
-///
-/// # Panics
-///
-/// Never panics in practice: `ClassHierarchy::build_with_options` is
-/// documented infallible and its `Result` is unwrapped internally with an
-/// `.expect()` that exists only to surface a contract violation loudly
-/// rather than silently, should that documented invariant ever break.
 ///
 /// # Examples
 ///
@@ -1069,10 +1061,8 @@ fn build_class_hierarchy(
     current_package: Option<&str>,
 ) {
     // Phase 0: Build Class Hierarchy (ADR 0006 Phase 1a)
-    let (hierarchy_result, hierarchy_diags) =
-        ClassHierarchy::build_with_options(module, stdlib_mode);
-    // build_with_options is infallible; propagate any diagnostics it produced
-    result.class_hierarchy = hierarchy_result.expect("ClassHierarchy::build is infallible");
+    let (hierarchy, hierarchy_diags) = ClassHierarchy::build_with_options(module, stdlib_mode);
+    result.class_hierarchy = hierarchy;
     result.diagnostics.extend(hierarchy_diags);
     // `MethodInfo::origin` can only be stamped once `ClassHierarchy` exists
     // (ADR 0127 §3 — see `trait_expansion`'s module doc for why the pass
@@ -1175,7 +1165,7 @@ fn register_protocols_and_check_traits(
     //
     // Seed the registry with pre-loaded protocols (e.g. BUnit fixture
     // protocols) *before* registering the current module's protocols so that
-    // fixture protocol names are visible to `extending:` resolution and the
+    // fixture protocol names are visible to conformance resolution and the
     // unresolved-class validator. Pre-loaded entries whose names also appear
     // in the current module are skipped — this mirrors `cross_file_class_infos`
     // and prevents spurious "Duplicate protocol definition" errors when a
@@ -1194,7 +1184,7 @@ fn register_protocols_and_check_traits(
     // pass Phase -1 started above. Needs both `class_hierarchy` (for
     // `resolves_selector`/`find_method` over the *flattened* hierarchy and
     // the `overriding:` superclass-chain walk) and `protocol_registry` (for
-    // the protocol-side self-send bound's `extending:` transitivity), so it
+    // the protocol-side self-send bound), so it
     // cannot run any earlier than this. See `trait_expansion`'s module doc.
     result
         .diagnostics

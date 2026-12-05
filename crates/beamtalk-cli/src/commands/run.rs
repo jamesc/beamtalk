@@ -671,6 +671,8 @@ fn run_package_as_otp_application(
         otp_app_name: Some(&pkg.name),
         root_package: Some(&pkg.name),
         hex_dep_names: &beam_env.otp_apps,
+        // BT-5389: the service sees the caller's environment (`$PORT`, …).
+        caller_env: true,
     };
 
     let (node_info, is_new, workspace_id) = workspace::get_or_start_workspace(
@@ -697,8 +699,10 @@ fn run_package_as_otp_application(
                 pkg.name, pkg.version, node_info.port
             );
         } else {
+            // BT-5389: the environment is the running node's, fixed when it
+            // started; say so, since a fresh `run .` passes the caller's.
             eprintln!(
-                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)",
+                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
                 pkg.name, pkg.version, app_config.supervisor, node_info.port
             );
         }
@@ -762,7 +766,11 @@ fn hidden_client_command(
         .args(args)
         // BT-5127: pin this client's distribution listener to loopback too.
         .args(beamtalk_workspace::loopback_dist_args())
-        .current_dir(project_root);
+        // BT-5756: a named client starts epmd when none answers; spawned in
+        // the project, that epmd would hold the project directory open on
+        // Windows. The client only makes RPCs with absolute paths, so it
+        // needs no project cwd of its own.
+        .current_dir(repl_startup::ErlSpawnDir::for_project(project_root).cwd());
     cookie_home.apply(&mut cmd);
     cmd
 }
@@ -1196,6 +1204,19 @@ mod tests {
     #[test]
     fn test_node_name_flag_no_host() {
         assert_eq!(node_name_flag("beamtalk_workspace_abc"), "-sname");
+    }
+
+    #[test]
+    fn test_hidden_client_command_is_not_spawned_in_the_project_bt_5756() {
+        let project = tempfile::TempDir::new().unwrap();
+        let home = cookie_env::CookieHome::new("c").unwrap();
+        let cmd = hidden_client_command(&[], project.path(), &home);
+        let cwd = cmd.get_current_dir().expect("the spawn sets a cwd");
+        assert!(
+            !cwd.starts_with(project.path()),
+            "the hidden client must not be spawned inside the project: {}",
+            cwd.display()
+        );
     }
 
     #[test]

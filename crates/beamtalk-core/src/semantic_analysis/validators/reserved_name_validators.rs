@@ -44,8 +44,8 @@ fn is_reserved_internal_name(name: &str) -> bool {
 /// internal state-key namespace (the `__` prefix).
 ///
 /// Covers every site where a user names a binding that could be packed into
-/// actor/object state or a control-flow-threaded local: instance fields, class
-/// variables, method parameters, block parameters, and local `:=` assignment
+/// actor/object state or a control-flow-threaded local: instance fields,
+/// method parameters, block parameters, and local `:=` assignment
 /// targets (including destructuring binds).
 pub(crate) fn check_reserved_internal_names(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
     for class in &module.classes {
@@ -169,8 +169,8 @@ fn check_declared_name(id: &Identifier, kind: &str, diagnostics: &mut Vec<Diagno
 /// Emits a diagnostic if `name` is in the reserved namespace, anchored at `span`.
 fn check_raw_name(name: &str, span: Span, kind: &str, diagnostics: &mut Vec<Diagnostic>) {
     if is_reserved_internal_name(name) {
-        // The hazard depends on where the name appears. Fields and class
-        // variables land as keys in the actor/object state map; parameters,
+        // The hazard depends on where the name appears. Fields land as keys
+        // in the actor/object state map; parameters,
         // block parameters, and locals become codegen-generated variables.
         // Emit only the paragraph relevant to this declaration kind.
         let hint = match kind {

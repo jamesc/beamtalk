@@ -28,6 +28,7 @@ use crate::semantic_analysis::namespace_collision::{
     Declared, Existing, Origin, namespace_collision,
 };
 use crate::semantic_analysis::receiver_knowledge;
+use crate::semantic_analysis::stdlib_protocols;
 use crate::semantic_analysis::trait_expansion;
 use crate::semantic_analysis::type_checker::TypeChecker;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
@@ -118,8 +119,6 @@ pub struct ProtocolInfo {
     ///
     /// Parallel to `type_params`. `None` = unbounded, `Some("Printable")` = bounded.
     pub type_param_bounds: Vec<Option<EcoString>>,
-    /// Protocol this one extends, if any (e.g., `Comparable` for `Sortable`).
-    pub extending: Option<EcoString>,
     /// Required instance method signatures.
     pub methods: Vec<ProtocolMethodRequirement>,
     /// Required class method signatures.
@@ -131,7 +130,7 @@ pub struct ProtocolInfo {
     /// [`ProtocolRegistry::conformance_return_type_mismatches`]); parameter
     /// types are not. A
     /// protocol's *type* is required ∪ provided (§8, decided), so their
-    /// selectors — via [`Self::all_conformance_selectors`] — join `methods`
+    /// selectors — via [`Self::conformance_selectors`] — join `methods`
     /// in every conformance check; `Protocol requiredMethods:` keeps
     /// answering only `methods`, unaffected. The declared return type is
     /// what lets a provision refine a requirement of another protocol in
@@ -185,7 +184,6 @@ impl ProtocolInfo {
                 .iter()
                 .map(|tp| tp.bound.as_ref().map(|b| b.name.clone()))
                 .collect(),
-            extending: def.extending.as_ref().map(|id| id.name.clone()),
             methods,
             class_methods,
             provided,
@@ -194,135 +192,31 @@ impl ProtocolInfo {
         }
     }
 
-    /// Returns all required selectors, including those inherited from extended protocols.
-    ///
-    /// When a protocol extends another (e.g., `Sortable extending: Comparable`),
-    /// the conforming class must implement methods from both protocols.
-    pub fn all_required_selectors<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a EcoString> {
-        let mut selectors: Vec<&EcoString> = self.methods.iter().map(|m| &m.selector).collect();
-        let mut visited = std::collections::HashSet::new();
-        self.collect_parent_selectors(registry, &mut selectors, &mut visited);
-        selectors
+    /// Returns the required instance selectors.
+    pub fn required_selectors(&self) -> Vec<&EcoString> {
+        self.methods.iter().map(|m| &m.selector).collect()
     }
 
-    /// Returns all provided selectors, including those inherited from
-    /// extended protocols (ADR 0127 §5, "`extending:` a protocol with
-    /// provisions" — `Q extending: P`, P's provisions are part of Q's type
-    /// too, though they flatten only into a class that `uses: P` directly,
-    /// per §1's "one protocol using another is post-v1").
+    /// Returns the provided selectors (ADR 0127 §5).
     #[must_use]
-    pub fn all_provided_selectors<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a EcoString> {
-        self.all_provided(registry)
-            .into_iter()
-            .map(|req| &req.selector)
-            .collect()
+    pub fn provided_selectors(&self) -> Vec<&EcoString> {
+        self.provided.iter().map(|req| &req.selector).collect()
     }
 
-    /// Returns all provided signatures, including those inherited from
-    /// extended protocols — [`Self::all_provided_selectors`] with the
-    /// declared types kept (BT-4490). A provision of this protocol shadows
-    /// a same-named one of a parent.
-    #[must_use]
-    pub fn all_provided<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a ProtocolMethodRequirement> {
-        let mut provided: Vec<&ProtocolMethodRequirement> = self.provided.iter().collect();
-        let mut visited = std::collections::HashSet::new();
-        visited.insert(self.name.clone());
-        self.collect_parent_provided(registry, &mut provided, &mut visited);
-        provided
-    }
-
-    /// Recursively collects provided signatures from parent protocols, with
-    /// cycle detection — the provided mirror of
-    /// [`Self::collect_parent_selectors`].
-    fn collect_parent_provided<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-        provided: &mut Vec<&'a ProtocolMethodRequirement>,
-        visited: &mut std::collections::HashSet<EcoString>,
-    ) {
-        if let Some(ref parent_name) = self.extending {
-            if !visited.insert(parent_name.clone()) {
-                return; // Cycle detected — stop recursion
-            }
-            if let Some(parent) = registry.get(parent_name) {
-                for req in &parent.provided {
-                    if !provided.iter().any(|r| r.selector == req.selector) {
-                        provided.push(req);
-                    }
-                }
-                parent.collect_parent_provided(registry, provided, visited);
-            }
-        }
-    }
-
-    /// Returns the protocol's full *type* — required ∪ provided selectors,
-    /// both transitively through `extending:` (ADR 0127 §8, decided). This
-    /// is the set every conformance check (`conformsTo:`, `:: T`
-    /// annotations, intersections and bounds) uses; `Protocol
-    /// requiredMethods:` and [`Self::all_required_selectors`] keep
+    /// Returns the protocol's full *type* — required ∪ provided selectors
+    /// (ADR 0127 §8, decided). This is the set every conformance check
+    /// (`conformsTo:`, `:: T` annotations, intersections and bounds) uses;
+    /// `Protocol requiredMethods:` and [`Self::required_selectors`] keep
     /// answering only the required half.
     #[must_use]
-    pub fn all_conformance_selectors<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a EcoString> {
-        let mut selectors = self.all_required_selectors(registry);
-        for sel in self.all_provided_selectors(registry) {
+    pub fn conformance_selectors(&self) -> Vec<&EcoString> {
+        let mut selectors = self.required_selectors();
+        for sel in self.provided_selectors() {
             if !selectors.contains(&sel) {
                 selectors.push(sel);
             }
         }
         selectors
-    }
-
-    /// Recursively collects selectors from parent protocols, with cycle detection.
-    fn collect_parent_selectors<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-        selectors: &mut Vec<&'a EcoString>,
-        visited: &mut std::collections::HashSet<EcoString>,
-    ) {
-        if let Some(ref parent_name) = self.extending {
-            if !visited.insert(parent_name.clone()) {
-                return; // Cycle detected — stop recursion
-            }
-            if let Some(parent) = registry.get(parent_name) {
-                for sel in parent.methods.iter().map(|m| &m.selector) {
-                    if !selectors.contains(&sel) {
-                        selectors.push(sel);
-                    }
-                }
-                parent.collect_parent_selectors(registry, selectors, visited);
-            }
-        }
-    }
-
-    /// This protocol followed by every protocol it transitively `extending:`s,
-    /// nearest first, stopping at a cycle or an unknown parent.
-    fn extending_chain<'a>(&'a self, registry: &'a ProtocolRegistry) -> Vec<&'a ProtocolInfo> {
-        let mut chain = vec![self];
-        let mut visited = std::collections::HashSet::new();
-        visited.insert(self.name.clone());
-        let mut current = self;
-        while let Some(parent) = current
-            .extending
-            .as_ref()
-            .filter(|name| visited.insert((*name).clone()))
-            .and_then(|name| registry.get(name))
-        {
-            chain.push(parent);
-            current = parent;
-        }
-        chain
     }
 
     /// `true` when every class conforming to this protocol provably conforms
@@ -331,8 +225,7 @@ impl ProtocolInfo {
     /// each include `other`'s. Structural, like
     /// [`ProtocolRegistry::check_conformance`] — the same two selector sets
     /// `missing_conformance_selectors` checks a class against — so a protocol
-    /// that `extending:`s `other` qualifies, and so does one that merely
-    /// restates `other`'s requirements.
+    /// that merely restates `other`'s requirements qualifies.
     ///
     /// Return types count too (BT-4441): every requirement of `other`, on
     /// either side, that declares a return type must be matched by a
@@ -354,24 +247,23 @@ impl ProtocolInfo {
     pub fn subsumes_conformance_to(
         &self,
         other: &ProtocolInfo,
-        registry: &ProtocolRegistry,
         hierarchy: &ClassHierarchy,
     ) -> bool {
-        let instance = self.all_conformance_selectors(registry);
-        let class_side = self.all_required_class_selectors(registry);
+        let instance = self.conformance_selectors();
+        let class_side = self.required_class_selectors();
         let selectors_subsumed = other
-            .all_conformance_selectors(registry)
+            .conformance_selectors()
             .iter()
             .all(|sel| instance.contains(sel))
             && other
-                .all_required_class_selectors(registry)
+                .required_class_selectors()
                 .iter()
                 .all(|sel| class_side.contains(sel));
         if !selectors_subsumed {
             return false;
         }
-        let mut type_params = self.all_type_params(registry);
-        type_params.extend(other.all_type_params(registry));
+        let mut type_params = self.type_params.clone();
+        type_params.extend(other.type_params.iter().cloned());
         let refines = |mine: Vec<&ProtocolMethodRequirement>,
                        theirs: Vec<&ProtocolMethodRequirement>| {
             theirs.iter().all(|req| {
@@ -405,108 +297,30 @@ impl ProtocolInfo {
         };
         // Requirements and provisions side by side: a provision's own type
         // is not hidden by an untyped requirement of the same selector.
-        let mut instance_side = self.all_requirements(registry);
-        instance_side.extend(self.all_provided(registry));
+        let mut instance_side: Vec<&ProtocolMethodRequirement> = self.methods.iter().collect();
+        instance_side.extend(self.provided.iter());
         // `other`'s provisions carry declared types too (ADR 0127 §8), the
         // same entries `conformance_return_type_mismatches` judges a class by.
-        let mut theirs = other.all_requirements(registry);
-        theirs.extend(other.all_provided(registry));
+        let mut theirs: Vec<&ProtocolMethodRequirement> = other.methods.iter().collect();
+        theirs.extend(other.provided.iter());
         refines(instance_side, theirs)
             && refines(
-                self.all_class_requirements(registry),
-                other.all_class_requirements(registry),
+                self.class_methods.iter().collect(),
+                other.class_methods.iter().collect(),
             )
     }
 
-    /// The type parameters of this protocol and of every protocol it
-    /// transitively extends — the names a requirement from
-    /// [`Self::all_requirements`] may mention without a substitution
-    /// context (BT-4239).
-    #[must_use]
-    pub fn all_type_params(&self, registry: &ProtocolRegistry) -> Vec<EcoString> {
-        let mut params: Vec<EcoString> = Vec::new();
-        for protocol in self.extending_chain(registry) {
-            for param in &protocol.type_params {
-                if !params.contains(param) {
-                    params.push(param.clone());
-                }
-            }
-        }
-        params
+    /// Returns the required class method selectors.
+    pub fn required_class_selectors(&self) -> Vec<&EcoString> {
+        self.class_methods.iter().map(|m| &m.selector).collect()
     }
 
-    /// Returns all method requirements, including those inherited from extended protocols.
-    pub fn all_requirements<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a ProtocolMethodRequirement> {
-        let mut reqs: Vec<&ProtocolMethodRequirement> = self.methods.iter().collect();
-
-        if let Some(ref parent_name) = self.extending
-            && let Some(parent) = registry.get(parent_name)
-        {
-            for req in parent.all_requirements(registry) {
-                if !reqs.iter().any(|r| r.selector == req.selector) {
-                    reqs.push(req);
-                }
-            }
-        }
-
-        reqs
-    }
-
-    /// Returns all required class method selectors, including from extended protocols.
-    pub fn all_required_class_selectors<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a EcoString> {
-        let mut selectors: Vec<&EcoString> =
-            self.class_methods.iter().map(|m| &m.selector).collect();
-
-        if let Some(ref parent_name) = self.extending
-            && let Some(parent) = registry.get(parent_name)
-        {
-            for sel in parent.all_required_class_selectors(registry) {
-                if !selectors.contains(&sel) {
-                    selectors.push(sel);
-                }
-            }
-        }
-
-        selectors
-    }
-
-    /// Returns all class method requirements, including from extended protocols.
-    pub fn all_class_requirements<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-    ) -> Vec<&'a ProtocolMethodRequirement> {
-        let mut reqs: Vec<&ProtocolMethodRequirement> = self.class_methods.iter().collect();
-
-        if let Some(ref parent_name) = self.extending
-            && let Some(parent) = registry.get(parent_name)
-        {
-            for req in parent.all_class_requirements(registry) {
-                if !reqs.iter().any(|r| r.selector == req.selector) {
-                    reqs.push(req);
-                }
-            }
-        }
-
-        reqs
-    }
-
-    /// The `class` requirement named `selector`, own or inherited (see
-    /// [`Self::all_class_requirements`]) — the requirement a send of
+    /// The `class` requirement named `selector` — the requirement a send of
     /// `selector` to a `P class` value resolves against (ADR 0144).
     #[must_use]
-    pub fn find_class_requirement<'a>(
-        &'a self,
-        registry: &'a ProtocolRegistry,
-        selector: &str,
-    ) -> Option<&'a ProtocolMethodRequirement> {
-        self.all_class_requirements(registry)
-            .into_iter()
+    pub fn find_class_requirement(&self, selector: &str) -> Option<&ProtocolMethodRequirement> {
+        self.class_methods
+            .iter()
             .find(|req| req.selector.as_str() == selector)
     }
 }
@@ -520,6 +334,13 @@ impl ProtocolInfo {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProtocolRegistry {
     protocols: HashMap<EcoString, ProtocolInfo>,
+    /// Baked stdlib protocols seeded only so annotations and bounds naming
+    /// them are checked (BT-5333). Registry-wide scans over *the package's
+    /// own* protocols (`respondsTo:` narrowing, the visibility validator)
+    /// skip these, so seeding cannot change their results. A stdlib protocol
+    /// registered for any other reason (a
+    /// `uses:`/pre-loaded replacement) is never listed here.
+    seeded_only: std::collections::HashSet<EcoString>,
 }
 
 impl ProtocolRegistry {
@@ -528,7 +349,15 @@ impl ProtocolRegistry {
     pub fn new() -> Self {
         Self {
             protocols: HashMap::new(),
+            seeded_only: std::collections::HashSet::new(),
         }
+    }
+
+    /// Whether `name` is a baked stdlib protocol seeded only for annotation
+    /// and bound checking (see the field doc).
+    #[must_use]
+    pub fn is_seeded_only(&self, name: &str) -> bool {
+        self.seeded_only.contains(name)
     }
 
     /// Extract `ProtocolInfo` entries from a parsed module without registering them.
@@ -636,47 +465,61 @@ impl ProtocolRegistry {
                 .collect();
             diagnostics.extend(self.add_pre_loaded(cross_file, hierarchy, current_package));
         }
-        // Unconditional: a cross-file protocol that `extending:`s a stdlib
-        // protocol needs its parent in this module's registry even when the
-        // module declares no protocols of its own, so every file agrees on
-        // what conformance to it requires.
-        self.seed_stdlib_parents(module, current_package);
+        // Unconditional: every file seeds the baked stdlib protocols, so all
+        // files agree on what conformance to them requires.
+        self.seed_stdlib_protocols(module, current_package, hierarchy);
         if !module.protocols.is_empty() {
             diagnostics.extend(self.register_module(module, hierarchy));
         }
         diagnostics
     }
 
-    /// Registers the stdlib protocols (`Comparable`, `Enumerable`, …) that
-    /// `module`'s protocols, and the already-registered (pre-loaded)
-    /// protocols, name in `extending:` and that nothing nearer
-    /// declares, so `Protocol define: X` / `extending: Comparable` resolves
-    /// as the language docs promise (BT-5111).
+    /// Seeds every baked stdlib protocol (`Comparable`, `Enumerable`, …) that
+    /// nothing nearer declares, so a bound (`T :: Comparable`) or annotation
+    /// (`x :: Comparable`) naming one is checked rather than assumed to
+    /// conform (an unknown protocol conforms) (BT-5333).
     ///
     /// Same precedence as `uses:` resolution (BT-3915): the module's own
     /// protocols and every carried-in protocol win; the stdlib is the last
     /// tier, and is off while compiling the stdlib itself (`current_package`
-    /// is `stdlib`), which carries its protocols live. Parents of a seeded
-    /// protocol are seeded in turn.
-    fn seed_stdlib_parents(&mut self, module: &Module, current_package: Option<&str>) {
+    /// is `stdlib`), which carries its protocols live. A class of the same
+    /// name that is not a protocol's synthetic class entry keeps the name (as
+    /// in `add_pre_loaded`). `seeded_only` records the names for
+    /// [`Self::is_seeded_only`].
+    fn seed_stdlib_protocols(
+        &mut self,
+        module: &Module,
+        current_package: Option<&str>,
+        hierarchy: &ClassHierarchy,
+    ) {
         let own: std::collections::HashSet<&EcoString> =
             module.protocols.iter().map(|p| &p.name.name).collect();
-        let mut pending: Vec<EcoString> = module
-            .protocols
-            .iter()
-            .filter_map(|p| p.extending.as_ref().map(|e| e.name.clone()))
-            .chain(self.protocols.values().filter_map(|p| p.extending.clone()))
-            .collect();
-        while let Some(parent) = pending.pop() {
-            if own.contains(&parent) || self.protocols.contains_key(&parent) {
+        for name in stdlib_protocols::stdlib_protocol_names() {
+            if own.contains(name) || self.protocols.contains_key(name) {
                 continue;
             }
-            let Some(def) = trait_expansion::resolve_stdlib_protocol(&parent, current_package)
-            else {
+            if hierarchy
+                .get_class(name)
+                .is_some_and(|ci| ci.superclass.as_deref() != Some("Protocol"))
+            {
+                continue;
+            }
+            // Resolve from the full baked table, so a requirements-only
+            // protocol registers like a provision-bearing one (BT-5338). The
+            // `uses:` resolver goes first so a qualified key still resolves.
+            let def =
+                trait_expansion::resolve_stdlib_protocol(name, current_package).or_else(|| {
+                    if stdlib_protocols::is_stdlib_package(current_package) {
+                        None
+                    } else {
+                        stdlib_protocols::stdlib_protocol_definition(name)
+                    }
+                });
+            let Some(def) = def else {
                 continue;
             };
             let info = ProtocolInfo::from_definition(def);
-            pending.extend(info.extending.clone());
+            self.seeded_only.insert(info.name.clone());
             self.protocols.insert(info.name.clone(), info);
         }
     }
@@ -686,7 +529,6 @@ impl ProtocolRegistry {
     /// Returns diagnostics for:
     /// - Namespace collisions (protocol name matches an existing class name)
     /// - Duplicate protocol definitions
-    /// - Unknown parent protocols in `extending:` clauses
     pub fn register_module(
         &mut self,
         module: &Module,
@@ -739,23 +581,6 @@ impl ProtocolRegistry {
             }
 
             let info = ProtocolInfo::from_definition(protocol_def);
-
-            // Validate extending clause
-            if let Some(ref parent_name) = info.extending {
-                crate::semantic_analysis::consulted::record_name(parent_name);
-                if !self.protocols.contains_key(parent_name) {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            format!("Protocol `{name}` extends unknown protocol `{parent_name}`"),
-                            protocol_def.span,
-                        )
-                        .with_hint(format!(
-                            "Define protocol `{parent_name}` first, or check the name for typos"
-                        ))
-                        .with_category(DiagnosticCategory::Type),
-                    );
-                }
-            }
 
             self.protocols.insert(name.clone(), info);
         }
@@ -815,7 +640,10 @@ impl ProtocolRegistry {
         );
         let mut found: Option<&EcoString> = None;
         for (name, info) in &self.protocols {
-            let selectors = info.all_required_selectors(self);
+            if self.is_seeded_only(name) {
+                continue;
+            }
+            let selectors = info.required_selectors();
             if selectors.iter().any(|s| s.as_str() == selector) {
                 if found.is_some() {
                     // Ambiguous — multiple protocols require this selector
@@ -853,12 +681,11 @@ impl ProtocolRegistry {
             return Ok(());
         };
 
-        self.check_conformance_to_protocol(class_name, protocol, hierarchy)
+        Self::check_conformance_to_protocol(class_name, protocol, hierarchy)
     }
 
     /// Check conformance against a specific `ProtocolInfo` (internal).
     fn check_conformance_to_protocol(
-        &self,
         class_name: &str,
         protocol: &ProtocolInfo,
         hierarchy: &ClassHierarchy,
@@ -872,7 +699,7 @@ impl ProtocolRegistry {
             return Ok(());
         }
 
-        let missing = self.missing_conformance_selectors(class_name, protocol, hierarchy);
+        let missing = Self::missing_conformance_selectors(class_name, protocol, hierarchy);
         if missing.is_empty() {
             Ok(())
         } else {
@@ -887,7 +714,6 @@ impl ProtocolRegistry {
     /// [`conforms_by_known_surface`](Self::conforms_by_known_surface) (which
     /// consults it directly).
     fn missing_conformance_selectors(
-        &self,
         class_name: &str,
         protocol: &ProtocolInfo,
         hierarchy: &ClassHierarchy,
@@ -898,7 +724,7 @@ impl ProtocolRegistry {
         // them after flattening, and a structural conformer that skips one
         // is exactly the case decision 2 turns into a warning here instead
         // of a silent `does_not_understand` at the call site.
-        let conformance_selectors = protocol.all_conformance_selectors(self);
+        let conformance_selectors = protocol.conformance_selectors();
         let mut missing = Vec::new();
 
         for selector in conformance_selectors {
@@ -908,7 +734,7 @@ impl ProtocolRegistry {
         }
 
         // Check class method requirements against the metaclass
-        let required_class = protocol.all_required_class_selectors(self);
+        let required_class = protocol.required_class_selectors();
         for selector in required_class {
             if !hierarchy.resolves_class_selector(class_name, selector) {
                 // Prefix with "class " to distinguish in error messages
@@ -936,7 +762,7 @@ impl ProtocolRegistry {
     /// [`TypeChecker::is_return_type_refinement`](crate::semantic_analysis::type_checker::TypeChecker::is_return_type_refinement).
     /// Requirements or methods without a declared return type are skipped,
     /// as is any requirement whose return type names a type parameter of the
-    /// protocol or of any protocol it extends (no substitution context here). A mismatch that an
+    /// protocol (no substitution context here). A mismatch that an
     /// override introduces by widening an inherited, conforming return type
     /// is skipped: the override check reports it once at the definition.
     /// Both sides: `class` requirements are judged against the class's
@@ -956,7 +782,7 @@ impl ProtocolRegistry {
         {
             return Vec::new();
         }
-        let type_params = protocol.all_type_params(self);
+        let type_params = protocol.type_params.clone();
         let mut mismatches = Vec::new();
         // A provision's declared return type is part of the protocol's type
         // too (ADR 0127 §8; BT-4490), so a class is judged against every
@@ -966,11 +792,7 @@ impl ProtocolRegistry {
         // provision: it is reported here at each `:: P` call site as well as
         // at the override's definition, because the class really does answer
         // a type the protocol does not promise.
-        for req in protocol
-            .all_requirements(self)
-            .into_iter()
-            .chain(protocol.all_provided(self))
-        {
+        for req in protocol.methods.iter().chain(protocol.provided.iter()) {
             let Some(expected) = req.judged_return_type(&type_params) else {
                 continue;
             };
@@ -1014,7 +836,7 @@ impl ProtocolRegistry {
                 mismatches.push(mismatch);
             }
         }
-        for req in protocol.all_class_requirements(self) {
+        for req in &protocol.class_methods {
             let Some(expected) = req.judged_return_type(&type_params) else {
                 continue;
             };
@@ -1077,8 +899,7 @@ impl ProtocolRegistry {
         let Some(protocol) = self.get(protocol_name) else {
             return false;
         };
-        self.missing_conformance_selectors(class_name, protocol, hierarchy)
-            .is_empty()
+        Self::missing_conformance_selectors(class_name, protocol, hierarchy).is_empty()
     }
 
     /// Check if the *class side* of a class conforms to a protocol.
@@ -1137,7 +958,7 @@ impl ProtocolRegistry {
 
         // ADR 0127 §8: required ∪ provided, same as `check_conformance_to_protocol`.
         let mut missing = Vec::new();
-        for selector in protocol.all_conformance_selectors(self) {
+        for selector in protocol.conformance_selectors() {
             if !hierarchy.resolves_class_selector(class_name, selector)
                 && !hierarchy.resolves_selector("Metaclass", selector)
             {
@@ -1212,8 +1033,8 @@ mod tests {
     use super::*;
     use crate::ast::{
         ClassDefinition, CommentAttachment, ExpressionStatement, KeywordPart, MessageSelector,
-        MethodDefinition, MethodKind, Module, ParameterDefinition, ProtocolDefinition,
-        ProtocolMethodSignature, TypeAnnotation, TypeParamDecl,
+        MethodDefinition, Module, ParameterDefinition, ProtocolDefinition, ProtocolMethodSignature,
+        TypeAnnotation, TypeParamDecl,
     };
     use crate::semantic_analysis::class_hierarchy::ClassInfo;
     use crate::test_helpers::test_support::empty_module;
@@ -1226,7 +1047,6 @@ mod tests {
         ProtocolDefinition {
             name: ident(name),
             type_params: vec![],
-            extending: None,
             method_signatures: methods
                 .into_iter()
                 .map(|(sel, arity, ret_ty)| {
@@ -1278,16 +1098,6 @@ mod tests {
         proto
     }
 
-    fn make_extending_protocol(
-        name: &str,
-        extending: &str,
-        methods: Vec<(&str, usize, Option<&str>)>,
-    ) -> ProtocolDefinition {
-        let mut proto = make_protocol(name, methods);
-        proto.extending = Some(ident(extending));
-        proto
-    }
-
     fn make_class(name: &str, superclass: &str, methods: Vec<&str>) -> ClassDefinition {
         ClassDefinition::new(
             ident(name),
@@ -1316,7 +1126,6 @@ mod tests {
                             crate::ast::Expression::Identifier(ident("self")),
                         )],
                         return_type: None,
-                        kind: MethodKind::Primary,
                         is_sealed: false,
                         is_internal: false,
                         is_class_method: false,
@@ -1363,7 +1172,6 @@ mod tests {
             is_sealed: false,
             is_internal: false,
             is_class_method: false,
-            kind: MethodKind::Primary,
             expect: None,
             comments: CommentAttachment::default(),
             doc_comment: None,
@@ -1418,29 +1226,6 @@ mod tests {
         assert_eq!(info.methods.len(), 3);
     }
 
-    #[test]
-    fn register_extending_protocol() {
-        let module = Module {
-            protocols: vec![
-                make_protocol("Comparable", vec![("<", 1, Some("Boolean"))]),
-                make_extending_protocol(
-                    "Sortable",
-                    "Comparable",
-                    vec![("sortKey", 0, Some("Object"))],
-                ),
-            ],
-            ..empty_module()
-        };
-        let hierarchy = ClassHierarchy::with_builtins();
-        let mut registry = ProtocolRegistry::new();
-        let diags = registry.register_module(&module, &hierarchy);
-
-        assert!(diags.is_empty());
-        let sortable = registry.get("Sortable").unwrap();
-        let all_selectors = sortable.all_required_selectors(&registry);
-        assert_eq!(all_selectors.len(), 2); // sortKey + <
-    }
-
     // ---- Namespace Collision Tests ----
 
     #[test]
@@ -1463,63 +1248,6 @@ mod tests {
     }
 
     #[test]
-    fn extending_a_stdlib_protocol_resolves() {
-        // BT-5111: `extending: Comparable` names a stdlib protocol that no
-        // file of the package declares; it must resolve, not error.
-        let module = Module {
-            protocols: vec![make_extending_protocol(
-                "Sortable",
-                "Comparable",
-                vec![("sortKey", 0, None)],
-            )],
-            ..empty_module()
-        };
-        let hierarchy = ClassHierarchy::with_builtins();
-        let mut registry = ProtocolRegistry::new();
-        let diags = registry.seed_and_register_module(&module, vec![], &hierarchy, Some("app"));
-        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
-        assert!(registry.has_protocol("Comparable"));
-        assert!(registry.has_protocol("Sortable"));
-
-        // The stdlib is off while compiling the stdlib itself.
-        let mut stdlib_registry = ProtocolRegistry::new();
-        let diags =
-            stdlib_registry.seed_and_register_module(&module, vec![], &hierarchy, Some("stdlib"));
-        assert!(diags[0].message.contains("extends unknown protocol"));
-    }
-
-    #[test]
-    fn pre_loaded_protocol_extending_stdlib_protocol_seeds_parent() {
-        // BT-5111: a sibling file's `Sortable extending: Comparable` arrives
-        // pre-loaded; compiling a module with no protocols must still see
-        // `Comparable`, so conformance requires the same selectors everywhere.
-        let hierarchy = ClassHierarchy::with_builtins();
-        let sortable = ProtocolInfo::from_definition(&make_extending_protocol(
-            "Sortable",
-            "Comparable",
-            vec![("sortKey", 0, None)],
-        ));
-        let mut registry = ProtocolRegistry::new();
-        let diags = registry.seed_and_register_module(
-            &empty_module(),
-            vec![sortable],
-            &hierarchy,
-            Some("app"),
-        );
-        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
-        assert!(registry.has_protocol("Comparable"));
-        let required = registry
-            .get("Sortable")
-            .unwrap()
-            .all_required_selectors(&registry);
-        assert!(required.iter().any(|s| s.as_str() == "sortKey"));
-        assert!(
-            required.iter().any(|s| s.as_str() == "<"),
-            "got {required:?}"
-        );
-    }
-
-    #[test]
     fn duplicate_protocol_definition() {
         let module = Module {
             protocols: vec![
@@ -1534,24 +1262,6 @@ mod tests {
 
         assert_eq!(diags.len(), 1);
         assert!(diags[0].message.contains("Duplicate protocol"));
-    }
-
-    #[test]
-    fn extending_unknown_protocol() {
-        let module = Module {
-            protocols: vec![make_extending_protocol(
-                "Sortable",
-                "UnknownProtocol",
-                vec![("sortKey", 0, None)],
-            )],
-            ..empty_module()
-        };
-        let hierarchy = ClassHierarchy::with_builtins();
-        let mut registry = ProtocolRegistry::new();
-        let diags = registry.register_module(&module, &hierarchy);
-
-        assert_eq!(diags.len(), 1);
-        assert!(diags[0].message.contains("extends unknown protocol"));
     }
 
     // ---- Conformance Checking Tests ----
@@ -1635,7 +1345,6 @@ mod tests {
             ..empty_module()
         };
         let (hierarchy, _) = ClassHierarchy::build(&module);
-        let hierarchy = hierarchy.unwrap();
         let mut registry = ProtocolRegistry::new();
         registry.register_module(&module, &hierarchy);
 
@@ -1657,7 +1366,6 @@ mod tests {
             ..empty_module()
         };
         let (hierarchy, _) = ClassHierarchy::build(&module);
-        let hierarchy = hierarchy.unwrap();
         let mut registry = ProtocolRegistry::new();
         registry.register_module(&module, &hierarchy);
 
@@ -1694,7 +1402,6 @@ Value subclass: Version
         assert!(expansion_diags.is_empty(), "{expansion_diags:?}");
 
         let (hierarchy, _) = ClassHierarchy::build(&module);
-        let hierarchy = hierarchy.unwrap();
         let mut registry = ProtocolRegistry::new();
         registry.register_module(&module, &hierarchy);
 
@@ -1702,50 +1409,6 @@ Value subclass: Version
         assert!(
             result.is_ok(),
             "Version uses Comparable, so max: is flattened in: {result:?}"
-        );
-    }
-
-    #[test]
-    fn extending_a_protocol_with_provisions_widens_the_childs_conformance_type() {
-        // ADR 0127 §5, §8: `Sortable extending: Comparable`, where
-        // `Comparable` has a provision — `Comparable`'s provided selectors
-        // are part of `Sortable`'s own required ∪ provided type too.
-        let mut comparable = make_protocol("Comparable", vec![("<", 1, Some("Boolean"))]);
-        comparable.provided_methods = vec![make_provided_method("max:", 1)];
-        let sortable =
-            make_extending_protocol("Sortable", "Comparable", vec![("sortKey", 0, None)]);
-
-        let module = Module {
-            protocols: vec![comparable, sortable],
-            ..empty_module()
-        };
-        let hierarchy = ClassHierarchy::with_builtins();
-        let mut registry = ProtocolRegistry::new();
-        let diags = registry.register_module(&module, &hierarchy);
-        assert!(diags.is_empty());
-
-        let sortable_info = registry.get("Sortable").unwrap();
-        let conformance = sortable_info.all_conformance_selectors(&registry);
-        let names: Vec<&str> = conformance.iter().map(|s| s.as_str()).collect();
-        assert!(names.contains(&"sortKey"), "{names:?}");
-        assert!(names.contains(&"<"), "{names:?}");
-        assert!(
-            names.contains(&"max:"),
-            "Comparable's provided max: must be part of Sortable's type too: {names:?}"
-        );
-
-        // `Protocol requiredMethods:` (`all_required_selectors`) must keep
-        // answering only the *required* half — unaffected by this change.
-        let required: Vec<&str> = sortable_info
-            .all_required_selectors(&registry)
-            .iter()
-            .map(|s| s.as_str())
-            .collect();
-        assert!(required.contains(&"sortKey"));
-        assert!(required.contains(&"<"));
-        assert!(
-            !required.contains(&"max:"),
-            "requiredMethods: must not include a provided selector: {required:?}"
         );
     }
 
@@ -1764,7 +1427,6 @@ Value subclass: Version
             ..empty_module()
         };
         let (hierarchy, _) = ClassHierarchy::build(&module);
-        let hierarchy = hierarchy.unwrap();
         let mut registry = ProtocolRegistry::new();
         registry.register_module(&module, &hierarchy);
 
@@ -1773,34 +1435,6 @@ Value subclass: Version
             result.is_ok(),
             "SubClass inherits asString from MyBase — should conform"
         );
-    }
-
-    #[test]
-    fn extending_protocol_conformance() {
-        let module = Module {
-            classes: vec![make_class("MyClass", "Object", vec!["asString", "sortKey"])],
-            protocols: vec![
-                make_protocol("Printable", vec![("asString", 0, Some("String"))]),
-                make_extending_protocol(
-                    "PrintableAndSortable",
-                    "Printable",
-                    vec![("sortKey", 0, Some("Object"))],
-                ),
-            ],
-            ..empty_module()
-        };
-        let (hierarchy, _) = ClassHierarchy::build(&module);
-        let hierarchy = hierarchy.unwrap();
-        let mut registry = ProtocolRegistry::new();
-        registry.register_module(&module, &hierarchy);
-
-        // MyClass has both asString and sortKey
-        let result = registry.check_conformance("MyClass", "PrintableAndSortable", &hierarchy);
-        assert!(result.is_ok());
-
-        // Integer has asString but not sortKey — should fail
-        let result = registry.check_conformance("Integer", "PrintableAndSortable", &hierarchy);
-        assert!(result.is_err());
     }
 
     #[test]
@@ -1937,7 +1571,6 @@ Value subclass: Version
                 methods: vec![MethodInfo {
                     selector: "serialize".into(),
                     arity: 0,
-                    kind: MethodKind::Primary,
                     defined_in: "Gadget".into(),
                     is_sealed: false,
                     is_internal: false,
@@ -2006,26 +1639,6 @@ Value subclass: Version
         assert!(result.is_ok(), "unknown class must be assumed conforming");
     }
 
-    #[test]
-    fn class_side_conformance_includes_extended_protocol_requirements() {
-        // Sortable extends Comparable — the class side must satisfy both
-        // protocols' instance-side requirements.
-        let module = Module {
-            protocols: vec![
-                make_protocol("Comparable", vec![("compareTo:", 1, Some("Integer"))]),
-                make_extending_protocol("Sortable", "Comparable", vec![("sortKey", 0, None)]),
-            ],
-            ..empty_module()
-        };
-        let hierarchy = hierarchy_with_gadget_class_methods(vec!["sortKey"]);
-        let mut registry = ProtocolRegistry::new();
-        registry.register_module(&module, &hierarchy);
-
-        let result = registry.check_class_side_conformance("Gadget", "Sortable", &hierarchy);
-        assert!(result.is_err(), "class side lacks inherited `compareTo:`");
-        assert!(result.unwrap_err().contains(&EcoString::from("compareTo:")));
-    }
-
     // ---- Class Method Protocol Tests ----
 
     #[test]
@@ -2081,7 +1694,6 @@ Value subclass: Version
         };
 
         let (hierarchy, _) = ClassHierarchy::build(&module);
-        let hierarchy = hierarchy.unwrap();
 
         let mut registry = ProtocolRegistry::new();
         registry.register_module(&module, &hierarchy);
@@ -2091,57 +1703,6 @@ Value subclass: Version
         assert!(result.is_err());
         let missing = result.unwrap_err();
         assert!(missing.iter().any(|s| s.as_str() == "class fromString:"));
-    }
-
-    #[test]
-    fn all_required_class_selectors_includes_parent() {
-        let mut registry = ProtocolRegistry::new();
-
-        // Parent protocol with class method
-        let parent_info = ProtocolInfo {
-            name: "Base".into(),
-            type_params: vec![],
-            type_param_bounds: vec![],
-            extending: None,
-            methods: vec![],
-            class_methods: vec![ProtocolMethodRequirement {
-                selector: "create".into(),
-                arity: 0,
-                return_type: None,
-                param_types: vec![],
-            }],
-            package: None,
-            span: span(),
-
-            provided: vec![],
-        };
-        registry.register_test_protocol(parent_info);
-
-        // Child protocol extending Base with its own class method
-        let child_info = ProtocolInfo {
-            name: "Extended".into(),
-            type_params: vec![],
-            type_param_bounds: vec![],
-            extending: Some("Base".into()),
-            methods: vec![],
-            class_methods: vec![ProtocolMethodRequirement {
-                selector: "createWith:".into(),
-                arity: 1,
-                return_type: None,
-                param_types: vec![None],
-            }],
-            package: None,
-            span: span(),
-
-            provided: vec![],
-        };
-        registry.register_test_protocol(child_info);
-
-        let extended = registry.get("Extended").unwrap();
-        let class_sels = extended.all_required_class_selectors(&registry);
-        assert_eq!(class_sels.len(), 2);
-        assert!(class_sels.iter().any(|s| s.as_str() == "create"));
-        assert!(class_sels.iter().any(|s| s.as_str() == "createWith:"));
     }
 
     // ---- Pre-loaded protocol namespace collision ----
@@ -2155,7 +1716,6 @@ Value subclass: Version
             name: "Tickable".into(),
             type_params: vec![],
             type_param_bounds: vec![],
-            extending: None,
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -2183,7 +1743,6 @@ Value subclass: Version
             name: name.into(),
             type_params: vec![],
             type_param_bounds: vec![],
-            extending: None,
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -2215,7 +1774,6 @@ Value subclass: Version
             name: "Integer".into(),
             type_params: vec![],
             type_param_bounds: vec![],
-            extending: None,
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -2306,7 +1864,6 @@ Value subclass: Version
             name: "Tickable".into(),
             type_params: vec![],
             type_param_bounds: vec![],
-            extending: None,
             methods: vec![],
             class_methods: vec![],
             package: None,
@@ -2321,5 +1878,42 @@ Value subclass: Version
             "Pre-loaded protocol should not collide with synthetic protocol class, got: {diags:?}"
         );
         assert!(registry.has_protocol("Tickable"));
+    }
+
+    #[test]
+    fn dependency_requirements_only_printable_is_not_replaced_by_seeding() {
+        // BT-5338: a dependency's own requirements-only `Printable` is
+        // registered from the pre-loaded set first, so seeding the baked
+        // stdlib `Printable` must neither replace nor flag it.
+        let (module, parse_diags) = crate::source_analysis::parse(
+            crate::source_analysis::lex_with_eof("Object subclass: Holder\n"),
+        );
+        assert!(parse_diags.is_empty(), "{parse_diags:?}");
+        let dep_printable = ProtocolInfo {
+            name: "Printable".into(),
+            type_params: vec![],
+            type_param_bounds: vec![],
+            methods: vec![],
+            class_methods: vec![],
+            package: Some("dep".into()),
+            span: span(),
+            provided: vec![],
+        };
+        let hierarchy = ClassHierarchy::with_builtins();
+        let mut registry = ProtocolRegistry::new();
+        let diags = registry.seed_and_register_module(
+            &module,
+            vec![dep_printable],
+            &hierarchy,
+            Some("app"),
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        let printable = registry.get("Printable").expect("Printable registered");
+        assert_eq!(printable.package.as_deref(), Some("dep"));
+        assert!(printable.methods.is_empty(), "the dependency's wins");
+        assert!(!registry.is_seeded_only("Printable"));
+        // Every other baked protocol is still seeded.
+        assert!(registry.has_protocol("JsonRepresentable"));
+        assert!(registry.is_seeded_only("JsonRepresentable"));
     }
 }

@@ -242,12 +242,12 @@ fn test_local_assign_field_write_at_flat_top_level_threads_state() {
 }
 
 #[test]
-fn test_pure_class_method_self_send_mints_no_class_vars_rebind() {
+fn test_pure_class_method_self_send_mints_no_rebind() {
     // ADR 0129 (BT-3632) / ADR 0130 §3: a same-class self-send rebinds
     // nothing — in a conditional arm, a fold body, or at the top level. A send
     // used to mint `ClassVarsN` versions that a conditional arm's own
     // ThreadedIr frame never produced (`NonLinearVersion`/`UnboundVersion`);
-    // class variables are not threaded any more.
+    // class variables stopped being threaded, and ADR 0153 removed them.
     let src = concat!(
         "sealed Object subclass: StatelessFacade\n",
         "  class sealed step: n :: Integer -> Integer => n + 1\n\n",

@@ -200,8 +200,8 @@ impl SimpleLanguageService {
         module: &Module,
         offset: u32,
     ) -> Option<crate::queries::definition_provider::SelectorLookup> {
-        // Every expression root: statements, method bodies, state and
-        // class-variable defaults, protocol provided methods (BT-5079).
+        // Every expression root: statements, method bodies, state defaults,
+        // protocol provided methods (BT-5079).
         let mut found = None;
         beamtalk_core::ast_walker::for_each_root_expr(module, |expr| {
             if found.is_none() {
@@ -228,7 +228,7 @@ impl SimpleLanguageService {
             }
         }
 
-        // Check protocol definitions (name, extending, type-param bounds, method sigs)
+        // Check protocol definitions (name, type-param bounds, method sigs)
         for protocol in &file_data.module.protocols {
             if let Some(ident) = Self::find_identifier_in_protocol(protocol, offset_val) {
                 return Some(ident);
@@ -274,8 +274,8 @@ impl SimpleLanguageService {
 
     /// Walk a class definition looking for an identifier at the given offset.
     ///
-    /// Covers: class name, superclass, type-parameter bounds, state /
-    /// class-variable type annotations, and method bodies (parameters, return
+    /// Covers: class name, superclass, type-parameter bounds, state
+    /// type annotations, and method bodies (parameters, return
     /// type, body statements).
     fn find_identifier_in_class(
         class: &beamtalk_core::ast::ClassDefinition,
@@ -310,7 +310,7 @@ impl SimpleLanguageService {
                 return Some(ident);
             }
         }
-        // State and class-variable defaults are expressions (BT-5079).
+        // State defaults are expressions (BT-5079).
         for expr in class.state_default_exprs() {
             if let Some(ident) = Self::find_identifier_in_expr(expr, offset) {
                 return Some(ident);
@@ -332,7 +332,7 @@ impl SimpleLanguageService {
 
     /// Walk a protocol definition looking for an identifier at the given offset.
     ///
-    /// Covers: protocol name, `extending:` target, type-parameter bounds, and
+    /// Covers: protocol name, type-parameter bounds, and
     /// method signature type annotations (both instance and class-side).
     fn find_identifier_in_protocol(
         protocol: &beamtalk_core::ast::ProtocolDefinition,
@@ -342,16 +342,6 @@ impl SimpleLanguageService {
             return Some((
                 protocol.name.clone(),
                 protocol.name.span,
-                IdentifierContext::TypeReference,
-            ));
-        }
-        if let Some(ref extending) = protocol.extending
-            && offset_val >= extending.span.start()
-            && offset_val < extending.span.end()
-        {
-            return Some((
-                extending.clone(),
-                extending.span,
                 IdentifierContext::TypeReference,
             ));
         }
@@ -484,9 +474,6 @@ impl SimpleLanguageService {
                 parameters
                     .iter()
                     .find_map(|ty| Self::find_identifier_in_type_annotation(ty, offset_val))
-            }
-            TypeAnnotation::FalseOr { inner, .. } => {
-                Self::find_identifier_in_type_annotation(inner, offset_val)
             }
             TypeAnnotation::Difference { base, excluded, .. } => {
                 Self::find_identifier_in_type_annotation(base, offset_val)

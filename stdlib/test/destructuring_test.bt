@@ -367,6 +367,61 @@ TestCase subclass: DestructuringTest
     #[...items] := #[42]
     self assert: items equals: #[42]
 
+  // === List rest pattern (#(a, ...rest) := expr, BT-5346) ===
+  // `...rest` slices the same kind of sequence it destructures: a List gives a List.
+  testListRestPatternOnList =>
+    #(a, ...rest) := #(1, 2, 3)
+    self assert: a equals: 1
+    self assert: rest equals: #(2, 3)
+
+  testListRestPatternTwoPositionalOnList =>
+    #(_, b, ...rest) := #(10, 20, 30, 40)
+    self assert: b equals: 20
+    self assert: rest equals: #(30, 40)
+
+  testListRestPatternOnlyRestOnList =>
+    #(...all) := #(1, 2, 3)
+    self assert: all equals: #(1, 2, 3)
+
+  testListRestPatternEmptyRestOnList =>
+    #(_, _, ...rest) := #(1, 2)
+    self assert: rest equals: #()
+
+  testListRestPatternIsAListInstance =>
+    #(_, ...rest) := #(1, 2, 3)
+    self assert: rest class equals: List
+    self assert: rest size equals: 2
+
+  testListRestPatternWithAnnotatedElement =>
+    #(a :: Integer, ...rest) := #(7, 8, 9)
+    self assert: a + 1 equals: 8
+    self assert: rest equals: #(8, 9)
+
+  testListRestPatternOnArrayIsArray =>
+    // Array source: rest stays an Array
+    #(_, ...rest) := #[1, 2, 3]
+    self assert: rest equals: #[2, 3]
+
+  testArrayRestPatternOnListIsList =>
+    #[_, ...rest] := #(1, 2, 3)
+    self assert: rest equals: #(2, 3)
+
+  testListRestPatternTooShortRaises =>
+    // Fewer elements than positional slots: the positional read fails, not the slice.
+    result := [
+      #(_, b, ..._) := #(1)
+      b
+    ] on: RuntimeError do: [:e | e kind == #index_out_of_bounds]
+    self assert: result equals: true
+
+  testListRestPatternNotSliceableRaisesTypeError =>
+    // A value that is not a List or Array raises a structured type_error.
+    result := [
+      #(...rest) := 42
+      rest
+    ] on: TypeError do: [:e | e kind == #type_error]
+    self assert: result equals: true
+
   // === Destructuring writes an outer local in a threaded body (BT-4439) ===
   // Each name a destructuring binds is written as `w := ...` writes it in
   // the same body: the loop, arm or block threads the new value out.
@@ -493,3 +548,20 @@ TestCase subclass: DestructuringTest
     #(1, 2) do: [:x | #[w, ...rest] := #[w + x, x, x]]
     self assert: w equals: 3
     self assert: rest equals: #[2, 2]
+
+  // === Annotated destructuring elements (BT-5284) ===
+  testTupleDestructuringTypedElements =>
+    {_, sid :: Integer, es :: Boolean} := {#headers, 7, true}
+    self assert: sid + 1 equals: 8
+    self assert: es equals: true
+
+  testArrayDestructuringTypedElements =>
+    #[a :: Integer, b, c :: String] := #[1, 2, "x"]
+    self assert: a equals: 1
+    self assert: b equals: 2
+    self assert: c equals: "x"
+
+  testMapDestructuringTypedValues =>
+    #{#id => i :: Integer, #name => n} := #{#id => 5, #name => "bob"}
+    self assert: i equals: 5
+    self assert: n equals: "bob"

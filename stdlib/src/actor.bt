@@ -272,6 +272,9 @@ Object subclass: Actor
   /// - `reserved_name` — `name` is in the OTP kernel / stdlib blocklist
   /// - `type_error` — `name` is not a Symbol, or `scope` is neither
   ///   `#local` nor `#global`
+  /// - `timeout` — `#global` only: the cluster-wide name registry did not
+  ///   answer within 5 seconds (another node held its lock); the new actor
+  ///   was stopped
   ///
   /// ## Examples
   /// ```beamtalk
@@ -796,6 +799,13 @@ Object subclass: Actor
   /// `demonitor`. The caller will receive a `DOWN` message if the
   /// actor exits.
   ///
+  /// For an actor on another node, the `DOWN` also arrives when the
+  /// connection to that node is lost, with reason `noconnection`: the actor
+  /// may still be running there. A reference by name on another node
+  /// (`named:on:`) looks the name up there first, so it raises `node_down`
+  /// if the node cannot be reached and `timeout` if it does not answer in
+  /// time (BT-5729).
+  ///
   /// ## Examples
   /// ```beamtalk
   /// ref := counter monitor
@@ -810,6 +820,10 @@ Object subclass: Actor
   /// process terminates. Returns `#ok` immediately. The block is called
   /// asynchronously from a lightweight watcher process.
   ///
+  /// For an actor on another node, losing the connection to that node also
+  /// runs the block, with reason `#noconnection`: the actor may still be
+  /// running there.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// worker onExit: [:reason |
@@ -822,10 +836,15 @@ Object subclass: Actor
   /// Gracefully stop this actor (gen_server:stop).
   ///
   /// Equivalent to `stopWith: #normal`. Idempotent: stopping an
-  /// already-stopped actor succeeds silently. Raises an error if the actor
-  /// times out during shutdown. Sent to `self` from inside one of the
-  /// actor's own methods, the stop takes effect after the current message
-  /// has been handled.
+  /// already-stopped actor succeeds silently. Raises `timeout` if the actor
+  /// has not finished stopping within 5 seconds, and `node_down` if it is on
+  /// another node that cannot be reached (the actor may still be running).
+  /// Sent asynchronously to an actor on another node, the wait happens off
+  /// the sender, and the future carries the same answer or error; the stop
+  /// request is then made after the send returns, so a later message from
+  /// the same process may be handled before it.
+  /// Sent to `self` from inside one of the actor's own methods, the stop
+  /// takes effect after the current message has been handled.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -845,7 +864,9 @@ Object subclass: Actor
   /// exit signal. Plain `spawn` / `spawnWith:` do not link.
   ///
   /// From another process this waits up to 5 seconds for the actor to
-  /// terminate; stopping an already-stopped actor succeeds silently. Sent
+  /// terminate, raising `timeout` if it has not, or `node_down` if the actor
+  /// is on another node that cannot be reached (it may still be running);
+  /// stopping an already-stopped actor succeeds silently. Sent
   /// to `self` from inside one of the actor's own methods, it takes effect
   /// after the current message has been handled (a pending caller still
   /// gets its reply), then the actor terminates. Stopping itself from
@@ -861,9 +882,11 @@ Object subclass: Actor
   /// Stop this actor with a chosen exit reason, waiting up to `timeout`
   /// milliseconds (or `#infinity`) for it to terminate (`gen_server:stop/3`).
   ///
-  /// Same semantics as `stopWith:`; raises an error if the actor has not
-  /// terminated within `timeout`. Sent to `self`, the timeout is ignored —
-  /// the stop is deferred until the current message has been handled.
+  /// Same semantics as `stopWith:`; raises `timeout` if the actor has not
+  /// terminated within `timeout` (it may still stop in the background), and
+  /// `node_down` if it is on another node that cannot be reached. Sent to
+  /// `self`, the timeout is ignored — the stop is deferred until the current
+  /// message has been handled.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -986,7 +1009,17 @@ Object subclass: Actor
 
   /// Forcefully kill this actor (exit(Pid, kill)).
   ///
-  /// Unlike `stop`, kill cannot be trapped by the actor process.
+  /// Unlike `stop`, kill cannot be trapped by the actor process. Answers
+  /// once the actor is gone. For an actor on another node that cannot be
+  /// reached, the kill signal is lost and the actor may still be running, so
+  /// this raises `node_down` rather than answering `#ok`; if the node does
+  /// not confirm the kill within 5 seconds (it may be partitioned or
+  /// overloaded) it raises `timeout`. Sent asynchronously, the wait happens
+  /// off the sender, and the future carries the same answer or error. To a
+  /// remote pid the kill signal still leaves before the send returns, so the
+  /// sender's next message arrives after it; to an actor found with
+  /// `named:on:` the name is looked up first, off the sender, so a later
+  /// message from the same process may be handled before the kill.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -999,6 +1032,11 @@ Object subclass: Actor
   /// WARNING: isAlive check-then-act is inherently racy. The actor could die
   /// between the isAlive check and a subsequent message send. Use monitors
   /// for robust lifecycle management.
+  ///
+  /// For an actor on another node, this asks that node, waiting up to 5
+  /// seconds. If the node cannot be reached it raises `node_down`, and if it
+  /// does not answer in time it raises `timeout`: across a partition the
+  /// actor may be alive or dead, and neither answer would be true.
   ///
   /// ## Examples
   /// ```beamtalk

@@ -8,7 +8,7 @@
 //! `CompileContext` and `ClassHierarchyContext` carry the cross-file inputs;
 //! `compile_source_with_bindings` runs lex → parse → analyse → codegen for one
 //! file and `write_core_erlang_with_bindings` writes the result. This is the
-//! front-end half of the former `beam_compiler.rs` (BT-4700); the escript /
+//! front-end half of the former `beam_compiler.rs` (BT-4700); the
 //! `BeamCompiler` driver stays in the parent module. Behaviour is unchanged and
 //! every item is re-exported from `beam_compiler` under its old path.
 
@@ -48,7 +48,7 @@ pub struct ClassHierarchyContext {
     /// the compilation unit, or from a resolved dependency (ADR 0127 §10a;
     /// BT-3591) — the trait-flattening counterpart to `pre_loaded_protocols`
     /// above. `pre_loaded_protocols` carries name/signature metadata only,
-    /// enough for `extending:`/conformance resolution; flattening a
+    /// enough for conformance resolution; flattening a
     /// cross-file or cross-package `uses:` needs the provided methods'
     /// actual bodies, which only live here.
     pub pre_loaded_protocol_defs: Vec<beamtalk_core::ast::ProtocolDefinition>,
@@ -331,8 +331,7 @@ pub(crate) fn diagnostics_are_errors(
                 && (!matches!(
                     d.category,
                     Some(
-                        beamtalk_core::source_analysis::DiagnosticCategory::Deprecation
-                            | beamtalk_core::source_analysis::DiagnosticCategory::UnresolvedClass
+                        beamtalk_core::source_analysis::DiagnosticCategory::UnresolvedClass
                             | beamtalk_core::source_analysis::DiagnosticCategory::UnresolvedFfi
                             | beamtalk_core::source_analysis::DiagnosticCategory::ArityMismatch
                     )

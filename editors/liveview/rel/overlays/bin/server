@@ -7,17 +7,20 @@
 # Usage:
 #   bin/server [<workspace-id>]
 #
-# With <workspace-id>, resolves BT_WORKSPACE_NODE and BT_WORKSPACE_COOKIE from
-# <beamtalk-home>/workspaces/<workspace-id>/ — the same files `just web` reads,
-# where <beamtalk-home> is $BEAMTALK_HOME if set, else ~/.beamtalk.
+# With <workspace-id>, resolves BT_WORKSPACE_NODE and BT_WORKSPACE_COOKIE_FILE
+# from <beamtalk-home>/workspaces/<workspace-id>/ — the same files `just web`
+# reads, where <beamtalk-home> is $BEAMTALK_HOME if set, else ~/.beamtalk. The
+# front reads the cookie from that file; the cookie itself is never put in the
+# environment, which every process the front starts would inherit.
 # The workspace must already be running on this host:
 #
 #   beamtalk workspace create <workspace-id> --background --persistent
 #
-# Without it, BT_WORKSPACE_NODE / BT_WORKSPACE_COOKIE are taken from the
-# environment as-is (remote-workspace topology, ADR 0091). The cookie is an
-# infrastructure secret: provision it via env / secret management, never as a
-# command-line argument (argv is world-readable in `ps`).
+# Without it, BT_WORKSPACE_NODE and BT_WORKSPACE_COOKIE_FILE (or, older,
+# BT_WORKSPACE_COOKIE) are taken from the environment as-is (remote-workspace
+# topology, ADR 0091). The cookie is an infrastructure secret: provision it as
+# a file (for example a mounted secret) named by BT_WORKSPACE_COOKIE_FILE,
+# never as a command-line argument (argv is world-readable in `ps`).
 #
 # SECRET_KEY_BASE: if unset, an ephemeral one is generated for this boot —
 # fine for a local trial (browser sessions reset on restart); set it
@@ -67,7 +70,7 @@ if [ -z "${SECRET_KEY_BASE:-}" ]; then
 fi
 
 if [ "$#" -eq 1 ]; then
-    # Resolve the workspace's node name and cookie through the front's own
+    # Resolve the workspace's node name and cookie file through the front's own
     # BtAttach.BeamtalkHome (BT-5081) — the one implementation of "where is
     # ~/.beamtalk" (honours BEAMTALK_HOME) and of reading metadata.json (a real
     # JSON parser) — rather than a second copy of both rules in shell. The id
@@ -78,8 +81,11 @@ if [ "$#" -eq 1 ]; then
         exit 1
     fi
     BT_WORKSPACE_NODE=$(printf '%s\n' "${ws_env}" | sed -n '1p')
-    BT_WORKSPACE_COOKIE=$(printf '%s\n' "${ws_env}" | sed -n '2p')
-    export BT_WORKSPACE_NODE BT_WORKSPACE_COOKIE
+    BT_WORKSPACE_COOKIE_FILE=$(printf '%s\n' "${ws_env}" | sed -n '2p')
+    export BT_WORKSPACE_NODE BT_WORKSPACE_COOKIE_FILE
+    # The file is the workspace's own; an inherited cookie value must not
+    # ride along to the front's children.
+    unset BT_WORKSPACE_COOKIE
     echo "🌐 LiveView IDE → ${BT_WORKSPACE_NODE} (workspace must be running)"
 fi
 

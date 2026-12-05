@@ -87,6 +87,12 @@ tcp_integration_test_() ->
             {"unknown op", fun() -> tcp_unknown_op_test(Port) end},
             {"empty eval op", fun() -> tcp_eval_empty_test(Port) end},
             {"simple eval op", fun() -> tcp_eval_simple_test(Port) end},
+            {"eval bigger than the pre-auth frame cap (BT-5780)", fun() ->
+                tcp_eval_large_frame_test(Port)
+            end},
+            {"frame over the frame cap is closed with 1009 (BT-5780)", fun() ->
+                tcp_frame_over_cap_closed_test(Port)
+            end},
             {"unload nonexistent", fun() -> tcp_unload_nonexistent_test(Port) end},
             {"unload empty module", fun() -> tcp_unload_empty_test(Port) end},
             {"unload in-use module", fun() -> tcp_unload_in_use_test(Port) end},
@@ -541,6 +547,41 @@ tcp_eval_simple_test(Port) ->
     ?assertMatch(#{<<"id">> := <<"t10">>}, Resp),
     %% Result could be error (compiler not running) or success
     ?assert(maps:is_key(<<"value">>, Resp) orelse maps:is_key(<<"error">>, Resp)).
+
+%% BT-5780: once authenticated, a frame may be up to ?WS_MAX_FRAME_BYTES. The
+%% pre-auth cap (4 KiB, BT-5066) must be lifted at auth; before cowboy 2.13 the
+%% `set_options` lift was silently ignored and this connection was closed with
+%% 1009. A ~64 KiB eval must get a reply (a value or a compile error), not a close.
+tcp_eval_large_frame_test(Port) ->
+    Code = iolist_to_binary([$", binary:copy(<<"x">>, 64000), $", <<" size">>]),
+    Msg = iolist_to_binary(
+        json:encode(#{<<"op">> => <<"eval">>, <<"id">> => <<"big">>, <<"code">> => Code})
+    ),
+    ?assert(byte_size(Msg) > 4096),
+    ?assert(byte_size(Msg) < ?WS_MAX_FRAME_BYTES),
+    Resp = tcp_send_op(Port, Msg),
+    ?assertMatch(#{<<"id">> := <<"big">>}, Resp),
+    ?assert(maps:is_key(<<"value">>, Resp) orelse maps:is_key(<<"error">>, Resp)).
+
+%% BT-5780: past ?WS_MAX_FRAME_BYTES the server closes with 1009 (message too
+%% big), which the Rust clients report as a structured "too large" error. Only
+%% the frame header is sent: cowboy refuses on the announced length.
+tcp_frame_over_cap_closed_test(Port) ->
+    {Ws, _Welcome} = ws_connect(Port),
+    try
+        Len = ?WS_MAX_FRAME_BYTES + 1,
+        ok = gen_tcp:send(Ws, [<<1:1, 0:3, 1:4, 1:1, 127:7, Len:64>>, <<0:32>>]),
+        ?assertMatch({close, <<1009:16, _/binary>>}, ws_recv_skipping_text(Ws))
+    after
+        gen_tcp:close(Ws)
+    end.
+
+%% The next non-text frame: skips the connect snapshot's push frames.
+ws_recv_skipping_text(Sock) ->
+    case ws_recv(Sock) of
+        {ok, _Text} -> ws_recv_skipping_text(Sock);
+        Other -> Other
+    end.
 
 %% Test: unload nonexistent module
 tcp_unload_nonexistent_test(Port) ->

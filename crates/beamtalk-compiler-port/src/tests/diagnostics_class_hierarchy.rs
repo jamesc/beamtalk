@@ -197,7 +197,6 @@ fn diagnostics_protocol_registry_suppresses_false_protocol_mismatch() {
                 ])),
             ),
             (atom("type_params"), Term::from(eetf::List::from(vec![]))),
-            (atom("extending"), atom("undefined")),
         ])),
     )]));
 
@@ -321,7 +320,6 @@ fn timeout_token_terms() -> (Term, Term) {
             ])),
         ),
         (atom("type_params"), Term::from(eetf::List::from(vec![]))),
-        (atom("extending"), atom("undefined")),
     ]));
     (class_entry, protocol_entry)
 }

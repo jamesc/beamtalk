@@ -31,14 +31,9 @@ render as `"<file>: unbound variable 'State' in foo/1"' for the same
 input).
 
 Used by both `beamtalk_build_worker' and `beamtalk_compiler_server' (the
-in-memory Port backend, ADR 0022 Phase 3) so the two never drift. The
-escript fallback backend (`compile.escript') cannot depend on this
-module — escripts run standalone with no project code path, only OTP's
-own applications — so it carries its own small `print_messages/2' that
-calls the same `sys_messages:format_messages/4' directly; see that
-function's doc for why `report_errors'/`report_warnings' (the more
-obvious option) turned out to be actively wrong here, not just an
-unshared duplicate of this formatting: they print through the compiling
+in-memory Port backend, ADR 0022 Phase 3) so the two never drift. The more
+obvious `report_errors'/`report_warnings' options are actively wrong here:
+they print through the compiling
 process's default group leader, which lands on stdout, not stderr — the
 Rust CLI's stdout parser only recognises the `beamtalk-compile-*'
 protocol markers and silently drops every other line, so the message was
@@ -118,8 +113,7 @@ demangle_class_methods(Text) ->
 Turn a `compile:forms/2' `Warnings' list (from `return_warnings') into a
 single human-readable binary, one line per underlying warning, prefixed
 `"Warning: "' — matching the wording `report_warnings' would have
-printed, and what `compile.escript''s `print_messages/2' already prints
-for the escript backend. Demangled the same way `format_errors/1' is (see
+printed. Demangled the same way `format_errors/1' is (see
 `format_messages/2'), for surface parity between the two: a warning about
 a class-side method reads `class method '<selector>'' regardless of which
 backend/call path produced it.
@@ -143,12 +137,10 @@ Print a `compile:forms/2' `Warnings' list (from `return_warnings') to
 `standard_error' via [`format_warnings/1`](`format_warnings/1`), or do
 nothing for an empty list.
 
-Shared sink-selection wrapper for `beamtalk_build_worker' and
-`beamtalk_compiler_server' — both call this directly after `compile:forms'
-returns the `{ok, ModuleName, Binary, Warnings}' or `{error, Errors,
-Warnings}' shape, so the two never drift on *where* warnings get printed,
-matching `format_warnings/1' already doing so for *how* they get
-formatted.
+The sink for `beamtalk_build_worker' (the batch `beamtalk build' worker),
+called directly after `compile:forms' returns. `beamtalk_compiler_server'
+runs inside a live node and logs its warnings instead (BT-5420); both share
+`format_warnings/1' for *how* they are formatted.
 """.
 -spec print_warnings([{file:filename() | string() | binary(), [tuple()]}]) -> ok.
 print_warnings([]) ->

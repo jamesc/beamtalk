@@ -17,8 +17,8 @@ flag, so the guard in `beamtalk_class_dispatch:class_self_direct_ok/4` is one
 constant-time term read with no ETS access (BT-3700 folded the reads; see below).
 
 One kind, `runtime_fun`, keyed by the class name: set while the class has
-runtime-installed class-method funs. (ADR 0153 removed the second kind,
-`class_vars`, with class variables.)
+runtime-installed class-method funs. (ADR 0153 removed the second kind with
+class variables.)
 
 The flags are conservative: a stale `true` only costs the slow path (the
 hierarchy walk is always correct); `runtime_fun` writers set the flag *before* making the
@@ -240,6 +240,7 @@ actual transitions write (set when unset, erase when set); both are rare
     is_set/2,
     is_shadowed/1,
     direct_call_ok/2,
+    body_route/2,
     shadow_free/2,
     invalidate/1,
     erase_all_static_call_keys/0,
@@ -542,15 +543,59 @@ is_shadowed(ClassName) ->
 True exactly when the class is ready and nothing shadows its compiled class
 methods (no `runtime_fun`). The guard of every static class-side direct call
 (ADR 0142 §2; ADR 0153 removed its class-variable input). One
-`persistent_term` read of the derived flag keyed by `ClassTag`; a miss falls
-to `install_direct_flag/2`, which derives the value from the raw flags and
-installs it when the class is not shadowed.
+`persistent_term` read of the derived flag keyed by `ClassTag`; a miss
+derives the value from the raw flags and installs it when the class is ready
+and not shadowed (`body_route/2`, which owns the rule).
 """.
 -spec direct_call_ok(atom(), atom()) -> boolean().
 direct_call_ok(ClassTag, ClassName) ->
+    body_route(ClassTag, ClassName) =:= compiled.
+
+-doc """
+BT-5267: which body an in-caller class send runs for a method `ClassName`
+(metaclass tag `ClassTag`) defines: `compiled` exactly when `direct_call_ok/2`
+holds (the derived flag, one `persistent_term` read on a hit, installed on a
+miss as `direct_call_ok/2` installs it), `lookup` when the runtime is ready but
+a runtime fun may shadow the compiled export (ask
+`beamtalk_class_dispatch:class_method_body/2`'s fun store), `not_ready`
+before `mark_ready/0`.
+
+The same rule as `direct_call_ok/2`, answered so the caller never re-reads a
+raw flag: a miss derives readiness and the `runtime_fun` flag once and says
+which of them failed. `compiled` is safe for the fun store too: the raw flag
+is raised, and this derived flag erased, before a fun becomes visible
+(`set/2`), so while the flag is present `class_method_body/2` would answer
+`compiled`. An install the bounded lock declines answers `lookup`, which is
+always correct.
+""".
+-spec body_route(atom(), atom()) -> compiled | lookup | not_ready.
+body_route(ClassTag, ClassName) ->
     case persistent_term:get(ClassTag, false) of
-        true -> true;
-        _ -> install_direct_flag(ClassTag, ClassName) =:= true
+        true ->
+            compiled;
+        _ ->
+            %% Lock-free pre-check of the raw flags: a shadowed or not-yet-ready
+            %% class must not take a lock per send.
+            case is_ready() of
+                false ->
+                    not_ready;
+                true ->
+                    case is_shadowed(ClassName) of
+                        true ->
+                            lookup;
+                        false ->
+                            case
+                                with_install_lock(
+                                    ClassTag,
+                                    fun() -> install_direct_flag_locked(ClassTag, ClassName) end,
+                                    false
+                                )
+                            of
+                                true -> compiled;
+                                false -> lookup
+                            end
+                    end
+            end
     end.
 
 -doc """
@@ -583,19 +628,6 @@ direct_flag_value(ClassTag) ->
 derive(ClassName) ->
     is_ready() andalso not is_shadowed(ClassName).
 
--spec install_direct_flag(atom(), atom()) -> derived() | false.
-install_direct_flag(ClassTag, ClassName) ->
-    %% Cheap pre-check without the lock: a shadowed or not-yet-ready class must
-    %% not take a lock per send.
-    case derive(ClassName) of
-        false ->
-            false;
-        _ ->
-            with_install_lock(
-                ClassTag, fun() -> install_direct_flag_locked(ClassTag, ClassName) end, false
-            )
-    end.
-
 %% The derived value under the tag lock: the installed one, or re-derived from
 %% the raw flags and installed. Must run inside `with_tag_lock(ClassTag, _)`.
 -spec install_direct_flag_locked(atom(), atom()) -> derived() | false.
@@ -624,8 +656,9 @@ BT-4442) under the class's tag lock, so the call site's next read of that key
 matches it.
 Declines, installing nothing, when the class is shadowed, is not registered or not alive, when the dynamic path's owner
 (`beamtalk_class_dispatch:in_caller_owner/2`) names another module or
-function, when an inherited owner has an ADR 0084 runtime fun for the
-selector (BT-4270), or when the function is not exported.
+function, when the defining class (the receiver or, BT-4270, an ancestor)
+has an ADR 0084 runtime fun for the selector, or when the function is not
+exported.
 
 The checks run once without the lock, so a call site that keeps declining
 never takes a lock per send, and again under it, after the class's
@@ -733,13 +766,17 @@ install_static_call_locked(Tag, Key, Ref) ->
     end.
 
 %% The class reference a static call of `Module:FunName/Arity` may pass, or
-%% `false`: the registered class process is alive and the dynamic path's owner
-%% (`in_caller_owner/2`, which also requires `direct_call_ok/2`) runs
-%% `Selector` sent to this class as exactly this exported function. The
-%% reference is the `ClassSelf` that path builds (`class_send_plain/3`): this
-%% class's tag, its own module and its pid. Under the tag lock it takes no
-%% lock itself: the caller installed the derived flag first, so
-%% `direct_call_ok/2` answers from it.
+%% `false`: the registered class process is alive, `direct_call_ok/2` holds
+%% (no ADR 0084 runtime fun shadows the class), and the dynamic path's owner
+%% (`in_caller_owner/2`) runs `Selector` sent to this class as exactly this
+%% exported function. ADR 0153 §5 (BT-5161) split the guard: the in-caller
+%% path runs a shadowed class's funs too, so "not shadowed" is checked here,
+%% for the static key only, and `runs_compiled_function/3` asks the fun store
+%% for the receiving class as for an ancestor. The reference is the
+%% `ClassSelf` that path builds (`class_send_plain/3`): this class's tag, its
+%% own module and its pid. Under the tag lock it takes no lock itself: the
+%% caller installed the derived flag first, so `direct_call_ok/2` answers from
+%% it, and `in_caller_owner/2` reads readiness only (BT-5267).
 -spec static_call_ref(static_call_key(), atom(), atom(), arity()) ->
     #beamtalk_object{} | false.
 static_call_ref({Module, new, Tag}, ClassName, new, 0) ->
@@ -759,7 +796,10 @@ static_call_ref({Module, new, Tag}, ClassName, new, 0) ->
 static_call_ref(Key, ClassName, Selector, Arity) ->
     {Module, FunName, Tag} = key_target(Key),
     Pid = beamtalk_class_registry:whereis_class(ClassName),
-    case is_pid(Pid) andalso beamtalk_class_dispatch:in_caller_owner(Pid, Selector) of
+    case
+        is_pid(Pid) andalso direct_call_ok(Tag, ClassName) andalso
+            beamtalk_class_dispatch:in_caller_owner(Pid, Selector)
+    of
         {owner, ClassName, Tag, ClassModule, DefiningClass, Module, FunName} ->
             case
                 runs_compiled_function(ClassName, DefiningClass, Selector) andalso
@@ -823,16 +863,14 @@ key_body_holds(_DirectCallKey, _ClassName, _Module, _Selector) ->
     true.
 
 %% Whether the in-caller path runs the defining class's compiled function for
-%% `Selector` (`beamtalk_class_dispatch:run_in_caller/7`): always for a method
-%% the class defines (`direct_call_ok/2` held, so it has no runtime fun), and
-%% for an inherited one (BT-4270) only while
+%% `Selector` (`beamtalk_class_dispatch:in_caller_or/6`): only while
 %% `beamtalk_class_dispatch:class_method_body/2`, the choice
 %% `apply_class_method_body/7` makes, picks the compiled function over an ADR
-%% 0084 runtime fun. Installing such a fun is a metadata write on the defining
-%% class, whose `invalidate/1` erases this class's keys as a descendant's.
+%% 0084 runtime fun. One rule for a method the class defines and an inherited
+%% one (BT-4270; ADR 0153 §5, BT-5161). Installing such a fun is a metadata
+%% write on the defining class: its `set/2` erases the class's own keys, and
+%% its `invalidate/1` a descendant's.
 -spec runs_compiled_function(atom(), atom(), atom()) -> boolean().
-runs_compiled_function(ClassName, ClassName, _Selector) ->
-    true;
 runs_compiled_function(_ClassName, DefiningClass, Selector) ->
     beamtalk_class_dispatch:class_method_body(DefiningClass, Selector) =:= compiled.
 

@@ -73,18 +73,18 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-build"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "beamtalk-cerl-doc",
 ]
 
 [[package]]
 name = "beamtalk-cerl-doc"
-version = "0.6.0"
+version = "0.8.0"
 
 [[package]]
 name = "beamtalk-codegen"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "beamtalk-cerl-doc",
  "beamtalk-core",
@@ -94,10 +94,11 @@ dependencies = [
 
 [[package]]
 name = "beamtalk-core"
-version = "0.6.0"
+version = "0.8.0"
 dependencies = [
  "beamtalk-build",
  "beamtalk-cerl-doc",
+ "beamtalk-process",
  "camino",
  "dirs",
  "ecow",
@@ -119,6 +120,14 @@ dependencies = [
  "beamtalk-codegen",
  "beamtalk-core",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "beamtalk-process"
+version = "0.8.0"
+dependencies = [
+ "libc",
+ "windows-sys",
 ]
 
 [[package]]
@@ -359,9 +368,9 @@ checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
 name = "globset"
-version = "0.4.21"
+version = "0.4.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f98b0d85522dc0a824cfebbc9594ff4a9b289c568bea0370319dfbdf20ccdd2d"
+checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
 dependencies = [
  "aho-corasick",
  "bstr",
@@ -466,9 +475,9 @@ checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
 name = "ignore"
-version = "0.4.34"
+version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "484be5657551d7868d67587df967fb4fcbe9d266a761cc855aaa148fda0b3cc7"
+checksum = "df0a7d5f105e76bda602bed0a44af048542d3c9af12ec35aaf16f106c6f34270"
 dependencies = [
  "crossbeam-deque",
  "globset",
@@ -1026,9 +1035,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.2+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5426cb1b964690d913f6c5c1a1ae0b42f428ec506bb4d452876d7a209c9bca3b"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",

@@ -43,6 +43,19 @@ defmodule BtAttach.WorkspaceConnectTest do
     # moduledoc. The no-arg form tolerates an already-gone mock; the 1-arg
     # form raises {not_mocked, _} on it.
     on_exit(fn -> :meck.unload() end)
+    # BT-5730: these tests drive the cookie through BT_WORKSPACE_COOKIE, so
+    # clear the file setting (which wins) and the cookie the app adopted at
+    # boot, and put both back afterwards.
+    adopted = Workspace.adopted_cookie()
+    cookie_file = System.get_env("BT_WORKSPACE_COOKIE_FILE")
+    Workspace.restore_adopted_cookie(nil)
+    System.delete_env("BT_WORKSPACE_COOKIE_FILE")
+
+    on_exit(fn ->
+      Workspace.restore_adopted_cookie(adopted)
+      if cookie_file, do: System.put_env("BT_WORKSPACE_COOKIE_FILE", cookie_file)
+    end)
+
     :ok
   end
 
@@ -97,6 +110,113 @@ defmodule BtAttach.WorkspaceConnectTest do
     end
   end
 
+  # BT-5729: this front is a short-names, plain-TCP node, so it cannot reach a
+  # long-named node, and every RELEASE_DISTRIBUTION=tls release is one. The
+  # connect is refused up front, before distribution starts or anything is
+  # sent, rather than failing the handshake as a bad cookie.
+  describe "connect/0 — a long-named (TLS release) target is refused (BT-5729)" do
+    setup do
+      previous = System.get_env("BT_WORKSPACE_NODE")
+
+      on_exit(fn ->
+        if previous,
+          do: System.put_env("BT_WORKSPACE_NODE", previous),
+          else: System.delete_env("BT_WORKSPACE_NODE")
+      end)
+
+      :ok
+    end
+
+    for target <- ["app@node1.example.com", "app@10.0.0.5", "app@fd00::5"] do
+      test "#{target} is refused before distribution starts, and readiness says why" do
+        System.put_env("BT_WORKSPACE_NODE", unquote(target))
+        node = String.to_atom(unquote(target))
+
+        # Not distributed yet: ensure_distributed/0 would start short names.
+        :meck.expect(Node, :alive?, fn -> false end)
+        :meck.expect(Node, :connect, fn _node -> flunk("must not connect") end)
+
+        assert Workspace.connect() == {:error, {:long_name_target, node}}
+        assert Workspace.readiness() == {:error, {:long_name_target, node}}
+
+        message = Workspace.describe_connect_error({:long_name_target, node})
+        assert message =~ unquote(target)
+        assert message =~ "RELEASE_DISTRIBUTION=tls"
+        assert message =~ "short names over plain TCP"
+      end
+    end
+
+    test "a short-names front refuses a long-named target" do
+      System.put_env("BT_WORKSPACE_NODE", "app@node1.example.com")
+      :meck.new(:net_kernel, [:unstick, :passthrough])
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(:net_kernel, :longnames, fn -> false end)
+      :meck.expect(Node, :connect, fn _node -> flunk("must not connect") end)
+
+      assert Workspace.connect() == {:error, {:long_name_target, :"app@node1.example.com"}}
+    end
+
+    # A front an operator started with long names (RELEASE_DISTRIBUTION=name)
+    # can reach a long-named plain-TCP workspace, so it is not refused.
+    test "a long-names front connects to a long-named target" do
+      System.put_env("BT_WORKSPACE_NODE", "app@node1.example.com")
+      previous_cookie = System.get_env("BT_WORKSPACE_COOKIE")
+      System.put_env("BT_WORKSPACE_COOKIE", "")
+
+      on_exit(fn ->
+        if previous_cookie,
+          do: System.put_env("BT_WORKSPACE_COOKIE", previous_cookie),
+          else: System.delete_env("BT_WORKSPACE_COOKIE")
+      end)
+
+      :meck.new(:net_kernel, [:unstick, :passthrough])
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(:net_kernel, :longnames, fn -> true end)
+      :meck.expect(Node, :connect, fn :"app@node1.example.com" -> true end)
+
+      assert Workspace.connect() == :ok
+    end
+
+    test "a short-named target is not a long name" do
+      refute Workspace.long_name_node?(:beamtalk_workspace_demo@localhost)
+      refute Workspace.long_name_node?(:app@myhost)
+      refute Workspace.long_name_node?(:nonode@nohost)
+      assert Workspace.long_name_node?(:"app@host.example.com")
+    end
+
+    test "other connect errors are described by inspect/1" do
+      assert Workspace.describe_connect_error(:epmd_absent) == ":epmd_absent"
+    end
+  end
+
+  describe "connect/0 — BT_WORKSPACE_COOKIE_FILE cannot be used (BT-5730)" do
+    test "a missing file fails the connect, and readiness says why" do
+      missing = Path.join(System.tmp_dir!(), "bt5730-none-#{System.unique_integer([:positive])}")
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", missing)
+      on_exit(fn -> System.delete_env("BT_WORKSPACE_COOKIE_FILE") end)
+
+      :meck.expect(Node, :alive?, fn -> true end)
+      :meck.expect(Node, :connect, fn _node -> flunk("must not connect without the cookie") end)
+
+      assert Workspace.connect() == {:error, {:cookie_unreadable, missing, :enoent}}
+      assert Workspace.readiness() == {:error, :cookie_unreadable}
+    end
+
+    test "an empty file fails the connect" do
+      path = Path.join(System.tmp_dir!(), "bt5730-empty-#{System.unique_integer([:positive])}")
+      File.write!(path, "\n")
+      System.put_env("BT_WORKSPACE_COOKIE_FILE", path)
+
+      on_exit(fn ->
+        System.delete_env("BT_WORKSPACE_COOKIE_FILE")
+        File.rm(path)
+      end)
+
+      :meck.expect(Node, :alive?, fn -> true end)
+      assert Workspace.connect() == {:error, {:cookie_unreadable, path, :empty}}
+    end
+  end
+
   describe "connect/0 and readiness/0 — no local epmd" do
     # No mocking here beyond the file-wide Node passthrough: this sandbox
     # genuinely has neither a live epmd on the standard port nor a
@@ -146,14 +266,57 @@ defmodule BtAttach.WorkspaceConnectTest do
     end
 
     # Each expect below passes through any call that isn't the expected
-    # beamtalk_version:get/0 rather than a bare match failure, so a stray call
+    # `info` request rather than a bare match failure, so a stray call
     # from elsewhere (e.g. a leftover SessionRegistry reap timer — the same
     # residual hazard workspace_rpc_test.exs's moduledoc documents) degrades
     # to a harmless real badrpc instead of crashing an unrelated process.
     test "a badrpc version report is :dead_workspace" do
       :meck.expect(:erpc, :call, fn
-        _node, :beamtalk_version, :get, [], _timeout -> {:badrpc, :mock_scripted}
-        node, mod, fun, args, timeout -> :meck.passthrough([node, mod, fun, args, timeout])
+        _node, :beamtalk_repl_ops, :request, ["info", _params, _pid], _timeout ->
+          {:badrpc, :mock_scripted}
+
+        node, mod, fun, args, timeout ->
+          :meck.passthrough([node, mod, fun, args, timeout])
+      end)
+
+      assert Workspace.readiness() == {:error, :dead_workspace}
+    end
+
+    # BT-5206: a workspace older than this front has no operation layer, so the
+    # `info` call lands as `undef` (no `beamtalk_repl_ops:request/3`) or, with the
+    # layer but no `info` op, as `unknown_op`. Both say "too old", not "dead".
+    test "an undef beamtalk_repl_ops:request/3 is :workspace_too_old, not :dead_workspace" do
+      :meck.expect(:erpc, :call, fn
+        _node, :beamtalk_repl_ops, :request, ["info", _params, _pid], _timeout ->
+          {:badrpc,
+           {:EXIT, {:undef, [{:beamtalk_repl_ops, :request, ["info", %{}, self()], []}]}}}
+
+        node, mod, fun, args, timeout ->
+          :meck.passthrough([node, mod, fun, args, timeout])
+      end)
+
+      assert Workspace.readiness() == {:error, :workspace_too_old}
+    end
+
+    test "an unknown_op reply to info is :workspace_too_old" do
+      :meck.expect(:erpc, :call, fn
+        _node, :beamtalk_repl_ops, :request, ["info", _params, _pid], _timeout ->
+          {:error, {:beamtalk_error, :unknown_op, :REPL, "Unknown operation: info", nil, %{}}}
+
+        node, mod, fun, args, timeout ->
+          :meck.passthrough([node, mod, fun, args, timeout])
+      end)
+
+      assert Workspace.readiness() == {:error, :workspace_too_old}
+    end
+
+    test "an undef in some other module stays :dead_workspace" do
+      :meck.expect(:erpc, :call, fn
+        _node, :beamtalk_repl_ops, :request, ["info", _params, _pid], _timeout ->
+          {:badrpc, {:EXIT, {:undef, [{:some_other, :thing, [], []}]}}}
+
+        node, mod, fun, args, timeout ->
+          :meck.passthrough([node, mod, fun, args, timeout])
       end)
 
       assert Workspace.readiness() == {:error, :dead_workspace}
@@ -167,8 +330,15 @@ defmodule BtAttach.WorkspaceConnectTest do
         erts_version: "15"
       }
 
+      info = %{
+        "version" => Map.new(report, fn {key, value} -> {Atom.to_string(key), value} end),
+        "node" => "workspace@host",
+        "workspace_id" => "ws-1",
+        "settings" => %{"autoflush" => false}
+      }
+
       :meck.expect(:erpc, :call, fn
-        _node, :beamtalk_version, :get, [], _timeout -> report
+        _node, :beamtalk_repl_ops, :request, ["info", _params, _pid], _timeout -> {:value, info}
         node, mod, fun, args, timeout -> :meck.passthrough([node, mod, fun, args, timeout])
       end)
 
@@ -177,7 +347,7 @@ defmodule BtAttach.WorkspaceConnectTest do
 
     test "a wholly unrecognised version-report reply degrades to :dead_workspace" do
       :meck.expect(:erpc, :call, fn
-        _node, :beamtalk_version, :get, [], _timeout -> :odd
+        _node, :beamtalk_repl_ops, :request, ["info", _params, _pid], _timeout -> :odd
         node, mod, fun, args, timeout -> :meck.passthrough([node, mod, fun, args, timeout])
       end)
 
@@ -195,11 +365,14 @@ defmodule BtAttach.WorkspaceConnectTest do
 
       on_exit(fn -> :meck.unload() end)
 
-      # Fake a reachable local epmd on the real port only — every other
-      # host/port (e.g. workspace_test.exs's own throwaway-listener tests, had
-      # they run concurrently) passes through to the real :gen_tcp.
+      # Fake a reachable local epmd on the real port only (4369, or whatever
+      # ERL_EPMD_PORT names, BT-5652) — every other host/port (e.g.
+      # workspace_test.exs's own throwaway-listener tests, had they run
+      # concurrently) passes through to the real :gen_tcp.
+      epmd_port = Workspace.epmd_port()
+
       :meck.expect(:gen_tcp, :connect, fn
-        _host, 4369, _opts, _timeout -> {:ok, :fake_epmd_socket}
+        _host, ^epmd_port, _opts, _timeout -> {:ok, :fake_epmd_socket}
         host, port, opts, timeout -> :meck.passthrough([host, port, opts, timeout])
       end)
 

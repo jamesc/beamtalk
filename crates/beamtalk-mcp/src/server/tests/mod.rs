@@ -166,6 +166,29 @@ pub(crate) fn respond_by_code(cases: Vec<(&'static str, serde_json::Value)>) -> 
     })
 }
 
+/// A fake REPL that answers only the exact request `expected` (compared on
+/// every field but the per-request `id`): any other request, such as an `eval`
+/// carrying a spliced expression, gets an error reply.
+pub(crate) fn respond_only_to(
+    expected: serde_json::Value,
+    reply: serde_json::Value,
+) -> FakeReplResponder {
+    Box::new(move |req| {
+        let mut got = req.clone();
+        if let Some(map) = got.as_object_mut() {
+            map.remove("id");
+        }
+        if got == expected {
+            reply.clone()
+        } else {
+            serde_json::json!({
+                "status": ["done", "error"],
+                "error": format!("unexpected request: {got}")
+            })
+        }
+    })
+}
+
 /// Connect a real `ReplClient` to a fake REPL and wrap it in a
 /// `BeamtalkMcp`. The `FakeRepl` handle must outlive the returned server
 /// — dropping it aborts the listener task, which owns the socket.

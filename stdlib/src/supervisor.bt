@@ -362,9 +362,17 @@ abstract Object subclass: Supervisor
   /// `#child_start_failed`.
   ///
   /// A `scope: #global` child whose name is held on another node (it lost a
-  /// netsplit-heal conflict) does not start: `restartChild:` answers
-  /// `Result ok: nil`. Nothing watches the name: the child stays down until
-  /// a later `restartChild:` finds it free (ADR 0126 BT-5193 amendment).
+  /// netsplit-heal conflict, or another node started it first) does not
+  /// start: `restartChild:` answers `Result error:` with kind
+  /// `#name_registered` (its `details` name the holder's `node`), and
+  /// `SupervisionChildNameHeld` is announced. Nothing watches the name: the
+  /// child stays down until a later `restartChild:` finds it free (ADR 0126,
+  /// BT-5729). The answer is the reason the start recorded. If another start
+  /// of the same name is also refused before it is read (a concurrent
+  /// `restartChild:` of the same child, or a `#oneForAll` / `#restForOne`
+  /// restart), the answer is that later start's (BT-5817). A `deleteChild:`
+  /// in that window of a spec registering the same name drops the reason, and
+  /// the answer is then `nil`.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -431,8 +439,8 @@ abstract Object subclass: Supervisor
 
   /// Is this supervisor running?
   ///
-  /// A supervisor on another node answers `true` (as an actor does); the
-  /// next call to it reports `#stale_handle` or `#node_down`. Sealed, like
+  /// A supervisor on another node is asked through its node (as an actor
+  /// is), and raises `#node_down` when that node cannot answer. Sealed, like
   /// `stop` (BT-3984): the runtime answers both without a method lookup.
   ///
   /// WARNING: check-then-act is racy; the supervisor can stop right after.

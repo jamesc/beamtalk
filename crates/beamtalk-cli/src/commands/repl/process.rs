@@ -21,8 +21,9 @@ use crate::commands::cookie_env;
 
 /// Start the BEAM node with REPL backend.
 ///
-/// The BEAM process's working directory is set to `project_root` so that
-/// relative file paths (e.g., `File lines: "data.csv"`) resolve correctly.
+/// The BEAM node's working directory is `project_root` so that relative file
+/// paths (e.g., `File lines: "data.csv"`) resolve correctly; it is spawned
+/// outside it and moves in at boot (BT-5756, `repl_startup::ErlSpawnDir`).
 #[allow(clippy::too_many_lines)] // BEAM node startup involves many sequential setup steps
 pub(crate) fn start_beam_node(
     node_name: Option<&String>,
@@ -90,13 +91,19 @@ pub(crate) fn start_beam_node(
             ));
         }
     }
-    let eval_cmd = repl_startup::build_eval_cmd(
-        config.port,
-        config.bind_addr,
-        config.log_level,
-        config.otp_app_name,
-        config.root_package,
-        config.hex_dep_names,
+    // BT-5418: the foreground node applies the project's per-evaluation
+    // limits like a detached workspace does.
+    let eval_cmd = format!(
+        "{}{}",
+        repl_startup::project_eval_limits_fragment(project_root),
+        repl_startup::build_eval_cmd(
+            config.port,
+            config.bind_addr,
+            config.log_level,
+            config.otp_app_name,
+            config.root_package,
+            config.hex_dep_names,
+        )
     );
 
     // Start erl with beamtalk_workspace running
@@ -118,8 +125,14 @@ pub(crate) fn start_beam_node(
         .wrap_err("Failed to create the private cookie directory")?;
     args.extend(foreground_dist_args(node_name)?);
 
+    // BT-5756: spawned outside the project, moving into it first thing (the
+    // prelude reads the cwd as the project path); see `ErlSpawnDir`.
+    let spawn_dir = repl_startup::ErlSpawnDir::for_project(project_root);
     args.push(OsString::from("-eval"));
-    args.push(OsString::from(cookie_env::restore_then(&eval_cmd)));
+    args.push(OsString::from(cookie_env::restore_then(&format!(
+        "{}{eval_cmd}",
+        spawn_dir.enter_fragment()
+    ))));
 
     let mut cmd = cookie_env::erl_command();
     cookie_home.apply(&mut cmd);
@@ -132,7 +145,7 @@ pub(crate) fn start_beam_node(
         .arg("-kernel")
         .arg("logger")
         .arg(repl_startup::KERNEL_LOGGER_STDERR)
-        .current_dir(project_root)
+        .current_dir(spawn_dir.cwd())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -630,6 +643,7 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            caller_env: false,
         };
         let ForegroundNode {
             mut child,

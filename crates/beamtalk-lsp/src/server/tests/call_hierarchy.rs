@@ -139,3 +139,270 @@ fn outgoing_calls_for_body_empty_returns_no_calls() {
     let calls = outgoing_calls_for_body("answer => 42", Position::new(0, 0), &uri);
     assert!(calls.is_empty(), "got {calls:?}");
 }
+
+// --- callHierarchy handlers (BT-5367) ---
+
+use tower_lsp::lsp_types::{PartialResultParams, WorkDoneProgressParams};
+
+/// Source shared by the handler tests: `go` calls `bar` and `baz`; `run`
+/// in another class also calls `bar`.
+const HANDLER_SOURCE: &str = "Object subclass: Foo\n  \
+                              bar => 1\n  \
+                              go => self bar + self baz\n\
+                              Object subclass: User\n  \
+                              run => Foo new bar\n";
+
+/// Seeds `HANDLER_SOURCE` into a fresh backend and returns its URI.
+fn seed_handler_source(backend: &Backend, tag: &str) -> (Utf8PathBuf, Url) {
+    let path = Utf8PathBuf::from_path_buf(unique_temp_dir(tag).with_extension("bt"))
+        .expect("temp path is UTF-8");
+    {
+        let mut svc = backend.service.lock_recover();
+        svc.update_file(path.clone(), HANDLER_SOURCE.to_string());
+    }
+    let uri = Url::from_file_path(path.as_std_path()).expect("file URI");
+    (path, uri)
+}
+
+fn prepare_params(uri: &Url, line: u32, character: u32) -> CallHierarchyPrepareParams {
+    use tower_lsp::lsp_types::{TextDocumentIdentifier, TextDocumentPositionParams};
+    CallHierarchyPrepareParams {
+        text_document_position_params: TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            position: Position::new(line, character),
+        },
+        work_done_progress_params: WorkDoneProgressParams::default(),
+    }
+}
+
+/// Prepares the item for the `go` method header (line 2).
+async fn prepare_go_item(backend: &Backend, uri: &Url) -> CallHierarchyItem {
+    let items = backend
+        .prepare_call_hierarchy(prepare_params(uri, 2, 3))
+        .await
+        .expect("prepare ok")
+        .expect("Some(items) on method header");
+    assert_eq!(items.len(), 1, "got {items:?}");
+    items.into_iter().next().unwrap()
+}
+
+/// Preparing on a method-definition header yields one METHOD item that
+/// carries the selector and enclosing class in `data`.
+#[tokio::test]
+async fn prepare_call_hierarchy_on_method_header_records_class_context() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (path, uri) = seed_handler_source(backend, "bt-5367-prepare");
+
+    let item = prepare_go_item(backend, &uri).await;
+    assert_eq!(item.name, "go");
+    assert_eq!(item.kind, SymbolKind::METHOD);
+    assert_eq!(item.uri, uri);
+    let target = SerializedCallTarget::from_item(&item).expect("data decodes");
+    assert_eq!(target.selector, "go");
+    assert_eq!(target.class_name.as_deref(), Some("Foo"));
+    assert!(!target.class_side);
+    assert_eq!(target.file, path.as_str());
+    assert!(target.range_start < target.range_end);
+}
+
+/// A file the service has never seen yields `None`, not an error.
+#[tokio::test]
+async fn prepare_call_hierarchy_unknown_file_returns_none() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let path = Utf8PathBuf::from_path_buf(unique_temp_dir("bt-5367-unknown").with_extension("bt"))
+        .expect("temp path is UTF-8");
+    let uri = Url::from_file_path(path.as_std_path()).expect("file URI");
+
+    let result = backend
+        .prepare_call_hierarchy(prepare_params(&uri, 0, 0))
+        .await
+        .expect("prepare ok");
+    assert!(result.is_none(), "got {result:?}");
+}
+
+/// A cursor on a class reference (not a selector) has nothing to prepare.
+#[tokio::test]
+async fn prepare_call_hierarchy_on_non_selector_returns_none() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (_path, uri) = seed_handler_source(backend, "bt-5367-nonselector");
+
+    // Line 0 is `Object subclass: Foo`; column 1 is inside the `Object` class ref.
+    let result = backend
+        .prepare_call_hierarchy(prepare_params(&uri, 0, 1))
+        .await
+        .expect("prepare ok");
+    assert!(result.is_none(), "got {result:?}");
+}
+
+/// `outgoingCalls` on a prepared method header lists the sends in its
+/// body and nothing from sibling methods.
+#[tokio::test]
+async fn outgoing_calls_lists_sends_in_prepared_method_body() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (_path, uri) = seed_handler_source(backend, "bt-5367-outgoing");
+    let item = prepare_go_item(backend, &uri).await;
+
+    let calls = backend
+        .outgoing_calls(CallHierarchyOutgoingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("outgoing ok")
+        .expect("Some(calls) for body with sends");
+
+    let mut names: Vec<&str> = calls.iter().map(|c| c.to.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, vec!["+", "bar", "baz"], "got {calls:?}");
+    // Every send is on the `go` line (line 2) of the file.
+    for call in &calls {
+        assert_eq!(call.to.range.start.line, 2, "{call:?}");
+        assert_eq!(call.to.uri, uri);
+    }
+}
+
+/// Items without `data` (editor scrubbed it) give `None` for both
+/// directions rather than an error.
+#[tokio::test]
+async fn incoming_and_outgoing_calls_without_data_return_none() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (_path, uri) = seed_handler_source(backend, "bt-5367-nodata");
+    let mut item = prepare_go_item(backend, &uri).await;
+    item.data = None;
+
+    let incoming = backend
+        .incoming_calls(CallHierarchyIncomingCallsParams {
+            item: item.clone(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("incoming ok");
+    assert!(incoming.is_none(), "got {incoming:?}");
+
+    let outgoing = backend
+        .outgoing_calls(CallHierarchyOutgoingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("outgoing ok");
+    assert!(outgoing.is_none(), "got {outgoing:?}");
+}
+
+/// A call-site target (no class context), a file that is not open, and a
+/// byte range outside the source all yield `None` for outgoing calls.
+#[tokio::test]
+async fn outgoing_calls_returns_none_for_unwalkable_targets() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (_path, uri) = seed_handler_source(backend, "bt-5367-unwalkable");
+    let base = prepare_go_item(backend, &uri).await;
+    let good = SerializedCallTarget::from_item(&base).expect("data decodes");
+
+    let with = |t: &SerializedCallTarget| {
+        let mut item = base.clone();
+        item.data = Some(serde_json::to_value(t).expect("serialize"));
+        CallHierarchyOutgoingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        }
+    };
+
+    let mut call_site = good.clone();
+    call_site.class_name = None;
+    let mut missing_file = good.clone();
+    missing_file.file = unique_temp_dir("bt-5367-never-opened")
+        .with_extension("bt")
+        .to_string_lossy()
+        .into_owned();
+    let mut bad_range = good.clone();
+    bad_range.range_start = 0;
+    bad_range.range_end = u32::MAX;
+
+    for (label, target) in [
+        ("call site", call_site),
+        ("missing file", missing_file),
+        ("bad range", bad_range),
+    ] {
+        let result = backend
+            .outgoing_calls(with(&target))
+            .await
+            .expect("outgoing ok");
+        assert!(result.is_none(), "{label}: got {result:?}");
+    }
+}
+
+/// `incomingCalls` finds send sites for the selector across the open
+/// files, and never lists the method-definition header itself.
+#[tokio::test]
+async fn incoming_calls_lists_send_sites_via_ast_fallback() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (_path, uri) = seed_handler_source(backend, "bt-5367-incoming");
+
+    // Prepare on `bar`'s header (line 1) to get an item for that selector.
+    let items = backend
+        .prepare_call_hierarchy(prepare_params(&uri, 1, 3))
+        .await
+        .expect("prepare ok")
+        .expect("Some(items) on method header");
+    let item = items.into_iter().next().unwrap();
+    assert_eq!(item.name, "bar");
+
+    let calls = backend
+        .incoming_calls(CallHierarchyIncomingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("incoming ok")
+        .expect("Some(calls) for a sent selector");
+
+    // `bar` is sent from `go` (line 2) and `run` (line 4); the header on
+    // line 1 is not a send.
+    let mut lines: Vec<u32> = calls.iter().map(|c| c.from.range.start.line).collect();
+    lines.sort_unstable();
+    assert_eq!(lines, vec![2, 4], "got {calls:?}");
+    for call in &calls {
+        assert_eq!(call.from.name, "bar");
+        assert_eq!(call.from.kind, SymbolKind::METHOD);
+        assert_eq!(call.from.uri, uri);
+        assert_eq!(call.from_ranges, vec![call.from.range]);
+    }
+}
+
+/// A selector nobody sends yields `None`.
+#[tokio::test]
+async fn incoming_calls_returns_none_when_selector_has_no_senders() {
+    let (service, _socket) = tower_lsp::LspService::new(Backend::new);
+    let backend: &Backend = service.inner();
+    let (_path, uri) = seed_handler_source(backend, "bt-5367-nosenders");
+    // `run` (line 4) is defined but never sent.
+    let items = backend
+        .prepare_call_hierarchy(prepare_params(&uri, 4, 3))
+        .await
+        .expect("prepare ok")
+        .expect("Some(items) on method header");
+    let item = items.into_iter().next().unwrap();
+    assert_eq!(item.name, "run");
+
+    let result = backend
+        .incoming_calls(CallHierarchyIncomingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("incoming ok");
+    assert!(result.is_none(), "got {result:?}");
+}

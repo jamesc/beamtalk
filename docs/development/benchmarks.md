@@ -4,6 +4,25 @@ Performance measurements for Beamtalk, recorded as features land. Each entry
 notes the harness, the workspace shape, and the before/after numbers so claims
 in ADRs and issues can be checked against real data.
 
+## Where benchmarks live
+
+Two kinds of benchmark, in two repositories ([ADR 0154](../ADR/0154-uat-external-acceptance-gate-for-full-environments.md) § 8):
+
+| Kind | Lives in | Measures | Built from |
+|------|----------|----------|------------|
+| Micro and dispatch benchmarks | beamtalk: criterion compiler benches (`just bench`), `benchmarks/dispatch-overhead` (`just bench-dispatch`), `benchmarks/vs-elixir` (`just bench-vs-elixir`), `runtime/perf/` escripts, reduction and word counts | One code path or compiler stage: is it fast, and did this PR fix it? | source |
+| User-level perf gates | [beamtalk-uat](https://github.com/jamesc/beamtalk-uat): its `perf.test.ts` suite, with thresholds in its owner-gated `bench/thresholds.toml` | What a user waits for: cold and warm `build`, `new` to `build` to `test`, REPL startup and eval round trip, release start, actor throughput and latency, cross-node send, registry resolve, LSP hover, completion and definition | the published bundle |
+
+The two do not overlap. uat does not re-measure dispatch paths. beamtalk does not
+gate on packaging, release-build flags, startup, install layout or registry
+behaviour, which only the installed bundle shows. uat gates on p75 of 5 measured
+runs (after 2 warmups) on `linux-x86_64` and `macos-arm64`, report-only elsewhere
+and until its thresholds are calibrated; edge runs skip perf. A nightly breach
+files a `performance` Bug, and a release-candidate breach blocks promotion. See
+[testing-strategy.md § Acceptance gate (beamtalk-uat)](testing-strategy.md#acceptance-gate-beamtalk-uat).
+
+The entries below are the in-repo measurements, recorded as features land.
+
 ## SystemNavigation `sendersOf:` — xref index migration (ADR 0087 Phase 3, BT-2299)
 
 ADR 0087 introduces a runtime-maintained cross-reference index
@@ -1944,6 +1963,68 @@ words vary run to run, as in the BT-5210 runs), and every ns figure is
 inside the other side's spread apart from single outliers in both
 directions (after 11j run 1, 11i run 3; base 11f run 2).
 
+### BT-5213: `String` and `Symbol` receivers test their argument (ADR 0116 addendum follow-up)
+
+A `String` or `Symbol` on the left of `<`, `<=`, `>`, `>=` now orders only
+against its own kind and raises a `type_error` for anything else. The test is
+the class's routing guard (`is_record(R, beamtalk_string, 2)` for a `String`,
+`is_atom(R)` and not `nil`/`true`/`false` for a `Symbol`), and the failing arm
+is a frame-free `erlang:error/1`. It runs inline for a proven `String`
+receiver (a literal, `self` in `String`) and in the `@primitive` bodies of
+`String` and `Symbol`, which every other receiver dispatches to. New rows
+11m (`"m" < b`), 11n (`a < b`, two untyped Strings, dispatch to `String>><`)
+and 11o (`#m < b`, dispatch to `Symbol>><`) were added and measured on both
+sides: `main` at `52539ed` against this change, repo dev builds, three runs
+per side. Full tables:
+`benchmarks/vs-elixir/results/bench-bt5213.md`.
+
+| Row | base ns (1 / 2 / 3) | after ns (1 / 2 / 3) | red / words, both sides |
+|---|---|---|---|
+| 11d `a > 0` | 7.95 / 8.50 / 8.02 | 7.96 / 8.00 / 7.93 | 0 / 0 |
+| 11e `a < 10` | 7.79 / 8.34 / 7.95 | 7.95 / 7.98 / 7.54 | 0 / 0 |
+| 11h `5 < b` | 7.89 / 7.55 / 7.99 | 7.69 / 7.99 / 7.85 | 0 / 0 |
+| 11i `a < b` untyped | 7.97 / 7.97 / 7.98 | 8.20 / 8.20 / 8.06 | 0 / 0 |
+| 11k `5 + b` (reference) | 9.49 / 9.53 / 8.90 | 9.09 / 9.20 / 9.11 | 0 / 0 |
+| 11m `"m" < b` | 16.4 / 15.2 / 15.1 | 15.2 / 15.3 / 15.0 | 0 / 0 |
+| 11n `a < b` Strings | 104 / 100 / 106 | 102 / 97.9 / 101 | 12 / 2 |
+| 11o `#m < b` | 98.7 / 98.3 / 99.5 | 108 / 96.6 / 102 | 9 / 2 |
+
+The gate holds: reductions and words are identical on every row, and every
+ns figure is inside the other side's spread apart from one outlier (after
+11o run 1). 11m, the row the inlined test lands on, is unchanged because the
+failing arm is `erlang:error/1`: a first version that raised through a
+runtime helper call measured 17.6 / 17.6 / 18.0 ns there, the cost of the
+stack frame a returning call gives the site (ADR 0116 § The failing arm).
+11n and 11o go through dispatch (~100 ns) either way; the extra guard in the
+primitive body is lost in it.
+
+### BT-5261: comparison guards test the `String` tag, not `is_binary`
+
+The inlined comparison guard took `is_binary` as its `String` test, but since
+BT-4170 a `String` is the tagged `{beamtalk_string, Bin}` term, so no
+`String` passed it. The unknown-receiver guard is now `is_number` alone: a
+raw `Binary` dispatches and raises `does_not_understand`. A declared
+`String` receiver is now tested with the `String` tag and runs inline, with
+the BT-5213 argument test. New row 11p (`a :: String < b :: String`)
+measures that path on both sides. The setup is the same as for BT-5213:
+`main` at `8088582` against this change, repo dev builds, three runs per
+side, alternating. Full tables:
+`benchmarks/vs-elixir/results/bench-bt5261.md`.
+
+| Row | base ns (1 / 2 / 3) | after ns (1 / 2 / 3) | red / words (base → after) |
+|---|---|---|---|
+| 11i `a < b` untyped | 9.28 / 7.78 / 7.18 | 8.04 / 7.96 / 7.51 | 0 / 0 → 0 / 0 |
+| 11n `a < b` Strings | 117 / 90.7 / 92.8 | 110 / 108 / 99.5 | 12 / 2 → 12 / 2 |
+| 11p `a :: String < b :: String` | 106 / 98.1 / 96.7 | 8.01 / 7.97 / 7.73 | 12 / 2 → 0 / 0 |
+
+The gate holds. 11i and 11n keep their reductions and words: 11i loses only
+the `is_binary` arm, which a number never reaches, and 11n's tagged Strings
+dispatched before and still do. Their ns stays within the spread both sides
+show (11n runs 90–117 ns either way). Rows 11d, 11e, 11h, 11k, 11m and 11o
+compile to the same code and measured the same. 11p is the gain: a declared
+`String` comparison went from a dispatch to `String>><` (~100 ns,
+12 reductions) to an inline test (~8 ns, 0 reductions).
+
 ## ADR 0153 baseline: class variables, before removal (BT-5145)
 
 The "before" run for removing `classState:` (epic BT-5144). It records what the class-variable snapshot before every compiled `on:do:`, `protect/1` in `Result tryDo:` and the class-variable input to the per-send class guard cost, so the "after" run (BT-5164, and the ADR 0153 Phase 3 gate) has something to compare against.
@@ -1962,3 +2043,39 @@ Full tables, the exact commands and the conditions are in [`benchmarks/vs-elixir
 | `beamtalk_result:tryDo/1`, block answers | direct timing, no benchmark row exists | n/a | n/a | 23.0 (bare `try`: 8.4) |
 
 The inventory that drives the removal is [`class-state-removal-inventory.md`](class-state-removal-inventory.md), a one-off file deleted by the last issue of the epic.
+
+## ADR 0153 after: class variables and cross-file extensions removed, and the guard read (BT-5164)
+
+The "after" run for the BT-5145 baseline above, measured with three runs interleaved against the baseline commit (`b464155e`) on the same host and build profile, versus `main` at `1e3755e`. Full tables and per-run numbers: [`benchmarks/vs-elixir/results/bench-bt5164-after.md`](../../benchmarks/vs-elixir/results/bench-bt5164-after.md). Reductions and words are exact; time on this 4-core cloud host is noisy (run to run ±10-30%), so read the time columns as ratios within one run; the time deltas on rows 3a-3c, 8a, 8b and e1 are inside that noise and only the reductions are firm.
+
+| Row | Operation | base red | main red | base ns | main ns |
+|---|---|--:|--:|--:|--:|
+| 3a-3c | class send, guarded direct call | 3.0 | 3.0 | 22 / 22 / 24 | 27 / 21 / 34 |
+| 3d | class in a variable | 24.1 | **31.0** | 660 | 746 |
+| 3e | inherited class method | 31.1 | 28.3 | 939 | **1516** |
+| 8a | `on: Error do:` without a raise | 5.0 | **3.0** | 65.3 | 64.6 |
+| 8b | `on: Error do:` with a raise | 99.2 | 95.2 | 2546 | 2462 |
+| e1 | dispatch `on: Error do:` | 5.0 | **3.0** | 67.9 | 74.6 |
+| `beamtalk_result:tryDo/1` over a bare `try` (noisy) | | n/a | n/a | 15.2 | 9.9 |
+
+- **What the removals saved.** The class-variable snapshot cost `on:do:` 2 reductions (5 → 3) and `Result tryDo:` at most a few ns on its success path (0.5-6 ns over three runs, not distinguishable from noise); `on:do:` time did not move beyond noise. The class-send rows 3a-3c have equal reductions (3.0) and their time is inconclusive (3c slower on main in all three runs of one harness, faster in the other); the guard is the same read.
+- **The guard read is still there and still dominant.** One `persistent_term:get` per class send (`'<Class> static calls'` or `'<Class> class'`), about 16-17 ns at the floor (BT-4987 said 15 ns, also a floor) of a 19-21 ns send: roughly 75-90%. Replacing it with `atomics:get` (21 ns) or `ets:lookup` (27 ns) would be slower. Removing it would leave a send of very roughly 3-5 ns (an estimate from two noisy figures), like Elixir's remote call. Conclusion (a): it can go in principle, but safely only with two owner decisions (a runtime fun shadowing a compiled selector; a `ClassSelf` that carries a pid), tracked in BT-5268 (spike, `needs-spec`). No guard code was changed.
+- **Regression found.** A class held in a variable (3d, 3e, c5) now reads the raw `runtime_fun` and ready flags per send instead of the derived flag: 3 reads instead of 2, 24 → 31 reductions on 3d, and 3e is +60% in time in all three runs (more than one extra read explains). Tracked in BT-5267, fixed below.
+- Rows 3f-3j and c4 no longer exist (they measured class variables and cross-file extensions); the old numbers stay in the baseline above and in the files under `benchmarks/vs-elixir/results/`.
+
+## Class-in-a-variable send back to two reads (BT-5267)
+
+The fix for the regression found in BT-5164. Three runs, interleaved: base `b464155e` (the BT-5145 baseline), `main` at `b66c683`, and the change. Full tables and per-run numbers: [`benchmarks/vs-elixir/results/bench-bt5267.md`](../../benchmarks/vs-elixir/results/bench-bt5267.md). Reductions, words and the read list are exact; time is noisy.
+
+| Row | Operation | base red | main red | change red | base words | main words | change words | base ns | main ns | change ns |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 3d | class in a variable | 24.1 | 31.0 | **24.0** | 42 | 46 | **41** | 620 | 711 | 584 |
+| 3e | inherited class method | 31.1 | 28.3 | **21.1** | 36 | 40 | **35** | 851 | 1429 | 876 |
+| 3e untraced (`VS_BENCH_NO_TRACE=1`) | | | | | | | | 477 | 388 | 356 |
+| c5 | dispatch, class in a variable | 24.0 | 31.1 | **24.0** | n/a | n/a | n/a | 307 | 331 | 318 |
+| 3a-3c, c1-c3 | guarded direct calls (control) | 3.0 | 3.0 | 3.0 | 0 | 0 | 0 | 19-26 | 20-28 | 19-24 |
+
+- **Reads.** `bench-dispatch keys c5` shows two `persistent_term` reads again: the owner memo's generation and the defining class's derived flag (`beamtalk_class_shadow_flags:body_route/2`, which owns the "ready and no `runtime_fun`" rule; `direct_call_ok/2` wraps it). Main read the generation and the two raw flags. A test pins the list (`beamtalk_class_in_caller_tests`, `class_in_variable_test_`).
+- **3e's time.** The vs-elixir harness traces garbage collection while it times a row, and on these rows that tracing is most of the time. Untraced, main's 3e was already faster than base's (388 vs 477 ns); traced, it rose to 1429 ns. The cause was allocation: `is_shadowed/1` built a `{beamtalk_class_shadow, runtime_fun, Class}` key tuple on every send (+4 words). The fix drops it, and the owner memo's key loses its leading tag (`{ClassPid, Selector}`, 2 words less per send). Traced 3e is back to 876 ns.
+- **Unchanged semantics.** A runtime fun still runs in the caller (BT-5161). A shadowed defining class takes the fun-store route after the derived flag misses: generation, derived flag, readiness, `runtime_fun` flag, then the fun store (one more read than main on that path, which also does an ETS lookup). Runtime-fun shadowing on an ancestor, `removeSelector:` and a hot reload each take effect between two sends of a class held in a variable (tests in `class_in_variable_test_`).
+

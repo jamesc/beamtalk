@@ -75,9 +75,11 @@ that the Behaviour/Class libraries can rely on.
     compiled_includes_selector/2,
     classCanUnderstandFromName/2,
     selectorProviderFromName/2,
+    overridesDoesNotUnderstandFromName/1,
     overridesCollectionSelectorFromName/1,
     speciesConstructionOverriddenFromName/2,
     speciesDependentThroughCollectionFromName/2,
+    foldsOverDoFromName/2,
     classFieldNames/1,
     classAllFieldNames/1,
     classAllFieldNamesByName/1,
@@ -392,6 +394,25 @@ selectorProviderFromName(ClassName, Selector) ->
         none
     ).
 
+-doc """
+Whether the class named ClassName answers an unknown message with a
+`doesNotUnderstand:args:` override (BT-5236): the first class on the chain that
+defines it is not `ProtoObject`, whose own definition is the default that raises.
+A stdlib forwarder (`TimeoutProxy`, `ErlangModule`) counts, as a user proxy does.
+""".
+-spec overridesDoesNotUnderstandFromName(atom()) -> boolean().
+overridesDoesNotUnderstandFromName(ClassName) ->
+    walk_hierarchy(
+        ClassName,
+        fun(CN, CPid, _Acc) ->
+            case defines_selector_locally(CN, CPid, 'doesNotUnderstand:args:') of
+                true -> {halt, CN =/= 'ProtoObject'};
+                false -> {cont, false}
+            end
+        end,
+        false
+    ).
+
 %% Does this exact class (not an ancestor) define `Selector`? The published
 %% local selector list answers it. A compiled value class's `has_method/1`
 %% delegates to its superclass's module, and `has_method_local/2` falls back to
@@ -500,6 +521,61 @@ speciesDependentThroughCollectionFromName(ClassName, Selector) ->
             fun(CN, _CPid, Acc) -> {cont, Acc orelse CN =:= 'Bag'} end,
             false
         ).
+
+-doc """
+Whether the stdlib's `Selector` on this class is a fold over `do:` (BT-5190),
+the only thing an in-place writing fold can stand in for: the class is a
+`Collection` (whose provisions are folds over `do:`), or its first definer of
+`Selector` on the chain is a stdlib trait provision such as `Enumerable`'s (a
+stdlib class that `uses: Enumerable`, `Ets`, included). A stdlib `Enumerable`
+user is trusted to answer a selector it defines natively as the `do:` fold does,
+as every stdlib class was before this check.
+A stdlib class that defines the selector natively and is neither, a `Stream`,
+answers something the fold cannot: a lazy `Stream` from `select:`, a
+short-circuit from `detect:`. Forcing it through `do:` never ends on an
+infinite stream and answers a List.
+BT-5263: `Stream inject:into:` is the exception. It is eager (it consumes the
+stream to answer one value), so the in-place fold answers what the pure send does
+on a finite stream. The fold drains the stream before the block runs, so an early
+`^` exit or a raise partway, or an infinite stream, differs from the pure send
+(which stops pulling); only `Stream` is exempt, as the one stdlib class known to
+be eager here.
+`beamtalk_collection:guard_species_rebuild/3` checks it for every receiver kind
+(BT-5770), map-backed or not, except a raw List (folded directly) and an Array
+or Set (rebuilt by `from_list_like/2`).
+""".
+-spec foldsOverDoFromName(atom(), atom()) -> boolean().
+foldsOverDoFromName('Stream', 'inject:into:') ->
+    true;
+foldsOverDoFromName(ClassName, Selector) ->
+    beamtalk_class_registry:inherits_from(ClassName, 'Collection') orelse
+        walk_hierarchy(
+            ClassName,
+            fun(CN, CPid, _Acc) ->
+                case defines_selector_locally(CN, CPid, Selector) of
+                    true ->
+                        Module = beamtalk_object_class:module_name_safe(CPid),
+                        {halt,
+                            is_stdlib_trait_provision(Module, Selector) orelse
+                                stdlib_uses_enumerable(Module)};
+                    false ->
+                        {cont, false}
+                end
+            end,
+            false
+        ).
+
+%% A stdlib class that `uses: Enumerable` (`Ets`): its `select:` and friends are
+%% the protocol's provisions flattened into its own stdlib module, which records
+%% no `stdlib_trait_methods` (a stdlib module's own methods all count as the
+%% stdlib's), so the `uses` key stands in.
+-spec stdlib_uses_enumerable(atom()) -> boolean().
+stdlib_uses_enumerable(Module) ->
+    is_stdlib_module_name(Module) andalso
+        case meta_for_module(Module) of
+            {ok, Meta} -> lists:member('Enumerable', maps:get(uses, Meta, []));
+            not_available -> false
+        end.
 
 %% Is the first definer of `Selector` on the chain a stdlib class's own method
 %% (`Collection`'s), rather than a stdlib trait's provision flattened into a
@@ -1340,6 +1416,16 @@ classRemoveFromSystemByName(ClassName) ->
     ok = beamtalk_refactor_support:require_class_capability(
         removeFromSystem, ClassName, <<"removeFromSystem">>
     ),
+    %% BT-5743: the whole removal, through dropping the stored source, holds
+    %% the class's workspace edit lock, so a method save or load of it runs
+    %% wholly before (and is removed) or after (and finds no class), never
+    %% re-installing the class after it was removed.
+    beamtalk_workspace_callback:with_class_edit_lock(ClassName, fun() ->
+        remove_from_system_locked(ClassName)
+    end).
+
+-spec remove_from_system_locked(atom()) -> 'nil'.
+remove_from_system_locked(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
             Error0 = beamtalk_error:new(class_not_found, ClassName),
@@ -1946,16 +2032,19 @@ Uses registered-name tricks to avoid a hard DDD dep from beamtalk_runtime →
 beamtalk_workspace (same pattern as stop_class_actors/1 and classReload/1).
 
   - beamtalk_workspace_meta has a known registered name — cast directly.
-  - beamtalk_repl_shells pg group — broadcast to all active REPL sessions.
+  - beamtalk_repl_shells pg group — broadcast to this node's REPL sessions.
+    Local members only (BT-5192): the group's default `pg` scope is synced
+    across connected nodes, and a class removed here is still loaded on a peer,
+    so a peer's shells must not drop it from their trackers.
 """.
 -spec publish_class_removed(atom(), atom()) -> ok.
 publish_class_removed(ClassName, Module) ->
     %% Workspace metadata cleanup.
     gen_server:cast(beamtalk_workspace_meta, {unregister_module, Module}),
-    %% REPL session tracker cleanup — broadcast to all joined session shells.
+    %% REPL session tracker cleanup — broadcast to this node's session shells.
     Shells =
         try
-            pg:get_members(beamtalk_repl_shells)
+            pg:get_local_members(beamtalk_repl_shells)
         catch
             _:_ -> []
         end,

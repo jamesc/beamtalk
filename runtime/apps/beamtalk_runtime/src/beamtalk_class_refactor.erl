@@ -53,6 +53,9 @@ and `selector_not_found_error/2` are exported only because method rename
 (`beamtalk_selector_refactor`) reuses the class-rename site-rewrite pipeline
 and the removal target/refusal helpers; they are not part of any
 Beamtalk-visible surface.
+
+`ensure_valid_class_name/2` is exported for the workspace `rename-class` op,
+which checks the new name before it turns it into an atom (BT-5728).
 """.
 
 -include("beamtalk.hrl").
@@ -69,6 +72,11 @@ Beamtalk-visible surface.
     %% `erlang:apply/3` indirection is needed) rather than duplicating its
     %% whereis/stop/purge sequence.
     install_class_rename/3,
+    %% The same revert's post-move rewrite and its partial-state error, so a
+    %% failure after the identity moved back is reported as the forward path
+    %% reports it (BT-5777).
+    rewrite_after_identity_move/4,
+    rename_partial_failure_error/3,
     classCompileSource/3,
     classTryCompileSource/3,
     classPrecheckCompileSource/3,
@@ -79,12 +87,12 @@ Beamtalk-visible surface.
     refuse_if_protocol_provided/4,
     removal_target/1,
     rewrite_class_sites/5,
-    selector_not_found_error/2
+    selector_not_found_error/2,
+    %% Shared with the workspace `rename-class` op (BT-5728).
+    ensure_valid_class_name/2,
+    %% The class-name rule, pinned to the compiler's by a shared fixture.
+    is_valid_class_name/1
 ]).
-
--ifdef(TEST).
--export([rewrite_after_identity_move/4]).
--endif.
 
 -doc """
 Remove `Selector` from the receiver, raising if it is not defined locally.
@@ -387,7 +395,7 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
 3. Stdlib/dependency refusal, reusing `capture_class_removal_snapshot/1`'s
    existing flushability classification (no new stdlib/dependency/dynamic
    detection logic — see that function's own doc). Still read-only.
-4. Site discovery (`discover_rename_sites/3`) — read-only: computes the
+4. Site discovery (`discover_rename_sites/4`) — read-only: computes the
    union of `referencesTo:`/`direct_subclasses/1` translated into
    `beamtalk_repl_loader_rewrite:rewrite_site()` maps, plus the class's own
    declaration-header span as the definition site.
@@ -396,12 +404,15 @@ complete), while a dynamic (`ClassBuilder`) class is allowed with
    install is what publishes the new pid, so `install_class_rename/3` only
    retires the old registry identity afterward. For a dynamic class, the
    two mutations are unrelated calls into different subsystems with no
-   shared rollback, so `do_rename_and_rewrite/7` validates the rewrite
+   shared rollback, so `do_rename_and_rewrite/5` validates the rewrite
    FIRST (`validate_class_sites/4`, non-mutating), moves the registry
    identity from `OldName` to `NewName` second (`install_class_rename/3` —
    see its own doc for the dynamic-vs-compiled split), and only then
-   performs the real rewrite — see `do_rename_and_rewrite/7`'s own doc for
-   why.
+   performs the real rewrite — see `do_rename_and_rewrite/5`'s own doc for
+   why. All three run holding the sites' class locks, so a lock refused
+   there (a busy class) moves nothing (BT-5777), and on the sites found
+   again under those locks (BT-5798). Once the identity has moved, every
+   failure of the rewrite is reported as a partial rename.
 6. Best-effort ChangeLog append (`log_class_rename/4`), mirroring
    `log_local_removal/3`'s placement — the rename is already live in memory
    by this point, so a logging failure must never surface to the caller.
@@ -441,12 +452,9 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
                 )
         end,
     ok = ensure_class_renamable(OldName, Classification),
+    ok = ensure_valid_class_name(OldName, NewName),
     NewNameBin = atom_to_binary(NewName, utf8),
-    {DefinitionSite, ReferenceSites} =
-        discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
-    do_rename_and_rewrite(
-        OldName, OldNameBin, NewName, NewNameBin, DefinitionSite, ReferenceSites, Classification
-    ).
+    do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification).
 
 %% Ordering for a DYNAMIC class differs from an ordinary one (review
 %% feedback on PR #3523): a dynamic class's registry-identity move
@@ -478,40 +486,58 @@ classRenameTo(Self, NewName) when is_atom(NewName) ->
 %% reference sites) is what installs the new pid — there is no separate
 %% identity-move step to reorder, so the original
 %% site-rewrite-then-retire-old-identity order stands.
--spec do_rename_and_rewrite(
-    atom(), binary(), atom(), binary(), map() | undefined, [map()], map()
-) -> #beamtalk_object{}.
+-spec do_rename_and_rewrite(atom(), binary(), atom(), binary(), map()) -> #beamtalk_object{}.
 do_rename_and_rewrite(
     OldName,
     OldNameBin,
     NewName,
     NewNameBin,
-    DefinitionSite,
-    ReferenceSites,
     #{not_flushable_reason := <<"dynamic">>} = Classification
 ) ->
-    case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
-        ok ->
-            NewPid = install_class_rename(OldName, NewName, Classification),
-            case
-                rewrite_after_identity_move(
-                    OldName, DefinitionSite, ReferenceSites, Classification
-                )
-            of
-                {ok, RewriteResult} ->
-                    log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult),
-                    beamtalk_class_registry:class_object_from_pid(NewPid);
+    %% The sites' classes are locked around all three steps (BT-5777): a lock
+    %% the rewrite could not take in order (this rename running inside another
+    %% edit) is then refused here, before the identity moves, as the
+    %% workspace's "nothing changed, try again" busy error. Taken only by the
+    %% rewrite, it was refused after the move and reported as a partial rename.
+    %% The sites are found again under those locks (BT-5798): a class that
+    %% gained a reference to `OldName` while the rename waited for them is
+    %% locked and rewritten too. (A reference added to a class outside the
+    %% held set after that last discovery is not seen: the same residual
+    %% window the protocol fan-out has, `held_fanout_targets/2`.)
+    beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+        fun() ->
+            {DefinitionSite, ReferenceSites} =
+                Sites =
+                discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
+            {site_classes(DefinitionSite, ReferenceSites), Sites}
+        end,
+        fun({DefinitionSite, ReferenceSites}) ->
+            case validate_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
+                ok ->
+                    NewPid = install_class_rename(OldName, NewName, Classification),
+                    case
+                        rewrite_after_identity_move(
+                            OldName, DefinitionSite, ReferenceSites, Classification
+                        )
+                    of
+                        {ok, RewriteResult} ->
+                            log_class_rename(
+                                OldNameBin, NewNameBin, Classification, RewriteResult
+                            ),
+                            beamtalk_class_registry:class_object_from_pid(NewPid);
+                        {error, Reason} ->
+                            beamtalk_error:raise(
+                                rename_partial_failure_error(OldName, NewName, Reason)
+                            )
+                    end;
                 {error, Reason} ->
-                    beamtalk_error:raise(
-                        rename_partial_failure_error(OldName, NewName, Reason)
-                    )
-            end;
-        {error, Reason} ->
-            beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
-    end;
-do_rename_and_rewrite(
-    OldName, OldNameBin, NewName, NewNameBin, DefinitionSite, ReferenceSites, Classification
-) ->
+                    beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
+            end
+        end
+    );
+do_rename_and_rewrite(OldName, OldNameBin, NewName, NewNameBin, Classification) ->
+    {DefinitionSite, ReferenceSites} =
+        discover_rename_sites(OldName, OldNameBin, NewNameBin, Classification),
     case rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, Classification) of
         {ok, RewriteResult} ->
             NewPid = install_class_rename(OldName, NewName, Classification),
@@ -520,6 +546,61 @@ do_rename_and_rewrite(
         {error, Reason} ->
             beamtalk_error:raise(rename_rewrite_failed_error(OldName, Reason))
     end.
+
+%% The classes a rename's sites belong to: the ones whose locks it holds.
+-spec site_classes(map() | undefined, [map()]) -> [binary()].
+site_classes(DefinitionSite, ReferenceSites) ->
+    [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]].
+
+%% BT-5728: the new name is spliced into source (the declaration header, every
+%% subclass header and reference site), so a name that is not a class name
+%% could add code. `is_valid_class_name/1` decides
+%% (the compiler's rule, pinned by a shared fixture), with no compiler needed,
+%% after the workspace classification and before any side effect. The
+%% workspace `rename-class` op calls this with the new name as a binary, before
+%% making its atom, so a name that fails this check creates no atom.
+-spec ensure_valid_class_name(atom(), atom() | binary()) -> ok.
+ensure_valid_class_name(OldName, NewName) ->
+    case is_valid_class_name(NewName) of
+        true ->
+            ok;
+        false ->
+            NewNameBin =
+                case is_atom(NewName) of
+                    true -> atom_to_binary(NewName, utf8);
+                    false -> NewName
+                end,
+            beamtalk_error:raise(
+                beamtalk_refactor_support:invalid_new_name_error(
+                    OldName,
+                    'renameTo:',
+                    iolist_to_binary([<<"'">>, NewNameBin, <<"' is not a class name">>]),
+                    <<"A class name starts with an uppercase letter, then letters, digits or underscores.">>
+                )
+            )
+    end.
+
+%% BT-5728: whether `Name` is a class name: an ASCII uppercase letter, then
+%% ASCII letters, digits or underscores. This is the compiler's
+%% `beamtalk_core::source_analysis::is_valid_class_name` (which MCP and LSP
+%% use); `class_name_conformance.json` pins the two together, read by
+%% `beamtalk_class_refactor_tests` and by that Rust function's tests. It is
+%% checked here rather than through the compiler port so `renameTo:` works
+%% where no compiler server runs (`beamtalk test`, a dynamic class).
+-spec is_valid_class_name(atom() | binary()) -> boolean().
+is_valid_class_name(Name) when is_atom(Name) ->
+    is_valid_class_name(atom_to_binary(Name, utf8));
+is_valid_class_name(<<First, Rest/binary>>) when First >= $A, First =< $Z ->
+    lists:all(fun is_class_name_char/1, binary_to_list(Rest));
+is_valid_class_name(_) ->
+    false.
+
+-spec is_class_name_char(byte()) -> boolean().
+is_class_name_char(C) when C >= $a, C =< $z -> true;
+is_class_name_char(C) when C >= $A, C =< $Z -> true;
+is_class_name_char(C) when C >= $0, C =< $9 -> true;
+is_class_name_char($_) -> true;
+is_class_name_char(_) -> false.
 
 %% Collision refusal (ADR 0114 § Decision): `renameTo: #Existing` when
 %% `Existing` already names a loaded class raises rather than silently
@@ -598,7 +679,7 @@ rename_rewrite_failed_error(OldName, Reason) ->
     ).
 
 %% A dynamic class's identity move committed AFTER `validate_class_sites/4`
-%% already passed, yet the real rewrite still failed (`do_rename_and_rewrite/7`'s
+%% already passed, yet the real rewrite still failed (`do_rename_and_rewrite/5`'s
 %% own doc names this the same already-accepted residual risk
 %% `rewrite_sites/2`'s `partial_install_failure` case describes — no
 %% cross-gen-server rollback). Deliberately a distinct error from
@@ -611,11 +692,19 @@ rename_partial_failure_error(OldName, NewName, Reason) ->
         io_lib:format(
             "Renamed ~tp to ~tp, but rewriting its reference sites failed after "
             "validation passed (partial state — the class's own identity has "
-            "already moved; investigate before retrying): ~tp",
-            [OldName, NewName, Reason]
+            "already moved; investigate before retrying): ~ts",
+            [OldName, NewName, reason_text(Reason)]
         )
     ),
     beamtalk_error:with_message(Error0, Msg).
+
+%% `Reason` as text for a message: a structured error's own message (a busy
+%% class, BT-5749), anything else printed as a term.
+-spec reason_text(term()) -> unicode:chardata().
+reason_text(#beamtalk_error{message = {beamtalk_string, Message}}) when is_binary(Message) ->
+    Message;
+reason_text(Reason) ->
+    io_lib:format("~tp", [Reason]).
 
 %% Full site list: the union of `referencesTo:`/`direct_subclasses/1`
 %% translated into `rewrite_site()` maps, plus the class's own declaration
@@ -884,7 +973,14 @@ rewrite_class_sites(OldName, DefinitionSite, ReferenceSites, _Classification, Se
 %% workspace stopped between validation and this rewrite) must not escape as
 %% a bare raise: it is reported as `{error, workspace_unavailable}` so the
 %% caller raises `rename_partial_failure_error/3`, which tells the user the
-%% class HAS been renamed but its reference sites were not rewritten.
+%% class HAS been renamed but its reference sites were not rewritten. So is
+%% every other exception the rewrite raises (BT-5798): a raw
+%% `{class_lock_busy, _}` (a lock refused once the sites' locks are held, a
+%% class the rewrite could not know in advance, BT-5777), a structured error,
+%% or a crash (an `error` or `exit`; a `throw` is control flow and passes on).
+%% The identity has moved, so none of them may escape as if nothing changed.
+%% A crash is logged with its stack for the investigation the partial-state
+%% error asks for.
 -spec rewrite_after_identity_move(atom(), map() | undefined, [map()], map()) ->
     {ok, map()} | {error, term()}.
 rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classification) ->
@@ -893,14 +989,32 @@ rewrite_after_identity_move(OldName, DefinitionSite, ReferenceSites, Classificat
         Result -> Result
     catch
         error:#{error := #beamtalk_error{kind = no_workspace}} ->
-            {error, workspace_unavailable}
+            {error, workspace_unavailable};
+        error:{class_lock_busy, _} = Busy ->
+            {error, Busy};
+        error:#{error := #beamtalk_error{} = Error} ->
+            {error, Error};
+        Class:Reason:Stack when Class =:= error; Class =:= exit ->
+            ?LOG_ERROR(
+                "Rename of ~tp: the reference-site rewrite crashed after the class's "
+                "identity moved",
+                [OldName],
+                #{
+                    domain => [beamtalk, runtime],
+                    class => OldName,
+                    kind => Class,
+                    reason => Reason,
+                    stacktrace => Stack
+                }
+            ),
+            {error, {Class, Reason}}
     end.
 
 %% `rewrite_class_sites/4`'s own non-mutating validation half — same shape
 %% and same trivial-success shortcut for a freestanding dynamic class with
 %% nothing to rewrite, but reporting `ok`/`{error, _}` rather than
 %% `{ok, map()}`/`{error, _}` since there is no install result to return.
-%% Used by `do_rename_and_rewrite/7`'s dynamic-class branch to confirm the
+%% Used by `do_rename_and_rewrite/5`'s dynamic-class branch to confirm the
 %% reference-site rewrite WOULD succeed before committing the separate,
 %% unrelated registry-identity move — see that function's own doc for why.
 -spec validate_class_sites(atom(), map() | undefined, [map()], map()) ->
@@ -1022,15 +1136,28 @@ log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult) ->
 %% understood and executed; only its *argument* had nothing to act on. Carries
 %% a hint pointing at the discovery/escape-hatch methods a caller most likely
 %% wants next.
--spec selector_not_found_error(#beamtalk_object{}, atom()) -> #beamtalk_error{}.
+%%
+%% `Selector` may be a binary with no atom (BT-5728: the `remove-method` /
+%% `rename-method` ops refuse a selector no method could be named by without
+%% creating an atom for it); the error then carries no selector field.
+-spec selector_not_found_error(#beamtalk_object{}, atom() | binary()) -> #beamtalk_error{}.
 selector_not_found_error(Self, Selector) ->
     ClassPid = erlang:element(4, Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    Error0 = beamtalk_error:new(selector_not_found, ClassName, Selector),
+    {Error0, SelectorBin} =
+        case is_atom(Selector) of
+            true ->
+                {
+                    beamtalk_error:new(selector_not_found, ClassName, Selector),
+                    atom_to_binary(Selector, utf8)
+                };
+            false ->
+                {beamtalk_error:new(selector_not_found, ClassName), Selector}
+        end,
     Msg = iolist_to_binary([
         atom_to_binary(ClassName, utf8),
         <<" does not define #">>,
-        atom_to_binary(Selector, utf8),
+        SelectorBin,
         <<" locally">>
     ]),
     Error1 = beamtalk_error:with_message(Error0, Msg),

@@ -29,9 +29,12 @@ removal) forward there.
     emit_rewrite_change_entry/2,
     capture_class_removal_snapshot/1,
     emit_remove_class_change_entry/4,
-    report_late_hot_reload_failure/3
+    report_late_hot_reload_failure/3,
+    with_class_edit_lock/2,
+    with_discovered_classes_edit_lock/2
 ]).
 
+-include_lib("kernel/include/logger.hrl").
 -include("beamtalk_repl_loader.hrl").
 
 -spec reload_class_file(string(), atom()) -> {ok, [map()]} | {error, term()}.
@@ -100,3 +103,41 @@ report_late_hot_reload_failure(ModuleName, Pid, {error, {left_suspended, _}} = F
     beamtalk_repl_loader_activate:report_late_suspended(ModuleName, Pid, Failure);
 report_late_hot_reload_failure(_ModuleName, _Pid, _Failure) ->
     ok.
+
+-spec with_class_edit_lock(atom(), fun(() -> T)) -> T.
+with_class_edit_lock(ClassName, Fun) ->
+    %% A caller already holding a class lock gets `with_available/2` semantics,
+    %% which raise rather than wait for a lock it cannot take in order: answer
+    %% that as the structured error the loader gives for it.
+    try
+        beamtalk_repl_loader_support:with_module_classes_locked([ClassName], fun() ->
+            Result = Fun(),
+            %% The runtime drops a removed class's stored source with a cast to
+            %% `beamtalk_workspace_meta`. A call from this same process is served
+            %% after that cast, so the drop has landed before the lock is released
+            %% and the next edit of the class reads the source as gone. It only
+            %% orders the drop: a slow server must not fail the edit that ran.
+            try
+                beamtalk_workspace_meta:get_class_source(
+                    beamtalk_workspace_class_lock:key(ClassName)
+                )
+            catch
+                exit:Reason ->
+                    ?LOG_WARNING("Class edit lock: could not confirm the stored-source update", #{
+                        domain => [beamtalk, runtime], class => ClassName, reason => Reason
+                    })
+            end,
+            Result
+        end)
+    catch
+        error:{class_lock_busy, Key} ->
+            beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))
+    end.
+
+-spec with_discovered_classes_edit_lock(
+    fun(() -> {[atom() | binary()], P}), fun((P) -> T)
+) -> T.
+with_discovered_classes_edit_lock(Discover, Fun) ->
+    beamtalk_repl_loader_support:with_discovered_module_classes_locked(
+        Discover, Fun, fun beamtalk_error:raise/1
+    ).

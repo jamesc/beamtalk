@@ -165,7 +165,7 @@ impl CoreErlangGenerator {
         // BT-3493: the RHS is itself a field write (`r := (self.x :=
         // ...)`, at any parenthesization depth) — hybrid/direct-params mode
         // threads a field write through `lower_field_assignment_bind`'s
-        // own class-var/hybrid-mutated-field/plain dispatch (the SAME
+        // own hybrid-mutated-field/plain dispatch (the SAME
         // producer this loop's own bare `self.field := ...` statements
         // already lower through), never through this function's generic
         // `expression_doc` compile below, which has no way to fold that

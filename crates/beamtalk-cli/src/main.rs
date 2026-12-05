@@ -68,6 +68,11 @@ enum Command {
         #[arg(long, value_name = "ClassName selector")]
         entry: Option<String>,
 
+        /// Output format: `json` prints one JSON document (diagnostics and a
+        /// summary) on stdout; human output stays on stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
+
         /// Output filename for `--escript` (defaults to the package name)
         #[arg(short = 'o', long)]
         output: Option<String>,
@@ -257,12 +262,12 @@ enum Command {
     /// diagnostics `beamtalk build` emits for those phases.
     ///
     /// Runs build's setup (environment, dependency resolution, analysis).
-    /// Does not emit bytecode: no `.core`/`.beam` files are written, the
-    /// package's own native Erlang sources are not compiled, the
-    /// post-codegen verifier does not run, and no OTP packaging (`.app`
-    /// file, corpus) is produced. FFI and native-module checks see only
-    /// already-built artifacts, and a passing check does not guarantee
-    /// `beamtalk build` succeeds.
+    /// Does not emit bytecode: no `.core`/`.beam` files are written for
+    /// Beamtalk sources, the post-codegen verifier does not run, and no OTP
+    /// packaging (`.app` file, corpus) is produced. The package's own
+    /// `native/*.erl` is compiled first so its `-spec`s type FFI calls the
+    /// same on a clean tree as after a build; a passing check still does not
+    /// guarantee `beamtalk build` succeeds.
     Check {
         /// Source file or directory to check
         #[arg(default_value = ".")]
@@ -270,6 +275,11 @@ enum Command {
 
         #[command(flatten)]
         warnings: commands::WarningFlags,
+
+        /// Output format: `json` prints one JSON document (diagnostics and a
+        /// summary) on stdout; human output stays on stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
     },
 
     /// Format Beamtalk source files in-place
@@ -277,10 +287,6 @@ enum Command {
         /// Source files or directories to format
         #[arg(default_value = ".")]
         paths: Vec<String>,
-
-        /// Use `beamtalk fmt-check` instead
-        #[arg(long, hide = true)]
-        check: bool,
     },
 
     /// Check Beamtalk source formatting without modifying files
@@ -375,9 +381,10 @@ enum Command {
         #[arg(long)]
         raw_mfa: bool,
 
-        /// Deprecated alias for `--raw-mfa`
-        #[arg(long, hide = true)]
-        full_traces: bool,
+        /// Output format: `json` prints one JSON document (per-test results
+        /// and a summary) on stdout; the human report moves to stderr
+        #[arg(long, default_value = "text")]
+        format: commands::OutputFormat,
     },
 
     /// Check environment setup (Erlang, runtime, stdlib)
@@ -385,6 +392,12 @@ enum Command {
         /// Include developer toolchain checks (rebar3, just, rustc)
         #[arg(long)]
         dev: bool,
+    },
+
+    /// Refresh or check the generated part of AGENTS.md and copilot-instructions.md
+    Agents {
+        #[command(subcommand)]
+        action: commands::agents::AgentsCommand,
     },
 
     /// Manage package dependencies (add, list, update)
@@ -522,6 +535,22 @@ const VERBOSE_TRACING_TARGETS: &[&str] = &[
     "beamtalk_workspace",
 ];
 
+/// Options for the top-level error report handler.
+///
+/// `wrap_lines` is whether stderr is a terminal. When it is not (a pipe, a
+/// log file, CI, a test harness), messages are not wrapped: miette's default
+/// 80-column wrap splits long paths mid-word and breaks phrases across `│`
+/// gutters, so a caller matching the message (`Invalid package name '<name>'`,
+/// `refusing to use it`, the full `--output <path>`) could not
+/// (BT-5472, BT-5493, BT-5494). On a terminal the output is unchanged.
+fn error_handler_opts(wrap_lines: bool) -> miette::MietteHandlerOpts {
+    miette::MietteHandlerOpts::new()
+        .terminal_links(true)
+        .unicode(true)
+        .context_lines(3)
+        .wrap_lines(wrap_lines)
+}
+
 /// The `EnvFilter` directive for `-v` (`debug`) and `-vv` (`trace`).
 fn verbose_filter_directive(verbose: u8) -> String {
     let level = if verbose == 1 { "debug" } else { "trace" };
@@ -533,6 +562,11 @@ fn verbose_filter_directive(verbose: u8) -> String {
 }
 
 fn main() {
+    // BT-5376: before anything can spawn a child — on Windows a detached
+    // workspace node would otherwise inherit a caller's stdout/stderr pipes
+    // and keep them open after we exit, so the caller never sees EOF.
+    beamtalk_process::std_handles::disinherit_startup_handles();
+
     let result = std::thread::Builder::new()
         .stack_size(STACK_SIZE)
         .spawn(run)
@@ -581,12 +615,25 @@ fn sysroot_from_exe_path_or_fallback(exe: &std::path::Path) -> PathBuf {
 
 /// CLI entry point: parse arguments and dispatch to the appropriate subcommand.
 fn run() -> Result<()> {
+    let stderr_is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    // Install miette's fancy error handler before the first fallible return,
+    // so every error this function reports is rendered by it.
+    miette::set_hook(Box::new(move |_| {
+        Box::new(error_handler_opts(stderr_is_tty).build())
+    }))?;
+
     let cli = Cli::parse();
 
     if cli.print_sysroot {
         println!("{}", compute_sysroot().display());
         return Ok(());
     }
+
+    // A dependency manifest's ignored keys are a user-visible warning on a
+    // default run, not only a `-v` trace (BT-5785, docs/beamtalk-packages.md).
+    beamtalk_package::manifest::set_manifest_warning_sink(|message| {
+        eprintln!("warning: {message}");
+    });
 
     let Some(command) = cli.command else {
         miette::bail!("no subcommand provided. Run `beamtalk --help` for usage.");
@@ -606,19 +653,12 @@ fn run() -> Result<()> {
 
         let _ = tracing_subscriber::fmt()
             .with_env_filter(env_filter)
+            // Diagnostics go to stderr; stdout is program output and machine
+            // formats only (ADR 0154 § 5, BT-5371).
+            .with_writer(std::io::stderr)
+            .with_ansi(stderr_is_tty)
             .try_init();
     }
-
-    // Install miette's fancy error handler
-    miette::set_hook(Box::new(|_| {
-        Box::new(
-            miette::MietteHandlerOpts::new()
-                .terminal_links(true)
-                .unicode(true)
-                .context_lines(3)
-                .build(),
-        )
-    }))?;
 
     dispatch_command(command)
 }
@@ -627,7 +667,7 @@ fn run() -> Result<()> {
 ///
 /// Split out from [`run`] so the argument-validation branches that
 /// don't touch the filesystem or spawn subprocesses (e.g. `--entry`/`-o`
-/// without `--escript`, `fmt --check`) are unit-testable without going
+/// without `--escript`) are unit-testable without going
 /// through `Cli::parse()`/tracing/miette setup.
 #[expect(
     clippy::too_many_lines,
@@ -643,6 +683,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             force,
             escript,
             entry,
+            format,
             output,
         } => {
             let options = beamtalk_core::CompilerOptions {
@@ -650,6 +691,9 @@ fn dispatch_command(command: Command) -> Result<()> {
                 allow_primitives,
                 ..warnings.compiler_options()
             };
+            if escript && format == commands::OutputFormat::Json {
+                miette::bail!("`--format json` is not supported with `--escript`");
+            }
             if escript {
                 let project_root = camino::Utf8PathBuf::from(&path);
                 commands::escript::build_escript(
@@ -666,7 +710,12 @@ fn dispatch_command(command: Command) -> Result<()> {
                          Did you mean: beamtalk build --escript --entry \"ClassName selector\" -o <name>?"
                     );
                 }
-                commands::build::build(&path, &options, force)
+                match format {
+                    commands::OutputFormat::Text => commands::build::build(&path, &options, force),
+                    commands::OutputFormat::Json => {
+                        commands::build::build_json(&path, &options, force)
+                    }
+                }
             }
         }
         Command::Release {
@@ -736,17 +785,19 @@ fn dispatch_command(command: Command) -> Result<()> {
             confirm_network,
             &log_level,
         ),
-        Command::Check { path, warnings } => {
-            commands::check::run_check(&path, &warnings.compiler_options())
-        }
-        Command::Fmt { paths, check } => {
-            if check {
-                miette::bail!(
-                    "`beamtalk fmt --check` is not supported. Use `beamtalk fmt-check` instead."
-                );
+        Command::Check {
+            path,
+            warnings,
+            format,
+        } => match format {
+            commands::OutputFormat::Text => {
+                commands::check::run_check(&path, &warnings.compiler_options())
             }
-            commands::fmt::run_fmt(&paths, false)
-        }
+            commands::OutputFormat::Json => {
+                commands::check::run_check_json(&path, &warnings.compiler_options())
+            }
+        },
+        Command::Fmt { paths } => commands::fmt::run_fmt(&paths, false),
         Command::FmtCheck { paths } => commands::fmt::run_fmt(&paths, true),
         Command::Lint {
             path,
@@ -767,19 +818,15 @@ fn dispatch_command(command: Command) -> Result<()> {
             jobs,
             quiet,
             raw_mfa,
-            full_traces,
-        } => {
-            if full_traces {
-                eprintln!("warning: `--full-traces` is deprecated; use `--raw-mfa`");
-            }
-            commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa || full_traces)
-        }
+            format,
+        } => commands::test::run_tests(&path, warnings, jobs, quiet, raw_mfa, format),
         Command::Generate { action } => commands::generate::cli::run(action),
         Command::Deps { action } => commands::deps::cli::run(action),
         Command::Version { args } => commands::version::run(&args),
         Command::Publish { dry_run } => commands::publish::run(dry_run),
         Command::Registry { action } => commands::registry::cli::run(action),
         Command::Doctor { dev } => commands::doctor::run(dev),
+        Command::Agents { action } => commands::agents::run(&action),
         Command::Doc {
             path,
             output,
@@ -887,6 +934,7 @@ mod tests {
             warnings: commands::WarningFlags::default(),
             force: false,
             escript: false,
+            format: commands::OutputFormat::Text,
             entry: Some("Greeter main:".to_string()),
             output: None,
         })
@@ -906,6 +954,7 @@ mod tests {
             warnings: commands::WarningFlags::default(),
             force: false,
             escript: false,
+            format: commands::OutputFormat::Text,
             entry: None,
             output: Some("out".to_string()),
         })
@@ -917,22 +966,13 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_fmt_check_true_rejects_with_hint() {
-        let err = dispatch_command(Command::Fmt {
-            paths: vec![".".to_string()],
-            check: true,
-        })
-        .unwrap_err();
-        assert!(err.to_string().contains("beamtalk fmt-check"), "got: {err}");
-    }
-
-    #[test]
     fn dispatch_check_on_missing_path_errors() {
         // `beamtalk check` runs the real checker: a nonexistent path fails
         // during source discovery without touching anything else.
         let err = dispatch_command(Command::Check {
             path: "/nonexistent-beamtalk-check-path".to_string(),
             warnings: commands::WarningFlags::default(),
+            format: commands::OutputFormat::Text,
         })
         .unwrap_err();
         assert!(err.to_string().contains("does not exist"), "got: {err}");
@@ -975,11 +1015,19 @@ mod tests {
     }
 
     #[test]
-    fn cli_fmt_check_flag_is_hidden_but_parses() {
-        let cli = Cli::try_parse_from(["beamtalk", "fmt", "--check"]).expect("parses");
-        match cli.command {
-            Some(Command::Fmt { check, .. }) => assert!(check),
-            other => panic!("expected Fmt command, got {other:?}"),
+    fn retired_fmt_check_and_full_traces_flags_are_rejected() {
+        // BT-5196: the hidden `fmt --check` stub and the `--full-traces`
+        // alias were removed; clap now rejects both as unknown arguments.
+        for args in [
+            ["beamtalk", "fmt", "--check"],
+            ["beamtalk", "test", "--full-traces"],
+        ] {
+            let err = Cli::try_parse_from(args).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::UnknownArgument,
+                "{args:?}: {err}"
+            );
         }
     }
 }

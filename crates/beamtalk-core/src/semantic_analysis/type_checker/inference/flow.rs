@@ -11,7 +11,9 @@
 //! `ifTrue:`/`ifFalse:` guard (ADR 0068 Phase 1g), and the `Never`/divergence
 //! detection ([`Self::block_diverges`]) that narrowing depends on.
 
-use crate::ast::{Expression, MatchArm, MessageSelector, Pattern, WellKnownSelector};
+use crate::ast::{
+    Expression, MapPatternDefault, MatchArm, MessageSelector, Pattern, WellKnownSelector,
+};
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -49,21 +51,27 @@ impl TypeChecker {
         }
     }
 
-    /// Bind the variables of a destructuring assignment, typing flat tuple
-    /// patterns from the right-hand side's positional type (BT-4487).
+    /// Bind the variables of a destructuring assignment from the right-hand
+    /// side's type (BT-4487, BT-5351).
     ///
-    /// A plain-variable element of a `{a, b}` pattern is typed like
-    /// `t at: i` would be (see `infer_literal_index_tuple_at`), except that an
-    /// `Object`, `Dynamic` or unresolved-generic position binds as
-    /// `Dynamic(Unknown)`: `Object` is never a useful typed-send target.
+    /// Every plain variable is typed by the one position walk
+    /// (`narrow_in_position`), at any depth: a tuple element is typed like
+    /// `t at: i` would be (see `infer_literal_index_tuple_at`), a list element
+    /// is `T` and a list tail `List(T)` over a `List(T)`, a map value takes its
+    /// shape type as is (`Object` included, ADR 0147), and a `Result`
+    /// `ok:`/`error:` slot its payload type. Any other `Object`, `Dynamic`,
+    /// unresolved-generic or unknown position binds as `Dynamic(Unknown)`:
+    /// `Object` is never a useful typed-send target.
     ///
     /// `Nil` is dropped from the right-hand side (a nil value raises
-    /// `#pattern_mismatch`). The result must be a `Tuple(..)` whose arity
-    /// equals the pattern's, or a union whose every member is one; element
-    /// types are then the per-position union. Anything else (bare `Tuple`,
-    /// arity mismatch, mixed union, non-tuple patterns) falls back to
-    /// [`Self::bind_pattern_vars`]. Wildcard and literal elements bind nothing.
+    /// `#pattern_mismatch`). A tuple position needs a `Tuple(..)` of the
+    /// pattern's arity, or a union whose every member is one (the element type
+    /// is then the per-position union); otherwise its variables stay
+    /// `Dynamic`, as [`Self::bind_pattern_vars`] left them. Wildcard and
+    /// literal elements bind nothing, and `x :: T` is left to
+    /// `bind_annotated_destructure_vars`.
     pub(in crate::semantic_analysis::type_checker) fn bind_destructure_vars(
+        &mut self,
         pattern: &Pattern,
         value_ty: &InferredType,
         hierarchy: &ClassHierarchy,
@@ -72,22 +80,373 @@ impl TypeChecker {
         // Variables are bound by the fallback first so every name is
         // defined; typed positions then overwrite their entry.
         Self::bind_pattern_vars(pattern, env);
-        let Pattern::Tuple { elements, .. } = pattern else {
+        // BT-5351: one position walk types every plain variable (tuple,
+        // list, map value, `Result` payload); `x :: T` is left to
+        // `bind_annotated_destructure_vars`.
+        self.narrow_in_position(pattern, Some(value_ty), false, hierarchy, env);
+    }
+
+    /// Apply `x :: T` annotations in a destructuring pattern (BT-5284).
+    ///
+    /// The annotation is the declared type of the local and wins over any
+    /// inferred position type, exactly as in `x :: T := expr`. It is trusted,
+    /// not tested at runtime. For a tuple position whose type is known, an
+    /// incompatible annotation draws the same assignment-mismatch warning as
+    /// `x :: T := expr`.
+    pub(in crate::semantic_analysis::type_checker) fn bind_annotated_destructure_vars(
+        &mut self,
+        pattern: &Pattern,
+        value_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+    ) {
+        let positions = match pattern {
+            Pattern::Tuple { elements, .. } => {
+                Self::tuple_positions(&Self::non_nil_type(value_ty), elements.len())
+            }
+            _ => None,
+        };
+        let mut annotated: Vec<(
+            &crate::ast::Identifier,
+            &crate::ast::Identifier,
+            Option<InferredType>,
+        )> = Vec::new();
+        Self::collect_type_patterns(pattern, &mut |binding, class, idx| {
+            let position = match (idx, &positions) {
+                (Some(i), Some(p)) => p.get(i).cloned(),
+                _ => None,
+            };
+            annotated.push((binding, class, position));
+        });
+        for (binding, class, position) in annotated {
+            // Resolve like `x :: T := expr` (aliases, protocols, hot-reload
+            // alias dependencies), not as a bare class name.
+            let declared = self.resolve_pattern_class(class);
+            if let Some(position) = position
+                && let Some(mismatch) = Self::detect_assignment_type_mismatch(
+                    &position,
+                    &declared,
+                    hierarchy,
+                    self.protocol_registry.as_deref(),
+                )
+            {
+                self.emit_assignment_type_mismatch(&mismatch, binding.span.merge(class.span));
+            }
+            env.set_local(binding.name.clone(), declared);
+        }
+    }
+
+    /// Widen the bindings of a top-level map pattern's optional keys
+    /// (ADR 0155), once every other rule has typed them: an absent key binds
+    /// the default `D`, or `nil`, so a binding of type `T` becomes `T | D`
+    /// or `T | Nil`. A `Dynamic` binding stays `Dynamic`. A key that no
+    /// closed shape of the scrutinee names is always absent and binds exactly
+    /// `D` (or `Nil`). A default that does not fit the pair's `x :: T` draws
+    /// a warning.
+    pub(in crate::semantic_analysis::type_checker) fn widen_optional_map_key_types(
+        &mut self,
+        pattern: &Pattern,
+        scrutinee_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+    ) {
+        let Pattern::Map { pairs, .. } = pattern else {
             return;
         };
-        let Some(positions) = Self::tuple_positions(&Self::non_nil_type(value_ty), elements.len())
-        else {
+        for pair in pairs.iter().filter(|p| p.is_optional()) {
+            let default_ty = pair.default.as_ref().map(|(d, _)| match d {
+                MapPatternDefault::Literal(lit) => Self::infer_literal(lit),
+                MapPatternDefault::Nil => {
+                    InferredType::known(WellKnownClass::UndefinedObject.as_str())
+                }
+                MapPatternDefault::True | MapPatternDefault::False => {
+                    InferredType::known(WellKnownClass::Boolean.as_str())
+                }
+                MapPatternDefault::EmptyMap => InferredType::known("Dictionary"),
+            });
+            if let (Pattern::Type { class, .. }, Some((_, span)), Some(d)) =
+                (&pair.value, &pair.default, &default_ty)
+            {
+                let declared = self.resolve_pattern_class(class);
+                if let Some(mismatch) = Self::detect_assignment_type_mismatch(
+                    d,
+                    &declared,
+                    hierarchy,
+                    self.protocol_registry.as_deref(),
+                ) {
+                    self.emit_assignment_type_mismatch(&mismatch, *span);
+                }
+            }
+            let name = match &pair.value {
+                Pattern::Variable(id) => &id.name,
+                Pattern::Type { binding, .. } if binding.name != "_" => &binding.name,
+                _ => continue,
+            };
+            let absent_ty = default_ty
+                .unwrap_or_else(|| InferredType::known(WellKnownClass::UndefinedObject.as_str()));
+            let always_absent = match &pair.key {
+                crate::ast::MapPatternKey::Symbol(key) => {
+                    Self::map_key_always_absent(scrutinee_ty, key)
+                }
+                crate::ast::MapPatternKey::StringLit(_) => false,
+            };
+            let bound = if always_absent {
+                absent_ty
+            } else {
+                match env.get_local(name) {
+                    Some(ty @ (InferredType::Dynamic(_) | InferredType::Never)) => ty,
+                    Some(ty) => InferredType::union_of(&[ty, absent_ty]),
+                    None => continue,
+                }
+            };
+            env.set_local(name.clone(), bound);
+        }
+    }
+
+    /// Resolve the class of an `x :: T` pattern like `x :: T := expr` does
+    /// (aliases, protocols, hot-reload alias dependencies), not as a bare
+    /// class name.
+    fn resolve_pattern_class(&mut self, class: &crate::ast::Identifier) -> InferredType {
+        super::super::type_resolver::ResolutionContext::new(
+            self.alias_registry.as_deref(),
+            &mut self.referenced_aliases,
+        )
+        .resolve_type_annotation(
+            &crate::ast::TypeAnnotation::simple(class.name.clone(), class.span),
+            &super::super::type_resolver::SubstitutionMap::new(),
+            self.protocol_registry.as_deref(),
+        )
+    }
+
+    /// BT-5332 / BT-5336: narrow every `x :: T` nested inside a composite
+    /// match-arm pattern (tuple, list, map value, constructor keyword, array)
+    /// like a top-level `x :: T` arm. The runtime class test guarantees `T`
+    /// inside the arm; where the scrutinee's type at that position is known
+    /// (tuple element, map-shape value, `Result ok:`/`error:` payload) the
+    /// binding is `intersect_with_class(position, T)`, exactly as a top-level
+    /// arm. Elsewhere it is the bare `T`. A top-level type pattern is
+    /// narrowed by `infer_match` itself, from the scrutinee's residual type,
+    /// and a top-level variable keeps the arm's own binding (BT-5351 types
+    /// nested positions only); `_ :: T` binds nothing.
+    fn type_nested_pattern_positions(
+        &mut self,
+        pattern: &Pattern,
+        scrutinee_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+    ) {
+        if matches!(pattern, Pattern::Type { .. } | Pattern::Variable(_)) {
             return;
-        };
-        for (element, ty) in elements.iter().zip(positions) {
-            if let Pattern::Variable(id) = element {
-                let bound = if Self::is_dynamic_position(&ty, hierarchy) {
-                    InferredType::Dynamic(DynamicReason::Unknown)
+        }
+        self.narrow_in_position(pattern, Some(scrutinee_ty), true, hierarchy, env);
+    }
+
+    /// Bind a nested `x :: T` to `T`, intersected with the `position` type
+    /// where that is known (BT-5332 / BT-5336).
+    fn narrow_type_pattern(
+        &mut self,
+        binding: &crate::ast::Identifier,
+        class: &crate::ast::Identifier,
+        position: Option<&InferredType>,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+    ) {
+        if binding.name == "_" {
+            return;
+        }
+        let declared = self.resolve_pattern_class(class);
+        // `Object` is never a useful typed-send target; keep the
+        // unchecked `Dynamic` binding, as destructuring does.
+        if Self::is_dynamic_position(&declared, hierarchy) {
+            return;
+        }
+        let narrowed = match (position, &declared) {
+            (Some(pos), InferredType::Known { class_name, .. })
+                if !Self::is_dynamic_position(pos, hierarchy) =>
+            {
+                let refined = Self::intersect_with_class(
+                    pos,
+                    class_name,
+                    hierarchy,
+                    self.protocol_registry.as_deref(),
+                );
+                // A position disjoint from `T` intersects to `Never`,
+                // which would silence every later check on the
+                // binding. Keep the bare `T` (BT-5332) instead.
+                if matches!(refined, InferredType::Never) {
+                    declared
                 } else {
-                    ty
+                    refined
+                }
+            }
+            _ => declared,
+        };
+        env.set_local(binding.name.clone(), narrowed);
+    }
+
+    /// Walk `pattern`, which is matched against a value of type `position`
+    /// (`None` when unknown), typing its variables from the position (BT-5351):
+    /// a plain variable binds the position type (`Dynamic` where the position
+    /// is `Object`/`Dynamic`/unknown), and with `narrow_types` each nested
+    /// `x :: T` binds `T` intersected with the position. A destructure passes
+    /// `false`: its annotations are declarations, applied afterwards by
+    /// `bind_annotated_destructure_vars`.
+    ///
+    /// The walk also emits the map-pattern key warning (BT-5361): each
+    /// `Pattern::Map` with a known `position` is checked by
+    /// `warn_map_pattern_keys`, so every caller must pass `Some(position)`.
+    /// Array elements have no position type and are not checked.
+    fn narrow_in_position(
+        &mut self,
+        pattern: &Pattern,
+        position: Option<&InferredType>,
+        narrow_types: bool,
+        hierarchy: &ClassHierarchy,
+        env: &mut TypeEnv,
+    ) {
+        match pattern {
+            // A pattern variable always shadows an outer local of its name,
+            // so an unknown or `Object` position resets it to `Dynamic`.
+            Pattern::Variable(id) => {
+                let bound = match position {
+                    Some(pos) if !Self::is_dynamic_position(pos, hierarchy) => pos.clone(),
+                    _ => InferredType::Dynamic(DynamicReason::Unknown),
                 };
                 env.set_local(id.name.clone(), bound);
             }
+            Pattern::Type { binding, class, .. } if narrow_types => {
+                self.narrow_type_pattern(binding, class, position, hierarchy, env);
+            }
+            Pattern::Tuple { elements, .. } => {
+                let positions = position
+                    .and_then(|p| Self::tuple_positions(&Self::non_nil_type(p), elements.len()));
+                for (i, e) in elements.iter().enumerate() {
+                    let pos = positions.as_ref().and_then(|p| p.get(i));
+                    self.narrow_in_position(e, pos, narrow_types, hierarchy, env);
+                }
+            }
+            // A segment value has no position type: it shadows as `Dynamic`.
+            Pattern::Binary { segments, .. } => {
+                for segment in segments {
+                    self.narrow_in_position(&segment.value, None, narrow_types, hierarchy, env);
+                }
+            }
+            Pattern::Array { elements, .. } => {
+                for e in elements {
+                    self.narrow_in_position(e, None, narrow_types, hierarchy, env);
+                }
+            }
+            // BT-5301: over a `List(T)` an element is a `T` and the tail a
+            // `List(T)`.
+            Pattern::List { elements, tail, .. } => {
+                let list = position.map(Self::non_nil_type).filter(|p| {
+                    matches!(p, InferredType::Known { class_name, type_args, .. }
+                        if WellKnownClass::List.is(class_name) && type_args.len() == 1)
+                });
+                let element = match &list {
+                    Some(InferredType::Known { type_args, .. }) => type_args.first(),
+                    _ => None,
+                };
+                for e in elements {
+                    self.narrow_in_position(e, element, narrow_types, hierarchy, env);
+                }
+                if let Some(t) = tail {
+                    self.narrow_in_position(t, list.as_ref(), narrow_types, hierarchy, env);
+                }
+            }
+            Pattern::Map { pairs, .. } => {
+                // ADR 0147 / BT-5361: warn on a key no closed shape at this
+                // position names, top-level or nested alike.
+                if let Some(p) = position {
+                    self.warn_map_pattern_keys(pattern, p);
+                }
+                for pair in pairs {
+                    let pos = match (&pair.key, position) {
+                        (crate::ast::MapPatternKey::Symbol(key), Some(p)) => {
+                            Self::map_pattern_value_type(p, key)
+                        }
+                        _ => None,
+                    };
+                    match (&pair.value, &pos) {
+                        // ADR 0147: a map value binds its shape type as is,
+                        // `Object` included.
+                        (Pattern::Variable(id), Some(ty)) => {
+                            env.set_local(id.name.clone(), ty.clone());
+                        }
+                        _ => self.narrow_in_position(
+                            &pair.value,
+                            pos.as_ref(),
+                            narrow_types,
+                            hierarchy,
+                            env,
+                        ),
+                    }
+                }
+            }
+            Pattern::Constructor {
+                class, keywords, ..
+            } => {
+                // `Result(T, E)` payload slots: `ok:` is `T`, `error:` is `E`.
+                let scrutinee = position.map(Self::non_nil_type);
+                let args = scrutinee
+                    .as_ref()
+                    .filter(|_| class.name == "Result")
+                    .and_then(Self::result_type_args);
+                for (kw, e) in keywords {
+                    let pos = args.and_then(|(ok, err)| match kw.name.as_str() {
+                        "ok:" => Some(ok),
+                        "error:" => Some(err),
+                        _ => None,
+                    });
+                    self.narrow_in_position(e, pos, narrow_types, hierarchy, env);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Visit every `Pattern::Type` in `pattern`. `idx` is the element index
+    /// when the type pattern is a direct element of the top-level tuple.
+    fn collect_type_patterns<'p>(
+        pattern: &'p Pattern,
+        visit: &mut dyn FnMut(
+            &'p crate::ast::Identifier,
+            &'p crate::ast::Identifier,
+            Option<usize>,
+        ),
+    ) {
+        match pattern {
+            Pattern::Tuple { elements, .. } => {
+                for (i, e) in elements.iter().enumerate() {
+                    if let Pattern::Type { binding, class, .. } = e {
+                        visit(binding, class, Some(i));
+                    } else {
+                        Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
+                    }
+                }
+            }
+            Pattern::Array { elements, .. } => {
+                for e in elements {
+                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
+                }
+            }
+            Pattern::List { elements, tail, .. } => {
+                for e in elements.iter().chain(tail.as_deref()) {
+                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
+                }
+            }
+            Pattern::Map { pairs, .. } => {
+                for p in pairs {
+                    Self::collect_type_patterns(&p.value, &mut |b, c, _| visit(b, c, None));
+                }
+            }
+            Pattern::Constructor { keywords, .. } => {
+                for (_, e) in keywords {
+                    Self::collect_type_patterns(e, &mut |b, c, _| visit(b, c, None));
+                }
+            }
+            Pattern::Type { binding, class, .. } => visit(binding, class, None),
+            _ => {}
         }
     }
 
@@ -535,6 +894,9 @@ impl TypeChecker {
             self.check_asserted_match_exhaustiveness(&scrutinee_ty, arms, span, hierarchy);
         } else {
             self.check_singleton_match_exhaustiveness(&scrutinee_ty, arms, span, hierarchy);
+            // BT-5725: a `Result` variant matched only by a type pattern the
+            // scrutinee's type does not guarantee is not covered.
+            self.check_result_type_pattern_coverage(&scrutinee_ty, arms, span, hierarchy);
         }
 
         // ADR 0107 Phase A: a `nil` arm narrows the
@@ -557,9 +919,9 @@ impl TypeChecker {
             .map(|arm| {
                 let mut arm_env = env.child();
                 Self::bind_pattern_vars(&arm.pattern, &mut arm_env);
-                // ADR 0147: a map pattern types its variables from a shape
-                // scrutinee.
-                self.bind_map_pattern_types(&arm.pattern, &residual_scrutinee_ty, &mut arm_env);
+                // ADR 0147: map-pattern keys no closed shape names are warned,
+                // and the variables typed, by the position walk in
+                // `type_nested_pattern_positions` (BT-5351, BT-5361).
 
                 // ADR 0107 Phase A: a `binding :: ClassName`
                 // arm narrows `binding` to `ClassName`, computed the
@@ -579,7 +941,10 @@ impl TypeChecker {
                             hierarchy,
                             self.protocol_registry.as_deref(),
                         );
-                        arm_env.set_local(binding.name.clone(), narrowed.clone());
+                        // `_ :: T` (BT-5294) binds nothing to narrow.
+                        if binding.name != "_" {
+                            arm_env.set_local(binding.name.clone(), narrowed.clone());
+                        }
                         Some(narrowed)
                     } else {
                         None
@@ -602,12 +967,30 @@ impl TypeChecker {
                     } else {
                         // Deliberately overwrites whatever
                         // `bind_pattern_vars` (above) just set for
-                        // this key: today that's always `Dynamic` for
-                        // a pattern-bound variable, so the residual
+                        // this key: today that's `Dynamic` for
+                        // a pattern-bound variable (a nested `x :: T` is
+                        // narrowed again afterwards), so the residual
                         // here is strictly more precise.
                         arm_env.set(key.clone(), residual_scrutinee_ty.clone());
                     }
                 }
+                // BT-5332/BT-5336: nested `x :: T` bindings narrow to `T`
+                // (intersected with the position type when known), after the scrutinee-key
+                // rewrite above so a nested binding that shadows the
+                // scrutinee variable keeps its narrowed type.
+                self.type_nested_pattern_positions(
+                    &arm.pattern,
+                    &residual_scrutinee_ty,
+                    hierarchy,
+                    &mut arm_env,
+                );
+                // ADR 0155: an optional key may be absent.
+                self.widen_optional_map_key_types(
+                    &arm.pattern,
+                    &residual_scrutinee_ty,
+                    hierarchy,
+                    &mut arm_env,
+                );
                 // Guard sees `binding`/scrutinee already narrowed
                 // above (ADR 0107: "scope includes the arm's `when:`
                 // guard, not just its body").
@@ -618,6 +1001,8 @@ impl TypeChecker {
                 let outer_deferred = std::mem::take(&mut self.deferred_block_widenings);
                 if let Some(guard) = &arm.guard {
                     self.infer_expr(guard, hierarchy, &mut arm_env, in_abstract_method);
+                    // BT-5362: an ordering guard never matches operands it cannot order.
+                    self.check_guard_ordering(guard, hierarchy);
                 }
                 let body_ty =
                     self.infer_expr(&arm.body, hierarchy, &mut arm_env, in_abstract_method);

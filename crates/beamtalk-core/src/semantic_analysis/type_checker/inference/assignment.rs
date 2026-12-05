@@ -113,22 +113,16 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<AssignmentTypeMismatch> {
-        if matches!(inferred_ty, InferredType::Dynamic(_) | InferredType::Never)
-            || matches!(declared, InferredType::Dynamic(_))
-        {
+        if Self::assignment_unjudged(inferred_ty, declared, hierarchy) {
             return None;
         }
-        let is_type_var = |ty: &InferredType| {
-            matches!(
-                ty,
-                InferredType::Known { class_name, type_args, .. }
-                    if type_args.is_empty()
-                        && crate::semantic_analysis::type_checker::is_type_var_placeholder(
-                            class_name, hierarchy,
-                        )
-            )
-        };
-        if is_type_var(inferred_ty) || is_type_var(declared) {
+        let set_operator_verdict = Self::set_operator_assignment_verdict(
+            inferred_ty,
+            declared,
+            hierarchy,
+            protocol_registry,
+        );
+        if set_operator_verdict == Some(true) {
             return None;
         }
         // ADR 0083 / ADR 0144: class objects — bare, or members of a union
@@ -149,8 +143,9 @@ impl TypeChecker {
             protocol_registry,
             Self::is_assignable_to,
         );
-        let assignable = if has_class_object(inferred_members) || has_class_object(declared_members)
-        {
+        let assignable = if let Some(verdict) = set_operator_verdict {
+            verdict
+        } else if has_class_object(inferred_members) || has_class_object(declared_members) {
             let inferred_instances: Vec<InferredType> = inferred_members
                 .iter()
                 .filter(|m| ClassObjectType::of(m).is_none())
@@ -221,6 +216,106 @@ impl TypeChecker {
                 .unwrap_or_else(|| declared_name.clone()),
             inferred_display,
             nonconformance,
+        })
+    }
+
+    /// Whether [`Self::detect_assignment_type_mismatch`] leaves an
+    /// assignment unjudged: a `Dynamic` or `Never` value, a `Dynamic`
+    /// declared type, or a bare type-variable placeholder on either side.
+    fn assignment_unjudged(
+        inferred_ty: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        let is_type_var = |ty: &InferredType| {
+            matches!(
+                ty,
+                InferredType::Known { class_name, type_args, .. }
+                    if type_args.is_empty()
+                        && crate::semantic_analysis::type_checker::is_type_var_placeholder(
+                            class_name, hierarchy,
+                        )
+            )
+        };
+        matches!(inferred_ty, InferredType::Dynamic(_) | InferredType::Never)
+            || matches!(declared, InferredType::Dynamic(_))
+            || is_type_var(inferred_ty)
+            || is_type_var(declared)
+    }
+
+    /// The verdict of the type algebra on assigning `inferred_ty` to a
+    /// declared set-operator type, shared by an annotated local
+    /// ([`Self::detect_assignment_type_mismatch`]) and a state slot
+    /// ([`Self::slot_accepts`]):
+    /// `Some(true)` to accept, `Some(false)` to refuse, `None` to leave it to
+    /// the name rules.
+    ///
+    /// - ADR 0102 (BT-5360): the name rules cannot read `Symbol \ #x`; a
+    ///   value that fits it is accepted, and anything else (a plain `Symbol`,
+    ///   until a guard narrows it) is left to them.
+    /// - BT-5363: a union with a `\` / `&` member (`(Symbol \ #north) | Nil`)
+    ///   is judged by the type algebra alone, since the name rules read the
+    ///   member as an unknown class and accept anything. The narrowing escape
+    ///   hatch still applies: every member of the declared union fits the
+    ///   value (`:= anObject`).
+    fn set_operator_assignment_verdict(
+        inferred_ty: &InferredType,
+        declared: &InferredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> Option<bool> {
+        match declared {
+            InferredType::Negation { .. } => {
+                (Self::set_operator_accepts(inferred_ty, declared, hierarchy, protocol_registry)
+                    == Some(true))
+                .then_some(true)
+            }
+            InferredType::Union { .. } => {
+                let fits = Self::set_operator_accepts(
+                    inferred_ty,
+                    declared,
+                    hierarchy,
+                    protocol_registry,
+                )?;
+                Some(
+                    fits || Self::set_operator_union_narrows(
+                        declared,
+                        Self::union_members(inferred_ty),
+                        hierarchy,
+                        protocol_registry,
+                    ),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// The narrowing escape hatch for a declared union with a `\` / `&`
+    /// member: every declared member fits some member of the value (`:=
+    /// anObject`). A `\` member narrows a value member only when its base is
+    /// strictly wider than that member, never equal: `Symbol \ #north` does
+    /// not narrow a plain `Symbol`, which may be `#north` (as for a non-union
+    /// `\`, BT-5360).
+    fn set_operator_union_narrows(
+        declared: &InferredType,
+        value_members: &[InferredType],
+        hierarchy: &ClassHierarchy,
+        protocol_registry: Option<&ProtocolRegistry>,
+    ) -> bool {
+        Self::union_members(declared).iter().all(|member| {
+            let (member, strictly) = match member {
+                InferredType::Negation { base, .. } => (base.as_ref(), true),
+                other => (other, false),
+            };
+            value_members.iter().any(|value| {
+                !(strictly && value.display_name() == member.display_name())
+                    && Self::union_accepts(
+                        member,
+                        std::slice::from_ref(value),
+                        hierarchy,
+                        protocol_registry,
+                    ) == Some(true)
+            })
         })
     }
 
@@ -373,6 +468,13 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> bool {
+        // ADR 0102 (BT-5360, BT-5363): the same type-algebra verdict as for
+        // an annotated local.
+        if let Some(verdict) =
+            Self::set_operator_assignment_verdict(value, declared, hierarchy, protocol_registry)
+        {
+            return verdict;
+        }
         if Self::protocol_involved(value, declared, hierarchy, protocol_registry) {
             Self::instances_widen(
                 std::slice::from_ref(value),
@@ -439,7 +541,7 @@ impl TypeChecker {
     /// is one of several, where [`Self::is_assignable_to`] judges a
     /// non-protocol member by [`Self::is_type_compatible`] (unknown classes
     /// accepted) — kept so a protocol in the union changes nothing else.
-    fn conforms_structurally(
+    pub(in crate::semantic_analysis::type_checker) fn conforms_structurally(
         value: &InferredType,
         declared: &InferredType,
         union: bool,
@@ -472,8 +574,9 @@ impl TypeChecker {
                     // A protocol-typed value is *some* conformer of its own
                     // protocol: it fits a protocol that one subsumes.
                     return match (registry.get(value_class), registry.get(protocol)) {
-                        (Some(value_protocol), Some(declared_protocol)) => value_protocol
-                            .subsumes_conformance_to(declared_protocol, registry, hierarchy),
+                        (Some(value_protocol), Some(declared_protocol)) => {
+                            value_protocol.subsumes_conformance_to(declared_protocol, hierarchy)
+                        }
                         _ => false,
                     };
                 }

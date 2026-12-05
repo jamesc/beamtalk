@@ -240,6 +240,31 @@ term_to_json_unresponsive_actor_fallback_test() ->
     ?assertMatch(<<"Actor(WedgedCounter, ", _/binary>>, Result),
     Pid ! stop.
 
+%% BT-5649: the printString reply rule shared by the actor and value-object
+%% paths. A tagged String is unwrapped (the actor path used to drop it and show
+%% Actor(Class, pid)); a bare binary is kept but made JSON-safe; anything else
+%% is `error`, so the caller falls back.
+print_string_reply_text_tagged_string_test() ->
+    ?assertEqual(
+        {ok, <<"Ticker#1">>},
+        beamtalk_repl_json:print_string_reply_text({beamtalk_string, <<"Ticker#1">>})
+    ).
+
+print_string_reply_text_bare_utf8_binary_test() ->
+    ?assertEqual({ok, <<"plain">>}, beamtalk_repl_json:print_string_reply_text(<<"plain">>)).
+
+print_string_reply_text_non_utf8_is_json_safe_test() ->
+    {ok, Text} = beamtalk_repl_json:print_string_reply_text({beamtalk_string, <<255, 254>>}),
+    ?assertNotEqual(<<255, 254>>, Text),
+    ?assert(is_binary(iolist_to_binary(json:encode(Text)))),
+    {ok, Text2} = beamtalk_repl_json:print_string_reply_text(<<255, 254>>),
+    ?assert(is_binary(iolist_to_binary(json:encode(Text2)))).
+
+print_string_reply_text_non_text_is_error_test() ->
+    ?assertEqual(error, beamtalk_repl_json:print_string_reply_text(42)),
+    ?assertEqual(error, beamtalk_repl_json:print_string_reply_text(nil)),
+    ?assertEqual(error, beamtalk_repl_json:print_string_reply_text({beamtalk_string, 42})).
+
 term_to_json_supervisor_label_test() ->
     %% A supervisor tuple renders Supervisor(ClassName, pid) directly (no
     %% gen_server round-trip) — see ADR 0094.

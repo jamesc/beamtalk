@@ -392,6 +392,14 @@ impl TypeChecker {
             && Self::arms_use_nil_or_type_pattern(arms)
         {
             Self::nil_or_type_match_residual(scrutinee_ty, arms, hierarchy)
+        } else if Self::is_list_pattern_match(scrutinee_ty, arms) {
+            // BT-5301: a `List` is `#()` or `#(h | t)`.
+            self.check_list_asserted(arms, match_span);
+            return;
+        } else if Self::is_result_constructor_match(scrutinee_ty, arms) {
+            // BT-5278: `Result(T, E)` is a closed pair (`ok:` / `error:`).
+            self.check_result_asserted(scrutinee_ty, arms, match_span, hierarchy);
+            return;
         } else {
             let ty_display = scrutinee_ty.display_for_diagnostic().unwrap_or_default();
             self.diagnostics.push(
@@ -399,16 +407,18 @@ impl TypeChecker {
                     format!(
                         "cannot verify `matchExhaustive:` is exhaustive — scrutinee type \
                          `{ty_display}` is not a closed union of symbol singletons, \
-                         `nil`, or concrete leaf classes"
+                         `nil`, or concrete leaf classes, nor a `List` or `Result`"
                     ),
                     match_span,
                 )
                 .with_hint(
                     "matchExhaustive: only proves exhaustiveness over a closed union of \
-                     `#symbol` singletons (e.g. `x :: #north | #south`), or a closed \
+                     `#symbol` singletons (e.g. `x :: #north | #south`), a closed \
                      `Known | Nil` union covered by `nil`/`Type` patterns (e.g. \
-                     `x :: String | Nil`). Annotate the scrutinee with such a type, or use \
-                     `match:` if exhaustiveness cannot be guaranteed statically."
+                     `x :: String | Nil`), a `List` covered by `#()` / `#(h | t)` patterns, \
+                     or a `Result` covered by `Result ok:` / `Result error:` patterns. \
+                     Annotate the scrutinee with such a type, or use `match:` if \
+                     exhaustiveness cannot be guaranteed statically."
                         .to_string(),
                 )
                 .with_category(DiagnosticCategory::Type),
@@ -433,6 +443,362 @@ impl TypeChecker {
             .with_hint(
                 "Add an arm for the remaining case(s), or a `_ ->` wildcard \
                  to handle them."
+                    .to_string(),
+            )
+            .with_category(DiagnosticCategory::Type),
+        );
+    }
+
+    /// BT-5301: scrutinee is a `List` (any element type) and every arm is a
+    /// list pattern, a wildcard, or a variable binding.
+    fn is_list_pattern_match(scrutinee_ty: &InferredType, arms: &[MatchArm]) -> bool {
+        matches!(scrutinee_ty, InferredType::Known { class_name, .. }
+            if WellKnownClass::List.is(class_name))
+            && arms
+                .iter()
+                .any(|a| matches!(a.pattern, Pattern::List { .. }))
+            && arms.iter().all(|a| {
+                matches!(
+                    a.pattern,
+                    Pattern::List { .. } | Pattern::Wildcard(_) | Pattern::Variable(_)
+                )
+            })
+    }
+
+    /// BT-5301: the list lengths an unguarded arm pattern matches whatever
+    /// the elements are, or `None` when the arm is refutable for some list
+    /// of its length (a literal, tuple or type element, a guard). A nested
+    /// tail list (`#(a | #(b | t))`) counts as its flattened form
+    /// (`#(a, b | t)`).
+    fn list_arm_coverage(pattern: &Pattern) -> Option<ListCoverage> {
+        let irrefutable = |p: &Pattern| matches!(p, Pattern::Wildcard(_) | Pattern::Variable(_));
+        match pattern {
+            Pattern::Wildcard(_) | Pattern::Variable(_) => Some(ListCoverage::AtLeast(0)),
+            Pattern::List { elements, tail, .. } => {
+                if !elements.iter().all(irrefutable) {
+                    return None;
+                }
+                let n = elements.len();
+                match tail.as_deref() {
+                    None => Some(ListCoverage::Exactly(n)),
+                    Some(t) => Self::list_arm_coverage(t).map(|inner| inner.shifted(n)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// BT-5301: `matchExhaustive:` over a `List`.
+    ///
+    /// Each unguarded arm covers either exactly `n` elements (`#()`,
+    /// `#(a, b)`) or at least `n` (`#(h | t)`, `_`). The match is exhaustive
+    /// when every length below the smallest open arm's `n` has an exact arm,
+    /// so `#()` plus `#(h | t)` is exhaustive. An arm seen after full coverage
+    /// is flagged unreachable. The missing shapes are named in the error.
+    fn check_list_asserted(&mut self, arms: &[MatchArm], match_span: Span) {
+        let mut exact: Vec<usize> = Vec::new();
+        let mut open: Option<usize> = None;
+        let is_full = |exact: &[usize], open: Option<usize>| {
+            open.is_some_and(|m| (0..m).all(|k| exact.contains(&k)))
+        };
+        for arm in arms {
+            if is_full(&exact, open) {
+                self.diagnostics.push(
+                    Diagnostic::warning(
+                        "unreachable arm: the arms above already cover every `List`",
+                        arm.pattern.span(),
+                    )
+                    .with_category(DiagnosticCategory::Type),
+                );
+                continue;
+            }
+            if arm.guard.is_some() {
+                continue;
+            }
+            match Self::list_arm_coverage(&arm.pattern) {
+                Some(ListCoverage::Exactly(n)) => exact.push(n),
+                Some(ListCoverage::AtLeast(n)) => open = Some(open.map_or(n, |m| m.min(n))),
+                None => {}
+            }
+        }
+        if is_full(&exact, open) {
+            return;
+        }
+        let bound = open.unwrap_or_else(|| exact.iter().max().map_or(0, |m| m + 1));
+        let mut missing: Vec<String> = (0..bound)
+            .filter(|k| !exact.contains(k))
+            .map(|k| ListCoverage::Exactly(k).display())
+            .collect();
+        if open.is_none() {
+            missing.push(ListCoverage::AtLeast(bound).display());
+        }
+        let missing_str = missing
+            .iter()
+            .map(|m| format!("`{m}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.diagnostics.push(
+            Diagnostic::error(
+                format!("non-exhaustive matchExhaustive: `List` shape {missing_str} not handled"),
+                match_span,
+            )
+            .with_hint(
+                "Add an arm for each missing shape, e.g. `#() -> ...` and `#(h | t) -> ...`, \
+                 or a `_ ->` wildcard."
+                    .to_string(),
+            )
+            .with_category(DiagnosticCategory::Type),
+        );
+    }
+
+    /// BT-5278: scrutinee is a `Result` and every arm is a `Result`
+    /// constructor pattern, a wildcard, or a variable binding.
+    fn is_result_constructor_match(scrutinee_ty: &InferredType, arms: &[MatchArm]) -> bool {
+        matches!(scrutinee_ty, InferredType::Known { class_name, .. }
+            if class_name.as_str() == WellKnownClass::Result.as_str())
+            && arms
+                .iter()
+                .any(|a| matches!(a.pattern, Pattern::Constructor { .. }))
+            && arms.iter().all(|a| match &a.pattern {
+                Pattern::Constructor { class, .. } => {
+                    class.name.as_str() == WellKnownClass::Result.as_str()
+                }
+                Pattern::Wildcard(_) | Pattern::Variable(_) => true,
+                _ => false,
+            })
+    }
+
+    /// BT-5278: `matchExhaustive:` over a closed `Result` pair.
+    ///
+    /// Walks the arms in order tracking which of `ok:` / `error:` are covered
+    /// by an *unguarded* arm that matches every value of the variant (a
+    /// variable or `_` sub-pattern), or whether an unguarded catch-all already
+    /// covers everything. An arm seen after full coverage is flagged
+    /// unreachable. Coverage gaps are reported by the pattern-based
+    /// `check_match_exhaustiveness` validator (no arm, or only refutable nested
+    /// patterns) and by [`Self::check_result_type_pattern_coverage`] (only type
+    /// patterns the scrutinee's type does not guarantee), which runs for plain
+    /// `match:` too, so the user does not see the same error twice.
+    fn check_result_asserted(
+        &mut self,
+        scrutinee_ty: &InferredType,
+        arms: &[MatchArm],
+        match_span: Span,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let all = crate::semantic_analysis::validators::sealed_type_all_constructors("Result")
+            .unwrap_or(&[]);
+        let mut covered: Vec<&str> = Vec::new();
+        let mut full = false;
+        for arm in arms {
+            if full {
+                self.diagnostics.push(
+                    Diagnostic::warning(
+                        "unreachable arm: `ok:` and `error:` already cover every `Result`",
+                        arm.pattern.span(),
+                    )
+                    .with_category(DiagnosticCategory::Type),
+                );
+                continue;
+            }
+            if arm.guard.is_some() {
+                continue;
+            }
+            match &arm.pattern {
+                Pattern::Wildcard(_) | Pattern::Variable(_) => full = true,
+                // Only an arm that matches every value counts here: a type
+                // pattern is a runtime class test and an annotation is not
+                // enforced at runtime, so a later fallback arm is still live.
+                Pattern::Constructor { keywords, .. }
+                    if keywords.len() == 1
+                        && crate::semantic_analysis::validators::constructor_arm_coverage(
+                            keywords,
+                        ) == crate::semantic_analysis::validators::ConstructorArmCoverage::Total =>
+                {
+                    let sel = keywords[0].0.name.as_str();
+                    if !covered.contains(&sel) {
+                        covered.push(sel);
+                    }
+                    full = all.iter().all(|s| covered.contains(s));
+                }
+                _ => {}
+            }
+        }
+        self.check_result_type_pattern_coverage(scrutinee_ty, arms, match_span, hierarchy);
+    }
+
+    /// BT-5725: whether the unguarded arms for one `Result` variant
+    /// (`selector` is `ok:` or `error:`) together match every value of it.
+    ///
+    /// An arm whose sub-pattern is a variable or `_` always does. Otherwise
+    /// the classes of the variant's type-pattern and `nil` sub-patterns are
+    /// subtracted from the payload type (`T` for `ok:`, `E` for `error:`) of
+    /// every `Result` member of the scrutinee type, with the same
+    /// [`InferredType::difference`] the `nil`/`Type` arm check uses (so a
+    /// subclass, a union split across several arms, and a symbol singleton
+    /// under `s :: Symbol` are all covered). An unknown scrutinee or payload
+    /// type proves nothing.
+    fn result_variant_covered(
+        scrutinee_ty: &InferredType,
+        selector: &str,
+        variant_arms: &[&[(crate::ast::Identifier, Pattern)]],
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        use crate::semantic_analysis::validators::{
+            ConstructorArmCoverage, constructor_arm_coverage,
+        };
+        let mut covered: Vec<InferredType> = Vec::new();
+        for keywords in variant_arms {
+            match constructor_arm_coverage(keywords) {
+                ConstructorArmCoverage::Total => return true,
+                // `x :: Object` is an unchecked pattern: it matches anything.
+                ConstructorArmCoverage::IfTypeGuarantees(class)
+                    if class == WellKnownClass::Object.as_str() =>
+                {
+                    return true;
+                }
+                ConstructorArmCoverage::IfTypeGuarantees(class) => {
+                    covered.push(InferredType::known(class));
+                }
+                ConstructorArmCoverage::Refutable => {
+                    if matches!(keywords[0].1, Pattern::Nil(_)) {
+                        covered.push(InferredType::known(
+                            WellKnownClass::UndefinedObject.as_str(),
+                        ));
+                    }
+                }
+            }
+        }
+        let index = match selector {
+            "ok:" => 0,
+            "error:" => 1,
+            _ => return false,
+        };
+        let is_result = |ty: &&InferredType| {
+            matches!(ty, InferredType::Known { class_name, .. }
+                if class_name.as_str() == WellKnownClass::Result.as_str())
+        };
+        // A `Result(T, E) | Nil` scrutinee: the `Result` members are the ones a
+        // `Result` constructor arm can see; other members are other arms' job.
+        let result_members: Vec<&InferredType> = match scrutinee_ty {
+            InferredType::Union { members, .. } => members.iter().filter(is_result).collect(),
+            ty => std::iter::once(ty).filter(is_result).collect(),
+        };
+        if result_members.is_empty() || covered.is_empty() {
+            return false;
+        }
+        let covered_ty = InferredType::union_of(&covered);
+        result_members.iter().all(|member| {
+            let InferredType::Known { type_args, .. } = member else {
+                return false;
+            };
+            let Some(payload) = type_args.get(index) else {
+                return false;
+            };
+            // A `#sym` singleton is a `Symbol` instance, so a `Symbol` type
+            // pattern matches it; `difference` treats singletons as values,
+            // so widen each singleton member to `Symbol` first.
+            let widen = |t: &InferredType| match t {
+                InferredType::Known { class_name, .. }
+                    if crate::semantic_analysis::string_utils::is_symbol_singleton_name(
+                        class_name,
+                    ) =>
+                {
+                    InferredType::known("Symbol")
+                }
+                other => other.clone(),
+            };
+            let payload = match payload {
+                InferredType::Union { members, .. } => {
+                    InferredType::union_of(&members.iter().map(widen).collect::<Vec<_>>())
+                }
+                other => widen(other),
+            };
+            let residual = InferredType::difference(
+                &payload,
+                &covered_ty,
+                super::TypeProvenance::Inferred(Span::default()),
+                Some(hierarchy),
+            );
+            matches!(residual, InferredType::Never)
+        })
+    }
+
+    /// BT-5725: `match:` / `matchExhaustive:` over `Result` where a variant is
+    /// matched by type-pattern arms (`Result ok: n :: Integer`) and no arm
+    /// that matches every value.
+    ///
+    /// The pattern-based validator cannot see types, so it counts such an arm
+    /// as covering and leaves the proof here. The arms cover the variant only
+    /// when the scrutinee's type guarantees it (see
+    /// [`Self::result_variant_covered`]); otherwise other values of the
+    /// variant fall through at runtime, and this reports the same
+    /// "non-exhaustive" error the validator reports for other refutable nested
+    /// patterns.
+    pub(super) fn check_result_type_pattern_coverage(
+        &mut self,
+        scrutinee_ty: &InferredType,
+        arms: &[MatchArm],
+        match_span: Span,
+        hierarchy: &ClassHierarchy,
+    ) {
+        use crate::semantic_analysis::validators::{
+            ConstructorArmCoverage, constructor_arm_coverage, has_unguarded_catch_all,
+            sealed_type_all_constructors,
+        };
+        if has_unguarded_catch_all(arms) {
+            return;
+        }
+        let all = sealed_type_all_constructors(WellKnownClass::Result.as_str()).unwrap_or(&[]);
+        let unproven: Vec<&str> = all
+            .iter()
+            .copied()
+            .filter(|sel| {
+                let variant_arms: Vec<&[(crate::ast::Identifier, Pattern)]> = arms
+                    .iter()
+                    .filter(|a| a.guard.is_none())
+                    .filter_map(|a| match &a.pattern {
+                        Pattern::Constructor {
+                            class, keywords, ..
+                        } if class.name.as_str() == WellKnownClass::Result.as_str()
+                            && keywords.len() == 1
+                            && keywords[0].0.name.as_str() == *sel =>
+                        {
+                            Some(keywords.as_slice())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let has_type_arm = variant_arms.iter().any(|kws| {
+                    matches!(
+                        constructor_arm_coverage(kws),
+                        ConstructorArmCoverage::IfTypeGuarantees(_)
+                    )
+                });
+                has_type_arm
+                    && !Self::result_variant_covered(scrutinee_ty, sel, &variant_arms, hierarchy)
+            })
+            .collect();
+        if unproven.is_empty() {
+            return;
+        }
+        let ty_display = scrutinee_ty
+            .display_for_diagnostic()
+            .unwrap_or_else(|| "unknown".into());
+        self.diagnostics.push(
+            Diagnostic::error(
+                format!(
+                    "Non-exhaustive match: on sealed type `Result` — {} {} only matched by a \
+                     type pattern that the scrutinee type `{ty_display}` does not guarantee.",
+                    unproven.join(", "),
+                    if unproven.len() == 1 { "is" } else { "are" },
+                ),
+                match_span,
+            )
+            .with_hint(
+                "Add an arm that binds the whole value (e.g. `Result ok: v`) or a wildcard \
+                 `_ ->` arm, or annotate the scrutinee so its type guarantees the class \
+                 (e.g. `r :: Result(Integer, Error)`)."
                     .to_string(),
             )
             .with_category(DiagnosticCategory::Type),
@@ -518,10 +884,7 @@ impl TypeChecker {
     ) -> Option<(EcoString, Vec<EcoString>)> {
         // Same full-coverage rule as `singleton_match_residual`: an unguarded
         // wildcard or variable-binding arm always matches.
-        if arms.iter().any(|arm| {
-            arm.guard.is_none()
-                && matches!(arm.pattern, Pattern::Wildcard(_) | Pattern::Variable(_))
-        }) {
+        if crate::semantic_analysis::validators::has_unguarded_catch_all(arms) {
             return None;
         }
 
@@ -600,5 +963,34 @@ impl TypeChecker {
             .map(|m| format!("`{m}`"))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+/// BT-5301: the list lengths one `matchExhaustive:` arm covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListCoverage {
+    /// A list of exactly this many elements (`#()`, `#(a, b)`).
+    Exactly(usize),
+    /// A list of at least this many elements (`#(h | t)`, `_`).
+    AtLeast(usize),
+}
+
+impl ListCoverage {
+    /// The coverage of a pattern behind `n` more leading elements.
+    fn shifted(self, n: usize) -> Self {
+        match self {
+            Self::Exactly(k) => Self::Exactly(k + n),
+            Self::AtLeast(k) => Self::AtLeast(k + n),
+        }
+    }
+
+    /// The list pattern that covers exactly this shape: `#()`,
+    /// `#(_, _)`, `#(_ | _)`.
+    fn display(self) -> String {
+        match self {
+            Self::Exactly(n) => format!("#({})", vec!["_"; n].join(", ")),
+            Self::AtLeast(0) => "_".to_string(),
+            Self::AtLeast(n) => format!("#({} | _)", vec!["_"; n].join(", ")),
+        }
     }
 }

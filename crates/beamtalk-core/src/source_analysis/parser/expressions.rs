@@ -189,6 +189,24 @@ impl Parser {
             return self.parse_tuple_destructure();
         }
 
+        // Annotated array/map destructure: `#[a :: Integer, b] := expr`,
+        // `#{#k => v :: Integer} := expr` (BT-5284). The expression-then-
+        // convert path below cannot carry `x :: T`, so a collection literal
+        // that holds a `::` before its `:=` goes through the pattern parser.
+        // List-pattern destructure (BT-5301): `#(h | t) := xs`, `#() := xs`
+        // and `#(a :: Integer, b) := xs` also need the pattern grammar.
+        if self.check(&TokenKind::ListOpen) && self.leading_list_is_pattern_destructure() {
+            return self.parse_list_destructure();
+        }
+
+        if matches!(
+            self.current_kind(),
+            TokenKind::ArrayOpen | TokenKind::MapOpen
+        ) && self.leading_collection_is_typed_destructure()
+        {
+            return self.parse_pattern_destructure();
+        }
+
         let expr = self.parse_cascade();
 
         // Check for type-annotated assignment: `identifier :: Type := expr`
@@ -224,6 +242,73 @@ impl Parser {
         expr
     }
 
+    /// Parses a destructuring assignment whose pattern opens with `{`, `#[`
+    /// or `#{`, through the pattern grammar (so elements may be `x :: T`).
+    fn parse_pattern_destructure(&mut self) -> Expression {
+        let start = self.current_token().span();
+        let pattern = self.parse_pattern();
+        self.reject_nested_optional_keys(&pattern);
+        self.expect(
+            &TokenKind::Assign,
+            "Expected ':=' after destructuring pattern",
+        );
+        let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
+            p.with_expression_nesting(start, Self::parse_assignment)
+        }));
+        let span = start.merge(value.span());
+        Expression::DestructureAssignment {
+            pattern,
+            value,
+            span,
+        }
+    }
+
+    /// Parses a `#( ... ) := expr` destructure through the pattern grammar
+    /// (BT-5301). Only reached when [`Self::leading_list_is_pattern_destructure`]
+    /// has seen `:=` after the matching `)`.
+    ///
+    /// A cons pattern (`#(h | t)`) and the empty pattern `#()` stay list
+    /// patterns: the value must be a list of that shape. A fixed-length
+    /// pattern (`#(a :: Integer, b)`) keeps the positional meaning of
+    /// unannotated `#(a, b) := xs`, which reads `at: 1`, `at: 2`, ... from
+    /// any sequence, so annotating an element never changes what matches;
+    /// it may end in `...rest` like `#(a, ...rest) := xs` (BT-1251).
+    fn parse_list_destructure(&mut self) -> Expression {
+        let start = self.current_token().span();
+        // The nesting guard `parse_pattern` puts around every pattern.
+        let pattern = match self.with_nesting(
+            start,
+            |p| Pattern::Wildcard(start.merge(p.skip_bracketed_group())),
+            Self::parse_list_destructure_pattern,
+        ) {
+            Pattern::List {
+                elements,
+                tail: None,
+                span,
+            } if !elements.is_empty() => Pattern::Array {
+                elements,
+                rest: None,
+                list_syntax: true,
+                span,
+            },
+            other => other,
+        };
+        self.reject_nested_optional_keys(&pattern);
+        self.expect(
+            &TokenKind::Assign,
+            "Expected ':=' after destructuring pattern",
+        );
+        let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
+            p.with_expression_nesting(start, Self::parse_assignment)
+        }));
+        let span = start.merge(value.span());
+        Expression::DestructureAssignment {
+            pattern,
+            value,
+            span,
+        }
+    }
+
     /// Parses a tuple destructuring assignment (`{a, b} := expr`).
     ///
     /// Only reached when [`Self::leading_brace_is_destructure`] has seen `:=`
@@ -231,6 +316,7 @@ impl Parser {
     fn parse_tuple_destructure(&mut self) -> Expression {
         let start = self.current_token().span();
         let pattern = self.parse_tuple_pattern();
+        self.reject_nested_optional_keys(&pattern);
         self.expect(&TokenKind::Assign, "Expected ':=' after tuple pattern");
         let value = Box::new(self.parse_after_gap(GapSlot::BeforeValue, |p| {
             p.with_expression_nesting(start, Self::parse_assignment)
@@ -248,24 +334,6 @@ impl Parser {
     /// Dispatches to collection destructuring, map destructuring, or simple
     /// assignment depending on the LHS expression form.
     fn parse_assign_rhs(&mut self, expr: Expression) -> Expression {
-        // Reject cons-style list syntax on the LHS: `#(a | rest) := expr`.
-        if let Expression::ListLiteral {
-            tail: Some(_),
-            span: lhs_span,
-            ..
-        } = &expr
-        {
-            let span = *lhs_span;
-            self.diagnostics.push(Diagnostic::error(
-                "Cons syntax `#(head | tail)` is not supported in destructuring patterns; use `#(a, b, c) := expr` instead",
-                span,
-            ));
-            return Expression::Error {
-                message: "Invalid destructuring pattern".into(),
-                span,
-            };
-        }
-
         // Array destructuring: `#[a, b] := expr`
         // List destructuring: `#(a, b) := expr`
         let list_syntax = matches!(&expr, Expression::ListLiteral { tail: None, .. });
@@ -476,11 +544,7 @@ impl Parser {
                 Expression::Identifier(id) => Pattern::Variable(id.clone()),
                 _ => return Err(pair.value.span()),
             };
-            pattern_pairs.push(MapPatternPair {
-                key,
-                value,
-                span: pair.span,
-            });
+            pattern_pairs.push(MapPatternPair::required(key, value, pair.span));
         }
         Ok(Pattern::Map {
             pairs: pattern_pairs,
@@ -1361,18 +1425,9 @@ impl Parser {
             // A lexer error token: report the lexer's own message (an
             // unterminated string names the construct and where it starts),
             // not the token kind and its text (BT-5182).
-            TokenKind::Error(text) => {
-                let text = text.clone();
-                let span = self.advance().span();
-                let message: EcoString = if super::super::lexer::is_message_error(&text) {
-                    text
-                } else {
-                    // A raw source fragment (an unknown character, or `$`
-                    // at end of input).
-                    format!("Unexpected token: expected expression, found `{text}`").into()
-                };
-                self.diagnostics
-                    .push(Diagnostic::error(message.clone(), span));
+            TokenKind::Error(_) => {
+                let token = self.advance();
+                let (message, span) = self.report_unexpected_token(token, "expression");
                 Expression::Error { message, span }
             }
 
@@ -1703,7 +1758,11 @@ impl Parser {
                 leading.append(&mut comments.leading);
                 comments.leading = leading;
             }
-            let expr = self.parse_expression();
+            let expr = if self.group_body_too_deep() {
+                self.skip_too_deep_group_body(TokenKind::LeftBracket)
+            } else {
+                self.parse_expression()
+            };
             // Only collect trailing comment if parse_expression consumed tokens;
             // otherwise collect_trailing_comment() reads the previous token's
             // trivia, which belongs to the prior statement.
@@ -1927,6 +1986,7 @@ impl Parser {
     fn parse_match_arm(&mut self) -> MatchArm {
         let comments = self.collect_comment_attachment();
         let pattern = self.parse_pattern();
+        self.reject_nested_optional_keys(&pattern);
         let pat_span = pattern.span();
 
         // Check for optional guard: `when: [guard_expr]`
@@ -2172,7 +2232,11 @@ impl Parser {
 
         // Comments just inside the parentheses (BT-5183).
         let open_gap = self.gap_before_current();
-        let inner = self.parse_expression();
+        let inner = if self.group_body_too_deep() {
+            self.skip_too_deep_group_body(TokenKind::LeftParen)
+        } else {
+            self.parse_expression()
+        };
         let close_gap = if self.check(&TokenKind::RightParen) {
             self.gap_before_current()
         } else {

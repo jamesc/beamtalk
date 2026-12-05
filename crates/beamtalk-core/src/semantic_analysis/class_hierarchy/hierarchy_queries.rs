@@ -5,9 +5,9 @@
 //!
 //! Methods on `ClassHierarchy` that walk the superclass chain to answer
 //! questions about class relationships (is-actor, is-value, is-typed, etc.)
-//! and aggregate inherited state/class-variable information.
+//! and aggregate inherited state information.
 
-use crate::ast::{ClassDefinition, ClassKind, MethodKind, Module, SlotKind};
+use crate::ast::{ClassDefinition, ClassKind, Module, SlotKind};
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use ecow::EcoString;
 use std::collections::{BTreeSet, HashSet};
@@ -777,14 +777,15 @@ impl ClassHierarchy {
     ///   forward is not recognised. `new` cannot forward to `self`: its
     ///   direct path is the `new/0` delegate, whose `self` is `undefined`;
     ///
-    /// so it reads no class variable and nothing from the class process's
+    /// so it reads nothing from the class process's
     /// dictionary (`basicNew` does, which is why `self basicNew` is never
     /// eligible). The class must also be concrete, compile as a non-actor,
     /// have a fully known surface and no instance-side method of the same
     /// selector. This only makes the
-    /// class eligible to *try* the in-caller path: a class-side extension or
-    /// ADR 0084 runtime fun of the selector still reaches the class process
-    /// through the run-time guard. As for any in-caller class method
+    /// class eligible to *try* the in-caller path: an ADR 0084 runtime fun of
+    /// the selector turns the direct call off through the run-time guard, and
+    /// the dynamic send that answers instead runs the fun (in the caller, as
+    /// the selector is not process-bound; ADR 0153 §5). As for any in-caller class method
     /// (ADR 0142), a resource the body creates belongs to the caller.
     #[must_use]
     pub fn explicit_class_constructor_builds_in_caller(
@@ -848,9 +849,7 @@ impl ClassHierarchy {
             methods: &'m [crate::ast::MethodDefinition],
             selector: &str,
         ) -> Option<&'m crate::ast::MethodDefinition> {
-            methods
-                .iter()
-                .find(|m| m.kind == MethodKind::Primary && m.selector.name() == selector)
+            methods.iter().find(|m| m.selector.name() == selector)
         }
         let keyword = match selector {
             "new" => false,
@@ -1303,8 +1302,6 @@ impl ClassHierarchy {
         instance_methods: &mut Vec<MethodInfo>,
         class_methods: &mut Vec<MethodInfo>,
     ) -> Option<EcoString> {
-        use super::class_info::format_default_value;
-
         let user_instance_selectors: HashSet<EcoString> = instance_methods
             .iter()
             .map(|m| m.selector.clone())
@@ -1313,78 +1310,25 @@ impl ClassHierarchy {
             class_methods.iter().map(|m| m.selector.clone()).collect();
 
         let class_name: EcoString = class.name.name.clone();
+        let synthesized = crate::synthetic_selectors::synthesized_value_methods(
+            class,
+            |sel| user_instance_selectors.contains(sel),
+            |sel| user_class_selectors.contains(sel),
+        );
+        let to_info = |m: crate::synthetic_selectors::SynthesizedMethod| {
+            MethodInfo::synthesized(
+                m.selector,
+                class_name.clone(),
+                m.return_type,
+                m.param_types,
+                Some(m.doc.into()),
+            )
+        };
 
-        for slot in &class.state {
-            let slot_name = slot.name.name.as_str();
-            let default_str = slot
-                .default_value
-                .as_ref()
-                .map_or_else(|| "nil".to_string(), format_default_value);
-
-            // Auto-getter: unary method returning the slot value
-            if !user_instance_selectors.contains(slot_name) {
-                let getter_doc = format!(
-                    "Returns the `{slot_name}` field value. Default: `{default_str}`.\n\n*(compiler-generated)*"
-                );
-                instance_methods.push(MethodInfo::synthesized(
-                    slot.name.name.clone(),
-                    class_name.clone(),
-                    crate::synthetic_selectors::synthesized_getter_return_type(slot),
-                    vec![],
-                    Some(getter_doc.into()),
-                ));
-            }
-
-            // Auto with*: setter: keyword method returning a new instance
-            let with_sel =
-                EcoString::from(crate::synthetic_selectors::with_star_selector(slot_name));
-            if !user_instance_selectors.contains(&with_sel) {
-                let setter_doc = format!(
-                    "Returns a new `{class_name}` with `{slot_name}` set to the given value.\n\n*(compiler-generated)*"
-                );
-                instance_methods.push(MethodInfo::synthesized(
-                    with_sel,
-                    class_name.clone(),
-                    Some(crate::synthetic_selectors::synthesized_copy_return_type()),
-                    vec![crate::synthetic_selectors::synthesized_copy_param_type(
-                        slot,
-                    )],
-                    Some(setter_doc.into()),
-                ));
-            }
-        }
-
-        // Auto keyword constructor on the class side (e.g., `x:y:`)
-        let kw_sel: EcoString =
-            EcoString::from(crate::synthetic_selectors::synthesized_keyword_constructor(
-                class.state.iter().map(|s| s.name.name.as_str()),
-                |sel| user_class_selectors.contains(sel),
-            )?);
-        let args_desc: String = class
-            .state
-            .iter()
-            .map(|s| {
-                let dv = s
-                    .default_value
-                    .as_ref()
-                    .map_or_else(|| "nil".to_string(), format_default_value);
-                format!("{} (default: {})", s.name.name, dv)
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ctor_doc =
-            format!("Creates a new `{class_name}`. Args: {args_desc}.\n\n*(compiler-generated)*");
-        class_methods.push(MethodInfo::synthesized(
-            kw_sel.clone(),
-            class_name.clone(),
-            Some(crate::synthetic_selectors::synthesized_constructor_return_type(&class_name)),
-            class
-                .state
-                .iter()
-                .map(crate::synthetic_selectors::synthesized_constructor_param_type)
-                .collect(),
-            Some(ctor_doc.into()),
-        ));
+        instance_methods.extend(synthesized.instance.into_iter().map(to_info));
+        let ctor = synthesized.constructor?;
+        let kw_sel = EcoString::from(ctor.selector.as_str());
+        class_methods.push(to_info(ctor));
         Some(kw_sel)
     }
 }

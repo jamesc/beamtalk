@@ -154,7 +154,7 @@ pub struct Module {
     /// Comments at the end of the file, after the last class/method/expression.
     pub file_trailing_comments: Vec<Comment>,
     /// The sends outside any method that were written with `|>` (ADR 0145):
-    /// in top-level and REPL expressions and in state and class-variable
+    /// in top-level and REPL expressions and in state
     /// initialisers. A method's own are on
     /// [`MethodDefinition::pipeline_sends`].
     pub pipeline_sends: PipelineSends,
@@ -216,7 +216,7 @@ impl Module {
             .chain(self.method_definitions.iter().map(|s| &s.method))
     }
 
-    /// Every state and class-variable default expression in this module
+    /// Every state default expression in this module
     /// (BT-5026). Defaults are not method bodies, so [`Self::all_methods`] and
     /// the statement-sequence walkers never reach them; this is the one shared
     /// enumeration of them.
@@ -356,10 +356,35 @@ pub struct Comment {
     pub content: EcoString,
     /// Source location of the comment.
     pub span: Span,
-    /// Whether this is a block comment (`/* */`) or line comment (`//`).
+    /// Whether this is a line comment (`//`) or a `///` doc-style comment.
     pub kind: CommentKind,
     /// Whether this comment was preceded by a blank line in the source.
     pub preceding_blank_line: bool,
+    /// Whether a line comment's text follows `//` with no space and starts
+    /// with punctuation (`//// banner`, `//!`, `//-----`): the marker is
+    /// then part of how the comment is spelled, and it is printed glued to
+    /// `//` as written rather than as `// text` (BT-5726). See
+    /// [`comment_body_is_glued`].
+    pub glued: bool,
+}
+
+/// `true` if a line comment's text after its `//` (`body`) is glued to the
+/// marker: it starts with a character that is neither whitespace nor
+/// alphanumeric, as in `//// banner`, `//!` or `//-----`. Such a comment is
+/// kept exactly as written; any other comment is printed `// text` (BT-5726).
+/// The one rule the parser ([`Comment::glued`]) and the formatter's
+/// round-trip check both apply.
+///
+/// `//=>` is not glued: `fmt` keeps repairing it to `// =>`, the spelling
+/// test runners read as an assertion. `///` doc comments are out of scope:
+/// their text is Markdown documentation, printed `/// text`.
+#[must_use]
+pub fn comment_body_is_glued(body: &str) -> bool {
+    !body.starts_with("=>")
+        && body
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && !c.is_alphanumeric())
 }
 
 impl Comment {
@@ -371,17 +396,7 @@ impl Comment {
             span,
             kind: CommentKind::Line,
             preceding_blank_line: false,
-        }
-    }
-
-    /// Creates a block comment (`/* text */`).
-    #[must_use]
-    pub fn block(content: impl Into<EcoString>, span: Span) -> Self {
-        Self {
-            content: content.into(),
-            span,
-            kind: CommentKind::Block,
-            preceding_blank_line: false,
+            glued: false,
         }
     }
 
@@ -400,6 +415,7 @@ impl Comment {
             span,
             kind: CommentKind::Doc,
             preceding_blank_line: false,
+            glued: false,
         }
     }
 }
@@ -409,8 +425,6 @@ impl Comment {
 pub enum CommentKind {
     /// A line comment (`// text`).
     Line,
-    /// A block comment (`/* text */`).
-    Block,
     /// A `///` doc-style line comment that isn't attached to any
     /// declaration's `doc_comment` field — e.g. an earlier block
     /// that a blank line broke away from the declaration it precedes.
@@ -952,14 +966,6 @@ mod tests {
     }
 
     #[test]
-    fn type_annotation_false_or() {
-        let inner = TypeAnnotation::simple("Integer", Span::new(0, 7));
-        let ty = TypeAnnotation::false_or(inner, Span::new(0, 15));
-        assert!(matches!(ty, TypeAnnotation::FalseOr { .. }));
-        assert_eq!(ty.span(), Span::new(0, 15));
-    }
-
-    #[test]
     fn type_annotation_span() {
         // Test that span() works for all variants
         let simple = TypeAnnotation::simple("Int", Span::new(0, 3));
@@ -977,12 +983,6 @@ mod tests {
             Span::new(0, 6),
         );
         assert_eq!(generic.span(), Span::new(0, 6));
-
-        let false_or = TypeAnnotation::false_or(
-            TypeAnnotation::simple("X", Span::new(0, 1)),
-            Span::new(0, 9),
-        );
-        assert_eq!(false_or.span(), Span::new(0, 9));
     }
 
     #[test]
@@ -1008,25 +1008,6 @@ mod tests {
             Span::new(0, 19),
         );
         assert_eq!(generic.type_name(), "Collection(Integer)");
-
-        let false_or = TypeAnnotation::false_or(
-            TypeAnnotation::simple("Integer", Span::new(0, 7)),
-            Span::new(0, 15),
-        );
-        assert_eq!(false_or.type_name(), "Integer | False");
-
-        // FalseOr with union inner type should parenthesize
-        let false_or_union = TypeAnnotation::false_or(
-            TypeAnnotation::union(
-                vec![
-                    TypeAnnotation::simple("Integer", Span::new(0, 7)),
-                    TypeAnnotation::simple("String", Span::new(10, 16)),
-                ],
-                Span::new(0, 16),
-            ),
-            Span::new(0, 24),
-        );
-        assert_eq!(false_or_union.type_name(), "(Integer | String) | False");
     }
 
     #[test]
@@ -1270,9 +1251,9 @@ mod tests {
         assert_eq!(line.kind, CommentKind::Line);
         assert_eq!(line.content, "hello");
 
-        let block = Comment::block("world", Span::new(0, 9));
-        assert_eq!(block.kind, CommentKind::Block);
-        assert_eq!(block.content, "world");
+        let doc = Comment::doc("world", Span::new(0, 9));
+        assert_eq!(doc.kind, CommentKind::Doc);
+        assert_eq!(doc.content, "world");
     }
 
     #[test]

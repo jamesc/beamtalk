@@ -384,9 +384,6 @@ fn check_type_annotation_cross_package(
                 check_type_annotation_cross_package(p, current_pkg, hierarchy, diagnostics);
             }
         }
-        TypeAnnotation::FalseOr { inner, .. } => {
-            check_type_annotation_cross_package(inner, current_pkg, hierarchy, diagnostics);
-        }
         TypeAnnotation::Difference { base, excluded, .. } => {
             check_type_annotation_cross_package(base, current_pkg, hierarchy, diagnostics);
             check_type_annotation_cross_package(excluded, current_pkg, hierarchy, diagnostics);
@@ -568,17 +565,6 @@ fn check_type_annotation_leaked(
                     diagnostics,
                 );
             }
-        }
-        TypeAnnotation::FalseOr { inner, .. } => {
-            check_type_annotation_leaked(
-                inner,
-                class_name,
-                method_selector,
-                current_pkg,
-                hierarchy,
-                alias_registry,
-                diagnostics,
-            );
         }
         TypeAnnotation::Difference { base, excluded, .. } => {
             check_type_annotation_leaked(
@@ -843,16 +829,6 @@ fn check_type_annotation_alias_leak(
                 );
             }
         }
-        TypeAnnotation::FalseOr { inner, .. } => {
-            check_type_annotation_alias_leak(
-                inner,
-                alias_name,
-                hierarchy,
-                alias_registry,
-                visited,
-                diagnostics,
-            );
-        }
         TypeAnnotation::Difference { base, excluded, .. } => {
             check_type_annotation_alias_leak(
                 base,
@@ -1061,7 +1037,10 @@ pub fn check_leaked_method_visibility(
     }
     // Sorted by name so the errors come out in a stable order: the registry
     // is a `HashMap` (BT-5184).
-    let mut protocols: Vec<_> = protocol_registry.protocols().collect();
+    let mut protocols: Vec<_> = protocol_registry
+        .protocols()
+        .filter(|(name, _)| !protocol_registry.is_seeded_only(name))
+        .collect();
     protocols.sort_unstable_by(|a, b| a.0.cmp(b.0));
 
     for (class_name, internal_instance, internal_class) in &by_class {
@@ -1284,9 +1263,7 @@ mod tests {
         internal_class: &str,
         internal_pkg: &str,
     ) -> ClassHierarchy {
-        let (Ok(mut h), _) = ClassHierarchy::build(module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(module);
         // Add an internal class from another package
         let info = ClassInfo {
             is_internal: true,
@@ -1328,9 +1305,7 @@ mod tests {
         let module = parse_bt(
             "internal Object subclass: ParserState\n  reset => nil\n\nParserState subclass: ExtendedState\n  parse => 42",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1357,9 +1332,7 @@ mod tests {
     #[test]
     fn e0401_public_class_cross_package_no_error() {
         let module = parse_bt("Object subclass: MyParser\n  parse => 42");
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         // Add a public class from another package
         let info = ClassInfo {
             package: Some(EcoString::from("json")),
@@ -1527,9 +1500,7 @@ mod tests {
             "internal Object subclass: TokenBuffer\n  data => nil\n\n\
              Object subclass: Parser\n  tokenize: input :: String -> TokenBuffer => nil",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1557,9 +1528,7 @@ mod tests {
             "internal Object subclass: TokenBuffer\n  data => nil\n\n\
              Object subclass: Parser\n  process: buf :: TokenBuffer => nil",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1587,9 +1556,7 @@ mod tests {
             "internal Object subclass: TokenBuffer\n  data => nil\n\n\
              Object subclass: Parser\n  state: buf :: TokenBuffer = nil",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1618,9 +1585,7 @@ mod tests {
             "internal Object subclass: TokenBuffer\n  data => nil\n\n\
              internal Object subclass: InternalParser\n  tokenize: input :: String -> TokenBuffer => nil",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1652,9 +1617,7 @@ mod tests {
             "internal Object subclass: TokenBuffer\n  data => nil\n\n\
              Object subclass: Parser\n  internal tokenize: input :: String -> TokenBuffer => nil",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1685,9 +1648,7 @@ mod tests {
             "internal Object subclass: TokenBuffer\n  data => nil\n\n\
              Object subclass: Parser\n  tokenize: input :: String -> TokenBuffer => nil",
         );
-        let (Ok(mut h), _) = ClassHierarchy::build(&module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(&module);
         h.stamp_package("json");
         let mut diags = Vec::new();
         check_class_visibility(
@@ -1712,9 +1673,7 @@ mod tests {
     /// counterpart of `build_hierarchy_with_internal_class` for tests that
     /// exercise a module-local `internal type` alongside a public class.
     fn build_hierarchy_and_aliases(module: &Module, pkg: &str) -> (ClassHierarchy, AliasRegistry) {
-        let (Ok(mut h), _) = ClassHierarchy::build(module) else {
-            panic!("build should succeed");
-        };
+        let (mut h, _) = ClassHierarchy::build(module);
         h.stamp_package(pkg);
         let protocol_registry = ProtocolRegistry::new();
         let mut alias_registry = AliasRegistry::new();
@@ -2002,7 +1961,7 @@ mod tests {
     // Additional test imports
     use crate::ast::{
         ClassDefinition, ClassModifiers, CommentAttachment, ExpressionStatement, Identifier,
-        MessageSelector, MethodDefinition, MethodKind,
+        MessageSelector, MethodDefinition,
     };
     use crate::semantic_analysis::class_hierarchy::MethodInfo;
     use crate::source_analysis::Span as Sp;
@@ -2061,7 +2020,6 @@ mod tests {
             methods: vec![MethodInfo {
                 selector: "helper".into(),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: "Parent".into(),
                 is_sealed: false,
                 is_internal: true,
@@ -2105,7 +2063,6 @@ mod tests {
             methods: vec![MethodInfo {
                 selector: "helper".into(),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: "Parent".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -2176,7 +2133,7 @@ mod tests {
             vec![make_method("asString", true)], // internal!
         )]);
         let (h, _) = ClassHierarchy::build(&module);
-        let hierarchy = h.unwrap();
+        let hierarchy = h;
 
         // Create a protocol registry with a Printable protocol requiring `asString`
         let mut registry = ProtocolRegistry::new();
@@ -2188,7 +2145,6 @@ mod tests {
             m.protocols = vec![ProtocolDefinition {
                 name: bt1702_ident("Printable"),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],
@@ -2241,7 +2197,7 @@ mod tests {
             vec![make_method("asString", false)], // public
         )]);
         let (h, _) = ClassHierarchy::build(&module);
-        let hierarchy = h.unwrap();
+        let hierarchy = h;
 
         let mut registry = ProtocolRegistry::new();
         let proto_module = {
@@ -2250,7 +2206,6 @@ mod tests {
             m.protocols = vec![ProtocolDefinition {
                 name: bt1702_ident("Printable"),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],

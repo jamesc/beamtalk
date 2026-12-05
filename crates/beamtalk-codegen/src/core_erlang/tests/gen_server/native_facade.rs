@@ -341,7 +341,7 @@ fn test_native_facade_spawn_wraps_crash_in_try_catch() {
     );
 }
 
-/// Build a native actor with class methods and class variables for richer tests.
+/// Build a native actor with class methods for richer tests.
 fn make_native_actor_with_class_methods() -> Module {
     let class = ClassDefinition {
         methods: vec![MethodDefinition {

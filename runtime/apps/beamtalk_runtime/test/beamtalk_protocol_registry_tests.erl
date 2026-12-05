@@ -10,7 +10,7 @@ Tests cover:
 - Protocol registration and lookup
 - Conformance checking (structural — class responds to required methods)
 - Protocol queries: protocols_for_class, required_methods, conforming_classes
-- Edge cases: unknown protocols, extending protocols, duplicate registration
+- Edge cases: unknown protocols, duplicate registration
 """.
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
@@ -71,8 +71,7 @@ register_simple_protocol_test() ->
     Proto = #{
         name => 'Printable',
         required_methods => [#{selector => 'asString', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     ?assert(beamtalk_protocol_registry:is_protocol('Printable')),
@@ -87,8 +86,7 @@ register_protocol_with_module_test() ->
         name => 'Printable',
         module => 'bt@stdlib@printable',
         required_methods => [#{selector => 'asString', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     Info = beamtalk_protocol_registry:protocol_info('Printable'),
@@ -102,39 +100,19 @@ register_protocol_with_type_params_test() ->
             #{selector => 'size', arity => 0},
             #{selector => 'do:', arity => 1}
         ],
-        type_params => ['E'],
-        extending => undefined
+        type_params => ['E']
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto),
     ?assert(beamtalk_protocol_registry:is_protocol('Iterable')),
     Info = beamtalk_protocol_registry:protocol_info('Iterable'),
     ?assertEqual(['E'], maps:get(type_params, Info)).
 
-register_extending_protocol_test() ->
-    setup(),
-    %% Register parent
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'Comparable',
-        required_methods => [#{selector => '<', arity => 1}],
-        type_params => [],
-        extending => undefined
-    }),
-    %% Register child
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'Sortable',
-        required_methods => [#{selector => 'sortKey', arity => 0}],
-        type_params => [],
-        extending => 'Comparable'
-    }),
-    ?assert(beamtalk_protocol_registry:is_protocol('Sortable')).
-
 register_duplicate_overwrites_test() ->
     setup(),
     Proto1 = #{
         name => 'Printable',
         required_methods => [#{selector => 'asString', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     Proto2 = #{
         name => 'Printable',
@@ -142,8 +120,7 @@ register_duplicate_overwrites_test() ->
             #{selector => 'asString', arity => 0},
             #{selector => 'display', arity => 0}
         ],
-        type_params => [],
-        extending => undefined
+        type_params => []
     },
     ok = beamtalk_protocol_registry:register_protocol(Proto1),
     ok = beamtalk_protocol_registry:register_protocol(Proto2),
@@ -172,14 +149,12 @@ all_protocol_names_test() ->
     beamtalk_protocol_registry:register_protocol(#{
         name => 'Alpha',
         required_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     beamtalk_protocol_registry:register_protocol(#{
         name => 'Beta',
         required_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Names = beamtalk_protocol_registry:all_protocol_names(),
     ?assert(lists:member('Alpha', Names)),
@@ -195,32 +170,12 @@ required_methods_simple_test() ->
     beamtalk_protocol_registry:register_protocol(#{
         name => 'Printable',
         required_methods => [#{selector => 'asString', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ?assertEqual(
         ['asString'],
         beamtalk_protocol_registry:required_methods('Printable')
     ).
-
-required_methods_with_extending_test() ->
-    setup(),
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'Comparable',
-        required_methods => [#{selector => '<', arity => 1}],
-        type_params => [],
-        extending => undefined
-    }),
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'Sortable',
-        required_methods => [#{selector => 'sortKey', arity => 0}],
-        type_params => [],
-        extending => 'Comparable'
-    }),
-    Methods = beamtalk_protocol_registry:required_methods('Sortable'),
-    ?assert(lists:member('sortKey', Methods)),
-    ?assert(lists:member('<', Methods)),
-    ?assertEqual(2, length(Methods)).
 
 required_methods_unknown_protocol_test() ->
     setup(),
@@ -277,8 +232,7 @@ class_method_conforms_test() ->
         name => 'Parseable',
         required_methods => [],
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Pid = beamtalk_test_class:start(
         'TestClassMethodClass',
@@ -305,8 +259,7 @@ class_method_missing_does_not_conform_test() ->
         name => 'Parseable2',
         required_methods => [],
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     %% No class method, no class process — should not conform
     ?assertNot(beamtalk_protocol_registry:conforms_to('NoClassMethodClass', 'Parseable2')).
@@ -321,8 +274,7 @@ required_methods_includes_class_methods_test() ->
         name => 'WithClassMethods',
         required_methods => [#{selector => 'asString', arity => 0}],
         required_class_methods => [#{selector => 'fromString:', arity => 1}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Methods = beamtalk_protocol_registry:required_methods('WithClassMethods'),
     ?assert(lists:member('asString', Methods)),
@@ -335,8 +287,7 @@ required_methods_class_methods_only_test() ->
         name => 'ClassOnly',
         required_methods => [],
         required_class_methods => [#{selector => 'create', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Methods = beamtalk_protocol_registry:required_methods('ClassOnly'),
     ?assertEqual(['class create'], Methods).
@@ -344,72 +295,6 @@ required_methods_class_methods_only_test() ->
 %%% ============================================================================
 %%% Extending protocol inheritance tests
 %%% ============================================================================
-
-extending_protocol_inherits_class_methods_test() ->
-    setup(),
-    %% Parent protocol with a class method requirement
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'ParentProto',
-        required_methods => [#{selector => 'render', arity => 0}],
-        required_class_methods => [#{selector => 'create', arity => 0}],
-        type_params => [],
-        extending => undefined
-    }),
-    %% Child protocol extends parent, adds own method
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'ChildProto',
-        required_methods => [#{selector => 'display', arity => 0}],
-        required_class_methods => [],
-        type_params => [],
-        extending => 'ParentProto'
-    }),
-    Methods = beamtalk_protocol_registry:required_methods('ChildProto'),
-    %% Should include own + inherited instance methods
-    ?assert(lists:member('display', Methods)),
-    ?assert(lists:member('render', Methods)),
-    %% Should include inherited class methods
-    ?assert(lists:member('class create', Methods)),
-    ?assertEqual(3, length(Methods)).
-
-extending_protocol_own_methods_override_parent_test() ->
-    setup(),
-    %% Parent protocol
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'BaseProto',
-        required_methods => [
-            #{selector => 'foo', arity => 0},
-            #{selector => 'bar', arity => 0}
-        ],
-        required_class_methods => [],
-        type_params => [],
-        extending => undefined
-    }),
-    %% Child overrides 'foo' (same selector, different arity)
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'DerivedProto',
-        required_methods => [#{selector => 'foo', arity => 1}],
-        required_class_methods => [],
-        type_params => [],
-        extending => 'BaseProto'
-    }),
-    Methods = beamtalk_protocol_registry:required_methods('DerivedProto'),
-    %% 'foo' from child + 'bar' from parent = 2
-    ?assert(lists:member('foo', Methods)),
-    ?assert(lists:member('bar', Methods)),
-    ?assertEqual(2, length(Methods)).
-
-extending_unknown_parent_test() ->
-    setup(),
-    %% Protocol extending a non-existent parent
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'OrphanProto',
-        required_methods => [#{selector => 'orphan', arity => 0}],
-        required_class_methods => [],
-        type_params => [],
-        extending => 'NonExistentParent'
-    }),
-    Methods = beamtalk_protocol_registry:required_methods('OrphanProto'),
-    ?assertEqual(['orphan'], Methods).
 
 %%% ============================================================================
 %%% protocol_info / is_protocol before table exists
@@ -450,8 +335,7 @@ unregister_protocol_removes_matching_module_test() ->
         name => 'BT3105Proto',
         module => 'bt3105_proto_mod',
         required_methods => [#{selector => 'asString', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ?assert(beamtalk_protocol_registry:is_protocol('BT3105Proto')),
 
@@ -468,15 +352,13 @@ unregister_protocol_leaves_other_modules_protocols_test() ->
         name => 'BT3105ProtoA',
         module => 'bt3105_mod_a',
         required_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3105ProtoB',
         module => 'bt3105_mod_b',
         required_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
 
     ok = beamtalk_protocol_registry:unregister_protocol('bt3105_mod_a'),
@@ -491,8 +373,7 @@ unregister_protocol_skips_protocol_without_module_field_test() ->
     beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3105NoModule',
         required_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
 
     ok = beamtalk_protocol_registry:unregister_protocol('bt3105_unrelated_mod'),
@@ -539,8 +420,7 @@ conforms_to_caches_result_across_process_death_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222PingProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     {ok, Pid} = start_class_with_ping('BT3222CacheHitClass'),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222CacheHitClass', 'BT3222PingProto')),
@@ -560,8 +440,7 @@ conforms_to_invalidated_by_protocol_registration_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222LatePingProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ?assert(
         beamtalk_protocol_registry:conforms_to('BT3222ProtoRegClass', 'BT3222LatePingProto')
@@ -575,8 +454,7 @@ conforms_to_invalidated_by_unregister_protocol_test() ->
         name => 'BT3222UnregProto',
         module => bt3222_unreg_proto_mod,
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     {ok, Pid} = start_class_with_ping('BT3222UnregClass'),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222UnregClass', 'BT3222UnregProto')),
@@ -593,8 +471,7 @@ conforms_to_invalidated_by_class_registration_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222RegLaterProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     %% Class doesn't exist yet.
     ?assertNot(
@@ -617,8 +494,7 @@ conforms_to_invalidated_by_update_class_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222HotReloadProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ClassInfo = #{
         name => 'BT3222HotReloadClass',
@@ -642,8 +518,7 @@ conforms_to_invalidated_by_put_method_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222PutMethodProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ClassInfo = #{
         name => 'BT3222PutMethodClass',
@@ -667,8 +542,7 @@ conforms_to_invalidated_by_put_class_method_test() ->
         name => 'BT3222PutClassMethodProto',
         required_methods => [],
         required_class_methods => [#{selector => make, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ClassInfo = #{
         name => 'BT3222PutClassMethodClass',
@@ -704,8 +578,7 @@ conforms_to_invalidated_by_class_removal_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222RemovalProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     {ok, Pid} = start_class_with_ping('BT3222RemovalClass'),
     ?assert(beamtalk_protocol_registry:conforms_to('BT3222RemovalClass', 'BT3222RemovalProto')),
@@ -732,8 +605,7 @@ conforms_to_ignores_entry_stamped_with_stale_generation_test() ->
     ok = beamtalk_protocol_registry:register_protocol(#{
         name => 'BT3222RaceProto',
         required_methods => [#{selector => ping, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     {ok, Pid} = start_class_with_ping('BT3222RaceClass'),
     %% Prime the cache table + generation counter — any conforms_to/2 call
@@ -783,8 +655,7 @@ provided_methods_simple_test() ->
             #{selector => 'max:', arity => 1},
             #{selector => 'min:', arity => 1}
         ],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Methods = beamtalk_protocol_registry:provided_methods('Comparable'),
     ?assert(lists:member('max:', Methods)),
@@ -798,54 +669,13 @@ provided_methods_defaults_to_empty_test() ->
     beamtalk_protocol_registry:register_protocol(#{
         name => 'Printable',
         required_methods => [#{selector => 'asString', arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ?assertEqual([], beamtalk_protocol_registry:provided_methods('Printable')).
 
 provided_methods_unknown_protocol_test() ->
     setup(),
     ?assertEqual([], beamtalk_protocol_registry:provided_methods('Unknown')).
-
-provided_methods_inherits_via_extending_test() ->
-    setup(),
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'BaseTrait',
-        required_methods => [],
-        provided_methods => [#{selector => 'foo', arity => 0}],
-        type_params => [],
-        extending => undefined
-    }),
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'DerivedTrait',
-        required_methods => [],
-        provided_methods => [#{selector => 'bar', arity => 0}],
-        type_params => [],
-        extending => 'BaseTrait'
-    }),
-    Methods = beamtalk_protocol_registry:provided_methods('DerivedTrait'),
-    ?assert(lists:member('foo', Methods)),
-    ?assert(lists:member('bar', Methods)),
-    ?assertEqual(2, length(Methods)).
-
-provided_methods_own_overrides_parent_test() ->
-    setup(),
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'BaseTrait2',
-        required_methods => [],
-        provided_methods => [#{selector => 'foo', arity => 0}],
-        type_params => [],
-        extending => undefined
-    }),
-    beamtalk_protocol_registry:register_protocol(#{
-        name => 'DerivedTrait2',
-        required_methods => [],
-        provided_methods => [#{selector => 'foo', arity => 1}],
-        type_params => [],
-        extending => 'BaseTrait2'
-    }),
-    Methods = beamtalk_protocol_registry:provided_methods('DerivedTrait2'),
-    ?assertEqual(['foo'], Methods).
 
 -doc """
 ADR 0127 §8: a protocol's type is required ∪ provided — a class responding
@@ -857,8 +687,7 @@ conforms_to_requires_provided_methods_test() ->
         name => 'BT3592Trait',
         required_methods => [#{selector => ping, arity => 0}],
         provided_methods => [#{selector => pong, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     %% Only implements the required selector, not the provided one.
     {ok, Pid} = start_class_with_ping('BT3592OnlyRequired'),
@@ -871,8 +700,7 @@ conforms_to_true_when_provided_methods_also_satisfied_test() ->
         name => 'BT3592Trait2',
         required_methods => [#{selector => ping, arity => 0}],
         provided_methods => [#{selector => pong, arity => 0}],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     ClassInfo = #{
         name => 'BT3592BothClass',
@@ -1038,8 +866,7 @@ class_objects_resolve_registered_classes_test() ->
         name => 'BT3627Conform',
         required_methods => [#{selector => bt3627Ping, arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     Objs = beamtalk_protocol_registry:conforming_class_objects('BT3627Conform'),
     %% Other loaded classes (e.g. stdlib) may also define bt3627Ping-shaped
@@ -1123,7 +950,6 @@ reg_value(required_methods, _, _, _) -> [];
 reg_value(required_class_methods, _, _, _) -> [];
 reg_value(provided_methods, _, Row, Selectors) -> [Row(S) || S <- Selectors];
 reg_value(type_params, _, _, _) -> [];
-reg_value(extending, _, _, _) -> undefined;
 reg_value(doc, _, _, _) -> none.
 
 %%% ============================================================================

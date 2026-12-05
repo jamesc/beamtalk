@@ -22,6 +22,11 @@ use super::super::control_flow::ArmFrame;
 use super::super::threaded_ir::{ThreadedValue, VersionPrefix};
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::binary_patterns::{binary_needs_segmented, nested_split_span, pattern_has_binary};
+use super::optional_map_keys::pattern_has_optional_key;
+use super::type_tests::{NON_SYMBOL_ATOMS, pattern_has_nested_type};
+use crate::core_erlang::operators::{
+    OrderingKind, is_arithmetic_operator, is_ordering_comparison, proven_comparison_kind,
+};
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -29,6 +34,7 @@ use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     Block, Expression, ExpressionStatement, MatchArm, MessageSelector, Pattern, WellKnownSelector,
+    guard_operator_bif,
 };
 use beamtalk_core::source_analysis::Span;
 
@@ -141,9 +147,8 @@ impl CoreErlangGenerator {
         // path at all — see that function's own context-gating note.
         //
         // Scoped to a value-type INSTANCE method: inside a value-type CLASS
-        // method `self.x :=` is a class-var write, an in-place `put` into the
-        // class process (ADR 0130) that threads nothing, so it needs no
-        // rejection here.
+        // method `self.x :=` is already a compile error (a class has no
+        // slots, ADR 0153), so it needs no rejection here.
         if self.eligible_families().contains(&VersionPrefix::SelfVt)
             && !MATCH_ARM_FAMILIES.contains(&VersionPrefix::SelfVt)
         {
@@ -161,18 +166,6 @@ impl CoreErlangGenerator {
 
         // Guard against unsupported pattern forms reaching array-match codegen.
         for arm in arms {
-            if let Pattern::Array {
-                list_syntax: true,
-                span,
-                ..
-            } = &arm.pattern
-            {
-                return Err(CodeGenError::UnsupportedFeature {
-                    feature: "List-syntax pattern `#(...)` in match: arm is not yet supported"
-                        .to_string(),
-                    span: Some(*span),
-                });
-            }
             // Rest patterns in match arms are not yet supported (rest is only
             // supported in destructuring assignments).
             if let Pattern::Array {
@@ -221,9 +214,11 @@ impl CoreErlangGenerator {
         // one `case`: both arm kinds flow through `generate_match_chain`,
         // which dispatches each arm (in source order) to its own strategy
         // and recurses for the rest.
-        let has_type_arm = arms
-            .iter()
-            .any(|arm| matches!(arm.pattern, Pattern::Type { .. }));
+        let has_type_arm = arms.iter().any(|arm| {
+            matches!(arm.pattern, Pattern::Type { .. })
+                || (pattern_has_nested_type(&arm.pattern) && !pattern_has_binary(&arm.pattern))
+                || pattern_has_optional_key(&arm.pattern)
+        });
         // BT-4173: a top-level binary arm unwraps a `String` scrutinee to
         // its bytes before the native binary match (see
         // `binary_match_scrutinee`) — a per-arm scrutinee rewrite the
@@ -240,11 +235,17 @@ impl CoreErlangGenerator {
         // uniform `{Value, State}` shape via `generate_match_arm_body`, so the
         // whole `match:` expression threads state exactly like `ifTrue:`/
         // `ifFalse:` mutations — see `match_needs_state_threading`.
-        let state_threading_base = if producer.is_none() && self.match_needs_state_threading(arms) {
-            Some(self.current_state_var())
-        } else {
-            None
-        };
+        // BT-5281: in a frame with a private scratch map the arms start from a
+        // scratch seeded as a conditional's is there, never from a `StateAcc`
+        // the frame does not bind (`construct_base_state`).
+        let (base_seed, state_threading_base) =
+            if producer.is_none() && self.match_needs_state_threading(arms) {
+                let frame = self.current_frame();
+                let (seed, base) = self.construct_base_state(frame);
+                (seed, Some(base))
+            } else {
+                (Document::Nil, None)
+            };
         let state_threading = state_threading_base
             .as_deref()
             .map(|base_state| MatchThreading {
@@ -311,6 +312,7 @@ impl CoreErlangGenerator {
             };
 
         Ok(docvec![
+            base_seed,
             "let ",
             leaf::var(match_var.clone()),
             " = ",
@@ -656,14 +658,15 @@ impl CoreErlangGenerator {
         // call's own state via close_tier2_value_subexpr_doc.
         // BT-3982: an evaluated block that is a producer takes the
         // synthetic-block route below, never the raw tuple. BT-4310: so does a
-        // conditional whose receiver is sequenced ahead (a loop or fold
+        // conditional whose receiver (BT-5289: or a `match:` whose scrutinee)
+        // is sequenced ahead (a loop or fold
         // threading only `State` in it, a producer site of the arm): the arm
         // statement's lowering splices the receiver's prelude
         // (`conditional_receiver_operand`); the conditional's own tuple
         // builder would compile the receiver, carrier and all, in place.
         if self.control_flow_has_mutations(body)
             && !self.evaluated_block_is_producer(body)
-            && !self.is_conditional_with_sequenced_receiver(body)
+            && !self.is_construct_with_sequenced_operand(body)
         {
             return self.expression_doc(body);
         }
@@ -794,6 +797,14 @@ impl CoreErlangGenerator {
             return self.generate_type_pattern(match_var, arm, binding, class, rest, threading);
         }
 
+        // ADR 0155: an optional map key is read after the native match, so
+        // its binding is a `let` the clause guard could not see.
+        if let Pattern::Map { pairs, .. } = &arm.pattern
+            && pattern_has_optional_key(&arm.pattern)
+        {
+            return self.generate_optional_map_arm(match_var, arm, pairs, rest, threading);
+        }
+
         // BT-4096: a top-level binary pattern with dependent sizes compiles
         // to nested matches (Core sizes must be bound before the pattern),
         // which needs per-arm fallthrough like the Array/Type arms above.
@@ -806,6 +817,15 @@ impl CoreErlangGenerator {
             // BT-4223: a binary nested inside a composite pattern can't
             // unwrap a `String` element in native pattern position, so it
             // is hoisted out to a fresh variable and matched afterwards.
+            // BT-5294: a type test nested in a composite pattern is hoisted
+            // the same way and tested after the outer pattern matches.
+            if pattern_has_nested_type(&arm.pattern) && !pattern_has_binary(&arm.pattern) {
+                let mut outer = arm.pattern.clone();
+                let mut hoisted = Vec::new();
+                self.hoist_nested_types(&mut outer, &mut hoisted);
+                return self
+                    .generate_nested_type_arm(match_var, arm, &outer, &hoisted, rest, threading);
+            }
             let mut outer = arm.pattern.clone();
             let mut hoisted = Vec::new();
             self.hoist_nested_binaries(&mut outer, &mut hoisted);
@@ -908,17 +928,15 @@ impl CoreErlangGenerator {
             // (ADR 0107 Phase A) — `nil` has one canonical runtime
             // representation, no new mechanism needed.
             Pattern::Nil(_) => Ok(Document::Str("'nil'")),
-            // `Pattern::Type` only has codegen as a top-level match arm
-            // pattern (`generate_type_pattern`, dispatched from
-            // `generate_match_chain`) — its per-class runtime test needs to
-            // wrap the *whole* arm (body, guard, rest-arm fallthrough), which
-            // isn't expressible as a plain native sub-pattern nested inside a
-            // `Tuple`/`List`/`Map`/`Constructor`. Mirrors `Pattern::Array`'s
-            // identical restriction just below.
+            // BT-5294: a type sub-pattern is hoisted out of its composite
+            // pattern and class-tested after the shape matches
+            // (`generate_nested_type_arm`), so only one that is left in
+            // place — an arm that also nests a binary pattern — reaches
+            // here.
             Pattern::Type { span, .. } => Err(CodeGenError::UnsupportedFeature {
                 feature: "Type pattern (`binding :: ClassName`) nested inside a composite \
-                          pattern (tuple/list/map/constructor) is not supported — only \
-                          top-level match arm patterns are supported (ADR 0107 Phase A)"
+                          pattern that also nests a binary pattern is not supported — split \
+                          the match in two"
                     .to_string(),
                 span: Some(*span),
             }),
@@ -1105,34 +1123,29 @@ impl CoreErlangGenerator {
             } => {
                 let left = self.generate_guard_expression(receiver)?;
                 let right = self.generate_guard_expression(&arguments[0])?;
-                let erlang_op = match op.as_str() {
-                    ">" => ">",
-                    "<" => "<",
-                    ">=" => ">=",
-                    "<=" => "=<",
-                    "=:=" => "=:=",
-                    "/=" => "/=",
-                    "=/=" => "=/=",
-                    "+" => "+",
-                    "-" => "-",
-                    "*" => "*",
-                    "/" => "/",
-                    _ => {
-                        return Err(CodeGenError::UnsupportedFeature {
-                            feature: format!("operator '{op}' in guard expression"),
-                            span: Some(expr.span()),
-                        });
-                    }
+                let Some(erlang_op) = guard_operator_bif(op) else {
+                    return Err(CodeGenError::UnsupportedFeature {
+                        feature: format!("operator '{op}' in guard expression"),
+                        span: Some(expr.span()),
+                    });
                 };
-                Ok(docvec![
+                let comparison = docvec![
                     "call 'erlang':",
                     leaf::atom(erlang_op),
                     "(",
-                    left,
+                    left.clone(),
                     ", ",
-                    right,
+                    right.clone(),
                     ")",
-                ])
+                ];
+                if !is_ordering_comparison(op) {
+                    return Ok(comparison);
+                }
+                Ok(self.kind_checked_ordering(
+                    comparison,
+                    (receiver, &left),
+                    (&arguments[0], &right),
+                ))
             }
             _ => Err(CodeGenError::UnsupportedFeature {
                 feature: "complex guard expression (only comparisons and arithmetic allowed)"
@@ -1140,6 +1153,47 @@ impl CoreErlangGenerator {
                 span: Some(expr.span()),
             }),
         }
+    }
+
+    /// BT-5355: an ordering guard (`<`, `>`, `<=`, `>=`) answers only where
+    /// the same comparison outside a guard answers. The BIF orders any two
+    /// terms by Erlang term order and never raises, so `nil > 5` would hold.
+    /// Outside a guard a number, a `String` or a `Symbol` orders only against
+    /// its own kind, and anything else raises (`does_not_understand` or a
+    /// `type_error`). A guard cannot send a message, and a guard that raises
+    /// fails, so the comparison runs only when both operands are of one
+    /// [`OrderingKind`], and the arm falls through otherwise. A value type's
+    /// own `<` is never sent from a guard, as its `+` is not.
+    ///
+    /// An operand whose kind the syntax proves ([`guard_operand_kind`]) is not
+    /// tested, and fixes the kind the other operand is tested for.
+    fn kind_checked_ordering(
+        &self,
+        comparison: Document<'static>,
+        (left_expr, left): (&Expression, &Document<'static>),
+        (right_expr, right): (&Expression, &Document<'static>),
+    ) -> Document<'static> {
+        let and = |a, b| form::call("erlang", "and", [a, b]);
+        let class = self.self_instance_class();
+        let kind = |expr| guard_operand_kind(expr, class.as_deref());
+        let kind_test = match (kind(left_expr), kind(right_expr)) {
+            (OperandKind::Orderable(l), OperandKind::Orderable(r)) if l == r => {
+                return comparison;
+            }
+            // Two proven kinds that differ, or a Boolean operand: the
+            // comparison raises outside a guard, so the guard is false.
+            (OperandKind::Orderable(_), OperandKind::Orderable(_))
+            | (OperandKind::Boolean, _)
+            | (_, OperandKind::Boolean) => return leaf::atom("false"),
+            (OperandKind::Orderable(kind), OperandKind::Unknown) => kind.test_of(right),
+            (OperandKind::Unknown, OperandKind::Orderable(kind)) => kind.test_of(left),
+            (OperandKind::Unknown, OperandKind::Unknown) => OrderingKind::ALL
+                .iter()
+                .map(|kind| and(kind.test_of(left), kind.test_of(right)))
+                .reduce(|a, b| form::call("erlang", "or", [a, b]))
+                .unwrap_or_else(|| unreachable!("OrderingKind::ALL is not empty")),
+        };
+        and(kind_test, comparison)
     }
 
     /// Collects all variable names from a pattern and calls the callback
@@ -1185,17 +1239,14 @@ impl CoreErlangGenerator {
                     Self::collect_pattern_variables_inner(binding, bind);
                 }
             }
-            // `Pattern::Type`'s `binding` is bound directly by
-            // `generate_type_pattern` when it's the arm's
-            // top-level pattern — this helper is only reached for *nested*
-            // sub-patterns (inside `Tuple`/`List`/`Map`/`Constructor`), and
-            // `generate_pattern` already rejects a nested `Pattern::Type`
-            // before this would matter (same restriction as
-            // `Pattern::Array`).
-            Pattern::Wildcard(_)
-            | Pattern::Literal(_, _)
-            | Pattern::Nil(_)
-            | Pattern::Type { .. } => {}
+            // A type pattern binds its name (not the discard `_`, BT-5294).
+            Pattern::Type { binding, .. } => {
+                if binding.name != "_" {
+                    let core_var = Self::to_core_erlang_var(&binding.name);
+                    bind(&binding.name, &core_var);
+                }
+            }
+            Pattern::Wildcard(_) | Pattern::Literal(_, _) | Pattern::Nil(_) => {}
         }
     }
 }
@@ -1278,5 +1329,48 @@ fn sealed_constructor_fields(class: &str, selector: &str) -> Option<ConstructorP
             binding_fields: vec!["errReason"],
         }),
         _ => None,
+    }
+}
+
+/// What the syntax of a `when:` guard operand proves about its kind
+/// ([`guard_operand_kind`], BT-5355).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OperandKind {
+    /// A number, `String` or `Symbol`.
+    Orderable(OrderingKind),
+    /// A comparison's `true` or `false`, which orders against nothing.
+    Boolean,
+    /// Only a run-time test can tell.
+    Unknown,
+}
+
+/// The kind a `when:` guard operand has by its syntax alone (BT-5355): a
+/// number, character, `String` or `Symbol` literal, `self` in `Integer`,
+/// `Float`, `Character` or `String` (`class` is the class whose instance
+/// `self` is), the result of guard arithmetic (`+ - * /` answer a number or
+/// raise, and a raise fails the guard), or a comparison (a Boolean).
+fn guard_operand_kind(expr: &Expression, class: Option<&str>) -> OperandKind {
+    use beamtalk_core::ast::Literal;
+    match expr {
+        Expression::Parenthesized { expression, .. } => guard_operand_kind(expression, class),
+        // `#nil`, `#true` and `#false` are not `Symbol`s at run time.
+        Expression::Literal(Literal::Symbol(name), _) => {
+            if NON_SYMBOL_ATOMS.contains(&name.as_str()) {
+                OperandKind::Unknown
+            } else {
+                OperandKind::Orderable(OrderingKind::Symbol)
+            }
+        }
+        Expression::MessageSend {
+            selector: MessageSelector::Binary(op),
+            ..
+        } => match guard_operator_bif(op) {
+            Some(_) if is_arithmetic_operator(op) => OperandKind::Orderable(OrderingKind::Number),
+            Some(_) => OperandKind::Boolean,
+            None => OperandKind::Unknown,
+        },
+        _ => proven_comparison_kind(expr, class).map_or(OperandKind::Unknown, |kind| {
+            OperandKind::Orderable(kind.into())
+        }),
     }
 }

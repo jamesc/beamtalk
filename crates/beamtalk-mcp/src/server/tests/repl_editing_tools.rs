@@ -51,6 +51,113 @@ async fn save_method_error() {
 }
 
 #[tokio::test]
+async fn save_method_dispatches_the_save_method_op_with_structured_params() {
+    // The body carries a quote, a brace and a backslash: it must reach the
+    // workspace byte for byte, as a value, with no escaping and no `eval`.
+    let body = "\"he said {x}\" \\ ^1";
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "save-method",
+            "class": "Counter",
+            "selector": "at:put:",
+            "source": body,
+            // ADR 0082: an MCP save is the agent's, never the connection's own
+            // `repl`/human author. `respond_only_to` matches every field, so
+            // this fails if the attribution is dropped.
+            "author": "mcp:save_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "selector": "at:put:"}}),
+    ))
+    .await;
+    let result = mcp
+        .save_method(Parameters(SaveMethodParams {
+            class: "Counter".to_string(),
+            selector: "#at:put:".to_string(),
+            body: body.to_string(),
+        }))
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
+    assert_eq!(call_text(&result), "Counter");
+}
+
+#[tokio::test]
+async fn save_class_dispatches_the_save_class_op_with_structured_params() {
+    let source = "Object subclass: Greeter\n  greet => \"hi {name}\"";
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "save-class",
+            "source": source,
+            "path": "src/greeter.bt",
+            "author": "mcp:save_class",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"path": "src/greeter.bt"}}),
+    ))
+    .await;
+    let result = mcp
+        .save_class(Parameters(SaveClassParams {
+            source: source.to_string(),
+            path: "src/greeter.bt".to_string(),
+        }))
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
+    assert_eq!(call_text(&result), "New class queued for src/greeter.bt");
+}
+
+#[tokio::test]
+async fn save_method_reports_changelog_warnings() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {
+            "class": "Counter",
+            "selector": "inc",
+            "warnings": ["The change is live but ChangeLog append failed"]
+        }
+    })))
+    .await;
+    let result = mcp
+        .save_method(Parameters(SaveMethodParams {
+            class: "Counter".to_string(),
+            selector: "inc".to_string(),
+            body: "1".to_string(),
+        }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(text.starts_with("Counter"), "{text}");
+    assert!(
+        text.contains("Warning: The change is live but ChangeLog append failed"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn save_class_reports_changelog_warnings() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "value": {"path": "src/greeter.bt", "warnings": ["ChangeLog append failed: disk full"]}
+    })))
+    .await;
+    let result = mcp
+        .save_class(Parameters(SaveClassParams {
+            source: "Object subclass: Greeter".to_string(),
+            path: "src/greeter.bt".to_string(),
+        }))
+        .await
+        .unwrap();
+    let text = call_text(&result);
+    assert!(
+        text.contains("New class queued for src/greeter.bt"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Warning: ChangeLog append failed: disk full"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn try_method_success_and_error() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
     let ok = mcp
@@ -126,21 +233,47 @@ async fn save_class_error() {
 
 // --- remove_method / remove_class / rename_class / rename_method ---
 
+/// BT-5728: the plain removal is the `remove-method` operation with the names
+/// as params, recorded as the agent's; nothing is evaluated.
 #[tokio::test]
-async fn remove_method_success_and_with_if_absent() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
-    let plain = mcp
+async fn remove_method_dispatches_the_remove_method_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "remove-method",
+            "class": "Counter",
+            "selector": "increment",
+            "author": "mcp:remove_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "selector": "increment", "side": "instance"}}),
+    ))
+    .await;
+    let result = mcp
         .remove_method(Parameters(RemoveMethodParams {
             class: "Counter".to_string(),
-            selector: "increment".to_string(),
+            selector: "#increment".to_string(),
             if_absent: None,
         }))
         .await
         .unwrap();
-    assert!(call_text(&plain).contains("removed"));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("Method Counter>>#increment removed"));
+}
 
-    let (_fake2, mcp2) = fake_mcp(respond_value(serde_json::json!("nil"))).await;
-    let with_fallback = mcp2
+/// `if_absent` is Beamtalk code, so that form still evaluates
+/// `removeSelector:ifAbsent:`.
+#[tokio::test]
+async fn remove_method_with_if_absent_evaluates_the_fallback_form() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
+        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        if req["op"] == "eval" && code == "Counter removeSelector: #increment ifAbsent: [nil]" {
+            serde_json::json!({"value": "nil"})
+        } else {
+            serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")})
+        }
+    }))
+    .await;
+    let result = mcp
         .remove_method(Parameters(RemoveMethodParams {
             class: "Counter".to_string(),
             selector: "increment".to_string(),
@@ -148,7 +281,7 @@ async fn remove_method_success_and_with_if_absent() {
         }))
         .await
         .unwrap();
-    assert_eq!(with_fallback.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
 }
 
 #[tokio::test]
@@ -166,19 +299,30 @@ async fn remove_method_error() {
 }
 
 #[tokio::test]
-async fn remove_class_success_and_error() {
-    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({}))).await;
+async fn remove_class_dispatches_the_remove_class_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "remove-class",
+            "class": "Counter",
+            "author": "mcp:remove_class",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "flushable": true}}),
+    ))
+    .await;
     let ok = mcp
         .remove_class(Parameters(RemoveClassParams {
             class: "Counter".to_string(),
         }))
         .await
         .unwrap();
-    assert!(call_text(&ok).contains("not yet flushed"));
+    let text = call_text(&ok);
     assert!(
-        call_text(&ok).contains("Workspace: "),
-        "names the workspace"
+        text.contains("Counter (remove-class) (flushable)"),
+        "{text}"
     );
+    assert!(text.contains("not yet flushed"));
+    assert!(text.contains("Workspace: "), "names the workspace");
 
     let (_fake2, mcp2) = fake_mcp(respond_error("sealed class")).await;
     let error = mcp2
@@ -191,8 +335,18 @@ async fn remove_class_success_and_error() {
 }
 
 #[tokio::test]
-async fn rename_class_success_and_error() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("Accumulator"))).await;
+async fn rename_class_dispatches_the_rename_class_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "rename-class",
+            "class": "Counter",
+            "new_name": "Accumulator",
+            "author": "mcp:rename_class",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Accumulator", "old_class": "Counter"}}),
+    ))
+    .await;
     let ok = mcp
         .rename_class(Parameters(RenameClassParams {
             class: "Counter".to_string(),
@@ -200,7 +354,8 @@ async fn rename_class_success_and_error() {
         }))
         .await
         .unwrap();
-    assert!(call_text(&ok).contains("Accumulator"));
+    assert_eq!(ok.is_error, Some(false), "{}", call_text(&ok));
+    assert!(call_text(&ok).contains("Counter renamed to Accumulator"));
 
     let (_fake2, mcp2) = fake_mcp(respond_error("name collision")).await;
     let error = mcp2
@@ -214,17 +369,31 @@ async fn rename_class_success_and_error() {
 }
 
 #[tokio::test]
-async fn rename_method_success_and_error() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("Counter"))).await;
+async fn rename_method_dispatches_the_rename_method_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "rename-method",
+            "class": "Counter",
+            "selector": "increment",
+            "new_selector": "incrementBy:",
+            "author": "mcp:rename_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {
+            "class": "Counter", "selector": "incrementBy:", "old_selector": "increment", "side": "instance"
+        }}),
+    ))
+    .await;
     let ok = mcp
         .rename_method(Parameters(RenameMethodParams {
             class: "Counter".to_string(),
-            selector: "increment".to_string(),
-            new_selector: "incrementBy".to_string(),
+            selector: "#increment".to_string(),
+            new_selector: "incrementBy:".to_string(),
         }))
         .await
         .unwrap();
-    assert!(call_text(&ok).contains("Counter"));
+    assert_eq!(ok.is_error, Some(false), "{}", call_text(&ok));
+    assert!(call_text(&ok).contains("Counter>>#increment renamed to #incrementBy:"));
 
     let (_fake2, mcp2) = fake_mcp(respond_error("selector collision")).await;
     let error = mcp2
@@ -248,6 +417,7 @@ async fn flush_success_no_filter() {
             class: None,
             file: None,
             kind: None,
+            selector: None,
             confirm_destructive: None,
         }))
         .await
@@ -264,11 +434,100 @@ async fn flush_scoped_by_class_with_confirm_destructive() {
             class: Some("Counter".to_string()),
             file: None,
             kind: None,
+            selector: None,
             confirm_destructive: Some(true),
         }))
         .await
         .unwrap();
     assert!(call_text(&result).contains("1 file written"));
+}
+
+/// A `flush` request carries the scope and the confirmation as structured
+/// params and nothing is evaluated: only the exact request gets a good reply.
+#[tokio::test]
+async fn flush_dispatches_the_flush_op_with_structured_params() {
+    let summary = serde_json::json!({
+        "flushed": 0,
+        "files": [],
+        "skipped": [{"seq": 2, "class": "Gone", "reason": "destructive"}],
+        "conflicts": []
+    });
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "flush"}),
+        serde_json::json!({"value": summary.clone()}),
+    ))
+    .await;
+    let result = mcp
+        .flush(Parameters(FlushParams {
+            class: None,
+            file: None,
+            kind: None,
+            selector: None,
+            confirm_destructive: None,
+        }))
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
+    // A withheld destructive entry is visible in the answer.
+    assert!(call_text(&result).contains("\"reason\":\"destructive\""));
+
+    for (params, expected) in [
+        (
+            FlushParams {
+                class: Some("Counter".to_string()),
+                file: None,
+                kind: None,
+                selector: None,
+                confirm_destructive: Some(true),
+            },
+            serde_json::json!({
+                "op": "flush", "class": "Counter", "confirm_destructive": true
+            }),
+        ),
+        (
+            FlushParams {
+                class: None,
+                file: Some("src/counter.bt".to_string()),
+                kind: None,
+                selector: None,
+                confirm_destructive: Some(false),
+            },
+            serde_json::json!({"op": "flush", "file": "src/counter.bt"}),
+        ),
+        (
+            FlushParams {
+                class: None,
+                file: None,
+                kind: Some("#'new-class'".to_string()),
+                selector: None,
+                confirm_destructive: None,
+            },
+            serde_json::json!({"op": "flush", "kind": "new-class"}),
+        ),
+        (
+            FlushParams {
+                class: None,
+                file: None,
+                kind: None,
+                selector: None,
+                confirm_destructive: Some(true),
+            },
+            serde_json::json!({"op": "flush", "confirm_destructive": true}),
+        ),
+    ] {
+        let (_fake, mcp) = fake_mcp(respond_only_to(
+            expected.clone(),
+            serde_json::json!({"value": summary.clone()}),
+        ))
+        .await;
+        let result = mcp.flush(Parameters(params)).await.unwrap();
+        assert_ne!(
+            result.is_error,
+            Some(true),
+            "{expected}: {}",
+            call_text(&result)
+        );
+    }
 }
 
 #[tokio::test]
@@ -279,11 +538,74 @@ async fn flush_scoped_by_kind() {
             class: None,
             file: None,
             kind: Some("new-class".to_string()),
+            selector: None,
             confirm_destructive: None,
         }))
         .await
         .unwrap();
     assert_eq!(result.is_error, Some(false));
+}
+
+/// BT-5297: a selector scope is sent as the op's `selector` param, alone or
+/// with its class; `#` and quotes are stripped like the `kind` spelling.
+#[tokio::test]
+async fn flush_selector_scope_dispatches_the_selector_param() {
+    let summary = serde_json::json!({"flushed": 1, "files": [], "skipped": [], "conflicts": []});
+    for (class, selector, expected) in [
+        (
+            None,
+            "increment",
+            serde_json::json!({"op": "flush", "selector": "increment"}),
+        ),
+        (
+            Some("Counter"),
+            "#'at:put:'",
+            serde_json::json!({"op": "flush", "class": "Counter", "selector": "at:put:"}),
+        ),
+    ] {
+        let (_fake, mcp) = fake_mcp(respond_only_to(
+            expected.clone(),
+            serde_json::json!({"value": summary.clone()}),
+        ))
+        .await;
+        let result = mcp
+            .flush(Parameters(FlushParams {
+                class: class.map(str::to_string),
+                file: None,
+                kind: None,
+                selector: Some(selector.to_string()),
+                confirm_destructive: None,
+            }))
+            .await
+            .unwrap();
+        assert_ne!(
+            result.is_error,
+            Some(true),
+            "{expected}: {}",
+            call_text(&result)
+        );
+    }
+}
+
+#[tokio::test]
+async fn flush_selector_combines_only_with_class() {
+    for (file, kind, selector) in [
+        (Some("a.bt"), None, "increment"),
+        (None, Some("new-class"), "increment"),
+        (None, None, ""),
+        (None, None, "#"),
+    ] {
+        let (_fake, mcp) = fake_mcp(respond(serde_json::json!({"flushed": 1}))).await;
+        mcp.flush(Parameters(FlushParams {
+            class: None,
+            file: file.map(str::to_string),
+            kind: kind.map(str::to_string),
+            selector: Some(selector.to_string()),
+            confirm_destructive: Some(true),
+        }))
+        .await
+        .expect_err("an unreadable or conflicting selector scope should be rejected");
+    }
 }
 
 #[tokio::test]
@@ -294,11 +616,40 @@ async fn flush_rejects_multiple_filters() {
             class: Some("Counter".to_string()),
             file: Some("src/counter.bt".to_string()),
             kind: None,
+            selector: None,
             confirm_destructive: None,
         }))
         .await
         .expect_err("class + file together should be rejected");
     assert!(err.message.contains("mutually exclusive"));
+}
+
+/// An empty scope used to read as "no scope" and flush every pending change.
+#[tokio::test]
+async fn flush_rejects_an_empty_scope() {
+    // The fake answers anything, so a request that reached it would succeed.
+    for (class, file, kind, name) in [
+        (Some(""), None, None, "class"),
+        (None, Some(""), None, "file"),
+        (None, None, Some(""), "kind"),
+    ] {
+        let (_fake, mcp) = fake_mcp(respond(serde_json::json!({"flushed": 1}))).await;
+        let err = mcp
+            .flush(Parameters(FlushParams {
+                class: class.map(str::to_string),
+                file: file.map(str::to_string),
+                kind: kind.map(str::to_string),
+                selector: None,
+                confirm_destructive: Some(true),
+            }))
+            .await
+            .expect_err("an empty scope should be rejected");
+        assert!(
+            err.message.contains(name) && err.message.contains("empty"),
+            "{}",
+            err.message
+        );
+    }
 }
 
 #[tokio::test]
@@ -309,6 +660,7 @@ async fn flush_rejects_invalid_kind() {
             class: None,
             file: None,
             kind: Some("bad kind!".to_string()),
+            selector: None,
             confirm_destructive: None,
         }))
         .await
@@ -324,6 +676,7 @@ async fn flush_error() {
             class: None,
             file: None,
             kind: None,
+            selector: None,
             confirm_destructive: None,
         }))
         .await

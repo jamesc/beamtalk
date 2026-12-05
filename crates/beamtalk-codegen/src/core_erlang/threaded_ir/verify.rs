@@ -165,12 +165,22 @@ pub(in crate::core_erlang) enum VerifyError {
     /// BT-5117: one leaf arm of a result-list fold's accumulator conses into
     /// the result-list slot the wrong number of times, or into another slot.
     /// `slot_conses` is the conses stacked on the result-list slot,
-    /// `stray_slots` the other (1-based) slots that cons. `AtMostOne` allows
-    /// 0 or 1 into the slot, `ExactlyOne` requires 1; no other slot may cons.
+    /// `stray_slots` the other (1-based) slots that cons. `Filter` requires
+    /// 1 on the arm taken when the block's answer is `keep_when` and 0 on the
+    /// other, `ExactlyOne` requires 1; no other slot may cons.
     FoldResultListConsMismatch {
         expected: ConsPerCall,
         slot_conses: usize,
         stray_slots: Vec<usize>,
+        at: Span,
+    },
+
+    /// BT-5190: one leaf arm of a `select:`/`reject:` accumulator conses
+    /// `found` onto the result list where the lambda's element `expected`
+    /// belongs (the predicate's answer, or another local).
+    FoldResultListWrongItem {
+        expected: String,
+        found: String,
         at: Span,
     },
 
@@ -276,8 +286,8 @@ pub(in crate::core_erlang) enum VerifyError {
     /// [`ScopeKind::ClassMethod`] scope opens a `StateAcc` loop that carries no
     /// threaded local, or threads the actor `State` / value-type `Self` family.
     /// A class method has no `State` parameter and threads no family at all
-    /// (ADR 0130 §3: a class-variable write is an in-place `put` into the class
-    /// process and a self-send rebinds nothing), so the only thing a
+    /// (a class has no state of its own, ADR 0153, and a self-send rebinds
+    /// nothing), so the only thing a
     /// class-method `StateAcc` loop may carry is a map of threaded *locals*,
     /// seeded from a fresh `maps:new()`. A `StateAcc` loop with no locals can
     /// only be seeded from the ambient actor `State` — unbound in a class
@@ -679,8 +689,8 @@ pub(in crate::core_erlang) enum VerifyError {
     /// error the cleanup runs and the error propagates (the boundary that
     /// catches it decides what is kept). A `^` carries the scope's state to
     /// its boundary in the throw (the REPL's bindings map, an actor's
-    /// `State`, a value type's `Self`; a class method carries none, its class
-    /// variables are written in place), so the catch must run the cleanup from
+    /// `State`, a value type's `Self`; a class method carries none, a class
+    /// has no state of its own), so the catch must run the cleanup from
     /// that carried state and resume the throw with the cleanup's result.
     /// That holds however the cleanup runs: inlined, or applied as a closure
     /// when an operand is not a block literal (which writes the actor-state
@@ -927,6 +937,22 @@ pub(in crate::core_erlang) enum VerifyError {
     /// by [`ThreadedStmt::SyncedCall::on_private_scratch`], since a node is
     /// verified without its ancestor frames.
     SyncedCallOnPrivateScratch { at: Span },
+
+    /// BT-5281 (ADR 0131 §3): an actor field write lowered, outside an actor
+    /// closure's cell mode, in a frame whose `StateAcc` is a private scratch
+    /// map (`CoreErlangGenerator::in_private_scratch`: a direct-params or
+    /// tuple-accumulator loop frame, or an arm frame nested in one). Nothing
+    /// adopts such a scratch map as the next `State` (a producer there binds
+    /// no `State` family, `conditional_families`), so the write would be
+    /// silently lost. The invariant, for every scope kind: a frame that holds
+    /// a field write holds the actor's whole `State` (mode selection keeps a
+    /// body that writes a field off the direct-params and tuple-acc shapes),
+    /// or writes through the cell (an actor closure). Reported from
+    /// `note_field_write`, the one hook every field-write lowering calls, not
+    /// from the structural walk: a field write's node is a plain `Bind`, and
+    /// the `Document`-returning field-write path never reaches a frame-level
+    /// `verify()` (BT-5770; see `docs/development/debugging.md`).
+    FieldWriteOnPrivateScratch { field: String, at: Span },
 
     /// BT-4279: a [`ThreadedStmt::SyncedCall`] carries a
     /// [`FastPath`](super::ir::FastPath) but is not a value bracket that
@@ -1416,10 +1442,15 @@ pub(in crate::core_erlang) fn verify_keyed_fold_call(call: &KeyedFoldCall) -> Ve
 
 /// BT-5097, [`VerifyError::FoldResultListUndeclared`] over one fold lambda
 /// body: when its kind has a result list (`expected`), the last statement
-/// must be the accumulator that declares exactly it.
+/// must be the accumulator that declares exactly it. BT-5190: the declaration
+/// is what the accumulator's own shape builds (`FoldAccValue::inferred_result_list`),
+/// so a `select:` that skips or keeps on the wrong boolean, conses in neither
+/// or both arms, or an arm-swapped `reject:`, disagrees with `expected`; `item`
+/// is the lambda's element a filter must cons ([`VerifyError::FoldResultListWrongItem`]).
 pub(in crate::core_erlang) fn verify_fold_result_list_declared(
     body: &[ThreadedStmt],
     expected: Option<FoldResultList>,
+    item: Option<&str>,
     at: Span,
 ) -> Vec<VerifyError> {
     let Some(expected) = expected else {
@@ -1461,8 +1492,18 @@ pub(in crate::core_erlang) fn verify_fold_result_list_declared(
                 slot_conses,
                 stray_slots,
                 slot_base,
+                slot_item,
                 ..
             } => {
+                if let (Some(want), Some(got)) = (item, slot_item.as_deref())
+                    && want != got
+                {
+                    errors.push(VerifyError::FoldResultListWrongItem {
+                        expected: want.to_string(),
+                        found: got.to_string(),
+                        at,
+                    });
+                }
                 if let Some(found) = slot_base.filter(|b| *b != ACC_LIST) {
                     errors.push(VerifyError::FoldResultListWrongBase {
                         slot: expected.slot,
@@ -1471,7 +1512,7 @@ pub(in crate::core_erlang) fn verify_fold_result_list_declared(
                     });
                 }
                 let count_ok = match expected.cons {
-                    ConsPerCall::AtMostOne => slot_conses <= 1,
+                    ConsPerCall::Filter { .. } => slot_conses <= 1,
                     ConsPerCall::ExactlyOne => slot_conses == 1,
                 };
                 if !count_ok || !stray_slots.is_empty() {

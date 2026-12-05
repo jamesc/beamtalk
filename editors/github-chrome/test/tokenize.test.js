@@ -41,13 +41,20 @@ test("class definition names the class and superclass as types", () => {
   assert.ok(pairs.some(([t, c]) => t === "Object" && c === "type"), JSON.stringify(pairs));
 });
 
-for (const keyword of ["state:", "field:", "classState:"]) {
+for (const keyword of ["state:", "field:"]) {
   test(`${keyword} declarations are keywords, not selector keywords`, () => {
     const pairs = categorised(`  ${keyword} count :: Integer = 0`);
     assert.deepEqual(pairs[0], [keyword, "keyword"]);
     assert.ok(pairs.some(([t, c]) => t === "Integer" && c === "type"), JSON.stringify(pairs));
   });
 }
+
+// ADR 0153 removed class variables: `classState:` is no longer a declaration,
+// so it must not be highlighted as one (BT-5732).
+test("classState: is not a declaration keyword", () => {
+  const pairs = categorised("  classState: count :: Integer = 0");
+  assert.notDeepEqual(pairs[0], ["classState:", "keyword"], JSON.stringify(pairs));
+});
 
 test("late slot declarations", () => {
   const pairs = categorised("  late state: engine :: WorkflowEngine");
@@ -138,10 +145,10 @@ test("self and nil are constants", () => {
   assert.ok(pairs.some(([t, c]) => t === "nil" && c === "constant"));
 });
 
-test("continuous mode carries block comments across lines", () => {
-  const lines = ["/* start", "still comment */ x"];
+test("continuous mode carries strings across lines", () => {
+  const lines = ['"start', 'still string" x'];
   const [, second] = tokenizer.tokenizeLines(lines, true);
-  assert.deepEqual(second[0], [0, "still comment */".length, "comment"]);
+  assert.deepEqual(second[0], [0, 'still string"'.length, "string"]);
   const [, fresh] = tokenizer.tokenizeLines(lines, false);
   assert.notDeepEqual(fresh[0], second[0]);
 });

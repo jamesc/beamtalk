@@ -394,9 +394,6 @@ pub enum Trivia {
     /// A line comment: `// comment text`
     LineComment(EcoString),
 
-    /// A block comment: `/* comment text */`
-    BlockComment(EcoString),
-
     /// A doc comment: `/// doc text`
     DocComment(EcoString),
 }
@@ -406,10 +403,7 @@ impl Trivia {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Whitespace(s)
-            | Self::LineComment(s)
-            | Self::BlockComment(s)
-            | Self::DocComment(s) => s,
+            Self::Whitespace(s) | Self::LineComment(s) | Self::DocComment(s) => s,
         }
     }
 
@@ -428,10 +422,7 @@ impl Trivia {
     /// Returns `true` if this is a comment.
     #[must_use]
     pub const fn is_comment(&self) -> bool {
-        matches!(
-            self,
-            Self::LineComment(_) | Self::BlockComment(_) | Self::DocComment(_)
-        )
+        matches!(self, Self::LineComment(_) | Self::DocComment(_))
     }
 
     /// Returns `true` if this is a doc comment.
@@ -465,6 +456,10 @@ pub struct Token {
     span: Span,
     leading_trivia: Vec<Trivia>,
     trailing_trivia: Vec<Trivia>,
+    /// Set by the lexer on a string literal's first token when the literal
+    /// runs over a source line that starts a definition (BT-5726); the
+    /// parser warns on it.
+    spans_definition_line: bool,
 }
 
 impl Token {
@@ -476,6 +471,7 @@ impl Token {
             span,
             leading_trivia: Vec::new(),
             trailing_trivia: Vec::new(),
+            spans_definition_line: false,
         }
     }
 
@@ -492,7 +488,22 @@ impl Token {
             span,
             leading_trivia,
             trailing_trivia,
+            spans_definition_line: false,
         }
+    }
+
+    /// `true` if this is the first token of a string literal that runs over
+    /// a source line starting a top-level definition (`Object subclass: Foo`
+    /// at column 1). Valid (BT-5726), but also what a missing closing quote
+    /// looks like when later quotes happen to pair up.
+    #[must_use]
+    pub fn spans_definition_line(&self) -> bool {
+        self.spans_definition_line
+    }
+
+    /// Marks this token as [`Self::spans_definition_line`] (the lexer).
+    pub(crate) fn set_spans_definition_line(&mut self, spans: bool) {
+        self.spans_definition_line = spans;
     }
 
     /// Returns the kind of this token.
@@ -533,9 +544,8 @@ impl Token {
         &self.trailing_trivia
     }
 
-    #[cfg(test)]
     /// Sets the leading trivia for this token.
-    pub fn set_leading_trivia(&mut self, trivia: Vec<Trivia>) {
+    pub(crate) fn set_leading_trivia(&mut self, trivia: Vec<Trivia>) {
         self.leading_trivia = trivia;
     }
 
@@ -814,12 +824,12 @@ mod tests {
             Span::new(0, 1),
             vec![
                 Trivia::Whitespace("\n  ".into()),
-                Trivia::BlockComment("/*note*/".into()),
+                Trivia::LineComment("// note".into()),
             ],
             vec![],
         );
         assert_ne!(with_comment.indentation_after_newline(), Some(0));
-        assert_eq!(with_comment.indentation_after_newline(), Some(10)); // 2 spaces + 8 char comment
+        assert_eq!(with_comment.indentation_after_newline(), Some(9)); // 2 spaces + 7 char comment
     }
 
     #[test]

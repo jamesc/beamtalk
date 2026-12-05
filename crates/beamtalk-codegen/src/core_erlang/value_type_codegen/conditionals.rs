@@ -120,8 +120,14 @@ impl CoreErlangGenerator {
                 _ => None,
             })
             .collect();
-        let fallback = self.boolean_fallback_send(&cond_var, &selector_name, &blocks, false)?;
-        let no_match_var = self.fresh_temp_var("CondNoMatch");
+        let provable = self.condition_is_provably_boolean(receiver);
+        let no_match = if provable {
+            Document::Str("")
+        } else {
+            let fallback = self.boolean_fallback_send(&cond_var, &selector_name, &blocks, false)?;
+            let no_match_var = self.fresh_temp_var("CondNoMatch");
+            docvec![" <", leaf::var(no_match_var), "> when 'true' -> ", fallback]
+        };
         body_parts.push(docvec![
             "    let ",
             leaf::var(cond_var.clone()),
@@ -133,12 +139,9 @@ impl CoreErlangGenerator {
             leaf::var(cond_var),
             " of <'true'> when 'true' -> ",
             true_branch,
-            " <'false'> when 'true' -> ",
+            Self::false_clause_head(provable),
             false_branch,
-            " <",
-            leaf::var(no_match_var),
-            "> when 'true' -> ",
-            fallback,
+            no_match,
             " end in\n",
         ]);
         Ok(Some(result_var))
@@ -517,18 +520,34 @@ impl CoreErlangGenerator {
         let families = ThreadedFamilies::from_matches(&mutated_families);
         // BT-4244: a non-Boolean receiver sends the message (the shared
         // fallback), answering the locals and `Self` unchanged.
-        let fallback_pieces = self.build_vt_conditional_fallback_pieces(
-            &selector_name,
-            &cond_var,
-            &branch_blocks,
-            &all_mutations,
-            capture_value,
-        )?;
+        let provable = self.condition_is_provably_boolean(receiver);
+        let fallback_pieces = if provable {
+            None
+        } else {
+            Some(self.build_vt_conditional_fallback_pieces(
+                &selector_name,
+                &cond_var,
+                &branch_blocks,
+                &all_mutations,
+                capture_value,
+            )?)
+        };
         let true_branch = self.finish_vt_conditional_branch(true_pieces, &families, baseline);
         let false_branch = self.finish_vt_conditional_branch(false_pieces, &families, baseline);
-        let fallback_branch =
-            self.finish_vt_conditional_branch(fallback_pieces, &families, baseline);
-        let no_match_var = self.fresh_temp_var("CondNoMatch");
+        let no_match = match fallback_pieces {
+            Some(pieces) => {
+                let fallback_branch =
+                    self.finish_vt_conditional_branch(pieces, &families, baseline);
+                let no_match_var = self.fresh_temp_var("CondNoMatch");
+                docvec![
+                    " <",
+                    leaf::var(no_match_var),
+                    "> when 'true' -> ",
+                    fallback_branch
+                ]
+            }
+            None => Document::Str(""),
+        };
 
         // Generate the case expression and rebind variables after it.
         let result_var = self.fresh_temp_var("CondResult");
@@ -537,12 +556,9 @@ impl CoreErlangGenerator {
             leaf::var(cond_var),
             " of <'true'> when 'true' -> ",
             true_branch,
-            " <'false'> when 'true' -> ",
+            Self::false_clause_head(provable),
             false_branch,
-            " <",
-            leaf::var(no_match_var),
-            "> when 'true' -> ",
-            fallback_branch,
+            no_match,
             " end"
         ];
 
@@ -981,7 +997,7 @@ impl CoreErlangGenerator {
 
     /// Generates a branch body for a VT conditional that inlines the block, resolving
     /// (but not yet finalizing — see [`VtBranchPieces`]) the final values of all
-    /// captured mutations and detecting any class-var mutation.
+    /// captured mutations and detecting any `self.field` write.
     fn build_vt_conditional_branch_pieces(
         &mut self,
         block: &beamtalk_core::ast::Block,
@@ -1134,7 +1150,7 @@ impl CoreErlangGenerator {
     }
 
     /// Generates a pass-through arm's pieces: the current (pre-branch) values of all
-    /// captured mutations, leaving them unchanged, and no class-var mutation (a
+    /// captured mutations, leaving them unchanged, and no `self.field` write (a
     /// passthrough arm executes no branch code). In value position
     /// (`capture_value`) the absent arm's value is `sel`'s non-taken answer
     /// from the one [`SoloBoolean`] table: the receiver `cond_var` for a solo

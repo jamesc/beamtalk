@@ -428,6 +428,29 @@ fn match_type_pattern_round_trips() {
 }
 
 #[test]
+fn list_patterns_round_trip() {
+    // BT-5301: list patterns print as `#( ... )`, in a `match:` arm and on
+    // the left of a destructure, cons tails and nesting included.
+    let source = "Actor subclass: A\n  m: xs =>\n    #(h | t) := xs\n    #() := t\n    xs match: [#() -> 0; #(a, b) -> a; #(a | #(b | rest)) -> b; _ -> 1]";
+    let module = parse_source(source);
+    let output = unparse_module(&module);
+    for expected in [
+        "#(h | t) := xs",
+        "#() := t",
+        "#() -> 0",
+        "#(a, b) -> a",
+        "#(a | #(b | rest)) -> b",
+    ] {
+        assert!(output.contains(expected), "missing `{expected}`: {output}");
+    }
+    assert_eq!(
+        unparse_module(&parse_source(&output)),
+        output,
+        "list patterns must format idempotently"
+    );
+}
+
+#[test]
 fn cascade_short_stays_inline() {
     let source = "Actor subclass: A\n  m => self foo; bar; baz";
     let module = parse_source(source);
@@ -480,6 +503,107 @@ fn map_literal_long_breaks() {
         output.contains("#{\n"),
         "long map should break to multi-line: {output}"
     );
+}
+
+// --- BT-5299: map destructuring pattern wraps like the literal ---
+
+const LONG_MAP_PATTERN: &str = "Object subclass: Probe\n\n  class a: m :: Dictionary -> Object =>\n    #{\n      #access_token => accessToken,\n      #token_type => tokenType,\n      #expires_in => expiresIn,\n      #refresh_token => refreshToken,\n      #scope => scope\n    } := m\n";
+
+#[test]
+fn map_pattern_long_breaks_one_entry_per_line() {
+    let formatted = format_source(LONG_MAP_PATTERN).expect("source must parse");
+    assert!(
+        formatted.contains("#{\n      #access_token => accessToken,\n"),
+        "long map pattern should wrap one entry per line: {formatted}"
+    );
+    assert!(
+        formatted.lines().all(|l| l.len() <= 100),
+        "no line should exceed the width: {formatted}"
+    );
+    assert_identity(LONG_MAP_PATTERN);
+}
+
+#[test]
+fn map_pattern_short_stays_inline() {
+    let source = "Object subclass: Probe\n  class a: m :: Dictionary -> Object =>\n    #{#x => x, #y => y} := m\n";
+    let formatted = format_source(source).expect("source must parse");
+    assert!(
+        formatted.contains("#{#x => x, #y => y} := m"),
+        "short map pattern should stay inline: {formatted}"
+    );
+}
+
+#[test]
+fn map_pattern_long_in_match_arm_and_nested_round_trips() {
+    let long = "#{#access_token => accessToken, #token_type => tokenType, #expires_in => expiresIn, #refresh_token => refreshToken}";
+    for source in [
+        format!("Object subclass: Probe\n\n  a: m => m match: [{long} -> 1; _ -> 2]\n"),
+        format!(
+            "Object subclass: Probe\n\n  a: m => m match: [{long} when: [true] -> 1; _ -> 2]\n"
+        ),
+        format!("Object subclass: Probe\n\n  a: r =>\n    {{#ok, {long}}} := r\n"),
+    ] {
+        let once = format_source(&source).expect("source must parse");
+        let twice = format_source(&once).expect("formatted output must re-parse");
+        assert_eq!(once, twice, "not idempotent:\n{once}");
+    }
+}
+
+#[test]
+fn map_pattern_comment_between_entries_is_rejected_not_dropped() {
+    let source = "Object subclass: Probe\n\n  a: m =>\n    #{\n      #a => a, // note\n      #b => b\n    } := m\n";
+    // Map patterns carry no comment slots; the fidelity check must refuse
+    // the source rather than silently drop the comment.
+    match format_source(source) {
+        Err(_) => {}
+        Ok(out) => assert!(out.contains("// note"), "comment dropped:\n{out}"),
+    }
+}
+
+// --- ADR 0155 / BT-5344: optional map-pattern keys and defaults ---
+
+#[test]
+fn optional_map_pattern_keys_round_trip_both_key_kinds() {
+    for source in [
+        "Object subclass: Probe\n  class a: m :: Dictionary -> Object =>\n    #{?\"id\" => id, ?#port => port = 80} := m\n",
+        "Object subclass: Probe\n  class a: m :: Dictionary -> Object =>\n    #{#host => h, ?\"retries\" => n = -1, ?#tags => t = #(), ?#extra => e = #{}} := m\n",
+        "Object subclass: Probe\n  class a: m :: Dictionary -> Object =>\n    #{?#on => on = true, ?#off => off = false, ?#v => v = nil, ?#s => s = #auto} := m\n",
+        "Object subclass: Probe\n\n  a: m => m match: [#{?\"p\" => p :: Integer = 3, ?#k => _ :: String} -> p; _ -> 0]\n",
+    ] {
+        let once = format_source(source).expect("source must parse");
+        let pattern = source[source.find("#{").expect("a map pattern")..]
+            .split(" := ")
+            .next()
+            .and_then(|p| p.split(" -> ").next())
+            .expect("pattern text");
+        // A long pattern wraps one pair per line; compare it unwrapped.
+        let flat = once
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("#{ ", "#{")
+            .replace(" }", "}");
+        assert!(flat.contains(pattern), "pattern changed: {once}");
+        let twice = format_source(&once).expect("formatted output must re-parse");
+        assert_eq!(once, twice, "not idempotent:\n{once}");
+    }
+}
+
+#[test]
+fn optional_map_pattern_comma_question_and_tight_default_normalise() {
+    // `,?` and `=-` each lex as one token; fmt prints `, ?` and ` = -`.
+    let source = "Object subclass: Probe\n  class a: m :: Dictionary -> Object =>\n    #{#a => a,?#b => b =-1} := m\n";
+    let formatted = format_source(source).expect("source must parse");
+    assert!(
+        formatted.contains("#{#a => a, ?#b => b = -1} := m"),
+        "optional pair should normalise: {formatted}"
+    );
+}
+
+#[test]
+fn optional_map_pattern_long_wraps_one_pair_per_line() {
+    let source = "Object subclass: Probe\n\n  class a: m :: Dictionary -> Object =>\n    #{\n      ?\"command\" => command = \"claude\",\n      ?\"permissionMode\" => permissionMode = \"acceptEdits\",\n      ?\"readTimeoutMs\" => readTimeoutMs = 5000,\n      ?\"resumeSessionId\" => resumeSessionId\n    } := m\n";
+    assert_identity(source);
 }
 
 // --- BT-5024: package-qualified superclass keeps its `package@` prefix ---

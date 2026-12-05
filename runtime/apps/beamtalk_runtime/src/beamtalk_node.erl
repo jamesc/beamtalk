@@ -26,8 +26,12 @@ Membership changes are observed through `beamtalk_node_monitor`'s
 ## Connect policy (ADR 0126 §9 item 2)
 
 `connect` (and `ping`, which auto-connects) to a host that is not this host
-succeeds only when this node runs TLS distribution (`-proto_dist inet_tls`
-or `inet6_tls`); otherwise it answers
+succeeds only when this node runs TLS distribution with peer verification
+(`-proto_dist inet_tls` or `inet6_tls`, with options that pass
+`beamtalk_dist_tls`'s check: `{verify, verify_peer}` and a CA on both sides,
+`{fail_if_no_peer_cert, true}` on the server side, host-name checking left
+on and TLS 1.2 or later; ADR 0126 amendment D2, BT-5730,
+`beamtalk_dist_tls:enabled/0`); otherwise it answers
 `#beamtalk_error{kind = insecure_distribution}`. "This host" means the host
 part names `localhost` or this machine's own hostname, or every address it
 resolves to is a loopback address or one of this machine's interface
@@ -82,8 +86,14 @@ selectors (ADR 0126 Phase 2) apply the same rule rather than re-deriving it.
 
 %% Upper bound on the `global:sync/0` every successful `connect` waits for (BT-5173, BT-5179).
 -define(GLOBAL_SYNC_TIMEOUT_MS, 5000).
+
+%% Default upper bound on each address family's host lookup `connect_policy/2`
+%% makes (BT-5192); `node_resolve_timeout_ms` (application env) overrides it.
+-define(HOST_RESOLVE_TIMEOUT_MS, 2000).
 -define(INVALID_NAME_HINT, <<"expected name@host">>).
--define(INSECURE_HINT, <<"configure TLS distribution (ADR 0091) or use a tunnel">>).
+-define(INSECURE_HINT,
+    <<"configure TLS distribution with peer verification (ADR 0126 §9) or use a tunnel"/utf8>>
+).
 
 %%% ============================================================================
 %%% Class Methods
@@ -474,7 +484,7 @@ Both share this one erpc-and-catch implementation rather than a second copy
 remote_shape_manifest(Name) ->
     case
         beamtalk_call_failure:erpc(
-            Name, beamtalk_release, shape_manifest, [], ?BT_REMOTE_CALL_TIMEOUT
+            Name, beamtalk_release, shape_manifest, [], ?BT_REMOTE_CALL_TIMEOUT, fun is_map/1
         )
     of
         {ok, Manifest} when is_map(Manifest) ->
@@ -491,10 +501,11 @@ remote_shape_manifest(Name) ->
 The ADR 0126 §9 item 2 connect guard, as a pure-ish decision: `ok` if a
 connection to `Node` may be attempted, or `{error, #beamtalk_error{kind =
 insecure_distribution}}` if `Node`'s host is not this host and `TlsEnabled`
-is false. Host resolution uses `inet:getaddrs/2`; an IP-literal host, and a
-name under the RFC 6761 `invalid` TLD, are decided without any lookup. A
-host that does not resolve at all cannot be proven local, so it falls under
-the policy too.
+is false. Host resolution uses `inet:getaddrs/2`, bounded per address
+family (`resolve/2`, BT-5192); an IP-literal host, and a name under the
+RFC 6761 `invalid` TLD, are decided without any lookup. A host that does not
+resolve at all, or not in time, cannot be proven local, so it falls under the
+policy too.
 """.
 -spec connect_policy(node(), boolean()) -> ok | {error, #beamtalk_error{}}.
 connect_policy(_Node, true) ->
@@ -525,15 +536,17 @@ connect_policy(Node, false) ->
     end.
 
 -doc """
-Whether this node runs TLS distribution: `-proto_dist inet_tls` (or
-`inet6_tls`) on the command line / in `vm.args`.
+Whether this node runs TLS distribution with peer verification: `-proto_dist
+inet_tls` (or `inet6_tls`), and TLS options that pass the check in
+`beamtalk_dist_tls` (peer verification and a CA on both sides,
+`{fail_if_no_peer_cert, true}` on the server side, host-name checking left on,
+TLS 1.2 or later; ADR 0126 amendment D2, BT-5233, BT-5730). `-proto_dist
+inet_tls` alone authenticates nothing, so it does not count. See
+`beamtalk_dist_tls:enabled/0`.
 """.
 -spec tls_distribution() -> boolean().
 tls_distribution() ->
-    case init:get_argument(proto_dist) of
-        {ok, Values} -> lists:any(fun(V) -> lists:suffix("_tls", V) end, lists:append(Values));
-        error -> false
-    end.
+    beamtalk_dist_tls:enabled().
 
 %%% ============================================================================
 %%% Internal
@@ -573,27 +586,21 @@ is logged. Always answers `ok` — a failed sync never fails `connect`.
 """.
 -spec bounded_sync(fun(() -> term()), non_neg_integer()) -> ok.
 bounded_sync(SyncFun, TimeoutMs) ->
-    {Pid, Ref} = spawn_monitor(fun() ->
-        _ = SyncFun(),
-        ok
-    end),
-    receive
-        {'DOWN', Ref, process, Pid, normal} ->
+    case beamtalk_bounded:run(SyncFun, TimeoutMs) of
+        {ok, _} ->
             ok;
-        {'DOWN', Ref, process, Pid, Reason} ->
+        timeout ->
+            ?LOG_WARNING(
+                "Node connect: global:sync() did not finish; answering ok anyway",
+                #{timeout_ms => TimeoutMs, domain => [beamtalk, runtime]}
+            ),
+            ok;
+        Failed ->
             ?LOG_WARNING(
                 "Node connect: global:sync() failed",
-                #{reason => Reason, domain => [beamtalk, runtime]}
+                #{reason => Failed, domain => [beamtalk, runtime]}
             ),
             ok
-    after TimeoutMs ->
-        exit(Pid, kill),
-        erlang:demonitor(Ref, [flush]),
-        ?LOG_WARNING(
-            "Node connect: global:sync() did not finish; answering ok anyway",
-            #{timeout_ms => TimeoutMs, domain => [beamtalk, runtime]}
-        ),
-        ok
     end.
 
 -spec node_down_error(node(), binary()) -> #beamtalk_error{}.
@@ -706,11 +713,39 @@ is_special_use_invalid(Host) ->
     Labels = string:lexemes(string:lowercase(Host), "."),
     Labels =/= [] andalso lists:last(Labels) =:= "invalid".
 
+-doc """
+`Host`'s addresses in `Family`, or `[]` when it has none or the lookup fails.
+
+Bounded per family (BT-5192): `inet:getaddrs/2` has no timeout of its own, and
+an unresponsive resolver stalled `connect` (and every `connect_policy/2`
+caller: `spawnOn:`, `named:on:`, `ping`) for as long as it kept retrying. Each
+family's lookup gets `node_resolve_timeout_ms` (application env, default
+`?HOST_RESOLVE_TIMEOUT_MS`) through `beamtalk_bounded:run/2`, whichever
+resolver is configured. A family that has not answered by then contributes no
+addresses, as a failed lookup always did, so a slow IPv6 lookup does not throw
+away a host's IPv4 answer. A host left with no addresses cannot be proven
+local, so the policy refuses it without TLS.
+""".
 -spec resolve(string(), inet | inet6) -> [inet:ip_address()].
 resolve(Host, Family) ->
-    case inet:getaddrs(Host, Family) of
-        {ok, Addrs} -> Addrs;
-        {error, _} -> []
+    Timeout = application:get_env(
+        beamtalk_runtime, node_resolve_timeout_ms, ?HOST_RESOLVE_TIMEOUT_MS
+    ),
+    case beamtalk_bounded:run(fun() -> inet:getaddrs(Host, Family) end, Timeout) of
+        {ok, {ok, Addrs}} ->
+            Addrs;
+        {ok, {error, _}} ->
+            [];
+        timeout ->
+            ?LOG_WARNING("Node connect: host lookup did not finish in time", #{
+                host => Host, family => Family, timeout_ms => Timeout, domain => [beamtalk, runtime]
+            }),
+            [];
+        Failed ->
+            ?LOG_WARNING("Node connect: host lookup failed", #{
+                host => Host, family => Family, reason => Failed, domain => [beamtalk, runtime]
+            }),
+            []
     end.
 
 -spec is_local_addr(inet:ip_address()) -> boolean().

@@ -137,7 +137,7 @@ When `strict-deps = true`, referencing a transitive dependency's class is a comp
 If two dependencies export the same class name, the compiler emits an **error** — not a warning, not silent shadowing:
 
 ```text
-error[E0301]: Class name 'Parser' is exported by multiple dependencies
+error: Class name 'Parser' is exported by multiple dependencies
   --> src/app.bt:5:12
    |
    = note: 'Parser' is defined in package 'json' (json@Parser)
@@ -148,6 +148,14 @@ error[E0301]: Class name 'Parser' is exported by multiple dependencies
 This applies only to classes that are actually **referenced** in the depending package. If `json` and `xml` both export `Parser` but your code never mentions `Parser`, there is no error. The collision is detected lazily at use site, not eagerly at dependency resolution.
 
 Stdlib class names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.) are reserved. A dependency that exports a class with a stdlib name triggers a compile error when depended upon — this extends the existing stdlib shadowing protection (ADR 0031, BT-738).
+
+**Project class vs. dependency class (BT-5786, amendment for owner review).** A class the depending package defines itself must not share its name with a class any dependency (direct or transitive) exports. The runtime class registry is keyed by bare class name, so whichever module loads last would silently replace the other — for the project's code and for the dependency's own references alike. Like the stdlib reservation, this is checked **eagerly** at build time and is an error, whether or not the name is referenced: the clash exists as soon as both classes load.
+
+```text
+error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+   = help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+```
 
 ### 4. Qualified Names: `package@Class`
 

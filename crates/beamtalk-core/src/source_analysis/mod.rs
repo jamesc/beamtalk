@@ -67,6 +67,7 @@ mod method_span_corpus_tests;
 
 pub use class_span::{ClassSpanResolveError, class_state_field_defaults, resolve_class_span};
 pub use error::{LexError, LexErrorKind};
+pub(crate) use lexer::BYTE_ORDER_MARK;
 pub use lexer::{Lexer, lex, lex_with_eof};
 pub use method_category::{
     CategorizeMethodsError, CategorizedMethod, MethodCategory, categorize_methods,
@@ -156,14 +157,25 @@ pub fn is_binary_selector_char(c: char) -> bool {
 /// selectors (LSP, MCP) must use [`validate_selector_input`] (which delegates
 /// here) so both the boolean rule and its error messages stay in one place.
 pub fn is_valid_selector(sel: &str) -> bool {
-    let mut chars = sel.chars();
-    match chars.next() {
+    // The lexer's one binary selector outside the character set (`:` is not
+    // a binary-selector character): strict equality, ADR 0002.
+    if sel == lexer::STRICT_EQUALITY_SELECTOR {
+        return true;
+    }
+    match sel.chars().next() {
         None => false,
-        Some(first) if is_binary_selector_char(first) => chars.all(is_binary_selector_char),
+        Some(first) if is_binary_selector_char(first) => is_binary_selector(sel),
         Some(_) => sel
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'),
     }
+}
+
+/// Returns `true` if `sel` is a binary selector: one or more of the
+/// [`is_binary_selector_char`] characters (`+`, `>=`, `->`).
+#[must_use]
+pub fn is_binary_selector(sel: &str) -> bool {
+    !sel.is_empty() && sel.chars().all(is_binary_selector_char)
 }
 
 /// Validates a user-supplied selector string, returning an error description
@@ -326,6 +338,9 @@ mod naming_tests {
         assert!(is_valid_selector(">="));
         assert!(is_valid_selector("**"));
         assert!(is_valid_selector("~="));
+        // The lexer's strict-equality selectors (ADR 0002), defined in stdlib.
+        assert!(is_valid_selector("=:="));
+        assert!(is_valid_selector("=/="));
     }
 
     #[test]
@@ -426,6 +441,33 @@ mod completion_word_boundary_tests {
                 expected,
                 "corpus mismatch for char {ch:?} ({why})"
             );
+        }
+    }
+}
+
+/// The class-name corpus shared with the Erlang runtime (BT-5728):
+/// `beamtalk_class_refactor:is_valid_class_name/1` checks `renameTo:`'s new
+/// name without the compiler port, so both sides read
+/// `class_name_conformance.json` and a change to either rule fails the other
+/// side's test.
+#[cfg(test)]
+mod class_name_conformance_tests {
+    use super::is_valid_class_name;
+
+    #[test]
+    fn is_valid_class_name_matches_the_corpus() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/apps/beamtalk_runtime/test/fixtures/class_name_conformance.json");
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
+        let corpus: serde_json::Value =
+            serde_json::from_str(&raw).expect("class_name_conformance.json is JSON");
+        let cases = corpus.as_array().expect("an array of cases");
+        assert!(cases.len() > 10);
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let valid = case["valid"].as_bool().expect("valid");
+            assert_eq!(is_valid_class_name(name), valid, "{name:?}");
         }
     }
 }

@@ -37,6 +37,23 @@ TestCase subclass: RenameSelectorTest
       self.cls renameSelector: #bump to: #boost
     ] raise: #runtime_error
 
+  // BT-5803: a new selector that is not one selector is refused as
+  // invalid_argument by the primitive itself, before the dynamic-class
+  // refusal above and before anything changes.
+  testRenameRefusesNewSelectorThatIsNotASelector =>
+    self.cls := Object classBuilder name: #Bt5803DynBadSelector;
+      superclass: Object;
+      methods: #{#bump => [:_self | 1]};
+      register
+
+    self should: [
+      self.cls renameSelector: #bump to: #'bump bar'
+    ] raise: #invalid_argument
+    self should: [
+      self.cls renameSelector: #bump to: #a:b
+    ] raise: #invalid_argument
+    self assert: (self.cls includesSelector: #bump)
+
   // ADR 0127 §11/§12 (BT-3656): `DateTime` composes `uses: Comparable`, so
   // `between:and:` is a trait provision flattened into the class by real
   // codegen (which stamps `provenance => protocol` in the xref row). The

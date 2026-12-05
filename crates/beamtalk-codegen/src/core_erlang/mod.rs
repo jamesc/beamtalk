@@ -73,7 +73,7 @@
 //!   for both actor (`gen_server`) and value-type classes (ADR 0006)
 //! - [`variable_context`] - Variable binding and scope management aggregate
 //! - [`threaded_ir`] - `VersionCounter`, the single implementation behind
-//!   the state/class-var/self-type-threaded version counters (formerly `state_codegen`)
+//!   the state/self-type-threaded version counters (formerly `state_codegen`)
 //!
 //! ## Supporting Modules
 //!
@@ -145,6 +145,7 @@ mod gen_server;
 pub(in crate::core_erlang) mod generator;
 mod guard_returns;
 mod intrinsics;
+mod late_assigned;
 mod method_frame;
 pub mod module_shell;
 mod nlr;

@@ -2,7 +2,7 @@
 
 Language features for Beamtalk. See [beamtalk-principles.md](beamtalk-principles.md) for design philosophy and [beamtalk-syntax-rationale.md](beamtalk-syntax-rationale.md) for syntax design decisions.
 
-**Status:** v0.6.0 — implemented features are stable, including generics, protocols, union types, control flow narrowing, the `typed` class modifier, FFI type inference, package management with qualified `pkg@Class` names, native Erlang sources in packages, named actor registration, and Result-shaped supervisor lifecycles. See [ADR 0068](ADR/0068-parametric-types-and-protocols.md) for the type system design.
+**Status:** v0.7.0 — implemented features are stable, including generics, protocols, union types, control flow narrowing, the `typed` class modifier, FFI type inference, package management with qualified `pkg@Class` names, native Erlang sources in packages, named actor registration, and Result-shaped supervisor lifecycles. See [ADR 0068](ADR/0068-parametric-types-and-protocols.md) for the type system design.
 
 **Syntax note:** Beamtalk uses a modernised Smalltalk syntax: `//` comments (not `"..."`), standard math precedence (not left-to-right), and optional statement terminators (newlines work).
 
@@ -42,6 +42,7 @@ Language features for Beamtalk. See [beamtalk-principles.md](beamtalk-principles
 - [Application Telemetry Events (ADR 0069 amendment)](#application-telemetry-events-adr-0069-amendment)
 - [Announcements — Typed Events (ADR 0093)](#announcements--typed-events-adr-0093)
 - [Distribution — Location-Transparent Actors (ADR 0126)](#distribution--location-transparent-actors-adr-0126)
+- [Not Yet Supported](#not-yet-supported)
 - [Namespace and Class Visibility](#namespace-and-class-visibility)
   - [Visibility and Access Control (ADR 0071)](#visibility-and-access-control-adr-0071)
 - [Smalltalk + BEAM Mapping](#smalltalk--beam-mapping)
@@ -90,7 +91,7 @@ crlf := "\r\n"                   // 1 grapheme — byte-identical to (Character 
 //   "hello"  →  {beamtalk_string, <<"hello">>}
 ```
 
-**Source text and literal limits (BT-5182).** A source file may start with a UTF-8 byte-order mark, which is ignored, and may use CRLF line endings; the `\r` is never part of a comment's text. A string literal may span lines, but not a line that starts a class or protocol definition (`Object subclass: Foo`, `Protocol define: P`, at column 1). A string with no closing `"` is reported as `unterminated string literal starting at line L, column C` (or, when a definition line comes first, `string literal starting at line L, column C is not closed before the definition on line M`), covering only the line it opens on; parsing resumes on the next line, so the definitions after a missing quote still compile and still show in the editor. An unterminated `/* */` comment ends before the next class or protocol definition. Integer literals have no size limit: `100000000000000000000` and `16rFFFFFFFFFFFFFFFFFF` are BEAM bignums, up to 10,000 digits (the one exception is a binary segment's value, size or unit, which must fit in 64 bits), and a `-` written directly before a radix literal is part of it (`-16rFF` is -255).
+**Source text and literal limits (BT-5182).** A source file may start with a UTF-8 byte-order mark, which is ignored, and may use CRLF line endings; the `\r` is never part of a comment's text. A string literal may span lines, including lines that look like a class or protocol definition (`Object subclass: Foo`, `Protocol define: P`, at column 1), so a string can hold class source. Only in a file that leaves a string open at its end (some string is missing its closing `"`) does recovery stop every string at the next such definition line, so one missing quote cannot swallow the definitions after it (BT-5726). A string holding such a line gets a warning, because that is also what a missing quote looks like when later quotes happen to pair up. In the REPL, a string holding such a line must be entered in one submission: typed line by line, the input is reported at the definition line before the closing quote arrives. A string with no closing `"` is reported as `unterminated string literal starting at line L, column C` (or, when a definition line comes first, `string literal starting at line L, column C is not closed before the definition on line M`), covering only the line it opens on; parsing resumes on the next line, so the definitions after a missing quote still compile and still show in the editor. Block comments (`/* */`) do not exist: a `/*` is reported as `block comments are not supported; use `//` on each line`, covering the `/*` to the end of its line, and parsing resumes on the next line (BT-5229). Integer literals have no size limit: `100000000000000000000` and `16rFFFFFFFFFFFFFFFFFF` are BEAM bignums, up to 10,000 digits, and a `-` written directly before a radix literal is part of it (`-16rFF` is -255). Brackets and other nested constructs (`( )`, `[ ]` blocks, `{ }`, `#( )`, `#[ ]`, `#{ }`, `<< >>`, string interpolation, type annotations, patterns, a right-associative `**` chain) nest at most 64 levels deep, counting the statement itself as one level (so a value inside 63 nested `( )` or `[ ]` parses, and inside 64 does not), and one expression's tree at most 512 levels (which also caps a flat chain such as `a + b + c ...`). Past the limit the construct is reported once, as `Expression nesting is too deep (maximum 64 levels)` at its first token past the limit; the rest of it, up to its matching closer, is skipped, and parsing goes on after it. Brackets left unclosed are reported where the input ends, once for each kind of missing closer, not once per bracket (BT-5181, BT-5779). The CLI, the language server and MCP all parse with these limits and report the same diagnostic.
 
 ### Character Encoding
 
@@ -1108,7 +1109,7 @@ This is receiver-dispatch's mirror image, not a new arithmetic mechanism: no `ge
 - `<=` - Less than or equal: `3 <= 3` → `true`
 - `>=` - Greater than or equal: `5 >= 3` → `true`
 
-Comparisons are messages sent to the **receiver**, which decides. `Integer`, `Float`, `Character`, `String` and `Symbol` define them (numbers numerically, characters by codepoint, strings and symbols by codepoint, lexicographically); a value type can define its own (`aMoney < bMoney` reaches `Money>><`). A receiver whose class defines no ordering raises `does_not_understand` — including the non-object primitives `nil`, `true`/`false`, lists and tuples:
+Comparisons are messages sent to the **receiver**, which decides. `Integer`, `Float`, `Character`, `String` and `Symbol` define them (numbers numerically, characters by codepoint, strings and symbols by codepoint, lexicographically); a value type can define its own (`aMoney < bMoney` reaches `Money>><`). A receiver whose class defines no ordering raises `does_not_understand` — including the non-object primitives `nil`, `true`/`false`, lists and tuples, and a raw `Binary` (a bare BEAM binary; a `String` is the tagged string term at run time, so it reaches `String>><`, BT-5261):
 
 ```beamtalk
 #apple < #banana   // => true
@@ -1116,7 +1117,7 @@ x := nil
 x < 5              // => ERROR: UndefinedObject does not understand '<'
 ```
 
-This holds however the receiver is typed: an untyped local or parameter, an `:: Integer | Nil` field that holds `nil`, or an `:: Integer` parameter or field that was handed a wrong value. A declared type is not enforced at run time (a `Dynamic` argument, an FFI result or a cast can violate it), and the BEAM's `<` is a total order that never raises, so trusting a declaration would answer `nil > 10` with `true`. Only a receiver whose kind the compiler *proves* (a literal, `self` in `Integer`/`Float`/`Character`/`String`) compiles to the bare comparison instruction. Every other receiver is checked at run time with one inline type test: a `:: Integer`-style parameter or field is tested for its declared kind, anything else for a number, character or string. A receiver that fails the test is sent the operator as a message, so it raises `does_not_understand` (or reaches its own overload). There is no "total order over every value" to fall back on.
+This holds however the receiver is typed: an untyped local or parameter, an `:: Integer | Nil` field that holds `nil`, or an `:: Integer` parameter or field that was handed a wrong value. A declared type is not enforced at run time (a `Dynamic` argument, an FFI result or a cast can violate it), and the BEAM's `<` is a total order that never raises, so trusting a declaration would answer `nil > 10` with `true`. Only a receiver whose kind the compiler *proves* (a literal, `self` in `Integer`/`Float`/`Character`/`String`) compiles to the bare comparison instruction. Every other receiver is checked at run time with one inline type test: a `:: Integer`-style or `:: String` parameter or field is tested for its declared kind, anything else for a number or character. A receiver that fails the test is sent the operator as a message, so it raises `does_not_understand` (or reaches its own overload). There is no "total order over every value" to fall back on.
 
 `==`, `=:=`, `/=` and `=/=` are unaffected: Erlang equality never term-orders, so a wrong-kind value answers `false` (`true` for the inequalities), not a wrong ordering.
 
@@ -1142,7 +1143,9 @@ aMoney := (Money new) withCents: 500   // Money as defined below
 nil < 3          // => ERROR: UndefinedObject does not understand '<'
 ```
 
-`nil < 3` and `3 < nil` now fail the same way, so one `on: RuntimeError do:` handler covers both (and `3 + nil`). A value type that should compare with numbers implements the hooks:
+`nil < 3` and `3 < nil` now fail the same way, so one `on: RuntimeError do:` handler covers both (and `3 + nil`).
+
+Collection `max` / `min` follow the same rule: all numbers, all Strings or all Symbols compare natively, and any other mix is folded pairwise with the dispatched `>` / `<`, so `#(3, nil) max` raises as `3 max: nil` does. A value type that should compare with numbers implements the hooks:
 
 ```beamtalk
 Value subclass: Money
@@ -1160,7 +1163,23 @@ Value subclass: Money
 - **Implement all four or none.** `max:` needs `greaterThanFromNumber:`, `min:` needs `lessThanFromNumber:`, and `between:and:` needs the two inclusive ones. A type for which ordering against a number has no meaning implements none, and the hinted `does_not_understand` is the right error. (Unlike the arithmetic hooks, which are independent, the four orderings stand or fall together.)
 - **`n` arrives unconverted**: an `Integer` or a `Float` (a `Character` on the left arrives as its codepoint). The BEAM has no NaN or infinite float, so the number side never brings an unordered value; a type that has one answers `false` from each hook.
 
-Only an argument the compiler *proves* is a number (a number or character literal, `self` in `Integer`/`Float`/`Character`) skips the test; a declared argument (`n :: Integer`) is tested, since a declaration is not enforced at run time. A `String` or `Symbol` receiver compared with an argument of a different kind still falls back to the BEAM's term order (`#a < 5` answers `false`, BT-5213), as do default `sort` and `Dictionary`/`Set` order. The compiler warns when it can see a mismatch (the argument's static type is known and is not the receiver's kind, e.g. `5 < nil`, `#a < 5`); an untyped or generic argument stays silent. The warning is stricter than the run-time rule for `Character`: `$a < 1` is warned about, but at run time it orders the codepoint numerically.
+Only an argument the compiler *proves* is a number (a number or character literal, `self` in `Integer`/`Float`/`Character`) skips the test; a declared argument (`n :: Integer`) is tested, since a declaration is not enforced at run time.
+
+**A `String` or `Symbol` on the left orders only against its own kind** (BT-5213). Any other argument raises a `type_error` (`TypeError`) naming both classes. There is no hook to implement, unlike the number side, and a `Symbol` does not order against a `String` (or the reverse), although both have text:
+
+```beamtalk
+"apple" < "banana"   // => true
+#apple < #banana     // => true
+"a" < 5
+// => ERROR: String>><: cannot order a String against Integer
+// => ERROR: '<' cannot order a String against Integer — the argument must be a String
+#a <= nil
+// => ERROR: Symbol>><=: cannot order a Symbol against UndefinedObject
+// => ERROR: '<=' cannot order a Symbol against UndefinedObject — the argument must be a Symbol
+#a < "a"             // => ERROR: TypeError (convert first: #a asString < "a")
+```
+
+This covers every send, inlined or dynamic (`perform:`). A `Character` argument is named `Integer` in the error, since a `Character` is a codepoint integer at run time. Only a `String` argument the compiler proves (a `String` literal, `self` in `String`) skips the test. Default `sort` (List and Array) follows the same rule as `max`/`min`: a list of only numbers, only Strings or only Symbols sorts natively, and anything else is sorted by sending `<`, so a user type's `<` is honoured and `#(3, nil) sort` raises (BT-5732). A list of Lists, Tuples or Booleans raises too, since they have no `<`: sort those with `sort:` and a block (`pairs sort: [:a :b | a first <= b first]`). `sort:` with a block orders by the block alone. `Dictionary`/`Set` order still uses the BEAM's term order. The compiler warns when it can see a mismatch (the argument's static type is known and is not the receiver's kind, e.g. `5 < nil`, `#a < 5`); an untyped or generic argument stays silent. The warning is stricter than the run-time rule for `Character`: `$a < 1` is warned about, but at run time it orders the codepoint numerically.
 
 ##### Arithmetic and comparison on fields: annotate numeric state
 
@@ -1353,6 +1372,26 @@ Object subclass: Validator
 
 `^` at the top level of a method body is an early return (the method exits immediately). `^` inside a block argument causes the *method* to exit with that value.
 
+The type checker checks every `^` — a top-level early return, one inside a block, one in a match arm — against the method's declared return type (BT-5283). That includes a `^` in a block the method returns or stores: `^` always answers the home method, so `-> Block` with `[:x | ^x]` where `x` is an `Integer` warns that the body returns `Integer`.
+
+Propagating a `Result`'s error is not a mismatch (BT-5290). Where a `Result(T, E)` variable `x` can only be the error variant, the checker treats `^x` as `Result(Never, E)`, which fits any declared `Result(U, E')` whose `E'` accepts `E`. So `x isError ifTrue: [^x]` type-checks in a `-> Result(U, E)` method for any `T` and `U`. The narrowing covers:
+
+- the true block of `x isError ifTrue:` (and `ifTrue:ifFalse:`), and the false block of `x isOk ifFalse:` / `x ok ifFalse:`, including `^x` nested anywhere inside that block;
+- the error block of `x ifError: [:e | ...]` and of `x ifOk: [...] ifError: [:e | ...]`.
+
+It ends at any reassignment of `x`, including one inside a nested block, and it does not hold anywhere in a block (such as a `do:` body) that rebinds `x`, or in any block of a send whose other block (receiver or argument) rebinds it (`do:separatedBy:`, `[...] whileTrue: [...]`, an `on:do:` handler that retries), since a later run could return the rebound value. The arms of a two-armed conditional (`ifTrue:ifFalse:`) are exclusive, so a write in one does not affect the other. Known gap: a block stored earlier and run inside the guarded block (`b := [x := ...]` before the guard, then `b value. ^x` inside it) is not seen, so that `^x` is still treated as the error variant. It does not reach the rest of the method after the guard. A `^x` anywhere else (no guard, `isOk ifTrue:`, the `ifOk:` block) is checked with the full `Result(T, E)` type, so a mismatched success type is still reported. `x` must be a local: `self.res isError ifTrue: [^self.res]` is not narrowed, because a send in the block could reassign the field. Copy it to a local first (`res := self.res`). The narrowing only changes how `^x` is checked: inside the block `x` keeps its `Result(T, E)` type, so `x error` answers `E` and `x valueOr: d` answers `T` as before. A mismatched error type is reported with the declared success type, e.g. `body returns Result(Tuple, String)` for a `-> Result(Tuple, Integer)` method.
+
+A local a loop writes keeps every type the loop can give it, at the loop head as well as after it (BT-5298). A block that may run more than once (a `do:` or `collect:` body, both blocks of `[...] whileTrue: [...]`, a block passed to any method that may call it repeatedly) starts each later run with the values an earlier run left in the method's locals, so the checker infers its body with each outer local it writes typed as the join of its type before the block and every type the body leaves it with. In
+
+```beamtalk
+refused := nil
+items do: [:each |
+  (refused notNil and: [each =:= "x"]) ifTrue: [^Result error: refused]
+  refused := each]
+```
+
+`refused` is `String | Nil` at the early return, and `notNil` narrows it to `String`, so the method type-checks as `-> Result(Integer, String)`. Two repeatable blocks of one send run interleaved, so each also sees the other's writes: a `whileTrue:` condition sees its body's, a `do:separatedBy:` separator sees the body's. If a chain of dependent locals (`p := a. a := b. b := c. c := each`) is too long for the checker to follow in three passes, the locals still changing enter the block as `Dynamic`, never narrower than a later run could see. A block that runs at most once per send keeps its plain entry types: the arms of `ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:` and their two-armed forms, `and:`, `or:`, `ifOk:`, `ifError:`, `ifOk:ifError:`, `then:`, an `on:do:` or `ensure:` block and its handler or cleanup, the blocks of the lookups (`at:ifAbsent:`, `at:ifAbsentPut:`, `at:ifPresent:`, `at:ifPresent:ifAbsent:`, `removeKey:ifAbsent:`), `Result tryDo:`, and a block literal receiving `value`, `value:` and the rest of that family. A cascade on a block literal (`[...] value; value`) runs it once per message, so it is repeatable. Annotating the local (`refused :: String | Nil := nil`) is still allowed and states the same type.
+
 Guard clauses like `Validator>>validate:` above compile to plain branches, with no non-local-return frame. A method whose only block `^`s are early returns from inlined conditionals at its top level (`ifTrue:`, `ifFalse:`, `ifNil:`, `ifNotNil:` and their two-branch forms) compiles them as if written `x isNil ifTrue: ["missing"] ifFalse: [...]`. A receiver that turns out not to be a Boolean is still sent `ifTrue:` with a block that returns from the method. For an `ifTrue:`/`ifFalse:` guard whose receiver might not be a Boolean, this holds when the block is just `^` and a literal, a variable or a field of `self`. Other guard blocks compile this way only when the receiver is a Boolean by construction: `true`, `false`, an `==`/`=:=`/`/=`/`=/=` comparison, or a `<`/`>`/`<=`/`>=` comparison whose left operand is a number, string or character literal or a parameter typed `:: Integer`, `Float`, `Number`, `Character` or `String` that the method never rebinds (codegen compiles that comparison to the bare Erlang comparison, which never sends). Any other block `^`, including one inside a real closure (`do:`, `detect:`, a stored block), needs the non-local-return throw/catch, and the method then compiles every `^` that way.
 
 ### Abstract and Stub Methods
@@ -1397,10 +1436,10 @@ MathUtils fibonacci: 10    // => 55
 Common uses:
 - **Factory methods:** `Counter spawn`, `Point x: 3 y: 4` (auto-generated from `field:` declarations)
 - **FFI namespaces:** `File readAll: path`, `Json parse: str` — class methods wrapping Erlang modules
-  **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. The class's gen_server (the class process) runs it only when the selector is process-bound (until the ADR 0153 Phase 3 issues land, also when a runtime class-method fun, such as one from `ClassBuilder classMethods:`, shadows the class's own methods):
+  **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. The class's gen_server (the class process) runs it only when the selector is process-bound. A class method installed as a runtime fun (ADR 0084, such as one from `ClassBuilder classMethods:`) follows the same rule: it runs in the caller too, and only installing it goes through the class process:
   - `new`, `new:`, `startLink`, `startLink:`, `spawn`, `spawnWith:`, `supervise`, `spawnAs:`, `spawnWith:as:`, and the `TestCase` run selectors `runAll`, `runAll:`, `run:` and `run:method:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. Two constructor shapes build in the caller anyway, behind the same run-time guard: a `Value`'s synthesized `new`/`new:`, and a class-side `new` whose whole body is a plain FFI forward (`class new => (Erlang erlang) make_ref`, only literal arguments, and not one of the process-sensitive calls in the curated table the `class-method-process-resource` lint reads, such as `ets new:`, `spawn_link`, `gen_udp open:` or a link or monitor: those stay in the class process; FFI outside that table runs in the caller, as for any in-caller class method) or `self delegate` on a `native:` class, on a concrete class whose superclass chain is fully known (BT-4464: `Reference new`, `Random new`, `Queue new`, `Announcer new`). A class-side `new:` runs in the caller like an ordinary class method when its whole body forwards to one of the class's own in-caller class methods with its parameter or literals, and that method's own body is a plain FFI forward or its selector primitive (`class new: elements => self withAll: elements`), or is such an FFI forward, on the same kind of class (BT-4475: `List new:`, `Set new:`, `Array new:`, `Tuple new:`; not `AtomicCounter new:`, whose ETS table belongs to the process that creates it).
 
-  `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time by one `persistent_term` flag read (`beamtalk_class_shadow_flags:direct_call_ok/2`), so it holds however the method is reached: a literal send, a class in a variable, `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
+  `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time against the class's published process-bound list (memoised per class and selector), so it holds however the method is reached: a literal send, a class in a variable, `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
   - **`class-method-process-resource`** — the method runs in the caller, and the call creates a resource tied to the calling process (`ets:new`, `erlang:open_port`, `spawn_link`, `link`, `monitor`, `register`, `erlang:send_after`/`start_timer`, `timer:send_after`/`send_interval`/`apply_interval`/`apply_repeatedly`) or acts on the calling process itself (`self()`, the process dictionary, `process_flag`, `unlink`, `demonitor`). The resource is the caller's, not the class process's. The fix is to move ownership to an Actor (create the resource in its `initialize`). Suppress with `@expect class_method_process_resource`, or package-wide with `class-method-process-resource = "off"`.
 
   v1 limits: one curated table of `erlang`/`ets`/`timer` functions (the `Ets` constructors are not flagged: a table the caller owns is what they are for), direct calls only (a helper that does the FFI is not followed), process-bound selectors (`new`, `startLink`, `spawn`, …) are not inspected, and `ClassBuilder classMethods:` blocks are not inspected.
@@ -1638,7 +1677,7 @@ Value subclass: Point
     Point x: self.x + other x y: self.y + other y
 ```
 
-**Format:** a leading `//` line comment whose trimmed text is `=+ <name> =+`, where the leading and trailing `=` runs are the same length (3 or more) and `<name>` is non-empty. Triple-slash (`///`) and block (`/* */`) comments are not recognized as dividers. A `=`-bordered comment that looks like a divider but doesn't parse as one (mismatched `=` run lengths, too-short runs, `///`/`/* */` instead of `//`) is flagged by `beamtalk lint` as a near-miss (BT-3240). A class with no dividers keeps the existing flat outline — no behavior change.
+**Format:** a leading `//` line comment whose trimmed text is `=+ <name> =+`, where the leading and trailing `=` runs are the same length (3 or more) and `<name>` is non-empty. Triple-slash (`///`) comments are not recognized as dividers. A `=`-bordered comment that looks like a divider but doesn't parse as one (mismatched `=` run lengths, too-short runs, `///` instead of `//`) is flagged by `beamtalk lint` as a near-miss (BT-3240). A class with no dividers keeps the existing flat outline — no behavior change.
 
 Methods following a divider belong to that category until the next divider or end of class. Instance-side and class-side methods are merged in true source order (not grouped by side). The REPL falls back to the flat alphabetical listing when grouping can't be trusted (no on-disk `.bt` file, no dividers, or unflushed `>>` patches). The stdlib uses this convention throughout (BT-2601, BT-2626, BT-3237, BT-3239, BT-3240).
 
@@ -1881,6 +1920,62 @@ pair at: 2                  // inferred Integer
 A non-literal index (`pair at: i`) or an out-of-range literal falls back to
 `Dynamic` — no false-positive warning. An untyped `tuple()` spec (unknown
 arity) stays bare `Tuple`, so `at:` on it remains `Dynamic` as before.
+
+### Number Literals
+
+Integers and floats have three spellings beyond plain decimal digits. All of them are
+ordinary `Integer` and `Float` values at run time; the spelling only matters in source.
+
+**Radix integers** are written `<radix>r<digits>`: the radix is a decimal number from 2 to
+36, and the digits are `0`-`9` and `A`-`Z` (upper or lower case) for that radix. A `-`
+written directly in front is part of the literal.
+
+```beamtalk
+16rFF       // => 255
+2r1010      // => 10
+36rZZ       // => 1295
+-16rFF      // => -255
+16rFF + 1   // => 256
+```
+
+Radix integers have no practical size limit, like decimal ones (`16rFFFFFFFFFFFFFFFFFF` is
+4722366482869645213695, a BEAM bignum); a literal over 10,000 characters is rejected. A radix outside 2-36 (`37r1`), a digit that is not
+valid in the radix (`16rG`) and a missing digit (`16r`) are compile errors.
+
+**Exponent floats** are a decimal number, an `e` or `E`, an optional `+` or `-`, and at
+least one digit. A literal with an exponent is always a `Float`, even with no decimal
+point:
+
+```beamtalk
+2.5e3 == 2500.0 // => true
+1e-3 == 0.001   // => true
+1e3 == 1000.0   // => true
+1e3 class       // => Float
+```
+
+A float prints in the shortest form that reads back as the same number, and which form that
+is depends on the value: `1e2` prints `100.0`, while `1e3` and `1000.0` both print `1.0e3`.
+
+An exponent with no digits (`1e`) is a compile error, and so is a literal that overflows a
+64-bit float (`1e309`: "Float literal out of range").
+
+`beamtalk fmt` keeps the spelling you wrote (`16rFF` stays `16rFF`, `1e-3` stays `1e-3`).
+
+### List Cons Literal
+
+`#(head | tail)` builds a list by prepending to an existing list, the expression form of
+Erlang's `[H | T]`. Several heads may come before the `|`, and the tail is any unary
+expression (parenthesise a binary or keyword send). The tail list is not changed:
+
+```beamtalk
+tail := #(1, 2, 3)
+#(0 | tail)        // => #(0, 1, 2, 3)
+#(1, 2 | #(3, 4))  // => #(1, 2, 3, 4)
+#(1 | #())         // => #(1)
+```
+
+The same form is a pattern, in a `match:` arm and on the left of `:=`: see
+[List Patterns](#list-patterns-bt-5301).
 
 ### Tuple Literals (ADR 0136)
 
@@ -2717,13 +2812,9 @@ Classes that override `doesNotUnderstand:` conform to every protocol (they can r
 ```beamtalk
 // Require multiple protocols
 sort: items :: Collection(Object) & Comparable => ...
-
-// Protocol extending another
-Protocol define: Sortable
-  extending: Comparable
-  /// The key used for sort ordering.
-  sortKey -> Object
 ```
+
+> **Removed (BT-5354):** protocol `extending:` (`Protocol define: Sortable extending: Comparable`) no longer exists — ADR 0068 amended. Using it is a compile error that points to intersection types. Write `Sortable & Comparable` (as in the `Collection(Object) & Comparable` example above) where a value must satisfy both protocols.
 
 ### Class Method Requirements (BT-1611)
 
@@ -2773,6 +2864,8 @@ Actor subclass: Logger(T :: Printable)
   log: item :: T =>
     Transcript show: item asString    // Guaranteed by Printable bound
 ```
+
+A type argument that does not conform to its bound warns (`Type argument Integer for T in Boxed does not conform to Frob`). The check runs at these annotation sites: field types, method parameter and return types, superclass type arguments, local annotations (`b :: Boxed(Integer) := ...`), and typed block parameters, in method bodies, nested blocks, match-arm bodies, state-field default expressions and top-level script statements. A typed pattern binding (`b :: T`) names a bare class (generic arguments there are a parse error), so it carries no type argument to check. A bound may name a protocol of the package, of a dependency, or a stdlib protocol (`Comparable`, `Enumerable`, `JsonMappable`, `Printable`, `JsonRepresentable`); a package's own protocol of the same name wins. A type argument the checker cannot see completely (`Dynamic`, a class with a `doesNotUnderstand:` override, a cross-file superclass) conforms. There is no separate construction site: type arguments appear only in annotations.
 
 ### Runtime Protocol Queries
 
@@ -2824,7 +2917,9 @@ Protocol define: Comparable
   <= other :: Self -> Boolean => (other < self) not
   >= other :: Self -> Boolean => (self < other) not
   between: min :: Self and: max :: Self -> Boolean =>
-    (self >= min) and: [self <= max]
+    atLeastMin := self >= min
+    atMostMax := self <= max
+    atLeastMin and: [atMostMax]
   min: other :: Self -> Self => (self < other) ifTrue: [self] ifFalse: [other]
   max: other :: Self -> Self => (self < other) ifTrue: [other] ifFalse: [self]
 ```
@@ -3046,6 +3141,8 @@ The `a`/`an` article prefix (the old `a Point` / ungrammatical `a Integer` defau
 | **Supervisor** (supervising process) | `Supervisor(ClassName, pid)` / `DynamicSupervisor(ClassName, pid)` | `Supervisor(WebApp, 0.200.0)` |
 | **Object** (plain reference) | bare `ClassName`, or a class-defined form | `FileHandle`, or e.g. `#Pid<0.123.0>` for raw primitives |
 
+An Actor class may override `printString`, and the REPL, MCP `evaluate` and a release's `bin/<name> rpc` then show the override's text (e.g. `printString => "Ticker#{self.n}"` displays as `Ticker#1`). To display an actor, the REPL sends it `printString` with a short timeout; if the actor is dead, does not answer in time, or its `printString` raises an error or answers something that is neither a String nor a Binary, the display falls back to `Actor(ClassName, pid)`, read from the reference itself.
+
 Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
 
 Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps with a cycle guard; truncated positions render as `...`.
@@ -3251,6 +3348,45 @@ narrow -> A & (B \ #c) => ...
 The lexer also greedily merges `\\` (two backslashes) into the Smalltalk modulo selector, so a doubled backslash in type position — the natural typo for `\` — gets a targeted diagnostic ("did you mean `\`?") instead of a confusing generic parse error.
 
 Difference types show up in [Control Flow Narrowing](#control-flow-narrowing) too: the false branch of a singleton equality test (`x =:= #foo`) narrows `x` to `Symbol \ #foo`, and hover displays that co-finite type directly.
+
+#### When to write `&` or `\`
+
+Most code never needs either operator: the checker infers them for you (see the last part of this section). Write one by hand in two cases.
+
+**`&` — a parameter that must satisfy a class *and* a protocol.** `Collection(Object) & Comparable` ([ADR 0068](ADR/0068-parametric-types-and-protocols.md) § Protocol Composition) accepts a value only if it is a collection *and* conforms to `Comparable`:
+
+```beamtalk
+countOrdered: items :: Collection(Object) & Comparable -> Integer => items size
+```
+
+At a call site the checker tests both halves. `self countOrdered: "abc"` compiles (a `String` is a `Collection` and is `Comparable`). `self countOrdered: 42` is rejected with an `Argument 1 of 'countOrdered:' … expects Collection(Object) & Comparable, got Integer` diagnostic, and `self countOrdered: #(1, 2)` is rejected because `List does not conform to protocol Comparable`. The wording of these messages may change. Both halves count: with a parameter `n :: Integer & Comparable`, `"seven"` and `3.5` are rejected (each is `Comparable` but not an `Integer`), and an argument whose class does not conform to the protocol is rejected even when it passes the class half. Inside the method, `items` is typed as the intersection and answers what any of its members answers: `items size` (from `Collection`) and `items < other` (from `Comparable`) are accepted, and `items frobnicate` draws a `does not understand` warning. The rule also covers a `&` or `\` combined with a union, through aliases at any depth: with `(Symbol \ #north) | Nil`, `#north` is rejected while `#south` and `nil` are accepted, and with `(Integer | String) & Comparable`, `3` and `"s"` are accepted while `3.5` is rejected. An alias to a protocol counts as that protocol on either side of `&` (`Animal & Noisy` with `type Noisy = Barker` requires `Barker`). Use a plain protocol type when only one half matters; `&` earns its keep when a class constraint and a protocol constraint both do. Two unrelated sealed classes intersect to `Never`, so `Integer & String` is never useful.
+
+**`\` — documenting a symbol set with members ruled out.** Only symbol singletons can be subtracted, and only from `Symbol` (or from an earlier `\`-chain). `Object \ Number` is not defined; see the limit above.
+
+```beamtalk
+describeHeading: heading :: Symbol \ #north -> String => heading asString
+```
+
+At a call site, `self describeHeading: #south` compiles, while `self describeHeading: #north` is rejected with `Argument 1 of 'describeHeading:' … expects Symbol \ #north, got #north`. A plain `Symbol` is rejected the same way, because it might be `#north`; a value a guard has already narrowed (see the next example) is accepted. An untyped (`Dynamic`) argument is accepted, as for any other parameter type, and is flagged by the "Dynamic in typed class" lint inside a `typed` class. The same rule applies when a value flows into an annotated local: a plain `Symbol` draws a `Type mismatch` warning until a guard has narrowed it. For a closed set of tags, prefer a [`type` alias](#named-type-aliases-type-declarations-adr-0108) of a union; reach for `\` when the set is *open* and you want to exclude a few reserved members (`type PublicTag = Symbol \ (#reserved | #internal)`).
+
+**What the checker infers.** The same operators appear in inferred types and diagnostics, so you can read them without having written them:
+
+```beamtalk
+stopOrGo: signal :: Symbol -> String =>
+  signal =:= #stop ifTrue: [^"stopped"]
+  rest :: Symbol \ #stop := signal   // narrowed by the guard, so this is accepted
+  rest asString
+
+incrementIfInteger: x :: Object -> Integer =>
+  (x isKindOf: Integer) ifFalse: [^0]
+  x + 1                              // x is Integer for the rest of the method
+```
+
+- After `signal =:= #stop ifTrue: [^...]` (or `==`), `signal` is `Symbol \ #stop` for the rest of the method. Annotating a local with a *narrower* type than the checker knows, such as `kept :: #stop := signal` after the guard, reports `Type mismatch: declared as #stop, got Symbol \ #stop`.
+- After `(x isKindOf: Foo) ifTrue: [^...]`, the checker tracks the rest of the method as `T \ Foo`. It appears in diagnostics (for example ``comparison can never be true: `Object \ Integer` is never a `Integer` ``) but it is a display of the narrowing, not a type you can usefully annotate by hand.
+- A `match:` over a closed singleton union reports what its arms left out, again as a residual: with arms for `#north`, `#south` and `#east` only, a scrutinee typed `#north | #south | #east | #west` gets the advisory warning ``non-exhaustive match: `#west` is not handled (residual type: `#west`)``. Add the missing arm or a `_ ->` wildcard.
+
+The examples above are compiled with the rest of the stdlib tests, in `stdlib/test/set_theoretic_docs_examples_test.bt`. The residual warning is a warning, so it is pinned separately in `test-package-compiler/cases/set_theoretic_operators/main.bt`. See [ADR 0102](ADR/0102-set-theoretic-type-operators.md) for the operators and [ADR 0068](ADR/0068-parametric-types-and-protocols.md) for protocols.
 
 ### Named Type Aliases (`type` Declarations) (ADR 0108)
 
@@ -3530,6 +3666,7 @@ render: coll :: Printable | Nil -> String =>
 | `(x =:= false) ifTrue: [...] ifFalse: [...]` | `x` is `False` in the true block, `T \ False` in the false block | Each block |
 | `(x =:= nil) ifFalse: [...]` / `(x =:= nil) ifTrue: [^...]` | same as `x isNil` | False block / rest of method |
 | `(x =/= nil) ifTrue: [...]` / `(x =/= nil) ifFalse: [^...]` | same as `x notNil`: `x` is non-nil in the true block / after the statement | True block / rest of method |
+| `x isError ifTrue: [...]`, `x isOk ifFalse: [...]`, `x ifError: [:e \| ...]`, the `ifError:` block of `x ifOk:ifError:` | a local `x :: Result(T, E)` is known to be the error variant, so `^x` fits any `Result(U, E)` return; sends on `x` are typed as before (BT-5290) | That block only |
 
 **Known gaps (accepted, BT-4788).** The checker misses these on purpose; each is a missed warning or a wider type, never a crash.
 
@@ -4181,7 +4318,7 @@ Collection subclass: Batch
     nil
 ```
 
-**When there is a hop.** Only a process-bound selector (`new`, `new:`, `spawn`, `startLink`, ...) runs in the class object's gen_server process (until the ADR 0153 Phase 3 issues land, so does a class method installed as a runtime fun). A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
+**When there is a hop.** Only a process-bound selector (`new`, `new:`, `spawn`, `startLink`, ...) runs in the class object's gen_server process; a class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
 
 - **Process-local side effects.** A block that writes to the process dictionary (`Erlang erlang put:value:`), reads `self()`, or otherwise depends on running in a particular process affects the *class* process. The caller sees none of it.
 - **Re-entrant class sends.** If the block messages the same class whose method is driving it, the class process would have to `gen_server:call` itself. That raises a structured `dispatch_error` naming the selector rather than deadlocking. Read what you need before the call, or hold the resource yourself instead of using the block form. The exception is the class-object protocol that only reads the class: a selector the class itself does not define as a class method (`name`, `superclass`, `doc`, `printString`, `includesSelector:`, ...) answers in place, the same as `self name` in a class method does ([BT-4262](https://linear.app/beamtalk/issue/BT-4262)). Every protocol method that changes or messages the class still raises `dispatch_error` from inside the class's own class method: `removeFromSystem`, `renameTo:`, `reload`, `removeSelector:`, `renameSelector:to:`, `compile:source:`, `tryCompile:source:`, `doc:` and `setDocForMethod:to:`. These are refused before they do anything. From a block running in another class's class method while this class waits on it, they cannot reach the class either: `removeFromSystem` and `renameTo:` see that the class is waiting on the caller, directly or through other classes and actors, and raise a structured `timeout` after 5 seconds, before changing anything (a class that is only busy is waited for, as before, unless its own wait chain passes a process that monitors the caller and it stays busy for more than 5 seconds), and the others fail when their call to the class times out ([BT-4290](https://linear.app/beamtalk/issue/BT-4290)). Change a class from outside it.
@@ -4191,7 +4328,7 @@ Non-local return (`^`) *does* cross the boundary: the signal is relayed back and
 
 For state shared between callers, use an Actor, `AtomicCounter`, `Ets` or `PersistentTerm`; see [A class has no state](#a-class-has-no-state-adr-0153).
 
-**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`), a dynamic send would run that same compiled method in the caller, the method is still exported and the class process is alive; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the class process going down all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
+**Hot-patching and direct calls.** A literal send of a class method the class itself defines compiles to a *guarded* direct call: it reads one `persistent_term` key for that call target, holding the class reference the method receives, which the runtime installs only while the class's direct-call flag holds (`beamtalk_class_shadow_flags:direct_call_ok/2`, which a runtime class-method fun on the class turns off: the fun, not the compiled method, answers), a dynamic send would run that same compiled method in the caller, the method is still exported and the class process is alive; otherwise it falls back to the ordinary class send, which answers what a dynamic send answers. An inherited method sent to a literal receiver takes the dynamic path, which also runs in the caller, so no call site names a superclass module. Reloading a class, re-parenting it, `removeSelector:`, a runtime class-method fun or the class process going down all erase the flag and those keys, so code compiled earlier follows the change without being recompiled. A reload erases them while the old code is still current, so a static send of a method the reload dropped answers what a dynamic send answers, never `undef`. The key also names the class, so after `renameTo:` (or when a removed class's module name is reused) a call site that still names the old class does not reach the new one. A descendant's flag is erased just after an ancestor's change is written, so for a moment a descendant's static send can still run in the caller: the same window a reload has for its own new code.
 
 The `new`/`new:` direct-construction verdicts of `Value` classes are still baked into each compiled module. If a class gains a class-side `new:`, the runtime logs a warning naming every subclass that still builds `new:` directly and so bypasses the new override (BT-4126). Recompile the code the warning names. A release upgrade recompiles everything, so this only affects targeted hot-patches.
 
@@ -4199,9 +4336,9 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 
 | Error kind | Raised when |
 |---|---|
-| `abi_mismatch` | The loader refuses a compiled class module built for an older class calling convention (every module compiled before ADR 0153 included): recompile. See below. |
+| `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
 
-**Class-module ABI.** Until the ADR 0153 Phase 3 issues replace this gate, every compiled class module records its calling convention as `class_var_abi` in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `class_var_abi` is missing or differs from the running runtime's, including every module compiled before ADR 0130 or ADR 0153, with a structured `abi_mismatch` error that names the module and says to recompile. Hot upgrades across the release that changed the convention are not supported: restart the node and recompile every package.
+**Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `4`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: restart the node and recompile every package.
 
 ### Actor-to-Actor Coordination
 
@@ -4868,7 +5005,7 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 - `#stale_handle` — the supervisor process itself is dead.
 - `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.
 
-`isAlive` and `stop` are sealed on `Supervisor` and `DynamicSupervisor`: the runtime answers them on a handle without a method lookup, so overriding either is a compile error. `isAlive` on a remote supervisor answers `true` without a network round trip, as it does for an actor.
+`isAlive` and `stop` are sealed on `Supervisor` and `DynamicSupervisor`: the runtime answers them on a handle without a method lookup, so overriding either is a compile error. `isAlive` on a remote supervisor asks its node, as it does for an actor, and raises `#node_down` (as above, `reason` `#noconnection` or `#timeout`) when that node cannot answer.
 
 ### Call-site patterns
 
@@ -5231,13 +5368,26 @@ temp match: [-1 -> "minus one"; 0 -> "zero"; _ -> "other"]
 ]
 // => 42
 
+// The sub-pattern after `ok:` / `error:` may be a variable, `_`, a literal,
+// or a nested tuple `{a, b}` / map `#{#k => v}` pattern (BT-5277). Array
+// (`#[...]`) and binary sub-patterns are not supported there. Such a
+// sub-pattern does not cover the variant on its own: add `Result ok: _`
+// (or `_`) for the values it does not match (BT-5725).
+(Result ok: {3, 4}) match: [
+  Result ok: {a, b} -> a + b;
+  Result ok: _      -> -1;
+  Result error: _   -> 0
+]
+// => 7
+
 // Binary patterns (BT-663; BT-4096, BT-4097, BT-4143)
 (Binary fromBytes: #(3, 104, 105, 33, 99)) match: [
   <<n:8, payload:n/binary, rest/binary>> -> payload toBytes;
   _ -> #()
 ]
 // => #(104, 105, 33): a size may be a literal, a variable bound by an
-// earlier segment, a parameter/local, or a parenthesized expression.
+// earlier segment, a parameter/local, or a parenthesized arithmetic
+// expression over them (no message sends: bind `p size` to a local first).
 (Binary fromBytes: #(10, 9)) match: [
   <<0:1, v:7, rest/binary>> -> v;
   _ -> -1
@@ -5328,11 +5478,11 @@ x match: [
 // => 2
 ```
 
-**Binary patterns** match bytes and bits: `<<first:8, _/binary>>` binds the first byte, `<<_:8, rest/binary>>` the tail. A segment is `value`, `value:size`, `value/specifiers`, or `value:size/specifiers`. The specifiers are joined with `-` and name a type, `integer` (the default), `float`, `binary`/`bytes`, `bits`/`bitstring`, `utf8`, `utf16`, or `utf32`, plus `signed`/`unsigned`, `big`/`little`/`native`, and `unit:N` (1 to 256). A size is an integer literal, a variable, or a parenthesized expression. It counts units: the unit is 1 bit for `integer`, `float` and `bits`, and 8 bits for `binary`, so `v:2/unit:8` reads 16 bits and `p:3/binary` reads 3 bytes. Without a size, an integer is 8 bits, a float is 64, and a `binary`/`bits` segment takes the rest. A size may name a variable bound by an earlier segment of the same pattern (`<<n:8, payload:n/binary>>`), a parameter, or a local. A size that names an earlier segment of the *same* binary, or a size expression, is only supported when the binary pattern is the whole arm pattern — match the enclosing value first, then the binary. A binary nested inside a tuple in a `match:` arm is matched after the tuple, so its sizes may name a variable the tuple or an earlier nested binary binds (`{n, <<head:n/binary, _/binary>>}`). Destructuring assignment does not accept nested patterns. A binary pattern matches a `String` subject by its UTF-8 bytes, whether it is the whole arm pattern or nested inside a tuple (`{#ok, <<71, 69, 84, 32, rest/binary>>}` matches `{#ok, "GET /x"}`); `/binary` segments always bind a `Binary` (BT-4173, BT-4223). A `/bitstring` (`/bits`) segment binds whatever the bits are: a `Binary` when they are a whole number of bytes, otherwise a [`Bitstring`](#bitstring--unaligned-bits) (ADR 0141), which understands only bit-level messages (`bitSize`, `toBits`, `concat:`, `asBinary`). A type pattern `b :: Bitstring` matches exactly the unaligned values; `b :: Binary` never matches one. Every `_` in a pattern is a fresh anonymous variable, so `{#a, _, x, _}` compiles.
+**Binary patterns** match bytes and bits: `<<first:8, _/binary>>` binds the first byte, `<<_:8, rest/binary>>` the tail. A segment is `value`, `value:size`, `value/specifiers`, or `value:size/specifiers`. The specifiers are joined with `-` and name a type, `integer` (the default), `float`, `binary`/`bytes`, `bits`/`bitstring`, `utf8`, `utf16`, or `utf32`, plus `signed`/`unsigned`, `big`/`little`/`native`, and `unit:N` (1 to 256). A size is an integer literal, a variable, or a parenthesized expression. In a pattern, a size must be a guard expression, because the BEAM evaluates it during the match: literals, variables and `+`, `-`, `*` over them. A message send (`body:(p size - 1)/binary`), a field read, or any other operator (`/`, which always answers a float; a comparison; `%`) in a pattern size is a compile error at that expression (BT-5285). The hint says to bind the value to a variable before the match (or, when the size uses a variable bound by the same pattern, to split the match in two): `room := p size - 1`, then `<<pad:8, body:(room - pad)/binary, _tail:pad/binary>>`. A construction size has no such limit (see below). It counts units: the unit is 1 bit for `integer`, `float` and `bits`, and 8 bits for `binary`, so `v:2/unit:8` reads 16 bits and `p:3/binary` reads 3 bytes. Without a size, an integer is 8 bits, a float is 64, and a `binary`/`bits` segment takes the rest. A size may name a variable bound by an earlier segment of the same pattern (`<<n:8, payload:n/binary>>`), a parameter, or a local. A size that names an earlier segment of the *same* binary, or a size expression, is only supported when the binary pattern is the whole arm pattern — match the enclosing value first, then the binary. A binary nested inside a tuple in a `match:` arm is matched after the tuple, so its sizes may name a variable the tuple or an earlier nested binary binds (`{n, <<head:n/binary, _/binary>>}`). Destructuring assignment does not accept nested patterns (an annotated element `x :: T` is not nested). A binary pattern matches a `String` subject by its UTF-8 bytes, whether it is the whole arm pattern or nested inside a tuple (`{#ok, <<71, 69, 84, 32, rest/binary>>}` matches `{#ok, "GET /x"}`); `/binary` segments always bind a `Binary` (BT-4173, BT-4223). A `/bitstring` (`/bits`) segment binds whatever the bits are: a `Binary` when they are a whole number of bytes, otherwise a [`Bitstring`](#bitstring--unaligned-bits) (ADR 0141), which understands only bit-level messages (`bitSize`, `toBits`, `concat:`, `asBinary`). A type pattern `b :: Bitstring` matches exactly the unaligned values; `b :: Binary` never matches one. Every `_` in a pattern is a fresh anonymous variable, so `{#a, _, x, _}` compiles.
 
 **Binary segment values and checks** (BT-4097, BT-4143, BT-4376). Besides a variable or `_`, a segment value may be a literal, which must match exactly:
 
-- An **integer** literal, optionally negative (`<<0:1, v:7>>`, `<<-1:8/signed>>`).
+- An **integer** literal, optionally negative (`<<0:1, v:7>>`, `<<-1:8/signed>>`). An integer literal of any size is accepted (BT-5239): `<<100000000000000000000:72>>` matches a 72-bit bignum, and it warns when it does not fit its segment, as a small value does. In a `float` segment, a bignum a float equals exactly (`100000000000000000000/float`) is folded to that float. A bignum no float equals exactly (`1180591620717411303425/float`, 2^70 + 1) stays an integer: a construction converts it at run time with the BEAM's `float/1` (the result need not be the nearest float, and differs between OTP versions), while a pattern arm never matches and warns, so write the float you mean in a pattern. A size or `unit:` beyond `i64` is a compile error ("binary segment size … is too large").
 - A **float** literal (`<<1.5/float>>`). An integer or character literal in a `float` segment is read as a float, as `erlc` does: `<<1/float>>` matches `1.0`.
 - A **character** literal, which is its code point (`<<$A>>` matches byte 65; `<<c/utf8>>` binds a code point).
 - A **string** literal. With no specifiers it stands for its UTF-8 bytes (`<<"hi", rest/binary>>`; `<<"é">>` matches the two bytes `#(195, 169)`). Here Beamtalk differs from `erlc`, which turns each character into one byte, so in Erlang `<<"é">>` is the single byte 233. With `utf8`, `utf16` or `utf32` the string matches one encoded character at a time (`<<"hi"/utf16>>` matches `#(0, 104, 0, 105)`). Any other type, size, signedness, endianness or unit on a string literal is a compile error, as in `erlc` ("a literal string in a binary pattern must not have a type or a size").
@@ -5357,7 +5507,7 @@ name := "hé"
 (<<7:3, 10:5>> match: [<<f:3, w:5>> -> {f, w}; _ -> nil])   // => {7, 10}
 ```
 
-- **Segment values.** A segment value is a variable, a literal (integer, optionally negative; float; character; string), or a **parenthesised expression** for anything else: `<<(payload size):16>>`, `<<(a + b):4>>`. A field access or send must be parenthesised too: `<<(self.len):8>>`, since `<<self.len:8>>` is a parse error with a "parenthesize" hint (`name:` lexes as a keyword, so `<<x size:8>>` would read as the send `x size: 8`). Sizes follow the pattern rule: an integer literal, a variable, or a parenthesised expression.
+- **Segment values.** A segment value is a variable, a literal (integer, optionally negative; float; character; string), or a **parenthesised expression** for anything else: `<<(payload size):16>>`, `<<(a + b):4>>`. A field access or send must be parenthesised too: `<<(self.len):8>>`, since `<<self.len:8>>` is a parse error with a "parenthesize" hint (`name:` lexes as a keyword, so `<<x size:8>>` would read as the send `x size: 8`). Sizes follow the pattern syntax (an integer literal, a variable, or a parenthesised expression), but unlike a pattern size, a construction size may be any expression, sends included: `<<p:(p size - 1)/binary>>` (BT-5285). It is evaluated before the binary is built.
 - **Evaluation order.** Segment values and sizes are evaluated left to right, each value before its own size, before the binary is built. An assignment or a send with side effects in one segment is seen by the segments after it: with `t := 0`, `<<t:8, (t := t + 1):8, t:8>>` builds `#(0, 1, 1)`. This holds in actor methods and loops too (`<<(self next):8, (self next):8>>`).
 - **String values.** A string literal with no specifiers is its UTF-8 bytes, as in patterns (`<<"é">>` is `#(195, 169)`; in Erlang it would be the single byte 233); with `utf8`/`utf16`/`utf32` it is encoded one character at a time. A `String` held in a variable contributes its UTF-8 bytes in a `binary`/`bytes`/`bits` segment. A type or size on a string *literal* (`<<"hi"/binary>>`) is a **compile error**, "a literal string in a binary construction must not have a type or a size", because it can never build (`erlc` only warns and raises `badarg` at run time). Write `<<"hi">>`, or bind the string to a variable first.
 - **Literal checks.** The same checks as patterns, worded for construction. A literal that does not fit its segment warns and is truncated to its low bits, exactly as a variable holding that value would be (`<<(-1):4>>` warns "...is truncated to 15"). A float literal in a non-float segment, an integer literal in a `binary` segment, and a float size other than 16, 32 or 64 bits warn ("binary construction will fail"). The error rows (negative literal size, size or unit on `utf*`, `unit:` without a size on `integer`/`float`, conflicting `unit:`) are errors in both directions.
@@ -5399,6 +5549,8 @@ value match: [
 
 For exhaustiveness checking, a `b :: Binary` arm covers a `String` member of the scrutinee type, but a `Binary` member is not treated as a closed leaf (so `matchExhaustive:` over a `Binary | Nil` scrutinee cannot be proven; use `match:`).
 
+**Type patterns nest, and `_ :: T` binds nothing (BT-5294).** `x :: T` is a sub-pattern of a tuple, map, `Result ok:`/`error:` constructor, or array pattern, so "a pair whose second element is an `Integer`" is one arm: `info match: [{_, port :: Integer} -> port; _ -> 0]`, `r match: [Result ok: n :: Integer -> n; _ -> 0]`, `#[h :: Integer, t]`. `_ :: T` tests the class without naming the value: `error match: [_ :: ExitError -> #exit; _ -> #error]`. In a `match:` arm a nested test is the same runtime class test as a top-level `x :: T` (in a `:=` destructuring, `x :: T` stays an unchecked annotation, BT-5284). The shape (tuple size, constructor tag, map keys) matches first; then each type test runs in source order, left to right; then the arm's `when:` guard runs with every binding in scope (the type checker narrows each nested `x :: T` to `T` inside the arm, like a top-level `x :: T` arm, BT-5332), so a guard such as `n > 5` never sees a value the type test rejected. Where the scrutinee's type at a nested position is known (tuple element, map-shape value, `Result ok:`/`error:` payload), the binding is the intersection of that type and `T`, so `{#ok, l :: List}` over a `Tuple(Symbol, List(Integer))` binds `List(Integer)` (BT-5336); an unknown or `Object` position, or one disjoint from `T`, binds the bare `T` (an `Object` pattern stays unchecked). A miss at any step falls through to the next arm. It nests in a `#( ... )` list pattern too, element or tail: `#(n :: Integer | rest)` (BT-5301). Not supported: a type pattern in a pattern that also nests a binary pattern, or as a `nil`/`true`/`false` annotation.
+
 Four runtime-representation nuances (see ADR 0107 Implementation for the full codegen rationale):
 - **`Supervisor`/`DynamicSupervisor` subclasses use a distinct runtime shape.** A live supervisor reference is a 4-tuple tagged `'beamtalk_supervisor'` (not `'beamtalk_object'` like Actor subclasses, and not a tagged map like Value subclasses). `x :: MySupervisorSubclass` compiles to a tuple-tag check accepting `'beamtalk_supervisor'` at `element(1)` before comparing `element(2)` against the class name (BT-2870).
 - **`Character` is not a supported type pattern.** It compiles to a plain Erlang integer with no runtime tag distinguishing it from `Integer`, so `x :: Character` could never be told apart from `x :: Integer` at runtime — use `x :: Integer` instead.
@@ -5406,7 +5558,7 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 - **`Dictionary` has no `'$beamtalk_class'` tag** — it's a bare Erlang map, unlike tagged `Value`/sealed-class instances (which are also maps, but with a class tag). `x :: Dictionary` is fully supported, but compiles to a different check shape under the hood (a nested map-key test) so it doesn't false-positive on every other map-backed value.
 - **A `Symbol` type pattern excludes `nil` and booleans.** `nil`, `true`/`false`, and symbols are all plain Erlang atoms with no distinguishing runtime tag, so `nil match: [s :: Symbol -> ...]` does **not** match, and a `Symbol` arm can never accidentally shadow a `nil ->` or `b :: Boolean` arm regardless of arm order.
 - **Bare `true`/`false` are not valid patterns.** Unlike `nil`, `true`/`false` are not reserved pattern keywords — a bare `true ->` arm would otherwise silently parse as a variable binding (`Pattern::Variable`) that matches *any* value, not a boolean-literal test, and — tried first in arm order — would always win. This is rejected with a compile-time diagnostic (BT-2883); use `x :: True` / `x :: False` (exact literal) or `x :: Boolean` (either) instead.
-- **Constructor pattern keyword bindings (`Result ok: v`) apply the same `nil`/`true`/`false` rules, but the `true`/`false` fix-it differs.** `Result ok: nil` tests the wrapped value is nil (`Pattern::Nil`), same as top-level `nil`. `Result ok: true`/`Result ok: false` are rejected with a compile-time diagnostic (BT-2884), same as top-level bare `true`/`false` — but since `x :: True`/`x :: False` type patterns aren't supported nested inside a constructor pattern, the diagnostic instead points at binding a variable and testing it in a guard clause: `Result ok: v when: [v =:= true]` / `Result ok: v when: [v =:= false]`.
+- **Constructor pattern keyword bindings (`Result ok: v`) apply the same `nil`/`true`/`false` rules, but the `true`/`false` fix-it differs.** `Result ok: nil` tests the wrapped value is nil (`Pattern::Nil`), same as top-level `nil`. `Result ok: true`/`Result ok: false` are rejected with a compile-time diagnostic (BT-2884), same as top-level bare `true`/`false` — and the diagnostic points at binding a variable and testing it in a guard clause: `Result ok: v when: [v =:= true]` / `Result ok: v when: [v =:= false]` (the type pattern `Result ok: b :: True` works too, BT-5294).
 
 **Supported pattern types:**
 
@@ -5422,8 +5574,9 @@ Four runtime-representation nuances (see ADR 0107 Implementation for the full co
 | Variable | `x` | Binds matched value to name |
 | Tuple | `{a, b}` | Destructure tuple in assignment and match arms (`{a, b}` is also a tuple literal expression — see Tuple Literals) |
 | Array | `#[a, b]` | Match and destructure an Array by exact size; nested arrays supported; element names must be distinct in destructuring (BT-5052) |
-| Array rest | `#[a, ...rest]` | Destructure first elements, bind remaining to a sub-array (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
-| Dict/Map | `#{#k => v}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored) |
+| List | `#()`, `#(a, b)`, `#(h \| t)`, `#(a, b \| rest)` | Match a List: without `\|`, exactly that many elements; with it, at least that many, the tail binding the rest. Elements and tail are full patterns, so lists nest (`#(a \| #(b \| t))`). See [List Patterns](#list-patterns-bt-5301) (BT-5301) |
+| Array rest | `#[a, ...rest]` | Destructure first elements, bind remaining to a sub-sequence of the source's kind: an Array source gives an Array, a List source a List (destructuring assignment only); the rest name must not repeat an element name (BT-5050) |
+| Dict/Map | `#{#k => v}`, `#{?#k => v}`, `#{?"k" => v = 0}` | Match a Dictionary containing key `#k`, bind value to `v`; partial match (other keys ignored). A `?` key is optional: absent binds `nil` or the `= literal` default. See [Optional Map Keys](#optional-map-keys-adr-0155) (ADR 0155) |
 | Constructor | `Result ok: v` | Match sealed type by constructor (Phase 1: Result only) |
 | Binary | `<<n:8, payload:n/binary>>` | Match bytes/bits; sizes may name earlier segments, params/locals, or parenthesized exprs; `bits` for unaligned tails; `utf8`/`utf16`/`utf32` and `unit:N`; integer, float, character and string literal values; a misfit literal warns (BT-663, BT-4096, BT-4097, BT-4143, BT-4376) |
 | Nil | `nil` | Matches `nil` exactly; narrows subsequent arms to exclude `Nil` (BT-2854, ADR 0107) |
@@ -5440,7 +5593,12 @@ r match: [Result ok: v -> v + 1; Result error: _ -> 0]
 
 // Fine: wildcard suppresses the check
 r match: [Result ok: v -> v + 1; _ -> 0]
+
+// Compile error: `ok: 0` leaves every other `ok:` value unmatched
+r match: [Result ok: 0 -> #zero; Result error: _ -> #failed]
 ```
+
+An arm covers a variant only when its nested pattern matches every value of that variant (BT-5725): a variable or `_` does; a literal, tuple, map or nested constructor (`Result ok: 0`, `Result ok: {a, b}`) does not, so the variant still needs an arm such as `Result ok: v`. A type pattern (`Result ok: n :: Integer`) covers the variant only when the scrutinee's type already guarantees it — `r :: Result(Integer, Error)`, or a payload type that is a subclass (or a union of subclasses) of the pattern's class. Over an untyped scrutinee it is the same compile error, naming the variant and the type pattern.
 
 **Advisory singleton-union exhaustiveness (BT-2745, ADR 0102):** when the type checker knows a `match:` scrutinee is a closed union of `#symbol` singletons, it emits a **warning** (never an error) for any uncovered members:
 
@@ -5490,12 +5648,31 @@ If the scrutinee's type is **not** a closed union of `#symbol` singletons (`Dyna
 x matchExhaustive: [#ok -> 1; _ -> 0]
 // ⛔ Error: cannot verify `matchExhaustive:` is exhaustive — scrutinee type
 //    `Dynamic` is not a closed union of symbol singletons, `nil`, or
-//    concrete leaf classes
+//    concrete leaf classes, nor a `List` or `Result`
+```
+
+**`Result` is a closed pair (BT-5278).** A `Result(T, E)` scrutinee is accepted when the arms are `Result ok:` / `Result error:` constructor patterns: `ok:` and `error:` are the two variants, exactly as for plain `match:`. A missing variant is the usual compile error (`Non-exhaustive match: on sealed type \`Result\``), an arm after both variants are covered is flagged as unreachable, and a variant matched only by a refutable nested pattern (`Result ok: {a, b}`, or a type pattern that `T`/`E` does not guarantee) is an error because the checker cannot prove it total — add `Result ok: v` or a `_` arm. The same rule applies to plain `match:` (see Exhaustiveness checking above):
+
+```beamtalk
+r matchExhaustive: [
+  Result ok: v    -> v;
+  Result error: _ -> 0
+]
 ```
 
 Plain `match:`'s advisory warning behaviour is unchanged by `matchExhaustive:` — the two checks are independent, and only the keyword you write selects between them.
 
 **Guard expressions** support: `>`, `<`, `>=`, `<=`, `=:=`, `=/=`, `/=`, `+`, `-`, `*`, `/`
+
+A guard cannot send a message, and a guard that cannot be evaluated is false: the arm falls through to the next one, as when `n + 1` meets a non-number. An ordering guard (`<`, `>`, `<=`, `>=`) answers only where the same comparison outside a guard answers. It compares two numbers (a `Character` is a codepoint, so `$a < 98` holds), two `String`s, or two `Symbol`s. Any other pair raises outside a guard (`nil > 5`, `"a" < 5`, `#a < "a"`, a list or a tuple), so the arm falls through instead of ordering by the BEAM's term order (BT-5355). A guard never sends a message, so it differs from a body in two places, just as `+` does: a value type's own `<` (`Duration`, `DateTime`, a user `Value`) is not sent, and a number on the left does not send the argument its reflected hook (`lessThanFromNumber:` …). Such a guard falls through; compare those values in the arm body.
+
+The type checker warns "this guard never matches" (BT-5362) when an operand's static type can never be a number, `String` or `Symbol` (for example a `Duration` or a `Boolean`), or when the two operands are of different orderable kinds (`Integer < String`). `Dynamic` and wider types such as `Object` stay silent.
+
+```beamtalk
+nil match: [n when: [n > 5] -> #big; _ -> #other]        // => #other
+{"b", "a"} match: [{a, b} when: [a > b] -> #desc; _ -> #other]   // => #desc
+{1, #x} match: [{a, b} when: [a < b] -> #asc; _ -> #other]       // => #other
+```
 
 ### Destructuring in Match Arms
 
@@ -5518,12 +5695,129 @@ t match: [{#ok, v} -> v; {#error, _} -> 0]
 
 **Destructured locals are typed (BT-4487):** in a destructuring assignment, a plain-variable element of a tuple pattern takes the type of the matching position of a `Tuple(A, B)` right-hand side, the same as `t at: i` with a literal index. An `Object`, `Dynamic` or unresolved-generic position stays `Dynamic`. A right-hand side that is not a same-arity tuple (a bare `Tuple`, a different arity, a mixed union) binds `Dynamic`. A narrower declared type than the position can prove draws the usual type-mismatch warning, so narrow first with `isKindOf:`.
 
+**Annotated elements (BT-5284):** a tuple, array or map destructuring element may carry `name :: Type`, the same `::` form as the match-arm type pattern: `{_, sid :: Integer, es :: Boolean} := frame`, `#[a :: Integer, b] := xs`, `#{#id => i :: Integer} := m`. Here the annotation is the declared type of the local, trusted exactly like `x :: T := expr`: it is not a runtime class test (a match arm's `x :: T` is), so a value of another class still binds. A tuple position whose type is known and clashes with the annotation draws the usual assignment type-mismatch warning. A `#( ... )` list destructure takes them too (`#(n :: Integer | t) := xs`, `#(a :: Integer, b) := xs`, BT-5301). Annotations on a `...rest` element are not supported.
+
 **Pattern failures (BT-3943):** a destructuring assignment whose tuple size, literal slot or array shape does not match, and a `match:` with no matching arm, raise a structured `#pattern_mismatch` error (class `RuntimeError`, the offending value in the error details). A map destructure with a missing key raises `#key_error` instead.
 
 ```beamtalk
 [{#ok, _v} := {#error, 42}] on: Error do: [:e | e kind]
 // => #pattern_mismatch
 ```
+
+### Optional Map Keys (ADR 0155)
+
+A map-pattern key marked with a leading `?` is optional. When the key is absent,
+the pattern still matches and binds `nil`, or the default written after the
+value as `= literal`. This works for symbol and string keys alike, in `match:`
+arms and in destructuring, and uses the same `?` that marks an optional key in a
+[shape type](ADR/0147-map-shape-types.md):
+
+```beamtalk
+#{#host => host, ?#port => port = 80, ?#path => path} := #{#host => "a"}
+port
+// => 80
+path
+// => nil
+
+#{"id" => 1} match: [
+  #{"id" => id, ?"priority" => p :: Integer} -> {id, p};
+  _ -> #nomatch
+]
+// => {1, nil}
+```
+
+- **Optional means absent, not nil.** A key that is present binds its value,
+  even `nil`. The default replaces only a missing key, as `at:ifAbsent:` does.
+- **A type test runs only on a present value.** In a `match:` arm,
+  `?"n" => n :: Integer` matches when the key is absent (`n` is `nil`, or the
+  default) or holds an `Integer`. A present value of another class, `nil`
+  included, falls through to the next arm. In a destructure, `x :: T` stays a
+  trusted annotation (BT-5284), as for a required key.
+- **Destructuring never raises on an optional key.** A missing *required* key
+  still raises `#key_error`.
+- **The value must be a `Dictionary`.** A pattern with an optional key does not
+  match a value object, an array, or any other tagged map. A destructure of one
+  raises `#pattern_mismatch`.
+- **A default is a scalar constant:** a number (negative too), string, symbol,
+  character, `nil`, `true`, `false`, `#()` or `#{}`. For a computed default,
+  bind the key without one and use `ifNil:`.
+- **The value of an optional key** is a variable, `x :: T` or `_ :: T`. A literal
+  value is a compile error, and `?#k => _` warns that it has no effect.
+- **Top level only.** An optional key may appear only in a map pattern that is
+  the whole arm pattern or the whole destructuring target. In a map nested
+  inside a tuple, list or `Result ok:` pattern it is a compile error.
+- A key cannot be both required and optional in one pattern.
+
+**Types.** An optional binding has the type a required binding would have,
+joined with `Nil`, or with the default's type when there is one. Over
+`#{?#port => Integer}`, `?#port => p` binds `Integer | Nil` and
+`?#port => p = 80` binds `Integer`. Over an untyped `Dictionary` the binding
+stays `Dynamic`, but `?"n" => n :: Integer` binds `Integer | Nil` (or `Integer`
+with a fitting default). A default that does not fit the `:: T` warns. An
+optional key that no closed shape names is always absent, and warns.
+
+**Lowering.** Required keys stay in the native Erlang map pattern. An optional
+key is one `maps:get/3` with its constant default, or one `maps:find/2` when it
+carries a type test. No closure is built and nothing is dispatched, so a pattern
+costs less than the equivalent `at:ifAbsent:` lookups.
+
+### List Patterns (BT-5301)
+
+`#( ... )` is a pattern as well as a literal: the pattern form of the list literal and of its
+cons form `#(head | tail)` ([List Cons Literal](#list-cons-literal), ADR 0012). It matches a
+`List` (an Erlang list) and nothing else: not an Array, a Tuple, a String or `nil`.
+
+| Pattern | Matches |
+|---------|---------|
+| `#()` | the empty list |
+| `#(a)`, `#(a, b)` | a list of exactly one, two, ... elements |
+| `#(h \| t)` | a list of at least one element; `t` is the rest (possibly `#()`) |
+| `#(a, b \| rest)` | a list of at least two elements |
+
+Elements and the tail are full patterns: literals, tuples, maps, nested lists
+(`#(a | #(b | t))`, `#(#(x, y) | _)`) and `x :: T`.
+
+```beamtalk
+pairUp: xs acc: acc =>
+  xs match: [
+    #() -> acc reversed;
+    #(a) -> (acc addFirst: {a}) reversed;
+    #(a, b | rest) -> self pairUp: rest acc: (acc addFirst: {a, b})
+  ]
+
+sum: xs :: List(Integer) -> Integer =>
+  xs matchExhaustive: [
+    #() -> 0;
+    #(h | t) -> h + (self sum: t)
+  ]
+```
+
+Over a `List(T)` scrutinee an element binds `T` and a tail binds `List(T)`. In a `match:` arm a
+nested `x :: T` is a runtime class test, like any nested type pattern (BT-5294).
+
+**Exhaustiveness.** `matchExhaustive:` over a `List` scrutinee proves the arms cover every
+length: `#()` plus `#(h | t)` is exhaustive, and so is `#()`, `#(a)`, `#(a, b | rest)`. Only an
+unguarded arm whose elements are all variables or `_` counts; a missing shape is a compile
+error that names it (`` `#()` ``, `` `#(_)` ``, `` `#(_, _ | _)` ``), and an arm after full
+coverage warns as unreachable.
+
+**Destructuring.** A cons or empty pattern on the left of `:=` matches the same way and raises
+`#pattern_mismatch` when the value is not a list of that shape:
+
+```beamtalk
+#(h | t) := #(10, 20, 30)      // h = 10, t = #(20, 30)
+#(a | #(b | t)) := #(4, 5, 6)  // a = 4, b = 5, t = #(6)
+#(h | t) := #()                // raises #pattern_mismatch
+```
+
+A fixed-length `#(a, b) := xs` keeps its older positional meaning: it reads `xs at: 1`,
+`xs at: 2`, ... from any sequence (List or Array) and ignores extra elements, annotated or not.
+Use a cons pattern for an exact list shape. As elsewhere in destructuring, `x :: T` is a trusted
+annotation, not a runtime test (BT-5284), and the positional form may still end in `...rest`
+(`#(a :: Integer, ...rest) := xs`). A cons or empty destructure may nest tuple, list and map
+patterns; an array, binary or constructor pattern inside one is a compile error (match the
+value with `match:` instead). The positional form takes no nested patterns, like `#[a, b] :=`.
+In a `match:` arm a list pattern takes its tail with `|`; `...rest` there is rejected.
 
 ### Rest Patterns in Destructuring (BT-1251)
 
@@ -5545,6 +5839,17 @@ The `...identifier` syntax in array destructuring captures remaining elements:
 
 The rest element must be the last in the pattern. Rest patterns are supported in destructuring assignment only — they are not yet supported in `match:` arms.
 
+**Rest over a List (BT-5346).** `...rest` slices the value it destructures and keeps its kind: an Array gives an Array, a List gives a List. This holds for both `#[...]` and `#(...)` patterns, so the pattern brackets do not decide the result.
+
+```beamtalk
+#(a, ...rest) := #(1, 2, 3)    // a = 1, rest = #(2, 3)
+#(a, ...rest) := #[1, 2, 3]    // a = 1, rest = #[2, 3]
+#[a, ...rest] := #(1, 2, 3)    // a = 1, rest = #(2, 3)
+#(a, b, ...rest) := #(1, 2)    // rest = #()
+```
+
+A source with fewer elements than the positional slots raises `#index_out_of_bounds` from the positional read. A source that is neither a List nor an Array (`#(...rest) := 42`) raises a structured `#type_error`, never an internal error. For an exact list shape, use a cons pattern (`#(h | t) := xs`, see [List Patterns](#list-patterns-bt-5301)).
+
 **Duplicate names in destructuring patterns (BT-5052, BT-5050).** Every element and rest name in a destructuring array pattern must be distinct. `#[a, a] := #[1, 2]` and `#[a, ...a] := #[1, 2, 3]` are compile errors ("Variable 'a' is bound multiple times in pattern"). Nested arrays are covered: `#[a, #[b, a]] := ...` is also an error. `match:` arms are unaffected — `#[a, a] -> ...` still matches only when both elements are equal.
 
 > **Note:** Tuple destructuring works in both assignment (`{x, y} := expr`) and `match:` arms. A tuple pattern may end with a trailing comma (`{x, y,} := expr`), like the tuple literal it mirrors. `collect:` with pattern blocks is not yet supported.
@@ -5565,6 +5870,107 @@ A destructure that ends a predicate block (`select:`, `detect:`, `allSatisfy:` a
 In an actor method, an evaluated block literal (`[...] value`, `[:k | ...] value: x`, `value:value:`) that binds a local, writes a field or sends to `self` answers its value wherever it sits, and its writes are visible to the operands and statements after it: `{[:y | self.count := y] value: 5, self.count}` is `{5, 5}` ([BT-3982](https://linear.app/beamtalk/issue/BT-3982)). Its arguments are evaluated first, in order. One that assigns a local of its own answers its value inside a `to:do:`, `timesRepeat:`, `whileTrue:` or `whileFalse:` body or condition too ([BT-3947](https://linear.app/beamtalk/issue/BT-3947); BT-3948 had made it a compile error in an actor method), and one whose block writes an outer local is a local-threading producer like a conditional (see [Capturing Variables](#what-works-and-what-doesnt); [BT-4263](https://linear.app/beamtalk/issue/BT-4263) for the `value:` family). Class and value-type methods answer the value everywhere.
 
 The REPL displays the same value. Destructuring is not an expression, so it cannot appear as an operand (`r := ({a, b} := pair)` is a compile error).
+
+### Patterns in Real Code
+
+These sites come from the downstream adoption of the pattern features
+(BT-5221; verdicts in `docs/research/feature-adoption-2026.md`). Each is
+quoted from a public package so the forms shown are ones that compile and run.
+
+**A closed set, asserted.** exdura declares the lifecycle states once as a
+`type` alias, and each wait loop uses `matchExhaustive:`, so adding a state
+breaks every loop at compile time. This is the form the package documents in
+`src/workflow/workflow_status.bt`; its loops in `workflow_handle.bt` have the
+same arms with the bodies adapted to the loop:
+
+```beamtalk
+type WorkflowStatus = #running | #completed | #failed | #cancelled | #continued_as_new
+
+exec status matchExhaustive: [
+  #running -> nil;
+  #completed -> exec result;
+  #failed -> self error: "failed";
+  #cancelled -> self error: "cancelled";
+  #continued_as_new -> nil
+]
+```
+
+**`Result` constructor patterns** replace an `isOk ifTrue:` ladder when both
+branches use the value or the error (`jamesc/beamtalk-catalina`, `src/socket.bt`):
+
+```beamtalk
+send: data :: Object -> Result(Nil, Object) =>
+  result := self.transport send: self.socket data: data
+  self isTraced
+    ifTrue: [
+      result match: [
+        Result ok: _ -> self untimed: #send measurements: #{#data => data};
+        Result error: reason -> self event: #send_error measurements: #{
+          #data => data,
+          #error => reason
+        }
+      ]
+    ]
+  result
+```
+
+**Type, `nil` and wildcard arms** replace an `isKindOf:` ladder
+(`jamesc/beamtalk-liquid`, `src/liquid/renderer.bt`):
+
+```beamtalk
+class stringify: value :: Object | Nil -> String =>
+  value match: [
+    nil -> "";
+    s :: String -> s;
+    items :: List -> items inject: "" into: [:acc :: String :each :: Object |
+      acc ++ (self stringify: each)
+    ];
+    _ -> value displayString
+  ]
+```
+
+**A binary pattern whose size is computed from an earlier segment** parses a
+padded HTTP/2 DATA frame. The size expression `room - padLength` uses only
+locals and segments, as the size rules above require; the `_` arm is the only
+place a malformed frame can be reported, because a failed binary match carries
+no position or reason (`jamesc/beamtalk-mint`, `src/mint_h2frame.bt`):
+
+```beamtalk
+room := payload size - 1
+payload match: [
+  <<padLength:8, body:(room - padLength)/binary, _padding:padLength/binary>> -> {#ok, {#data, sid, (self flagSet: flags bit: 0), body}};
+  _ -> {#error, "DATA frame with invalid padding length"}
+]
+```
+
+**Map destructuring of an always-complete map, typed by a shape.** The shim's
+token map has every key, with `nil` for a part the provider did not send, so a
+map pattern fits and the shape type checks literals at call sites. It does not
+check the map the shim returns, which arrives as `Dynamic`
+(`jamesc/beamtalk-oauth`, `src/oauth_flows.bt`):
+
+```beamtalk
+type TokenResponse = #{
+  #access_token => String | Nil,
+  #token_type => String | Nil,
+  #expires_in => Integer | Nil,
+  #refresh_token => String | Nil,
+  #scope => String | Nil,
+  #id_token_claims => Dictionary | Nil,
+  #id_token => String | Nil
+}
+
+class tokenSetFrom: toks :: TokenResponse obtainedAt: sentAt :: Integer -> TokenSet =>
+  #{#access_token => accessToken, #token_type => tokenType, #expires_in => expiresIn, #refresh_token => refreshToken, #scope => scope, #id_token_claims => claims, #id_token => idToken} := toks
+  // ... builds the TokenSet from the bound names
+```
+
+Where the forms did not fit, the adopters kept the older code: a map pattern
+required every listed key, so API nodes with optional keys kept `at:ifAbsent:`
+(now covered by [optional keys](#optional-map-keys-adr-0155), ADR 0155); a
+`match:` arm is a single expression, so a multi-statement
+arm becomes a helper method; and an `isError ifTrue: [^x]` guard stays when
+matching would nest the happy path.
 
 ---
 
@@ -5678,7 +6084,7 @@ external-edit conflict detection.
 | `aClass >> sel => body` (parser sugar) | durable | yes | humans at the REPL |
 | `aClass compile: #sel source: "body"` | durable | yes | MCP `save_method`, browser "Save", REPL editor |
 | `aClass tryCompile: #sel source: "body"` | ephemeral (auto-prunes) | yes | MCP `try_method`, agent spikes |
-| `Workspace newClass: source at: path` | durable, `kind: #'new-class'` | yes | MCP `save_class`, browser "New File" |
+| `Workspace newClass: source at: path` | durable, `kind: #'new-class'` | yes | MCP `save_class` and LSP `beamtalk.saveClass` (via the `save-class` op), browser "New File" |
 
 `>>` and `compile:source:` are equivalent in effect — both install the new
 method and append a durable ChangeEntry. The keyword form takes the body as a
@@ -6444,7 +6850,7 @@ Analogous to Smalltalk's `Smalltalk` global. Works everywhere, with no workspace
 
 ```beamtalk
 Beamtalk version
-// => "0.6.0"
+// => "0.7.0"
 
 Beamtalk allClasses includes: Integer
 // => true
@@ -7141,10 +7547,12 @@ The REPL `:` commands are convenience aliases that desugar to the native message
 | `:help Counter increment` | `Beamtalk help: Counter selector: #increment` |
 | `:changes` | `Workspace changes` |
 | `:dirty` | `Workspace changes dirtyMethods` |
-| `:flush` | `Workspace flush` |
-| `:flush Counter` | `Workspace flush: Counter` |
-| `:flush #'new-class'` | `Workspace flush: #'new-class'` |
-| `:flush #{ #file => "path" }` | `Workspace flush: #{ #file => "path" }` |
+| `:flush` | the `flush` operation (same effect as `Workspace flush`) |
+| `:flush Counter` | the `flush` operation scoped to a class (`Workspace flush: Counter`) |
+| `:flush #'new-class'` | the `flush` operation scoped to an entry kind (`Workspace flush: #'new-class'`) |
+| `:flush #increment` | the `flush` operation scoped to a method selector (`Workspace flush: #increment`) |
+| `:flush Counter>>#increment` | the `flush` operation scoped to one method of one class |
+| `:flush #{ #file => "path" }` | the `flush` operation scoped to a file (`Workspace flush: #{ #file => "path" }`) |
 
 The native forms work from compiled code, scripts, and actor methods — not just
 the REPL.
@@ -7497,6 +7905,7 @@ The system event classes (all `Announcement` subclasses):
 | `ObjectStateChanged` | `pid`, `actorClass`, `changedSlots` | a *watched* actor commits a state write (opt-in via `beamtalk_object_watch`) |
 | `SupervisionChildAdded` | (see ADR 0092) | a supervised child is added |
 | `SupervisionChildCrashed` | (see ADR 0092) | a supervised child crashes |
+| `SupervisionChildNameHeld` | `supervisor`, `childId`, `childClass`, `name`, `holderNode` | a supervised `scope: #global` child is not started because another node holds its name (ADR 0126, BT-5729) |
 | `NodeUp` | `node` | a visible node connects (ADR 0126 §8; hidden nodes never announce) |
 | `NodeDown` | `node`, `reason` | a visible node's connection is lost (`reason` is OTP's `nodedown_reason`, or `#unknown`) |
 
@@ -7623,7 +8032,9 @@ worker disconnect                               // => true
 `connect` (and `ping`, which auto-connects) apply a security policy (see
 Security, below): a same-host connection always succeeds; an off-host
 connection is refused with `kind = insecure_distribution` unless this node
-runs TLS distribution. `Node named:` only validates the `name@host` shape and
+runs TLS distribution. Deciding whether a host is this host takes a name
+lookup, which is bounded at 2 seconds per address family: a host that has not
+resolved by then is treated as off-host. `Node named:` only validates the `name@host` shape and
 never touches the network, so it always succeeds for a well-formed name —
 reachability is only proven by `connect`/`ping`.
 
@@ -7696,16 +8107,49 @@ real operational cost, not just a lookup convenience:
 > `global` has synced names with the new peer, so a `scope: #global` name
 > registered right after `connect` is visible from the peer at once.
 
+> **Registration is bounded.** Registering a global name waits for `global`'s
+> cluster-wide lock, which another node may be holding. `spawnAs:scope: #global`
+> waits at most 5 seconds for it; if the lock is not free by then the new
+> actor is stopped and the result is an `Error` tagged `timeout`, whose
+> `details` name the requested name. A supervised `withName:scope: #global`
+> child in that situation is not started (a warning is logged), like one
+> whose name is held on another node.
+
 When a netsplit heals and the same global name was registered on both sides,
-Beamtalk's own resolver keeps the *older* registrant (by start time) and
-stops the other with a `#globalNameConflict` reason — never OTP's default
-`exit(Pid, kill)`, so the losing actor's `terminate` still runs and its
-`ActorStopped` announcement carries the reason. A supervised `scope: #global`
-child that loses stays down rather than restart-looping: its start is ignored
-while the name is held on another node (with a logged warning). Under
-`one_for_one` its siblings are unaffected. Nothing watches the name: the child
-stays down until a later `restartChild:` finds it free (`Result ok: nil` while
-the name is still held).
+Beamtalk's own resolver keeps the registrant on the node whose name sorts
+lower (it does not compare start times: they come from different hosts'
+clocks, which need not agree) and stops the other with a `#globalNameConflict`
+reason — never OTP's default `exit(Pid, kill)`, so the losing actor's
+`terminate` still runs and its `ActorStopped` announcement carries the reason.
+The one exception: a Beamtalk actor beats a process that is not one (an
+actor started by an older runtime during a rolling upgrade, say).
+
+A supervised `scope: #global` child whose name is held on another node — it
+lost a heal conflict, or another node's supervisor started first — stays down
+rather than restart-looping: its start is ignored, a warning is logged, and
+`SupervisionChildNameHeld` is announced with the child's id and the holder's
+node. Under `one_for_one` its siblings are unaffected. Nothing watches the
+name: the child stays down until a later `restartChild:` finds it free. While
+the name is still held, `restartChild:` answers `Result error:` with kind
+`#name_registered`, whose `details` `node` is the holder's `Node` (the
+announcement's `holderNode`). A start that is ignored because `global`'s
+registration lock timed out is only logged, and `restartChild:` answers
+`Result ok: nil` for it. A DynamicSupervisor whose child class names its
+child (`withName:`, with or without `scope: #global`) starts it only with
+the no-arg `startChild`; `startChild:` and `startChild:name:` answer
+`#child_start_failed`, whose hint says the child takes no args. When a
+`#global` pool child's name is held on another node, `startChild` answers the
+same `#name_registered` error and adds no child (no `SupervisionChildAdded`,
+no `maxChildren` slot used).
+
+```beamtalk
+SystemAnnouncer current when: SupervisionChildNameHeld do: [:e |
+  e holderNode ifNotNil: [:holder |
+    Transcript showCr: e name asString ++ " is held on "
+      ++ holder name asString
+  ]
+]
+```
 
 ### The wire — what crosses a node boundary, and what doesn't
 
@@ -7717,7 +8161,7 @@ argument and result is walked and classified:
 |----------------|---------------------|
 | Numbers, Strings, Symbols, `Value` subclasses, `Node` | Copied, `Value` instances enveloped (version-tagged, ADR 0123/0125) |
 | Actors, `Pid` | Allowed — pids are node-qualified natively; a registered-name reference is rewritten to carry its origin node |
-| A class object (e.g. `Counter`) | Rewritten to a by-name reference, resolved against the **receiving** node's own class registry — a class object never crosses as a remote process reference |
+| A class object (e.g. `Counter`) | Rewritten to a by-name reference, resolved against the **receiving** node's own class registry — a class object never crosses as a remote process reference. One that skips the wire (an FFI or `rpc`/`erpc` result, a raw Erlang message) is resolved the same way: at the FFI boundary (the result itself, or an `{ok, _}` payload), or, nested deeper, when it is sent a message (BT-5274); until then a nested one is not `==` to this node's class. A class not registered on the receiving node raises `class_not_found` |
 | Blocks (closures) | Allowed, like Erlang funs — see the caveat below |
 | `Port`, `FileHandle` (`HandleScoped(#process)`) | **Rejected** at encode time: `kind = not_serialisable` |
 | `Ets`, `AtomicCounter`, `Timer`, `Subscription` (`HandleScoped(#node)`) | **Rejected** at encode time: `kind = not_serialisable` — a handle that names a resource on *this* node is meaningless on another |
@@ -7757,6 +8201,31 @@ refusal have distinct consequences:
 > timeout); `node_down` says "the runtime has confirmed the node is gone".
 > Don't treat a `timeout` as proof the remote actor never ran.
 
+**Lifecycle selectors on a remote actor (BT-5192).** `isAlive`, `kill` and
+`stop` follow the same rule: when the actor's node cannot be reached they raise
+`node_down` (or `timeout` when it does not answer in time), never an answer
+that guesses. `isAlive` asks the actor's node (up to 5 seconds) and answers
+`true` or `false` from there (an actor found with `named:on:` whose node cannot
+be reached raises `node_down` too, rather than answering `false`); `kill`
+raises `node_down` when the kill signal is
+lost; `stop` raises `node_down` instead of `actor_dead`. Across a partition
+the actor may well still be running.
+
+The class depends only on what happened, never on the selector, on whether
+the send is sync or async, or on whether tracing is on (BT-5729): a node
+whose connection is gone is `node_down`, a node that does not answer in time
+(a partition the net tick has not noticed yet, or an overloaded node) is
+`timeout`, and a name not registered on a live node is `no_such_process`.
+That holds for a remote pid and for an actor found with `named:on:`, whose
+name is looked up on its node first. Sent async to an actor on another
+node, `isAlive`, `kill`, `stop`, `stopWith:` and `stopWith:timeout:` wait
+on that node from a separate process, so the send hands back its future at
+once. A remote pid's kill signal still leaves before the send returns, so
+the sender's next message arrives after it. A stop, and a kill through an
+actor found with `named:on:` (whose name is looked up first), are made from
+that separate process, so a later message from the same process may be
+handled before them; wait on the future to order them.
+
 ### Cluster events
 
 Node membership and shape-version skew are observed through the ordinary
@@ -7789,19 +8258,33 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. It **never refuses the connection** — doing so would make
+  version differs. A skew is announced once per connection: again only if
+  the class matches and then skews again, its versions change, or the peer
+  reconnects. It **never refuses the connection** — doing so would make
   ADR 0125's rolling-upgrade procedure impossible — it only makes skew
   visible before the first send actually fails on it (the per-message check
   above is the real safety net). `aNode shapeSkew` (below) surfaces the same
   information as a point-in-time, queryable snapshot rather than only a
   live event stream. The count is kept on both sides: when one node reloads
-  a class, both it and the peer announce `NodeShapeSkew` and update their
-  counts. A peer that disconnects drops out of the count.
+  a class, both it and the peer update their counts, and each announces
+  `NodeShapeSkew` if the class's skew is new to it. A class removed on
+  either node (`removeFromSystem`) is no longer shared, so it drops out of
+  both counts. A peer on an earlier Beamtalk release does not learn of such
+  a removal: its count, and this node's count of a class it removes, keep
+  the class until the nodes reconnect. Classes that change together, as in
+  a bulk load, are re-checked together: one round trip per peer, not one
+  per class. A re-check starts after a short window (at most half a second
+  from the first change) unless one is still running against that peer;
+  changes made meanwhile wait for it to finish, which can take as long as
+  the remote-call timeout for a slow peer. A peer that disconnects drops
+  out of the count.
 - **`NodeVersionSkew`** is announced once per connect (best-effort) when
   the peer runs a different wire-format version (`localWireVersion` /
   `remoteWireVersion`) or Beamtalk version (`localBeamtalkVersion` /
-  `remoteBeamtalkVersion`). A peer that cannot report its versions (too
-  old, or too slow to answer) is announced too, with `nil` remote fields.
+  `remoteBeamtalkVersion`). A peer too old to report its versions is
+  announced too, with `nil` remote fields. A peer too slow to answer is
+  not: the timeout is logged as a warning, because a slow peer is not
+  evidence of skew.
   Like `NodeShapeSkew`, it **never refuses the connection**: a Beamtalk
   version mismatch is the normal state of a rolling upgrade. The
   per-message `wire_version_unsupported` check stays the safety net.
@@ -7847,6 +8330,19 @@ to a cluster without joining it as a peer. Beamtalk's own attach front (ADR
 `NodeUp` on its members.
 
 ---
+
+## Not Yet Supported
+
+Forms the documentation or an ADR describes that the compiler does not accept or honour
+yet, in one place. The Today column says whether each one is rejected with a diagnostic or
+quietly ignored.
+
+| Form | Today | Reference |
+|------|-------|-----------|
+| Trait `aliasing:` clause (`uses: T aliasing: #{#new => #old}`) | Reserved. The parser consumes it for recovery and rejects it. | [ADR 0127](ADR/0127-traits-for-behavioural-reuse.md) |
+| Parametric aliases (`type Option(T) = T \| Nil`) and recursive aliases (`type Json = ... \| List(Json)`) | Rejected with a diagnostic; they need lazy alias resolution. | [Named Type Aliases](#named-type-aliases-type-declarations-adr-0108) |
+| Rest patterns in `match:` arms (`#[a, ...rest] -> ...`) | Supported in destructuring assignment only; in a `match:` arm the compiler reports "not yet supported". | [Rest Patterns in Destructuring](#rest-patterns-in-destructuring-bt-1251) |
+| Package-bundled FFI type stubs | Only the project-local `stubs/` directory is searched; stubs shipped in a dependency are ignored, with no diagnostic. | [FFI Type Stub Files](#ffi-type-stub-files-adr-0075-phase-2) |
 
 ## Namespace and Class Visibility
 
@@ -7959,6 +8455,24 @@ dependencies are a compile error, resolved with qualified `package@Class` names.
 [Package Management guide](beamtalk-packages.md) for `beamtalk.toml`, dependencies, and
 qualified names. [ADR 0031](ADR/0031-flat-namespace-for-v01.md) (superseded by ADR 0070)
 records the original v0.1 flat-namespace decision.
+
+#### Package-Qualified Superclass
+
+A class definition may name its superclass as `package@Class`, which picks the class from
+that package even when two dependencies define a class with the same short name:
+
+```beamtalk
+stdlib@Value subclass: Celsius
+  degrees => 21
+```
+
+`json@Parser subclass: LenientParser` is the same form with a dependency named `json`.
+The qualified name is the same class as the short name (`stdlib@Integer == Integer`), so
+the subclass inherits exactly as it would from the short name. In a package
+(a directory with a `beamtalk.toml`), a qualifier that is neither the current package,
+`stdlib` nor a declared dependency is a compile error (`Unknown package 'json' in
+superclass reference 'json@Parser'`). A single file compiled with no manifest has no package
+set to check against, so the qualifier is not validated there.
 
 ### Visibility and Access Control (ADR 0071)
 
@@ -8945,7 +9459,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 | `type` | Type mismatch warnings *and* method-not-found (DNU) hints |
 | `unused` | Unused variable warnings |
 | `type_annotation` | Missing or redundant type annotation warnings in typed classes |
-| `inheritance` | Sealed-class/sealed-method constraint errors |
+| `inheritance` | Nothing today: the sealed-class/sealed-method constraint violations are errors, which no category suppresses (see below). Kept so existing directives parse; such a directive reports `@expect cannot suppress an error`. `actor_new` is the same: `Actor new` is always an error |
 | `class_method_process_resource` | A class-side method that runs in the caller's process (ADR 0142) directly creates a resource tied to the caller (`ets:new`, `open_port`, `link`, `monitor`, timers, …) or acts on the caller (`self()`, the process dictionary, `process_flag`) (BT-4302) |
 | `cascade_drops_update` | A non-final cascade message on a value receiver that answers an updated copy, which the cascade discards (`p withX: 5; withY: 10`, ADR 0145 § 3, BT-4512) |
 | `discarded_update` | A non-final statement-level send on a value receiver that answers an updated copy, which is thrown away (`p withX: 5.` alone, ADR 0145 § 3, BT-4522) |
@@ -8955,7 +9469,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 | `lint` | Style/redundancy findings: `beamtalk lint`'s unnecessary-parentheses, redundant trailing `^`, cascade-candidate, … passes, plus the unreachable-code / shadowed-variable / unattached-doc-comment advisories *(lint-only, see below)* |
 | `all` | Any diagnostic on the following expression *(discouraged — use a specific category)* |
 
-**Not suppressible:** no `@expect` category, not even `all`, suppresses the error for a misplaced `Foo >> sel` definition: one whose class is not defined in the same file (ADR 0152), one on a protocol, or an instance-side one on a same-file `native:` actor (BT-5184). The method would never be compiled, so the file cannot be reported clean.
+**Errors are not suppressible (BT-5725):** `@expect` removes warnings, hints and lints, never an error. No category, not even `all`, removes a diagnostic of error severity, whatever its category: an error stops compilation, so hiding it would only move the failure to a later stage with a different message, or let broken code through. Examples are the class-side `self.x` error ("a class has no slots", ADR 0153), which carries the `type` category, a sealed-class violation (`inheritance`), and a misplaced `Foo >> sel` definition: one whose class is not defined in the same file (ADR 0152), one on a protocol, or an instance-side one on a same-file `native:` actor (BT-5184). A directive whose only matching diagnostics are errors leaves them in place and reports `@expect cannot suppress an error` (a warning) instead of "stale". (A directive inside a protocol's provided method is never reported stale, because whether its diagnostics exist depends on which classes use the protocol, so it gets no such warning either.) To test a runtime guard behind a compile-time error, reach it through a dynamic send such as `Counter perform: #new`. Raising a soft category to `"error"` in `[diagnostics]` happens after `@expect`, so such a diagnostic can still be suppressed.
 
 **Lint-only categories (`dead_assignment`, `lint`, `actor_state_abroad`):** the diagnostics these suppress are produced only by `beamtalk lint`'s dedicated passes, which `beamtalk build`/`beamtalk test`, the LSP, and the REPL never run. Those surfaces therefore leave such a directive alone — neither satisfied nor reported stale — and only `beamtalk lint` validates it (BT-3384). `@expect lint` exists for test fixtures that deliberately pin a codegen shape the style lint would otherwise tell you to rewrite (e.g. a trailing `^` whose explicit-return lowering is the thing under test); ordinary code should just take the lint's advice.
 
@@ -9019,6 +9533,16 @@ asString => @primitive
 // In stdlib/src/exception.bt — explicit override (method 'signal' → runtime 'classSignal')
 class signal => @primitive 'classSignal'
 ```
+
+**`no_user_code` (stdlib only).** A selector-based `@primitive` may end with the word `no_user_code` on the same line. It promises the primitive never runs user code for any argument, so the compiler can skip the state-threading bracket around the call in an actor method (ADR 0137 §4):
+
+```beamtalk
+// In stdlib/src/list.bt
+size -> Integer => @primitive no_user_code
+isEmpty -> Boolean => @primitive no_user_code
+```
+
+The promise is checked when the stdlib is built (`beamtalk build-stdlib` fails on a bad mark): the class must be `sealed`, the pragma selector-based (not `@intrinsic`, not an explicit quoted selector), and every parameter a primitive type or a sealed value type (a block or an open class could run user code). It is for stdlib authors; `stdlib/src/` is its only use, and the stdlib tests run through it. See [actor-state-cell.md](development/actor-state-cell.md).
 
 **`@intrinsic` (unquoted)** — compiler structural intrinsics:
 ```beamtalk

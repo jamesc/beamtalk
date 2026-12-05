@@ -50,7 +50,8 @@ pub mod evaluated_block_grid;
 pub mod test_support {
     use crate::ast::{
         Block, BlockParameter, ClassDefinition, ClassModifiers, Expression, ExpressionStatement,
-        Identifier, KeywordPart, Literal, MessageSelector, MethodDefinition, Module,
+        Identifier, KeywordPart, Literal, MatchArm, MessageSelector, MethodDefinition, Module,
+        Pattern,
     };
     use crate::semantic_analysis::class_hierarchy::DeclaredType;
     use crate::source_analysis::{Severity, Span, lex_with_eof, parse};
@@ -245,6 +246,13 @@ pub mod test_support {
         }
     }
 
+    /// Builds an unguarded wildcard `_ -> body` [`MatchArm`] (full coverage)
+    /// with [`test_span`] spans.
+    #[must_use]
+    pub fn wildcard_arm(body: Expression) -> MatchArm {
+        MatchArm::new(Pattern::Wildcard(test_span()), body, test_span())
+    }
+
     /// Wraps an [`Expression`] in a bare [`ExpressionStatement`].
     #[must_use]
     pub fn bare(expr: Expression) -> ExpressionStatement {
@@ -253,7 +261,7 @@ pub mod test_support {
 
     /// Arbitrary [`DeclaredType`] values, recursively covering every
     /// grouping shape the type-string fidelity properties exercise:
-    /// union, generic, `FalseOr`/optional, difference, intersection, and
+    /// union, generic, difference, intersection, and
     /// the `Self`-family leaves (`Self`, `Self class`, `<Name> class`).
     ///
     /// Shared by `declared_type.rs`'s own `parse`/`Display` fixed-point
@@ -281,9 +289,6 @@ pub mod test_support {
                     prop::collection::vec(inner.clone(), 1..3),
                 )
                     .prop_map(|(base, params)| DeclaredType::generic(base, params)),
-                inner
-                    .clone()
-                    .prop_map(|t| DeclaredType::FalseOr(Box::new(t))),
                 (inner.clone(), inner.clone()).prop_map(|(base, excluded)| {
                     DeclaredType::Difference {
                         base: Box::new(base),

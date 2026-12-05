@@ -164,12 +164,37 @@ fn set_home_vars(cmd: &mut Command, dir: &Path) {
 }
 
 /// `Command` for the real `erl` (see the module docs), with
-/// `beamtalk_workspace::pin_epmd_loopback` applied: the constructor for every
-/// node started with a [`CookieHome`].
+/// `beamtalk_workspace::pin_epmd_loopback` and [`pin_beamtalk_root`] applied:
+/// the constructor for every node started with a [`CookieHome`].
 pub(crate) fn erl_command() -> Command {
     let mut cmd = Command::new(erl_program());
     beamtalk_workspace::pin_epmd_loopback(&mut cmd);
+    pin_beamtalk_root(&mut cmd);
     cmd
+}
+
+/// Hand a node this process's `~/.beamtalk` root as `BEAMTALK_HOME` (BT-5658).
+///
+/// The node writes workspace state (`port`, `metadata.json`,
+/// `workspace.log`, the changelog) under `beamtalk_platform:beamtalk_root_dir/0`
+/// and the CLI reads it under `beamtalk_env::beamtalk_root_dir`. Both give
+/// `BEAMTALK_HOME` precedence and then read `HOME`, then `USERPROFILE`
+/// (`beamtalk_env::home_dir`), so they normally agree; before that rule was
+/// shared, Rust used the Windows profile folder and ignored `HOME`, and a
+/// node wrote its port file where the CLI never looked. Handing over the
+/// root the CLI resolved still means the node never resolves its own, so an
+/// environment the node does not inherit (`env_clear`, a different `HOME`
+/// in a launcher) cannot split them. The path is made absolute first: a relative override
+/// would otherwise be resolved against the node's working directory (the
+/// project root), not the CLI's.
+///
+/// Call it after any `env_clear()`. With no home at all there is nothing to
+/// hand over (and nothing set): the CLI cannot place workspace state either.
+pub(crate) fn pin_beamtalk_root(cmd: &mut Command) {
+    if let Some(root) = beamtalk_env::beamtalk_root_dir() {
+        let root = std::path::absolute(&root).unwrap_or(root);
+        cmd.env("BEAMTALK_HOME", root);
+    }
 }
 
 /// The real `erl` launcher, or plain `erl` if it cannot be resolved.
@@ -214,8 +239,13 @@ fn shim_hint_in(path: &OsStr) -> Option<OsString> {
         let exe = find_on_path(path, manager)?;
         let mut cmd = Command::new(exe);
         cmd.args(["which", "erl"]);
-        let out = output_within(&mut cmd, SHIM_HINT_TIMEOUT)?;
-        let line = String::from_utf8_lossy(&out)
+        // Bounded: a grandchild holding the pipe must not stall us either.
+        let out =
+            beamtalk_process::bounded_output::output_within(&mut cmd, SHIM_HINT_TIMEOUT).ok()?;
+        if !(out.is_complete() && out.status.is_some_and(|s| s.success())) {
+            return None;
+        }
+        let line = String::from_utf8_lossy(&out.stdout)
             .lines()
             .next()?
             .trim()
@@ -246,46 +276,6 @@ fn valid_erl_hint(path: &Path) -> bool {
             .and_then(Path::file_name)
             .is_some_and(|dir| dir == "bin")
         && is_executable(path)
-}
-
-/// Stdout of `cmd` when it exits successfully within `timeout`; the child is
-/// killed on timeout.
-fn output_within(cmd: &mut Command, timeout: std::time::Duration) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    use std::process::Stdio;
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    // Drain on a thread so a chatty child cannot block on a full pipe.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = tx.send(stdout.read_to_end(&mut buf).ok().map(|_| buf));
-    });
-    let deadline = std::time::Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    // A grandchild holding the pipe open must not stall us past the deadline.
-    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-    let buf = rx
-        .recv_timeout(remaining.max(std::time::Duration::from_millis(200)))
-        .ok()??;
-    status.success().then_some(buf)
 }
 
 /// The `erl` on `PATH`, when it already is an installation's own launcher
@@ -363,6 +353,41 @@ pub(crate) fn restore_then(eval: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn beamtalk_home_of(cmd: &Command) -> Option<PathBuf> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == OsStr::new("BEAMTALK_HOME"))
+            .and_then(|(_, v)| v)
+            .map(PathBuf::from)
+    }
+
+    /// BT-5658: every cookie-home node is handed the root this process
+    /// resolved, as an absolute path, so a node whose own resolution differs
+    /// (Windows: Erlang reads `HOME`, Rust the profile folder) or whose
+    /// working directory differs still writes where the CLI reads.
+    #[test]
+    #[serial_test::serial(env_var)]
+    fn erl_command_hands_the_node_the_absolute_cli_root() {
+        use crate::commands::test_support::BeamtalkHomeOverride;
+
+        let (unset, expected) = {
+            let _home = BeamtalkHomeOverride::with_value(None);
+            (erl_command(), beamtalk_env::beamtalk_root_dir())
+        };
+        let expected = expected.expect("test machine has a home directory");
+        assert_eq!(
+            beamtalk_home_of(&unset),
+            Some(std::path::absolute(&expected).unwrap())
+        );
+
+        let relative = {
+            let _home = BeamtalkHomeOverride::new(Path::new("rel-bt-home"));
+            erl_command()
+        };
+        let got = beamtalk_home_of(&relative).expect("BEAMTALK_HOME set");
+        assert!(got.is_absolute(), "relative override kept: {got:?}");
+        assert_eq!(got, std::env::current_dir().unwrap().join("rel-bt-home"));
+    }
 
     /// A non-executable `erl` earlier on `PATH` is skipped, as the OS skips
     /// it when running a bare `erl`, so both pick the same installation.
@@ -689,8 +714,19 @@ mod tests {
         let cookie = crate::commands::workspace::storage::generate_cookie();
         let name = format!("bt5185_boot_{}", std::process::id());
         let node = format!("{name}@localhost");
-        // Hold the node in its boot window: the restoring step comes late.
-        let eval = format!("timer:sleep(20000), {RESTORE_HOME_EVAL}, halt().");
+        // Hold the node in its boot window until the test kills it: the
+        // restoring step comes after an unbounded `receive`. The node first
+        // writes `ready`, so the probe starts on a real signal (BT-5252): the
+        // first `-eval` only runs once the kernel (and so distribution) is up.
+        // Before, the test polled for a pong in a fixed 10 s window and held
+        // the node with a fixed 20 s sleep; on a loaded CI runner the probe
+        // VMs (one erl boot per poll) overran both and "never answered".
+        let ready = std::env::temp_dir().join(format!("bt5185_ready_{}", std::process::id()));
+        let _ = std::fs::remove_file(&ready);
+        let eval = format!(
+            "file:write_file(\"{}\", <<\"up\">>), receive stop -> ok end, {RESTORE_HOME_EVAL}, halt().",
+            ready.display().to_string().replace('\\', "/")
+        );
         let home = CookieHome::new(&cookie).unwrap();
         let mut cmd = erl_command();
         cmd.args(["-noshell", "-sname", &node])
@@ -702,22 +738,44 @@ mod tests {
             .stderr(Stdio::null());
         home.apply(&mut cmd);
         let mut child = cmd.spawn().expect("spawn erl");
-        let checked = std::panic::catch_unwind(|| {
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Readiness: the node is up and parked in its first `-eval`.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_mins(2);
+            while !ready.exists() {
+                assert!(
+                    child.try_wait().expect("poll erl").is_none(),
+                    "erl exited before reaching its first -eval"
+                );
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the node never reached its first -eval"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            // The node has exec'd into the VM by now, so its argv is final.
             let argv = argv_cookies(child.id());
-            // Wait until the node answers to any cookie we know of.
-            let mut answered = Vec::new();
-            for _ in 0..50 {
-                answered = argv
-                    .iter()
-                    .chain(std::iter::once(&cookie))
-                    .filter(|c| ping_with(&node, c) == "pong")
-                    .cloned()
-                    .collect();
-                if !answered.is_empty() {
+            // The real cookie must answer: retry it, since `ready` only says
+            // the first -eval is running, not that epmd registration is
+            // visible to a probe yet. Only a positive result is retried; a
+            // wrong cookie must never answer, so each argv cookie is probed
+            // once, after the node is known to accept connections.
+            let mut real_answers = false;
+            for _ in 0..60 {
+                if ping_with(&node, &cookie) == "pong" {
+                    real_answers = true;
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
+            let mut answered: Vec<String> = Vec::new();
+            if real_answers {
+                answered.push(cookie.clone());
+            }
+            answered.extend(
+                argv.iter()
+                    .filter(|c| ping_with(&node, c) == "pong")
+                    .cloned(),
+            );
             for argv_cookie in &argv {
                 assert!(
                     !answered.contains(argv_cookie),
@@ -728,9 +786,10 @@ mod tests {
                 answered.contains(&cookie),
                 "the booting node never answered to the real cookie"
             );
-        });
+        }));
         let _ = child.kill();
         let _ = child.wait();
+        let _ = std::fs::remove_file(&ready);
         checked.unwrap();
     }
 }

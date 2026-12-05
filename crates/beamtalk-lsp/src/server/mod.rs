@@ -59,6 +59,9 @@ mod publish;
 mod range_format;
 mod reload;
 
+pub(crate) use commands::CommandCall;
+pub(in crate::server) use commands::build_command_call;
+#[cfg(test)]
 pub(in crate::server) use commands::build_command_expression;
 pub(in crate::server) use config::PreloadConfig;
 pub(in crate::server) use convert::{
@@ -251,6 +254,10 @@ pub struct Backend {
     preload_config: Mutex<Option<PreloadConfig>>,
     /// Startup preload attempts that panicked (BT-5188); bounds the retries.
     startup_preload_failures: std::sync::atomic::AtomicU32,
+    /// Failed loads per package root discovered from an open file (BT-5731);
+    /// bounds the retries as `startup_preload_failures` does for the startup
+    /// preload.
+    root_preload_failures: Mutex<core::RootPreloadFailures>,
     /// Paths of stdlib files loaded during preload; used to emit `beamtalk-stdlib://` URIs.
     stdlib_paths: Arc<Mutex<HashSet<Utf8PathBuf>>>,
     /// What the client declared about `WorkspaceEdit` support (for rename).
@@ -290,9 +297,10 @@ pub struct Backend {
     /// preload, after its guards are armed.
     #[cfg(test)]
     panic_next_preload: std::sync::atomic::AtomicBool,
-    /// Test seam (BT-5188): make the next watched-files batch task fail.
+    /// Test seam (BT-5188, BT-5774): make this many of the next
+    /// watched-files batch tasks fail.
     #[cfg(test)]
-    fail_next_watched_batch: std::sync::atomic::AtomicBool,
+    fail_watched_batches: std::sync::atomic::AtomicUsize,
     /// Test seam (BT-4383): every root `load_type_cache` actually extracted,
     /// in order, so tests can assert each root is extracted once.
     #[cfg(test)]
@@ -832,8 +840,8 @@ impl LanguageServer for Backend {
         params: ExecuteCommandParams,
     ) -> Result<Option<serde_json::Value>> {
         guard_request("execute_command", async move {
-            let expr = match build_command_expression(&params.command, &params.arguments) {
-                Ok(expr) => expr,
+            let call = match build_command_call(&params.command, &params.arguments) {
+                Ok(call) => call,
                 Err(msg) => {
                     self.client
                         .log_message(
@@ -861,7 +869,7 @@ impl LanguageServer for Backend {
                 }
             };
 
-            match runtime.evaluate(&expr).await {
+            match runtime.send_call(&call).await {
                 Ok(response) => {
                     if response.is_error() {
                         let msg = response
@@ -885,9 +893,25 @@ impl LanguageServer for Backend {
                         });
                         return Ok(Some(value));
                     }
+                    // A ChangeLog entry that could not be recorded means `flush`
+                    // will not write the file; log each warning, as MCP and
+                    // LiveView surface theirs. The value keeps `warnings` too.
+                    if let CommandCall::SaveClass { .. } = call {
+                        for warning in save_class_warnings(response.value.as_ref()) {
+                            self.client
+                                .log_message(
+                                    MessageType::WARNING,
+                                    format!("executeCommand {}: {warning}", params.command),
+                                )
+                                .await;
+                        }
+                    }
                     let pretty = response.value_string();
                     let value = response.value.unwrap_or(serde_json::Value::Null);
-                    if !pretty.is_empty() {
+                    // The INFO line would repeat warnings already logged above.
+                    let has_warnings = matches!(call, CommandCall::SaveClass { .. })
+                        && !save_class_warnings(Some(&value)).is_empty();
+                    if !pretty.is_empty() && !has_warnings {
                         self.client
                             .log_message(
                                 MessageType::INFO,
@@ -908,6 +932,15 @@ impl LanguageServer for Backend {
         })
         .await
     }
+}
+
+/// The `warnings` texts of a `save-class` reply value.
+fn save_class_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
+    value
+        .and_then(|v| v.get("warnings"))
+        .and_then(serde_json::Value::as_array)
+        .map(|ws| ws.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

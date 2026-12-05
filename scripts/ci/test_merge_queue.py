@@ -46,6 +46,7 @@ NOT_REQUIRED = {
     "ci-platforms.yml": "label-gated (`ci:all-platforms`) and path-filtered; stays PR-only",
     "core-diff.yml": "label-gated (`ci:core-diff`); compares against the PR base",
     "corpus.yml": "label-gated (`ci:corpus`) on PRs; runs on every push to main",
+    "uat-pr.yml": "label-gated (`ci:uat`); informational beamtalk-uat edge-fast run, PR-only",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
     "liveview.yml": "path-filtered to editors/liveview",
@@ -220,6 +221,23 @@ class Inventory(unittest.TestCase):
             path = WORKFLOWS / name
             self.assertTrue(path.exists(), name)
             self.assertIn("pull_request", triggers(load(path)), name)
+
+
+class UatPrWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.gate = load(WORKFLOWS / "uat-pr.yml")["jobs"]["gate"]
+
+    def test_uses_sha_and_uat_ref_agree(self):
+        sha = self.gate["uses"].rsplit("@", 1)[1]
+        self.assertRegex(sha, r"^[0-9a-f]{40}$")
+        self.assertEqual(sha, self.gate["with"]["uat_ref"])
+
+    def test_gate_is_read_only_with_no_secrets(self):
+        self.assertEqual(self.gate["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets", self.gate)
+
+    def test_never_uses_pull_request_target(self):
+        self.assertNotIn("pull_request_target", triggers(load(WORKFLOWS / "uat-pr.yml")))
 
 
 if __name__ == "__main__":

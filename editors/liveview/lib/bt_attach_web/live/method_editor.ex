@@ -338,10 +338,22 @@ defmodule BtAttachWeb.Live.MethodEditor do
   defp save_method_body(socket, class, selector, source, tab_id) do
     class = String.trim(class)
 
+    tab = tab_id && find_tab(socket, tab_id)
+
     selector =
-      case tab_id && find_tab(socket, tab_id) do
+      case tab do
         %{new: true} -> Signature.selector(source)
         _ -> String.trim(selector)
+      end
+
+    # The tab's side decides where the method compiles (BT-5421): a class-side
+    # tab saved without it installed an instance method and left the
+    # class-side one unchanged. No tab (the historical payload) is the
+    # instance side.
+    side =
+      case tab do
+        %{side: "class"} -> "class"
+        _ -> "instance"
       end
 
     socket =
@@ -364,24 +376,16 @@ defmodule BtAttachWeb.Live.MethodEditor do
       true ->
         case Facade.dispatch(
                :save,
-               %{class: class, selector: selector, source: source},
+               %{class: class, selector: selector, source: source, side: side},
                RequestContext.build(socket)
              ) do
           {:ok, saved_class} ->
-            # The patch is live + logged; refresh the change-history pane so
-            # the new entry is visible (ChangeLog coherence). A successful
-            # compile also clears the active tab's dirty dot and re-bases it
-            # on the compiled source.
-            socket
-            |> assign(
-              save_result: "Saved #{selector} on #{saved_class}",
-              save_error: nil,
-              flush_result: nil,
-              flush_error: nil
-            )
-            |> compile_clean(tab_id, source)
-            |> promote_new_method_tab(tab_id, saved_class, selector)
-            |> WorkspaceLive.assign_changes()
+            method_saved(socket, tab_id, source, selector, saved_class, nil)
+
+          # The method is live but its ChangeLog entry was not recorded, so `flush`
+          # will not write it: say so beside the success status (BT-5206).
+          {:ok, saved_class, warnings} ->
+            method_saved(socket, tab_id, source, selector, saved_class, warnings)
 
           {:error, reason} ->
             # `reason` may be a facade RBAC denial (`:unauthorized`) for a
@@ -390,6 +394,24 @@ defmodule BtAttachWeb.Live.MethodEditor do
             assign(socket, save_result: nil, save_error: FacadeError.render(reason))
         end
     end
+  end
+
+  # The patch is live + logged; refresh the change-history pane so the new entry is
+  # visible (ChangeLog coherence). A successful compile also clears the active
+  # tab's dirty dot and re-bases it on the compiled source.
+  defp method_saved(socket, tab_id, source, selector, saved_class, warnings) do
+    saved = "Saved #{selector} on #{saved_class}"
+
+    socket
+    |> assign(
+      save_result: if(warnings, do: saved <> " — " <> Enum.join(warnings, "; "), else: saved),
+      save_error: nil,
+      flush_result: nil,
+      flush_error: nil
+    )
+    |> compile_clean(tab_id, source)
+    |> promote_new_method_tab(tab_id, saved_class, selector)
+    |> WorkspaceLive.assign_changes()
   end
 
   # Compile a class-definition tab (BT-2494) by evaluating its definition

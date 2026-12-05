@@ -101,10 +101,6 @@ call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_tuple':'as_string'
             call 'stdlib_class_tuple':'asString'(Self)
         <_Other> when 'true' ->
             case Selector of
-                <'class'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'clearField:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'delegate'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'displayString'> when 'true' ->
@@ -112,14 +108,6 @@ call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_tuple':'as_string'
                 <'equals:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'error:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:put:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldNames'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'hasField:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'hash'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -141,13 +129,7 @@ call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_tuple':'as_string'
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'notNil'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:withArguments:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'printString'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'respondsTo:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'show:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -213,7 +195,6 @@ call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_tuple':'as_string'
             'classMethodSignatures' => ~{}~,
             'methodXref' => [~{'class_side' => 'false', 'selector' => 'size', 'line' => 1, 'sends' => [], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'at:', 'line' => 1, 'sends' => [], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'isOk', 'line' => 1, 'sends' => [], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'isError', 'line' => 1, 'sends' => [], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'unwrap', 'line' => 1, 'sends' => [~{'selector' => 'ifTrue:ifFalse:', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~, ~{'selector' => 'isOk', 'line' => 2, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'at:', 'line' => 3, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'ifTrue:ifFalse:', 'line' => 5, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~, ~{'selector' => 'isError', 'line' => 5, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'error:', 'line' => 6, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'at:', 'line' => 6, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'error:', 'line' => 7, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'unwrapOr:', 'line' => 1, 'sends' => [~{'selector' => 'ifTrue:ifFalse:', 'line' => 1, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~, ~{'selector' => 'isOk', 'line' => 1, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'at:', 'line' => 1, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'unwrapOrElse:', 'line' => 1, 'sends' => [~{'selector' => 'ifTrue:ifFalse:', 'line' => 1, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~, ~{'selector' => 'isOk', 'line' => 1, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'at:', 'line' => 1, 'recv_kind' => 'self_recv', 'recv_type' => 'Tuple'}~, ~{'selector' => 'value', 'line' => 1, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~], 'references' => [], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'asString', 'line' => 1, 'sends' => [], 'references' => [], 'source_status' => 'indexed'}~],
             'stateVarXref' => [],
-            'classState' => ~{}~,
             'classDoc' => 'none',
             'methodDocs' => ~{}~,
             'classMethodDocs' => ~{}~,
@@ -236,7 +217,7 @@ call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_tuple':'as_string'
       'initialize_assigns' => [],
       'method_info' => ~{'size' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'at:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'isOk' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'isError' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'unwrap' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'unwrapOr:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'unwrapOrElse:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'asString' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'
@@ -273,7 +254,7 @@ call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_tuple':'as_string'
       'initialize_assigns' => [],
       'method_info' => ~{'size' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'at:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'isOk' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'isError' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'unwrap' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'unwrapOr:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'unwrapOrElse:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~, 'asString' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'none', 'is_sealed' => 'true', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'

@@ -35,8 +35,9 @@ handle_term(<<"sessions">>, _Params, _Msg, _SessionPid) ->
         undefined ->
             {sessions, []};
         _Sup ->
-            %% Report the protocol session ids — the values `resume` accepts —
-            %% not the shell pids (BT-5012).
+            %% Report the protocol session ids, not the shell pids (BT-5012).
+            %% Every supervised session is listed; `resume` accepts only the
+            %% ids the WebSocket handler registered, not a LiveView one.
             Children = supervisor:which_children(beamtalk_session_sup),
             Sessions = lists:filtermap(
                 fun
@@ -74,6 +75,10 @@ handle_term(<<"close">>, _Params, Msg, SessionPid) ->
         end,
     {status, ok};
 handle_term(<<"health">>, _Params, _Msg, _SessionPid) ->
+    %% BT-5507: a healthy answer means the startup lines are in workspace.log;
+    %% `workspace create --background` returns on it and `workspace logs`
+    %% reads the file straight after.
+    ok = beamtalk_workspace_sup:sync_file_logger(),
     {ok, Nonce} = beamtalk_repl_server:get_nonce(),
     WorkspaceId =
         case beamtalk_workspace_meta:get_metadata() of

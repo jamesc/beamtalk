@@ -12,8 +12,8 @@ pub(super) use super::super::*;
 pub(super) use crate::ast::{
     Block, CascadeMessage, ClassDefinition, ClassKind, ClassModifiers, CommentAttachment,
     ExpectCategory, Expression, ExpressionStatement, Identifier, KeywordPart, Literal, MatchArm,
-    MessageSelector, MethodDefinition, MethodKind, Module, ParameterDefinition, Pattern,
-    ProtocolDefinition, ProtocolMethodSignature, StateDeclaration, TypeAnnotation,
+    MessageSelector, MethodDefinition, Module, ParameterDefinition, Pattern, ProtocolDefinition,
+    ProtocolMethodSignature, StateDeclaration, TypeAnnotation,
 };
 pub(super) use crate::semantic_analysis::class_hierarchy::DeclaredType;
 pub(super) use crate::semantic_analysis::class_hierarchy::MethodInfo;
@@ -119,7 +119,7 @@ pub(super) fn run_with_expect(module: &Module, hierarchy: &ClassHierarchy) -> Ve
 /// Panics if the hierarchy cannot be built. Use [`diags`] to skip suppression.
 pub(super) fn diags_with_expect(source: &str) -> Vec<Diagnostic> {
     let module = parse_source(source);
-    let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let hierarchy = ClassHierarchy::build(&module).0;
     run_with_expect(&module, &hierarchy)
 }
 
@@ -127,7 +127,7 @@ pub(super) fn diags_with_expect(source: &str) -> Vec<Diagnostic> {
 /// hierarchy, type check. No `@expect` suppression (BT-4678).
 pub(super) fn diags(source: &str) -> Vec<Diagnostic> {
     let module = parse_source(source);
-    let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let hierarchy = ClassHierarchy::build(&module).0;
     let mut checker = TypeChecker::new();
     checker.check_module(&module, &hierarchy);
     checker.take_diagnostics()
@@ -143,9 +143,7 @@ pub(super) fn diags_parse_ok_with_expect(source: &str) -> Vec<Diagnostic> {
 
 /// The hierarchy of a module holding only `class`. Panics if it cannot be built.
 pub(super) fn build_class_hierarchy(class: ClassDefinition) -> ClassHierarchy {
-    ClassHierarchy::build(&make_module_with_classes(vec![], vec![class]))
-        .0
-        .unwrap()
+    ClassHierarchy::build(&make_module_with_classes(vec![], vec![class])).0
 }
 
 /// Asserts `diags` is empty; `context` (the case name and/or source) names the
@@ -343,7 +341,13 @@ pub(super) fn check_return(
     hierarchy: &ClassHierarchy,
 ) -> TypeChecker {
     let mut checker = TypeChecker::new();
-    checker.check_return_type(method, body_type, &class_name.into(), hierarchy);
+    checker.check_return_type(
+        method,
+        body_type,
+        &class_name.into(),
+        hierarchy,
+        crate::semantic_analysis::type_checker::validation::ReturnSite::Tail,
+    );
     checker
 }
 
@@ -395,7 +399,7 @@ pub(super) fn refine_narrowing(
 pub(super) fn run_with_protocols(source: &str) -> Vec<Diagnostic> {
     let module = parse_source(source);
     let mut hierarchy = ClassHierarchy::with_builtins();
-    let user_hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let user_hierarchy = ClassHierarchy::build(&module).0;
     hierarchy.merge(&user_hierarchy);
 
     let mut checker = check_with_protocols(
@@ -410,7 +414,7 @@ pub(super) fn run_with_protocols(source: &str) -> Vec<Diagnostic> {
 pub(super) fn typed_class_hierarchy(class_name: &str) -> ClassHierarchy {
     let source = format!("typed Object subclass: {class_name}\n");
     let module = parse_source(&source);
-    ClassHierarchy::build(&module).0.unwrap()
+    ClassHierarchy::build(&module).0
 }
 
 /// The return-type mismatch diagnostics `checker` has collected.
@@ -670,7 +674,6 @@ pub(super) fn method_info(
     MethodInfo {
         selector: selector.into(),
         arity,
-        kind: MethodKind::Primary,
         defined_in: "TestClass".into(),
         is_sealed: false,
         is_internal: false,
@@ -728,7 +731,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             MethodInfo {
                 selector: eco_string("unwrap"),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: eco_string("GenResult"),
                 is_sealed: true,
                 is_internal: false,
@@ -745,7 +747,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             MethodInfo {
                 selector: eco_string("error"),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: eco_string("GenResult"),
                 is_sealed: true,
                 is_internal: false,
@@ -762,7 +763,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             MethodInfo {
                 selector: eco_string("map:"),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: eco_string("GenResult"),
                 is_sealed: true,
                 is_internal: false,
@@ -779,7 +779,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             MethodInfo {
                 selector: eco_string("isOk"),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: eco_string("GenResult"),
                 is_sealed: true,
                 is_internal: false,
@@ -798,7 +797,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             MethodInfo {
                 selector: eco_string("ok:"),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: eco_string("GenResult"),
                 is_sealed: true,
                 is_internal: false,
@@ -815,7 +813,6 @@ pub(super) fn add_generic_result_class(hierarchy: &mut ClassHierarchy) {
             MethodInfo {
                 selector: eco_string("error:"),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: eco_string("GenResult"),
                 is_sealed: true,
                 is_internal: false,

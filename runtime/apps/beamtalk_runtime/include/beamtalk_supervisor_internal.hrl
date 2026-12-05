@@ -23,6 +23,16 @@
 %% (read by `named/2` to check the class of a registered supervisor).
 -define(SUP_CLASS_KEY, '$beamtalk_sup_class').
 
+%% BT-5729: why the last supervised `{global, Name}` start in this supervisor
+%% that answered `ignore` was ignored (`{name_held, Node}` or
+%% `registration_timeout`); a start that was not ignored leaves it (BT-5817).
+%% Read by `restartChild/2` and the pool `startChild`; erased by `deleteChild/2`.
+-define(GLOBAL_CHILD_IGNORED_KEY(Name), {'$beamtalk_global_child_ignored', Name}).
+
+%% BT-5729: a DynamicSupervisor whose child class names its child
+%% `withName:scope: #global` keeps that name here, set by `dynamic_init/3`.
+-define(POOL_GLOBAL_NAME_KEY, '$beamtalk_pool_global_name').
+
 %% ADR 0135 §1: the init arg of a top-level spawn-family start is wrapped in
 %% `{?TOP_LEVEL_TAG, Args}`; `begin_init/3` unwraps it and joins the instance
 %% to `?INSTANCES_GROUP` so `Node current supervisors` finds it.

@@ -140,6 +140,26 @@ impl JobHandle {
         Ok(())
     }
 
+    /// Assign the *current* process — and every process it spawns from this
+    /// point on — to this job (BT-5641, see [`crate::descendants::contain`]).
+    /// Closing the job's last handle then kills this process too, so the
+    /// caller keeps the handle open for the life of the process.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if `AssignProcessToJobObject` fails.
+    pub fn assign_current(&self) -> io::Result<()> {
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: `GetCurrentProcess` returns a pseudo-handle that is always
+        // valid in this process and needs no closing; `self.0` is a valid
+        // job handle owned by `self`.
+        let ok = unsafe { AssignProcessToJobObject(self.0, GetCurrentProcess()) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Whether `process` (an open process handle with at least
     /// `PROCESS_QUERY_LIMITED_INFORMATION` access) is currently assigned to
     /// this job. Tests use it to pick the grandchild that is actually a

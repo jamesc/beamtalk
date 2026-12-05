@@ -46,7 +46,6 @@ See: ADR 0028 §1 (Module Proxy Pattern)
     direct_call/4,
     dispatch/3,
     ffi_call_raised/8,
-    ffi_call_raised/9,
     ffi_call_raised/10,
     has_method/1,
     native_call/4,
@@ -305,9 +304,7 @@ the proxy path when its frame is cut off.
 A binary argument (BT-4759) makes a `badarg` retry once with the binary as a
 charlist, here, exactly as on the proxy path (the retry result is coerced the
 same way); a map argument (BT-4770) retries with nested Strings deep-unwrapped.
-Compiled call sites call `/8`, or `/10` with `none` in its former
-class-variable snapshot slot (ADR 0153); `/9` stays only for modules built by an
-older compiler. The slot is ignored. A tagged `String` (what a
+Compiled call sites call `/8`, or `/10` for a `self delegate` call site. A tagged `String` (what a
 Beamtalk `String` is at run time) fails the call site's `is_binary` guard and
 takes `direct_call/4`, which unwraps it.
 """.
@@ -315,36 +312,18 @@ takes `direct_call/4`, which unwraps it.
     error | exit | throw, term(), list(), atom(), atom(), list(), coercion_mode(), term()
 ) -> term().
 ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site) ->
-    ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, none).
+    ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, none, none).
 
 -doc """
-`ffi_call_raised/8` with a class-variable snapshot slot (BT-4759). Only
-modules built before ADR 0153 Phase 2 call it; current codegen never does.
-The slot is ignored: class variables are gone (ADR 0153), so a retry has
-nothing to restore.
-""".
--spec ffi_call_raised(
-    error | exit | throw,
-    term(),
-    list(),
-    atom(),
-    atom(),
-    list(),
-    coercion_mode(),
-    term(),
-    term()
-) -> term().
-ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, Snap) ->
-    ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, Snap, none).
-
--doc """
-`ffi_call_raised/9` for a `self delegate` call site (BT-4765).
+`ffi_call_raised/8` for a `self delegate` call site (BT-4765).
 
 `Context` is the `{Class, Selector}` that `native_call/5` would have been given,
 so a wrapped error reads `Class>>selector` exactly as on the proxy path. The
-ninth argument is the former class-variable snapshot slot: `none` from current
-codegen, a snapshot from a module built by an older compiler, and ignored
-either way (ADR 0153).
+ninth argument is always `none`: it was the class-variable snapshot slot, which
+ADR 0153 emptied. Every module the ABI gate (`beamtalk_module_abi`) admits passes
+`none` there, and the slot goes at the next `module_abi` change (BT-5770). The
+`/9` form, which only pre-ADR-0153 modules called, is gone: the gate refuses
+those modules before they can run.
 """.
 -spec ffi_call_raised(
     error | exit | throw,
@@ -355,10 +334,10 @@ either way (ADR 0153).
     list(),
     coercion_mode(),
     term(),
-    term(),
+    none,
     error_context()
 ) -> term().
-ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, _Snap, Context) when
+ffi_call_raised(Class, Reason, Stack, Module, FunName, Args, Mode, Site, none, Context) when
     Mode =:= stock; Mode =:= beamtalk
 ->
     classify_ffi_exception(
@@ -607,7 +586,7 @@ classify_ffi_exception(
 -doc """
 `classify_ffi_exception/9` with a separate attribution stack: `AttrStack` is
 what `raised_in_beamtalk_code/2` walks, `Stack` is what a re-raise carries.
-`ffi_call_raised/8`, `/9` and `/10` pass only the callee's frames, since a direct call has
+`ffi_call_raised/8` and `/10` pass only the callee's frames, since a direct call has
 no proxy frame between the callee and the compiled Beamtalk caller.
 """.
 -spec classify_ffi_exception(
@@ -1296,7 +1275,10 @@ module-name scan is skipped.
 Fast path (BT-4153): results whose coercion is the identity in *every* mode —
 scalars, binaries and bitstrings, pids, ports, references, funs, maps, `[]`,
 atoms other than `ok`/`error`, and tuples that are not `{ok, _}`/`{error, _}`
-— pass through with no module check and no allocation. Only non-empty lists,
+— pass through with no module check and no allocation. The one exception is a
+top-level class object whose class process is on another node (BT-5274): it
+is resolved to this node's class of the same name (`beamtalk_wire:localise_class_object/1`),
+or raises `class_not_found`. Only non-empty lists,
 ok/error-tagged results and the bare `ok`/`error` atoms reach the slow path,
 which keeps the exact `coerce_ffi_result/2` semantics per mode.
 
@@ -1331,6 +1313,18 @@ coerce_ffi_result(_Module, [], _Mode) ->
     [];
 coerce_ffi_result(_Module, Result, _Mode) when is_atom(Result), Result =/= ok, Result =/= error ->
     Result;
+coerce_ffi_result(_Module, #beamtalk_object{pid = Pid} = Obj, _Mode) when
+    is_pid(Pid), node(Pid) =/= node()
+->
+    %% BT-5274: an FFI result skips the wire codec, so a class object answered
+    %% by a raw FFI call or an `rpc`/`erpc` into a peer can carry the peer's
+    %% class pid. Resolve it by name here, as `beamtalk_wire:decode/1` would.
+    %% Top level only (the coercion stays shallow, see above); a class object
+    %% nested in a returned container is resolved when it is sent a message
+    %% (`beamtalk_message_dispatch:local_class_pid/3`). An `{ok, _}` payload is
+    %% resolved by `beamtalk_result:from_tagged_tuple/1`. Only a pid on another
+    %% node takes this clause; every other object keeps the fast path below.
+    beamtalk_wire:ensure_local_class_object(Obj);
 coerce_ffi_result(_Module, Result, _Mode) when
     is_tuple(Result),
     (tuple_size(Result) =/= 2 orelse

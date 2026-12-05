@@ -148,6 +148,7 @@ pub(crate) fn group_exists(pgid: libc::pid_t) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serial_test::serial;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
 
     /// `sleep 300` in its own session, as the port starts children.
@@ -159,6 +160,7 @@ mod tests {
     }
 
     #[test]
+    #[serial] // spawns: must not inherit another test's ignored SIGTERM
     fn eof_terminates_registered_groups() {
         let mut child = session_leader();
         let pgid = libc::pid_t::try_from(child.id()).unwrap();
@@ -175,6 +177,7 @@ mod tests {
     }
 
     #[test]
+    #[serial] // spawns: must not inherit another test's ignored SIGTERM
     fn unregistered_groups_are_left_alone() {
         let mut child = session_leader();
         let pgid = libc::pid_t::try_from(child.id()).unwrap();
@@ -188,6 +191,7 @@ mod tests {
     }
 
     #[test]
+    #[serial] // spawns: must not inherit another test's ignored SIGTERM
     fn survivors_of_the_grace_period_are_killed() {
         let mut cmd = Command::new("sh");
         // `trap '' TERM` ignores SIGTERM; `exec sleep` keeps that disposition.

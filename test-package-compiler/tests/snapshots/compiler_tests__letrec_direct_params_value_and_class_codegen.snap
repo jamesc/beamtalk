@@ -22,17 +22,17 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
 
 'countUpTo:'/2 = fun (Self, _limit@1) ->
     let X@ = 0 in
-    let _WhileResult@15 = letrec 'while'/1 = fun (X@) -> let _CondFun@2 = fun (X@) -> let _BinLeft@3 = X@ in let _BinRight@4 = _limit@1 in case call 'erlang':'is_number'(_BinLeft@3) of <'true'> when 'true' -> case call 'erlang':'is_number'(_BinRight@4) of <'true'> when 'true' -> call 'erlang':'<'(_BinLeft@3, _BinRight@4) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send_number_comparison'(_BinRight@4, 'lessThanFromNumber:', [_BinLeft@3], '<') <_BinOpNoMatch@5> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@5}) end <'false'> when 'true' -> case call 'erlang':'is_binary'(_BinLeft@3) of <'true'> when 'true' -> call 'erlang':'<'(_BinLeft@3, _BinRight@4) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@3, '<', [_BinRight@4]) <_BinOpNoMatch@6> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@6}) end <_BinOpNoMatch@7> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@7}) end in case apply _CondFun@2 (X@) of <'true'> when 'true' -> let _X@11 = let _BinLeft@8 = X@ in let _BinRight@9 = 1 in case call 'erlang':'is_number'(_BinLeft@8) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@8, _BinRight@9) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@8, '+', [_BinRight@9]) <_BinOpNoMatch@10> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@10}) end in  apply 'while'/1 (_X@11) <'false'> when 'true' -> let _ExitSA@12 = call 'maps':'new'() in let _ExitSA@13 = call 'maps':'put'('__local__x', X@, _ExitSA@12) in {'nil', _ExitSA@13} <_CondBad@14> when 'true' -> call 'erlang':'error'({'case_clause', _CondBad@14}) end in apply 'while'/1 (X@) in
-    let _WhileState@16 = call 'erlang':'element'(2, _WhileResult@15) in
-    let _x@17 = call 'maps':'get'('__local__x', _WhileState@16) in
-    _x@17
+    let _WhileResult@11 = letrec 'while'/1 = fun (X@) -> let _CondFun@2 = fun (X@) -> let _BinLeft@3 = X@ in let _BinRight@4 = _limit@1 in case call 'erlang':'is_number'(_BinLeft@3) of <'true'> when 'true' -> case call 'erlang':'is_number'(_BinRight@4) of <'true'> when 'true' -> call 'erlang':'<'(_BinLeft@3, _BinRight@4) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_comparison'(_BinRight@4, 'lessThanFromNumber:', [_BinLeft@3], '<') end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@3, '<', [_BinRight@4]) end in case apply _CondFun@2 (X@) of <'true'> when 'true' -> let _X@7 = let _BinLeft@5 = X@ in let _BinRight@6 = 1 in case call 'erlang':'is_number'(_BinLeft@5) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@5, _BinRight@6) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@5, '+', [_BinRight@6]) end in  apply 'while'/1 (_X@7) <'false'> when 'true' -> let _ExitSA@8 = call 'maps':'new'() in let _ExitSA@9 = call 'maps':'put'('__local__x', X@, _ExitSA@8) in {'nil', _ExitSA@9} <_CondBad@10> when 'true' -> call 'erlang':'error'({'case_clause', _CondBad@10}) end in apply 'while'/1 (X@) in
+    let _WhileState@12 = call 'erlang':'element'(2, _WhileResult@11) in
+    let _x@13 = call 'maps':'get'('__local__x', _WhileState@12) in
+    _x@13
 
-'sumTo:'/2 = fun (Self, _limit@18) ->
+'sumTo:'/2 = fun (Self, _limit@14) ->
     let Sum@ = 0 in
-    let _CountedLoopResult@38 = let _temp@19 = 1 in let _temp@20 = _limit@18 in do case call 'erlang':'is_number'(_temp@20) of <'true'> when 'true' -> 'ok' <'false'> when 'true' -> let _NumMsg@22 = #{#<73>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']]),#<118>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<117>(8,1,'integer',['unsigned'|['big']]),#<115>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<98>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<117>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<98>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']])}# in let _Class@23 = call 'beamtalk_primitive':'class_of'(_temp@19) in let _Err@24 = call 'beamtalk_error':'new'('type_error', _Class@23) in let _Err@25 = call 'beamtalk_error':'with_message'(_Err@24, _NumMsg@22) in call 'beamtalk_error':'raise'(_Err@25) end  letrec 'loop'/2 = fun (_loopidx@21, Sum@) -> case call 'erlang':'=<'(_loopidx@21, _temp@20) of <'true'> when 'true' -> let _Sum@35 = let _BinLeft@26 = Sum@ in let _BinRight@27 = _loopidx@21 in case call 'erlang':'is_number'(_BinLeft@26) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@26, _BinRight@27) of <_BinCoerceTry@28> -> _BinCoerceTry@28 catch <_BinCoerceType@29, _BinCoerceError@30, _BinCoerceStack@31> -> case {_BinCoerceType@29, _BinCoerceError@30} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@27) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@29, _BinCoerceError@30, _BinCoerceStack@31) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@27, 'plusFromNumber:', [_BinLeft@26], '+') <_BinCoerceNoMatch@33> when 'true' -> call 'erlang':'error'({'case_clause', _BinCoerceNoMatch@33}) end <_BinCoerceOther@32> when 'true' -> primop 'raw_raise'(_BinCoerceType@29, _BinCoerceError@30, _BinCoerceStack@31) end <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@26, '+', [_BinRight@27]) <_BinOpNoMatch@34> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@34}) end in  apply 'loop'/2 (call 'erlang':'+'(_loopidx@21, 1), _Sum@35) <'false'> when 'true' -> let _ExitSA@36 = call 'maps':'new'() in let _ExitSA@37 = call 'maps':'put'('__local__sum', Sum@, _ExitSA@36) in {'nil', _ExitSA@37} end in apply 'loop'/2 (_temp@19, Sum@) in
-    let _CountedLoopState@39 = call 'erlang':'element'(2, _CountedLoopResult@38) in
-    let _sum@40 = call 'maps':'get'('__local__sum', _CountedLoopState@39) in
-    _sum@40
+    let _CountedLoopResult@32 = let _temp@15 = 1 in let _temp@16 = _limit@14 in do case call 'erlang':'is_number'(_temp@16) of <'true'> when 'true' -> 'ok' <'false'> when 'true' -> let _NumMsg@18 = #{#<73>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']]),#<118>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<108>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<105>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<117>(8,1,'integer',['unsigned'|['big']]),#<115>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<98>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<97>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<117>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<98>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']])}# in let _Class@19 = call 'beamtalk_primitive':'class_of'(_temp@15) in let _Err@20 = call 'beamtalk_error':'new'('type_error', _Class@19) in let _Err@21 = call 'beamtalk_error':'with_message'(_Err@20, _NumMsg@18) in call 'beamtalk_error':'raise'(_Err@21) end  letrec 'loop'/2 = fun (_loopidx@17, Sum@) -> case call 'erlang':'=<'(_loopidx@17, _temp@16) of <'true'> when 'true' -> let _Sum@29 = let _BinLeft@22 = Sum@ in let _BinRight@23 = _loopidx@17 in case call 'erlang':'is_number'(_BinLeft@22) of <'true'> when 'true' -> try call 'erlang':'+'(_BinLeft@22, _BinRight@23) of <_BinCoerceTry@24> -> _BinCoerceTry@24 catch <_BinCoerceType@25, _BinCoerceError@26, _BinCoerceStack@27> -> case {_BinCoerceType@25, _BinCoerceError@26} of <{'error', 'badarith'}> when 'true' -> case call 'erlang':'is_number'(_BinRight@23) of <'true'> when 'true' -> primop 'raw_raise'(_BinCoerceType@25, _BinCoerceError@26, _BinCoerceStack@27) <_> when 'true' -> call 'beamtalk_message_dispatch':'send_number_coercion'(_BinRight@23, 'plusFromNumber:', [_BinLeft@22], '+') end <_BinCoerceOther@28> when 'true' -> primop 'raw_raise'(_BinCoerceType@25, _BinCoerceError@26, _BinCoerceStack@27) end <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@22, '+', [_BinRight@23]) end in  apply 'loop'/2 (call 'erlang':'+'(_loopidx@17, 1), _Sum@29) <'false'> when 'true' -> let _ExitSA@30 = call 'maps':'new'() in let _ExitSA@31 = call 'maps':'put'('__local__sum', Sum@, _ExitSA@30) in {'nil', _ExitSA@31} end in apply 'loop'/2 (_temp@15, Sum@) in
+    let _CountedLoopState@33 = call 'erlang':'element'(2, _CountedLoopResult@32) in
+    let _sum@34 = call 'maps':'get'('__local__sum', _CountedLoopState@33) in
+    _sum@34
 
 'dispatch'/3 = fun (Selector, Args, Self) ->
     case Selector of
@@ -81,10 +81,6 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
             call 'letrec_direct_params_value_and_class':'sumTo:'(Self, DispArg0)
         <_Other> when 'true' ->
             case Selector of
-                <'class'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'clearField:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'delegate'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'displayString'> when 'true' ->
@@ -92,14 +88,6 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
                 <'equals:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'error:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:put:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldNames'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'hasField:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'hash'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -121,13 +109,7 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'notNil'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:withArguments:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'printString'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'respondsTo:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'show:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -193,7 +175,6 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
             'classMethodSignatures' => ~{}~,
             'methodXref' => [~{'class_side' => 'false', 'selector' => 'countUpTo:', 'line' => 1, 'sends' => [~{'selector' => 'whileTrue:', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'Block'}~, ~{'selector' => '<', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'Integer'}~, ~{'selector' => '+', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'Integer'}~], 'references' => [~{'class' => 'Integer', 'line' => 1}~], 'source_status' => 'indexed'}~, ~{'class_side' => 'false', 'selector' => 'sumTo:', 'line' => 1, 'sends' => [~{'selector' => 'to:do:', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'Integer'}~, ~{'selector' => '+', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'Integer'}~], 'references' => [~{'class' => 'Integer', 'line' => 1}~], 'source_status' => 'indexed'}~],
             'stateVarXref' => [],
-            'classState' => ~{}~,
             'classDoc' => 'none',
             'methodDocs' => ~{}~,
             'classMethodDocs' => ~{}~,
@@ -216,7 +197,7 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
       'initialize_assigns' => [],
       'method_info' => ~{'countUpTo:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~, 'sumTo:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'
@@ -241,7 +222,6 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
                     'classMethodSignatures' => ~{'countDownFrom:' => #{#<99>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<117>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<68>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<119>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<70>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']]),#<111>(8,1,'integer',['unsigned'|['big']]),#<109>(8,1,'integer',['unsigned'|['big']]),#<58>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<45>(8,1,'integer',['unsigned'|['big']]),#<62>(8,1,'integer',['unsigned'|['big']]),#<32>(8,1,'integer',['unsigned'|['big']]),#<73>(8,1,'integer',['unsigned'|['big']]),#<110>(8,1,'integer',['unsigned'|['big']]),#<116>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<103>(8,1,'integer',['unsigned'|['big']]),#<101>(8,1,'integer',['unsigned'|['big']]),#<114>(8,1,'integer',['unsigned'|['big']])}#}~,
                     'methodXref' => [~{'class_side' => 'true', 'selector' => 'countDownFrom:', 'line' => 1, 'sends' => [~{'selector' => 'timesRepeat:', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~, ~{'selector' => '+', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'Integer'}~], 'references' => [~{'class' => 'Integer', 'line' => 1}~], 'source_status' => 'indexed'}~],
                     'stateVarXref' => [],
-                    'classState' => ~{}~,
                     'classDoc' => 'none',
                     'methodDocs' => ~{}~,
                     'classMethodDocs' => ~{}~,
@@ -264,7 +244,7 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
       'initialize_assigns' => [],
       'method_info' => ~{}~,
       'class_method_info' => ~{'countDownFrom:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'
@@ -302,7 +282,7 @@ module 'letrec_direct_params_value_and_class' ['new'/0, 'new'/1, 'countUpTo:'/2,
       'initialize_assigns' => [],
       'method_info' => ~{'countUpTo:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~, 'sumTo:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'

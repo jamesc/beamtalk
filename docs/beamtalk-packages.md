@@ -31,6 +31,7 @@ licenses = ["Apache-2.0"]
 | `version` | Yes | Semantic version (`major.minor.patch`). |
 | `description` | No | Short human-readable description. |
 | `licenses` | No | SPDX license identifiers (e.g. `["Apache-2.0"]`). |
+| `min-beamtalk` | No | Minimum `beamtalk` toolchain this release supports, exactly `major.minor.patch` (e.g. `"0.7.0"`). `beamtalk publish` writes it into the release's registry index entry as `min-beamtalk`. A malformed value is a diagnostic. **The resolver does not enforce it yet** — an older toolchain still resolves and builds the release; whether to refuse is a separate, follow-up decision ([ADR 0154](ADR/0154-uat-external-acceptance-gate-for-full-environments.md) § 10). The J9 downstream canaries read it to skip a tag newer than the toolchain under test. |
 | `strict-deps` | No | When `true`, using a class from a transitive dependency is a compile error instead of a warning. Defaults to `false`. Recommended for libraries. |
 
 **Reserved names:** `beamtalk`, `stdlib`, `kernel`, `runtime`, `workspace`, `compiler`, and Erlang standard application names (`crypto`, `ssl`, `inets`, `mnesia`, `observer`, etc.) cannot be used as package names.
@@ -118,11 +119,10 @@ dnu = "hint"                # ADR 0100 Rule 1 default
 unresolved-class = "warn"
 unresolved-ffi = "warn"
 arity-mismatch = "warn"
-deprecation = "warn"
 type = "hint"
 ```
 
-Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `extension-conflict`, `deprecation`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `shadowed-class`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `handleinfo-no-catch-all`). Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
+Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `handleinfo-no-catch-all`). Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
 
 `definite-assignment` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §6) is the construction-site check that a declared, typed, no-default, non-nilable, non-`late` slot is actually supplied — see [Definite Assignment](beamtalk-language-features.md#definite-assignment-adr-0124) in the language reference. It has no site-level `@expect` category by design (the exemption is the `late` declaration, not an annotation), so this table is the only way to change its severity per project. Because a Value's `Warning` has no runtime backstop the way an Actor's does, `definite-assignment = "error"` is a more attractive escalation for a Value-heavy package than for most other categories here.
 
@@ -140,15 +140,32 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 2. This table sets the category's base severity for the package.
 3. The Rule 1 completeness-ladder default, when the table doesn't mention the category.
 
-`--warnings-as-errors` remains a *final promotion pass* over whatever 1–3 resolve to: it promotes `Warning`/`Hint` to `Error`, excluding the gradual-migration categories (`unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `deprecation`) — **unless** the table explicitly sets that category, in which case the explicit value wins over the exclusion. This applies for *any* value you choose, not just `"warn"`: `unresolved-class = "hint"` also lifts the exclusion (so `--warnings-as-errors` fails the build), while `unresolved-class = "warn"` does the same. The only value that stays inert under `--warnings-as-errors` is `"lint"`, because `Severity::Lint` is never promoted — it's suppressed from normal build output entirely and shown only by `beamtalk lint`.
+`--warnings-as-errors` remains a *final promotion pass* over whatever 1–3 resolve to: it promotes `Warning`/`Hint` to `Error`, excluding the gradual-migration categories (`unresolved-class`, `unresolved-ffi`, `arity-mismatch`) — **unless** the table explicitly sets that category, in which case the explicit value wins over the exclusion. This applies for *any* value you choose, not just `"warn"`: `unresolved-class = "hint"` also lifts the exclusion (so `--warnings-as-errors` fails the build), while `unresolved-class = "warn"` does the same. The only value that stays inert under `--warnings-as-errors` is `"lint"`, because `Severity::Lint` is never promoted — it's suppressed from normal build output entirely and shown only by `beamtalk lint`.
 
 **Severity floor:** the table can only affect diagnostics the checker considers *soft* (`Hint`/`Warning`/`Lint`). A diagnostic that is already a hard structural error — e.g. `actor-new` (`Actor subclass` must use `spawn`, not `new`), `inheritance` (subclassing a sealed class), `empty-body`, `native-declaration-location` (`declare native:` outside `stubs/`) — is never touched by a table entry. Rule 3 is an escalation mechanism for the open-world completeness-ladder diagnostics (Rule 1); it cannot be used to silence a category that's a hard compile error by construction.
 
 **Cross-surface parity:** `beamtalk build`/`check`, the LSP (BT-2800), and the REPL (BT-2839) all apply this table identically — a package that sets `dnu = "error"` fails the CLI build, shows the same site as an `Error` in the editor, *and* shows an `Error` at the REPL, never a soft hint. The LSP loads `beamtalk.toml` once per workspace root at startup, and once per package root when a file is first opened under a workspace folder that is a parent of the package (BT-4158); the REPL's compiler-port process loads it once per session from its working directory (the project root the REPL was started in). Edits to the `[diagnostics]` section while the server/session is running require an editor/LSP restart or a fresh REPL session to take effect.
 
-**Want a provable DNU to fail your build, even on an ordinary single-receiver send?** ADR 0100 Rule 1's default (`Hint`) stays quiet even when the checker has fully proven a selector doesn't exist on a concrete, fully-loaded class with no `doesNotUnderstand:` handler — deliberately, to avoid turning today's large body of quiet hints into warnings the instant a project's cross-file/dependency knowledge becomes complete (see the ADR's "Hint vs Warning for the closed-complete case" tension point). That default has a real cost: a genuinely-broken send (e.g. two chained keyword messages accidentally merging into one selector no class implements) can stay a silent `Hint` until it's exercised at runtime. If your project would rather fail the build on a provable DNU than risk that, plain `--warnings-as-errors` already does it with no table entry at all — `dnu` isn't among the gradual-migration categories excluded from that promotion (`deprecation`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`), so its default `Hint` promotes straight to `Error`. Set `dnu = "error"` instead if you want that failure unconditionally, even without the flag — this table is exactly the opt-in escalation lever ADR 0100 Rule 3 reserves for that choice.
+**Want a provable DNU to fail your build, even on an ordinary single-receiver send?** ADR 0100 Rule 1's default (`Hint`) stays quiet even when the checker has fully proven a selector doesn't exist on a concrete, fully-loaded class with no `doesNotUnderstand:` handler — deliberately, to avoid turning today's large body of quiet hints into warnings the instant a project's cross-file/dependency knowledge becomes complete (see the ADR's "Hint vs Warning for the closed-complete case" tension point). That default has a real cost: a genuinely-broken send (e.g. two chained keyword messages accidentally merging into one selector no class implements) can stay a silent `Hint` until it's exercised at runtime. If your project would rather fail the build on a provable DNU than risk that, plain `--warnings-as-errors` already does it with no table entry at all — `dnu` isn't among the gradual-migration categories excluded from that promotion (`unresolved-class`, `unresolved-ffi`, `arity-mismatch`), so its default `Hint` promotes straight to `Error`. Set `dnu = "error"` instead if you want that failure unconditionally, even without the flag — this table is exactly the opt-in escalation lever ADR 0100 Rule 3 reserves for that choice.
 
 See [ADR 0100](ADR/0100-open-world-diagnostic-policy.md) for the full policy rationale.
+
+### `[eval]` Section
+
+Limits that a workspace started for this project applies to each evaluation, from the REPL or MCP `evaluate`. When an evaluation reaches one, it stops with a `resource_limit` error that names the limit and how to raise it. The workspace keeps running and answers the next evaluation. A program run with `beamtalk run --connect` is not an evaluation and is not limited.
+
+```toml
+[eval]
+max-heap-mb = 512    # heap and stack of one evaluation's process
+max-output-mb = 16   # Transcript and stdout one evaluation may write
+```
+
+| Key | Default | What it limits |
+|---|---|---|
+| `max-heap-mb` | 512 | The memory one evaluation allocates in its process, stack included, on top of the session's own variables. Workspace-level variables the evaluation reads are copied into its process, so they count. Deep recursion that is not a tail call reaches it, as does building a very large list or map. Binaries (large strings) are stored outside the process heap and do not count. |
+| `max-output-mb` | 16 | What one evaluation writes to `Transcript` (`show:`, `showCr:`, `cr`) and to stdout. 16 MB is also the largest message MCP can return. Each of the two is held to the limit on its own. At most the limit is kept, and the whole writes made before the limit are returned with the error. |
+
+Both are whole megabytes, and `0` means unlimited. The limits apply to the evaluation's own process. An actor it starts runs in its own process and is not limited: its stdout never fails the evaluation, but it shares what is kept, and once that is full the rest is dropped and the output ends with an `[output truncated …]` note. The workspace reads the section when it starts, so after changing it, restart the workspace with `beamtalk workspace stop`. If the manifest cannot be read, the workspace starts with the defaults and prints a warning.
 
 ## Dependency Management CLI
 
@@ -176,7 +193,7 @@ beamtalk deps add http --git https://github.com/someone/beamtalk-http --branch m
 beamtalk deps add crypto_utils --git https://github.com/someone/bt-crypto --rev abc1234
 ```
 
-`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
+`deps add` writes the entry to `beamtalk.toml`, resolves the dependency (cloning git repos, validating path deps, or resolving a registry version through the index — see [Package Registry](#package-registry)), and updates the lockfile. The lockfile then pins the dependency's whole closure: every git or registry package it pulls in that the lock does not pin yet is resolved and locked too, so a project committed straight after `deps add` builds the same everywhere. Packages already in the lock keep their pins. If any part of that fails, `deps add` leaves `beamtalk.toml` and `beamtalk.lock` as they were. With none of `--path`/`--git`/`--version` given, the name is looked up in the registry and pinned to its latest published release.
 
 ### Listing Dependencies
 
@@ -213,10 +230,10 @@ Your own `beamtalk.toml` is checked strictly: an unknown key or table is an erro
 
 A CLI build, `beamtalk test`, a `deps` command and an editor-triggered build can run against one project at once. They share `_build/` and `beamtalk.lock`, so every operation that writes either takes one exclusive OS file lock, `_build/.build.lock`:
 
-- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `lint`/`check` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
+- **Takes the lock:** `build` (and `run`, `repl` startup, `escript`, which build first), `test`, `check` (for its whole run: it compiles `native/*.erl` into `_build/`), `lint` dependency resolution, `release`, `clean` (not `--dry-run`), `deps add` and `deps update`.
 - **Reads without it:** `deps list`, the LSP and MCP servers. Every file they read (`beamtalk.lock`, the cache sidecars, the `.app`, the corpus) is replaced by writing a temp file in the same directory and renaming it, so a reader sees the whole old file or the whole new one.
 
-A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `version set`/`bump` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (`clean --all` keeps it on Windows, where an open file cannot be deleted). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
+A second process waits and prints `waiting for another beamtalk process in <dir>…`, then proceeds when the lock frees. There is no timeout. A lock error that is not contention (a filesystem without advisory locks, such as some NFS mounts) is reported as such, for this lock and for the registry cache, native build and workspace locks below; set `BEAMTALK_NO_BUILD_LOCK=1` to run without any of these locks there. `beamtalk test` re-takes the lock while it compiles `native/test/` helpers, which go to `_build/dev/native_test/ebin/`, a directory `build` never prunes, and `version set`/`bump` take it while they edit the manifest. The lock is held by the kernel, so a crashed or killed process never leaves a stale lock; a leftover `.build.lock` file is harmless (on Windows `clean --all` keeps it, and `_build/`, while another beamtalk process has it open). `beamtalk repl` holds the lock only while it builds, not for the lifetime of the REPL or its workspace.
 
 Lock order, outermost first: project build lock (`_build/.build.lock`), then the registry cache lock (`~/.beamtalk/registry/<hash>/.lock`), then the native build lock (`_build/dev/native/.lock`). A workspace lock (the single-writer workspace metadata lock) is taken only after a build has returned, never while the build lock is held.
 
@@ -290,6 +307,18 @@ version = "0.2.1"
 git = "https://github.com/jamesc/beamtalk-yaml"
 tag = "v0.2.1"
 ```
+
+A release may declare the minimum toolchain it supports with an optional per-version `min-beamtalk` key (`major.minor.patch`). `beamtalk publish` writes it from `[package] min-beamtalk` in `beamtalk.toml` when present:
+
+```toml
+[[versions]]
+version = "0.3.0"
+git = "https://github.com/jamesc/beamtalk-mint"
+tag = "v0.3.0"
+min-beamtalk = "0.7.0"   # optional — this release needs toolchain >= 0.7.0
+```
+
+Entries without the key remain valid, and older `beamtalk` binaries ignore it. **The resolver does not enforce `min-beamtalk` yet** (a follow-up decision, ADR 0154 § 10); `beamtalk registry site` shows it, and the J9 canaries use it to skip a tag newer than the candidate toolchain.
 
 Unknown top-level or per-version keys are accepted (not rejected) — the index is a separately versioned artifact served to clients this binary doesn't control, so a future index format can add fields like `yanked` or `licenses` without breaking older `beamtalk` binaries reading it.
 
@@ -459,7 +488,7 @@ parse: input :: String -> json@Parser =>
 If two dependencies export the same class name and your code references that name, the compiler emits an error:
 
 ```text
-error[E0301]: Class name 'Parser' is exported by multiple dependencies
+error: Class name 'Parser' is exported by multiple dependencies
   --> src/app.bt:5:12
    |
    = note: 'Parser' is defined in package 'json' (json@Parser)
@@ -484,10 +513,17 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 
 ## Collision Detection
 
-Beamtalk prevents silent class name shadowing. The compiler checks for collisions at two levels:
+Beamtalk prevents silent class name shadowing. The compiler checks for collisions at three levels:
 
 1. **Cross-package collisions:** Two dependencies exporting the same class name is an error at the use site, resolvable with qualified names.
 2. **Stdlib reservation:** Dependency classes cannot shadow stdlib names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.). A dependency exporting a reserved name triggers a compile error.
+3. **Project vs. dependency:** A class your package defines cannot share its name with a class any dependency (direct or transitive) exports. A running system has one class per name, so one would silently replace the other. This is checked eagerly — `beamtalk build`, `check` and `test` fail even if no code references the name:
+
+   ```text
+   error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+     help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+   ```
 
 ## Transitive Dependencies
 

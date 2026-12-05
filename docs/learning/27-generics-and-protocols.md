@@ -199,15 +199,7 @@ Require multiple protocols with `&`:
 sort: items :: Collection(Object) & Comparable => ...
 ```
 
-Extend a protocol (one protocol per `.bt` file):
-
-```
-Protocol define: Sortable
-  extending: Keyed
-  sortKey -> Object
-```
-
-`extending:` names a protocol defined in your own package (here `Keyed`). Naming a stdlib protocol such as `Comparable` is currently rejected by the compiler with "extends unknown protocol".
+Protocols do not extend one another (`extending:` was removed, BT-5354); compose them with `&` as above.
 
 ### Type parameter bounds
 

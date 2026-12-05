@@ -7,6 +7,8 @@
 
 use super::exception_forms::{CatchVars, try_catch_doc};
 use super::field_types::ComparisonKinds;
+use super::patterns::guard_boolean_test;
+use super::routing;
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -24,8 +26,10 @@ use beamtalk_core::source_analysis::Span;
 pub(in crate::core_erlang) enum OperatorGuard {
     /// `+ - * /`: `is_number` → bare BIF; anything else → message dispatch.
     Arithmetic,
-    /// `< > <= >=`: primitive-comparable (`is_number` or `is_binary`) → bare
-    /// BIF; anything else → message dispatch (BT-3924).
+    /// `< > <= >=`: a number (`is_number`, which covers a `Character`) →
+    /// bare BIF; anything else → message dispatch (BT-3924). A raw binary
+    /// is a `Binary`, which defines no `<`, so it dispatches and raises
+    /// `does_not_understand`; a `String` reaches `String>><` (BT-5261).
     Comparison,
     /// `< > <= >=` on a receiver whose kind is *declared* (a typed parameter
     /// or field) but not proven: the same shape as [`Self::Comparison`] with
@@ -33,12 +37,14 @@ pub(in crate::core_erlang) enum OperatorGuard {
     /// declaration (`nil` in an `:: Integer` parameter) dispatches and raises
     /// `does_not_understand` instead of term-ordering (BT-4823).
     DeclaredComparison(ComparisonKinds),
-    /// `< > <= >=` on a receiver the compiler proves numeric (a number or
-    /// character literal, `self` in `Integer`/`Float`/`Character`) whose
-    /// right operand it does not: no receiver test, only the right-operand
-    /// test of ADR 0116 § Addendum (BT-5176) — `is_number(R)` selects the
-    /// bare BIF, anything else is sent its reflected comparison hook.
-    ProvenNumber,
+    /// `< > <= >=` on a receiver whose kind the compiler proves (a number,
+    /// character or `String` literal, `self` in `Integer`/`Float`/
+    /// `Character`/`String`) and whose right operand it does not prove of
+    /// the same kind: no receiver test, only the right-operand test of ADR
+    /// 0116 § Addendum. A number receiver sends a non-number its reflected
+    /// comparison hook (BT-5176); a `String` receiver raises a `type_error`
+    /// for anything but a `String` (BT-5213).
+    Proven(ProvenKind),
 }
 
 impl OperatorGuard {
@@ -48,58 +54,63 @@ impl OperatorGuard {
     ///
     /// * Arithmetic — `is_number(L)`: non-numbers would `badarith` in the BIF,
     ///   so they dispatch (user overload or DNU).
-    /// * Comparison — `is_number(L) or is_binary(L)`: exactly the receivers
-    ///   whose builtin `<` *is* the Erlang term-order BIF — `Integer`/`Float`,
-    ///   `Character` (a codepoint integer at runtime, see
-    ///   `beamtalk_primitive:class_of/1`) and `String`/`Binary` (binaries).
-    ///   Erlang's `<` is a total order over every term and never raises, so
-    ///   any other receiver on the bare BIF would *silently* term-order it
-    ///   (`nil < 5` used to answer `false`). Everything else therefore
-    ///   dispatches: `nil`/booleans/lists/tuples raise `does_not_understand`,
-    ///   a `Symbol` reaches `Symbol>><`, and objects reach their overload
-    ///   (`Money>><`).
+    /// * Comparison — `is_number(L)`: exactly the receivers whose builtin `<`
+    ///   *is* the Erlang term-order BIF against a number — `Integer`/`Float`
+    ///   and `Character` (a codepoint integer at runtime, see
+    ///   `beamtalk_primitive:class_of/1`). Erlang's `<` is a total order over
+    ///   every term and never raises, so any other receiver on the bare BIF
+    ///   would *silently* term-order it (`nil < 5` used to answer `false`,
+    ///   a raw `Binary` until BT-5261). Everything else therefore
+    ///   dispatches: `nil`/booleans/lists/tuples/binaries raise
+    ///   `does_not_understand`, a `String` or `Symbol` reaches its own `<`,
+    ///   and objects reach their overload (`Money>><`).
+    /// * `DeclaredComparison` — the declared kinds' tests, `or`ed: the number
+    ///   arm's BIF and, when a `String` is declared, the `String` routing
+    ///   guard ([`OrderingKind::test_doc`]).
     fn predicate_doc(self, subject: &str) -> Document<'static> {
         let test = |bif: &'static str| form::call("erlang", bif, [var(subject.to_string())]);
-        let either = |first: Document<'static>, second: Document<'static>| {
-            form::call("erlang", "or", [first, second])
-        };
         match self {
             Self::Arithmetic => test("is_number"),
             Self::Comparison | Self::DeclaredComparison(_) => {
-                let (first, second) = self
-                    .comparison_kind_tests()
+                let (number, string) = self
+                    .comparison_kind_arms()
                     .expect("a receiver-tested comparison guard has kind tests");
-                match second {
-                    Some(second) => either(test(first), test(second)),
-                    None => test(first),
+                let string = string.then(|| OrderingKind::String.test_doc(subject));
+                match (number.map(test), string) {
+                    (Some(n), Some(s)) => form::call("erlang", "or", [n, s]),
+                    (Some(only), None) | (None, Some(only)) => only,
+                    (None, None) => unreachable!("a ComparisonKinds always holds a kind"),
                 }
             }
-            // No receiver test: the receiver is a number by proof. (Its guard
-            // is the right-operand test, `right_tested_comparison`.)
-            Self::ProvenNumber => atom("true"),
+            // No receiver test: the receiver's kind is proven. (Its guard is
+            // the right-operand test, `right_tested_comparison`.)
+            Self::Proven(_) => atom("true"),
         }
     }
 
-    /// The comparison guard's receiver tests split by kind (ADR 0116
-    /// § Addendum, BT-5176): the number arm's test, which gains the
-    /// right-operand test, and the `String` arm's, which does not. `None`
-    /// for a guard with no number arm (a declared `String`) or no receiver
-    /// test at all ([`Self::ProvenNumber`]), and for arithmetic.
-    fn number_and_string_tests(self) -> Option<(&'static str, Option<&'static str>)> {
+    /// The comparison guard's receiver arms (ADR 0116 § Addendum, BT-5176,
+    /// BT-5261): the number arm's `erlang` type-test BIF, if any, and
+    /// whether it has a `String` arm. The one table behind
+    /// [`Self::predicate_doc`] and the right-tested split
+    /// ([`CoreErlangGenerator::right_tested_comparison`]). `None` for a guard
+    /// with no receiver test ([`Self::Proven`]) and for arithmetic.
+    fn comparison_kind_arms(self) -> Option<(Option<&'static str>, bool)> {
         match self {
-            Self::DeclaredComparison(kinds) if !kinds.has_number_kind() => None,
-            _ => self.comparison_kind_tests(),
+            Self::Comparison => Some((Some("is_number"), false)),
+            Self::DeclaredComparison(kinds) => Some((kinds.number_test(), kinds.holds_string())),
+            Self::Arithmetic | Self::Proven(_) => None,
         }
     }
 
-    /// The comparison guard's receiver kind tests: the first, and a second
-    /// to `or` with it (always `is_binary` when present). The one table
-    /// behind [`Self::predicate_doc`] and [`Self::number_and_string_tests`].
-    fn comparison_kind_tests(self) -> Option<(&'static str, Option<&'static str>)> {
+    /// Whether the guard has a `String` arm: a proven `String` receiver, or a
+    /// declared one (BT-5261). Its right operand is then always tested unless
+    /// proven a `String`, since the bare BIF would term-order a wrong kind.
+    fn has_string_arm(self) -> bool {
         match self {
-            Self::Comparison => Some(("is_number", Some("is_binary"))),
-            Self::DeclaredComparison(kinds) => Some(kinds.type_tests()),
-            Self::Arithmetic | Self::ProvenNumber => None,
+            Self::Proven(kind) => kind == ProvenKind::String,
+            _ => self
+                .comparison_kind_arms()
+                .is_some_and(|(_, string)| string),
         }
     }
 }
@@ -139,7 +150,7 @@ fn number_fallback_entry_point(family: OperatorFamily) -> &'static str {
 /// right` its reflected selector, through the family's runtime entry point:
 /// `beamtalk_message_dispatch:<entry>(Right, '<selector>', [Left], '<op>')`.
 /// Shared by the inlined path ([`CoreErlangGenerator::number_comparison_arm`])
-/// and the primitive bodies (`primitives::generate_numeric_comparison_bif`).
+/// and the primitive bodies (`primitives::generate_ordering_comparison_bif`).
 pub(in crate::core_erlang) fn reflected_hook_call(
     reflected: beamtalk_core::semantic_analysis::number_coercion::ReflectedOperator,
     op: &str,
@@ -155,6 +166,96 @@ pub(in crate::core_erlang) fn reflected_hook_call(
             docvec!["[", left, "]"],
             atom(op.to_string()),
         ],
+    )
+}
+
+/// The kind an ordering comparison's right operand must have for the bare
+/// BIF to answer (ADR 0116 § Addendum): the receiver's own kind. Erlang's
+/// `<` is a total order over every term and never raises, so a right operand
+/// of any other kind is tested for and never reaches the BIF.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::core_erlang) enum OrderingKind {
+    /// `Integer`, `Float`, `Character`: any number (a `Character` is a
+    /// codepoint integer). Anything else is sent its reflected hook
+    /// (BT-5176).
+    Number,
+    /// `String`: the tagged `{beamtalk_string, Bin}` term (BT-4170).
+    /// Anything else raises a `type_error` (BT-5213).
+    String,
+    /// `Symbol`: an atom other than `nil`, `true` and `false` (which are
+    /// `UndefinedObject` and `Boolean`). Anything else raises a `type_error`
+    /// (BT-5213).
+    Symbol,
+}
+
+impl OrderingKind {
+    /// The inline test that `v` is of this kind, a guard-safe boolean: no
+    /// call, so the arm it selects stays frame-free. `String` and `Symbol`
+    /// use their classes' routing guards (the shared fixture's
+    /// [`routing::type_test`], in expression form), so "is a `String`"
+    /// has one definition.
+    pub(in crate::core_erlang) fn test_doc(self, v: &str) -> Document<'static> {
+        self.test_of(&var(v.to_string()))
+    }
+
+    /// [`Self::test_doc`] over any guard-safe `subject` expression (a
+    /// `when:` guard operand, BT-5355).
+    pub(in crate::core_erlang) fn test_of(self, subject: &Document<'static>) -> Document<'static> {
+        let class = match self {
+            Self::Number => return form::call("erlang", "is_number", [subject.clone()]),
+            Self::String => "String",
+            Self::Symbol => "Symbol",
+        };
+        routing::type_test(class)
+            .and_then(|guard| guard_boolean_test(guard, subject))
+            .unwrap_or_else(|| unreachable!("{class} has a boolean routing guard"))
+    }
+
+    /// Every kind, in the order a `when:` guard tests them (BT-5355).
+    pub(in crate::core_erlang) const ALL: [Self; 3] = [Self::Number, Self::String, Self::Symbol];
+}
+
+impl From<ProvenKind> for OrderingKind {
+    fn from(kind: ProvenKind) -> Self {
+        match kind {
+            ProvenKind::Number => Self::Number,
+            ProvenKind::String => Self::String,
+        }
+    }
+}
+
+/// The head of the raw error term [`ordering_type_error_raise`] raises. The
+/// runtime names it `?BT_ORDERING_TYPE_ERROR_TAG` (`beamtalk.hrl`), and
+/// `beamtalk_exception_handler:wrap_raw/2` turns the term into the
+/// structured `type_error`.
+/// `the_ordering_type_error_tag_matches_the_runtime_header` checks the two
+/// names agree.
+pub(in crate::core_erlang) const ORDERING_TYPE_ERROR_TAG: &str = "beamtalk_ordering_type_error";
+
+/// BT-5213: the one expression that raises the `type_error` of a `String`
+/// or `Symbol` ordering comparison whose right operand is of another kind:
+/// `erlang:error({'beamtalk_ordering_type_error', Left, '<op>', Right})`.
+/// The arm is frame-free, as the owner chose (no reflected hook, ADR 0116
+/// § The failing arm): `erlang:error/1` never returns, so a site whose other
+/// arm is the bare BIF stays call-free. The runtime builds the error, its
+/// message and hint when the raw term is caught
+/// (`beamtalk_exception_handler:wrap_raw/2`). Shared by the inlined path (a
+/// proven `String` receiver) and the `@primitive` bodies of `String` and
+/// `Symbol` (`primitives::generate_ordering_comparison_bif`).
+pub(in crate::core_erlang) fn ordering_type_error_raise(
+    op: &str,
+    left: Document<'static>,
+    right: Document<'static>,
+) -> Document<'static> {
+    form::call(
+        "erlang",
+        "error",
+        [form::tuple([
+            atom(ORDERING_TYPE_ERROR_TAG),
+            left,
+            atom(op.to_string()),
+            right,
+        ])],
     )
 }
 
@@ -236,18 +337,20 @@ pub(in crate::core_erlang) fn is_proven_numeric(
 
 /// The one "this comparison is bare and answers a Boolean" predicate (ADR
 /// 0116 § Addendum, BT-5176): whether `left op right`, an ordering
-/// comparison (`< > <= >=`), lowers to the bare comparison BIF with no test
-/// on either operand, so it runs no user code and is `true` or `false`.
-/// That needs a proven receiver, and for a proven number receiver also a
+/// comparison (`< > <= >=`), runs no user code and answers `true` or
+/// `false` — or raises, which is neither user code nor a non-Boolean answer.
+/// That needs a proven receiver. A proven number receiver also needs a
 /// proven numeric right operand: an unproven one is tested and, when it is
 /// not a number, sent its reflected hook (`lessThanFromNumber:` …), which
-/// may answer anything. A proven `String` receiver stays bare (its
-/// wrong-kind argument is BT-5213).
+/// runs user code and may answer anything. A proven `String` receiver holds
+/// for any right operand: an unproven one is tested too, but a non-`String`
+/// raises a frame-free `type_error` (BT-5213), so it stays call-free.
 ///
-/// Read by every site that relies on a bare comparison:
-/// `generate_binary_op` (via [`CoreErlangGenerator::operator_guard`]) and
-/// its BT-4452 lowering report, `classify_binary` (`synced_call.rs`) and the
-/// guard-return rewrite's `typed_comparison` (`guard_returns.rs`).
+/// Read by every site that relies on a Boolean, call-free comparison:
+/// `generate_binary_op`'s BT-4452 lowering report, `classify_binary`
+/// (`synced_call.rs`) and the guard-return rewrite's `typed_comparison`
+/// (`guard_returns.rs`). [`CoreErlangGenerator::operator_guard`] decides
+/// the tests themselves.
 pub(in crate::core_erlang) fn comparison_is_bare(
     left: &Expression,
     right: &Expression,
@@ -338,14 +441,14 @@ impl CoreErlangGenerator {
         // Both guards test for the primitive types whose builtin operator *is*
         // the bare BIF and dispatch everything else:
         //   * Arithmetic — `is_number`: number→BIF, anything else→dispatch.
-        //   * Comparison — `is_number or is_binary` (numbers, characters,
-        //     binaries): Erlang `<` is a total order over every term and never
-        //     raises, so a bare BIF on any other receiver would *silently*
-        //     term-order it (`nil < 5` → `false`). Every other receiver —
-        //     objects, but also `nil`, symbols, lists, tuples (including
-        //     tagged `String`s, BT-4170 — dispatch term-compares them with
-        //     the same outcome, one hop slower) — dispatches, so
-        //     it reaches its own `<` or raises `does_not_understand` (BT-3924).
+        //   * Comparison — `is_number` (numbers, characters): Erlang `<` is a
+        //     total order over every term and never raises, so a bare BIF on
+        //     any other receiver would *silently* term-order it (`nil < 5` →
+        //     `false`). Every other receiver — objects, but also `nil`,
+        //     symbols, lists, tuples, raw binaries (BT-5261) and tagged
+        //     `String`s (BT-4170) — dispatches, so it reaches its own `<` or
+        //     raises `does_not_understand` (BT-3924). A *declared* `String`
+        //     is tested inline with the `String` tag instead (BT-5261).
         // `%`/`**`/equality are not message-dispatched here.
         let is_arithmetic = is_arithmetic_operator(op);
         let guard = self.operator_guard(op, left, &arguments[0]);
@@ -375,8 +478,8 @@ impl CoreErlangGenerator {
         let right_is_statically_numeric = self.receiver_is_statically_numeric(&arguments[0]);
 
         // Capture both operands in evaluation order. When either
-        // operand needs a real prelude (e.g., a class method self-send
-        // mutating a class var), `thread_subexprs` force-hoists BOTH
+        // operand needs a real prelude (e.g., a class-side self-send),
+        // `thread_subexprs` force-hoists BOTH
         // operands into that preamble so left-to-right evaluation order is
         // preserved. When neither needs one, both operands stay inline and
         // there is no hoisting overhead.
@@ -387,8 +490,19 @@ impl CoreErlangGenerator {
 
         // ADR 0116 § Addendum (BT-5176): an ordering comparison tests its
         // right operand unless the compiler proves it numeric. A declared
-        // right operand (`n :: Integer`) is tested, not trusted.
-        let right_tested = is_ordering_comparison(op) && !self.is_proven_numeric(&arguments[0]);
+        // right operand (`n :: Integer`) is tested, not trusted. A proven
+        // receiver is guarded only when its right operand is not proven of
+        // its kind (`"a" < 5`, BT-5213), so it is always tested. A guard with
+        // a `String` arm (a declared `String`, BT-5261) tests it too: a
+        // proven number on the right is the wrong kind for that arm.
+        let right_tested = is_ordering_comparison(op)
+            && guard.is_some_and(|g| {
+                matches!(g, OperatorGuard::Proven(_))
+                    || g.has_string_arm()
+                    || !self.is_proven_numeric(&arguments[0])
+            });
+        let right_proven =
+            proven_comparison_kind(&arguments[0], self.self_instance_class().as_deref());
 
         let call_doc = if let Some(guard) = guard {
             let parts = self.guarded_op_doc(
@@ -400,6 +514,7 @@ impl CoreErlangGenerator {
                 RightOperand {
                     statically_numeric: right_is_statically_numeric,
                     tested: right_tested,
+                    proven: right_proven,
                 },
             );
             // BT-4279: when the guard's true arm is the bare BIF (it runs no
@@ -449,9 +564,10 @@ impl CoreErlangGenerator {
     /// classification (`classify_binary`): the guard's dispatching branch is where
     /// user code can run.
     ///
-    /// For a comparison, `None` exactly when [`comparison_is_bare`] holds:
-    /// a proven number receiver with an unproven right operand gets
-    /// [`OperatorGuard::ProvenNumber`] (ADR 0116 § Addendum, BT-5176).
+    /// For a comparison, `None` exactly when both operands are proven of the
+    /// same kind: a proven receiver whose right operand is not gets
+    /// [`OperatorGuard::Proven`], the right-operand test (ADR 0116
+    /// § Addendum, BT-5176, BT-5213).
     pub(in crate::core_erlang) fn operator_guard(
         &self,
         op: &str,
@@ -463,13 +579,12 @@ impl CoreErlangGenerator {
         if is_arithmetic && !self.receiver_is_statically_numeric(left) {
             Some(OperatorGuard::Arithmetic)
         } else if is_comparison {
-            if self.comparison_is_bare(left, right) {
-                return None;
-            }
             match self.comparison_receiver(left) {
-                ComparisonReceiver::Proven(ProvenKind::Number) => Some(OperatorGuard::ProvenNumber),
-                // `comparison_is_bare` holds for every proven `String`.
-                ComparisonReceiver::Proven(ProvenKind::String) => None,
+                ComparisonReceiver::Proven(kind) => {
+                    let class = self.self_instance_class();
+                    (proven_comparison_kind(right, class.as_deref()) != Some(kind))
+                        .then_some(OperatorGuard::Proven(kind))
+                }
                 ComparisonReceiver::Declared(kinds) => {
                     Some(OperatorGuard::DeclaredComparison(kinds))
                 }
@@ -497,7 +612,7 @@ impl CoreErlangGenerator {
     /// The class whose instance `self` is, for proving `self`'s kind: the
     /// class being compiled in an instance method, `None` in a class method
     /// (where `self` is the class object, never a number or string).
-    fn self_instance_class(&self) -> Option<String> {
+    pub(in crate::core_erlang) fn self_instance_class(&self) -> Option<String> {
         (!self.in_class_method()).then(|| self.class_name())
     }
 
@@ -620,10 +735,10 @@ impl CoreErlangGenerator {
     ///
     /// * Arithmetic (`is_number`): numbers take the BIF; everything else routes
     ///   through dispatch (overload or DNU).
-    /// * Comparison (`is_number or is_binary`): numbers, characters and strings
-    ///   take the BIF; everything else dispatches (so `aMoney < bMoney` reaches
-    ///   `Money>><`, `#a < #b` reaches `Symbol>><`, and `nil < 5` raises a DNU
-    ///   instead of silently term-ordering — BT-3924).
+    /// * Comparison (`is_number`): numbers and characters take the BIF;
+    ///   everything else dispatches (so `aMoney < bMoney` reaches `Money>><`,
+    ///   `#a < #b` reaches `Symbol>><`, and `nil < 5` or a raw `Binary` raises
+    ///   a DNU instead of silently term-ordering — BT-3924, BT-5261).
     ///
     /// `erlang_op` and the predicate BIF names are static literals (safe as
     /// `Document::Str`); the dispatch selector uses `leaf::atom` for the original
@@ -667,6 +782,7 @@ impl CoreErlangGenerator {
         let RightOperand {
             statically_numeric: right_is_statically_numeric,
             tested: right_tested,
+            proven: right_proven,
         } = right;
         let left_var = self.fresh_temp_var("BinLeft");
         let right_var = self.fresh_temp_var("BinRight");
@@ -690,8 +806,14 @@ impl CoreErlangGenerator {
         // ADR 0116 § Addendum (BT-5176): a numeric comparison whose right
         // operand is not proven numeric tests it on its number arm.
         if right_tested
-            && let Some(parts) =
-                self.right_tested_comparison(guard, op, &left_var, &right_var, &bare_bif)
+            && let Some(parts) = self.right_tested_comparison(
+                guard,
+                op,
+                &left_var,
+                &right_var,
+                right_proven,
+                &bare_bif,
+            )
         {
             return GuardedOpParts {
                 bindings,
@@ -702,8 +824,8 @@ impl CoreErlangGenerator {
         // ADR 0116: see this function's doc comment — the arithmetic
         // guard's bare-BIF branch becomes the coercion `try`/`catch` when the
         // right operand's type is genuinely unknown; every other case (a
-        // comparison with a proven numeric right operand, a declared `String`,
-        // or a statically-numeric right operand) keeps the bare BIF unchanged.
+        // comparison with a proven numeric right operand, or a
+        // statically-numeric right operand) keeps the bare BIF unchanged.
         let coerces = matches!(guard, OperatorGuard::Arithmetic) && !right_is_statically_numeric;
         let bif_branch = if coerces {
             self.number_coercion_try_catch(
@@ -719,10 +841,6 @@ impl CoreErlangGenerator {
         let send_branch =
             self.runtime_send_call(var(left_var.clone()), op, vec![var(right_var.clone())]);
         let predicate = guard.predicate_doc(&left_var);
-        // Explicit wildcard so this boolean `case` is statically
-        // exhaustive — see this function's doc comment and
-        // `case_clause_fallback`'s doc comment.
-        let no_match_fallback = self.case_clause_fallback("BinOpNoMatch");
 
         // BT-4279: the fast path, a test under which the send runs no user
         // code and the value then. The bare BIF under the guard's own test;
@@ -748,16 +866,7 @@ impl CoreErlangGenerator {
         };
         GuardedOpParts {
             bindings,
-            case_doc: docvec![
-                "case ",
-                predicate.clone(),
-                " of <'true'> when 'true' -> ",
-                bif_branch,
-                " <'false'> when 'true' -> ",
-                send_branch,
-                no_match_fallback,
-                " end",
-            ],
+            case_doc: Self::type_test_case(predicate.clone(), bif_branch, send_branch),
             fast_path,
         }
     }
@@ -766,85 +875,115 @@ impl CoreErlangGenerator {
 impl CoreErlangGenerator {
     /// ADR 0116 § Addendum (BT-5176): the guard `case` of an ordering
     /// comparison whose right operand is tested, and its BT-4279 fast path
-    /// `(test, bare BIF)`. `None` for a guard with no number arm (a declared
-    /// `String`, which is unchanged), so the caller keeps its shape.
+    /// `(test, bare BIF)`. `None` for a guard with no comparison arms
+    /// (arithmetic), so the caller keeps its shape.
     ///
-    /// The number arm is [`Self::number_comparison_arm`]. Around it, by
-    /// receiver:
+    /// Each kind arm tests the right operand unless `right_proven` is of its
+    /// kind (then it is the bare BIF): the number arm is
+    /// [`Self::number_comparison_arm`], the `String` arm
+    /// [`Self::wrong_kind_raising_arm`] (BT-5213). Around them, by receiver:
     ///
     /// * proven number — the number arm alone;
-    /// * unknown, or declared with a number kind (a union with `String`
-    ///   too) — split by kind:
+    /// * proven `String` — the `String` arm alone;
+    /// * unknown, or declared — split by kind:
     ///
     /// ```erlang
-    /// case call 'erlang':'is_number'(BinLeft) of      %% the declared kind's test
+    /// case call 'erlang':'is_number'(BinLeft) of      %% the declared number kind's test
     ///   <'true'> when 'true' -> <number arm>
     ///   <'false'> when 'true' ->
-    ///     case call 'erlang':'is_binary'(BinLeft) of  %% only when a String is held
-    ///       <'true'> when 'true' -> <bare BIF>        %% String receiver: unchanged
+    ///     case call 'erlang':'is_record'(BinLeft, 'beamtalk_string', 2) of
+    ///       <'true'> when 'true' -> <String arm>      %% only when a String is declared
     ///       <'false'> when 'true' -> <dispatch op>    %% BT-3924
     ///     end
     /// end
     /// ```
     ///
-    /// The fast path's test implies the bare BIF arm: `is_number(R)` for a
-    /// proven number; otherwise `<kind test>(L) and is_number(R)`, `or`
-    /// `is_binary(L)` when a `String` is held.
+    /// (A declared `String` alone has only the inner `case`, BT-5261.) The
+    /// fast path's test implies the bare BIF arm: the right operand's
+    /// [`OrderingKind::test_doc`] for a proven receiver; otherwise each arm's
+    /// receiver test `and` its right-operand test, `or`ed.
     fn right_tested_comparison(
         &mut self,
         guard: OperatorGuard,
         op: &str,
         left_var: &str,
         right_var: &str,
+        right_proven: Option<ProvenKind>,
         bare_bif: &Document<'static>,
     ) -> Option<(Document<'static>, (Document<'static>, Document<'static>))> {
-        let test = |bif: &'static str, v: &str| form::call("erlang", bif, [var(v.to_string())]);
-        let right_is_number = test("is_number", right_var);
-        if matches!(guard, OperatorGuard::ProvenNumber) {
-            let arm = self.number_comparison_arm(op, left_var, right_var, bare_bif.clone());
-            return Some((arm, (right_is_number, bare_bif.clone())));
+        if let OperatorGuard::Proven(kind) = guard {
+            let arm = self.kind_arm(kind, op, left_var, right_var, bare_bif);
+            let kind_test = OrderingKind::from(kind).test_doc(right_var);
+            return Some((arm, (kind_test, bare_bif.clone())));
         }
-        let (number_test, string_test) = guard.number_and_string_tests()?;
-        let number_arm = self.number_comparison_arm(op, left_var, right_var, bare_bif.clone());
+        let (number_test, has_string) = guard.comparison_kind_arms()?;
+        let mut arms: Vec<(Document<'static>, Document<'static>, Document<'static>)> = Vec::new();
+        for (kind, receiver_test) in [
+            (
+                ProvenKind::Number,
+                number_test.map(|bif| form::call("erlang", bif, [var(left_var.to_string())])),
+            ),
+            (
+                ProvenKind::String,
+                has_string.then(|| OrderingKind::String.test_doc(left_var)),
+            ),
+        ] {
+            let Some(receiver_test) = receiver_test else {
+                continue;
+            };
+            let (arm, fast) = if right_proven == Some(kind) {
+                (bare_bif.clone(), receiver_test.clone())
+            } else {
+                (
+                    self.kind_arm(kind, op, left_var, right_var, bare_bif),
+                    form::call(
+                        "erlang",
+                        "and",
+                        [
+                            receiver_test.clone(),
+                            OrderingKind::from(kind).test_doc(right_var),
+                        ],
+                    ),
+                )
+            };
+            arms.push((receiver_test, arm, fast));
+        }
         let dispatch = self.runtime_send_call(
             var(left_var.to_string()),
             op,
             vec![var(right_var.to_string())],
         );
-        let boolean_case = |this: &mut Self, scrutinee, on_true, on_false| {
-            let fallback = this.fresh_temp_var("BinOpNoMatch");
-            form::case_of(
-                scrutinee,
-                [
-                    form::clause([atom("true")], None, on_true, form::Layout::Flat),
-                    form::clause([atom("false")], None, on_false, form::Layout::Flat),
-                    Self::case_clause_fallback_clause(fallback),
-                ],
-                form::Layout::Flat,
-            )
-        };
-        let not_a_number = match string_test {
-            Some(string_test) => boolean_case(
-                self,
-                test(string_test, left_var),
-                bare_bif.clone(),
-                dispatch,
-            ),
-            None => dispatch,
-        };
-        let case_doc = boolean_case(self, test(number_test, left_var), number_arm, not_a_number);
-        let number_fast = form::call(
-            "erlang",
-            "and",
-            [test(number_test, left_var), right_is_number],
-        );
-        let fast_test = match string_test {
-            Some(string_test) => {
-                form::call("erlang", "or", [number_fast, test(string_test, left_var)])
-            }
-            None => number_fast,
-        };
+        let mut case_doc = dispatch;
+        let mut fast_test: Option<Document<'static>> = None;
+        for (receiver_test, arm, fast) in arms.into_iter().rev() {
+            case_doc = Self::type_test_case(receiver_test, arm, case_doc);
+            fast_test = Some(match fast_test {
+                Some(rest) => form::call("erlang", "or", [fast, rest]),
+                None => fast,
+            });
+        }
+        let fast_test = fast_test.expect("a ComparisonKinds always holds a kind");
         Some((case_doc, (fast_test, bare_bif.clone())))
+    }
+
+    /// The arm of a right-tested comparison whose receiver is of `kind`:
+    /// [`Self::number_comparison_arm`] or [`Self::wrong_kind_raising_arm`].
+    fn kind_arm(
+        &mut self,
+        kind: ProvenKind,
+        op: &str,
+        left_var: &str,
+        right_var: &str,
+        bare_bif: &Document<'static>,
+    ) -> Document<'static> {
+        match kind {
+            ProvenKind::Number => {
+                self.number_comparison_arm(op, left_var, right_var, bare_bif.clone())
+            }
+            ProvenKind::String => {
+                self.wrong_kind_raising_arm(op, left_var, right_var, bare_bif.clone())
+            }
+        }
     }
 
     /// The number arm of a right-tested ordering comparison (ADR 0116
@@ -882,32 +1021,47 @@ impl CoreErlangGenerator {
             var(right_var.to_string()),
             var(left_var.to_string()),
         ));
-        let fallback = self.fresh_temp_var("BinOpNoMatch");
-        right_tested_comparison(right_var, bare_bif, hook, fallback)
+        right_tested_comparison(OrderingKind::Number, right_var, bare_bif, hook)
+    }
+
+    /// The arm of a right-tested `String` comparison (BT-5213): the bare BIF
+    /// when the right operand is a `String`, else
+    /// [`ordering_type_error_raise`] (a frame-free `type_error`).
+    fn wrong_kind_raising_arm(
+        &mut self,
+        op: &str,
+        left_var: &str,
+        right_var: &str,
+        bare_bif: Document<'static>,
+    ) -> Document<'static> {
+        // BT-4366: nested in a `case`, so the call node carries the line.
+        let raise = self.annotate_current_send_call(ordering_type_error_raise(
+            op,
+            var(left_var.to_string()),
+            var(right_var.to_string()),
+        ));
+        right_tested_comparison(OrderingKind::String, right_var, bare_bif, raise)
     }
 }
 
-/// The one right-operand test of a numeric ordering comparison (ADR 0116
-/// § Addendum, BT-5176): `bare_bif` when `right_var` is a number, else
-/// `hook` (a [`reflected_hook_call`]). Built by both send paths: the inlined
-/// one ([`CoreErlangGenerator::number_comparison_arm`]) and the `@primitive`
-/// bodies of `Integer`, `Float` and `Character`
-/// (`primitives::generate_numeric_comparison_bif`, BT-5211), so the two agree.
+/// The one right-operand test of an ordering comparison (ADR 0116
+/// § Addendum): `bare_bif` when `right_var` is of `kind`
+/// ([`OrderingKind::test_doc`]), else `wrong_kind` — a
+/// [`reflected_hook_call`] for a number (BT-5176), an
+/// [`ordering_type_error_raise`] for a `String` or `Symbol` (BT-5213). Built
+/// by both send paths: the inlined one
+/// ([`CoreErlangGenerator::number_comparison_arm`],
+/// [`CoreErlangGenerator::wrong_kind_raising_arm`]) and the `@primitive`
+/// bodies of `Integer`, `Float`, `Character`, `String` and `Symbol`
+/// (`primitives::generate_ordering_comparison_bif`, BT-5211), so the two
+/// agree.
 pub(in crate::core_erlang) fn right_tested_comparison(
+    kind: OrderingKind,
     right_var: &str,
     bare_bif: Document<'static>,
-    hook: Document<'static>,
-    fallback_var: String,
+    wrong_kind: Document<'static>,
 ) -> Document<'static> {
-    form::case_of(
-        form::call("erlang", "is_number", [var(right_var.to_string())]),
-        [
-            form::clause([atom("true")], None, bare_bif, form::Layout::Flat),
-            form::clause([atom("false")], None, hook, form::Layout::Flat),
-            CoreErlangGenerator::case_clause_fallback_clause(fallback_var),
-        ],
-        form::Layout::Flat,
-    )
+    CoreErlangGenerator::type_test_case(kind.test_doc(right_var), bare_bif, wrong_kind)
 }
 
 /// What [`CoreErlangGenerator::guarded_op_doc`] knows of the right operand.
@@ -915,9 +1069,13 @@ pub(in crate::core_erlang) fn right_tested_comparison(
 struct RightOperand {
     /// Arithmetic: numeric by literal or declaration (ADR 0116, no coercion).
     statically_numeric: bool,
-    /// Ordering comparison: not proven numeric, so tested (ADR 0116
-    /// § Addendum, BT-5176).
+    /// Ordering comparison: the right operand is not proven of the
+    /// receiver's kind, so it is tested (ADR 0116 § Addendum, BT-5176,
+    /// BT-5213).
     tested: bool,
+    /// Ordering comparison: the kind the compiler proves the right operand
+    /// has, so the arm of that kind needs no right-operand test (BT-5261).
+    proven: Option<ProvenKind>,
 }
 
 /// The pieces of a guarded operator ([`CoreErlangGenerator::guarded_op_doc`]):
@@ -1018,9 +1176,6 @@ impl CoreErlangGenerator {
         let error_var = self.fresh_temp_var("BinCoerceError");
         let stack_var = self.fresh_temp_var("BinCoerceStack");
         let other_pair_var = self.fresh_temp_var("BinCoerceOther");
-        // Explicit wildcard for the inner is_number boolean case —
-        // see this function's doc comment and `case_clause_fallback`'s own.
-        let inner_no_match = self.case_clause_fallback("BinCoerceNoMatch");
 
         // BT-4836: the guarded BIF inside the `try` carries the send's line.
         let guarded_bif = self.annotate_current_send_call(form::call(
@@ -1030,17 +1185,11 @@ impl CoreErlangGenerator {
         ));
         let raise = Self::emit_raw_raise(type_var.clone(), error_var.clone(), stack_var.clone());
         let flat_clause = |pattern, body| form::clause([pattern], None, body, form::Layout::Flat);
-        let coercion = docvec![
-            reflected_hook_call(reflected, op, right_doc.clone(), left_doc),
-            inner_no_match,
-        ];
-        let is_number_case = form::case_of(
+        let coercion = reflected_hook_call(reflected, op, right_doc.clone(), left_doc);
+        let is_number_case = Self::type_test_case(
             form::call("erlang", "is_number", [right_doc]),
-            [
-                flat_clause(atom("true"), raise.clone()),
-                flat_clause(atom("false"), coercion),
-            ],
-            form::Layout::Flat,
+            raise.clone(),
+            coercion,
         );
         let handler = form::case_of(
             form::tuple([var(type_var.clone()), var(error_var.clone())]),
@@ -1246,5 +1395,26 @@ mod number_fallback_tests {
             number_fallback_entry_point(OperatorFamily::Ordering),
             "send_number_comparison"
         );
+    }
+}
+
+#[cfg(test)]
+mod guard_orderable_roots_tests {
+    use super::*;
+    use beamtalk_core::semantic_analysis::type_checker::GUARD_ORDERABLE_ROOTS;
+
+    /// BT-5362: the type checker's "a `when:` guard can order this class"
+    /// roots are the class names of [`OrderingKind::ALL`].
+    #[test]
+    fn guard_orderable_roots_match_ordering_kind() {
+        let from_codegen: Vec<&str> = OrderingKind::ALL
+            .iter()
+            .map(|kind| match kind {
+                OrderingKind::Number => "Number",
+                OrderingKind::String => "String",
+                OrderingKind::Symbol => "Symbol",
+            })
+            .collect();
+        assert_eq!(from_codegen, GUARD_ORDERABLE_ROOTS);
     }
 }

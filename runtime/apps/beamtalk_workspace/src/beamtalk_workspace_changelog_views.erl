@@ -13,7 +13,7 @@ Read-side views over the ChangeLog: the `Workspace diff`/`changeLog` value maps 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_workspace_changelog.hrl").
 
--export([changeLog/0, dirtyMethods/0, change_entries/0]).
+-export([changeLog/0, dirtyMethods/0, change_entries/0, change_entries/1]).
 
 %% `beamtalk_workspace_changelog:entry()` is opaque, but the functions listed below read
 %% the `#entry{}` record fields directly (the record lives in the shared
@@ -71,9 +71,37 @@ flag in Beamtalk. Internal helper for `changeLog/0`; not used by the stdlib API
 """.
 -spec change_entries() -> [map()].
 change_entries() ->
+    {Values, _Truncated} = change_entries(infinity),
+    Values.
+
+-doc """
+`change_entries/0` building at most `Limit` entries (BT-5728).
+
+Returns `{Values, Truncated}`, still oldest first, and whether entries were
+left out. Pending (active) entries are kept before any other, newest first, so
+a cut never hides an unflushed change unless there are more than `Limit` of
+them; the rest of the room goes to the newest flushed, prior-epoch or orphan
+entries. Shadowing is decided over every entry, so a kept entry's `shadowed`
+flag is the same as in the full view; only the kept entries are built (each
+reads its class's source file for its `diff`). `Limit` `infinity` builds every
+entry.
+""".
+-spec change_entries(non_neg_integer() | infinity) -> {[map()], boolean()}.
+change_entries(Limit) ->
     All = beamtalk_workspace_changelog:entries(),
     Survivors = beamtalk_workspace_changelog:survivor_seqs(All),
-    [entry_to_value(E, Survivors) || E <- All].
+    {Kept, Truncated} = keep_entries(All, Limit),
+    {[entry_to_value(E, Survivors) || E <- Kept], Truncated}.
+
+%% At most `Limit` of `All` (oldest first): pending entries first, newest
+%% first within each group, returned oldest first.
+-spec keep_entries([#entry{}], non_neg_integer() | infinity) -> {[#entry{}], boolean()}.
+keep_entries(All, Limit) when Limit =:= infinity; length(All) =< Limit ->
+    {All, false};
+keep_entries(All, Limit) ->
+    {Pending, Other} = lists:partition(fun beamtalk_workspace_changelog:is_active/1, All),
+    Chosen = lists:sublist(lists:reverse(Pending) ++ lists:reverse(Other), Limit),
+    {lists:keysort(#entry.seq, Chosen), true}.
 
 -doc """
 Return the dirty methods derived from the *active* entries as a Beamtalk

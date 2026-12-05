@@ -157,7 +157,7 @@ init(Opts) ->
         try
             [
                 {Name, Pid}
-             || Pid <- pg:get_members(beamtalk_classes),
+             || Pid <- beamtalk_local_pg:local_members(beamtalk_classes),
                 {ok, Name} <- [beamtalk_class_registry:class_name_for_pid(Pid)]
             ]
         catch
@@ -288,7 +288,7 @@ restart_within_budget(
             State#state{history = History#{ClassName => Recent}};
         false ->
             %% restart_class/1 rebuilds from ETS + __beamtalk_meta/0 and logs
-            %% its own warning about dropped hot patches / class-var state; a
+            %% its own warning about dropped hot patches; a
             %% successful restart re-enters watch/2 via
             %% beamtalk_object_class:start/2, so no explicit re-watch here.
             %% The catch matters: supervisor:start_child exits (rather than

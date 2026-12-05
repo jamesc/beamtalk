@@ -36,7 +36,9 @@ use crate::ast::{
     Pattern, StringSegment, TypeAnnotation,
 };
 use crate::ast_walker::walk_expression;
-use crate::source_analysis::{MethodSide, Span, SpanResolveError, lex_with_eof, parse};
+use crate::source_analysis::{
+    MethodSide, Span, SpanResolveError, TokenKind, lex_with_eof, parse, validate_selector_input,
+};
 
 // ---------------------------------------------------------------------------
 // selector_span helper (previously in `queries/mod.rs`)
@@ -539,7 +541,7 @@ fn split_keyword_parts(selector: &str) -> Vec<String> {
 /// `pos`, translated back into `source`'s own absolute coordinates.
 ///
 /// Re-lexes `source[pos..]` rather than scanning bytes for whitespace: a
-/// `BeamTalk` `//`/`/* */` comment is lexer TRIVIA attached to the token that
+/// `BeamTalk` `//` comment is lexer TRIVIA attached to the token that
 /// follows it, not a token of its own (`Token::span()` excludes trivia by
 /// construction — see `token.rs`), so this is exact regardless of how much
 /// whitespace *or* how many comments sit between `pos` and the real next
@@ -603,7 +605,12 @@ pub fn first_token_span_after(source: &str, pos: u32) -> Option<Span> {
 ///
 /// Returns an empty vector if `method_source` contains no matching sends or
 /// cannot be parsed at all (mirrors `find_all_sends_in_source`'s contract).
-#[must_use]
+///
+/// # Errors
+///
+/// [`SpanResolveError::InvalidSelector`] when `new_selector` is not a
+/// selector ([`validate_rename_selector`]): it becomes replacement text
+/// spliced into source, so anything else could add code (BT-5728).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "the synthetic prefix is a short fixed constant, never near u32::MAX"
@@ -612,7 +619,8 @@ pub fn find_selector_send_spans(
     method_source: &str,
     old_selector: &str,
     new_selector: &str,
-) -> Vec<Vec<SelectorSendSpan>> {
+) -> Result<Vec<Vec<SelectorSendSpan>>, SpanResolveError> {
+    check_new_selector(new_selector)?;
     let wrapped = format!("{SENDS_SYNTHETIC_PREFIX}{method_source}");
     let tokens = lex_with_eof(&wrapped);
     let (module, _diags) = parse(tokens);
@@ -632,7 +640,7 @@ pub fn find_selector_send_spans(
     });
 
     let prefix_len = SENDS_SYNTHETIC_PREFIX.len() as u32;
-    occurrences
+    Ok(occurrences
         .into_iter()
         .map(|spans| {
             spans
@@ -643,7 +651,86 @@ pub fn find_selector_send_spans(
                 })
                 .collect()
         })
-        .collect()
+        .collect())
+}
+
+/// Whether `new_selector` lexes as one selector, by the lexer itself (not a
+/// second copy of the selector grammar): exactly one identifier, exactly one
+/// binary selector, or only keyword tokens, covering the whole text with
+/// nothing between them. `validate_selector_input` lets through text such as
+/// `a:b`, `1abc` or `:run`, which lexes as something else: spliced as a
+/// method's selector, `a:b` would turn `greet => 1` into a keyword method with
+/// a new parameter `b` (BT-5728).
+///
+/// A binary selector is any token the parser takes as a binary method's
+/// selector (`declarations.rs`' method-start check): a `BinarySelector`, `->`
+/// (`Arrow`, ADR 0047) or `>>` (`GtGt`), so `>>` and `->` methods can be
+/// renamed to and from.
+fn lexes_as_one_selector(new_selector: &str) -> bool {
+    let tokens: Vec<_> = lex_with_eof(new_selector)
+        .into_iter()
+        .filter(|t| !t.kind().is_eof())
+        .collect();
+    let mut end = 0;
+    for token in &tokens {
+        if token.span().start() != end {
+            return false;
+        }
+        end = token.span().end();
+    }
+    if end as usize != new_selector.len() {
+        return false;
+    }
+    match tokens.as_slice() {
+        [] => false,
+        [t] if matches!(
+            t.kind(),
+            TokenKind::Identifier(_)
+                | TokenKind::BinarySelector(_)
+                | TokenKind::Arrow
+                | TokenKind::GtGt
+        ) =>
+        {
+            true
+        }
+        ts => ts.iter().all(|t| matches!(t.kind(), TokenKind::Keyword(_))),
+    }
+}
+
+/// The one rule for a rename's replacement selector (BT-5728): it passes
+/// [`validate_selector_input`] and lexes as exactly one selector. The
+/// selector resolvers below return it as `new_text`, which a rewrite splices
+/// into source verbatim, so anything else could add code. The runtime checks
+/// a rename's new selector without the compiler
+/// (`beamtalk_selector_refactor:is_valid_rename_selector/1`), pinned to this
+/// function by `rename_selector_conformance.json` (BT-5803).
+///
+/// A well-formed selector of another shape (`greet` to `foo:`) passes: the
+/// resolvers skip an arity mismatch, and the rewrite's compile check refuses
+/// a definition whose parameters no longer match.
+///
+/// # Errors
+///
+/// A message saying why `new_selector` is not a selector.
+pub fn validate_rename_selector(new_selector: &str) -> Result<(), String> {
+    validate_selector_input(new_selector)?;
+    if lexes_as_one_selector(new_selector) {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{new_selector}' is not one selector: use a unary (name), keyword (at:put:) \
+             or binary (+) selector"
+        ))
+    }
+}
+
+/// Refuse a rename's replacement selector that is not a selector
+/// ([`validate_rename_selector`], the one rule).
+fn check_new_selector(new_selector: &str) -> Result<(), SpanResolveError> {
+    validate_rename_selector(new_selector).map_err(|reason| SpanResolveError::InvalidSelector {
+        selector: new_selector.to_string(),
+        reason,
+    })
 }
 
 /// Mirrors [`collect_sends`]'s recursive shape, but only records a match
@@ -802,7 +889,7 @@ fn selector_send_spans_for_match(
             // Neither shape carries its own selector span from the parser
             // (unlike `Keyword`'s per-part spans) — re-lex from just after
             // the receiver and take the first real token. This is exact
-            // even when a `//`/`/* */` comment sits between the receiver
+            // even when a `//` comment sits between the receiver
             // and the selector (review finding on PR #3529: a prior
             // whitespace-only byte scan swallowed such a comment into the
             // splice span, silently deleting it on rewrite) — see
@@ -862,7 +949,9 @@ fn selector_send_spans_for_match(
 /// Returns the same [`SpanResolveError`] variants `resolve_method_span`
 /// does: `ClassNotFound` when `class` does not appear in `source` at all,
 /// `SelectorNotFound` when `class` exists but has no `(old_selector, side)`
-/// definition, and `Ambiguous` when more than one definition matches.
+/// definition, and `Ambiguous` when more than one definition matches. Returns
+/// `InvalidSelector`, before resolving anything, when `new_selector` is not a
+/// selector: it is spliced into source as the replacement text (BT-5728).
 pub fn find_definition_selector_spans(
     source: &str,
     class: &str,
@@ -870,6 +959,7 @@ pub fn find_definition_selector_spans(
     new_selector: &str,
     side: MethodSide,
 ) -> Result<Vec<SelectorSendSpan>, SpanResolveError> {
+    check_new_selector(new_selector)?;
     let tokens = lex_with_eof(source);
     let (module, _diags) = parse(tokens);
     let (class_seen, matches) = crate::source_analysis::method_span::find_matching_definitions(
@@ -1301,9 +1391,6 @@ pub(crate) fn for_each_type_annotation_class_ref<'a>(
                 for_each_type_annotation_class_ref(ty, f);
             }
         }
-        TypeAnnotation::FalseOr { inner, .. } => {
-            for_each_type_annotation_class_ref(inner, f);
-        }
         TypeAnnotation::Difference { base, excluded, .. } => {
             for_each_type_annotation_class_ref(base, f);
             for_each_type_annotation_class_ref(excluded, f);
@@ -1396,7 +1483,8 @@ mod tests {
     #[test]
     fn unary_self_send_is_found() {
         let src = "increment => self bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
+        let occurrences =
+            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         assert_eq!(occurrences[0].len(), 1);
         let hit = &occurrences[0][0];
@@ -1405,47 +1493,10 @@ mod tests {
     }
 
     #[test]
-    fn block_comment_between_receiver_and_unary_selector_is_not_swallowed() {
-        // Review finding on PR #3529: a whitespace-only byte scan for the
-        // unary/binary selector's start treated a `/* ... */` block comment
-        // (legal BeamTalk lexer trivia between any two tokens on the same
-        // line) as part of the splice span, so a rewrite would silently
-        // delete the comment along with the old selector text.
-        // `first_token_span_after` fixes this by re-lexing rather than
-        // scanning bytes. (A `//` line comment can't occur in this position
-        // in the first place — verified independently: a bare newline
-        // between receiver and selector already splits them into two
-        // separate statements before any comment is involved, since
-        // BeamTalk newlines are significant statement terminators — so
-        // there is no reachable "line comment mid-send" case to cover.)
-        let src = "increment => self /* why */ bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
-        assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
-        let hit = &occurrences[0][0];
-        assert_eq!(
-            slice(src, hit.span),
-            "bump",
-            "span should be JUST the selector token"
-        );
-    }
-
-    #[test]
-    fn comment_between_receiver_and_binary_selector_is_not_swallowed() {
-        let src = "combine: n => self /* why */ + n";
-        let occurrences = find_selector_send_spans(src, "+", "plus");
-        assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
-        let hit = &occurrences[0][0];
-        assert_eq!(
-            slice(src, hit.span),
-            "+",
-            "span should be JUST the operator token"
-        );
-    }
-
-    #[test]
     fn unary_super_send_is_found() {
         let src = "increment => super bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
+        let occurrences =
+            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let hit = &occurrences[0][0];
         assert_eq!(slice(src, hit.span), "bump");
@@ -1455,7 +1506,7 @@ mod tests {
     #[test]
     fn binary_self_send_is_found() {
         let src = "combine: n => self + n";
-        let occurrences = find_selector_send_spans(src, "+", "plus");
+        let occurrences = find_selector_send_spans(src, "+", "plus").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let hit = &occurrences[0][0];
         assert_eq!(slice(src, hit.span), "+");
@@ -1465,7 +1516,8 @@ mod tests {
     #[test]
     fn keyword_self_send_with_multiple_parts_is_found() {
         let src = "store: k value: v => self at: k put: v";
-        let occurrences = find_selector_send_spans(src, "at:put:", "setAt:to:");
+        let occurrences =
+            find_selector_send_spans(src, "at:put:", "setAt:to:").expect("a valid new selector");
         assert_eq!(occurrences.len(), 1, "got {occurrences:?}");
         let spans = &occurrences[0];
         assert_eq!(spans.len(), 2);
@@ -1482,21 +1534,24 @@ mod tests {
         // xref-driven cross-hierarchy check is what routes this to
         // `candidate_sites` instead.
         let src = "run: anObject => anObject increment";
-        let occurrences = find_selector_send_spans(src, "increment", "bump");
+        let occurrences =
+            find_selector_send_spans(src, "increment", "bump").expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn different_selector_on_self_is_not_matched() {
         let src = "run => self decrement";
-        let occurrences = find_selector_send_spans(src, "increment", "bump");
+        let occurrences =
+            find_selector_send_spans(src, "increment", "bump").expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn two_occurrences_of_same_self_send_are_both_found() {
         let src = "run => self bump. self bump";
-        let occurrences = find_selector_send_spans(src, "bump", "increase");
+        let occurrences =
+            find_selector_send_spans(src, "bump", "increase").expect("a valid new selector");
         assert_eq!(occurrences.len(), 2, "got {occurrences:?}");
         for occurrence in &occurrences {
             assert_eq!(occurrence.len(), 1);
@@ -1510,14 +1565,107 @@ mod tests {
         let src = "store: k value: v => self at: k put: v";
         // `setAt:` has one keyword part; `at:put:` has two — arity mismatch,
         // skipped rather than panicking.
-        let occurrences = find_selector_send_spans(src, "at:put:", "setAt:");
+        let occurrences =
+            find_selector_send_spans(src, "at:put:", "setAt:").expect("a valid new selector");
         assert!(occurrences.is_empty(), "got {occurrences:?}");
     }
 
     #[test]
     fn unparseable_source_returns_empty() {
-        let occurrences = find_selector_send_spans(")@!", "foo", "bar");
+        let occurrences =
+            find_selector_send_spans(")@!", "foo", "bar").expect("a valid new selector");
         assert!(occurrences.is_empty());
+    }
+
+    // ---- BT-5728: the replacement selector is never source ----
+
+    /// Text that, spliced as a unary definition's new selector, would close the
+    /// method and add another one.
+    const INJECTED_SELECTOR: &str = "hi => 1.\n  evil => 2\n  greet2";
+
+    #[test]
+    fn definition_spans_refuse_a_new_selector_that_is_not_a_selector() {
+        let src = "Object subclass: Counter\n  greet => 1\n";
+        for bad in [INJECTED_SELECTOR, "a b", "", "x.y", "+a"] {
+            let err =
+                find_definition_selector_spans(src, "Counter", "greet", bad, MethodSide::Instance)
+                    .expect_err("an invalid new selector is refused");
+            assert!(
+                matches!(&err, SpanResolveError::InvalidSelector { selector, .. } if selector == bad),
+                "{bad:?}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn definition_spans_refuse_an_injected_binary_rename() {
+        let src = "Object subclass: Vec\n  + other => self\n";
+        let err =
+            find_definition_selector_spans(src, "Vec", "+", "- x. evil", MethodSide::Instance)
+                .expect_err("refused");
+        assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
+    }
+
+    #[test]
+    fn definition_spans_refuse_a_new_selector_that_is_not_one_selector() {
+        let src = "Object subclass: Counter\n  greet => 1\n  + other => self\n";
+        for (old, new) in [
+            ("greet", "a:b"),
+            ("greet", "1abc"),
+            ("greet", ":run"),
+            ("+", "+a"),
+        ] {
+            let err =
+                find_definition_selector_spans(src, "Counter", old, new, MethodSide::Instance)
+                    .expect_err("not one selector is refused");
+            assert!(
+                matches!(err, SpanResolveError::InvalidSelector { .. }),
+                "{old} -> {new}: {err:?}"
+            );
+        }
+        // The lexer's own binary selectors are selectors.
+        let spans =
+            find_definition_selector_spans(src, "Counter", "+", "=:=", MethodSide::Instance)
+                .expect("resolves");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].new_text, "=:=");
+    }
+
+    #[test]
+    fn send_spans_refuse_a_new_selector_that_is_not_one_selector() {
+        let src = "greet\n  ^self hello";
+        let err = find_selector_send_spans(src, "hello", "a:b").expect_err("refused");
+        assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
+    }
+
+    #[test]
+    fn validate_rename_selector_is_the_resolvers_rule() {
+        for good in ["greet", "at:put:", "+", "=:=", "value:", ">>", "->"] {
+            assert!(validate_rename_selector(good).is_ok(), "{good}");
+        }
+        for bad in [
+            INJECTED_SELECTOR,
+            "",
+            "a b",
+            "x.y",
+            "a:b",
+            "1abc",
+            ":run",
+            "+a",
+            "=>",
+            "<<",
+            "|>",
+        ] {
+            assert!(validate_rename_selector(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn send_spans_refuse_a_new_selector_that_is_not_a_selector() {
+        let src = "greet\n  ^self hello";
+        let err = find_selector_send_spans(src, "hello", INJECTED_SELECTOR)
+            .expect_err("an invalid new selector is refused");
+        assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
     }
 
     // ---- find_definition_selector_spans ----
@@ -1611,5 +1759,37 @@ mod tests {
             find_definition_selector_spans(src, "D", "at:put:", "setAt:", MethodSide::Instance)
                 .expect("resolves");
         assert!(spans.is_empty(), "got {spans:?}");
+    }
+}
+
+/// The rename-selector corpus shared with the Erlang runtime (BT-5803):
+/// `beamtalk_selector_refactor:is_valid_rename_selector/1` checks
+/// `renameSelector:to:`'s new selector without the compiler port, so both
+/// sides read `rename_selector_conformance.json` and a change to either rule
+/// fails the other side's test.
+#[cfg(test)]
+mod rename_selector_conformance_tests {
+    use super::validate_rename_selector;
+
+    #[test]
+    fn validate_rename_selector_matches_the_corpus() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../runtime/apps/beamtalk_runtime/test/fixtures/rename_selector_conformance.json",
+        );
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
+        let corpus: serde_json::Value =
+            serde_json::from_str(&raw).expect("rename_selector_conformance.json is JSON");
+        let cases = corpus.as_array().expect("an array of cases");
+        assert!(cases.len() > 10);
+        for case in cases {
+            let selector = case["selector"].as_str().expect("selector");
+            let valid = case["valid"].as_bool().expect("valid");
+            assert_eq!(
+                validate_rename_selector(selector).is_ok(),
+                valid,
+                "{selector:?}"
+            );
+        }
     }
 }

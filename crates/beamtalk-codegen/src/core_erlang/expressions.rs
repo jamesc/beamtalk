@@ -9,7 +9,7 @@
 //! - Literals (integers, floats, strings, symbols) and string interpolation
 //! - Identifiers and variable references
 //! - Map/list/array literals
-//! - Field access (`self.field`) and field/class-var assignment
+//! - Field access (`self.field`) and field assignment
 //! - Await expressions
 //! - Cascades
 //!
@@ -777,7 +777,10 @@ impl CoreErlangGenerator {
         // diagnostic in the fall-through below.
         if receiver.is_self() {
             let class_name = self.class_name();
-            let is_late = self.is_late_state_field(&class_name, field.name.as_str());
+            // BT-5352: a `late` read the method definitely assigned earlier
+            // cannot raise, so it is read bare like an eager field.
+            let is_late = self.is_late_state_field(&class_name, field.name.as_str())
+                && !self.definitely_assigned_reads.contains(&field.span);
             // BT-4121: inside a stateless loop that brackets its guarded
             // operators, the entry `State` is stale for the slow paths'
             // writes — read the live cell instead. (Never in hybrid
@@ -936,8 +939,8 @@ impl CoreErlangGenerator {
     /// just-emitted `Self{N}`/`State{N}` `Bind`'s `ThreadedIr` shape via the
     /// shared [`super::threaded_ir::verify_simple_bind`] helper — for the two
     /// `generate_field_assignment` sibling branches (value-type `Self` and
-    /// instance-actor `State`) that, unlike the class-var branch above,
-    /// otherwise construct no `ThreadedIr` fixture at all.
+    /// instance-actor `State`) that otherwise construct no `ThreadedIr`
+    /// fixture at all.
     ///
     /// `source_version`/`target_version` are the real `self_version()`/
     /// `state_version()` counter reads taken immediately before and after

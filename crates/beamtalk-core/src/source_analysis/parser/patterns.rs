@@ -9,7 +9,9 @@
 //! literals, tuple / array / map / constructor patterns and rest patterns.
 //! Binary patterns (`<<...>>`) live in [`super::binary`].
 
-use crate::ast::{Expression, Identifier, Literal, MapPatternKey, MapPatternPair, Pattern};
+use crate::ast::{
+    Expression, Identifier, Literal, MapPatternDefault, MapPatternKey, MapPatternPair, Pattern,
+};
 use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::{Diagnostic, Parser};
@@ -47,7 +49,14 @@ impl Parser {
             // Wildcard: `_`
             TokenKind::Identifier(name) if name.as_str() == "_" => {
                 let span = self.advance().span();
-                Pattern::Wildcard(span)
+                if matches!(self.current_kind(), TokenKind::DoubleColon) {
+                    // `_ :: ClassName` (BT-5294): a type test that binds
+                    // nothing. Carried as a `Pattern::Type` whose binding is
+                    // the discard name `_`, which every consumer skips.
+                    self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
+                } else {
+                    Pattern::Wildcard(span)
+                }
             }
 
             // Constructor pattern: UpperCaseIdent followed by keyword(s)
@@ -130,67 +139,7 @@ impl Parser {
                 let name = name.clone();
                 let token = self.advance();
                 let span = token.span();
-                let binding = Identifier::new(name, span);
-
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    self.advance(); // consume '::'
-                    if let TokenKind::Identifier(class_name) = self.current_kind() {
-                        let class_name = class_name.clone();
-                        let class_span = self.advance().span();
-
-                        // Generic type arguments in a type pattern, e.g.
-                        // `items :: List(Printable)`, are rejected with a
-                        // single explicit diagnostic (ADR 0107
-                        // Decision, 2026-07-13) rather than silently checking
-                        // only the base class. `Pattern::Type` intentionally
-                        // scopes `class` to a bare identifier, and
-                        // per ADR 0068 type erasure there is no reified
-                        // generic tag to verify at runtime regardless — so
-                        // silently discarding `(Printable)` would be the one
-                        // place in the language where a generic-looking
-                        // annotation silently means less than it appears to.
-                        if matches!(self.current_kind(), TokenKind::LeftParen) {
-                            let args_span = self.skip_parenthesized_for_recovery();
-                            let full_span = span.merge(args_span);
-                            self.diagnostics.push(Diagnostic::error(
-                                "generic type arguments are not supported in a type pattern yet",
-                                full_span,
-                            ));
-                            Pattern::Wildcard(full_span)
-                        } else {
-                            let full_span = span.merge(class_span);
-                            Pattern::Type {
-                                binding,
-                                class: Identifier::new(class_name, class_span),
-                                span: full_span,
-                            }
-                        }
-                    } else {
-                        let bad_span = self.current_token().span();
-                        self.diagnostics.push(Diagnostic::error(
-                            "Expected a class name after '::' in a type pattern",
-                            bad_span,
-                        ));
-                        // Consume the offending token so this single
-                        // diagnostic doesn't cascade into a second "Expected
-                        // '->' after pattern in match arm" error —
-                        // but only when it plausibly stands alone as a
-                        // mistyped type name (a literal, e.g. `x :: 5`).
-                        // A type pattern can nest inside a tuple/array/map
-                        // pattern (`{x :: 5, y}`), so anything else — a `,`
-                        // element separator, a closing delimiter, `when:`,
-                        // the arrow itself, ... — is deliberately left alone
-                        // for the *enclosing* pattern parser to consume
-                        // correctly, even at the cost of a second cascaded
-                        // diagnostic.
-                        if Self::looks_like_malformed_type_pattern_token(self.current_kind()) {
-                            self.advance();
-                        }
-                        Pattern::Wildcard(span.merge(bad_span))
-                    }
-                } else {
-                    Pattern::Variable(binding)
-                }
+                self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
             }
 
             // Literal patterns: integer, float, string, character
@@ -246,6 +195,9 @@ impl Parser {
 
             // Array pattern: #[p1, p2, ...]
             TokenKind::ArrayOpen => self.parse_array_pattern(),
+
+            // List pattern: #(), #(p1, p2), #(h | t), #(a, b | t) (BT-5301)
+            TokenKind::ListOpen => self.parse_list_pattern(),
 
             // Map pattern: #{#key => var, "key" => var, ...}
             TokenKind::MapOpen => self.parse_map_pattern(),
@@ -354,6 +306,72 @@ impl Parser {
         )
     }
 
+    /// Finishes a pattern that began with the identifier `binding`: a plain
+    /// variable, or a type pattern `binding :: ClassName` (ADR 0107 Phase A).
+    /// Shared by [`Self::parse_pattern`] and map-pattern values (BT-5284) so
+    /// every position gives the same diagnostics.
+    fn finish_variable_or_type_pattern(&mut self, binding: Identifier, span: Span) -> Pattern {
+        if matches!(self.current_kind(), TokenKind::DoubleColon) {
+            self.advance(); // consume '::'
+            if let TokenKind::Identifier(class_name) = self.current_kind() {
+                let class_name = class_name.clone();
+                let class_span = self.advance().span();
+
+                // Generic type arguments in a type pattern, e.g.
+                // `items :: List(Printable)`, are rejected with a
+                // single explicit diagnostic (ADR 0107
+                // Decision, 2026-07-13) rather than silently checking
+                // only the base class. `Pattern::Type` intentionally
+                // scopes `class` to a bare identifier, and
+                // per ADR 0068 type erasure there is no reified
+                // generic tag to verify at runtime regardless — so
+                // silently discarding `(Printable)` would be the one
+                // place in the language where a generic-looking
+                // annotation silently means less than it appears to.
+                if matches!(self.current_kind(), TokenKind::LeftParen) {
+                    let args_span = self.skip_parenthesized_for_recovery();
+                    let full_span = span.merge(args_span);
+                    self.diagnostics.push(Diagnostic::error(
+                        "generic type arguments are not supported in a type pattern yet",
+                        full_span,
+                    ));
+                    Pattern::Wildcard(full_span)
+                } else {
+                    let full_span = span.merge(class_span);
+                    Pattern::Type {
+                        binding,
+                        class: Identifier::new(class_name, class_span),
+                        span: full_span,
+                    }
+                }
+            } else {
+                let bad_span = self.current_token().span();
+                self.diagnostics.push(Diagnostic::error(
+                    "Expected a class name after '::' in a type pattern",
+                    bad_span,
+                ));
+                // Consume the offending token so this single
+                // diagnostic doesn't cascade into a second "Expected
+                // '->' after pattern in match arm" error —
+                // but only when it plausibly stands alone as a
+                // mistyped type name (a literal, e.g. `x :: 5`).
+                // A type pattern can nest inside a tuple/array/map
+                // pattern (`{x :: 5, y}`), so anything else — a `,`
+                // element separator, a closing delimiter, `when:`,
+                // the arrow itself, ... — is deliberately left alone
+                // for the *enclosing* pattern parser to consume
+                // correctly, even at the cost of a second cascaded
+                // diagnostic.
+                if Self::looks_like_malformed_type_pattern_token(self.current_kind()) {
+                    self.advance();
+                }
+                Pattern::Wildcard(span.merge(bad_span))
+            }
+        } else {
+            Pattern::Variable(binding)
+        }
+    }
+
     /// Parses a tuple pattern: `{p1, p2, ...}`
     ///
     /// Note: each element goes through [`Self::parse_pattern`],
@@ -431,6 +449,99 @@ impl Parser {
         }
     }
 
+    /// Parses a list pattern (BT-5301): `#()`, `#(p1, p2)`, `#(h | t)`,
+    /// `#(a, b | t)`, the pattern form of the list literal and its cons form.
+    ///
+    /// Without a `|` tail the pattern matches a list of exactly that many
+    /// elements; with one, a list of at least that many, the tail pattern
+    /// matching the rest. Elements and the tail are full patterns, so lists
+    /// nest (`#(a | #(b | t))`) and an element may be `x :: T`.
+    ///
+    /// Note: see the same note on [`Self::parse_tuple_pattern`] —
+    /// nested type-pattern error recovery relies on `,`/`|`/`)` never being
+    /// consumed as a "malformed type name" token.
+    fn parse_list_pattern(&mut self) -> Pattern {
+        self.parse_list_pattern_with(false)
+    }
+
+    /// [`Self::parse_list_pattern`] on the left of `:=`, where a fixed-length
+    /// `#(a :: Integer, ...rest)` may also end in the array-destructuring
+    /// rest element (BT-1251), exactly as the unannotated `#(a, ...rest)`
+    /// may. That form is a positional [`Pattern::Array`] (`list_syntax`).
+    pub(super) fn parse_list_destructure_pattern(&mut self) -> Pattern {
+        self.parse_list_pattern_with(true)
+    }
+
+    fn parse_list_pattern_with(&mut self, allow_rest: bool) -> Pattern {
+        let start = self
+            .expect(&TokenKind::ListOpen, "Expected '#('")
+            .map_or_else(|| self.current_token().span(), |t: Token| t.span());
+
+        let mut elements = Vec::new();
+        let mut tail = None;
+        let mut rest = None;
+
+        if !self.check(&TokenKind::RightParen) {
+            loop {
+                if self.check(&TokenKind::Ellipsis) {
+                    let rest_pattern = self.parse_rest_pattern();
+                    if allow_rest {
+                        rest = Some(Box::new(rest_pattern));
+                    } else {
+                        // `...rest` is the array-destructuring rest form; a
+                        // `match:` list pattern takes its tail with `|`.
+                        self.diagnostics.push(Diagnostic::error(
+                            "a `#( ... )` list pattern takes its tail with `|`, not `...`: write `#(a | rest)`",
+                            rest_pattern.span(),
+                        ));
+                        tail = Some(Box::new(Pattern::Wildcard(rest_pattern.span())));
+                    }
+                    break;
+                }
+                if self.check(&TokenKind::Pipe) {
+                    let span = self.current_token().span();
+                    let message = if elements.is_empty() {
+                        "a `#( ... | tail)` list pattern needs at least one element before `|`"
+                    } else {
+                        "unexpected `,` before `|` in a list pattern: write `#(a, b | tail)`"
+                    };
+                    self.diagnostics.push(Diagnostic::error(message, span));
+                } else {
+                    elements.push(self.parse_pattern());
+                }
+                if self.match_token(&TokenKind::Pipe) {
+                    tail = Some(Box::new(self.parse_pattern()));
+                    break;
+                }
+                if !self.match_binary_selector(",") || self.check(&TokenKind::RightParen) {
+                    break; // end of elements, or a trailing comma
+                }
+            }
+        }
+
+        let end = self
+            .expect(
+                &TokenKind::RightParen,
+                "Expected ')' to close the list pattern",
+            )
+            .map_or(start, |t: Token| t.span());
+        let span = start.merge(end);
+
+        if rest.is_some() {
+            return Pattern::Array {
+                elements,
+                rest,
+                list_syntax: true,
+                span,
+            };
+        }
+        Pattern::List {
+            elements,
+            tail,
+            span,
+        }
+    }
+
     /// Parses a rest pattern: `...identifier` or `..._`
     fn parse_rest_pattern(&mut self) -> Pattern {
         let ellipsis_span = self
@@ -503,7 +614,12 @@ impl Parser {
         match self.current_kind() {
             TokenKind::Identifier(name) if name.as_str() == "_" => {
                 let span = self.advance().span();
-                Pattern::Wildcard(span)
+                if matches!(self.current_kind(), TokenKind::DoubleColon) {
+                    // `_ :: ClassName` (BT-5294): a type test that binds nothing.
+                    self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
+                } else {
+                    Pattern::Wildcard(span)
+                }
             }
             TokenKind::Identifier(_) => {
                 let token = self.advance();
@@ -511,7 +627,7 @@ impl Parser {
                 let TokenKind::Identifier(name) = token.into_kind() else {
                     unreachable!()
                 };
-                Pattern::Variable(Identifier::new(name, span))
+                self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
             }
             TokenKind::String(_)
             | TokenKind::Integer(_)
@@ -561,18 +677,65 @@ impl Parser {
         }
     }
 
+    /// Reports an optional map key (ADR 0155) anywhere below the top of a
+    /// whole `match:` arm pattern or destructuring target: a nested map has
+    /// no variable for the `maps:get/3` lowering to read.
+    pub(super) fn reject_nested_optional_keys(&mut self, pattern: &Pattern) {
+        fn nested(pattern: &Pattern, top: bool, out: &mut Vec<Span>) {
+            let children: Vec<&Pattern> = match pattern {
+                Pattern::Map { pairs, .. } => {
+                    if !top {
+                        out.extend(pairs.iter().filter_map(|p| p.optional));
+                    }
+                    pairs.iter().map(|p| &p.value).collect()
+                }
+                Pattern::Tuple { elements, .. } => elements.iter().collect(),
+                Pattern::List { elements, tail, .. } => {
+                    elements.iter().chain(tail.as_deref()).collect()
+                }
+                Pattern::Array { elements, rest, .. } => {
+                    elements.iter().chain(rest.as_deref()).collect()
+                }
+                Pattern::Constructor { keywords, .. } => keywords.iter().map(|(_, b)| b).collect(),
+                Pattern::Binary { .. }
+                | Pattern::Type { .. }
+                | Pattern::Wildcard(_)
+                | Pattern::Literal(..)
+                | Pattern::Nil(_)
+                | Pattern::Variable(_) => Vec::new(),
+            };
+            for child in children {
+                nested(child, false, out);
+            }
+        }
+        let mut spans = Vec::new();
+        nested(pattern, true, &mut spans);
+        for span in spans {
+            self.diagnostics.push(Diagnostic::error(
+                "optional keys are supported only in a top-level map pattern",
+                span,
+            ));
+        }
+    }
+
     /// Parses a map destructuring pattern: `#{key => value, ...}`
     ///
     /// Keys must be symbol literals (`#key`) or string literals (`"key"`).
     /// Bare lowercase identifiers are a compile error; use `#key` instead.
-    /// Values may be variable identifiers, `_` wildcards, or literals (for equality
-    /// matching in `match:` arms).
+    /// Values may be variable identifiers, `_` wildcards, type patterns, or
+    /// literals (for equality matching in `match:` arms).
+    ///
+    /// A key may be marked optional with a leading `?` and given a constant
+    /// default with a trailing `= literal` (ADR 0155):
+    /// `#{#id => id, ?#port => port = 80}`.
     fn parse_map_pattern(&mut self) -> Pattern {
         let start = self
             .expect(&TokenKind::MapOpen, "Expected '#{'")
             .map_or_else(|| self.current_token().span(), |t: Token| t.span());
 
-        let mut pairs = Vec::new();
+        let mut pairs: Vec<MapPatternPair> = Vec::new();
+        // The `?` split off a `,?` separator, applied to the next pair.
+        let mut pending_optional: Option<Span> = None;
 
         if !self.check(&TokenKind::RightBrace) {
             loop {
@@ -580,6 +743,10 @@ impl Parser {
                     break;
                 }
                 let pair_start = self.current_token().span();
+                let optional = pending_optional.take().or_else(|| {
+                    matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == "?")
+                        .then(|| self.advance().span())
+                });
                 let key_opt = self.parse_map_pattern_key();
 
                 if !matches!(self.current_kind(), TokenKind::FatArrow) {
@@ -593,25 +760,47 @@ impl Parser {
                 self.advance(); // consume '=>'
 
                 let value = self.parse_map_pattern_value();
+                let default = self.parse_map_pattern_default();
+                if let Some(question) = optional {
+                    self.check_optional_map_value(&value, default.as_ref(), question);
+                } else if let Some((_, default_span)) = &default {
+                    self.diagnostics.push(
+                        Diagnostic::error("only an optional key can have a default", *default_span)
+                            .with_hint("mark the key optional with `?`, e.g. `?#k => v = 0`"),
+                    );
+                }
                 // Only push the pair if the key was valid; skip error-recovery pairs
                 // so downstream passes don't see a synthetic `#_` lookup key.
                 if let Some(key) = key_opt {
-                    let pair_span = pair_start.merge(value.span());
+                    let end = default.as_ref().map_or(value.span(), |(_, sp)| *sp);
+                    let pair_span = optional.unwrap_or(pair_start).merge(end);
+                    self.check_mixed_optional_duplicate(
+                        &pairs,
+                        &key,
+                        optional.is_some(),
+                        pair_span,
+                    );
                     pairs.push(MapPatternPair {
                         key,
                         value,
+                        optional,
+                        default,
                         span: pair_span,
                     });
                 }
 
-                if matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == ",")
-                {
-                    self.advance();
-                    if self.check(&TokenKind::RightBrace) {
-                        break; // trailing comma
+                match self.current_kind() {
+                    TokenKind::BinarySelector(s) if s.as_str() == "," => {
+                        self.advance();
+                        if self.check(&TokenKind::RightBrace) {
+                            break; // trailing comma
+                        }
                     }
-                } else {
-                    break;
+                    // `,?` lexes as one binary selector: split off the `?`.
+                    TokenKind::BinarySelector(s) if s.as_str() == ",?" => {
+                        pending_optional = Some(self.advance().span());
+                    }
+                    _ => break,
                 }
             }
         }
@@ -626,13 +815,187 @@ impl Parser {
         }
     }
 
+    /// Parses the `= default` after an optional map-pattern value (ADR 0155),
+    /// if there is one. A default is a scalar constant: a number (negative
+    /// too), string, symbol, character, `nil`, `true`, `false`, `#()` or
+    /// `#{}`. Anything else is reported and skipped up to the next `,` / `}`.
+    fn parse_map_pattern_default(&mut self) -> Option<(MapPatternDefault, Span)> {
+        let negative = match self.current_kind() {
+            TokenKind::BinarySelector(s) if s.as_str() == "=" => false,
+            // `=-1` lexes `=-` as one binary selector: split off the `-`.
+            TokenKind::BinarySelector(s) if s.as_str() == "=-" => true,
+            _ => return None,
+        };
+        let eq_span = self.advance().span();
+        let negative = negative
+            || (matches!(self.current_kind(), TokenKind::BinarySelector(s) if s.as_str() == "-")
+                && matches!(
+                    self.peek_kind(),
+                    Some(TokenKind::Integer(_) | TokenKind::Float(_))
+                )
+                && {
+                    self.advance();
+                    true
+                });
+        let value_span = self.current_token().span();
+        let parsed = match self.current_kind() {
+            TokenKind::Integer(_) | TokenKind::Float(_) => {
+                let expr = self.parse_literal();
+                match expr {
+                    Expression::Literal(lit, span) => Some((
+                        MapPatternDefault::Literal(if negative { lit.negated() } else { lit }),
+                        span,
+                    )),
+                    _ => None,
+                }
+            }
+            _ if negative => None,
+            TokenKind::String(_) | TokenKind::Symbol(_) | TokenKind::Character(_) => {
+                match self.parse_literal() {
+                    Expression::Literal(lit, span) => Some((MapPatternDefault::Literal(lit), span)),
+                    _ => None,
+                }
+            }
+            TokenKind::Identifier(name)
+                if matches!(name.as_str(), "nil" | "true" | "false")
+                    && Self::ends_map_pattern_entry(self.peek_kind()) =>
+            {
+                let default = match name.as_str() {
+                    "nil" => MapPatternDefault::Nil,
+                    "true" => MapPatternDefault::True,
+                    _ => MapPatternDefault::False,
+                };
+                Some((default, self.advance().span()))
+            }
+            TokenKind::ListOpen if matches!(self.peek_kind(), Some(TokenKind::RightParen)) => {
+                self.advance();
+                let end = self.advance().span();
+                Some((
+                    MapPatternDefault::Literal(Literal::List(Vec::new())),
+                    value_span.merge(end),
+                ))
+            }
+            TokenKind::MapOpen if matches!(self.peek_kind(), Some(TokenKind::RightBrace)) => {
+                self.advance();
+                let end = self.advance().span();
+                Some((MapPatternDefault::EmptyMap, value_span.merge(end)))
+            }
+            _ => None,
+        };
+        let parsed = parsed.filter(|_| Self::ends_map_pattern_entry(Some(self.current_kind())));
+        if let Some((default, span)) = parsed {
+            return Some((default, if negative { eq_span.merge(span) } else { span }));
+        }
+        let bad = self.skip_to_map_pattern_entry_end(value_span);
+        self.diagnostics.push(
+            Diagnostic::error("the default of an optional key must be a literal", bad).with_hint(
+                "use a number, string, symbol, character, nil, true, false, #() or #{}; \
+                 for a computed default, bind the key without one and use `ifNil:`",
+            ),
+        );
+        None
+    }
+
+    /// Whether `kind` can follow a complete map-pattern entry.
+    fn ends_map_pattern_entry(kind: Option<&TokenKind>) -> bool {
+        matches!(kind, None | Some(TokenKind::RightBrace | TokenKind::Eof))
+            || matches!(kind, Some(TokenKind::BinarySelector(s)) if s.as_str() == "," || s.as_str() == ",?")
+    }
+
+    /// Skips tokens up to the next top-level `,`, `,?` or `}` of the enclosing
+    /// map pattern, and answers the span skipped (at least `from`).
+    fn skip_to_map_pattern_entry_end(&mut self, from: Span) -> Span {
+        let mut span = from;
+        let mut depth: usize = 0;
+        loop {
+            let kind = self.current_kind();
+            if depth == 0 && Self::ends_map_pattern_entry(Some(kind)) || self.is_at_end() {
+                return span;
+            }
+            match kind {
+                TokenKind::LeftBrace
+                | TokenKind::MapOpen
+                | TokenKind::ArrayOpen
+                | TokenKind::ListOpen
+                | TokenKind::LeftBracket
+                | TokenKind::LeftParen => depth += 1,
+                TokenKind::RightBrace | TokenKind::RightBracket | TokenKind::RightParen => {
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+            span = span.merge(self.advance().span());
+        }
+    }
+
+    /// Reports an optional key's value that is not a binding (ADR 0155): a
+    /// literal is an error, a bare `_` tests nothing (warning), and a
+    /// default needs a name to bind.
+    fn check_optional_map_value(
+        &mut self,
+        value: &Pattern,
+        default: Option<&(MapPatternDefault, Span)>,
+        question: Span,
+    ) {
+        match value {
+            Pattern::Variable(_) => {}
+            Pattern::Type { binding, .. } if binding.name != "_" => {}
+            Pattern::Type { .. } => {
+                if let Some((_, span)) = default {
+                    self.diagnostics.push(Diagnostic::error(
+                        "a default needs a name to bind; `_ :: T` binds nothing",
+                        *span,
+                    ));
+                }
+            }
+            Pattern::Wildcard(span) => {
+                self.diagnostics.push(
+                    Diagnostic::warning(
+                        "an optional key bound to `_` has no effect",
+                        question.merge(*span),
+                    )
+                    .with_hint("remove the entry"),
+                );
+            }
+            other => {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        "an optional key must bind a variable or a type pattern, not a literal",
+                        other.span(),
+                    )
+                    .with_hint("match the key as required, or bind it and compare"),
+                );
+            }
+        }
+    }
+
+    /// Reports a key that is both required and optional in one map pattern.
+    fn check_mixed_optional_duplicate(
+        &mut self,
+        pairs: &[MapPatternPair],
+        key: &MapPatternKey,
+        optional: bool,
+        span: Span,
+    ) {
+        if pairs
+            .iter()
+            .any(|p| &p.key == key && p.is_optional() != optional)
+        {
+            self.diagnostics.push(Diagnostic::error(
+                "a key cannot be both required and optional in one map pattern",
+                span,
+            ));
+        }
+    }
+
     /// Parses a constructor pattern: `UpperCaseIdent keyword: binding ...`
     ///
     /// Example: `Result ok: v`, `Result error: _`, `Result ok: 42`
     ///
     /// The class identifier must start with an uppercase letter. Each `keyword: binding`
-    /// pair names one constructor argument. The binding is a simple variable, wildcard,
-    /// or literal — not an arbitrary expression.
+    /// pair names one constructor argument. The binding is a variable, wildcard,
+    /// literal, or a nested tuple / map pattern — not an
+    /// arbitrary expression.
     fn parse_constructor_pattern(&mut self) -> Pattern {
         let class_token = self.advance(); // consume uppercase class identifier
         let start = class_token.span();
@@ -654,6 +1017,14 @@ impl Parser {
             let kw_span = self.current_token().span();
             self.advance(); // consume keyword
             let binding = self.parse_constructor_binding();
+            if let Some(bad) = Self::unsupported_nested_pattern(&binding) {
+                self.diagnostics.push(Diagnostic::error(
+                    "array and binary patterns cannot be nested inside a constructor pattern \
+                     (bind the value and destructure it in the arm body instead)"
+                        .to_string(),
+                    bad,
+                ));
+            }
             end_span = binding.span();
             keywords.push((Identifier::new(kw_name, kw_span), binding));
         }
@@ -675,10 +1046,26 @@ impl Parser {
         }
     }
 
+    /// Span of the first array/binary sub-pattern nested anywhere inside a
+    /// constructor binding (codegen cannot lower these inside a composite
+    /// native pattern), or `None`.
+    fn unsupported_nested_pattern(pattern: &Pattern) -> Option<Span> {
+        match pattern {
+            Pattern::Array { span, .. } | Pattern::Binary { span, .. } => Some(*span),
+            Pattern::Tuple { elements, .. } => {
+                elements.iter().find_map(Self::unsupported_nested_pattern)
+            }
+            Pattern::Map { pairs, .. } => pairs
+                .iter()
+                .find_map(|p| Self::unsupported_nested_pattern(&p.value)),
+            _ => None,
+        }
+    }
+
     /// Parses the binding position of a constructor pattern argument.
     ///
     /// Accepts: wildcard `_`, variable identifier, `nil` (the `Pattern::Nil`
-    /// literal), or a literal (integer, float, string, symbol, or
+    /// literal), a nested tuple `{...}` or map `#{...}` pattern (BT-5277), or a literal (integer, float, string, symbol, or
     /// negative number like `-1`). Bare `true`/`false` are rejected with a
     /// diagnostic rather than parsed as a variable binding — see
     /// the dedicated match arm below for why. A trailing `:: ClassName` on
@@ -687,7 +1074,13 @@ impl Parser {
     fn parse_constructor_binding(&mut self) -> Pattern {
         match self.current_kind() {
             TokenKind::Identifier(name) if name.as_str() == "_" => {
-                Pattern::Wildcard(self.advance().span())
+                // `Result ok: _ :: T` (BT-5294) is a type test binding nothing.
+                let span = self.advance().span();
+                if matches!(self.current_kind(), TokenKind::DoubleColon) {
+                    self.finish_variable_or_type_pattern(Identifier::new("_", span), span)
+                } else {
+                    Pattern::Wildcard(span)
+                }
             }
             // `nil` binding: mirrors `parse_pattern`'s top-level
             // `nil` handling — `nil` is a reserved identifier, not a plain
@@ -696,9 +1089,8 @@ impl Parser {
             // that matches unconditionally.
             //
             // A trailing `:: ClassName` (e.g. `nil :: SomeClass`) is
-            // consumed and rejected here too — type patterns aren't supported nested
-            // inside a constructor pattern at all (see `generate_pattern`'s
-            // `Pattern::Type` codegen restriction), but leaving `::
+            // consumed and rejected here too — `nil` already fully
+            // determines the match, and leaving `::
             // ClassName` unconsumed would desync the constructor-pattern
             // keyword loop and cascade into a second "Expected '->' after
             // pattern" diagnostic, exactly like the `true`/`false` and
@@ -722,11 +1114,8 @@ impl Parser {
             // arm below would silently parse `Result ok: true` as
             // `Pattern::Variable(Identifier{name: "true"})` — an
             // unconditional catch-all that matches *any* wrapped value, not
-            // a boolean-literal test. Unlike the top-level fix, the
-            // diagnostic here can't point at `x :: True`/`x :: False`
-            // (`Pattern::Type` has no codegen when nested inside a
-            // constructor pattern — see `generate_pattern`), so it points at
-            // the guard-clause idiom instead, which is already supported
+            // a boolean-literal test. The diagnostic points at the
+            // guard-clause idiom (`x :: True` also works, BT-5294), which is supported
             // (`Result ok: v when: [v =:= true]`) — spelled with the
             // explicit `=:=` (strict equality, per
             // `docs/beamtalk-language-features.md`'s Equality section)
@@ -762,45 +1151,38 @@ impl Parser {
                 ));
                 Pattern::Wildcard(bad_span)
             }
-            // Variable binding: a trailing `:: ClassName` is not
-            // supported in constructor-binding position (`Pattern::Type`
-            // has no codegen when nested inside a constructor pattern — see
-            // `generate_pattern`), but leaving it unconsumed would desync
-            // the constructor-pattern keyword loop (`::` isn't a `Keyword`
-            // token) and cascade into a generic "Expected '->' after
-            // pattern" error. Consumed and rejected here with a single
-            // targeted diagnostic instead, mirroring `parse_pattern`'s
-            // `nil ::`/`true ::`/`false ::` consume-and-reject handling.
+            // Variable binding, or a type pattern `Result ok: n :: Integer`
+            // (BT-5294): a runtime class test of the wrapped value, lowered
+            // after the constructor shape matches.
             TokenKind::Identifier(_) => {
                 let token = self.advance();
                 let span = token.span();
                 let TokenKind::Identifier(name) = token.into_kind() else {
                     unreachable!()
                 };
-                if matches!(self.current_kind(), TokenKind::DoubleColon) {
-                    let double_colon_span = self.advance().span(); // consume '::'
-                    let tail_span = self.consume_type_pattern_tail();
-                    let full_span = span.merge(tail_span.unwrap_or(double_colon_span));
-                    self.diagnostics.push(Diagnostic::error(
-                        "type annotations are not supported in a constructor pattern binding position ('x :: ClassName' is not allowed here; bind the variable and test its type in a guard clause instead, e.g. 'Result ok: v when: [v :: ClassName]')",
-                        full_span,
-                    ));
-                    Pattern::Wildcard(full_span)
-                } else {
-                    Pattern::Variable(Identifier::new(name, span))
-                }
+                self.finish_variable_or_type_pattern(Identifier::new(name, span), span)
             }
+            // Nested destructuring patterns (BT-5277): `Result ok: {a, b}`,
+            // `Result ok: #{#k => v}`. These are self-delimiting, so they
+            // cannot swallow the next constructor keyword or the arm's `->`.
+            // Array (`#[...]`) and binary (`<<...>>`) sub-patterns are not
+            // accepted: codegen cannot lower them inside a composite native
+            // pattern (see `generate_pattern`), so reject them here.
+            //
+            // Literals and nested tuple/map patterns:
             TokenKind::Integer(_)
             | TokenKind::Float(_)
             | TokenKind::String(_)
             | TokenKind::Character(_)
-            | TokenKind::Symbol(_) => self.parse_pattern(),
+            | TokenKind::Symbol(_)
+            | TokenKind::LeftBrace
+            | TokenKind::MapOpen => self.parse_pattern(),
             // Negative numeric literals: `-1`, `-3.14`
             TokenKind::BinarySelector(op) if op.as_str() == "-" => self.parse_pattern(),
             _ => {
                 let span = self.current_token().span();
                 self.diagnostics.push(Diagnostic::error(
-                    "Expected variable, '_', or literal after constructor keyword".to_string(),
+                    "Expected variable, '_', literal, or '{...}' or '#{...}' pattern after constructor keyword".to_string(),
                     span,
                 ));
                 Pattern::Wildcard(span)

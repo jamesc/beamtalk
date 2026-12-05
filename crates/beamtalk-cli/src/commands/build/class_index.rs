@@ -98,7 +98,8 @@ pub(crate) struct ClassIndexResult {
 ///
 /// Computes module names for all source files, builds the class-to-module and
 /// class-to-superclass indexes, merges dependency class indexes, and validates
-/// stdlib reservation violations.
+/// stdlib reservation violations and project-vs-dependency class name clashes
+/// (BT-5786).
 #[allow(clippy::too_many_lines)] // linear merge pipeline (source + N deps); the surface-hash step is split out
 pub(crate) fn build_class_index(
     env: &BuildEnvironment,
@@ -197,6 +198,8 @@ pub(crate) fn build_class_index(
             // BT-5074: first wins, project first. `collect_all_class_infos`
             // below lists the project's infos before the dependencies', so the
             // index and the infos agree on which same-named class is seen first.
+            // In a package build a project/dependency clash is then rejected
+            // outright (`check_project_dependency_collisions`, BT-5786).
             class_module_index
                 .entry(class_name.clone())
                 .or_insert_with(|| module_name.clone());
@@ -221,6 +224,16 @@ pub(crate) fn build_class_index(
     // Dependencies must not export classes with stdlib-reserved names.
     if !dep_registry.is_empty() && !options.stdlib_mode {
         check_stdlib_reservations(&dep_registry)?;
+        // BT-5786: nor with the project's own class names — at runtime one
+        // would silently replace the other.
+        if let Some(pkg) = pkg_manifest {
+            check_project_dependency_collisions(
+                env,
+                &pkg.name,
+                &project_class_module_index,
+                &dep_registry,
+            )?;
+        }
     }
 
     // Same-package cross-file protocol and type-alias
@@ -515,14 +528,63 @@ fn check_stdlib_reservations(
         dep_registry,
         &mut reservation_diags,
     );
-    if reservation_diags.is_empty() {
+    bail_on_package_errors(&reservation_diags)
+}
+
+/// BT-5786: check that no project class shares its name with a dependency's
+/// class, naming the project file that declares it.
+///
+/// `project_class_module_index` maps each project class to the module of the
+/// file that declares it; the file is the source whose module name matches.
+fn check_project_dependency_collisions(
+    env: &BuildEnvironment,
+    pkg_name: &str,
+    project_class_module_index: &HashMap<String, String>,
+    dep_registry: &beamtalk_core::semantic_analysis::DependencyRegistry,
+) -> Result<()> {
+    let clashing: Vec<(&str, &str)> = project_class_module_index
+        .iter()
+        .filter(|(class_name, _)| dep_registry.lookup(class_name).is_some())
+        .map(|(class_name, module)| (class_name.as_str(), module.as_str()))
+        .collect();
+    if clashing.is_empty() {
         return Ok(());
     }
-    let has_errors = reservation_diags
+    let file_of_module: HashMap<String, String> = env
+        .source_files
+        .iter()
+        .filter_map(|file| {
+            let module =
+                super::sources::package_module_name(file, env.source_root.as_deref(), pkg_name)
+                    .ok()?;
+            let shown = file.strip_prefix(&env.project_root).unwrap_or(file);
+            Some((module, shown.to_string()))
+        })
+        .collect();
+    let own_classes: Vec<(&str, &str)> = clashing
+        .into_iter()
+        .map(|(class_name, module)| {
+            let declared_in = file_of_module.get(module).map_or(module, String::as_str);
+            (class_name, declared_in)
+        })
+        .collect();
+    let mut diags = Vec::new();
+    beamtalk_core::semantic_analysis::check_project_dependency_collisions(
+        own_classes,
+        dep_registry,
+        &mut diags,
+    );
+    bail_on_package_errors(&diags)
+}
+
+/// Fail the build with every error-severity package-level diagnostic (no
+/// source span: the clash is between packages, not at a point in one file).
+fn bail_on_package_errors(diags: &[beamtalk_core::source_analysis::Diagnostic]) -> Result<()> {
+    let has_errors = diags
         .iter()
         .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error);
     if has_errors {
-        let messages: Vec<String> = reservation_diags
+        let messages: Vec<String> = diags
             .iter()
             .filter(|d| d.severity == beamtalk_core::source_analysis::Severity::Error)
             .map(|d| {
@@ -918,7 +980,7 @@ fn collect_project_protocol_and_alias_infos(
         // Full ASTs of carried protocols only (ADR 0127 §10a;
         // BT-3591) — a protocol with no provisions has nothing for
         // `trait_expansion::expand_module` to flatten, and `ProtocolInfo`
-        // above already carries everything conformance/`extending:`
+        // above already carries everything conformance
         // resolution needs for it.
         for protocol in module
             .protocols

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as WsModule from "ws";
@@ -182,6 +183,12 @@ export const WORKSPACE_CLIENT_SURFACE = "vscode";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const RECONNECT_JITTER_MS = 500;
+/**
+ * Failed identity checks in a row retried before giving up (BT-5731): a
+ * restarted node listens a moment before it rewrites its port file, so a
+ * reconnect in that gap checks against the old nonce.
+ */
+const MAX_IDENTITY_RETRIES = 3;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 // ─── WorkspaceClient ─────────────────────────────────────────────────────────
@@ -220,6 +227,12 @@ export class WorkspaceClient {
 
   /** Reads the node's current identity (its port-file nonce); see `nodeChangedOnLastConnect`. */
   private readonly nodeIdentity: () => string | undefined;
+  /** What the node must prove before the cookie is sent (BT-5731). */
+  private readonly expectedIdentity: () => IdentityExpectation;
+  /** The nonce and challenge of an `identify` awaiting its `identity` reply. */
+  private pendingIdentity: { nonce: string; challenge: string } | null = null;
+  /** Identity checks failed in a row; reset by a completed handshake. */
+  private identityFailures = 0;
   /** The identity seen at the last `connected`; `null` before the first one. */
   private connectedIdentity: string | undefined | null = null;
   private nodeChanged = false;
@@ -233,13 +246,15 @@ export class WorkspaceClient {
     port: number,
     cookie: string,
     wsFactory: WebSocketFactory = defaultWsFactory,
-    nodeIdentity: () => string | undefined = () => undefined
+    nodeIdentity: () => string | undefined = () => undefined,
+    expectedIdentity: () => IdentityExpectation = () => undefined
   ) {
     this.workspaceId = workspaceId;
     this.port = port;
     this.cookie = cookie;
     this.wsFactory = wsFactory;
     this.nodeIdentity = nodeIdentity;
+    this.expectedIdentity = expectedIdentity;
   }
 
   /**
@@ -295,7 +310,18 @@ export class WorkspaceClient {
         return undefined;
       }
     };
-    return new WorkspaceClient(workspaceId, port, cookie, options?.wsFactory, nodeIdentity);
+    // BT-5731: on every (re)connect the node must prove the port file's
+    // current nonce before it gets the cookie, so a dead workspace's reused
+    // port never receives it.
+    const expectedIdentity = () => expectedIdentityFromPortFile(portFile, workspaceId, port);
+    return new WorkspaceClient(
+      workspaceId,
+      port,
+      cookie,
+      options?.wsFactory,
+      nodeIdentity,
+      expectedIdentity
+    );
   }
 
   /**
@@ -728,6 +754,46 @@ export class WorkspaceClient {
     this.ws = ws;
   }
 
+  private _sendAuth(): void {
+    this.ws?.send(
+      JSON.stringify({
+        type: "auth",
+        cookie: this.cookie,
+        client: WORKSPACE_CLIENT_SURFACE,
+        protocol_version: WORKSPACE_PROTOCOL_VERSION,
+      })
+    );
+  }
+
+  /**
+   * The node could not be verified (BT-5731); the cookie was not sent. Retried
+   * on the normal reconnect backoff up to {@link MAX_IDENTITY_RETRIES} times
+   * in a row, then a terminal failure.
+   */
+  private _identityFailed(message: string): void {
+    this.pendingIdentity = null;
+    this.identityFailures++;
+    if (this.identityFailures > MAX_IDENTITY_RETRIES) {
+      this._failAuth(message);
+      return;
+    }
+    this.ws?.close();
+  }
+
+  /** A terminal auth failure: no reconnect (neither the cookie nor the node's identity will change). */
+  private _failAuth(message: string): void {
+    this.authFailed = true;
+    this._rejectAllPending(new Error(`Auth error: ${message}`));
+    for (const h of this.authErrorHandlers) {
+      try {
+        h(message);
+      } catch {
+        // Ignore handler errors to prevent one bad handler blocking others.
+      }
+    }
+    this.ws?.close();
+  }
+
   private _handleMessage(raw: string): void {
     let msg: Record<string, unknown>;
     try {
@@ -736,16 +802,36 @@ export class WorkspaceClient {
       return;
     }
 
-    // Auth challenge — send cookie
+    // Auth challenge — verify the node's identity (BT-5731), then send the cookie
     if (msg.op === "auth-required") {
-      this.ws?.send(
-        JSON.stringify({
-          type: "auth",
-          cookie: this.cookie,
-          client: WORKSPACE_CLIENT_SURFACE,
-          protocol_version: WORKSPACE_PROTOCOL_VERSION,
-        })
-      );
+      this.pendingIdentity = null;
+      const expected = this.expectedIdentity();
+      if (expected !== undefined && "error" in expected) {
+        this._identityFailed(expected.error);
+        return;
+      }
+      if (expected !== undefined) {
+        const challenge = randomBytes(16).toString("hex");
+        this.pendingIdentity = { nonce: expected.nonce, challenge };
+        this.ws?.send(JSON.stringify({ type: "identify", challenge }));
+        return;
+      }
+      this._sendAuth();
+      return;
+    }
+
+    // The node's answer to `identify`: only a proof of the port file's nonce
+    // gets the cookie.
+    if (msg.type === "identity") {
+      const pending = this.pendingIdentity;
+      this.pendingIdentity = null;
+      if (pending === null || msg.proof !== identityProof(pending.nonce, pending.challenge)) {
+        this._identityFailed(
+          "workspace identity check failed: the process on this port did not prove it is the workspace the port file names (a dead workspace's port may have been reused); the cookie was not sent"
+        );
+        return;
+      }
+      this._sendAuth();
       return;
     }
 
@@ -756,17 +842,17 @@ export class WorkspaceClient {
 
     // Auth failure — terminal, do not reconnect (cookie won't change)
     if (msg.type === "auth_error") {
-      this.authFailed = true;
       const message = String(msg.message ?? "unknown");
-      this._rejectAllPending(new Error(`Auth error: ${message}`));
-      for (const h of this.authErrorHandlers) {
-        try {
-          h(message);
-        } catch {
-          // Ignore handler errors to prevent one bad handler blocking others.
-        }
+      if (this.pendingIdentity !== null) {
+        // A node that does not know `identify` (an older toolchain) rejects
+        // it as a bad auth message: say so, as the Rust clients do.
+        this.pendingIdentity = null;
+        this._failAuth(
+          `workspace identity check failed: the workspace rejected it (${message}); it may be running a different beamtalk version — restart it with \`beamtalk workspace stop ${this.workspaceId}\`. The cookie was not sent.`
+        );
+        return;
       }
-      this.ws?.close();
+      this._failAuth(message);
       return;
     }
 
@@ -774,6 +860,7 @@ export class WorkspaceClient {
     if (msg.op === "session-started") {
       this.sessionId = msg.session as string;
       this.reconnectAttempts = 0;
+      this.identityFailures = 0;
       const identity = this.nodeIdentity();
       this.nodeChanged =
         this.connectedIdentity !== null &&
@@ -978,6 +1065,77 @@ function pidAlive(pid: number): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/**
+ * The proof a workspace returns for an `identify` challenge (BT-5188): hex
+ * SHA-256 of `beamtalk-workspace-identity`, the port-file `nonce` and the
+ * `challenge`, newline-separated. The TypeScript twin of the Rust
+ * `handshake::identity_proof` and the Erlang `beamtalk_ws_handler:identity_proof/2`;
+ * all three are pinned to the same vector in
+ * `runtime/apps/beamtalk_workspace/test/fixtures/ws_auth_handshake_wire_corpus.json`.
+ */
+export function identityProof(nonce: string, challenge: string): string {
+  return createHash("sha256")
+    .update(`beamtalk-workspace-identity\n${nonce}\n${challenge}`)
+    .digest("hex");
+}
+
+/**
+ * What the node must prove before it gets the cookie (BT-5731): the port
+ * file's nonce, an error when the workspace cannot be verified (the cookie
+ * is then never sent), or `undefined` for no check.
+ */
+export type IdentityExpectation = { nonce: string } | { error: string } | undefined;
+
+/**
+ * The identity expectation for the workspace `workspaceId` reached on `port`,
+ * read from its port file now — the same rules as the Rust
+ * `handshake::expected_nonce`: the port file must name `port` and carry a nonce.
+ */
+export function expectedIdentityFromPortFile(
+  portFile: string,
+  workspaceId: string,
+  port: number
+): IdentityExpectation {
+  let content: string | null;
+  try {
+    content = fs.readFileSync(portFile, "utf8");
+  } catch {
+    content = null;
+  }
+  return expectedIdentityFromPortFileContent(content, workspaceId, port);
+}
+
+/**
+ * The rule {@link expectedIdentityFromPortFile} applies to a port file's
+ * contents (`null`: no file). Pinned, with the Rust
+ * `handshake::nonce_for_dialled_port`, to
+ * `tests/conformance/expected_nonce_conformance.json`.
+ */
+export function expectedIdentityFromPortFileContent(
+  content: string | null,
+  workspaceId: string,
+  port: number
+): { nonce: string } | { error: string } {
+  const parsed = content === null ? null : parsePortFileContent(content);
+  if (parsed === null || !parsed.ok) {
+    // An unparseable port file counts as none, as in Rust.
+    return {
+      error: `Workspace '${workspaceId}' has no port file (it is not running); the cookie was not sent.`,
+    };
+  }
+  if (parsed.port !== port) {
+    return {
+      error: `Workspace '${workspaceId}' is no longer on port ${port} (its port file names ${parsed.port}); the cookie was not sent.`,
+    };
+  }
+  if (parsed.nonce === undefined) {
+    return {
+      error: `Workspace '${workspaceId}' has no nonce in its port file, so it cannot be verified; the cookie was not sent. Restart it with \`beamtalk workspace stop ${workspaceId}\`.`,
+    };
+  }
+  return { nonce: parsed.nonce };
 }
 
 /** Result of parsing a workspace `port` file: `PORT\nNONCE`, the nonce line optional. */

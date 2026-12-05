@@ -29,6 +29,12 @@ compiler_test_() ->
         {"compile_expression with invalid source returns error", fun compile_expression_error/0},
         {"compile_expression with empty source returns error", fun compile_expression_empty/0},
         {"compile file succeeds", fun compile_file_succeeds/0},
+        {"a tagged-receiver send compiles with no BEAM warnings (BT-5420)",
+            fun compile_file_tagged_send_has_no_beam_warnings/0},
+        {"a provably-Boolean conditional compiles with no BEAM warnings (BT-5590)",
+            fun compile_file_boolean_conditional_has_no_beam_warnings/0},
+        {"every stdlib module compiles with no BEAM shadow warnings (BT-5590)",
+            {timeout, 300, fun stdlib_compiles_with_no_shadow_warnings/0}},
         {"compile file with stdlib mode", fun compile_file_stdlib_mode/0},
         {"compile file with invalid source returns error", fun compile_file_error/0},
         {"compile file with no class returns error", fun compile_file_no_class/0},
@@ -47,7 +53,6 @@ compiler_test_() ->
             fun class_meta_from_core_erlang_reads_real_compile/0},
         {"class_meta_from_core_erlang not_available cases (BT-4285)",
             fun class_meta_from_core_erlang_not_available/0},
-        {"backend defaults to port", fun backend_default_port/0},
         {"multiple compiles on same server", fun multiple_compiles/0},
         {"compile file with default options", fun compile_file_default_options/0},
         {"compile_expression with class definition", fun compile_expression_class_def/0},
@@ -239,18 +244,6 @@ class_meta_from_core_erlang_not_available() ->
         "'__beamtalk_meta'/0 = fun () -> call 'erlang':'self'()\nend\n"
     >>,
     ?assertEqual(not_available, beamtalk_compiler:class_meta_from_core_erlang(NotConstant)).
-
-backend_default_port() ->
-    Original = os:getenv("BEAMTALK_COMPILER"),
-    try
-        os:unsetenv("BEAMTALK_COMPILER"),
-        ?assertEqual(port, beamtalk_compiler_backend:backend())
-    after
-        case Original of
-            false -> ok;
-            Value -> os:putenv("BEAMTALK_COMPILER", Value)
-        end
-    end.
 
 multiple_compiles() ->
     {ok, _, [], _} = beamtalk_compiler:compile_expression(<<"1 + 2">>, <<"m1">>, []),
@@ -617,3 +610,96 @@ load_command_vocabulary_corpus() ->
         "fixtures",
         "compiler_port_command_vocabulary_corpus.json"
     ]).
+
+%% BT-5420: a send to a receiver typed as a tagged-map class (`Node current
+%% name`), and the operator guards, lowered to `case is_map(R) of true -> ...; false -> ...; Other ->
+%% error(case_clause)`. `is_map/1` answers a boolean, so the last clause can
+%% never match and `sys_core_fold` warned on every live compile of such a
+%% class ("no_file: Warning: this clause cannot match ...").
+compile_file_tagged_send_has_no_beam_warnings() ->
+    %% Also the operator guards built on the same boolean type-test `case`:
+    %% a comparison on an untyped receiver, a number receiver against an
+    %% untyped right operand, arithmetic coercion and a `String` comparison.
+    Source = <<
+        "Object subclass: Bt5420Crop\n"
+        "  class grownOn => Node current name\n"
+        "  class gt: x => x > 0\n"
+        "  class lt: x => 3 < x\n"
+        "  class plus: x => 1 + x\n"
+        "  class before: x :: String => x < \"b\"\n"
+    >>,
+    {ok, #{core_erlang := Core}} = beamtalk_compiler:compile(Source, #{}),
+    {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
+    {ok, Forms} = core_parse:parse(Tokens),
+    ?assertMatch(
+        {ok, _, _, []},
+        compile:forms(Forms, [from_core, binary, return_errors, return_warnings])
+    ).
+
+%% BT-5590: a conditional on a provably-Boolean condition (a bare-BIF
+%% comparison, a structural comparison, a Boolean literal) lowered a third
+%% clause that sent the message to a non-Boolean, which `sys_core_fold`
+%% proves can never match. Each form of conditional is covered.
+compile_file_boolean_conditional_has_no_beam_warnings() ->
+    Source = <<
+        "Object subclass: Bt5590Cond\n"
+        "  class abs: x :: Integer => 1 < x ifTrue: [x] ifFalse: [0 - x]\n"
+        "  class lit => 1 < 2 ifTrue: [1]\n"
+        "  class eq: x => x == 1 ifFalse: [2] ifTrue: [3]\n"
+    >>,
+    ?assertEqual([], core_warnings(Source, #{})).
+
+%% BT-5590: every `stdlib/src/*.bt` module compiles with no BEAM warning
+%% (15 modules warned before). The warnings carry no location, so a failure
+%% names the module.
+stdlib_compiles_with_no_shadow_warnings() ->
+    Files = lists:sort(filelib:wildcard(filename:join(stdlib_src_dir(), "*.bt"))),
+    Results = [
+        {filename:basename(F), core_warnings(Source, #{stdlib_mode => true})}
+     || F <- Files,
+        {ok, Source} <- [file:read_file(F)]
+    ],
+    Checked = [{Name, shadow_warnings(Ws)} || {Name, Ws} <- Results, is_list(Ws)],
+    %% A file that does not compile on its own (it needs its package context)
+    %% is skipped, so require that nearly all of them were really checked.
+    ?assert(length(Checked) >= 100),
+    ?assertEqual([], [Entry || {_, [_ | _]} = Entry <- Checked]).
+
+%% Only "this clause cannot match" warnings: other warnings (an ignored
+%% result, say) are not what this sweep guards.
+shadow_warnings(FileWarnings) ->
+    [W || {_File, Ws} <- FileWarnings, {_Loc, _Mod, {nomatch, _}} = W <- Ws].
+
+core_warnings(Source, Options) ->
+    case beamtalk_compiler:compile(Source, Options) of
+        {ok, #{core_erlang := Core}} ->
+            beam_warnings(Core);
+        {ok, _Kind, #{core_erlang := Core}} ->
+            %% e.g. a protocol definition
+            beam_warnings(Core);
+        {error, _} = Error ->
+            Error
+    end.
+
+beam_warnings(Core) ->
+    {ok, Tokens, _} = core_scan:string(binary_to_list(Core)),
+    {ok, Forms} = core_parse:parse(Tokens),
+    {ok, _, _, Warnings} =
+        compile:forms(Forms, [from_core, binary, return_errors, return_warnings]),
+    Warnings.
+
+stdlib_src_dir() ->
+    Here = filename:dirname(code:which(?MODULE)),
+    find_up(Here, filename:join("stdlib", "src")).
+
+find_up(Dir, Rel) ->
+    Candidate = filename:join(Dir, Rel),
+    case filelib:is_dir(Candidate) of
+        true ->
+            Candidate;
+        false ->
+            case filename:dirname(Dir) of
+                Dir -> error(stdlib_src_not_found);
+                Parent -> find_up(Parent, Rel)
+            end
+    end.

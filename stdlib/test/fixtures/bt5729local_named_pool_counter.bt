@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5729: an actor whose `class supervisionSpec` names its child locally
+// (`withName:`) — fixture for dynamic_supervisor_named_child_test.bt.
+
+Actor subclass: Bt5729LocalNamedPoolCounter
+  state: value = 0
+
+  class supervisionSpec -> SupervisionSpec =>
+    ((SupervisionSpec new withActorClass: self) withRestart: self supervisionPolicy) withName: #bt5729LocalPoolChild
+
+  getValue => self.value

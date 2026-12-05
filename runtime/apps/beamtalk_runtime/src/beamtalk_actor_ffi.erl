@@ -414,7 +414,8 @@ unregister(#beamtalk_object{pid = {registered, Name0, Node0}} = Self) when
             ?BT_ACTOR_WIRE_MODULE,
             unregister,
             [Self#beamtalk_object{pid = {registered, Name0}}],
-            ?BT_REMOTE_CALL_TIMEOUT
+            ?BT_REMOTE_CALL_TIMEOUT,
+            fun(Answer) -> Answer =:= ok end
         )
     of
         {ok, ok} ->
@@ -1087,8 +1088,10 @@ ADR 0079: derive a current pid from a `#beamtalk_object{}`
 identity slot. Pid identities pass through unchanged; name-resolving
 proxies (`{registered, Name}`, `{registered, Name, Node}`, `{global, Name}`) resolve
 via `beamtalk_actor_send:resolve_proxy_or_error/2`. Returns a structured
-`no_such_process` error when the name is not currently registered, or
-`node_down` when a node-qualified ref's node is unreachable.
+`no_such_process` error when the name is not currently registered, or, when
+a node-qualified ref's node cannot answer the lookup, `node_down` (the
+connection is gone), `timeout` (no answer in time) or a `runtime_error`
+(any other failure), as `beamtalk_actor_remote:remote_failure_error/4` maps it.
 """.
 -spec proxy_pid(#beamtalk_object{}, atom()) ->
     {ok, pid()} | {error, #beamtalk_error{}}.

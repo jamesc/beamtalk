@@ -20,7 +20,7 @@ use beamtalk_cerl_doc::leaf::fname;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, Identifier, Literal, MapPair, MessageSelector,
-    MethodDefinition, MethodKind, ParameterDefinition,
+    MethodDefinition, ParameterDefinition,
 };
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
@@ -52,7 +52,6 @@ impl CoreErlangGenerator {
         *self.class_method_selectors_mut() = class
             .class_methods
             .iter()
-            .filter(|m| m.kind == MethodKind::Primary)
             .map(|m| m.selector.name().to_string())
             .collect();
 
@@ -67,13 +66,9 @@ impl CoreErlangGenerator {
         let mut docs: Vec<Document<'static>> = Vec::new();
 
         for method in &class.class_methods {
-            if method.kind != MethodKind::Primary {
-                continue;
-            }
-
             let selector_name = method.selector.name();
-            // +1 for the ClassSelf parameter (ADR 0130 §3: class variables
-            // are neither passed in nor returned)
+            // +1 for the ClassSelf parameter (a class has no state of its
+            // own, ADR 0153, so nothing else is passed in or returned)
             let arity = method.selector.arity() + 1;
 
             let (mut frame, param_vars) =
@@ -336,9 +331,9 @@ impl CoreErlangGenerator {
         // The fun body executes at runtime as a class method's own top frame,
         // even when the builder cascade lexically sits inside a block or a
         // loop body: it inherits nothing of the enclosing body's per-body
-        // state (ADR 0133 Phase 3, BT-3911: the block depth, the class-variable
-        // capture of ADR 0130 §5, the loop and branch context, the producer
-        // sites and frames), and the enclosing body gets it back on every
+        // state (ADR 0133 Phase 3, BT-3911: the block depth, the loop and
+        // branch context, the producer sites and frames), and the enclosing
+        // body gets it back on every
         // exit path.
         let mut scope = self.enter_body_scope();
         scope.generate_class_method_fun_in_body_scope(selector, block)
@@ -411,8 +406,8 @@ impl CoreErlangGenerator {
     /// funs (ADR 0130 §3): the bare result, with a
     /// real `NlrCatch` prepended when `needs_nlr` (the token is minted by
     /// [`Self::with_nlr_scope`] before the body lowers, production's real mint
-    /// order) and the whole sequence verified and rendered once. Class variables
-    /// are read and written in place, so nothing is wrapped or returned beside
+    /// order) and the whole sequence verified and rendered once. A class has no
+    /// state of its own (ADR 0153), so nothing is wrapped or returned beside
     /// the result. An empty body returns `ClassSelf`. Clears the current NLR
     /// token on every path.
     pub(in crate::core_erlang) fn class_method_body_doc(
@@ -459,9 +454,8 @@ impl CoreErlangGenerator {
     /// the class-method body pipeline the Actor-pipeline migration explicitly
     /// left as a hand-written `Document` builder).
     ///
-    /// Class methods have no state threading at all: class variables are
-    /// read and written in place in the class process (ADR 0130 §3), so no
-    /// body statement produces a version `Bind`. Every body statement —
+    /// Class methods have no state threading at all: a class has no state of
+    /// its own (ADR 0153), so no body statement produces a version `Bind`. Every body statement —
     /// local-var bindings, destructuring, `^`-returns, class-method
     /// self-sends — is an opaque [`threaded_ir::ThreadedStmt::Statement`]
     /// built by the `generate_class_method_*` codegen calls below.
@@ -488,8 +482,8 @@ impl CoreErlangGenerator {
 
                 // BT-5031: no unwrap here, unlike the actor and value-type
                 // walkers, because nothing in a class-method body is classified by a
-                // paren-sensitive predicate: class variables are written in place
-                // (ADR 0130), so a parenthesised `(self.count := ...)` loses nothing,
+                // paren-sensitive predicate: a class has no slots to write
+                // (ADR 0153), so a parenthesised `(self.count := ...)` loses nothing,
                 // and the only classification is the local-threading producer check
                 // below, which unwraps (`lower_root_statement_with_producer_in_place`).
                 // `paren_statement_walkers_test.bt` pins the four shapes here.
@@ -720,8 +714,8 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         // The same classification a value-type method body uses
         // (`classify_vt_body_expr`), so the two cannot drift on which
-        // predicate wins. A class method has no `Self` fields to thread: a
-        // class-variable write is an in-place `put` (ADR 0130), so the kinds
+        // predicate wins. A class method has no `Self` fields to thread (a
+        // class has no slots, ADR 0153), so the kinds
         // that exist only for `Self` field threading are plain statements here.
         match self.classify_vt_body_expr(expr) {
             VtBodyExprKind::LocalAssignment => self.generate_class_method_local_var_binding(expr),

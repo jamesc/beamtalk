@@ -1,0 +1,32 @@
+# Nextest profiles. The default profile only bounds one test (below); `coverage` is selected
+# by coverage.yml's coverage-rust leg (NEXTEST_PROFILE, because
+# `cargo llvm-cov` owns the `--profile` flag) and writes a JUnit report whose
+# per-binary times the leg prints in its job summary (BT-5356).
+
+[profile.coverage.junit]
+path = "junit.xml"
+
+# BT-5648: the live-workspace MCP flush test boots a workspace and runs for
+# about two minutes. If it ever hangs, fail it by name after 10 minutes
+# rather than let it use up the platform-check leg's step timeout.
+[[profile.default.overrides]]
+filter = 'test(/bt_5648$/)'
+slow-timeout = { period = "120s", terminate-after = 5 }
+
+# BT-5739: the macOS platform-check leg intermittently hung with nextest silent
+# until the 45-minute step timeout, so the hung test was never named. Warn every
+# 60s and terminate any test still running after 10 minutes (a terminated test
+# is a failure: `on-timeout` defaults to "fail"; no retries are configured), so
+# a hang is reported as a named TIMEOUT failure. Scoped to the non-Linux legs
+# (Linux's slow tiers have their own limits); the more specific BT-5648
+# override above takes precedence for its test.
+[[profile.default.overrides]]
+platform = { host = 'cfg(not(target_os = "linux"))' }
+slow-timeout = { period = "60s", terminate-after = 10, on-timeout = "fail" }
+
+# BT-5771: ci-platforms.yml's platform-check legs select this profile
+# (NEXTEST_PROFILE) for a JUnit report, whose slowest binaries and tests the leg
+# prints in its job summary. Everything else, the default profile's overrides
+# above included, is inherited from `default`.
+[profile.platform.junit]
+path = "junit.xml"

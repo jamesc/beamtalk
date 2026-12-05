@@ -37,6 +37,12 @@ struct PortProcess {
 
 impl PortProcess {
     fn start() -> Self {
+        Self::start_stalled(Duration::ZERO)
+    }
+
+    /// Start a port whose events are not read for `stall`: its stdout pipe
+    /// fills, so its sends block as they would under BEAM backpressure.
+    fn start_stalled(stall: Duration) -> Self {
         let mut process = Command::new(exec_binary())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -47,6 +53,8 @@ impl PortProcess {
         let mut stdout = process.stdout.take().expect("stdout");
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
+            // sleep: models a backpressured BEAM that reads nothing for `stall`.
+            thread::sleep(stall);
             while let Ok(Some(packet)) = etf::read_packet(&mut stdout) {
                 let term = Term::decode(io::Cursor::new(packet)).expect("decode event");
                 if tx.send(term).is_err() {
@@ -224,6 +232,47 @@ fn every_write_is_answered_and_the_overflowing_one_gets_the_error() {
     port.wait_for_exit(1);
 }
 
+// ── BT-5269: the writer thread reports each queued write ────────
+
+/// A queued write that reaches the pipe is reported `stdin_written`, after
+/// its `stdin_queued`. The child is this binary's own `--cat` mode, so the
+/// test runs on every platform.
+#[test]
+fn a_write_the_child_takes_is_reported_written() {
+    let mut port = PortProcess::start();
+    port.send(&spawn(1, &exec_binary(), strs(&["--cat"])));
+    port.send(&write_stdin(1, b"hello\n"));
+    port.wait_for("stdin_queued", |e| is_event(e, "stdin_queued", 1));
+    port.wait_for("stdin_written", |e| is_event(e, "stdin_written", 1));
+    port.send(&command("close_stdin", 1, vec![]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert_eq!(port.output("stdout", 1), b"hello\n");
+}
+
+/// Before BT-5269 a queued write whose child had closed its stdin was lost
+/// with no event: only the next write got an `error`.
+#[cfg(unix)]
+#[test]
+fn a_queued_write_whose_child_closed_stdin_is_reported_failed() {
+    let mut port = PortProcess::start();
+    port.send(&spawn(
+        1,
+        "/bin/sh",
+        strs(&["-c", "exec 0<&-; echo closed; exec sleep 300"]),
+    ));
+    port.wait_for("stdout", |e| is_event(e, "stdout", 1));
+    port.send(&write_stdin(1, b"lost\n"));
+    port.wait_for("stdin_queued", |e| is_event(e, "stdin_queued", 1));
+    let failed = port.wait_for("stdin_failed", |e| {
+        is_event(e, "stdin_failed", 1) || is_event(e, "stdin_written", 1)
+    });
+    assert!(is_event(&failed, "stdin_failed", 1), "{failed:?}");
+    let reason = term_to_string(payload(&failed)).expect("reason is a binary");
+    assert!(reason.contains("no longer reads"), "{reason}");
+    port.send(&command("kill", 1, vec![]));
+    port.wait_for_exit(1);
+}
+
 // ── BT-5195 item 1: a grandchild holding the pipes ──────────────
 
 /// Before BT-5195 `exit` waited for the pipes to close, which a background
@@ -243,6 +292,29 @@ fn exit_arrives_while_a_grandchild_holds_the_pipes() {
     // Its group is still killable through the port.
     port.send(&command("kill", 1, vec![]));
     support::wait_until_gone(grandchild);
+}
+
+/// BT-5774: the idle clock must not run while a reader is blocked sending
+/// output to a backpressured port. The child writes more than the port's
+/// stdout pipe holds and exits at once; nothing reads the port for longer
+/// than the drain grace. Before the fix `exit` was sent once the reader had
+/// been blocked for the grace, and the rest of the output was dropped.
+#[cfg(unix)]
+#[test]
+fn exit_waits_for_a_reader_blocked_by_backpressure() {
+    const BYTES: usize = 100 * 1024;
+    let mut port = PortProcess::start_stalled(Duration::from_secs(5));
+    port.send(&spawn(
+        1,
+        "/bin/sh",
+        strs(&["-c", &format!("head -c {BYTES} /dev/zero")]),
+    ));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert_eq!(
+        port.output("stdout", 1).len(),
+        BYTES,
+        "every byte of output arrives before exit"
+    );
 }
 
 // ── BT-5195 item 4: children die with the port ──────────────────

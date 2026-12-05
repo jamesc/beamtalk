@@ -32,6 +32,10 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
     encode_error/2, encode_error/4, encode_error/5
 ]).
 
+-ifdef(TEST).
+-export([print_string_reply_text/1]).
+-endif.
+
 %%% JSON Parsing
 
 -doc "Parse JSON binary into an Erlang term (maps, lists, binaries, etc.).".
@@ -181,10 +185,11 @@ term_to_json(Value) when is_map(Value) ->
                     'printString', [], Value, Value, ClassName
                 )
             of
-                {reply, {beamtalk_string, Bin}, _} when is_binary(Bin) ->
-                    %% BT-4170: `printString` answers a `String` — unwrap it.
-                    beamtalk_transcript_stream:ensure_utf8(Bin);
-                {reply, Result, _} when is_binary(Result) -> Result;
+                {reply, Reply, _} ->
+                    case print_string_reply_text(Reply) of
+                        {ok, Text} -> Text;
+                        error -> beamtalk_runtime_api:print_string(Value)
+                    end;
                 _ ->
                     beamtalk_runtime_api:print_string(Value)
             catch
@@ -394,11 +399,14 @@ actor_label_with_fallback(#beamtalk_object{pid = Pid} = Obj, _Class) when is_pid
             try
                 beamtalk_runtime_api:message_send(Obj, 'printString', [], ?ACTOR_PRINT_TIMEOUT_MS)
             of
-                Result when is_binary(Result) ->
-                    Result;
-                _ ->
-                    %% Non-binary override result — fall back to the canonical label.
-                    beamtalk_runtime_api:process_label(Obj)
+                Reply ->
+                    case print_string_reply_text(Reply) of
+                        {ok, Text} ->
+                            Text;
+                        error ->
+                            %% Non-text override result — fall back to the canonical label.
+                            beamtalk_runtime_api:process_label(Obj)
+                    end
             catch
                 _:_ ->
                     %% Timeout / error / mid-call — degrade to the tuple-derived label.
@@ -409,6 +417,25 @@ actor_label_with_fallback(Obj, _Class) ->
     %% Name-resolving proxy ({registered, Name}) or malformed identity slot:
     %% no live pid to message, so use the tuple-derived label directly.
     beamtalk_runtime_api:process_label(Obj).
+
+-doc """
+The display text of a `printString` reply, shared by the value-object and actor
+paths of `term_to_json/1`.
+
+Since BT-4170 `printString` answers a tagged String (`{beamtalk_string, Bin}`);
+BT-5649 fixed the actor path, which only accepted a bare binary and so always
+showed `Actor(Class, pid)`. A bare binary (a Binary, or a legacy primitive's
+reply) is still accepted. Both go through `ensure_utf8/1`, so non-UTF-8 bytes
+render as Binary print-string text and never reach the JSON encoder raw.
+Any other reply is `error`, and the caller uses its own fallback.
+""".
+-spec print_string_reply_text(term()) -> {ok, binary()} | error.
+print_string_reply_text({beamtalk_string, Bin}) when is_binary(Bin) ->
+    {ok, beamtalk_transcript_stream:ensure_utf8(Bin)};
+print_string_reply_text(Bin) when is_binary(Bin) ->
+    {ok, beamtalk_transcript_stream:ensure_utf8(Bin)};
+print_string_reply_text(_) ->
+    error.
 
 -doc "Liveness probe that treats remote/unreachable pids as not alive (never raises).".
 -spec is_local_process_alive(pid()) -> boolean().

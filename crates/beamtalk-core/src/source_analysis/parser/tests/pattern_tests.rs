@@ -420,9 +420,9 @@ fn parse_constructor_binding_type_annotation_bare_double_colon_rejected_with_sin
         "expected exactly one diagnostic (no cascade), got: {diags:?}"
     );
     assert!(
-        diags[0].message.contains(
-            "type annotations are not supported in a constructor pattern binding position"
-        ),
+        diags[0]
+            .message
+            .contains("Expected a class name after '::'"),
         "unexpected diagnostic message: {:?}",
         diags[0].message
     );
@@ -499,21 +499,11 @@ fn parse_constructor_binding_bare_true_false_recovers_as_wildcard() {
 // ── Constructor binding `x :: ClassName` tail ──────────────────
 
 #[test]
-fn parse_constructor_binding_type_annotation_rejected_with_single_diagnostic() {
+fn parse_constructor_binding_type_annotation_is_a_type_pattern() {
+    // BT-5294: `Result ok: x :: Integer` is a type pattern, not an error.
     let (module, diags) =
-        parse_source("r match: [Result ok: x :: Integer -> x; Result error: _ -> 0]");
-    assert_eq!(
-        diags.len(),
-        1,
-        "expected exactly one diagnostic (no cascade), got: {diags:?}"
-    );
-    assert!(
-        diags[0].message.contains(
-            "type annotations are not supported in a constructor pattern binding position"
-        ),
-        "unexpected diagnostic message: {:?}",
-        diags[0].message
-    );
+        parse_source("r match: [Result ok: x :: Integer -> x; Result error: _ :: Error -> 0]");
+    assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
     let Expression::Match { arms, .. } = &module.expressions[0].expression else {
         panic!("expected Expression::Match");
     };
@@ -524,10 +514,45 @@ fn parse_constructor_binding_type_annotation_rejected_with_single_diagnostic() {
         panic!("expected Pattern::Constructor, got: {:?}", arms[0].pattern);
     };
     assert!(
-        matches!(ok_kw[0].1, Pattern::Wildcard(_)),
-        "expected 'x :: Integer' binding to recover as Pattern::Wildcard, got: {:?}",
+        matches!(&ok_kw[0].1, Pattern::Type { binding, class, .. }
+            if binding.name == "x" && class.name == "Integer"),
+        "got: {:?}",
         ok_kw[0].1
     );
+    let Pattern::Constructor {
+        keywords: err_kw, ..
+    } = &arms[1].pattern
+    else {
+        panic!("expected Pattern::Constructor");
+    };
+    assert!(
+        matches!(&err_kw[0].1, Pattern::Type { binding, class, .. }
+            if binding.name == "_" && class.name == "Error"),
+        "got: {:?}",
+        err_kw[0].1
+    );
+}
+
+#[test]
+fn parse_wildcard_type_pattern_in_tuple_and_top_level() {
+    // BT-5294: `_ :: T` parses at the top level and nested in a tuple.
+    let (module, diags) =
+        parse_source("e match: [_ :: ExitError -> 1; {_, port :: Integer} -> port; _ -> 0]");
+    assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
+    let Expression::Match { arms, .. } = &module.expressions[0].expression else {
+        panic!("expected Expression::Match");
+    };
+    assert!(
+        matches!(&arms[0].pattern, Pattern::Type { binding, class, .. }
+            if binding.name == "_" && class.name == "ExitError"),
+        "got: {:?}",
+        arms[0].pattern
+    );
+    let Pattern::Tuple { elements, .. } = &arms[1].pattern else {
+        panic!("expected tuple");
+    };
+    assert!(matches!(&elements[1], Pattern::Type { .. }));
+    assert!(matches!(&arms[2].pattern, Pattern::Wildcard(_)));
 }
 
 #[test]
@@ -814,5 +839,363 @@ fn parse_type_pattern_unterminated_generic_args_does_not_swallow_rest_of_match()
         "diagnostic span {:?} swallowed too much of the input (len {}), got: {diags:?}",
         generics_diag.span,
         source.len()
+    );
+}
+
+// ── Nested destructuring patterns after a constructor keyword (BT-5277) ──
+
+#[test]
+fn parse_constructor_binding_nested_tuple_pattern() {
+    let (module, diags) =
+        parse_source("r match: [Result ok: {a, b} -> a + b; Result error: _ -> 0]");
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let Expression::Match { arms, .. } = &module.expressions[0].expression else {
+        panic!("expected Expression::Match");
+    };
+    assert_eq!(arms.len(), 2);
+    let Pattern::Constructor { keywords, .. } = &arms[0].pattern else {
+        panic!("expected Pattern::Constructor, got: {:?}", arms[0].pattern);
+    };
+    assert!(
+        matches!(&keywords[0].1, Pattern::Tuple { elements, .. } if elements.len() == 2),
+        "expected nested tuple, got: {:?}",
+        keywords[0].1
+    );
+}
+
+#[test]
+fn parse_constructor_binding_nested_map_and_guard() {
+    for src in [
+        "r match: [Result ok: #{#k => v} -> v; _ -> 0]",
+        "r match: [Result ok: {a, {b, c}} when: [a > 0] -> b; _ -> 0]",
+    ] {
+        let (_module, diags) = parse_source(src);
+        assert!(diags.is_empty(), "{src}: unexpected diagnostics: {diags:?}");
+    }
+}
+
+#[test]
+fn parse_constructor_binding_nested_array_still_rejected() {
+    let (_module, diags) = parse_source("r match: [Result ok: #[x, y] -> x; _ -> 0]");
+    assert!(
+        !diags.is_empty(),
+        "array sub-pattern has no codegen; must be a parse error"
+    );
+}
+
+#[test]
+fn parse_constructor_binding_array_nested_in_tuple_rejected() {
+    let (_module, diags) = parse_source("r match: [Result ok: {#[x, y], z} -> x; _ -> 0]");
+    assert!(
+        diags.iter().any(|d| d.message.contains("cannot be nested")),
+        "got: {diags:?}"
+    );
+}
+
+// ── List patterns: `#()`, `#(a, b)`, `#(h | t)` (BT-5301) ─────────────
+
+/// The pattern of each arm of the single `match:` in `src`, which must parse
+/// with no diagnostics.
+fn arm_patterns(src: &str) -> Vec<Pattern> {
+    let (module, diags) = parse_source(src);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let Expression::Match { arms, .. } = &module.expressions[0].expression else {
+        panic!(
+            "expected Expression::Match, got {:?}",
+            module.expressions[0]
+        );
+    };
+    arms.iter().map(|a| a.pattern.clone()).collect()
+}
+
+/// `(element count, tail)` of a `Pattern::List`, panicking otherwise.
+fn list_shape(pattern: &Pattern) -> (usize, Option<&Pattern>) {
+    match pattern {
+        Pattern::List { elements, tail, .. } => (elements.len(), tail.as_deref()),
+        other => panic!("expected Pattern::List, got {other:?}"),
+    }
+}
+
+#[test]
+fn parse_list_patterns_in_match_arms() {
+    let arms = arm_patterns(
+        "xs match: [#() -> 0; #(a) -> a; #(a, b) -> b; #(h | t) -> h; #(a, b | rest) -> a]",
+    );
+    assert_eq!(list_shape(&arms[0]), (0, None));
+    assert_eq!(list_shape(&arms[1]), (1, None));
+    assert_eq!(list_shape(&arms[2]), (2, None));
+    let (n, tail) = list_shape(&arms[3]);
+    assert_eq!(n, 1);
+    assert!(matches!(tail, Some(Pattern::Variable(id)) if id.name == "t"));
+    let (n, tail) = list_shape(&arms[4]);
+    assert_eq!(n, 2);
+    assert!(matches!(tail, Some(Pattern::Variable(id)) if id.name == "rest"));
+}
+
+#[test]
+fn parse_nested_list_pattern_tail_and_elements() {
+    let arms =
+        arm_patterns("xs match: [#(a | #(b | t)) -> a; #(#(x, y) | _) -> x; #({#ok, v} | _) -> v]");
+    let (n, tail) = list_shape(&arms[0]);
+    assert_eq!(n, 1);
+    let (inner_n, inner_tail) = list_shape(tail.expect("a tail"));
+    assert_eq!(inner_n, 1);
+    assert!(matches!(inner_tail, Some(Pattern::Variable(id)) if id.name == "t"));
+    let Pattern::List { elements, .. } = &arms[1] else {
+        unreachable!()
+    };
+    assert_eq!(list_shape(&elements[0]), (2, None));
+    let Pattern::List { elements, .. } = &arms[2] else {
+        unreachable!()
+    };
+    assert!(matches!(elements[0], Pattern::Tuple { .. }));
+}
+
+#[test]
+fn parse_list_pattern_with_nested_type_patterns() {
+    // BT-5294: `x :: T` is a sub-pattern of a list pattern, element or tail.
+    let arms = arm_patterns(
+        "xs match: [#(n :: Integer | t) -> n; #(_ :: String, s :: String) -> s; #(h | t :: List) -> h]",
+    );
+    let Pattern::List { elements, .. } = &arms[0] else {
+        unreachable!()
+    };
+    assert!(matches!(&elements[0], Pattern::Type { binding, class, .. }
+        if binding.name == "n" && class.name == "Integer"));
+    let Pattern::List { elements, .. } = &arms[1] else {
+        unreachable!()
+    };
+    assert!(matches!(&elements[0], Pattern::Type { binding, .. } if binding.name == "_"));
+    let (_, tail) = list_shape(&arms[2]);
+    assert!(matches!(tail, Some(Pattern::Type { class, .. }) if class.name == "List"));
+}
+
+#[test]
+fn parse_list_pattern_trailing_comma() {
+    let arms = arm_patterns("xs match: [#(a, b,) -> a; _ -> 0]");
+    assert_eq!(list_shape(&arms[0]), (2, None));
+}
+
+#[test]
+fn parse_list_pattern_ellipsis_rest_is_one_targeted_error() {
+    let (_module, diags) = parse_source("xs match: [#(a, ...rest) -> a; _ -> 0]");
+    assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+    assert!(diags[0].message.contains("tail with `|`"), "got: {diags:?}");
+}
+
+#[test]
+fn parse_list_pattern_pipe_without_head_is_one_targeted_error() {
+    let (_module, diags) = parse_source("xs match: [#(| t) -> t; _ -> 0]");
+    assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+    assert!(
+        diags[0].message.contains("at least one element"),
+        "got: {diags:?}"
+    );
+}
+
+/// The pattern of the destructuring assignment `src`, which must parse with
+/// no diagnostics.
+fn destructure_pattern(src: &str) -> Pattern {
+    let (module, diags) = parse_source(src);
+    assert!(
+        diags.is_empty(),
+        "unexpected diagnostics for {src}: {diags:?}"
+    );
+    let Expression::DestructureAssignment { pattern, .. } = &module.expressions[0].expression
+    else {
+        panic!(
+            "expected a destructuring assignment, got {:?}",
+            module.expressions[0]
+        );
+    };
+    pattern.clone()
+}
+
+#[test]
+fn parse_cons_destructure_is_a_list_pattern() {
+    let cons = destructure_pattern("#(h | t) := xs");
+    let (n, tail) = list_shape(&cons);
+    assert_eq!(n, 1);
+    assert!(matches!(tail, Some(Pattern::Variable(id)) if id.name == "t"));
+    let two = destructure_pattern("#(a, b | rest) := xs");
+    assert_eq!(list_shape(&two).0, 2);
+    let nested = destructure_pattern("#(a | #(b | t)) := xs");
+    let (_, tail) = list_shape(&nested);
+    assert_eq!(list_shape(tail.expect("a tail")).0, 1);
+    let empty = destructure_pattern("#() := xs");
+    assert_eq!(list_shape(&empty), (0, None));
+    let typed = destructure_pattern("#(h :: Integer | t) := xs");
+    assert!(list_shape(&typed).1.is_some());
+}
+
+#[test]
+fn parse_fixed_list_destructure_keeps_positional_array_form() {
+    // A fixed-length `#(a, b) := xs` keeps its positional `at:` meaning,
+    // annotated (now through the pattern parser) or not.
+    for src in ["#(a, b) := xs", "#(a :: Integer, b) := xs"] {
+        assert!(
+            matches!(
+                destructure_pattern(src),
+                Pattern::Array {
+                    list_syntax: true,
+                    rest: None,
+                    ..
+                }
+            ),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn parse_list_pattern_comma_before_pipe_names_the_comma() {
+    let (_module, diags) = parse_source("xs match: [#(a, | t) -> t; _ -> 0]");
+    assert_eq!(diags.len(), 1, "expected one diagnostic, got: {diags:?}");
+    assert!(
+        diags[0].message.contains("unexpected `,` before `|`"),
+        "got: {diags:?}"
+    );
+}
+
+#[test]
+fn parse_annotated_fixed_list_destructure_keeps_rest_element() {
+    // `#(a :: Integer, ...rest) := xs` is the annotated form of the
+    // positional `#(a, ...rest) := xs`, so it keeps the rest element.
+    let annotated = destructure_pattern("#(a :: Integer, ...rest) := xs");
+    let plain = destructure_pattern("#(a, ...rest) := xs");
+    for pattern in [&annotated, &plain] {
+        assert!(
+            matches!(
+                pattern,
+                Pattern::Array {
+                    list_syntax: true,
+                    rest: Some(_),
+                    ..
+                }
+            ),
+            "{pattern:?}"
+        );
+    }
+}
+
+#[test]
+fn parse_cons_literal_is_still_an_expression() {
+    let (module, diags) = parse_source("#(0 | tail) size");
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    assert!(matches!(
+        module.expressions[0].expression,
+        Expression::MessageSend { .. }
+    ));
+}
+
+// ── ADR 0155 / BT-5344: optional map-pattern keys ─────────────
+
+fn messages(src: &str, severity: crate::source_analysis::Severity) -> Vec<String> {
+    let (_module, diags) = parse_source(src);
+    diags
+        .iter()
+        .filter(|d| d.severity == severity)
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+fn in_method(body: &str) -> String {
+    format!("Object subclass: Foo\n  m: x =>\n    {body}\n")
+}
+
+#[test]
+fn optional_map_keys_parse_for_string_and_symbol_keys() {
+    use crate::source_analysis::Severity;
+    for body in [
+        "#{?\"id\" => id, ?#port => port = 80} := x",
+        "#{#a => a,?#b => b} := x",
+        "#{?#n => n = -1, ?#m => m =-2} := x",
+        "#{?#t => t = #(), ?#d => d = #{}, ?#b => b = true, ?#c => c = false, ?#e => e = nil} := x",
+        "#{?\"s\" => s = \"x\", ?#y => y = #sym, ?#ch => ch = $a, ?#f => f = 1.5} := x",
+        "x match: [#{#id => id, ?\"p\" => p :: Integer = 3} -> p; _ -> 0]",
+        "x match: [#{?#k => _ :: String} -> 1; _ -> 0]",
+        "x match: [#{#k => _ :: String} -> 1; _ -> 0]",
+    ] {
+        let errors = messages(&in_method(body), Severity::Error);
+        assert!(errors.is_empty(), "`{body}` should parse, got: {errors:?}");
+    }
+}
+
+#[test]
+fn optional_map_key_pair_records_marker_and_default() {
+    let (module, diags) = parse_source("#{?#port => port = 80} := x");
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let crate::ast::Expression::DestructureAssignment { pattern, .. } =
+        &module.expressions[0].expression
+    else {
+        panic!("expected a destructure");
+    };
+    let Pattern::Map { pairs, .. } = pattern else {
+        panic!("expected a map pattern, got {pattern:?}");
+    };
+    assert!(pairs[0].is_optional());
+    assert!(matches!(
+        pairs[0].default,
+        Some((
+            crate::ast::MapPatternDefault::Literal(crate::ast::Literal::Integer(80)),
+            _
+        ))
+    ));
+}
+
+#[test]
+fn optional_map_key_misuse_is_reported() {
+    use crate::source_analysis::Severity;
+    for (body, expected) in [
+        (
+            "#{?#type => \"blocks\"} := x",
+            "an optional key must bind a variable or a type pattern, not a literal",
+        ),
+        (
+            "#{?\"t\" => t = defaults timeout} := x",
+            "the default of an optional key must be a literal",
+        ),
+        (
+            "#{?#t => t = #(1)} := x",
+            "the default of an optional key must be a literal",
+        ),
+        (
+            "#{#id => id = 0} := x",
+            "only an optional key can have a default",
+        ),
+        (
+            "#{?#k => _ :: String = \"a\"} := x",
+            "a default needs a name to bind",
+        ),
+        (
+            "#{#k => a, ?#k => b} := x",
+            "a key cannot be both required and optional in one map pattern",
+        ),
+        (
+            "{#ok, #{?#k => v}} := x",
+            "optional keys are supported only in a top-level map pattern",
+        ),
+        (
+            "x match: [Result ok: #{?#k => v} -> v; _ -> 0]",
+            "optional keys are supported only in a top-level map pattern",
+        ),
+    ] {
+        let errors = messages(&in_method(body), Severity::Error);
+        assert!(
+            errors.iter().any(|m| m.contains(expected)),
+            "`{body}` should report `{expected}`, got: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn optional_map_key_bound_to_wildcard_warns() {
+    use crate::source_analysis::Severity;
+    let warnings = messages(&in_method("#{?#k => _} := x"), Severity::Warning);
+    assert!(
+        warnings
+            .iter()
+            .any(|m| m.contains("an optional key bound to `_` has no effect")),
+        "got: {warnings:?}"
     );
 }

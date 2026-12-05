@@ -123,6 +123,35 @@ pub(crate) fn compile_native_sources(
     Ok(native_result)
 }
 
+/// BT-5342: the native step `beamtalk check` runs so the package's own
+/// `native/*.erl` `-spec`s are visible to Pass 2 on a clean tree.
+///
+/// Deliberately narrower than [`compile_native_sources`]: it only writes under
+/// `_build` (the class header and the `erlc` output) and never runs rebar3 /
+/// touches the network or rewrites `beamtalk.lock`. It is also non-fatal: a
+/// native compile failure is reported as a warning and `check` still analyses
+/// every `.bt` file against whatever artifacts exist, so one run keeps
+/// reporting the whole error surface.
+pub(crate) fn compile_own_native_for_check(
+    env: &BuildEnvironment,
+    dep_ctx: &DependencyContext,
+    class_module_index: &HashMap<String, String>,
+) {
+    let result = (|| -> Result<()> {
+        if env.pkg_manifest().is_some() {
+            generate_class_header(&env.layout.native_include_dir(), class_module_index)?;
+        }
+        compile_native_erlang_with_deps(&env.project_root, &dep_ctx.resolved_deps)?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        eprintln!(
+            "warning: could not compile native Erlang sources for check ({e:#}); \
+             FFI types from this package's native/ modules may be inferred as Dynamic"
+        );
+    }
+}
+
 // ── Class module header generation ──────────────────────────────────────────
 
 /// Generate a `beamtalk_classes.hrl` header file with Erlang preprocessor
@@ -1196,27 +1225,12 @@ fn compile_with_rebar3(
     let resolved_native = lockfile::read_rebar_lock(&rebar_base_dir)?;
     screen_resolved_native_git_urls(&resolved_native, native_deps, allow_insecure)?;
 
-    let output = rebar3_command("compile")
-        .output()
-        .into_diagnostic()
-        .wrap_err_with(|| {
-            format!(
-                "Failed to run rebar3 compile (tried '{}').\nIs Erlang/OTP installed?",
-                rebar3.display()
-            )
-        })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let combined = format!("{stdout}{stderr}");
-        // Surface rebar3 errors with context
-        miette::bail!(
-            "rebar3 compile failed:\n{}\n{}",
-            combined.trim_end(),
-            rebar3_restricted_env_hint()
-        );
-    }
+    run_rebar3_compile(
+        rebar3_command("compile"),
+        &rebar3,
+        &rebar_layout,
+        &resolved_native,
+    )?;
 
     // Collect all ebin directories produced by rebar3
     let ebin_paths = collect_rebar3_ebin_paths(&rebar_layout);
@@ -1229,6 +1243,10 @@ fn compile_with_rebar3(
     // and screen it again rather than assume.
     let resolved_native = lockfile::read_rebar_lock(&rebar_base_dir)?;
     screen_resolved_native_git_urls(&resolved_native, native_deps, allow_insecure)?;
+    crate::commands::build_cache::record_native_outputs(
+        &rebar_base_dir,
+        &native_apps(&rebar_layout, &resolved_native),
+    );
     if !resolved_native.is_empty() {
         let mut lockfile = existing_lock.unwrap_or_default();
         // Replace all native entries with the freshly resolved set
@@ -1271,6 +1289,23 @@ fn compile_with_rebar3(
     })
 }
 
+/// The root package's own `native/` directory, if it has one: where
+/// [`compile_native_erlang_with_deps`] reads the package's `native/*.erl`.
+pub(crate) fn own_native_dir(project_root: &Utf8Path) -> Option<Utf8PathBuf> {
+    let dir = project_root.join("native");
+    dir.is_dir().then_some(dir)
+}
+
+/// Whether [`compile_native_erlang_with_deps`] over `project_root` with no
+/// dependencies writes `_build/`: it compiles the root's `native/*.erl` into
+/// `_build/dev/native/ebin`, or, with no sources left, prunes that directory's
+/// stale beams. Outside a package `check` takes the project build lock, and
+/// runs the native step, exactly when this holds (BT-5815).
+pub(crate) fn own_native_step_writes_build(project_root: &Utf8Path) -> bool {
+    own_native_dir(project_root).is_some()
+        || BuildLayout::new(project_root).native_ebin_dir().is_dir()
+}
+
 /// Compile native `.erl` files from the root package and transitive BT
 /// dependencies via `erlc`, after rebar3 has compiled hex deps.
 ///
@@ -1289,8 +1324,7 @@ pub(crate) fn compile_native_erlang_with_deps(
     let mut include_dirs: Vec<Utf8PathBuf> = Vec::new();
 
     // Root package
-    let native_dir = project_root.join("native");
-    if native_dir.exists() && native_dir.is_dir() {
+    if let Some(native_dir) = own_native_dir(project_root) {
         erl_files.extend(beamtalk_cli::path_util::erl_files_in(&native_dir)?);
         let include_dir = native_dir.join("include");
         if include_dir.exists() && include_dir.is_dir() {
@@ -1371,6 +1405,62 @@ fn prune_stale_native_beams(ebin_dir: &Utf8Path, erl_files: &[Utf8PathBuf]) -> R
         info!(module = %module, "Removed stale native beam (its source is gone)");
     }
     Ok(())
+}
+
+/// Run `rebar3 compile` (`cmd`), first removing any dependency output that
+/// changed since the last build (BT-5730): rebar3 reuses an output whenever
+/// it is newer than its source.
+fn run_rebar3_compile(
+    mut cmd: std::process::Command,
+    rebar3: &Path,
+    layout: &BuildLayout,
+    locked: &[crate::commands::deps::lockfile::NativePackageLock],
+) -> Result<()> {
+    crate::commands::build_cache::discard_changed_native_outputs(
+        &layout.native_dir(),
+        &native_apps(layout, locked),
+    )?;
+
+    let output = cmd.output().into_diagnostic().wrap_err_with(|| {
+        format!(
+            "Failed to run rebar3 compile (tried '{}').\nIs Erlang/OTP installed?",
+            rebar3.display()
+        )
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let combined = format!("{stdout}{stderr}");
+        // Surface rebar3 errors with context
+        miette::bail!(
+            "rebar3 compile failed:\n{}\n{}",
+            combined.trim_end(),
+            rebar3_restricted_env_hint()
+        );
+    }
+    Ok(())
+}
+
+/// The rebar3 apps whose outputs a native build reuses (BT-5730), each with
+/// the locked source it was fetched from.
+fn native_apps(
+    layout: &BuildLayout,
+    locked: &[crate::commands::deps::lockfile::NativePackageLock],
+) -> Vec<crate::commands::build_cache::NativeApp> {
+    collect_rebar3_ebin_paths(layout)
+        .into_iter()
+        .filter_map(|ebin| {
+            let dir = ebin.parent()?.to_path_buf();
+            let name = dir.file_name()?;
+            let source = locked
+                .iter()
+                .find(|pkg| pkg.name == name)
+                .map(|pkg| format!("{:?}", pkg.source))
+                .unwrap_or_default();
+            Some(crate::commands::build_cache::NativeApp { dir, source })
+        })
+        .collect()
 }
 
 /// Collect ebin directories from rebar3's output tree.
@@ -1466,6 +1556,44 @@ fn check_native_module_names(
     Ok(())
 }
 
+/// Every package that defines each native Erlang module: module name (its
+/// `native/<module>.erl` file stem, [`discover_native_modules`]) → the names
+/// of the packages whose `native/` holds it — the root package
+/// (`root_package_name` at `project_root`) first, then each of `deps`
+/// (`(name, root)`) in order. More than one owner is a collision, which
+/// [`check_native_module_collisions`] rejects before a build; `beamtalk
+/// release` stages each beam into its single owner's app (BT-5784).
+///
+/// [`discover_native_modules`]: crate::beam_compiler::discover_native_modules
+///
+/// # Errors
+///
+/// Returns an error if a package's `native/` directory cannot be listed.
+pub(crate) fn native_module_owners<'a>(
+    project_root: &Utf8Path,
+    root_package_name: &str,
+    deps: impl IntoIterator<Item = (&'a str, &'a Utf8Path)>,
+) -> Result<HashMap<String, Vec<String>>> {
+    use crate::beam_compiler::discover_native_modules;
+
+    let mut module_owners: HashMap<String, Vec<String>> = HashMap::new();
+    for module in discover_native_modules(project_root)? {
+        module_owners
+            .entry(module)
+            .or_default()
+            .push(root_package_name.to_string());
+    }
+    for (name, root) in deps {
+        for module in discover_native_modules(root)? {
+            module_owners
+                .entry(module)
+                .or_default()
+                .push(name.to_string());
+        }
+    }
+    Ok(module_owners)
+}
+
 /// ADR 0072 Phase 1: Check for native Erlang module name collisions across
 /// packages in the dependency graph.
 ///
@@ -1495,25 +1623,13 @@ pub(crate) fn check_native_module_collisions(
         }
     }
 
-    // Collect native modules from each dependency
-    let mut module_owners: HashMap<String, Vec<String>> = HashMap::new();
-
-    for module in &root_modules {
-        module_owners
-            .entry(module.clone())
-            .or_default()
-            .push(root_package_name.to_string());
-    }
-
-    for dep in resolved_deps {
-        let dep_modules = discover_native_modules(&dep.root)?;
-        for module in &dep_modules {
-            module_owners
-                .entry(module.clone())
-                .or_default()
-                .push(dep.name.clone());
-        }
-    }
+    let module_owners = native_module_owners(
+        project_root,
+        root_package_name,
+        resolved_deps
+            .iter()
+            .map(|dep| (dep.name.as_str(), dep.root.as_path())),
+    )?;
 
     // Find collisions: modules owned by more than one package
     let mut collisions: Vec<(String, Vec<String>)> = module_owners

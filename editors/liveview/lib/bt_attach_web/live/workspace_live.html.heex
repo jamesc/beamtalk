@@ -929,6 +929,9 @@
                     </span>
                   </span>
                 </div>
+                <p :if={@git_status && @git_status[:truncated]} class="muted-note git-truncated">
+                  Showing the first {length(@git_status.files)} changed files; the list is cut.
+                </p>
                 <.notice
                   :if={@git_error}
                   variant={:err}
@@ -1017,6 +1020,9 @@
                          mode-only changes. --%>
                     <div :if={@git_diff} class="git-diff-view">
                       <p class="muted-note">{@git_diff_path}</p>
+                      <p :if={@git_diff[:truncated]} class="muted-note git-truncated">
+                        Diff cut; do not act on it as the whole change.
+                      </p>
                       <div :if={@git_diff.staged != ""}>
                         <p class="muted-note">staged</p>
                         <.unified_diff diff={@git_diff.staged} />
@@ -1859,8 +1865,8 @@
                          not-yet-compiled method has no live method to
                          remove. Wired the same way "Save" is: type="button"
                          so it never submits this form, phx-click drives
-                         `remove_method` (→ `Class removeSelector: #sel`
-                         via the existing `evaluate` op), and `data-confirm`
+                         `remove_method` (→ the `remove-method` op,
+                         `removeSelector:`), and `data-confirm`
                          gates the destructive action the same way
                          `git_revert`'s discard button does. --%>
                           <button
@@ -1909,8 +1915,8 @@
                          below), so there is no `[:new]` guard to mirror
                          Remove Method's. Wired the same way: type="button"
                          so it never submits this form, phx-click drives
-                         `remove_class` (→ `Class removeFromSystem` via the
-                         existing `evaluate` op), and `data-confirm` gates
+                         `remove_class` (→ the `remove-class` op,
+                         `removeFromSystem`), and `data-confirm` gates
                          the destructive action — the browser's required
                          confirmation gesture per ADR 0113's Surface table.
                          This click removes the class from memory only; the
@@ -2263,6 +2269,12 @@
                     Inspecting <strong>{@inspect_target.label}</strong>
                     <span class="ps-header">{@inspect_target.header}</span>
                   </div>
+                  <p
+                    :if={Inspector.children_cut_notice(@inspect_target)}
+                    class="muted-note children-truncated"
+                  >
+                    {Inspector.children_cut_notice(@inspect_target)}
+                  </p>
                   <%!-- class/pid chips plus the live pid-stats chips (BT-2492):
                        process status, mailbox depth, reductions — read via the
                        `pid_stats` op and refreshed on every change push, the
@@ -2435,7 +2447,7 @@
                   Not attached. {@error} Start a workspace and export its node + cookie:
                   beamtalk workspace create spike --background --persistent
                   export BT_WORKSPACE_NODE=beamtalk_workspace_spike@localhost
-                  export BT_WORKSPACE_COOKIE=$(sed 's/-setcookie //;s/ //g' ~/.beamtalk/workspaces/spike/vm.args)
+                  export BT_WORKSPACE_COOKIE_FILE=~/.beamtalk/workspaces/spike/cookie
                   then restart this server.
                 </div>
               <% else %>

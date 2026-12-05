@@ -57,6 +57,17 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
     def start_session(_session_id, _meta), do: {:error, {:unreachable, :nodedown}}
   end
 
+  defmodule StructuredNoSessionClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def start_session(_session_id, _meta),
+      do:
+        {:error,
+         {:beamtalk_error, :session_limit, :REPL, :undefined,
+          {:beamtalk_string, "Too many sessions"}, {:beamtalk_string, "Close an idle tab"}, %{}}}
+  end
+
   defmodule GoneOnAttachClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
@@ -227,6 +238,22 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       assert {:resumed, ^second_id, _pid} = SessionRegistry.checkout(token)
     end
 
+    test "a LiveView exit drops its subscription to every push stream (BT-5206)", %{conn: conn} do
+      # `terminate/2` named only the transcript and bindings streams, leaving the
+      # classes and reload_check subscriptions to the bus's monitor (up to
+      # `net_ticktime` of pushes to a dead pid). It now asks the subscription
+      # facade to drop the pid from every stream, so a later stream is covered too.
+      {:ok, view, _} = live(conn, "/")
+      pid = view.pid
+
+      Process.flag(:trap_exit, true)
+      ref = Process.monitor(pid)
+      GenServer.stop(pid, :shutdown)
+      assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
+
+      assert {:unsubscribe_all, pid} in StubWorkspaceClient.calls()
+    end
+
     test "closing a tokened tab stashes its desk and defers teardown", %{conn: conn} do
       token = unique_token()
 
@@ -255,7 +282,9 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
 
       assert html =~ "Not attached."
       assert html =~ "attach failed:"
-      assert html =~ "connect_failed"
+      # BT-5728: the rendered message, not an `inspect/1` dump of the reason.
+      assert html =~ "Could not connect to the workspace node beamtalk_workspace_gone@localhost"
+      refute html =~ "connect_failed"
       # No session was ever requested — the failure is upstream of session start.
       assert sessions() == []
     end
@@ -267,7 +296,19 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
 
       assert html =~ "Not attached."
       assert html =~ "session start failed:"
-      assert html =~ "unreachable"
+      # BT-5728: the rendered message, not an `inspect/1` dump of the reason.
+      assert html =~ "The workspace is not reachable"
+      refute html =~ "{:unreachable"
+      refute html =~ "unreachable, :nodedown"
+    end
+
+    test "a structured session-start error shows its message and hint (BT-5728)", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, StructuredNoSessionClient)
+
+      {:ok, _view, html} = live(conn, "/")
+
+      assert html =~ "session start failed: Too many sessions\nHint: Close an idle tab"
+      refute html =~ "beamtalk_error"
     end
 
     test "a failed Transcript subscribe tears the session down (untokened tab)", %{conn: conn} do
@@ -276,7 +317,8 @@ defmodule BtAttachWeb.WorkspaceLiveLifecycleTest do
       {:ok, _view, html} = live(conn, "/")
 
       assert html =~ "Not attached."
-      assert html =~ "subscribe failed:"
+      assert html =~ "subscribe failed: The workspace is not reachable"
+      refute html =~ "badrpc"
       # A session WAS started before the subscribe failed, and an untokened one
       # is not registry-owned — so the failure path closes it directly rather
       # than leaving an orphan behind (the close itself is a workspace-side

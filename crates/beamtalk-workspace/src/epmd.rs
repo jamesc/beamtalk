@@ -69,7 +69,18 @@ const EPMD_READ_TIMEOUT_MS: u64 = 1000;
 /// unexpected I/O error occurs while writing the request or reading the
 /// response.
 pub fn query_epmd_names() -> Result<Vec<String>> {
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], epmd_port()));
+    Ok(query_epmd_names_at(epmd_port())?.unwrap_or_default())
+}
+
+/// [`query_epmd_names`] against `port`, telling "no epmd" apart from "an
+/// idle epmd": `Ok(None)` when nothing answers on `port`, `Ok(Some(names))`
+/// when epmd does (`names` empty when no node is registered).
+///
+/// # Errors
+///
+/// As [`query_epmd_names`].
+pub fn query_epmd_names_at(port: u16) -> Result<Option<Vec<String>>> {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
 
     let mut stream =
         match TcpStream::connect_timeout(&addr, Duration::from_millis(EPMD_CONNECT_TIMEOUT_MS)) {
@@ -78,8 +89,8 @@ pub fn query_epmd_names() -> Result<Vec<String>> {
                 if e.kind() == std::io::ErrorKind::ConnectionRefused
                     || e.kind() == std::io::ErrorKind::TimedOut =>
             {
-                // epmd not running — no names registered
-                return Ok(Vec::new());
+                // epmd not running
+                return Ok(None);
             }
             Err(e) => return Err(miette!("epmd connect error: {e}")),
         };
@@ -122,7 +133,7 @@ pub fn query_epmd_names() -> Result<Vec<String>> {
         }
     }
 
-    Ok(names)
+    Ok(Some(names))
 }
 
 /// Wait for a node name to be deregistered from epmd.
@@ -230,6 +241,31 @@ mod tests {
         assert_eq!(parse_epmd_port(Some("0")), DEFAULT_EPMD_PORT);
         assert_eq!(parse_epmd_port(Some("nope")), DEFAULT_EPMD_PORT);
         assert_eq!(parse_epmd_port(Some("70000")), DEFAULT_EPMD_PORT);
+    }
+
+    /// Shared with Elixir `BtAttach.Workspace.parse_epmd_port/1` (BT-5652): both
+    /// read `tests/conformance/epmd_port_conformance.json`.
+    #[test]
+    fn parse_epmd_port_matches_the_shared_conformance_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/epmd_port_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            fixture["default_port"].as_u64().unwrap(),
+            u64::from(DEFAULT_EPMD_PORT)
+        );
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let value = case["value"].as_str();
+            assert_eq!(
+                u64::from(parse_epmd_port(value)),
+                case["port"].as_u64().unwrap(),
+                "case {}: {value:?}",
+                case["name"]
+            );
+        }
     }
 
     #[test]

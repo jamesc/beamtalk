@@ -20,7 +20,7 @@ module 'sealed_class_violation' ['new'/0, 'new'/1, 'doubled'/1, '__is_slot'/1, '
 
 
 'doubled'/1 = fun (Self) ->
-let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_BinLeft@1) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@1, _BinRight@2) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@1, '*', [_BinRight@2]) <_BinOpNoMatch@3> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@3}) end
+let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_BinLeft@1) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@1, _BinRight@2) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@1, '*', [_BinRight@2]) end
 
 '__is_slot'/1 = fun (IsSlotSelector) ->
     case IsSlotSelector of <_> when 'true' -> 'false' end
@@ -229,7 +229,6 @@ let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_
             'classMethodSignatures' => ~{}~,
             'methodXref' => [~{'class_side' => 'false', 'selector' => 'doubled', 'line' => 1, 'sends' => [~{'selector' => '*', 'line' => 1, 'recv_kind' => 'self_recv', 'recv_type' => 'MyInt'}~], 'references' => [~{'class' => 'Integer', 'line' => 1}~], 'source_status' => 'indexed'}~],
             'stateVarXref' => [],
-            'classState' => ~{}~,
             'classDoc' => 'none',
             'methodDocs' => ~{}~,
             'classMethodDocs' => ~{}~,
@@ -252,7 +251,7 @@ let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_
       'initialize_assigns' => [],
       'method_info' => ~{'doubled' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'direct_constructors' => ['new', 'new:'],
       'defines_user_class_new1' => 'false',
@@ -290,7 +289,7 @@ let _BinLeft@1 = Self in let _BinRight@2 = 2 in case call 'erlang':'is_number'(_
       'initialize_assigns' => [],
       'method_info' => ~{'doubled' => ~{'arity' => 0, 'param_types' => [], 'return_type' => 'Integer', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'direct_constructors' => ['new', 'new:'],
       'defines_user_class_new1' => 'false',

@@ -19,8 +19,7 @@ Each protocol is stored as a map:
 #{name => 'Printable',
   module => 'bt@stdlib@printable',
   required_methods => [#{'selector' => 'asString', 'arity' => 0}],
-  type_params => [],
-  extending => undefined}
+  type_params => []}
 ```
 
 The `module` key records the BEAM module the protocol was defined in.
@@ -247,7 +246,6 @@ protocols. The `Info` map must contain:
 - `name` (atom): Protocol name (e.g., 'Printable')
 - `required_methods` (list of maps): Each with `selector` (atom) and `arity` (integer)
 - `type_params` (list of atoms): Type parameter names, or `[]`
-- `extending` (atom or `undefined`): Parent protocol name
 
 It may also carry:
 - `module` (atom): the BEAM module the protocol was defined in (e.g.
@@ -264,9 +262,9 @@ Duplicate registrations overwrite the previous entry (idempotent for hot reload)
 -spec register_protocol(map()) -> ok.
 register_protocol(#{name := Name} = Info) ->
     ets:insert(?PROTOCOL_TABLE, {Name, Info}),
-    %% A (re-)registered protocol can change required_methods /
-    %% extending for Name, so every cached conforms_to/2 result naming it —
-    %% for any class — is potentially stale.
+    %% A (re-)registered protocol can change required_methods for Name, so
+    %% every cached conforms_to/2 result naming it — for any class — is
+    %% potentially stale.
     invalidate_conforms_cache(),
     ?LOG_DEBUG(
         "Registered protocol ~p",
@@ -409,8 +407,7 @@ notify_compiler_server_removed(Name) ->
 Check if a class conforms to a protocol.
 
 Structural conformance: a class conforms if it responds to all required
-selectors of the protocol (including inherited requirements from
-`extending` protocols), and all required class methods.
+selectors of the protocol and all required class methods.
 
 Returns `true` if:
 - The class responds to all required instance selectors
@@ -628,9 +625,7 @@ required_methods(ProtocolName) ->
 Return the provided (trait) method selectors for a protocol (ADR 0127).
 
 Returns a list of selector atoms — the protocol's own `provided_methods`
-plus any inherited (via `extending`) from a parent protocol, own selectors
-taking precedence over a same-named parent one, mirroring
-`required_methods/1`'s inheritance merge. Provided methods are instance-side
+(a protocol has no parent protocols). Provided methods are instance-side
 only in v1, so unlike `required_methods/1` there is no `class `-prefixed
 half. Returns `[]` if the protocol is not registered, or has no provisions
 (every protocol registered before ADR 0127).
@@ -862,81 +857,22 @@ resolve_class_object_safe(Name) ->
         exit:_ -> undefined
     end.
 
--doc "Collect all required instance methods including from extending protocols.".
+-doc "The protocol's required instance methods.".
 -spec all_required_methods(map()) -> [map()].
-all_required_methods(#{required_methods := Methods} = Info) ->
-    ParentMethods =
-        case maps:get(extending, Info, undefined) of
-            undefined ->
-                [];
-            ParentName ->
-                case protocol_info(ParentName) of
-                    undefined -> [];
-                    ParentInfo -> all_required_methods(ParentInfo)
-                end
-        end,
-    %% Merge: own methods take precedence over parent methods with same selector
-    OwnSelectors = [S || #{selector := S} <- Methods],
-    FilteredParent = [
-        M
-     || #{selector := S} = M <- ParentMethods,
-        not lists:member(S, OwnSelectors)
-    ],
-    Methods ++ FilteredParent;
+all_required_methods(#{required_methods := Methods}) ->
+    Methods;
 all_required_methods(_) ->
     [].
 
--doc """
-Collect all provided (trait) methods including from extending protocols
-(ADR 0127). Mirrors `all_required_methods/1`'s own merge exactly: a
-protocol's own provisions take precedence over a same-named provision
-inherited from a protocol it `extending`s.
-""".
+-doc "The protocol's provided (trait) methods (ADR 0127).".
 -spec all_provided_methods(map()) -> [map()].
 all_provided_methods(Info) ->
-    Methods = maps:get(provided_methods, Info, []),
-    ParentMethods =
-        case maps:get(extending, Info, undefined) of
-            undefined ->
-                [];
-            ParentName ->
-                case protocol_info(ParentName) of
-                    undefined -> [];
-                    ParentInfo -> all_provided_methods(ParentInfo)
-                end
-        end,
-    OwnSelectors = [S || #{selector := S} <- Methods],
-    FilteredParent = [
-        M
-     || #{selector := S} = M <- ParentMethods,
-        not lists:member(S, OwnSelectors)
-    ],
-    Methods ++ FilteredParent.
+    maps:get(provided_methods, Info, []).
 
--doc """
-Collect all required class methods including from extending protocols.
-""".
+-doc "The protocol's required class methods.".
 -spec all_required_class_methods(map()) -> [map()].
 all_required_class_methods(Info) ->
-    ClassMethods = maps:get(required_class_methods, Info, []),
-    ParentClassMethods =
-        case maps:get(extending, Info, undefined) of
-            undefined ->
-                [];
-            ParentName ->
-                case protocol_info(ParentName) of
-                    undefined -> [];
-                    ParentInfo -> all_required_class_methods(ParentInfo)
-                end
-        end,
-    %% Merge: own class methods take precedence over parent with same selector
-    OwnSelectors = [S || #{selector := S} <- ClassMethods],
-    FilteredParent = [
-        M
-     || #{selector := S} = M <- ParentClassMethods,
-        not lists:member(S, OwnSelectors)
-    ],
-    ClassMethods ++ FilteredParent.
+    maps:get(required_class_methods, Info, []).
 
 -doc """
 Does `ClassName`'s class side understand `Selector`? The class-side dispatch

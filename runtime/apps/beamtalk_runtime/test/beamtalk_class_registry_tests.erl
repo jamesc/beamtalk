@@ -457,9 +457,9 @@ whereis_class_registered_test() ->
 
 all_classes_test() ->
     beamtalk_class_registry:ensure_pg_started(),
-    %% all_classes returns whatever is in the pg group
+    %% all_classes returns this node's members of the pg group (BT-5192)
     Result = beamtalk_class_registry:all_classes(),
-    ?assertEqual(lists:sort(pg:get_members(beamtalk_classes)), lists:sort(Result)).
+    ?assertEqual(lists:sort(beamtalk_local_pg:local_members(beamtalk_classes)), lists:sort(Result)).
 
 %%% ============================================================================
 %%% live_class_entries tests
@@ -511,12 +511,12 @@ live_class_entries_skips_class_dying_mid_call_test() ->
             {'$gen_call', _From, _Req} -> exit(shutdown)
         end
     end),
-    ok = pg:join(beamtalk_classes, Pid),
+    ok = beamtalk_local_pg:join(beamtalk_classes, Pid),
     try
         Pids = [P || {_, _, P} <- beamtalk_class_registry:live_class_entries()],
         ?assertNot(lists:member(Pid, Pids))
     after
-        pg:leave(beamtalk_classes, Pid)
+        beamtalk_local_pg:leave(beamtalk_classes, Pid)
     end.
 
 %% BT-3820 regression: two class processes whose class-side handlers each run
@@ -606,8 +606,8 @@ live_class_entries_skips_dead_pg_member_test() ->
             stop -> ok
         end
     end),
-    ok = pg:join(beamtalk_classes, Pid),
-    ok = sys:suspend(pg),
+    ok = beamtalk_local_pg:join(beamtalk_classes, Pid),
+    ok = sys:suspend(beamtalk_local_pg:whereis_scope()),
     try
         Ref = monitor(process, Pid),
         exit(Pid, kill),
@@ -623,7 +623,7 @@ live_class_entries_skips_dead_pg_member_test() ->
             ])
         )
     after
-        ok = sys:resume(pg)
+        ok = sys:resume(beamtalk_local_pg:whereis_scope())
     end.
 
 %% BT-3820 review: `class_identity/1` (what `live_class_entries/0` and
@@ -1414,7 +1414,7 @@ validate_class_update_bootstrap_stub_replacement_test() ->
 bt1982_ensure_pg_started_idempotent_test() ->
     ok = beamtalk_class_registry:ensure_pg_started(),
     ok = beamtalk_class_registry:ensure_pg_started(),
-    ?assert(is_pid(whereis(pg))).
+    ?assert(is_pid(beamtalk_local_pg:whereis_scope())).
 
 %% maybe_set_heir runs when the ETS heir is alive; covers the heir-alive branch.
 %% If the real heir is running (test suite with full app) we use it;
@@ -1856,8 +1856,7 @@ bt3826_conforms_to_no_cross_class_deadlock_test_() ->
             name => Proto,
             required_methods => [#{selector => bt3826Foo, arity => 0}],
             required_class_methods => [#{selector => bt3826Probe, arity => 1}],
-            type_params => [],
-            extending => undefined
+            type_params => []
         }),
         Extra = #{
             instance_methods => #{bt3826Foo => #{block => fun() -> ok end, arity => 0}}
@@ -2420,9 +2419,11 @@ bt4646_removal_does_not_evict_caller_from_pg_test() ->
     bt4646_await_down(BuilderPid, MRef),
     Parent = self(),
     {Helper, HRef} = spawn_monitor(fun() ->
-        ok = pg:join(beamtalk_classes, self()),
+        ok = beamtalk_local_pg:join(beamtalk_classes, self()),
         Result = beamtalk_class_registry:restart_class(Builder),
-        Parent ! {bt4646_done, Result, lists:member(self(), pg:get_members(beamtalk_classes))},
+        Parent !
+            {bt4646_done, Result,
+                lists:member(self(), beamtalk_local_pg:local_members(beamtalk_classes))},
         receive
             stop -> ok
         end
@@ -2806,3 +2807,20 @@ bt4758_class_object_tag_memoised_test() ->
         Expected,
         persistent_term:get({beamtalk_class_registry, class_object_tag, Name})
     ).
+
+%% ADR 0153 Phase 3e: the class-state snapshot rows are gone. A class has no
+%% state of its own, so the registry exports no snapshot API and no
+%% `beamtalk_class_state_snapshot` table exists after the runtime boots.
+snapshot_rows_removed_test() ->
+    Exports = beamtalk_class_registry:module_info(exports),
+    [
+        ?assertEqual(false, lists:keymember(F, 1, Exports))
+     || F <- [
+            ensure_class_state_table,
+            record_class_state_snapshot,
+            record_class_state_snapshot_if_changed,
+            class_state_snapshot_lookup,
+            forget_class_state_snapshot
+        ]
+    ],
+    ?assertEqual(undefined, ets:info(beamtalk_class_state_snapshot)).

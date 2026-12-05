@@ -46,12 +46,14 @@ telemetry_test_() ->
         fun emit_returns_ok/0,
         fun dispatch_span_emits_span_with_outcome_when_enabled/0,
         fun dispatch_span_emits_nothing_by_default/0,
+        fun dispatch_span_to_a_remote_name_emits_no_events/0,
         fun dispatch_span_reraises_unchanged_when_disabled/0,
         fun dispatch_events_follow_erlang_api/0,
         fun dispatch_events_follow_app_env/0,
         fun dispatch_events_follow_beamtalk_dispatch_handlers/0,
         fun non_dispatch_attach_and_detach_skip_refresh/0,
-        fun dispatch_span_survives_missing_trace_table/0
+        fun dispatch_span_survives_missing_trace_table/0,
+        fun leaves_dispatch_events_off/0
     ]}.
 
 setup() ->
@@ -334,6 +336,21 @@ dispatch_span_emits_span_with_outcome_when_enabled() ->
         telemetry:detach(Id)
     end).
 
+%% BT-5271: a send to a node-qualified registered ref has no pid. Even with
+%% events on it emits nothing, so handlers only ever see a pid under `pid`;
+%% it still answers its result (the trace store keeps the class aggregate).
+dispatch_span_to_a_remote_name_emits_no_events() ->
+    with_dispatch_events(fun() ->
+        Id = forward(?DISPATCH_EVENTS),
+        Dest = {bt5271_name, 'bt5271_peer@localhost'},
+        ?assertEqual(
+            result,
+            beamtalk_telemetry:dispatch_span(Dest, unknown, count, sync, fun() -> {result, ok} end)
+        ),
+        ?assertEqual(ok, no_more()),
+        telemetry:detach(Id)
+    end).
+
 dispatch_span_nlr_emits_stop() ->
     %% A `^` crossing an actor send is a normal exit: a stop, not an exception.
     with_dispatch_events(fun() ->
@@ -378,11 +395,14 @@ dispatch_span_reraises_unchanged_when_disabled() ->
 dispatch_events_follow_erlang_api() ->
     ?assertNot(beamtalk_telemetry:dispatch_events_enabled()),
     ok = beamtalk_telemetry:enable_dispatch_events(),
-    ?assert(beamtalk_telemetry:dispatch_events_enabled()),
-    %% A refresh keeps an explicit enable.
-    ok = beamtalk_telemetry:refresh_dispatch_events(),
-    ?assert(beamtalk_telemetry:dispatch_events_enabled()),
-    ok = beamtalk_telemetry:disable_dispatch_events(),
+    try
+        ?assert(beamtalk_telemetry:dispatch_events_enabled()),
+        %% A refresh keeps an explicit enable.
+        ok = beamtalk_telemetry:refresh_dispatch_events(),
+        ?assert(beamtalk_telemetry:dispatch_events_enabled())
+    after
+        ok = beamtalk_telemetry:disable_dispatch_events()
+    end,
     ?assertNot(beamtalk_telemetry:dispatch_events_enabled()).
 
 dispatch_events_follow_app_env() ->
@@ -392,9 +412,9 @@ dispatch_events_follow_app_env() ->
         ok = beamtalk_telemetry:refresh_dispatch_events(),
         ?assert(beamtalk_telemetry:dispatch_events_enabled())
     after
-        application:unset_env(beamtalk_runtime, dispatch_telemetry)
+        application:unset_env(beamtalk_runtime, dispatch_telemetry),
+        ok = beamtalk_telemetry:refresh_dispatch_events()
     end,
-    ok = beamtalk_telemetry:refresh_dispatch_events(),
     ?assertNot(beamtalk_telemetry:dispatch_events_enabled()).
 
 dispatch_events_follow_beamtalk_dispatch_handlers() ->
@@ -445,6 +465,10 @@ dispatch_span_survives_missing_trace_table() ->
     %% raising send still surfaces its own error. A trace store left running
     %% by an earlier suite owns the table: drop it for the test (it is
     %% public) and hand a fresh one back afterwards.
+    %% The flag as its sources set it (not a stale cached value), to check
+    %% the test leaves it so.
+    ok = beamtalk_telemetry:refresh_dispatch_events(),
+    WasOn = beamtalk_telemetry:dispatch_events_enabled(),
     HadTable = ets:whereis(beamtalk_trace_events) =/= undefined,
     HadTable andalso ets:delete(beamtalk_trace_events),
     ?assertEqual(undefined, ets:whereis(beamtalk_trace_events)),
@@ -476,8 +500,24 @@ dispatch_span_survives_missing_trace_table() ->
         HadCounter orelse persistent_term:erase(beamtalk_span_id_counter),
         erase('$beamtalk_trace_id'),
         erase('$beamtalk_span_id'),
+        %% The tracing term was written behind the trace store's back, so
+        %% the disable in with_dispatch_events/1 recomputed the flag while
+        %% "tracing" was still on and left it true. Recompute it from the
+        %% restored sources, or it stays on for every later suite (BT-5760).
+        %% Before the table restore, so a raise there cannot skip it.
+        ok = beamtalk_telemetry:refresh_dispatch_events(),
         HadTable andalso restore_trace_events_table()
-    end.
+    end,
+    %% The test leaves the flag as it found it.
+    ?assertEqual(WasOn, beamtalk_telemetry:dispatch_events_enabled()).
+
+%% BT-5760: the suite runs in one node with every other suite, so it must
+%% leave the dispatch-events flag off (as every test here starts from it).
+%% A stale `true` makes a later suite's sends take the resolve-the-pid path.
+leaves_dispatch_events_off() ->
+    ?assertNot(beamtalk_telemetry:dispatch_events_enabled()),
+    ok = beamtalk_telemetry:refresh_dispatch_events(),
+    ?assertNot(beamtalk_telemetry:dispatch_events_enabled()).
 
 %% Recreate the trace-events table the way the trace store does and give it
 %% back to the running trace store (its 'ETS-TRANSFER' clause accepts it).

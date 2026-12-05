@@ -35,7 +35,9 @@ wrapper fails the test.
     emit_rewrite_change_entry/2,
     capture_class_removal_snapshot/1,
     emit_remove_class_change_entry/4,
-    report_late_hot_reload_failure/3
+    report_late_hot_reload_failure/3,
+    with_class_edit_lock/2,
+    with_discovered_classes_edit_lock/2
 ]).
 
 reload_class_file(P, C) -> {echo, reload_class_file, [P, C]}.
@@ -52,6 +54,10 @@ emit_remove_class_change_entry(A, B, C, D) ->
     {echo, emit_remove_class_change_entry, [A, B, C, D]}.
 
 report_late_hot_reload_failure(A, B, C) -> {echo, report_late_hot_reload_failure, [A, B, C]}.
+with_class_edit_lock(C, F) -> {echo, with_class_edit_lock, [C, F()]}.
+with_discovered_classes_edit_lock(D, F) ->
+    {Cs, Payload} = D(),
+    {echo, with_discovered_classes_edit_lock, [Cs, F(Payload)]}.
 
 %% One entry per wrapper: {Name, Args}.
 calls() ->
@@ -115,6 +121,44 @@ register_then_unregister_test() ->
         )
     end).
 
+%% BT-5743: the lock wrapper runs the fun itself, not `{error, no_workspace}`,
+%% when no workspace is registered (there is no lock to take), and forwards
+%% the class and the fun otherwise.
+with_class_edit_lock_runs_fun_without_workspace_test() ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ?assertEqual(ran, beamtalk_workspace_callback:with_class_edit_lock('Foo', fun() -> ran end)).
+
+with_class_edit_lock_forwards_to_registered_module_test() ->
+    with_registration(fun() ->
+        ok = beamtalk_workspace_callback:register(?MODULE),
+        ?assertEqual(
+            {echo, with_class_edit_lock, ['Foo', ran]},
+            beamtalk_workspace_callback:with_class_edit_lock('Foo', fun() -> ran end)
+        )
+    end).
+
+%% BT-5777, BT-5798: as `with_class_edit_lock/2`, for the classes `Discover`
+%% finds, running `Fun` on its payload.
+with_discovered_classes_edit_lock_runs_fun_without_workspace_test() ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ?assertEqual(
+        {ran, sites},
+        beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+            fun() -> {['Foo', 'Bar'], sites} end, fun(P) -> {ran, P} end
+        )
+    ).
+
+with_discovered_classes_edit_lock_forwards_to_registered_module_test() ->
+    with_registration(fun() ->
+        ok = beamtalk_workspace_callback:register(?MODULE),
+        ?assertEqual(
+            {echo, with_discovered_classes_edit_lock, [['Foo', 'Bar'], {ran, sites}]},
+            beamtalk_workspace_callback:with_discovered_classes_edit_lock(
+                fun() -> {['Foo', 'Bar'], sites} end, fun(P) -> {ran, P} end
+            )
+        )
+    end).
+
 unregister_is_idempotent_test() ->
     ok = beamtalk_workspace_callback:unregister(),
     ?assertEqual(ok, beamtalk_workspace_callback:unregister()).
@@ -171,6 +215,20 @@ rename_rewrite_failed_error_maps_no_workspace_like_workspace_unavailable_test() 
         'Foo', <<"renameTo:">>, <<"class">>, <<"no sites">>, no_workspace
     ),
     ?assertEqual(Unavailable, NoWorkspace).
+
+%%% A structured rewrite failure (a busy class, BT-5749) is kept, not printed
+
+rename_rewrite_failed_error_keeps_structured_reason_test() ->
+    Busy = beamtalk_error:with_hint(
+        beamtalk_error:with_message(beamtalk_error:new(load_error, 'Workspace'), <<"busy">>),
+        <<"Try again">>
+    ),
+    ?assertEqual(
+        Busy,
+        beamtalk_refactor_support:rename_rewrite_failed_error(
+            'Foo', <<"renameTo:">>, <<"class">>, <<"no sites">>, Busy
+        )
+    ).
 
 %%% An unexpected classification failure is reported, not read as "dynamic"
 

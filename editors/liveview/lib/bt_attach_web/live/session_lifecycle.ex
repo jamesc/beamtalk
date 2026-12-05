@@ -19,6 +19,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   alias BtAttach.Facade
   alias BtAttach.SessionRegistry
   alias BtAttach.Workspace
+  alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Inspector
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
@@ -43,12 +44,12 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
             {:error, reason} ->
               assign(socket,
                 connected: false,
-                error: "session start failed: #{inspect(reason)}"
+                error: "session start failed: #{FacadeError.render(reason)}"
               )
           end
 
         {:error, reason} ->
-          assign(socket, connected: false, error: "attach failed: #{inspect(reason)}")
+          assign(socket, connected: false, error: "attach failed: #{attach_error(reason)}")
       end
 
     {:ok, socket}
@@ -212,10 +213,12 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # `phx-disable-with` alone reverts as soon as the (now-immediate) event
       # handler re-renders, since the work moved off-socket to `start_async`.
       |> assign(:tests_running, false)
-      # BT-5189: the running `:test_op` task's pid (announced by the task) and
-      # the token of the run it belongs to — Stop kills its workspace worker.
-      |> assign(:test_op_token, nil)
-      |> assign(:test_op_pid, nil)
+      # BT-5728: the id the running `:test_op` run carries to the workspace;
+      # Stop names it in the `cancel_tests` op.
+      |> assign(:test_op_run, nil)
+      # BT-5728: the latest `cancel_tests` task, which ends only after every
+      # earlier one; a new run waits for it before it is sent.
+      |> assign(:test_cancel, nil)
       # BT-2599: a transient flag for the off-socket `:test_discover` catalogue
       # discovery — true only while a partial-load re-discovery is in flight so
       # `TestRunner.handle_async(:test_discover, …)` keeps the partial-load
@@ -514,18 +517,20 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
         # Drop whichever subscription may have succeeded, then release the
         # session through the registry (which closes it) so we don't leave a
         # dangling subscriber or an orphaned session behind.
-        Workspace.unsubscribe_transcript(self())
-        Workspace.unsubscribe_bindings(self())
-        Workspace.unsubscribe_classes(self())
-        Workspace.unsubscribe_reload_check(self())
+        ws_client().unsubscribe_all(self())
         force_close(socket.assigns[:token], pid)
 
         assign(socket,
           connected: false,
-          error: "subscribe failed: #{inspect(other)}"
+          error: "subscribe failed: #{subscribe_error(other)}"
         )
     end
   end
+
+  # A subscribe result is `{:error, reason}` (a facade short-circuit) or a bare
+  # `{:badrpc, reason}`; both render through the one error renderer.
+  defp subscribe_error({:error, reason}), do: FacadeError.render(reason)
+  defp subscribe_error(other), do: FacadeError.render(other)
 
   # BT-5081: attach THIS LiveView pid to the workspace session so the workspace
   # monitors its client. When the front dies without running `terminate/2` (the
@@ -695,6 +700,13 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   #
   # The task captures only `ctx` + `pid` (never `socket`) and returns the four
   # raw `Facade.dispatch` outcomes in a map so the fold applies them atomically.
+  # BT-5729: a long-named (e.g. TLS-distributed) target gets the attach
+  # front's own explanation; every other connect error renders as before.
+  defp attach_error({:long_name_target, _node} = reason),
+    do: Workspace.describe_connect_error(reason)
+
+  defp attach_error(reason), do: FacadeError.render(reason)
+
   defp start_mount_load(socket, pid) do
     ctx = RequestContext.build(socket)
 

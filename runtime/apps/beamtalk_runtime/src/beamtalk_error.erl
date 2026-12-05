@@ -323,19 +323,8 @@ truncate_reason(Bin) when byte_size(Bin) =< ?REASON_MAX_BYTES ->
     Bin;
 truncate_reason(Bin) ->
     %% Cut on a UTF-8 boundary: drop trailing partial sequence bytes.
-    Cut = binary:part(Bin, 0, ?REASON_MAX_BYTES),
-    Safe = utf8_prefix(Cut),
+    Safe = beamtalk_text:utf8_prefix(Bin, ?REASON_MAX_BYTES),
     <<Safe/binary, "...">>.
-
--spec utf8_prefix(binary()) -> binary().
-utf8_prefix(<<>>) ->
-    <<>>;
-utf8_prefix(Bin) ->
-    case unicode:characters_to_binary(Bin, utf8, utf8) of
-        B when is_binary(B) -> B;
-        {incomplete, Good, _} -> Good;
-        {error, Good, _} -> Good
-    end.
 
 -spec reason_doc(term(), integer(), integer()) -> {iodata(), integer()}.
 reason_doc(_Term, Depth, Budget) when Depth =< 0; Budget =< 0 ->

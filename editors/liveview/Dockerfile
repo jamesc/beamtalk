@@ -13,7 +13,10 @@
 # Run (operator supplies the ADR 0091 env; the dist link stays internal):
 #   docker run --network host \
 #     -e SECRET_KEY_BASE=... -e PHX_HOST=ide.example.com \
-#     -e BT_WORKSPACE_NODE=... -e BT_WORKSPACE_COOKIE=... \
+#     -e BT_WORKSPACE_NODE=... \
+#     -v /path/to/cookie:/run/secrets/bt_cookie:ro \
+#       (a copy readable by the container's user, uid 1000)
+#     -e BT_WORKSPACE_COOKIE_FILE=/run/secrets/bt_cookie \
 #     -e BT_OIDC_ISSUER=... -e BT_OIDC_CLIENT_ID=... -e BT_OIDC_CLIENT_SECRET=... \
 #     ghcr.io/jamesc/beamtalk-ide:latest
 #

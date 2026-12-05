@@ -90,9 +90,13 @@ functions that call OTP APIs from the caller's process context.
     start_child_via_class_method/4,
     start_actor_child/2,
     start_actor_child/3,
+    start_global_child/4,
     start_dynamic_child/2,
     start_dynamic_child/3,
     start_dynamic_child/4,
+    start_dynamic_named_child/3,
+    start_dynamic_named_child/4,
+    start_dynamic_named_child/5,
     checked_dynamic_start/1,
     checked_dynamic_start/2,
     checked_dynamic_start/3,
@@ -110,6 +114,9 @@ functions that call OTP APIs from the caller's process context.
 -ifdef(TEST).
 -export([
     check_max_children/2,
+    ignored_pool_start_result/3,
+    ignored_restart_result/3,
+    remember_pool_global_name/1,
     classify_call_failure/2,
     to_otp_shutdown/3,
     to_otp_strategy/1,
@@ -129,6 +136,9 @@ functions that call OTP APIs from the caller's process context.
 %% `dead` (no such process: `stale_handle`) or `{unreachable, Why}` (its node
 %% is down, disconnected or did not answer in time: `node_down`).
 -export_type([supervisor_unavailable/0, which_child/0, supervisor_child/0]).
+
+%% Why a supervised `{global, Name}` start answered `ignore` (BT-5729).
+-type global_child_ignored() :: {name_held, node()} | registration_timeout.
 
 -type supervisor_unavailable() :: dead | {unreachable, nodedown | noconnection | timeout}.
 %% One `supervisor:which_children/1` entry.
@@ -728,23 +738,22 @@ exports(Module, Fun, Arity) ->
 
 -doc """
 Pids of the running top-level spawn-family supervisor instances on this node:
-the local members of the `pg` group (default scope) each joins from its own
-`init/1` (ADR 0135 §1). `pg` drops a member when it exits, so a stopped
+the members of the `pg` group each joins from its own `init/1` (ADR 0135
+§1). `pg` drops a member when it exits, so a stopped
 instance is not listed. Used by process navigation and `Node current
 supervisors` to find anonymous instances.
 
-Scope (BT-3994): the default `pg` scope, as ADR 0135 §1 specifies and as the
-runtime's other groups (`beamtalk_classes`, `beamtalk_repl_shells`) use. A
-dedicated scope would not make membership node-local: `pg` synchronises a
-scope with the same-named scope on every connected node, so it would only
-add a scope process to start. The cost of the cluster-wide scope is one
-membership broadcast per top-level start and stop, which is rare; reads use
-`pg:get_local_members/1`, so another node's instances are never listed here.
+Scope (BT-5729): the node-local scope (`beamtalk_local_pg`), shared with
+`beamtalk_classes`. Its name is unique to this VM, so `pg` never replicates
+it to a connected node (in the default scope, as BT-3994 had it, every start
+and stop was broadcast to every peer and the whole group re-sent at connect,
+though nothing reads another node's instances). Another node's instances are
+never listed here.
 """.
 -spec instance_pids() -> [pid()].
 instance_pids() ->
     try
-        pg:get_local_members(?INSTANCES_GROUP)
+        beamtalk_local_pg:local_members(?INSTANCES_GROUP)
     catch
         error:badarg -> [];
         exit:{noproc, _} -> []
@@ -989,7 +998,7 @@ dynamic_init(Module, ClassName, Args) ->
             beamtalk_supervisor_capacity:wrap_capped_child_spec(
                 beamtalk_supervisor_spec:apply_child_shutdown(S, ChildShutdown), MaxC, Capacity
             )
-         || S <- build_child_specs([ChildClass], dynamic)
+         || S <- remember_pool_global_name(build_child_specs([ChildClass], dynamic))
         ]
     end),
     ?LOG_DEBUG("DynamicSupervisor init", #{
@@ -1082,7 +1091,7 @@ configured_flags(Pid) when is_pid(Pid) ->
 %% `dead` when the process is not running, `{unreachable, Why}` when its node
 %% cannot be reached (`classify_call_failure/2`), so a slow or partitioned
 %% remote supervisor is not mistaken for a dead one (BT-3984).
--spec sup_dictionary_value(pid(), atom()) ->
+-spec sup_dictionary_value(pid(), term()) ->
     {ok, term()} | undefined | supervisor_unavailable().
 sup_dictionary_value(Pid, Key) when Pid =:= self() ->
     case get(Key) of
@@ -1225,7 +1234,23 @@ Restart a terminated child by its OTP child id (BT-3966). Backs
 `Supervisor>>restartChild:`.
 
 Returns `{ok, Child}` with the newly started child (`{ok, nil}` when its start
-function returned `ignore`). Errors: `child_not_found` (details `#{id => Id}`)
+function returned `ignore`). A `scope: #global` child whose start was ignored
+because another node holds its name answers `name_registered` instead
+(details `#{id, name, node}`, `node` the holder's `Node`; BT-5729). The answer
+is the decision that very start recorded (`start_global_actor_child/5`), so
+it agrees with the `SupervisionChildNameHeld` announcement: a start ignored
+for a registration timeout answers `{ok, nil}`.
+The start's reason is read back after `supervisor:restart_child/2` answers,
+in a separate step. A start of the same name that succeeds in between does
+not change it (BT-5817). One that is itself ignored in between (a concurrent
+`restartChild:` of the same child, or a `one_for_all` / `rest_for_one`
+restart) replaces it, and the answer is then that start's: `name_registered`
+naming the node holding the name at that later start, or `{ok, nil}` if that
+start's registration timed out. A `deleteChild:` in between, of this child or
+of another spec registering the same name, erases it, and the answer is
+`{ok, nil}`. Either way the answer describes the name when the start ran:
+by the time it is read, the name may be free or held by another child.
+Errors: `child_not_found` (details `#{id => Id}`)
 when no spec has that id, which includes any terminated `#temporary` child
 (OTP deletes its spec when it exits); `child_running` (details
 `#{id => Id, status => running | restarting}`) when the child is running or
@@ -1240,6 +1265,8 @@ restartChild(Self, Id) ->
     Selector = 'restartChild:',
     beamtalk_supervisor_children:with_child_id(Self, Selector, Id, fun() ->
         case supervisor:restart_child(Pid, Id) of
+            {ok, undefined} ->
+                ignored_restart_result(Self, Selector, Id);
             {ok, ChildPid} ->
                 {ok, beamtalk_supervisor_children:restarted_child(Pid, Id, ChildPid)};
             {ok, ChildPid, _Info} ->
@@ -1262,6 +1289,119 @@ restartChild(Self, Id) ->
         end
     end).
 
+%% Remember a `#global` named pool template's name in this (DynamicSupervisor)
+%% process, for `ignored_pool_start_result/3` (BT-5729). Runs in `dynamic_init/3`
+%% on the template before any `maxChildren` wrapping; answers the specs as given.
+-spec remember_pool_global_name([map()]) -> [map()].
+remember_pool_global_name(Specs) ->
+    _ = [
+        put(?POOL_GLOBAL_NAME_KEY, Name)
+     || #{start := {?MODULE, start_dynamic_named_child, [_M, _A, {global, Name, _Id}]}} <- Specs
+    ],
+    Specs.
+
+%% `restartChild/2`'s answer for a child whose start answered `ignore`
+%% (BT-5729): the reason that start recorded in the supervisor's process
+%% dictionary (`record_global_child_outcome/2`). A name held on another node
+%% is a `name_registered` error, anything else `{ok, nil}`. Reading the
+%% recorded reason, not `global` again, keeps the answer in step with the
+%% announcement the start made. A supervisor that has gone (or whose node
+%% cannot be reached) by the time the reason is read answers what every other
+%% handle call answers (`supervisor_unavailable_error/3`).
+-spec ignored_restart_result(tuple(), atom(), atom() | integer()) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+ignored_restart_result(Self, Selector, Id) ->
+    ignored_start_result(Self, Selector, Id, global_child_name(element(4, Self), Id)).
+
+%% A DynamicSupervisor `startChild` whose start answered `ignore` (BT-5729):
+%% OTP's `supervisor:start_child/2` gives `{ok, undefined}` and keeps nothing.
+%% A `#global` named pool child (`start_dynamic_named_child/3`) whose name
+%% another node holds answers the same `name_registered` error `restartChild:`
+%% does, from the reason the start recorded (details `id` is the child class,
+%% as a pool child has no id of its own); any other ignored start `{ok, nil}`.
+%% No `SupervisionChildAdded`: nothing was added.
+-spec ignored_pool_start_result(tuple(), atom(), atom()) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+ignored_pool_start_result(Self, Selector, ChildClass) ->
+    SupPid = element(4, Self),
+    case sup_dictionary_value(SupPid, ?POOL_GLOBAL_NAME_KEY) of
+        {ok, Name} ->
+            ignored_start_result(Self, Selector, ChildClass, {ok, Name});
+        undefined ->
+            {ok, nil};
+        Unavailable ->
+            beamtalk_supervisor_errors:supervisor_unavailable_error(Self, Selector, Unavailable)
+    end.
+
+%% The answer for an ignored start of a child that registers `{global, Name}`
+%% (or of one that does not, `none`), shared by `restartChild/2` and the
+%% DynamicSupervisor `startChild` paths.
+-spec ignored_start_result(tuple(), atom(), atom() | integer(), {ok, atom()} | none) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+ignored_start_result(Self, Selector, Id, GlobalName) ->
+    SupPid = element(4, Self),
+    case GlobalName of
+        {ok, Name} ->
+            case sup_dictionary_value(SupPid, ?GLOBAL_CHILD_IGNORED_KEY(Name)) of
+                {ok, {name_held, HolderNode}} ->
+                    {error,
+                        beamtalk_supervisor_errors:global_name_held_error(
+                            element(2, Self), Selector, Id, Name, HolderNode
+                        )};
+                {ok, _OtherReason} ->
+                    {ok, nil};
+                undefined ->
+                    {ok, nil};
+                Unavailable ->
+                    beamtalk_supervisor_errors:supervisor_unavailable_error(
+                        Self, Selector, Unavailable
+                    )
+            end;
+        none ->
+            {ok, nil}
+    end.
+
+%% `deleteChild/2` of a `{global, Name}` child: drop the start reason its
+%% starts recorded in the supervisor's process dictionary (BT-5729). The key
+%% lives in the supervisor process, so the erase runs there
+%% (`sys:replace_state/3`, state unchanged). Best-effort: a supervisor that has
+%% gone has no dictionary left to clean. Only `deleteChild:` erases it: a start
+%% that is not ignored keeps it (BT-5817), and when OTP drops a spec itself (a
+%% `#temporary` child that exited) there is no hook. It is keyed by the global
+%% name, so a supervisor holds at most one entry per name whose start it has
+%% ignored. A DynamicSupervisor pool has no `deleteChild:`, so its one entry
+%% (for the pool's one name) stays for the pool's life once a start of it was
+%% ignored, even after a later start succeeds.
+-spec forget_global_child_outcome(pid(), {ok, atom()} | none) -> ok.
+forget_global_child_outcome(SupPid, {ok, Name}) ->
+    try
+        _ = sys:replace_state(
+            SupPid,
+            fun(State) ->
+                _ = erase(?GLOBAL_CHILD_IGNORED_KEY(Name)),
+                State
+            end,
+            ?BT_REMOTE_CALL_TIMEOUT
+        ),
+        ok
+    catch
+        exit:_ -> ok
+    end;
+forget_global_child_outcome(_SupPid, none) ->
+    ok.
+
+%% The `{global, Name}` a child's recorded start registers, if it is one.
+-spec global_child_name(pid(), atom() | integer()) -> {ok, atom()} | none.
+global_child_name(SupPid, Id) ->
+    case supervisor:get_childspec(SupPid, Id) of
+        {ok, #{start := {?MODULE, start_global_child, [_Module, _Args, Name, _ChildId]}}} ->
+            {ok, Name};
+        {ok, #{start := {?MODULE, start_actor_child, [_Module, _Args, {global, Name}]}}} ->
+            {ok, Name};
+        _ ->
+            none
+    end.
+
 -doc """
 Delete the spec of a terminated child by its OTP child id (BT-3966). Backs
 `Supervisor>>deleteChild:`.
@@ -1276,8 +1416,10 @@ deleteChild(Self, Id) ->
     SupClass = element(2, Self),
     Selector = 'deleteChild:',
     beamtalk_supervisor_children:with_child_id(Self, Selector, Id, fun() ->
+        GlobalName = global_child_name(Pid, Id),
         case supervisor:delete_child(Pid, Id) of
             ok ->
+                forget_global_child_outcome(Pid, GlobalName),
                 {ok, nil};
             {error, not_found} ->
                 {error, beamtalk_supervisor_errors:child_not_found_error(SupClass, Selector, Id)};
@@ -1504,6 +1646,10 @@ startChild(Self) ->
                         %% `with_child_capacity/6` to map to `max_children`
                         %% (a debug log, no crash announcement).
                         Refused;
+                    {ok, undefined} ->
+                        %% BT-5729: the start answered `ignore` (a `#global`
+                        %% pool child whose name another node holds).
+                        ignored_pool_start_result(Self, startChild, ChildClass);
                     {ok, ChildPid} ->
                         ?LOG_INFO("DynamicSupervisor child started", #{
                             supervisor => SupClass,
@@ -1569,6 +1715,10 @@ startChild(Self, Args) ->
                         %% `with_child_capacity/6` to map to `max_children`
                         %% (a debug log, no crash announcement).
                         Refused;
+                    {ok, undefined} ->
+                        %% BT-5729: the start answered `ignore` (a `#global`
+                        %% pool child whose name another node holds).
+                        ignored_pool_start_result(Self, 'startChild:', ChildClass);
                     {ok, ChildPid} ->
                         ?LOG_INFO("DynamicSupervisor child started", #{
                             supervisor => SupClass,
@@ -1644,6 +1794,10 @@ startChild(Self, Args, Name) ->
                         %% `with_child_capacity/6` to map to `max_children`
                         %% (a debug log, no crash announcement).
                         Refused;
+                    {ok, undefined} ->
+                        %% BT-5729: the start answered `ignore` (a `#global`
+                        %% pool child whose name another node holds).
+                        ignored_pool_start_result(Self, 'startChild:name:', ChildClass);
                     {ok, ChildPid} ->
                         ?LOG_INFO("DynamicSupervisor named child started", #{
                             supervisor => SupClass,
@@ -1729,15 +1883,38 @@ Is the supervisor running? Backs `isAlive` on Supervisor and DynamicSupervisor
 instances (sealed, BT-3984), which `beamtalk_message_dispatch:send/3` also
 answers directly.
 
-A local supervisor is checked with `erlang:is_process_alive/1`; a remote one
-answers `true` optimistically, as for actors (`beamtalk_pid:is_alive/1`): the
-next call to it reports `stale_handle` or `node_down`.
+A local supervisor is checked with `erlang:is_process_alive/1`; a remote
+one's node is asked, as for actors (`beamtalk_pid:probe_alive/1`, BT-5192).
+When that node cannot tell, it raises the `node_down` every other handle call
+raises for an unreachable supervisor
+(`beamtalk_supervisor_errors:supervisor_unavailable_error/3`, `reason`
+`#noconnection` or `#timeout`).
 """.
 -spec isAlive(term()) -> boolean().
-isAlive({beamtalk_supervisor, ClassName, _Module, Pid}) when is_pid(Pid) ->
-    ClassName =/= undefined andalso beamtalk_pid:is_alive(Pid);
+isAlive({beamtalk_supervisor, undefined, _Module, _Pid}) ->
+    false;
+isAlive({beamtalk_supervisor, ClassName, _Module, Pid} = Self) when is_pid(Pid) ->
+    case beamtalk_pid:probe_alive(Pid) of
+        {ok, Alive} ->
+            Alive;
+        {error, {node_down, _}} ->
+            raise_unavailable(Self, {unreachable, noconnection});
+        {error, timeout} ->
+            raise_unavailable(Self, {unreachable, timeout});
+        {error, {other, Reason}} ->
+            beamtalk_error:raise(
+                beamtalk_pid:unexpected_answer_error(ClassName, isAlive, node(Pid), Reason)
+            )
+    end;
 isAlive(_) ->
     false.
+
+-spec raise_unavailable(tuple(), supervisor_unavailable()) -> no_return().
+raise_unavailable(Self, Unavailable) ->
+    {error, Error} = beamtalk_supervisor_errors:supervisor_unavailable_error(
+        Self, isAlive, Unavailable
+    ),
+    beamtalk_error:raise(Error).
 
 -doc """
 Stop the supervisor and all its children.
@@ -2102,8 +2279,8 @@ start_child_via_class_method(ClassName, Module, Selector, Args) ->
     put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
     try
         ClassSelf = beamtalk_supervisor_class_call:make_init_class_self(ClassName, Module),
-        %% See static_init/3: the factory runs in a read-only snapshot region,
-        %% so a class-variable write raises instead of being discarded.
+        %% The factory runs here, in the caller, like any class method: a class
+        %% holds no state of its own (ADR 0153).
         Result = beamtalk_supervisor_class_call:call_class_method_direct(
             ClassName, Module, Selector, ClassSelf, Args
         ),
@@ -2157,17 +2334,32 @@ Reason}`, with one exception: a `{global, Name}` start (BT-5231, ADR 0126
 BT-5193 amendment D1).
 
 A `{global, Name}` start that finds `Name` held by a pid **on another node**
-answers `ignore` and logs a warning naming the child and the holder's node.
-That is the netsplit-heal case: this node's child lost the name conflict and
-was stopped with `{shutdown, global_name_conflict}` (announced as the loser's
-`ActorStopped`, reason `#globalNameConflict`). Answering an error would
+answers `ignore`, logs a warning naming the child and the holder's node, and
+announces `SupervisionChildNameHeld` (supervisor, child id, child class, name,
+holder node) on the system bus (BT-5729). That is the netsplit-heal case
+(this node's child lost the name conflict and was stopped with `{shutdown,
+global_name_conflict}`, announced as the loser's `ActorStopped`, reason
+`#globalNameConflict`) and the cluster-boot case (another node's supervisor
+started its child first). Answering an error would
 restart-loop a `#permanent` child until the supervisor reached its restart
 intensity and died with its siblings. With `ignore`, OTP keeps the child
 spec with no pid, on the initial start and on restarts alike. Nothing
 watches the name: the child stays down until a later `restartChild:` finds
-it free; while the name is still held, `restartChild:` answers `Ok(nil)`.
+it free; while the name is still held, `restartChild:` answers a
+`name_registered` error naming the holder's node (`restartChild/2`).
 Under `one_for_all` / `rest_for_one` the loser's exit still restarts its
 siblings as the strategy says.
+
+`start_global_child/4` is the `{global, Name}` start `spec_to_otp/2` records:
+it also carries the child's OTP id, for the announcement. A `{global, Name}`
+start through `start_actor_child/3` announces a `nil` child id. Each ignored
+start records why it was ignored in the calling supervisor's
+process dictionary, under `?GLOBAL_CHILD_IGNORED_KEY(Name)`, which is what
+`restartChild/2` answers from. A start that is not ignored leaves that record
+alone (BT-5817), so only a later ignored start of the same name replaces it.
+A `{global, Name}` start whose registration timed out (`global`'s lock held
+on another node, BT-5192) also answers `ignore` with a logged warning, for the
+same reason.
 If the holder is gone by the time the start looks (`global:whereis_name/1`
 answers `undefined`), the start is tried once more and otherwise keeps its
 error. A holder on the **same** node stays an error (a programming mistake).
@@ -2188,16 +2380,27 @@ start_actor_child(ChildModule, Args) ->
 
 -spec start_actor_child(module(), term(), none | {local | global, atom()}) ->
     {ok, pid()} | ignore | {error, term()}.
-start_actor_child(ChildModule, Args, Name) ->
-    Result =
-        case Name of
-            none ->
-                beamtalk_actor:safe_spawn_linked(ChildModule, Args);
-            {local, LocalName} ->
-                beamtalk_actor_registry:'spawnAs'(LocalName, ChildModule, Args);
-            {global, GlobalName} ->
-                start_global_actor_child(GlobalName, ChildModule, Args, 1)
-        end,
+start_actor_child(ChildModule, Args, none) ->
+    actor_child_result(ChildModule, beamtalk_actor:safe_spawn_linked(ChildModule, Args));
+start_actor_child(ChildModule, Args, {local, LocalName}) ->
+    actor_child_result(
+        ChildModule, beamtalk_actor_registry:'spawnAs'(LocalName, ChildModule, Args)
+    );
+start_actor_child(ChildModule, Args, {global, GlobalName}) ->
+    start_global_child(ChildModule, Args, GlobalName, nil).
+
+%% The `{global, Name}` start with the child's OTP id (BT-5729): see
+%% `start_actor_child/2`'s doc.
+-spec start_global_child(module(), term(), atom(), atom() | integer() | nil) ->
+    {ok, pid()} | ignore | {error, term()}.
+start_global_child(ChildModule, Args, GlobalName, ChildId) ->
+    actor_child_result(
+        ChildModule, start_global_actor_child(GlobalName, ChildModule, Args, ChildId, 1)
+    ).
+
+-spec actor_child_result(module(), {ok, pid()} | ignore | {error, term()}) ->
+    {ok, pid()} | ignore | {error, term()}.
+actor_child_result(ChildModule, Result) ->
     case Result of
         ignore ->
             ignore;
@@ -2208,10 +2411,45 @@ start_actor_child(ChildModule, Args, Name) ->
     end.
 
 %% A supervised `{global, Name}` start (BT-5231): `ignore` when `Name` is
-%% held on another node, one retry when the holder is already gone.
--spec start_global_actor_child(atom(), module(), term(), non_neg_integer()) ->
+%% held on another node, announced as `SupervisionChildNameHeld` (BT-5729);
+%% one retry when the holder is already gone. A
+%% registration that timed out (`global`'s lock held elsewhere, typically a
+%% partition-heal name sync, BT-5192) is `ignore` too, for the same reason:
+%% failing the start would spend restart intensity on a condition that only
+%% clears when `global` does, and could take the siblings down.
+-spec start_global_actor_child(
+    atom(), module(), term(), atom() | integer() | nil, non_neg_integer()
+) ->
     {ok, pid()} | ignore | {error, term()}.
-start_global_actor_child(Name, ChildModule, Args, Retries) ->
+start_global_actor_child(Name, ChildModule, Args, ChildId, Retries) ->
+    Result = try_start_global_actor_child(Name, ChildModule, Args, ChildId, Retries),
+    record_global_child_outcome(Name, Result),
+    case Result of
+        {ignore, _Why} -> ignore;
+        _ -> Result
+    end.
+
+%% Record why the `{global, Name}` start in this (supervisor) process was
+%% ignored, for `restartChild/2` and the pool `startChild` (BT-5729). A start
+%% that was not ignored leaves the record alone (BT-5817): the caller of an
+%% ignored start reads it in a separate step, and a start of the same name
+%% that succeeds in between (another caller's, or an OTP restart) must not
+%% erase the reason that caller is about to read. Nobody reads the record
+%% after a start that was not ignored: that caller has its child or its error.
+-spec record_global_child_outcome(
+    atom(), {ok, pid()} | {ignore, global_child_ignored()} | {error, term()}
+) -> ok.
+record_global_child_outcome(Name, {ignore, Why}) ->
+    put(?GLOBAL_CHILD_IGNORED_KEY(Name), Why),
+    ok;
+record_global_child_outcome(_Name, _NotIgnored) ->
+    ok.
+
+-spec try_start_global_actor_child(
+    atom(), module(), term(), atom() | integer() | nil, non_neg_integer()
+) ->
+    {ok, pid()} | {ignore, global_child_ignored()} | {error, term()}.
+try_start_global_actor_child(Name, ChildModule, Args, ChildId, Retries) ->
     case beamtalk_actor_registry:'spawnAsGlobal'(Name, ChildModule, Args) of
         {error, #beamtalk_error{kind = name_registered}} = Error ->
             case global:whereis_name(Name) of
@@ -2225,14 +2463,34 @@ start_global_actor_child(Name, ChildModule, Args, Retries) ->
                             holder_node => node(Holder)
                         }
                     ),
-                    ignore;
+                    beamtalk_supervisor_announce:announce_child_name_held(
+                        own_supervisor_class(), ChildId, ChildModule, Name, node(Holder)
+                    ),
+                    {ignore, {name_held, node(Holder)}};
                 undefined when Retries > 0 ->
-                    start_global_actor_child(Name, ChildModule, Args, Retries - 1);
+                    try_start_global_actor_child(Name, ChildModule, Args, ChildId, Retries - 1);
                 _ ->
                     Error
             end;
+        {error, #beamtalk_error{kind = timeout, details = #{name := Name}}} ->
+            ?LOG_WARNING(
+                "Supervised #global child ~p (~p) not started: global name registration timed out",
+                [Name, ChildModule],
+                #{domain => [beamtalk, runtime], child => Name}
+            ),
+            {ignore, registration_timeout};
         Other ->
             Other
+    end.
+
+%% The class of the supervisor this runs in (a child start runs in the
+%% supervisor's own process, `?SUP_CLASS_KEY` from `begin_init/3`), or
+%% `unknown` for a plain OTP supervisor.
+-spec own_supervisor_class() -> atom().
+own_supervisor_class() ->
+    case get(?SUP_CLASS_KEY) of
+        {ClassName, _Module} when is_atom(ClassName) -> ClassName;
+        _ -> unknown
     end.
 
 -doc """
@@ -2309,6 +2567,62 @@ default. See `start_dynamic_child/2,3`'s docs for the unnamed counterparts.
 -spec start_dynamic_child(module(), map(), term(), atom()) -> {ok, pid()} | {error, term()}.
 start_dynamic_child(ChildModule, _DefaultArgs, Args, Name) ->
     start_actor_child(ChildModule, Args, {local, Name}).
+
+-doc """
+Start a DynamicSupervisor child whose class's `supervisionSpec` names it
+(`withName:`, or `withName:scope: #global`; BT-5729).
+
+`spec_to_otp/2` builds the pool's `simple_one_for_one` template as
+`{beamtalk_supervisor, start_dynamic_named_child, [ChildModule, DefaultArgs,
+NameSpec]}`, with `NameSpec` `{local, Name}` or `{global, Name, ChildId}`. The
+no-arg `startChild` (and every OTP restart of a child it started) lands here
+at arity 3 and starts the child under that name, through
+`start_actor_child/3` or `start_global_child/4`, the same starts a static
+Supervisor child uses.
+
+`startChild: args` appends one arg (arity 4) and `startChild: args name:`
+two (arity 5): a named child class takes neither, because every child of the
+pool would get the class's one name. Both answer a structured `type_error`
+(`named_child_args_error/2`), which `startChild:` reports as its
+`#child_start_failed` cause, never `undef`.
+""".
+-spec start_dynamic_named_child(
+    module(), term(), {local, atom()} | {global, atom(), atom() | integer() | nil}
+) ->
+    {ok, pid()} | ignore | {error, term()}.
+start_dynamic_named_child(ChildModule, DefaultArgs, {local, Name}) ->
+    start_actor_child(ChildModule, DefaultArgs, {local, Name});
+start_dynamic_named_child(ChildModule, DefaultArgs, {global, Name, ChildId}) ->
+    start_global_child(ChildModule, DefaultArgs, Name, ChildId).
+
+-spec start_dynamic_named_child(module(), term(), tuple(), term()) -> {error, #beamtalk_error{}}.
+start_dynamic_named_child(ChildModule, _DefaultArgs, NameSpec, _Args) ->
+    {error, named_child_args_error(ChildModule, NameSpec)}.
+
+-spec start_dynamic_named_child(module(), term(), tuple(), term(), atom()) ->
+    {error, #beamtalk_error{}}.
+start_dynamic_named_child(ChildModule, _DefaultArgs, NameSpec, _Args, _Name) ->
+    {error, named_child_args_error(ChildModule, NameSpec)}.
+
+%% The error for `startChild:` / `startChild:name:` on a pool whose child
+%% class names its child (BT-5729).
+-spec named_child_args_error(module(), tuple()) -> #beamtalk_error{}.
+named_child_args_error(ChildModule, NameSpec) ->
+    ChildClass = beamtalk_supervisor_class_call:child_class_name(ChildModule),
+    {Name, Scope} =
+        case NameSpec of
+            {local, N} -> {N, local};
+            {global, N, _ChildId} -> {N, global}
+        end,
+    Error0 = beamtalk_error:new_fmt(
+        type_error,
+        ChildClass,
+        'startChild:',
+        "~ts's supervisionSpec names its child '~ts' (scope: #~ts), so a "
+        "DynamicSupervisor child of it takes no args: start it with startChild",
+        [ChildClass, Name, Scope]
+    ),
+    beamtalk_error:with_details(Error0, #{name => Name, scope => Scope}).
 
 -doc """
 Execute Fun(), translating a raw failure to reach the supervisor into a

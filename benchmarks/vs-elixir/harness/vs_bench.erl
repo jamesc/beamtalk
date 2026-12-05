@@ -186,6 +186,16 @@ rows() ->
             {less_ab, int_pair}
         ]},
         {"11k", dispatch, "5 + b, b untyped / 5 + b", 200000, 'litAdd:b:', int, [{lit_add, int}]},
+        {"11m", dispatch, "\"m\" < b, b untyped / \"m\" < b", 200000, 'litStrLess:b:', string, [
+            {lit_str_less, string}
+        ]},
+        {"11n", dispatch, "a < b, both untyped Strings / a < b", 200000, 'untypedStrLess:a:b:',
+            string_pair, [{less_ab, string_pair}]},
+        {"11p", dispatch, "a < b, a :: String, b :: String / a < b", 200000, 'typedStrLess:a:b:',
+            string_pair, [{less_ab, string_pair}]},
+        {"11o", dispatch, "#m < b, b untyped / :m < b", 200000, 'litSymLess:b:', symbol, [
+            {lit_sym_less, symbol}
+        ]},
         {"11l", machinery, "actor method [0 < self.n] whileTrue: writing a field / GenServer.call",
             20000, 'actorSpin:c:', counter, [{gen_spin, counter}]},
         {"12a", dispatch, "p class / p.__struct__", 200000, 'classOf:p:', point, [
@@ -258,6 +268,9 @@ fixtures() ->
         dict => {Bt(dict), ?EX:dict()},
         dict100 => {Bt(dict100), ?EX:dict100()},
         string => {Bt(string), ?EX:string()},
+        %% 11n, 11p: both operands are the string on each side (Elixir gets the pair).
+        string_pair => {Bt(string), {?EX:string(), ?EX:string()}},
+        symbol => hello,
         binary => {Bt(binary), ?EX:string()},
         tuple => {Bt(tuple), ?EX:tuple()},
         math_class => {Bt(openMathClass), ?EX:math_module()},
@@ -631,9 +644,13 @@ compiles_to("11e") -> "is_number guard (declared Integer, BT-4823), erlang:'<'";
 compiles_to("11f") -> "letrec loop; is_number guard on the typed limit (BT-4823), its number arm an is_number(I) test (ADR 0116 addendum, BT-5210), erlang:'>'; else send_number_comparison/4";
 compiles_to("11g") -> "Number>>max: (self guarded: Number is not a proven class; the declared other is tested, BT-5210), erlang:'>'";
 compiles_to("11h") -> "case is_number(B): erlang:'<'(5, B); else send_number_comparison(B, 'lessThanFromNumber:', [5], '<') (ADR 0116 addendum, BT-5210; the call arm gives the site a frame)";
-compiles_to("11i") -> "is_number(A) -> is_number(B) ? erlang:'<'(A, B) : send_number_comparison/4; else is_binary(A) ? erlang:'<'(A, B) : send(A, '<', [B]) (BT-5210)";
+compiles_to("11i") -> "is_number(A) -> is_number(B) ? erlang:'<'(A, B) : send_number_comparison/4; else send(A, '<', [B]) (BT-5210; no is_binary arm since BT-5261)";
 compiles_to("11j") -> "as 11e, with B untyped: is_number guard on the declared-Integer A, its true arm is_number(B) ? erlang:'<'(A, B) : send_number_comparison/4 (BT-5210)";
 compiles_to("11k") -> "erlang:'+'(5, B) in a try; on badarith an is_number(B) test then send_number_coercion/4 (the arithmetic reference the comparison addendum matches)";
+compiles_to("11m") -> "case is_record(B, beamtalk_string, 2): erlang:'<'(\"m\", B); else erlang:error({beamtalk_ordering_type_error, \"m\", '<', B}) (BT-5213; frame-free)";
+compiles_to("11n") -> "is_number(A) false for a tagged String: send(A, '<', [B]) -> String>>< body: is_record(B, beamtalk_string, 2) ? erlang:'<' : erlang:error({beamtalk_ordering_type_error, ...}) (BT-5213)";
+compiles_to("11p") -> "is_record(A, beamtalk_string, 2) -> is_record(B, beamtalk_string, 2) ? erlang:'<'(A, B) : erlang:error({beamtalk_ordering_type_error, ...}); else send(A, '<', [B]) (BT-5261; inline, was a dispatch to String>><)";
+compiles_to("11o") -> "send(A, '<', [B]) -> Symbol>>< body: is_atom(B) and not nil/true/false ? erlang:'<' : erlang:error({beamtalk_ordering_type_error, ...}) (BT-5213)";
 compiles_to("11l") -> "as 7a; in the actor the loop is a StateAcc letrec (whole state map threaded, one maps:put per iteration); the condition 0 < self.count is a guarded operator (BT-5210): a BT-4279 fast path is_number(Count) -> erlang:'<', else store, send_number_comparison/4, take";
 compiles_to("12a") -> "typed receiver (BT-4127): is_map + tag guard, erlang:whereis + class-object tuple with the pinned module; untyped: beamtalk_primitive:class_of_object derived-cache hit";
 compiles_to("12b") -> "class ref built per call (whereis_class + module_name_safe) + send(P, 'isKindOf:') -> direct objectIsKindOf/2 call (no FFI proxy, BT-4410): one memoised {is_kind_of, C, B} lookup (BT-4221)";
@@ -651,7 +668,7 @@ compiles_to("13b") ->
 compiles_to("13e") ->
     "direct erlang:phash2(S) in a try (BT-4759), behind an is_number/is_atom/is_pid/is_binary argument guard: the raw Binary argument passes is_binary and needs no unwrap_string_args (a tagged String literal would fail the guard and take the direct_call/4 fallback); errors go to ffi_call_raised/8";
 compiles_to("13c") ->
-    "direct maps:find(K, D) in a try (BT-4770), behind an is_number/is_atom/is_pid argument guard (plus is_map for the Dictionary D): the {ok, V} result is wrapped to Result inline (beamtalk_result:from_tagged_tuple/1, ADR 0076); errors go to ffi_call_raised/9";
+    "direct maps:find(K, D) in a try (BT-4770), behind an is_number/is_atom/is_pid argument guard (plus is_map for the Dictionary D): the {ok, V} result is wrapped to Result inline (beamtalk_result:from_tagged_tuple/1, ADR 0076); errors go to ffi_call_raised/8";
 compiles_to("13d") ->
     "direct vs_ffi:ffi_ok() in a try (BT-4770): the package's own native/ spec proves the bare ok, wrapped to Result inline; errors go to ffi_call_raised/8";
 compiles_to("14a") -> "is_tuple-guarded direct Tuple:dispatch/3 (BT-4294); 'at:' reads an in-range element inline (BT-4400)";

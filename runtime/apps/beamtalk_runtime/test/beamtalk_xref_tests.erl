@@ -1767,8 +1767,7 @@ bt3218_protocol_fixture_setup() ->
         module => bt3218_test_protocol_mod,
         required_methods => [#{selector => 'bt3218ProtoMethod', arity => 0}],
         required_class_methods => [],
-        type_params => [],
-        extending => undefined
+        type_params => []
     }),
     [RootPid, ConformsPid, NonConformsPid].
 
@@ -2062,8 +2061,7 @@ memoization_call_count_test_() ->
                     module => bt3218_memo_proto_test_mod,
                     required_methods => [],
                     required_class_methods => [],
-                    type_params => [],
-                    extending => undefined
+                    type_params => []
                 }),
                 N = 5,
                 MethodXref = [

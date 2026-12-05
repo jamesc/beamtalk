@@ -221,9 +221,9 @@ fn compile_method_rejects_multi_class_source_cleanly() {
 #[test]
 fn compile_method_replaces_class_side_method_without_duplicating() {
     // The instance/class side is chosen by which method list the
-    // backend merges into (driven by `is_class_method`), NOT by `MethodKind`.
+    // backend merges into (driven by `is_class_method`).
     // A class-side patch must REPLACE the existing class method, never push a
-    // duplicate alongside it — there is no "kind trap".
+    // duplicate alongside it.
     let class_source = "Actor subclass: Counter\n  state: count = 0\n\n  class create -> Nil =>\n    Counter new\n\n  increment => count := count + 1";
     let request = Term::from(Map::from([
         (atom("command"), atom("compile_method")),
@@ -437,4 +437,40 @@ fn compile_method_rejects_non_method_source() {
     ]));
     let response = handle_request(&request);
     assert_eq!(response_status(&response).as_deref(), Some("error"));
+}
+
+/// BT-5421: a full definition whose header says `class` is class-side. Asked
+/// to compile it onto the instance side, the port used to drop the modifier
+/// and install an instance method, leaving the class-side method unchanged.
+/// It now refuses; on the class side it compiles.
+#[test]
+fn compile_method_refuses_class_header_on_instance_side() {
+    let source = "class motto -> String => \"after\"";
+    let request = |is_class: &str| {
+        Term::from(Map::from([
+            (atom("command"), atom("compile_method")),
+            (atom("class_source"), binary(COMPILE_METHOD_CLASS)),
+            (atom("method_source"), binary(source)),
+            (atom("is_class_method"), atom(is_class)),
+        ]))
+    };
+
+    let refused = handle_request(&request("false"));
+    assert_eq!(
+        response_status(&refused).as_deref(),
+        Some("error"),
+        "a `class` header must not compile onto the instance side: {refused:?}"
+    );
+
+    let accepted = handle_request(&request("true"));
+    assert_eq!(
+        response_status(&accepted).as_deref(),
+        Some("ok"),
+        "resp: {accepted:?}"
+    );
+    let merged = response_field_str(&accepted, "merged_class_source").expect("merged");
+    assert!(
+        merged.contains("class motto"),
+        "the method should land on the class side:\n{merged}"
+    );
 }

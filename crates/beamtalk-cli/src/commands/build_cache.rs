@@ -26,7 +26,7 @@
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
-use miette::Result;
+use miette::{Context, IntoDiagnostic, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -34,12 +34,10 @@ use std::time::SystemTime;
 use tracing::{debug, info, warn};
 
 use super::build::{FileIndex, Pass1Index, scan_source_file};
-#[cfg(test)]
-use super::util::content_hash_of;
-use super::util::{content_hashes_of, mtime_of};
+use super::util::{beam_file_is_well_formed, content_hash_of, content_hashes_of, mtime_of};
 
 /// Name of the cache file stored inside the build directory.
-const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
+pub(crate) const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 
 /// Current cache format version. Bump when the serialised layout changes.
 /// v2: `ClassInfo` gained `surface_incomplete`; entries gained
@@ -63,7 +61,8 @@ const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 /// `false` there), so v7 entries would hide it from cross-file callers
 /// (BT-4640).
 /// v9: entries no longer carry per-file extension definitions (ADR 0152).
-const CACHE_VERSION: u32 = 9;
+/// v10: `MethodInfo` dropped its single-variant `kind` field (BT-5220).
+const CACHE_VERSION: u32 = 10;
 
 /// On-disk representation of the Pass 1 metadata cache.
 ///
@@ -141,9 +140,11 @@ pub(crate) struct IncrementalPass1Result {
 
 /// A versioned JSON sidecar stored in the build directory.
 ///
-/// All three sidecars (Pass 1 cache, beam hashes, diagnostics) share one
-/// load/save protocol: best-effort I/O, a format-version gate, and the same
-/// atomic write. [`load_sidecar`] / [`save_sidecar`] implement it once.
+/// All four sidecars (Pass 1 cache, beam hashes, diagnostics, and the
+/// native-outputs digests, which live in the native build directory rather
+/// than the build directory) share one load/save protocol: best-effort I/O, a
+/// format-version gate, and the same atomic write. [`load_sidecar`] /
+/// [`save_sidecar`] implement it once.
 trait Sidecar: Serialize + serde::de::DeserializeOwned {
     /// File name inside the build directory.
     const FILENAME: &'static str;
@@ -158,6 +159,74 @@ trait Sidecar: Serialize + serde::de::DeserializeOwned {
     fn version(&self) -> u32;
     /// Number of entries, for the debug log line.
     fn entry_count(&self) -> usize;
+    /// Replace every per-file key with `f(key)`, dropping the entries `f`
+    /// maps to `None` (see [`stored_key`] / [`loaded_key`]).
+    fn rekey(&mut self, f: &dyn Fn(&str) -> Option<String>);
+}
+
+/// Rebuild `map` with each key replaced by `f(key)`; `None` drops the entry.
+fn rekey_map<V>(map: &mut HashMap<String, V>, f: &dyn Fn(&str) -> Option<String>) {
+    *map = map
+        .drain()
+        .filter_map(|(key, value)| f(&key).map(|key| (key, value)))
+        .collect();
+}
+
+/// Marks a sidecar key stored relative to the sidecar's own directory
+/// (BT-5391). No real path starts with `\0`.
+const RELATIVE_KEY_MARKER: char = '\0';
+
+/// The on-disk form of the per-file key `key` (a source path, possibly with a
+/// `\0own`-style suffix) in a sidecar under `build_dir` (BT-5391).
+///
+/// Source paths are spelled however the build was asked for: `beamtalk build`
+/// gives `./src/a.bt`, `beamtalk run .` an absolute `/home/u/app/src/a.bt`.
+/// Both name the same file, and `build_dir` is spelled with the same prefix
+/// (`./_build/dev/ebin`, `/home/u/app/_build/dev/ebin`), so storing the key
+/// relative to `build_dir` (`\0../../../src/a.bt`) gives one entry whichever
+/// command built last. A key that shares no such prefix with `build_dir` is
+/// stored as it is.
+fn stored_key(build_dir: &Utf8Path, key: &str) -> String {
+    use camino::Utf8Component;
+    let key_path = Utf8Path::new(key);
+    if key_path.is_absolute() != build_dir.is_absolute() {
+        return key.to_string();
+    }
+    let base: Vec<Utf8Component<'_>> = build_dir.components().collect();
+    let parts: Vec<Utf8Component<'_>> = key_path.components().collect();
+    let common = base.iter().zip(&parts).take_while(|(a, b)| a == b).count();
+    let ups = &base[common..];
+    let rest = &parts[common..];
+    // Only plain names on both sides: a `..` in `ups` cannot be climbed back
+    // out of, and one in `rest` would read as another climb on load.
+    let plain = |c: &Utf8Component<'_>| matches!(c, Utf8Component::Normal(_));
+    if rest.is_empty() || !ups.iter().all(plain) || !rest.iter().all(plain) {
+        return key.to_string();
+    }
+    let mut relative = String::new();
+    relative.push(RELATIVE_KEY_MARKER);
+    for _ in ups {
+        relative.push_str("../");
+    }
+    relative.push_str(rest.iter().collect::<Utf8PathBuf>().as_str());
+    relative
+}
+
+/// The inverse of [`stored_key`]: the in-memory key for the stored `key`,
+/// spelled with `build_dir`'s prefix. `None` (the entry is dropped, a cache
+/// miss) when the relative key climbs above all of `build_dir`.
+fn loaded_key(build_dir: &Utf8Path, key: &str) -> Option<String> {
+    let Some(mut relative) = key.strip_prefix(RELATIVE_KEY_MARKER) else {
+        return Some(key.to_string());
+    };
+    let mut base = build_dir.to_path_buf();
+    while let Some(rest) = relative.strip_prefix("../") {
+        if !base.pop() {
+            return None;
+        }
+        relative = rest;
+    }
+    Some(base.join(relative).into_string())
 }
 
 /// Load sidecar `S` from `build_dir`; `None` on no file, corrupt JSON, or a
@@ -169,7 +238,7 @@ fn load_sidecar<S: Sidecar>(build_dir: &Utf8Path) -> Option<S> {
         return None;
     };
 
-    let Ok(sidecar) = serde_json::from_str::<S>(&data) else {
+    let Ok(mut sidecar) = serde_json::from_str::<S>(&data) else {
         warn!("{} is corrupt or unreadable — {}", S::LABEL, S::MISS_EFFECT);
         return None;
     };
@@ -185,6 +254,7 @@ fn load_sidecar<S: Sidecar>(build_dir: &Utf8Path) -> Option<S> {
         return None;
     }
 
+    sidecar.rekey(&|key| loaded_key(build_dir, key));
     debug!(
         entries = sidecar.entry_count(),
         "Loaded {} from {path}",
@@ -193,11 +263,13 @@ fn load_sidecar<S: Sidecar>(build_dir: &Utf8Path) -> Option<S> {
     Some(sidecar)
 }
 
-/// Save sidecar `S` to `build_dir`. Best-effort — serialisation or I/O
-/// failures are logged as warnings but never fail the build.
-fn save_sidecar<S: Sidecar>(build_dir: &Utf8Path, sidecar: &S) {
+/// Save sidecar `S` to `build_dir`, its keys in their stored form
+/// ([`stored_key`]). Best-effort — serialisation or I/O failures are logged
+/// as warnings but never fail the build.
+fn save_sidecar<S: Sidecar>(build_dir: &Utf8Path, mut sidecar: S) {
+    sidecar.rekey(&|key| Some(stored_key(build_dir, key)));
     let path = build_dir.join(S::FILENAME);
-    let data = match serde_json::to_string(sidecar) {
+    let data = match serde_json::to_string(&sidecar) {
         Ok(d) => d,
         Err(e) => {
             warn!(error = %e, "Failed to serialise {}", S::LABEL);
@@ -229,6 +301,9 @@ impl Sidecar for Pass1Cache {
     fn entry_count(&self) -> usize {
         self.entries.len()
     }
+    fn rekey(&mut self, f: &dyn Fn(&str) -> Option<String>) {
+        rekey_map(&mut self.entries, f);
+    }
 }
 
 impl Sidecar for BeamHashCache {
@@ -242,18 +317,24 @@ impl Sidecar for BeamHashCache {
     fn entry_count(&self) -> usize {
         self.hashes.len()
     }
+    fn rekey(&mut self, f: &dyn Fn(&str) -> Option<String>) {
+        rekey_map(&mut self.hashes, f);
+    }
 }
 
 impl Sidecar for DiagnosticsCache {
     const FILENAME: &'static str = DIAGNOSTICS_CACHE_FILENAME;
     const LABEL: &'static str = "diagnostics cache";
     const VERSION: u32 = DIAGNOSTICS_CACHE_VERSION;
-    const MISS_EFFECT: &'static str = "treating all files as having none";
+    const MISS_EFFECT: &'static str = "recompiling unchanged files";
     fn version(&self) -> u32 {
         self.version
     }
     fn entry_count(&self) -> usize {
         self.diagnostics.len()
+    }
+    fn rekey(&mut self, f: &dyn Fn(&str) -> Option<String>) {
+        rekey_map(&mut self.diagnostics, f);
     }
 }
 
@@ -309,7 +390,7 @@ fn save_cache(
         entries: file_entries,
     };
 
-    save_sidecar(build_dir, &cache);
+    save_sidecar(build_dir, cache);
 }
 
 /// Discard the Pass 1 metadata cache from `build_dir` (ADR 0098).
@@ -389,15 +470,224 @@ pub(crate) fn save_beam_hash_cache(build_dir: &Utf8Path, hashes: &HashMap<String
         hashes: hashes.clone(),
     };
 
-    save_sidecar(build_dir, &cache);
+    save_sidecar(build_dir, cache);
+}
+
+/// Name of the sidecar recording the digest of every file rebar3 left in
+/// its dependencies' `ebin` directories (BT-5730).
+const NATIVE_OUTPUTS_FILENAME: &str = ".beamtalk-native-outputs.json";
+
+/// Format version for the native-outputs sidecar.
+const NATIVE_OUTPUTS_VERSION: u32 = 1;
+
+/// On-disk form of the native-outputs sidecar. Keys are names, not paths
+/// (`<app>/<file>` and `<app>`), so they mean the same thing however the
+/// project root was spelled and on every platform.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct NativeOutputDigests {
+    version: u32,
+    /// `<app>/<output file name>` → content hash.
+    hashes: HashMap<String, String>,
+    /// App name → the locked source its outputs were built from.
+    sources: HashMap<String, String>,
+}
+
+impl Sidecar for NativeOutputDigests {
+    const FILENAME: &'static str = NATIVE_OUTPUTS_FILENAME;
+    const LABEL: &'static str = "native-outputs digests";
+    const VERSION: u32 = NATIVE_OUTPUTS_VERSION;
+    const MISS_EFFECT: &'static str = "checking each native beam's structure instead";
+    fn version(&self) -> u32 {
+        self.version
+    }
+    fn entry_count(&self) -> usize {
+        self.hashes.len()
+    }
+    /// The keys are names, not paths: nothing to re-spell.
+    fn rekey(&mut self, _f: &dyn Fn(&str) -> Option<String>) {}
+}
+
+/// One rebar3 app whose outputs a native build reuses (BT-5730).
+#[derive(Debug, Clone)]
+pub(crate) struct NativeApp {
+    /// The app's directory under rebar3's lib dir (`<lib>/<app>`); its
+    /// outputs are the files in `ebin/`.
+    pub(crate) dir: Utf8PathBuf,
+    /// The locked source it was fetched from (empty when unlocked). When it
+    /// changes, the checkout was replaced, so the recorded digests no longer
+    /// describe it.
+    pub(crate) source: String,
+}
+
+impl NativeApp {
+    /// The app's name: its directory's name under rebar3's lib dir.
+    fn name(&self) -> &str {
+        self.dir.file_name().unwrap_or_default()
+    }
+
+    /// The sidecar key for `output`, one of this app's outputs.
+    fn output_key(&self, output: &Utf8Path) -> String {
+        format!("{}/{}", self.name(), output.file_name().unwrap_or_default())
+    }
+}
+
+/// Whether `path` is a plain BEAM container the structural check applies
+/// to. A dependency built with `+compressed` ships gzip-wrapped beams, which
+/// only their recorded digest can vouch for.
+fn checkable_beam(path: &Utf8Path) -> bool {
+    use std::io::Read as _;
+    let mut magic = [0u8; 4];
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .map_or(true, |()| &magic == b"FOR1")
+}
+
+/// The regular files in `app`'s `ebin/`.
+fn app_output_files(app: &NativeApp) -> Vec<Utf8PathBuf> {
+    let mut files: Vec<Utf8PathBuf> = fs::read_dir(app.dir.join("ebin"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|entry| Utf8PathBuf::from_path_buf(entry.path()).ok())
+        .collect();
+    files.sort();
+    files
+}
+
+/// Whether rebar3 can build `output` again from a source in `app_dir`: a
+/// `.beam` from its `.erl`, an `.app` from its `.app.src`. A dependency can
+/// ship prebuilt files in `ebin/` (an erlang.mk package's `.app`, say), and
+/// removing one of those would lose it for good.
+fn rebuildable(app_dir: &Utf8Path, output: &Utf8Path) -> bool {
+    let wanted = match (output.file_stem(), output.extension()) {
+        (Some(stem), Some("beam")) => format!("{stem}.erl"),
+        (Some(stem), Some("app")) => format!("{stem}.app.src"),
+        _ => return false,
+    };
+    find_file(app_dir, &wanted, 6)
+}
+
+/// Whether a file named `name` is under `dir`, skipping `ebin`, hidden
+/// directories and anything deeper than `depth`.
+fn find_file(dir: &Utf8Path, name: &str, depth: usize) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        match entry.file_type() {
+            Ok(t) if t.is_file() => file_name == name,
+            Ok(t) if t.is_dir() && depth > 0 => {
+                file_name != "ebin"
+                    && !file_name.starts_with('.')
+                    && Utf8PathBuf::from_path_buf(entry.path())
+                        .is_ok_and(|sub| find_file(&sub, name, depth - 1))
+            }
+            _ => false,
+        }
+    })
+}
+
+/// BT-5730: before rebar3 runs, remove each output of `apps` that is no
+/// longer what the last successful native build left there, so rebar3 builds
+/// it again rather than reusing it (rebar3 rebuilds a missing target, but
+/// trusts any target newer than its source).
+///
+/// A file with a recorded digest is checked against it. A file with none (no
+/// sidecar yet, one written by an older version, or an app whose locked
+/// source changed since, so its checkout was replaced) gets one verification
+/// pass: a `.beam` that is not a well-formed BEAM file fails it. Only an
+/// output rebar3 can rebuild is removed; a damaged prebuilt one is reported.
+/// Returns the files removed.
+///
+/// # Errors
+///
+/// Fails if a damaged output cannot be removed: rebar3 would then reuse it.
+pub(crate) fn discard_changed_native_outputs(
+    sidecar_dir: &Utf8Path,
+    apps: &[NativeApp],
+) -> Result<Vec<Utf8PathBuf>> {
+    let recorded = load_sidecar::<NativeOutputDigests>(sidecar_dir).unwrap_or_default();
+    let mut removed = Vec::new();
+    for app in apps {
+        let same_source = recorded.sources.get(app.name()) == Some(&app.source);
+        for path in app_output_files(app) {
+            let intact = match recorded
+                .hashes
+                .get(&app.output_key(&path))
+                .filter(|_| same_source)
+            {
+                Some(hash) => content_hash_of(&path).as_ref() == Some(hash),
+                None => {
+                    path.extension() != Some("beam")
+                        || !checkable_beam(&path)
+                        || beam_file_is_well_formed(&path)
+                }
+            };
+            if intact {
+                continue;
+            }
+            if !rebuildable(&app.dir, &path) {
+                warn!(file = %path, "Native build output changed and has no source to rebuild it from");
+                eprintln!(
+                    "warning: '{path}' changed since it was built and cannot be rebuilt; \
+                     delete '{}' to fetch it again",
+                    app.dir
+                );
+                continue;
+            }
+            warn!(file = %path, "Native build output changed since it was built; rebuilding it");
+            eprintln!("Rebuilding '{path}': it changed since it was built");
+            fs::remove_file(&path)
+                .into_diagnostic()
+                .wrap_err_with(|| {
+                    format!("Cannot remove the damaged build output '{path}' so it can be rebuilt")
+                })
+                .map_err(|e| {
+                    crate::diagnostic::with_help(e, format!("delete '{}' and build again", app.dir))
+                })?;
+            removed.push(path);
+        }
+    }
+    Ok(removed)
+}
+
+/// BT-5730: record the digest of every output of `apps`, and the source each
+/// was built from. Call right after a successful native build, when each
+/// output is what that build left.
+pub(crate) fn record_native_outputs(sidecar_dir: &Utf8Path, apps: &[NativeApp]) {
+    let hashes = apps
+        .iter()
+        .flat_map(|app| {
+            app_output_files(app)
+                .into_iter()
+                .filter_map(|path| content_hash_of(&path).map(|hash| (app.output_key(&path), hash)))
+        })
+        .collect();
+    let sources = apps
+        .iter()
+        .map(|app| (app.name().to_string(), app.source.clone()))
+        .collect();
+    save_sidecar(
+        sidecar_dir,
+        NativeOutputDigests {
+            version: NATIVE_OUTPUTS_VERSION,
+            hashes,
+            sources,
+        },
+    );
 }
 
 /// Name of the sidecar file recording, for each source file, the diagnostics
 /// produced the last time it was actually compiled.
 const DIAGNOSTICS_CACHE_FILENAME: &str = ".beamtalk-diagnostics-cache.json";
 
-/// Format version for the diagnostics sidecar. Bump when the layout changes.
-const DIAGNOSTICS_CACHE_VERSION: u32 = 1;
+/// Format version for the diagnostics sidecar. Bump when the layout changes
+/// (2: entries record the compiler that produced them, BT-5788). A compiler
+/// change that changes diagnostics needs no bump: `compiler` covers it.
+const DIAGNOSTICS_CACHE_VERSION: u32 = 2;
 
 /// On-disk representation of the diagnostics sidecar.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -407,6 +697,17 @@ struct DiagnosticsCache {
     /// entry, which `build.rs`'s incremental-skip path treats as a signal to
     /// recompile it this build — see `load_diagnostics_cache`'s doc).
     version: u32,
+    /// The compiler that produced the diagnostics
+    /// ([`build_stamp::compiler_identity`](crate::commands::build_stamp::compiler_identity)).
+    /// A cache another compiler wrote is a miss (BT-5788): its diagnostics
+    /// can predate a lexer, parser or checker change. Every build already
+    /// recompiles everything on a provenance miss (BT-5794 gave manifest-less
+    /// builds a stamp too); this check stays as a backstop that guards the
+    /// sidecar file itself, e.g. one copied in from another build tree.
+    /// Defaulted so a version-1 sidecar, which has no such field, reaches the
+    /// quiet version check instead of the corrupt-file warning.
+    #[serde(default)]
+    compiler: String,
     /// Source path (as string) → the diagnostics produced compiling it, as of
     /// the content hash recorded for it in the beam-hash sidecar. Kept as a
     /// separate file (rather than folded into `BeamHashCache`) so a build
@@ -417,8 +718,8 @@ struct DiagnosticsCache {
 
 /// Load the diagnostics sidecar for `build_dir`.
 ///
-/// Returns an empty map on any miss — no file, corrupt JSON, or a version
-/// mismatch. Unlike the beam-hash sidecar (where a miss means "assume
+/// Returns an empty map on any miss — no file, corrupt JSON, a version
+/// mismatch, or a cache another compiler wrote. Unlike the beam-hash sidecar (where a miss means "assume
 /// changed"), a missing diagnostics entry for an otherwise-unchanged file is
 /// not silently treated as "no diagnostics": `build.rs`'s incremental-skip
 /// path looks the file up in this map, and on a miss falls back to actually
@@ -432,7 +733,19 @@ struct DiagnosticsCache {
 pub(crate) fn load_diagnostics_cache(
     build_dir: &Utf8Path,
 ) -> HashMap<String, Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    load_sidecar::<DiagnosticsCache>(build_dir).map_or_else(HashMap::new, |cache| cache.diagnostics)
+    let current = crate::commands::build_stamp::compiler_identity();
+    match load_sidecar::<DiagnosticsCache>(build_dir) {
+        Some(cache) if cache.compiler == current => cache.diagnostics,
+        Some(cache) => {
+            info!(
+                cached = %cache.compiler,
+                current = %current,
+                "diagnostics cache written by another compiler — recompiling unchanged files"
+            );
+            HashMap::new()
+        }
+        None => HashMap::new(),
+    }
 }
 
 /// Save the diagnostics sidecar to `build_dir`.
@@ -448,10 +761,11 @@ pub(crate) fn save_diagnostics_cache(
 ) {
     let cache = DiagnosticsCache {
         version: DIAGNOSTICS_CACHE_VERSION,
+        compiler: crate::commands::build_stamp::compiler_identity(),
         diagnostics: diagnostics.clone(),
     };
 
-    save_sidecar(build_dir, &cache);
+    save_sidecar(build_dir, cache);
 }
 
 /// A file's `uses:` protocol keys
@@ -684,6 +998,117 @@ mod system_time_serde {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// BT-5391: a key is stored relative to the sidecar's directory, so the
+    /// relative and absolute spellings of one project share it, and loading
+    /// gives it back in the loader's own spelling.
+    #[cfg(unix)] // the expected strings use `/`
+    #[test]
+    fn stored_keys_are_spelling_independent() {
+        let rel_dir = Utf8Path::new("./_build/dev/ebin");
+        let abs_dir = Utf8Path::new("/home/u/app/_build/dev/ebin");
+        for suffix in ["", "\u{0}own", "\u{0}consulted"] {
+            let rel = stored_key(rel_dir, &format!("./src/a.bt{suffix}"));
+            let abs = stored_key(abs_dir, &format!("/home/u/app/src/a.bt{suffix}"));
+            assert_eq!(rel, abs);
+            assert_eq!(
+                loaded_key(rel_dir, &abs).unwrap(),
+                format!("./src/a.bt{suffix}")
+            );
+            assert_eq!(
+                loaded_key(abs_dir, &rel).unwrap(),
+                format!("/home/u/app/src/a.bt{suffix}")
+            );
+        }
+        // A manifest-less single-file build: `build/` beside `a.bt`.
+        let key = stored_key(Utf8Path::new("build"), "a.bt");
+        assert_eq!(loaded_key(Utf8Path::new("build"), &key).unwrap(), "a.bt");
+        // Keys with no shared prefix, and keys from before BT-5391, load as
+        // they are.
+        assert_eq!(stored_key(abs_dir, "src/a.bt"), "src/a.bt");
+        let outside = stored_key(Utf8Path::new("./_build/dev/ebin"), "./../lib/a.bt");
+        assert_eq!(
+            outside, "./../lib/a.bt",
+            "a `..` below the prefix is kept as is"
+        );
+        assert_eq!(loaded_key(abs_dir, "./src/a.bt").unwrap(), "./src/a.bt");
+        // A key that climbs above the directory is a miss, not a wrong path.
+        assert_eq!(loaded_key(Utf8Path::new("ebin"), "\u{0}../../a.bt"), None);
+    }
+
+    /// BT-5391: the diagnostics sidecar written under one spelling is read
+    /// back under the other.
+    #[cfg(unix)] // the expected key uses `/`
+    #[test]
+    fn diagnostics_cache_survives_a_respelled_project_root() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let abs_dir = root.join("_build/dev/ebin");
+        fs::create_dir_all(&abs_dir).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        let mut diagnostics = HashMap::new();
+        diagnostics.insert(root.join("src/a.bt").into_string(), Vec::new());
+        save_diagnostics_cache(&abs_dir, &diagnostics);
+
+        let respelled = root.join("src/../_build/dev/ebin");
+        let loaded = load_diagnostics_cache(&respelled);
+        let keys: Vec<&String> = loaded.keys().collect();
+        assert_eq!(keys, [&root.join("src/../src/a.bt").into_string()]);
+    }
+
+    /// A diagnostic for the stale-cache fixtures below.
+    fn sample_diagnostic() -> beamtalk_core::source_analysis::Diagnostic {
+        beamtalk_core::source_analysis::Diagnostic::warning(
+            "stale",
+            beamtalk_core::source_analysis::Span::new(0, 1),
+        )
+    }
+
+    /// Writes a diagnostics sidecar as `version` / `compiler` (when `Some`)
+    /// with one entry for `a.bt`, bypassing `save_diagnostics_cache`.
+    fn write_raw_diagnostics_cache(build_dir: &Utf8Path, version: u32, compiler: Option<&str>) {
+        let mut cache = serde_json::json!({
+            "version": version,
+            "diagnostics": { "a.bt": [sample_diagnostic()] },
+        });
+        if let Some(compiler) = compiler {
+            cache["compiler"] = serde_json::Value::from(compiler);
+        }
+        fs::write(
+            build_dir.join(DIAGNOSTICS_CACHE_FILENAME),
+            serde_json::to_string(&cache).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// BT-5788: a sidecar from before entries recorded their compiler can
+    /// hold diagnostics an older lexer produced; it is a miss.
+    #[test]
+    fn diagnostics_cache_from_before_compiler_identity_is_a_miss() {
+        let temp = TempDir::new().unwrap();
+        let build_dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        write_raw_diagnostics_cache(&build_dir, 1, None);
+        assert!(load_diagnostics_cache(&build_dir).is_empty());
+    }
+
+    /// BT-5788: a sidecar another compiler wrote is a miss, so a build
+    /// recompiles instead of replaying its diagnostics.
+    #[test]
+    fn diagnostics_cache_from_another_compiler_is_a_miss() {
+        let temp = TempDir::new().unwrap();
+        let build_dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        write_raw_diagnostics_cache(&build_dir, DIAGNOSTICS_CACHE_VERSION, Some("0.0.1 "));
+        assert!(load_diagnostics_cache(&build_dir).is_empty());
+
+        let current = crate::commands::build_stamp::compiler_identity();
+        write_raw_diagnostics_cache(&build_dir, DIAGNOSTICS_CACHE_VERSION, Some(&current));
+        let loaded = load_diagnostics_cache(&build_dir);
+        assert_eq!(
+            loaded.get("a.bt").map(Vec::len),
+            Some(1),
+            "own cache is a hit"
+        );
+    }
 
     #[test]
     fn test_cache_round_trip() {
@@ -1125,5 +1550,153 @@ mod incremental_cache_round_trip_tests {
             !third.class_module_index.contains_key("Widget"),
             "deleted file's cached class must disappear"
         );
+    }
+
+    // --- native outputs (BT-5730) ---
+
+    /// A rebar3 lib dir with one app `foo`: `src/foo.erl`, `src/foo.app.src`,
+    /// and their outputs in `ebin/`.
+    fn native_lib(temp: &TempDir) -> (Utf8PathBuf, Vec<NativeApp>, Utf8PathBuf, Utf8PathBuf) {
+        let native = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let dir = native.join("default/lib/foo");
+        fs::create_dir_all(dir.join("ebin")).unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/foo.erl"), "-module(foo).\n").unwrap();
+        fs::write(dir.join("src/foo.app.src"), "{application, foo, []}.\n").unwrap();
+        let beam = dir.join("ebin/foo.beam");
+        let app = dir.join("ebin/foo.app");
+        fs::write(&beam, crate::commands::util::tests::minimal_beam()).unwrap();
+        fs::write(&app, "{application, foo, []}.\n").unwrap();
+        let apps = vec![NativeApp {
+            dir,
+            source: "git v1".to_string(),
+        }];
+        (native, apps, beam, app)
+    }
+
+    fn other_beam() -> Vec<u8> {
+        let mut other = crate::commands::util::tests::minimal_beam();
+        let last = other.len() - 1;
+        other[last] = 1;
+        other
+    }
+
+    #[test]
+    fn changed_native_outputs_are_removed_so_rebar3_rebuilds_them() {
+        let temp = TempDir::new().unwrap();
+        let (native, apps, beam, app) = native_lib(&temp);
+        record_native_outputs(&native, &apps);
+        assert!(
+            discard_changed_native_outputs(&native, &apps)
+                .unwrap()
+                .is_empty()
+        );
+
+        // A well-formed but different beam, and a changed .app.
+        fs::write(&beam, other_beam()).unwrap();
+        fs::write(&app, "{application, foo, [garbage").unwrap();
+        let mut removed: Vec<_> = discard_changed_native_outputs(&native, &apps)
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string())
+            .collect();
+        removed.sort();
+        assert_eq!(removed, vec!["foo.app", "foo.beam"]);
+        assert!(!beam.exists() && !app.exists());
+    }
+
+    /// With no record (the first build after upgrading), each beam gets one
+    /// structural check: a truncated one with an intact header is removed.
+    #[test]
+    fn unrecorded_native_beams_get_one_verification_pass() {
+        let temp = TempDir::new().unwrap();
+        let (native, apps, beam, app) = native_lib(&temp);
+        assert!(
+            discard_changed_native_outputs(&native, &apps)
+                .unwrap()
+                .is_empty()
+        );
+
+        let whole = fs::read(&beam).unwrap();
+        fs::write(&beam, &whole[..whole.len() - 4]).unwrap();
+        let removed = discard_changed_native_outputs(&native, &apps).unwrap();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].file_name(), Some("foo.beam"));
+        assert!(app.exists(), "an unrecorded .app is left to rebar3");
+    }
+
+    /// A gzip-compressed beam (`+compressed`) is not a plain container: with
+    /// no record it is left to its digest, not failed by the structural check.
+    #[test]
+    fn an_unrecorded_compressed_beam_is_not_removed() {
+        let temp = TempDir::new().unwrap();
+        let (native, apps, beam, _app) = native_lib(&temp);
+        fs::write(&beam, [0x1f, 0x8b, 0x08, 0x00, 0x00]).unwrap();
+        assert!(
+            discard_changed_native_outputs(&native, &apps)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(beam.exists());
+    }
+
+    /// A dependency moved to another version replaces its checkout: its new
+    /// files are not damage, so the old digests are not applied to them.
+    #[test]
+    fn an_upgraded_dependency_is_not_treated_as_damaged() {
+        let temp = TempDir::new().unwrap();
+        let (native, mut apps, beam, app) = native_lib(&temp);
+        record_native_outputs(&native, &apps);
+
+        apps[0].source = "git v2".to_string();
+        fs::write(&beam, other_beam()).unwrap();
+        fs::write(&app, "{application, foo, [{vsn, \"2\"}]}.\n").unwrap();
+        assert!(
+            discard_changed_native_outputs(&native, &apps)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(beam.exists() && app.exists());
+    }
+
+    /// A prebuilt output with no source to rebuild it from (an erlang.mk
+    /// package's shipped `.app`) is reported, never removed.
+    #[test]
+    fn a_damaged_prebuilt_output_is_not_removed() {
+        let temp = TempDir::new().unwrap();
+        let (native, apps, _beam, app) = native_lib(&temp);
+        fs::remove_file(apps[0].dir.join("src/foo.app.src")).unwrap();
+        record_native_outputs(&native, &apps);
+
+        fs::write(&app, "{application, foo, [garbage").unwrap();
+        assert!(
+            discard_changed_native_outputs(&native, &apps)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(app.exists());
+    }
+
+    /// An output that cannot be removed fails the build: rebar3 would reuse
+    /// it, and this build would then record it as good.
+    #[cfg(unix)]
+    #[test]
+    fn a_damaged_output_that_cannot_be_removed_fails_the_build() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let temp = TempDir::new().unwrap();
+        let (native, apps, beam, _app) = native_lib(&temp);
+        record_native_outputs(&native, &apps);
+        fs::write(&beam, other_beam()).unwrap();
+        let ebin = beam.parent().unwrap();
+        fs::set_permissions(ebin, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::File::create(ebin.join("probe")).is_ok() {
+            // Running as root: the directory mode does not stop the removal.
+            fs::set_permissions(ebin, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let result = discard_changed_native_outputs(&native, &apps);
+        fs::set_permissions(ebin, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = result.unwrap_err();
+        assert!(format!("{err:?}").contains("foo.beam"), "{err:?}");
     }
 }

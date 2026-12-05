@@ -773,3 +773,80 @@ fn dependency_checker_scope_reads_the_manifest_leniently() {
     assert_eq!(scope.package_name.as_deref(), Some("dep"));
     assert!(scope.known_packages.is_some());
 }
+
+#[test]
+fn manifest_min_beamtalk_is_optional_and_parsed() {
+    let temp = TempDir::new().unwrap();
+    let path = write_manifest(
+        &temp,
+        "[package]\nname = \"p\"\nversion = \"1.0.0\"\nmin-beamtalk = \"0.7.0\"\n",
+    );
+    let pkg = parse_manifest(&path.join("beamtalk.toml")).unwrap();
+    assert_eq!(pkg.min_beamtalk.as_deref(), Some("0.7.0"));
+
+    let path = write_manifest(&temp, "[package]\nname = \"p\"\nversion = \"1.0.0\"\n");
+    let pkg = parse_manifest(&path.join("beamtalk.toml")).unwrap();
+    assert_eq!(pkg.min_beamtalk, None);
+}
+
+#[test]
+fn manifest_with_malformed_min_beamtalk_is_a_diagnostic_not_a_panic() {
+    for bad in ["", ">=0.7.0", "0.7", "0.7.0-rc1", "latest", "0.7.x"] {
+        let content =
+            format!("[package]\nname = \"p\"\nversion = \"1.0.0\"\nmin-beamtalk = \"{bad}\"\n");
+        let err = parse_err(&content);
+        assert!(err.contains("min-beamtalk"), "{bad}: {err}");
+    }
+}
+
+#[test]
+fn dependency_manifest_with_malformed_min_beamtalk_still_parses() {
+    // The key is informational and unenforced: a dependency's malformed
+    // value must not break its consumers' builds (lenient dependency read).
+    let temp = TempDir::new().unwrap();
+    let path = write_manifest(
+        &temp,
+        "[package]\nname = \"p\"\nversion = \"1.0.0\"\nmin-beamtalk = \">=0.7\"\n",
+    );
+    assert!(parse_dependency_manifest_full(&path.join("beamtalk.toml")).is_ok());
+}
+
+/// BT-5785: leniency warnings reach the installed sink as one line each: an
+/// unknown key without its TOML quotes, and an ignored invalid section with
+/// its root cause only (never miette's multi-line report).
+#[test]
+fn dependency_manifest_warnings_reach_the_sink_as_single_lines() {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    set_manifest_warning_sink(|m| SEEN.lock().unwrap().push(m.to_string()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = camino::Utf8PathBuf::from_path_buf(dir.path().join("beamtalk.toml")).unwrap();
+    std::fs::write(
+        &path,
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\"quoted-key\" = 1\n\n\
+         [diagnostics]\nbogus-category = \"error\"\n",
+    )
+    .unwrap();
+    parse_dependency_manifest_full(&path).unwrap();
+    let seen: Vec<String> = SEEN
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.contains(path.as_str()))
+        .cloned()
+        .collect();
+    assert!(
+        seen.iter().any(|m| m.contains("unknown key `quoted-key`")),
+        "{seen:#?}"
+    );
+    let diagnostics = seen
+        .iter()
+        .find(|m| m.starts_with("Ignoring [diagnostics]"))
+        .unwrap_or_else(|| panic!("no [diagnostics] warning: {seen:#?}"));
+    assert!(diagnostics.contains("bogus-category"), "{diagnostics}");
+    for m in &seen {
+        assert!(
+            !m.contains('\n') && !m.contains('×'),
+            "not one plain line: {m:?}"
+        );
+    }
+}

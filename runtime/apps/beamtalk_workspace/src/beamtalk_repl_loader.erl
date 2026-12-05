@@ -58,8 +58,9 @@ handle_load(Path, State) ->
                     %% ADR 0127 §10a / BT-3593: ambient `protocol_sources`
                     %% context — see `with_ambient_protocol_sources/1`'s doc
                     %% for why a same-file-only `uses:` isn't enough here.
+                    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
                     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                        beamtalk_repl_compiler:build_class_indexes()
+                        beamtalk_repl_compiler:build_class_indexes(), Snapshot
                     ),
                     case compile_file_named(Source, Path, StdlibMode, PrebuiltIndexes) of
                         %% Protocol definition from file compilation.
@@ -67,13 +68,16 @@ handle_load(Path, State) ->
                         %% {ok, protocol_definition, Info, Warnings} binding to
                         %% {ok, Binary, ClassNames, ModuleName}.
                         {ok, protocol_definition, ProtocolInfo, _Warnings} ->
-                            beamtalk_repl_loader_support:track_protocol_source(
-                                ProtocolInfo, Source, Path
-                            ),
-                            load_protocol_module(ProtocolInfo, Path, State);
+                            install_protocol_source(ProtocolInfo, Source, Path, State);
                         {ok, Binary, ClassNames, ModuleName} ->
-                            load_compiled_module(
-                                Binary, ClassNames, ModuleName, Source, Path, State
+                            %% BT-5743: a protocol reload may have run since
+                            %% the compile read `Snapshot`.
+                            beamtalk_repl_loader_protocol:recheck_users(
+                                load_compiled_module(
+                                    Binary, ClassNames, ModuleName, Source, Path, State
+                                ),
+                                ClassNames,
+                                Snapshot
                             );
                         {error, Reason} ->
                             {error, Reason, State}
@@ -100,19 +104,22 @@ handle_load(Path, State, PrebuiltIndexes) ->
                 {ok, SourceBin} ->
                     Source = binary_to_list(SourceBin),
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
+                    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
                     FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-                        PrebuiltIndexes
+                        PrebuiltIndexes, Snapshot
                     ),
                     case compile_file_named(Source, Path, StdlibMode, FullIndexes) of
                         %% Protocol definition — must match before generic 4-tuple.
                         {ok, protocol_definition, ProtocolInfo, _Warnings} ->
-                            beamtalk_repl_loader_support:track_protocol_source(
-                                ProtocolInfo, Source, Path
-                            ),
-                            load_protocol_module(ProtocolInfo, Path, State);
+                            install_protocol_source(ProtocolInfo, Source, Path, State);
                         {ok, Binary, ClassNames, ModuleName} ->
-                            load_compiled_module(
-                                Binary, ClassNames, ModuleName, Source, Path, State
+                            %% BT-5743: see handle_load/2.
+                            beamtalk_repl_loader_protocol:recheck_users(
+                                load_compiled_module(
+                                    Binary, ClassNames, ModuleName, Source, Path, State
+                                ),
+                                ClassNames,
+                                Snapshot
                             );
                         {error, Reason} ->
                             {error, Reason, State}
@@ -125,16 +132,21 @@ handle_load(Path, State, PrebuiltIndexes) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load_source(SourceBin, Label, State) ->
     Source = binary_to_list(SourceBin),
+    Snapshot = beamtalk_repl_loader_protocol:protocol_snapshot(),
     PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        beamtalk_repl_compiler:build_class_indexes()
+        beamtalk_repl_compiler:build_class_indexes(), Snapshot
     ),
     case beamtalk_repl_compiler:compile_file(Source, Label, false, undefined, PrebuiltIndexes) of
         %% Protocol definition — must match before generic 4-tuple.
         {ok, protocol_definition, ProtocolInfo, _Warnings} ->
-            beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, undefined),
-            load_protocol_module(ProtocolInfo, undefined, State);
+            install_protocol_source(ProtocolInfo, Source, undefined, State);
         {ok, Binary, ClassNames, ModuleName} ->
-            load_compiled_module(Binary, ClassNames, ModuleName, Source, undefined, State);
+            %% BT-5743: see handle_load/2.
+            beamtalk_repl_loader_protocol:recheck_users(
+                load_compiled_module(Binary, ClassNames, ModuleName, Source, undefined, State),
+                ClassNames,
+                Snapshot
+            );
         {error, Reason} ->
             {error, Reason, State}
     end.
@@ -151,6 +163,16 @@ Returns:
     {ok, term(), no_trailing | {trailing, atom(), binary()}, beamtalk_repl_state:state()}
     | {error, term(), beamtalk_repl_state:state()}.
 load_class_module(ClassInfo, Expression, State) ->
+    %% BT-5724: snapshot, install and source write under the classes' locks.
+    beamtalk_workspace_class_lock:with_classes(
+        beamtalk_repl_loader_support:class_lock_keys(maps:get(classes, ClassInfo)),
+        fun() -> load_class_module_locked(ClassInfo, Expression, State) end
+    ).
+
+-spec load_class_module_locked(map(), string(), beamtalk_repl_state:state()) ->
+    {ok, term(), no_trailing | {trailing, atom(), binary()}, beamtalk_repl_state:state()}
+    | {error, term(), beamtalk_repl_state:state()}.
+load_class_module_locked(ClassInfo, Expression, State) ->
     #{binary := Binary, module_name := ClassModName, classes := Classes} = ClassInfo,
     %% ADR 0105 Phase 2: seed the shape-generation store from the
     %% about-to-be-replaced module's CURRENT __beamtalk_meta/0 before this
@@ -227,7 +249,15 @@ reload_method_definition(MethodInfo, Warnings, Expression, State) ->
                 State
             );
         false ->
-            reload_class_method_definition(MethodInfo, Warnings, Expression, State)
+            %% BT-5415: one edit of this class at a time, from the stored
+            %% source read to the load (see beamtalk_workspace_class_lock).
+            beamtalk_repl_loader_support:with_module_classes_locked(
+                [ClassNameBin],
+                fun() ->
+                    reload_class_method_definition(MethodInfo, Warnings, Expression, State)
+                end,
+                fun(Busy) -> {error, Busy, <<>>, Warnings, State} end
+            )
     end.
 
 -spec reload_class_method_definition(
@@ -303,6 +333,27 @@ reload_class_method_definition(MethodInfo, Warnings, _Expression, State) ->
 ) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) ->
+    %% BT-5724: a file load installs the module and writes the stored source
+    %% under the classes' edit locks, so a concurrent method save either runs
+    %% before it (and the file wins) or after it (and merges into the file's
+    %% source); it never loads an older merged source over the file's.
+    beamtalk_workspace_class_lock:with_classes(
+        beamtalk_repl_loader_support:class_lock_keys(ClassNames),
+        fun() ->
+            load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State)
+        end
+    ).
+
+-spec load_compiled_module_locked(
+    binary(),
+    [map()],
+    atom(),
+    string(),
+    string() | undefined,
+    beamtalk_repl_state:state()
+) ->
+    {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
+load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State) ->
     LoadPath =
         case SourcePath of
             undefined -> "";
@@ -339,6 +390,17 @@ load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) 
                     {error, {load_error, Reason}, State}
             end
     end.
+
+%% Record a protocol's source and load its module, under the protocol's edit
+%% lock (BT-5724), so two loads of one protocol never interleave their source
+%% writes and module loads.
+-spec install_protocol_source(map(), string(), string() | undefined, beamtalk_repl_state:state()) ->
+    {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
+install_protocol_source(#{protocols := Protocols} = ProtocolInfo, Source, Path, State) ->
+    beamtalk_workspace_class_lock:with_classes(Protocols, fun() ->
+        beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
+        load_protocol_module(ProtocolInfo, Path, State)
+    end).
 
 %% Load a protocol module into BEAM, register it, and update REPL state.
 %% Used by handle_load/2, handle_load/3, and handle_load_source.
@@ -393,8 +455,7 @@ load_protocol_module(ProtocolInfo, Path, State) ->
 store_file_class_sources(ClassNames, Source, State) ->
     lists:foreach(
         fun(#{name := Name}) ->
-            NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-            beamtalk_workspace_meta:set_class_source(NameBin, Source)
+            beamtalk_repl_loader_support:store_class_source(Name, Source)
         end,
         ClassNames
     ),
@@ -406,13 +467,12 @@ store_file_class_sources(ClassNames, Source, State) ->
     {term(), beamtalk_repl_state:state()}.
 store_class_sources([], ClassModName, Expression, State) ->
     FallbackName = atom_to_binary(ClassModName, utf8),
-    beamtalk_workspace_meta:set_class_source(FallbackName, Expression),
+    beamtalk_repl_loader_support:store_class_source(FallbackName, Expression),
     {FallbackName, State};
 store_class_sources(Classes, _ClassModName, Expression, State) ->
     lists:foreach(
         fun(#{name := Name}) ->
-            NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-            beamtalk_workspace_meta:set_class_source(NameBin, Expression)
+            beamtalk_repl_loader_support:store_class_source(Name, Expression)
         end,
         Classes
     ),

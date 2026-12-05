@@ -18,7 +18,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     defstruct defined_classes: MapSet.new(),
               changes: %{},
               # BT-2566: the compiled body per `{class, selector}`, recorded on
-              # `save_method/3`. In production `browse_method_source` returns the
+              # `save_method/4`. In production `browse_method_source` returns the
               # current *image* body, which after a `>>` compile is the compiled
               # body — so the stub serves this over the hardcoded on-disk body.
               compiled_sources: %{},
@@ -32,6 +32,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # git panel results, so a test can exercise the post-save refresh
               # gate and the async git load without a real workspace node.
               autoflush: false,
+              # BT-5204: the opts of the most recent `flush/1`, so a test can
+              # assert the scope and confirmation the caller sent.
+              last_flush_opts: nil,
+              # BT-5206: warnings the next `save_method/4` replies with (nil = none).
+              save_warnings: nil,
+              # BT-5206: the summary the next `flush/1` answers (nil = the canned
+              # clean one), so a test can drive the conflicts path.
+              flush_summary: nil,
               git_status: nil,
               git_log: nil,
               # BT-2597: seeded test-runner pane results so the async run/load
@@ -60,12 +68,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # structured diff render can be driven without a real workspace.
               change_diffs: %{},
               # BT-3195: fully custom ChangeLog rows appended to `change_history`'s
-              # derived-from-`changes` list, in insertion order. `save_method/3`'s
-              # 2-arity write path has no `side` concept (real saves don't need one
-              # here), so it can't express two rows sharing `{class, selector}` but
-              # differing by `kind`/`side` — the scenario `save_method/3`'s
-              # `{class, selector}`-keyed `changes` map structurally can't hold twice
-              # over. `seed_change_row/1` seeds one directly instead. `[]` = no extra
+              # derived-from-`changes` list, in insertion order. `save_method/4`
+              # keys its `changes` map by `{class, selector}`, so it can't express two
+              # rows sharing `{class, selector}` but differing by `kind`/`side`. `seed_change_row/1` seeds one directly instead. `[]` = no extra
               # rows (the default; every other stub test is unaffected).
               extra_changes: [],
               # BT-2619: a one-shot barrier for the async mount-load reads. When a
@@ -182,11 +187,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def session_alive?(_pid), do: true
   def close_session(_pid), do: :ok
 
-  # BT-5199: the Inspector's "Kill actor" and the actor/session lists. `kill`
-  # records the call; `actors` answers whatever `put_actors/1` seeded.
+  # BT-5199: the Inspector's "Kill actor" and the actor list. `kill` records the
+  # call; `actors` answers whatever `put_actors/1` seeded.
   def kill_actor(term), do: record({:kill_actor, term}) && :ok
   def actors, do: {:ok, get(:actors) || []}
-  def sessions, do: {:ok, [%{id: "sess-1"}]}
 
   @doc "Test helper (BT-5199): seed the actor list the `actors` op answers."
   def put_actors(actors) when is_list(actors), do: put(:actors, actors)
@@ -195,6 +199,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def subscribe_transcript(_pid), do: :ok
   def unsubscribe_transcript(_pid), do: :ok
+  # BT-5206: every exit path drops the pid from every stream through one call.
+  def unsubscribe_all(pid), do: record({:unsubscribe_all, pid}) && :ok
   def subscribe_bindings(_pid), do: :ok
   def unsubscribe_bindings(_pid), do: :ok
   # BT-2598: the class-lifecycle push stream. Records the subscribe so a test can
@@ -267,14 +273,17 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def inspect_value({:beamtalk_supervisor, class, _module, pid} = _term) when is_pid(pid) do
     case to_string(class) do
       "EmptySup" ->
-        {:ok, {:supervisor_children, []}}
+        {:ok, {:supervisor_children, [], false}}
 
       "DeadSup" ->
         {:error,
          {:beamtalk_error, :stale_handle, :Inspector, :children, "supervisor is not alive"}}
 
+      "CutSup" ->
+        {:ok, {:supervisor_children, stub_supervisor_children(), true}}
+
       _ ->
-        {:ok, {:supervisor_children, stub_supervisor_children()}}
+        {:ok, {:supervisor_children, stub_supervisor_children(), false}}
     end
   end
 
@@ -353,7 +362,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   for a live supervisor pid.
   """
   def supervisor_children(sup_pid) when is_pid(sup_pid),
-    do: {:ok, stub_supervisor_children()}
+    do: {:ok, stub_supervisor_children(), false}
 
   defp extract_class_name(code) do
     case Regex.run(~r/(?:Actor|Object)\s+subclass:\s+(\w+)/, code) do
@@ -364,8 +373,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source) do
-    record({:save, class, selector})
+  def save_method(class, selector, source, side \\ "instance", _author \\ "liveview") do
+    record({:save, class, selector, side})
 
     update(:changes, fn changes ->
       Map.put(changes, {class, selector}, "src/#{Macro.underscore(class)}.bt")
@@ -377,8 +386,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       Map.put(sources, {class, selector}, source)
     end)
 
-    {:ok, class}
+    case get(:save_warnings) do
+      [_ | _] = warnings -> {:ok, class, warnings}
+      _ -> {:ok, class}
+    end
   end
+
+  @doc """
+  Test helper (BT-5206): the next `save_method/4` replies `{:ok, class, warnings}`,
+  as the workspace does when the method is live but its ChangeLog entry could not
+  be recorded.
+  """
+  def put_save_warnings(warnings) when is_list(warnings), do: put(:save_warnings, warnings)
 
   @doc """
   Test helper (BT-3321): drop every recorded `:changes` entry WITHOUT the
@@ -393,19 +412,31 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   """
   def clear_changes, do: put(:changes, %{})
 
-  def flush do
+  def flush(opts \\ []) do
+    put(:last_flush_opts, opts)
     changes = get(:changes)
     put(:changes, %{})
 
-    summary = %{
-      flushed: map_size(changes),
-      files: Map.values(changes) |> Enum.uniq(),
-      conflicts: [],
-      skipped: []
-    }
+    summary =
+      get(:flush_summary) ||
+        %{
+          flushed: map_size(changes),
+          files: Map.values(changes) |> Enum.uniq(),
+          conflicts: [],
+          skipped: []
+        }
 
     {:ok, summary}
   end
+
+  @doc """
+  Test helper (BT-5206): the next `flush/1` answers `summary`, so a test can drive
+  the conflicts path (`conflicts: [%{"file" => ..., "reason" => ...}]`).
+  """
+  def put_flush_summary(summary) when is_map(summary), do: put(:flush_summary, summary)
+
+  @doc "Test helper: the opts of the most recent `flush/1` (nil before any)."
+  def last_flush_opts, do: get(:last_flush_opts)
 
   def change_history do
     diffs = get(:change_diffs) || %{}
@@ -469,6 +500,22 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # via `set_autoflush/1`.
   def autoflush, do: get(:autoflush) || false
 
+  # BT-5204: the `info` operation's reply, in `BtAttach.Workspace.info/0`'s shape.
+  def info do
+    {:ok,
+     %{
+       version: %{
+         runtime_version: "stub",
+         protocol_version: "2.0",
+         otp_release: "stub",
+         erts_version: "stub"
+       },
+       node: "stub@localhost",
+       workspace_id: "stub",
+       settings: %{autoflush: autoflush()}
+     }}
+  end
+
   @doc "Test helper: set the simulated `autoflush` flag."
   def set_autoflush(flag) when is_boolean(flag), do: put(:autoflush, flag)
 
@@ -481,7 +528,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   direct-write race against the mount-load fold's `browser_classes` read the
   same way the `eval`-driven push tests above already do.
   """
-  def new_class(source, path) do
+  def new_class(source, path, _author \\ "liveview") do
     case extract_class_name(source) do
       {:ok, class_name} -> update(:defined_classes, &MapSet.put(&1, class_name))
       :error -> :ok
@@ -617,15 +664,23 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     get(:test_classes) || {:ok, default_test_classes()}
   end
 
-  def run_tests(class) do
+  def run_tests(class, run) do
     record({:run_tests, class})
+    put(:test_run_id, run)
     get(:run_tests_result) || {:ok, default_run_result()}
   end
 
-  def load_tests do
+  def load_tests(run) do
     record({:load_tests})
+    put(:test_run_id, run)
     get(:load_tests_result) || {:ok, default_load_result()}
   end
+
+  # BT-5728: the test-runner Stop, recorded so a test can prove Stop is an op.
+  def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
+
+  @doc "Test helper (BT-5728): the run id the last `run_tests`/`load_tests` carried."
+  def last_test_run_id, do: get(:test_run_id)
 
   @doc "Test helper: seed the simulated `list_tests` result."
   def set_test_classes(result), do: put(:test_classes, result)
@@ -1489,13 +1544,23 @@ defmodule BtAttachWeb.StubWorkspaceClient do
       {:ok,
        [%{"from" => 0, "to" => 0, "severity" => "info", "message" => "scope: " <> source_path}]}
 
-  # ── Supervision tree ─────────────────────────────────────────────────────
+  # ── Structural refactors (BT-5728) ───────────────────────────────────────
+  #
+  # Each records its structured params (so a test can prove a removal or rename
+  # reached its op with the names as values, never an `eval`) and answers a
+  # clean success (no ChangeLog warnings).
 
-  def supervision_tree(_pid, _scope), do: {:ok, []}
+  def remove_method(class, selector, side, _author \\ "liveview"),
+    do: record({:remove_method, class, selector, side}) && {:ok, []}
 
-  # ── Cluster nodes (ADR 0126 §8/§10, BT-3605) ────────────────────────────
+  def remove_class(class, _author \\ "liveview"),
+    do: record({:remove_class, class}) && {:ok, []}
 
-  def nodes(_pid), do: {:ok, []}
+  def rename_class(class, new_name, _author \\ "liveview"),
+    do: record({:rename_class, class, new_name}) && {:ok, []}
+
+  def rename_method(class, selector, new_selector, side, _author \\ "liveview"),
+    do: record({:rename_method, class, selector, new_selector, side}) && {:ok, []}
 
   # BT-3303: a live actor's pid-stats snapshot, keyed by class (mirroring
   # `inspect_value/1` above) so a test can seed real chip values instead of the

@@ -165,7 +165,7 @@ impl CoreErlangGenerator {
         docs.push(self.generate_superclass_function(module));
         docs.push(Document::Str("\n"));
         docs.push(self.generate_meta_function(module, false));
-        docs.push(self.generate_register_class(module, false)?);
+        docs.push(self.generate_register_class(module, false));
 
         Ok(super::module_shell::core_module(
             module_name.to_string(),
@@ -227,7 +227,7 @@ impl CoreErlangGenerator {
             docs.push(Document::Str("\n"));
         }
 
-        let method_branches = Self::generate_dispatch_method_branches(class, &mod_name);
+        let method_branches = Self::generate_dispatch_method_branches(class, &mod_name, &[]);
         docs.push(docvec![
             "'dispatch'/3 = fun (Selector, Args, Self) ->\n",
             "    case Selector of\n",

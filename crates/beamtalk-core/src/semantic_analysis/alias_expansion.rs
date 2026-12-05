@@ -128,9 +128,6 @@ impl InternalAliasExpander {
                     .map(|p| self.expand_inner(p, active, shadowed))
                     .collect(),
             },
-            DeclaredType::FalseOr(inner) => {
-                DeclaredType::FalseOr(Box::new(self.expand_inner(inner, active, shadowed)))
-            }
             DeclaredType::Shape { fields, open } => DeclaredType::Shape {
                 fields: fields
                     .iter()
@@ -275,7 +272,7 @@ impl InternalAliasExpander {
     }
 
     /// Expands every exported signature of `info`: method and class-method
-    /// parameter/return types, state field types and class-variable types.
+    /// parameter/return types and state field types.
     pub fn expand_class_info(&self, info: &mut ClassInfo) {
         if self.is_empty() {
             return;
@@ -620,7 +617,6 @@ mod tests {
             name: "Mapping".into(),
             type_params: vec!["Key".into()],
             type_param_bounds: vec![None],
-            extending: None,
             methods: vec![ProtocolMethodRequirement {
                 selector: "at:".into(),
                 arity: 1,

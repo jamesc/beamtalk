@@ -10,6 +10,7 @@ use super::config::{
 };
 use super::convert::{offset_to_position, position_to_offset, uri_to_path};
 use super::flush::flush_event_listener;
+use super::handlers::MAX_PRELOAD_FAILURES;
 use super::nav::{bt_locations_to_lsp, runtime_site_to_lsp_location};
 use super::range_format::{format_range_edits, log_format_refusal};
 use super::reload::{
@@ -18,7 +19,7 @@ use super::reload::{
 use super::{Backend, FetchContentParams, FetchContentResult, LoadedTypeCache};
 use crate::server::lock::LockRecover;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::runtime::{
@@ -45,6 +46,9 @@ impl Backend {
             stdlib_paths: Arc::new(Mutex::new(HashSet::new())),
             reload_diagnostics: Arc::new(std::sync::Mutex::new(HashMap::new())),
             publish_lock: Arc::new(tokio::sync::Mutex::new(())),
+            panicked_files: Arc::default(),
+            #[cfg(test)]
+            analysis_probe: Arc::default(),
         };
         Self {
             client,
@@ -59,6 +63,7 @@ impl Backend {
             interface_baselines: Mutex::new(HashMap::new()),
             preload_config: Mutex::new(None),
             startup_preload_failures: std::sync::atomic::AtomicU32::new(0),
+            root_preload_failures: Mutex::new(RootPreloadFailures::default()),
             stdlib_paths: Arc::clone(&publisher.stdlib_paths),
             rename_caps: Mutex::new(super::handlers::RenameClientCaps::default()),
             workspace_roots: Mutex::new(Vec::new()),
@@ -71,7 +76,7 @@ impl Backend {
             #[cfg(test)]
             panic_next_preload: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
-            fail_next_watched_batch: std::sync::atomic::AtomicBool::new(false),
+            fail_watched_batches: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             type_cache_extractions: Mutex::new(Vec::new()),
             #[cfg(test)]
@@ -405,23 +410,32 @@ impl Backend {
         // `kill_on_drop` makes the timeout actually stop `erl`: dropping the
         // timed-out future kills the child instead of leaving a blocked
         // thread and a running process behind (BT-5029).
-        let result = match tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tokio::process::Command::new("erl")
-                .args([
-                    "-noshell",
-                    "-eval",
-                    "io:format(\"~s\", [code:lib_dir()]), halt().",
-                ])
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        {
-            Ok(Ok(output)) if output.status.success() => {
-                String::from_utf8(output.stdout).ok().map(PathBuf::from)
-            }
-            _ => None,
+        let mut cmd = tokio::process::Command::new("erl");
+        cmd.args([
+            "-noshell",
+            "-eval",
+            "io:format(\"~s\", [code:lib_dir()]), halt().",
+        ])
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        // Through the spawn gate: nothing starts once the server is shutting
+        // down, so shutdown's kill of the tree is final (BT-5629).
+        let spawned = beamtalk_process::spawn_gate::enter().and_then(|_permit| cmd.spawn());
+        let result = match spawned {
+            Ok(child) => match tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                child.wait_with_output(),
+            )
+            .await
+            {
+                Ok(Ok(output)) if output.status.success() => {
+                    String::from_utf8(output.stdout).ok().map(PathBuf::from)
+                }
+                _ => None,
+            },
+            Err(_) => None,
         };
 
         if let Some(ref dir) = result {
@@ -523,11 +537,15 @@ impl Backend {
         let outcome_override: Option<bool> = None;
 
         let pending_owned = pending.clone();
-        let Ok((registry, known_erlang_modules, extracted)) =
+        let Ok((registry, known_erlang_modules, test_helpers, extracted)) =
             tokio::task::spawn_blocking(move || {
                 let mut registry = NativeTypeRegistry::new();
                 let mut known_erlang_modules =
                     beamtalk_core::ffi_type_specs::KnownErlangModules::default();
+                // BT-5251: per-root `native/test/` helpers, for test files only
+                // (loaded once per session, like the set above: helpers added
+                // later need an LSP restart).
+                let mut test_helpers = Vec::new();
                 // Roots whose specs were extracted; only these are marked loaded.
                 let mut extracted = Vec::new();
                 for root_path in &pending_owned {
@@ -549,8 +567,12 @@ impl Backend {
                     known_erlang_modules.extend(
                         &beamtalk_core::ffi_type_specs::collect_known_erlang_modules(&root),
                     );
+                    test_helpers.push((
+                        root.clone(),
+                        beamtalk_core::ffi_type_specs::collect_project_test_helper_modules(&root),
+                    ));
                 }
-                (registry, known_erlang_modules, extracted)
+                (registry, known_erlang_modules, test_helpers, extracted)
             })
             .await
         else {
@@ -561,6 +583,12 @@ impl Backend {
             return;
         };
 
+        {
+            let mut svc = self.service.lock_recover();
+            for (root, helpers) in test_helpers {
+                svc.set_test_helper_modules(root, helpers);
+            }
+        }
         let (registry, known_erlang_modules) = {
             let mut cache = self.type_cache.lock_recover();
             cache.roots.extend(extracted);
@@ -838,8 +866,10 @@ impl Backend {
     ///   that exhausts it marks coverage partial for the rest of the session.
     /// * Only the new root's type cache is extracted (see
     ///   [`Self::load_type_cache`]).
-    /// * If the walk task fails, the root is unregistered again so the next
-    ///   `did_open` of one of its files retries the load.
+    /// * If the walk task fails (or the load panics), the root is
+    ///   unregistered again so the next `did_open` of one of its files
+    ///   retries the load — up to [`MAX_PRELOAD_FAILURES`] times; then not
+    ///   until a file under it changes (see [`RootPreloadFailures`]).
     /// * `did_open` awaits this inline. Spawning it would need `Backend` to
     ///   be `'static`/`Arc`-shared, which tower-lsp's `LspService` ownership
     ///   does not give us; with the incremental type cache the wait is one
@@ -856,6 +886,10 @@ impl Backend {
         let Some(root) = package_root_for_file(path.as_std_path()) else {
             return;
         };
+        if self.root_preload_failures.lock_recover().gave_up_on(&root) {
+            // BT-5731: a file under it changing on disk lifts this.
+            return;
+        }
         {
             // Check-and-insert under one lock so concurrent `did_open`s for
             // files of the same package load it exactly once. A second opener
@@ -879,6 +913,7 @@ impl Backend {
         let mut preload_guard = PreloadGuard::begin(&self.service);
         let mut unregister = UnregisterRootOnDrop {
             roots: &self.workspace_roots,
+            failures: &self.root_preload_failures,
             root: Some(root.clone()),
         };
         let all_roots = self.workspace_roots_snapshot();
@@ -889,13 +924,13 @@ impl Backend {
             Ok(loaded) => loaded,
             Err(e) => {
                 // Unregister the root so the next `did_open` under it
-                // retries, rather than finding it "known" with nothing
-                // indexed. (Its `[package]` name stays registered — harmless,
+                // retries (within the failure cap), rather than finding it
+                // "known" with nothing indexed. (Its `[package]` name stays registered — harmless,
                 // and re-set on the retry.)
                 tracing::warn!(
                     %e,
                     root = %root.display(),
-                    "package root preload walk failed; unregistering it for retry"
+                    "package root preload walk failed; unregistering it"
                 );
                 drop(unregister); // unregisters the root for retry
                 preload_guard.finish();
@@ -930,6 +965,7 @@ impl Backend {
         self.load_type_cache(&all_roots).await;
         self.load_diagnostics_table(&all_roots).await;
         unregister.root = None; // load succeeded: keep the root registered
+        self.root_preload_failures.lock_recover().forget(&root);
         preload_guard.finish();
         drop(root_load_guard);
         debug!(
@@ -1184,7 +1220,12 @@ impl Backend {
     /// correctly — in particular, stdlib docs must not be republished under
     /// `file://`, which would bypass the stdlib early-return and leak
     /// diagnostics for sources the user never opened.
+    ///
+    /// Every caller runs this because the index changed behind the editor
+    /// (preload, a package root load, a disk change), so a file whose
+    /// analysis panicked is tried again (BT-5774).
     pub(in crate::server) async fn republish_open_diagnostics(&self) {
+        self.publisher.forget_panicked_files();
         self.publisher.republish_open().await;
     }
 
@@ -1521,6 +1562,8 @@ impl Drop for PreloadGuard {
 /// (`root = None`), so a failed or panicked load is retried on the next open.
 struct UnregisterRootOnDrop<'a> {
     roots: &'a Mutex<Vec<PathBuf>>,
+    /// Where an unfinished load (a failed walk or a panic) is counted.
+    failures: &'a Mutex<RootPreloadFailures>,
     root: Option<PathBuf>,
 }
 
@@ -1528,6 +1571,70 @@ impl Drop for UnregisterRootOnDrop<'_> {
     fn drop(&mut self) {
         if let Some(root) = self.root.take() {
             self.roots.lock_recover().retain(|r| r != &root);
+            self.failures.lock_recover().record_failure(root);
         }
+    }
+}
+
+/// Failed loads of package roots discovered from open files (BT-5731).
+///
+/// A root whose load fails is retried on the next `did_open` under it until
+/// it has failed [`MAX_PRELOAD_FAILURES`] times — the startup preload's cap.
+/// After that the server gives up on it until a source file under it is
+/// saved or changes on disk ([`Self::forget_under`]) or a manifest changes
+/// ([`Self::note_disk_change`]), so a deterministic failure does not redo the
+/// whole-root walk and republish every open file on every open.
+#[derive(Debug, Default)]
+pub(in crate::server) struct RootPreloadFailures {
+    counts: HashMap<PathBuf, u32>,
+    /// Roots given up on whose notice has not been shown yet.
+    unannounced: Vec<PathBuf>,
+}
+
+impl RootPreloadFailures {
+    pub(in crate::server) fn record_failure(&mut self, root: PathBuf) {
+        let count = self.counts.entry(root.clone()).or_insert(0);
+        *count += 1;
+        if *count == MAX_PRELOAD_FAILURES {
+            tracing::error!(
+                root = %root.display(),
+                failures = *count,
+                "package root could not be indexed; not retrying until a file under it changes"
+            );
+            self.unannounced.push(root);
+        }
+    }
+
+    pub(in crate::server) fn gave_up_on(&self, root: &Path) -> bool {
+        self.counts
+            .get(root)
+            .is_some_and(|&n| n >= MAX_PRELOAD_FAILURES)
+    }
+
+    fn forget(&mut self, root: &Path) {
+        self.counts.remove(root);
+    }
+
+    /// Clears the failure count of every root containing `path`, so the next
+    /// `did_open` under it tries again.
+    pub(in crate::server) fn forget_under(&mut self, path: &Path) {
+        self.counts.retain(|root, _| !path.starts_with(root));
+    }
+
+    /// A watched path changed on disk. A source file clears the roots
+    /// containing it (build output under `_build` does not); a manifest
+    /// clears every root, since a root's path dependencies may live outside
+    /// it.
+    pub(in crate::server) fn note_disk_change(&mut self, path: &camino::Utf8Path) {
+        if path.file_name() == Some("beamtalk.toml") {
+            self.counts.clear();
+        } else if path.extension() == Some("bt") {
+            self.forget_under(path.as_std_path());
+        }
+    }
+
+    /// The roots given up on since the last call.
+    pub(in crate::server) fn take_unannounced(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.unannounced)
     }
 }

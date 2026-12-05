@@ -75,6 +75,17 @@ pub enum FailureReason {
     /// epmd has no record of the target node, or it died between connect and
     /// the version RPC.
     DeadWorkspace,
+    /// The front cannot read the workspace's cookie file, or it is empty
+    /// (BT-5730). Nothing was sent to the workspace.
+    CookieUnreadable,
+    /// The workspace is running but older than this app's front: it has no
+    /// operation layer to call (BT-5206). Restarting it from a matching install
+    /// fixes it; retrying does not.
+    WorkspaceTooOld,
+    /// The workspace node has a long name (as every `RELEASE_DISTRIBUTION=tls`
+    /// release does), which the front, a short-names node over plain TCP,
+    /// cannot attach to (BT-5729). Retrying does not help.
+    LongNameTarget,
     /// The workspace is reachable but speaks a different REPL/RPC protocol
     /// version than this broker (BT-5033): the version lock the REPL, MCP,
     /// LSP and VS Code enforce, applied to the LiveView attach path. Not a
@@ -97,6 +108,9 @@ impl From<&str> for FailureReason {
             "epmd_absent" => Self::EpmdAbsent,
             "bad_cookie" => Self::BadCookie,
             "dead_workspace" => Self::DeadWorkspace,
+            "cookie_unreadable" => Self::CookieUnreadable,
+            "workspace_too_old" => Self::WorkspaceTooOld,
+            "long_name_target" => Self::LongNameTarget,
             other => Self::Unknown(other.to_string()),
         }
     }
@@ -111,6 +125,18 @@ impl FailureReason {
             Self::EpmdAbsent => "this app could not register with the local epmd".to_string(),
             Self::BadCookie => "the workspace rejected this app's cookie".to_string(),
             Self::DeadWorkspace => "the workspace node is not running".to_string(),
+            Self::CookieUnreadable => {
+                "this app could not read the workspace's cookie file".to_string()
+            }
+            Self::WorkspaceTooOld => "the workspace is older than this app and does not serve \
+                 the operations it needs; stop it (`beamtalk workspace list`, then \
+                 `beamtalk workspace stop <id>`) and start it again from a matching \
+                 Beamtalk install"
+                .to_string(),
+            Self::LongNameTarget => "the workspace node has a long name (as a \
+                 RELEASE_DISTRIBUTION=tls release does); this app attaches only with short \
+                 names over plain TCP distribution on this host, so it cannot attach to it"
+                .to_string(),
             Self::ProtocolMismatch {
                 workspace,
                 expected,
@@ -619,12 +645,41 @@ mod tests {
     }
 
     #[test]
+    fn workspace_too_old_is_described_with_what_to_do() {
+        let text = FailureReason::WorkspaceTooOld.describe();
+        assert!(text.contains("older than this app"), "{text}");
+        assert!(text.contains("beamtalk workspace stop"), "{text}");
+    }
+
+    /// BT-5729: the front's `long_name_target` reason is a bucket of its own,
+    /// described in words, not an unrecognised readiness failure.
+    #[test]
+    fn long_name_target_is_recognised_and_described() {
+        assert_eq!(
+            FailureReason::from("long_name_target"),
+            FailureReason::LongNameTarget
+        );
+        let text = FailureReason::LongNameTarget.describe();
+        assert!(text.contains("RELEASE_DISTRIBUTION=tls"), "{text}");
+        assert!(text.contains("short names over plain TCP"), "{text}");
+        assert!(!text.contains("unrecognised"), "{text}");
+    }
+
+    #[test]
     fn failure_reason_taxonomy_from_str() {
         assert_eq!(
             FailureReason::from("epmd_absent"),
             FailureReason::EpmdAbsent
         );
         assert_eq!(FailureReason::from("bad_cookie"), FailureReason::BadCookie);
+        assert_eq!(
+            FailureReason::from("cookie_unreadable"),
+            FailureReason::CookieUnreadable
+        );
+        assert_eq!(
+            FailureReason::from("workspace_too_old"),
+            FailureReason::WorkspaceTooOld
+        );
         assert_eq!(
             FailureReason::from("dead_workspace"),
             FailureReason::DeadWorkspace

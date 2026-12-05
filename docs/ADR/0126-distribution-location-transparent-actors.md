@@ -1,7 +1,7 @@
 # ADR 0126: Distribution and Location-Transparent Actors
 
 ## Status
-Implemented (2026-09-24) — accepted 2026-09-22; Phases 0–7 shipped under Epic BT-3577 (all done); the BT-3633 `Node` introspection amendment landed 2026-09-29; the BT-5193 amendment (heal conflicts, version skew, cross-host releases) was accepted 2026-11-25.
+Implemented (2026-09-24) — accepted 2026-09-22; Phases 0–7 shipped under Epic BT-3577 (all done); the BT-3633 `Node` introspection amendment landed 2026-09-29; the BT-5193 amendment (heal conflicts, version skew, cross-host releases) was accepted 2026-11-25; the BT-5729 amendment (no cross-host clock comparison, a held name is announced) 2026-12-04.
 
 The Phase 0.5 wire-check spike (BT-3579; see
 Implementation and the Amendment section) confirmed four of this ADR's five
@@ -99,7 +99,10 @@ builtin table (`sendability.rs:153-170`).
 the WebSocket auth token and the distribution cookie — "a valid cookie = full
 RCE". ADR 0091/0125: remote attach **must** use TLS distribution or a tunnel,
 "never a `-name` on a routable interface". The ADR 0097 attach front connects
-as a *visible* (non-hidden) node via `:rpc.call`.
+as a *hidden* node (`:net_kernel.start/2` with `hidden: true`, BT-3616; see
+§9 item 5) via `:rpc.call`, with short names over plain TCP, so it cannot
+attach to a `RELEASE_DISTRIBUTION=tls` node and refuses one with a clear error
+(BT-5729).
 
 **Propagated context** (ADR 0069) travels inside every sync message as
 `{Selector, Args, PropCtx}`; `restore_propagated_ctx/1` ignores unknown keys,
@@ -307,6 +310,21 @@ rather than silently re-resolving against the receiver's registry. The
 `pid` field type widens to
 `pid() | {registered, atom()} | {registered, atom(), node()} | {global, atom()}`.
 
+A sync send to a `{registered, Name, Node}` ref on another node is one
+network round trip, a `gen_server:call({Name, Node}, …)` with the wire
+envelope, and a cast is a single one-way message to `{Name, Node}`
+(BT-5271). The call's own exit gives the §7.1 errors: `noproc` is
+`no_such_process` and a lost connection is `node_down`. A node that has gone
+silent without dropping the connection is a `timeout` once the call's
+timeout runs out, as for a remote pid. `isRegistered` and `registeredName`
+are answered by the ref alone. `isAlive` and the selectors answered from the
+pid in the caller (`kill`, `pid`, `monitor`, `onExit:`, `stop`, `stopWith:`,
+`isRemote`, …) still resolve the name on `Node` first, as does a sync send
+made inside a call chain that already holds a pid on `Node`, so the
+call-stack deadlock check still sees its target, and any send while actor
+dispatch events are on (ADR 0069; `Tracing enable` turns them on), so it is
+observed with the actor's pid like any other send.
+
 ### 4. Cluster-unique names (opt-in `global`)
 
 Node-local names are the default and stay the default. A cluster-unique name
@@ -341,6 +359,19 @@ future pluggable-registry scope.
 `global_group`, `net_kernel`, `rex`). Refs carry `{global, Name}` and resolve
 via `global:whereis_name/1` per send, like registered refs.
 
+**Registration is bounded (BT-5192).** `global:register_name/3` waits for
+`global`'s cluster-wide lock for as long as another holder keeps it (another
+registration, a `global:trans/2`, a partition-heal name sync). The start
+waits at most 5000 ms for it (application env `global_register_timeout_ms`).
+On timeout the just-started actor is stopped (gracefully for up to 5000 ms,
+then killed) and `spawnAs:scope: #global` answers
+`#beamtalk_error{kind = timeout}` with the name in `details`; a registration
+`global` completes after that is dropped, since its process has exited, and a
+new start of the same name that meets that dead holder waits for `global` to
+drop it and retries once. A supervised `withName:scope: #global` child whose
+registration times out is `ignore`d with a logged warning, like one whose name
+is held on another node, so it does not spend restart intensity.
+
 **Partition heal.** When a netsplit heals with the same global name on both
 sides, `global` calls the registration's resolve function. OTP's default
 (`random_exit_name/3`) kills the loser with `exit(Pid, kill)` — `terminate/2`
@@ -351,7 +382,11 @@ choice) and **stops** the other with `gen_server:stop(Loser,
 {shutdown, global_name_conflict}, Timeout)`, so the losing actor's
 `ActorStopped` announcement carries `reason: #globalNameConflict` and its
 `terminate` runs. User-supplied resolvers are future work. The fallback and
-the supervised loser are amended by the Amendment (BT-5193) section.
+the supervised loser are amended by the Amendment (BT-5193) section. **The
+start-time comparison is withdrawn by the Amendment (BT-5729):** the resolver
+no longer compares start times across hosts; it keeps the pid on the
+lower-named node. The start-time paragraphs below describe the marker, which
+is still written, and the behaviour before BT-5729.
 
 **The start time (BT-4937).** The age is the `'$beamtalk_actor_started_at'`
 process-dictionary key (`erlang:system_time(microsecond)`), read with
@@ -417,6 +452,25 @@ by the network; the language docs say so.
 
 `pg` process groups are **not** in v1 — they are a pub/sub/membership feature,
 not a lookup feature, and belong with a future "cluster announcements" ADR.
+
+The runtime's own internal groups (`beamtalk_classes` for class enumeration,
+`beamtalk_repl_shells` for class-removed notices, the spawn-family supervisor
+instances) are **node-local** (BT-5192). `pg` synchronises a scope with the
+scope of the same name on every connected node, sending the whole membership
+at connect and every later join and leave, so a group in the default scope
+costs O(members × peers) memory and connect-time sync even when nothing reads
+another node's members. The class and supervisor-instance groups therefore
+live in a scope whose name is unique to the VM (`beamtalk_local_pg`, BT-5729),
+which no peer runs and so nothing replicates. `beamtalk_repl_shells` stays in
+the default scope (a workspace has a handful of shells, not one member per
+class) and is read with `pg:get_local_members/1`. Every read is node-local:
+class enumeration (`all_classes`, `live_class_entries`,
+`user_classes` and what is built on them — browse, the shape manifest,
+`project_class_names`) lists only this node's classes and makes no remote call,
+and a class removed on one node is not announced to another node's REPL shells,
+where that class is still loaded. A class object that crosses a node is
+resolved by name on the receiving node (§5), never through a peer's class
+process.
 
 ### 5. The wire: what crosses a node boundary, and how
 
@@ -701,6 +755,8 @@ c remember: cache
 |------------------|-------|----------|
 | `exit:{{nodedown, N}, _}` / `noconnection` during call | catch-all → `actor_dead` (wrong) | **`node_down`**, `details = #{node => N}` |
 | `exit:{noproc, _}` on remote pid | `actor_dead` | `actor_dead` (unchanged — the node answered, the actor is gone) |
+| remote `kill`/`stop`/`isAlive` on an unreachable node (BT-5192) | `ok` / `actor_dead` / `true` | **`node_down`** (§7.3) |
+| an `erpc` target answering outside its contract, or killed mid-call (`exit:{signal, _}`) (BT-5192) | `case_clause` / raw exit | the call site's generic remote error (`runtime_error`), naming the answer |
 | `exit:{timeout, _}` | `timeout` | `timeout` (unchanged) |
 | `exit:{noproc, _}` on a `{registered, N, Node}` / `{global, N}` ref | — | `no_such_process` (the ref-shaped branch is checked before the pid branch, matching the local `whereis` path) |
 | `badfun`/`undef` for a block's module | `erlang_error` | **`remote_code_mismatch`** |
@@ -752,6 +808,41 @@ local pids use `is_process_alive/1`; remote pids return `true`
 optimistically and let the send fail with its real reason. `lookup_class/1`
 for a remote pid uses the `class` already in the `#beamtalk_object{}` record
 instead of the local ETS registry.
+
+That optimistic answer is for the runtime's internal guards only (BT-5192).
+The user-facing lifecycle selectors on a remote pid classify failures as a
+send does (`beamtalk_call_failure:classify/2`, §7.1), so "the node cannot be
+reached" is never reported as "dead" or "alive":
+
+- `isAlive` asks the pid's node (`beamtalk_pid:ask_alive/3`, `erpc`, bounded
+  by the 5000 ms remote-call timeout) and answers its `true`/`false`; an
+  unreachable node raises `node_down` and no answer in time raises `timeout`.
+  Sent async, the node is asked from a separate process, so the send still
+  hands back its future at once. On a remote supervisor handle both failures
+  raise the `node_down` every other handle call raises (`details` `reason`
+  `#noconnection` or `#timeout`). On a node-qualified `{registered, Name,
+  Node}` ref whose node cannot answer, `isAlive` raises the same error a
+  remote pid's would (`node_down` or `timeout`) instead of answering `false`.
+- **One classification (BT-5729).** The lookup a `{registered, Name, Node}`
+  ref makes on `Node` maps its failure as the other origin-side lookups do
+  (`beamtalk_actor_remote:remote_failure_error/4`), which gives the classes a
+  remote pid's `isAlive` gives: a lost connection is `node_down` and no
+  answer in time is `timeout`. So the class does not
+  depend on the selector, on sync versus async, or on whether dispatch
+  events are on (which make a direct send resolve the name first).
+- `kill` answers `ok` only once a `'DOWN'` says the actor is gone; a
+  `noconnection` `'DOWN'` (the kill signal was lost) raises `node_down`, and
+  no `'DOWN'` within 5000 ms raises `timeout`. Sent async to a remote actor,
+  `kill` and the stops below wait from a separate process, as `isAlive`
+  does, so the sender is never blocked on the remote wait (BT-5729). A
+  remote pid's kill signal is still sent before the send returns, so it is
+  ordered before the sender's next message; a stop, and a kill through a
+  `{registered, Name, Node}` ref (resolved off the sender), are sent from the
+  helper, so they are not.
+- `stop`, `stopWith:` and `stopWith:timeout:` raise (or, sent async, reject
+  with) `node_down` when the node is unreachable and `timeout` when the actor
+  has not finished stopping in time; any other failed stop stays
+  `actor_dead`. An already-dead actor still counts as stopped.
 
 #### 7.4 Monitors and links
 
@@ -821,6 +912,13 @@ code execution, and the distribution boundary is single-user.
    This is a guard on the Beamtalk API, not a firewall — FFI and raw
    `net_kernel` remain available to operators who configure distribution
    themselves.
+   The host lookup behind the guard is bounded per address family
+   (BT-5192): 2000 ms each by default (application env
+   `node_resolve_timeout_ms`), whichever resolver is configured. A family that
+   has not answered by then contributes no addresses, and a host left with
+   none cannot be proven local, so it is treated like one that does not
+   resolve: refused without TLS. The connection attempt itself is bounded by
+   OTP's `net_setuptime`.
 3. **No cookie API.** `Node` exposes no cookie getter or setter. Cookies come
    from `RELEASE_COOKIE`/`vm.args` (releases) or the workspace cookie file
    (workspaces), never from Beamtalk code. Per-peer cookies remain an FFI
@@ -1408,7 +1506,10 @@ future), which changes the Core Erlang of every actor.
 
 ## Amendment (BT-5193): heal conflicts, version skew, cross-host releases
 
-**Status:** Accepted (2026-11-25). Owner decisions D1–D3 on BT-5193 (epic
+**Status:** Accepted (2026-11-25). Parts of D1 are superseded by the
+Amendment (BT-5729) below: the held name is now announced, `restartChild:`
+answers an error while it is held, and the resolver no longer compares start
+times. Owner decisions D1–D3 on BT-5193 (epic
 BT-5180), with the instruction to keep it simple. Implementation: BT-5193's
 child issues.
 
@@ -1422,7 +1523,8 @@ the tree. A `transient` child stayed down; the loser's `ActorStopped` was the
 only signal.
 
 **Decision.** A **supervised** `{global, Name}` child start
-(`beamtalk_supervisor:start_actor_child/3`, compiled and `native:` paths alike)
+(`beamtalk_supervisor:start_actor_child/3`, since BT-5729 `start_global_child/4`,
+compiled and `native:` paths alike)
 that finds `Name` held by a pid **on another node** answers `ignore`, not
 `{error, already_started}`. An unsupervised `spawnAs:scope: #global` keeps its
 `name_registered` error. If the holder is gone by the time the start looks
@@ -1437,7 +1539,9 @@ child and the holder's node. The announcement
 is the loser's existing `ActorStopped` with `reason: #globalNameConflict`; no
 new announcement class is added. A later `restartChild:` retries; while the
 name is still held it answers `Ok(nil)` (the child ignored the start), not an
-error. A holder on
+error. (Superseded by the Amendment (BT-5729): the start announces
+`SupervisionChildNameHeld`, and `restartChild:` answers `#name_registered`
+while the name is held.) A holder on
 the **same** node stays an error, because that is a programming mistake.
 
 **Resolver fallback (a correction, not a new decision).** OTP runs the resolve
@@ -1447,7 +1551,8 @@ Every case that cannot compare start times (an `unreachable` read, or neither
 side timed) no longer calls `random_exit_name/3`, which kills with
 `exit(Pid, kill)`. It keeps the pid on the lower-named node (on one node, the
 lower pid) and stops the other with `stop_global_conflict_loser/1`. Equal start
-times use the same rule, so every tie-break agrees. The start-time read times
+times use the same rule, so every tie-break agrees. (The Amendment (BT-5729)
+makes this rule the whole resolver, apart from the mixed case.) The start-time read times
 out after about 1 s through a new constant, not the shared 5 s
 `?BT_REMOTE_CALL_TIMEOUT`. That bounds the sync delay per conflicting name;
 several conflicting names still add up. The §4 paragraphs above that name
@@ -1495,7 +1600,12 @@ version mismatch was silent until the first envelope failed.
 `{wireVersion, beamtalkVersion}` alongside the shape manifest. On a mismatch it
 announces one `NodeVersionSkew`. A peer too old to answer the read is announced
 too, with `nil` remote fields, because that is the rolling-upgrade case this is
-for:
+for. A read that **times out** is different (amended by BT-5240): it is logged
+as a warning and not announced. A slow peer is not evidence of skew, so only a
+real version mismatch, or a peer that answers with an error, is announced. The
+same holds for a peer that drops during the read. The check is tagged with the
+connection it was started for, so a read that outlives a reconnect does not
+announce a second event for the same peer:
 
 ```beamtalk
 sealed typed Announcement subclass: NodeVersionSkew
@@ -1516,6 +1626,85 @@ bump is the normal state of a rolling upgrade, so refusing would forbid
 rolling upgrades. (A wire-format bump cannot roll out today either way: the
 envelope check accepts exactly one `?BT_WIRE_VERSION`. Accepting N-1 is a
 separate decision.)
+
+## Amendment (BT-5729): no cross-host clock comparison; a held name is announced
+
+**Status:** Accepted (2026-12-04). Corrects §4 and D1.
+
+### The resolver keeps the pid on the lower-named node (§4)
+
+The start-time rule compared two `erlang:system_time(microsecond)` readings
+taken on two different hosts. Wall clocks on different hosts need not agree:
+clock skew or an NTP step between the two starts can make the younger actor
+look older, and the resolver then kept the younger one. The earlier text
+argued the rule was safe because every node computes the same answer. That
+premise does not apply: OTP evaluates the resolve function **once** per
+conflicting name, on one node, and its answer is the cluster's answer. The
+result was always consistent; it was the *rule* that rested on clocks.
+
+**Decision.** `resolve_global_conflict/3` keeps the pid on the lower-named node
+(on one node, the lower pid) and stops the other with
+`stop_global_conflict_loser/1`. It needs no clock agreement. The values of the
+`'$beamtalk_actor_started_at'` markers are never compared. The marker is still
+written (actor listings show it), and its **presence** still decides the
+BT-4937 mixed case: when exactly one side is a Beamtalk actor with a marker
+and the other reads `undefined`, the marked side is kept. That reads one fact
+about each process, not two clocks. An `unreachable` read falls to the
+node-name rule, as before.
+
+The cost: the surviving actor is no longer the older one, so a long-running
+actor on a higher-named node can lose to one started seconds before the heal.
+Both sides kept taking traffic during the split, so neither has the "true"
+state; the loser is stopped gracefully and its `ActorStopped` says why.
+Choosing which side survives is a user-supplied resolver, still future work.
+
+During a rolling upgrade (ADR 0125) a node still on a runtime older than
+BT-5729 resolves by start time, and OTP runs the resolver on one node of the
+pair, whichever it picks. So the clock-free rule holds for a conflict only
+once both nodes of the pair run it; until then a conflict between an old and
+a new node may still be decided by clocks.
+
+*Rejected:* keeping start times and documenting the limitation. Bounding the
+error needs an assumption about clock skew that Beamtalk cannot check, and a
+silent wrong answer is worse than a stable, documented one.
+
+*Rejected:* a logical clock (a cluster-wide counter or Lamport stamp). Two
+partitions advance it independently, so it orders nothing across a netsplit,
+which is the only time the resolver runs.
+
+### A supervised `#global` child that does not start is announced (D1)
+
+D1 kept a losing child down and announced only the loser's `ActorStopped`.
+That leaves two cases silent: a node that boots while another node already
+holds the name (no heal, no `ActorStopped`), and every later restart attempt.
+The only trace was a logged warning, and `restartChild:` answered `Ok(nil)`,
+which reads as success.
+
+**Decision.** Whenever a supervised `{global, Name}` child start answers
+`ignore` because the name is held on another node, the runtime announces
+`SupervisionChildNameHeld` on `SystemAnnouncer current`, on the node whose child
+did not start, with `supervisor`, `childId`, `childClass`, `name` and
+`holderNode`. It fires on the supervisor's own start, on each OTP restart and
+on `restartChild:`. The start the supervisor records carries the child id
+(`beamtalk_supervisor:start_global_child/4`). While the name is held,
+`restartChild:` answers `Result error:` with kind `#name_registered`, the same
+kind an unsupervised `spawnAs:scope: #global` answers, with `details` `id`,
+`name` and `node` (the holder's, a `Node` value like the announcement's
+`holderNode`). The answer is the reason that very start recorded in the
+supervisor process, not a second look at `global`, so the error and the
+announcement always agree. A registration timeout (BT-5192) is still `ignore`
+with only a logged warning, and `restartChild:` answers `Ok(nil)` for it: no
+node is known to hold the name. A DynamicSupervisor whose child class names
+its child (`withName:`, with or without `scope: #global`) starts it with the
+no-arg `startChild` as before, now through
+`beamtalk_supervisor:start_dynamic_named_child/3`; `startChild:` and
+`startChild:name:`, which would give every child that one name, answer
+`#child_start_failed` with a `type_error` cause instead of an `undef` crash.
+
+The child still stays down: nothing watches the name. A standby that takes the
+name over when the holder's node dies stays rejected here, as in D1; it is a
+cluster-singleton feature with its own design questions (which standby wins,
+split-brain on the next partition, the state it starts from).
 
 ## Migration Path
 

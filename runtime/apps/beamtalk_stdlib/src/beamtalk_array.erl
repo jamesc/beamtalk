@@ -326,10 +326,10 @@ take(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N) ->
 drop(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, N) ->
     new(data_from_list(beamtalk_list:drop('Array', data_to_list(Data), N))).
 
--doc "Return a new Array sorted by Erlang term order.".
+-doc "Return a new Array sorted ascending, by the rule of `beamtalk_collection:sort/2`.".
 -spec sort(term()) -> term().
 sort(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
-    new(data_from_list(lists:sort(data_to_list(Data)))).
+    new(data_from_list(beamtalk_collection:sort('Array', data_to_list(Data)))).
 
 -doc "Return a new Array sorted by the binary comparator block.".
 -spec sort(term(), term()) -> term().
@@ -341,12 +341,15 @@ sort(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Block) ->
 %%% ============================================================================
 
 -doc """
-Return a new Array containing elements from 1-based index `From` to the end.
+Return the elements from 1-based index `From` to the end, as the same kind of
+sequence as the source: an Array gives an Array, a List gives a List.
 
-Used by codegen for rest patterns in array destructuring:
-`#[a, b, ...rest] := arr` generates `slice_from(Arr, 3)` for the rest binding.
+Used by codegen for rest patterns in positional destructuring:
+`#[a, b, ...rest] := arr` and `#(a, b, ...rest) := xs` generate
+`slice_from(Rhs, 3)` for the rest binding. A `From` past the end gives an empty
+sequence. Any other source raises a `type_error` (BT-5346).
 """.
--spec slice_from(map(), integer()) -> map().
+-spec slice_from(term(), term()) -> term().
 slice_from(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, From) when
     is_integer(From), From >= 1
 ->
@@ -357,12 +360,27 @@ slice_from(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, From) when
             Rest = lists:nthtail(From - 1, data_to_list(Data)),
             new(data_from_list(Rest))
     end;
-slice_from(#{?BT_CLASS_TAG_KEY := 'Array'}, From) when is_integer(From) ->
+slice_from(List, From) when is_list(List), is_integer(From), From >= 1 ->
+    beamtalk_list:drop('List', List, From - 1);
+slice_from(Seq, From) when is_integer(From), From < 1 ->
     beamtalk_error:raise(
-        beamtalk_error:new(index_out_of_bounds, 'Array', 'sliceFrom:', <<"Index must be >= 1">>)
+        beamtalk_error:new(
+            index_out_of_bounds, slice_class(Seq), 'sliceFrom:', <<"Index must be >= 1">>
+        )
     );
-slice_from(#{?BT_CLASS_TAG_KEY := 'Array'}, _From) ->
-    beamtalk_error:raise_type_error('Array', 'sliceFrom:', <<"Index must be an Integer">>).
+slice_from(Seq, From) when not is_integer(From) ->
+    beamtalk_error:raise_type_error(slice_class(Seq), 'sliceFrom:', <<"Index must be an Integer">>);
+slice_from(Seq, _From) ->
+    beamtalk_error:raise_type_error(
+        slice_class(Seq),
+        'sliceFrom:',
+        <<"Rest pattern (...rest) needs a List or an Array">>
+    ).
+
+-spec slice_class(term()) -> atom().
+slice_class(#{?BT_CLASS_TAG_KEY := 'Array'}) -> 'Array';
+slice_class(L) when is_list(L) -> 'List';
+slice_class(Other) -> beamtalk_primitive:class_of(Other).
 
 %%% ============================================================================
 %%% String Representation

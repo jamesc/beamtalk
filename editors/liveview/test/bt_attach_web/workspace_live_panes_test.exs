@@ -309,7 +309,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       # The class tree shows its error rather than an empty-image claim, and the
       # Changes pane carries the rendered reason.
       assert html =~ ~s(id="system-browser")
-      assert html =~ ":nodedown"
+      assert html =~ "The workspace is not reachable"
 
       # A later class-lifecycle push must not mark the errored surfaces loaded.
       send(view.pid, class_loaded())
@@ -324,7 +324,7 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       html = render_hook(view, "dock_tab", %{"tab" => "changes"})
 
       assert html =~ "No pending changes."
-      assert html =~ ":unexpected_response"
+      assert html =~ "does not understand (unexpected_response)"
       assert Process.alive?(view.pid)
     end
   end
@@ -579,6 +579,31 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       # A drained mailbox (0) is the most reassuring reading and must still show.
       assert html =~ "mailbox <b>0</b>"
       assert html =~ "1,234,567"
+    end
+  end
+
+  describe "docked inspector on a supervisor (BT-5293)" do
+    test "a children list the runtime cut says so, with N taken from the rows", %{conn: conn} do
+      StubWorkspaceClient.put_bindings([
+        {"cutSup", {:beamtalk_supervisor, :CutSup, :"Elixir.CutSup", self()}}
+      ])
+
+      view = mount_cockpit(conn)
+      html = render_click(view, "inspect", %{"name" => "cutSup"})
+
+      assert html =~ "Showing the first 3 children; the list is cut."
+    end
+
+    test "a whole children list shows no notice", %{conn: conn} do
+      StubWorkspaceClient.put_bindings([
+        {"appSup", {:beamtalk_supervisor, :AppSup, :"Elixir.AppSup", self()}}
+      ])
+
+      view = mount_cockpit(conn)
+      html = render_click(view, "inspect", %{"name" => "appSup"})
+
+      assert html =~ "WorkerPool"
+      refute html =~ "the list is cut"
     end
   end
 

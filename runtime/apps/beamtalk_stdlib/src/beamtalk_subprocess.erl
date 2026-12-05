@@ -34,7 +34,8 @@ this module only exports `start_link/1` and gen_server callbacks.
   port_closed   => boolean(),
   child_exited  => boolean(),
   stdin_dropped => binary(),    % only once the exec port dropped a write
-  stdin_waiters => queue:queue(From)  % writeLine: callers awaiting the port's answer
+  stdin_waiters => queue:queue(From),   % writeLine: callers awaiting stdin_queued
+  stdin_unwritten => queue:queue(From)  % queued, awaiting stdin_written/failed
 }
 ```
 
@@ -246,8 +247,20 @@ handle_info({Port, {data, Packet}}, #{port := Port} = State) ->
             S3 = maybe_reply_eof(stderr, S2),
             {noreply, S3};
         {stdin_queued, _ChildId} ->
-            %% BT-5248: the oldest writeLine: was accepted.
-            {noreply, beamtalk_subprocess_port:write_queued(State)};
+            %% BT-5248: the oldest writeLine: was accepted; it waits on for
+            %% the writer thread's report (BT-5269).
+            {noreply, beamtalk_subprocess_port:write_queued('Subprocess', State)};
+        {stdin_written, _ChildId} ->
+            %% BT-5269: the oldest queued line is in the child's stdin pipe.
+            {noreply, beamtalk_subprocess_port:write_written(State)};
+        {stdin_failed, _ChildId, Reason} ->
+            %% BT-5269: the child exited or closed its stdin before taking the
+            %% oldest queued line: it and every line queued behind it raise,
+            %% and so does every later writeLine:.
+            ?LOG_WARNING("Subprocess stdin write failed", #{
+                reason => Reason, domain => [beamtalk, stdlib]
+            }),
+            {noreply, beamtalk_subprocess_port:write_failed('Subprocess', Reason, State)};
         {error, _ChildId, write_stdin, Reason} ->
             %% A line was not delivered (the child is not reading its input,
             %% or closed it): that writeLine: raises, and so does every later
@@ -437,18 +450,33 @@ handle_writeLine(_Data, _From, #{stdin_dropped := Reason} = State) ->
     Err = beamtalk_subprocess_port:stdin_dropped_error('Subprocess', Reason),
     {reply, {error, Err}, State};
 handle_writeLine(Data, From, State) ->
-    #{port := Port, child_id := ChildId, port_closed := PortClosed, child_exited := ChildExited} =
-        State,
+    #{port_closed := PortClosed, child_exited := ChildExited} = State,
     case PortClosed orelse ChildExited of
         true ->
             Err = beamtalk_error:new(port_closed, 'Subprocess', 'writeLine:'),
             {reply, {error, Err}, State};
         false ->
-            Bin = iolist_to_binary(Data),
-            Line = <<Bin/binary, $\n>>,
-            beamtalk_exec_port:write_stdin(Port, ChildId, Line),
-            %% BT-5248: the reply is the port's answer (queued or dropped).
-            {noreply, beamtalk_subprocess_port:await_write(From, State)}
+            try iolist_to_binary(Data) of
+                Bin -> submit_line(<<Bin/binary, $\n>>, From, State)
+            catch
+                error:badarg ->
+                    Err = beamtalk_error:new(type_error, 'Subprocess', 'writeLine:'),
+                    {reply, {error, Err}, State}
+            end
+    end.
+
+%% BT-5248: the reply is the port's answer (queued or dropped).
+%% BT-5259: a dead port is an error reply and the same teardown as an
+%% unexpected exit_status, not a gen_server crash.
+submit_line(Line, From, #{port := Port, child_id := ChildId} = State) ->
+    case beamtalk_subprocess_port:submit_write('Subprocess', Port, ChildId, Line, From, State) of
+        {port_dead, Err, S0} ->
+            S1 = flush_pending(stdout, S0),
+            S2 = flush_pending(stderr, S1),
+            S3 = maybe_reply_eof(stdout, S2#{port_closed => true}),
+            {reply, {error, Err}, maybe_reply_eof(stderr, S3)};
+        Noreply ->
+            Noreply
     end.
 
 -doc "Fail the `writeLine:` callers still awaiting the port's answer.".

@@ -495,9 +495,8 @@ impl CoreErlangGenerator {
         // `LocalAssignPure`, so this is the "see through the value-carrying
         // parent" step the field write itself needs: lower it through the
         // SAME real-`Bind` producer C1 (`lower_field_assignment_bind`) uses
-        // for a bare `self.field := ...` statement — arbitrary-RHS support,
-        // `reject_class_var_field_assignment`'s class-var gate, and
-        // `thread_ahead`-based sequencing all included — then alias this
+        // for a bare `self.field := ...` statement — arbitrary-RHS support
+        // and `thread_ahead`-based sequencing all included — then alias this
         // statement's own local var to the identical assigned value, exactly
         // as `:=`'s "the whole assignment evaluates to the assigned value"
         // semantics require. Checked before C3/C3b/C4 below: a field write's
@@ -661,8 +660,8 @@ impl CoreErlangGenerator {
         // itself, `v := self bump`) as real `Bind`s before the RHS compiles
         // and before either `source_version` below is read. ADR 0118 phase
         // 5b: `thread_ahead`'s `subexpr_needs_prelude` now
-        // recognizes a class-var producer too (a same-class self-send or
-        // class-var assignment), so the former open-scope branch here (C4 —
+        // recognizes a class-side producer too (a same-class self-send or a
+        // reflective write to the class), so the former open-scope branch here (C4 —
         // already dead in practice per ADR 0111 Addendum 5, no
         // live program reached it) is now structurally unreachable: any
         // such producer is threaded ahead of this point, and the plain

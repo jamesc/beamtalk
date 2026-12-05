@@ -140,7 +140,6 @@ fn test_hierarchy_with_class_literal_arg(
             methods: vec![MethodInfo {
                 selector: "accept:".into(),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: "ClassChecker".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -339,7 +338,7 @@ fn union_field_assign_all_compatible_no_warning() {
     );
     let class = counter_class_with_typed_state(vec![method], state);
     let module = make_module_with_classes(vec![], vec![class]);
-    let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let hierarchy = ClassHierarchy::build(&module).0;
 
     let mut checker = TypeChecker::new();
     let mut env = TypeEnv::new();
@@ -370,7 +369,7 @@ fn union_field_assign_none_compatible_warns() {
     let method = make_method("setCount", vec![field_assign("count", int_lit(1))]);
     let class = counter_class_with_typed_state(vec![method], state);
     let module = make_module_with_classes(vec![], vec![class]);
-    let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let hierarchy = ClassHierarchy::build(&module).0;
 
     let mut checker = TypeChecker::new();
     let mut env = TypeEnv::new();
@@ -407,7 +406,7 @@ fn union_field_assign_mixed_compatible_hints() {
     let method = make_method("setCount", vec![field_assign("count", int_lit(1))]);
     let class = counter_class_with_typed_state(vec![method], state);
     let module = make_module_with_classes(vec![], vec![class]);
-    let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let hierarchy = ClassHierarchy::build(&module).0;
 
     let mut checker = TypeChecker::new();
     let mut env = TypeEnv::new();
@@ -443,7 +442,6 @@ fn union_protocol_all_conform_no_warning() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -488,7 +486,6 @@ fn union_protocol_none_conform_warns() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -544,7 +541,6 @@ fn union_protocol_mixed_conformance_hints() {
         methods: vec![MethodInfo {
             selector: "sortKey".into(),
             arity: 0,
-            kind: MethodKind::Primary,
             defined_in: "SortableInt".into(),
             is_sealed: false,
             is_internal: false,
@@ -566,7 +562,6 @@ fn union_protocol_mixed_conformance_hints() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -625,7 +620,6 @@ fn union_type_param_bounds_all_conform_no_warning() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -673,7 +667,6 @@ fn union_type_param_bounds_none_conform_warns() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -732,7 +725,6 @@ fn union_type_param_bounds_mixed_conformance_hints() {
             methods: vec![MethodInfo {
                 selector: "sortKey".into(),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: "SortableInt".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -755,7 +747,6 @@ fn union_type_param_bounds_mixed_conformance_hints() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("HasSortKey", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("sortKey".into()),
                 parameters: vec![],
@@ -1447,7 +1438,6 @@ fn union_arg_parameterized_member_mismatch_warns() {
         methods: vec![MethodInfo {
             selector: "take:".into(),
             arity: 1,
-            kind: MethodKind::Primary,
             defined_in: "Sink".into(),
             is_sealed: false,
             is_internal: false,
@@ -1509,7 +1499,6 @@ fn union_arg_parameterized_members_all_match_no_warning() {
         methods: vec![MethodInfo {
             selector: "take:".into(),
             arity: 1,
-            kind: MethodKind::Primary,
             defined_in: "Sink".into(),
             is_sealed: false,
             is_internal: false,

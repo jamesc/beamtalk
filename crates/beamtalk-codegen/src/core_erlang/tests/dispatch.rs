@@ -3087,18 +3087,18 @@ fn test_self_call_error_branch_threads_selector_class_breadcrumb() {
              breadcrumb map. Got:\n{code}"
         )
     });
-    let class_var = &captures[1];
+    let class_term = &captures[1];
 
     // The 'class' value must come from a runtime lookup, not a literal
     // 'Srv' atom — the actor's actual runtime class is resolved via
     // beamtalk_actor:lookup_class/1, fixing the inheritance mismatch.
     let lookup_binding = regex::Regex::new(&format!(
-        r"let {class_var} = call 'beamtalk_actor':'lookup_class'\(call 'erlang':'self'\(\)\) in"
+        r"let {class_term} = call 'beamtalk_actor':'lookup_class'\(call 'erlang':'self'\(\)\) in"
     ))
     .unwrap();
     assert!(
         lookup_binding.is_match(&code),
-        "Breadcrumb 'class' variable {class_var} must be bound from a \
+        "Breadcrumb 'class' variable {class_term} must be bound from a \
          runtime beamtalk_actor:lookup_class(self()) call. Got:\n{code}"
     );
 }
@@ -3734,7 +3734,8 @@ fn test_bt2276_class_methods_wrong_arity_block_rejected_table() {
 /// A well-formed `classMethods:` value compiles. A computed (non-block) value cannot have
 /// its arity checked at compile time, so it must NOT be rejected — its arity is validated at
 /// registration time (`beamtalk_class_builder`). A correct literal block lowers to a
-/// class-method fun that, per ADR 0130 §3, takes no `ClassVars` parameter.
+/// class-method fun that takes no `ClassVars` parameter (a class has no state
+/// of its own, ADR 0153).
 #[test]
 fn test_bt2276_class_methods_accepted_values_compile_table() {
     // (label, source, must contain, must not contain)
@@ -3762,10 +3763,9 @@ fn test_bt2276_class_methods_accepted_values_compile_table() {
     }
 }
 
-/// BT-4806: the former `test_class_method_self_send_{in_sealed_class_is_guarded,in_open_class_passes_and_rebinds_nothing,in_open_class_with_class_vars_has_no_unwrap}`
+/// BT-4806: the former `test_class_method_self_send_{in_sealed_class_is_guarded,in_open_class_passes_and_rebinds_nothing,in_open_class_with_fields_has_no_unwrap}`
 /// trio (ADR 0130 §3 / BT-4301). A class-side self-send is a guarded direct call plus a
-/// runtime walk, and passes nothing and rebinds nothing: no `ClassVars` argument, no
-/// `{class_var_result, ..}` unwrap.
+/// runtime walk, and passes nothing and rebinds nothing: no extra argument and no result unwrap.
 #[test]
 #[allow(clippy::type_complexity)] // a data table: one entry per former test
 fn test_class_method_self_send_shape_table() {
@@ -3795,7 +3795,7 @@ fn test_class_method_self_send_shape_table() {
                 "'class_self_send'(",
                 "'foo', [])",
             ],
-            &["ClassVars", "class_var_result"],
+            &["ClassVars"],
         ),
     ];
     for (label, src, function, has, lacks) in cases {
@@ -4479,7 +4479,7 @@ fn test_open_class_static_class_self_send_is_a_plain_direct_call() {
         assert_lacks(
             "static open-class call is a plain direct call",
             baz,
-            &["ClassVars", "class_var_result"],
+            &["ClassVars"],
         );
     }
 }
@@ -4948,8 +4948,7 @@ fn test_new1_verdict_agrees_across_files_with_sibling_parent() {
             let codegen_in_caller = !published_bound(&code);
             // A sibling caller's view: its own module, plus the same injection.
             let caller = parse("Object subclass: Caller\n");
-            let (h, _) = ClassHierarchy::build(&caller);
-            let mut h = h.expect("hierarchy");
+            let (mut h, _) = ClassHierarchy::build(&caller);
             let mut infos = ClassHierarchy::extract_class_infos(&fwd);
             if use_infos {
                 infos.extend(ClassHierarchy::extract_class_infos(&base));
@@ -5001,7 +5000,7 @@ fn test_stub_ancestor_new1_is_process_bound_and_verdicts_agree() {
     // Analysis side, as `generate_module` builds it: register `Kid`, inject
     // the index stub, then ask about `Kid`.
     let (built, _) = ClassHierarchy::build(&module);
-    let mut hierarchy = built.expect("hierarchy builds");
+    let mut hierarchy = built;
     let _ = hierarchy.add_external_superclasses(&index);
     // An ordinary class method of the stub runs in the caller (ADR 0153).
     assert!(hierarchy.runs_class_method_in_caller("Sibling", "foo"));

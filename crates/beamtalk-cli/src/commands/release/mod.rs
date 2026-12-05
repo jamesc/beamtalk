@@ -21,6 +21,7 @@
 
 pub mod assembly;
 pub mod closure;
+mod epmd_lock;
 pub mod launcher;
 pub mod provenance;
 pub mod upgrade;
@@ -31,6 +32,7 @@ use tracing::info;
 
 use super::build_stamp;
 use beamtalk_core::build_layout::BuildLayout;
+use beamtalk_core::paths::canonicalize_lenient;
 use beamtalk_package::manifest;
 
 /// Build a release for the project at `project_root`.
@@ -128,12 +130,32 @@ pub fn build_release(
     let release_dir = assembly::absolutize(&release_dir)?;
 
     let tarball = release_tarball_path(&release_dir, &release_name, &release_vsn);
-    // A run killed by a signal (or power loss) leaves the previous output
-    // parked; put it back before anything else looks at the paths (BT-5134),
-    // but never beside a protected `--output` (BT-5187).
+    // Exclusive per output, held for the rest of the run and taken before
+    // recovery reads the journal: another run's live `pending` journal must
+    // never be mistaken for a dead run's (BT-5230). Like the project build
+    // lock it waits (with a message) rather than failing, and the kernel
+    // frees it if the holder dies. Lock order: project build lock → this.
+    // A protected `--output` is refused first so no lock file lands beside it.
     if output.is_some() {
         ensure_unprotected_output(&release_dir, &layout)?;
     }
+    // Refuse an obviously unacceptable existing output before creating a lock
+    // file beside it (`--output ~/Documents`). Skipped when a journal or
+    // parked copy exists: recovery must run first, under the lock.
+    if output.is_some()
+        && !journal_path(&release_dir).exists()
+        && !parked_path(&release_dir).exists()
+        && !parked_path(&tarball).exists()
+    {
+        ensure_clean_release_dir(&release_dir, true, force_output, &layout)?;
+    }
+    let _output_lock = crate::commands::dir_lock::lock_file_announcing(
+        output_lock_path(&release_dir).as_std_path(),
+        "release output",
+        || eprintln!("waiting for another beamtalk release to finish writing '{release_dir}'…"),
+    )?;
+    // A run killed by a signal (or power loss) leaves the previous output
+    // parked; put it back before anything else looks at the paths (BT-5134).
     recover_interrupted_release(&release_dir, &tarball)?;
     ensure_clean_release_dir(&release_dir, output.is_some(), force_output, &layout)?;
     ensure_clean_tarball(&tarball, output.is_some(), force_output)?;
@@ -206,7 +228,8 @@ fn assemble_release(
     let include_erts = release_cfg.include_erts && !no_include_erts;
 
     eprintln!("Computing app closure...");
-    let app_closure = closure::compute_app_closure(&layout, &parsed.package, release_cfg)?;
+    let app_closure =
+        closure::compute_app_closure(&layout, &parsed.package, &parsed.dependencies, release_cfg)?;
 
     eprintln!(
         "Staging {} application(s)...",
@@ -328,19 +351,14 @@ fn assemble_release(
         include_erts,
         &erts_root,
     )?;
-    // ADR 0125 §2.3, BT-3574: `systools:make_tar/2` does not archive
-    // shapes.json/beamtalk-provenance.json (see
-    // `append_shape_manifests_to_tarball`'s doc) — append them so a
-    // tarball this command produces is itself a valid `--upgrade-from`
-    // input, with no on-the-fly-extraction fallback needed. Re-stat
-    // afterward — the append step recompresses the tarball in place, so
-    // `make_tarball`'s own returned size is stale for the printed summary.
-    assembly::append_shape_manifests_to_tarball(
-        &scratch_tar,
-        &release_dir,
-        &release_vsn,
-        &emit_dirs,
-    )?;
+    // `systools:make_tar/2` leaves out the launcher, `vm.args`, the
+    // shape/provenance manifests and the native beams no `.app` lists:
+    // complete the tarball from the release directory, so an unpacked
+    // tarball is the same, startable release (BT-5783, BT-5134, BT-3574)
+    // and is itself a valid `--upgrade-from` input. The append step
+    // recompresses the tarball in place, so `make_tarball`'s own returned
+    // size is stale for the printed summary: re-stat it below.
+    assembly::append_release_files_to_tarball(&scratch_tar, &release_dir, &release_vsn)?;
     // `ReleaseSwap` parked anything already at the final path, so this never
     // replaces an unrelated file.
     if final_tarball.symlink_metadata().is_ok() {
@@ -355,7 +373,7 @@ fn assemble_release(
     drop(tar_scratch);
     let tar_size = std::fs::metadata(tar_path.as_std_path())
         .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to stat '{tar_path}' after appending manifests"))?
+        .wrap_err_with(|| format!("Failed to stat '{tar_path}' after completing it"))?
         .len();
 
     // ADR 0125 §2.3, BT-3574: only after the new release is fully built (its
@@ -636,6 +654,12 @@ const PREVIOUS_SUFFIX: &str = ".beamtalk-previous";
 /// new one.
 const JOURNAL_SUFFIX: &str = ".beamtalk-swap";
 
+/// Suffix of the output-scoped lock file beside the release directory
+/// (BT-5230). The project build lock only serialises runs of one project; two
+/// projects (or checkouts) can share an `--output`, and one run's recovery
+/// would then treat the other's live journal as a dead run's.
+const OUTPUT_LOCK_SUFFIX: &str = ".beamtalk-lock";
+
 /// First line of every swap journal; anything else at the journal path is
 /// not ours and stops recovery without touching anything.
 const JOURNAL_HEADER: &str = "beamtalk-release-swap v1";
@@ -679,7 +703,14 @@ fn is_protected_output(release_dir: &Utf8Path, project_root: &Utf8Path) -> bool 
         release_dir,
         project_root,
         std::env::current_dir().ok().as_deref(),
-        dirs::home_dir().as_deref(),
+        // Both homes: the one the rest of the CLI uses (`HOME` first, on
+        // Windows too, BT-5674) and the OS profile (`dirs::home_dir`, which
+        // ignores `HOME` on Windows). They differ on Windows whenever `HOME`
+        // is set elsewhere, and neither may be named.
+        &[beamtalk_env::home_dir(), dirs::home_dir()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -687,7 +718,7 @@ fn is_protected_output_with(
     release_dir: &Utf8Path,
     project_root: &Utf8Path,
     cwd: Option<&std::path::Path>,
-    home: Option<&std::path::Path>,
+    homes: &[std::path::PathBuf],
 ) -> bool {
     let Some(target) = canonicalize_lenient(release_dir.as_std_path()) else {
         return true; // unresolvable: refuse rather than guess
@@ -704,47 +735,12 @@ fn is_protected_output_with(
     }
     let mut roots = vec![project_root.as_std_path().to_path_buf()];
     roots.extend(cwd.map(std::path::Path::to_path_buf));
-    roots.extend(home.map(std::path::Path::to_path_buf));
+    roots.extend(homes.iter().cloned());
     roots
         .iter()
         .filter_map(|root| canonicalize_lenient(root))
         .chain(source_dirs.iter().cloned())
         .any(|root| root.starts_with(&target))
-}
-
-/// `canonicalize`, extended to paths that do not exist yet: the longest
-/// existing prefix is canonicalized and the missing tail applied to it one
-/// component at a time, re-resolving every component that exists (a `..` can
-/// lead back into existing directories and their symlinks). `None` when no
-/// prefix resolves.
-fn canonicalize_lenient(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::path::Component;
-    let components: Vec<Component<'_>> = path.components().collect();
-    for split in (1..=components.len()).rev() {
-        let prefix: std::path::PathBuf = components[..split].iter().collect();
-        let Ok(mut resolved) = std::fs::canonicalize(&prefix) else {
-            continue;
-        };
-        for component in &components[split..] {
-            match component {
-                Component::Normal(name) => {
-                    resolved.push(name);
-                    // A `..` can lead the tail back into existing directories,
-                    // whose symlinks must be resolved too.
-                    if let Ok(real) = std::fs::canonicalize(&resolved) {
-                        resolved = real;
-                    }
-                }
-                Component::ParentDir => {
-                    resolved.pop();
-                }
-                Component::CurDir => {}
-                Component::Prefix(_) | Component::RootDir => return None,
-            }
-        }
-        return Some(resolved);
-    }
-    None
 }
 
 /// Top-level entries a release directory holds: `bin/`, `lib/`,
@@ -899,6 +895,22 @@ fn release_tarball_path(release_dir: &Utf8Path, name: &str, vsn: &str) -> Utf8Pa
 /// `<path>.beamtalk-previous`, where a previous output is parked.
 fn parked_path(path: &Utf8Path) -> Utf8PathBuf {
     Utf8PathBuf::from(format!("{path}{PREVIOUS_SUFFIX}"))
+}
+
+/// `<release_dir>.beamtalk-lock`, the [`OUTPUT_LOCK_SUFFIX`] lock file. Keyed
+/// by the symlink-resolved location, so `/shared/rel` and `/link/rel` (a
+/// symlink to `/shared`) name one lock.
+fn output_lock_path(release_dir: &Utf8Path) -> Utf8PathBuf {
+    // Resolve only the parent and re-append the final component, so the key
+    // stays stable if the output itself later becomes a symlink and the lock
+    // file always sits beside the output, not beside a symlink target.
+    let real = match (release_dir.parent(), release_dir.file_name()) {
+        (Some(parent), Some(name)) => canonicalize_lenient(parent.as_std_path())
+            .and_then(|p| Utf8PathBuf::from_path_buf(p).ok())
+            .map_or_else(|| release_dir.to_path_buf(), |p| p.join(name)),
+        _ => release_dir.to_path_buf(),
+    };
+    Utf8PathBuf::from(format!("{real}{OUTPUT_LOCK_SUFFIX}"))
 }
 
 /// `<release_dir>.beamtalk-swap`, the [`JOURNAL_SUFFIX`] journal.
@@ -1392,9 +1404,15 @@ impl ReleaseSwap {
         // From here a failed step returns early and `Drop` restores what was parked.
         if dir_exists {
             let parked = parked_path(release_dir);
-            std::fs::rename(release_dir.as_std_path(), parked.as_std_path())
-                .into_diagnostic()
-                .wrap_err_with(|| format!("Failed to move the existing '{release_dir}' aside"))?;
+            if let Err(err) = std::fs::rename(release_dir.as_std_path(), parked.as_std_path()) {
+                // BT-5381: an epmd running from the directory's ERTS holds it.
+                if let Some(msg) = epmd_lock::explain_move_failure(release_dir, &err) {
+                    miette::bail!("{msg}");
+                }
+                return Err(err).into_diagnostic().wrap_err_with(|| {
+                    format!("Failed to move the existing '{release_dir}' aside")
+                });
+            }
             swap.parked_dir = Some(parked);
             swap.owns_dir = true;
         }
@@ -1751,13 +1769,32 @@ mod tests {
         }
     }
 
+    /// BT-5230: two spellings of one output (through a symlink) share a lock.
+    #[cfg(unix)]
+    #[test]
+    fn output_lock_path_is_shared_by_symlink_aliases() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        fs::create_dir_all(root.join("shared").as_std_path()).unwrap();
+        std::os::unix::fs::symlink(root.join("shared"), root.join("link")).unwrap();
+        assert_eq!(
+            output_lock_path(&root.join("shared/rel")),
+            output_lock_path(&root.join("link/rel"))
+        );
+        assert!(
+            output_lock_path(&root.join("shared/rel"))
+                .as_str()
+                .ends_with("rel.beamtalk-lock")
+        );
+    }
+
     /// `canonicalize_lenient` resolves a missing tail under an existing
     /// prefix, including a `..` inside that tail (`--output build/../dist`
     /// with no `build/`).
     #[test]
     fn canonicalize_lenient_handles_missing_paths() {
         let temp = TempDir::new().unwrap();
-        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let base = beamtalk_core::paths::canonicalize(temp.path()).unwrap();
         assert_eq!(
             canonicalize_lenient(&temp.path().join("a/b")),
             Some(base.join("a/b"))
@@ -2419,12 +2456,12 @@ mod tests {
         fs::create_dir_all(project.join("src").as_std_path()).unwrap();
         std::os::unix::fs::symlink("src", project.join("srclink").as_std_path()).unwrap();
         let sneaky = project.join("nope/../srclink/rel");
-        assert!(is_protected_output_with(&sneaky, &project, None, None));
+        assert!(is_protected_output_with(&sneaky, &project, None, &[]));
         assert!(!is_protected_output_with(
             &project.join("nope/../dist"),
             &project,
             None,
-            None
+            &[]
         ));
     }
 
@@ -2494,7 +2531,12 @@ mod tests {
         }
         let cwd = elsewhere.as_std_path();
         let check = |dir: &Utf8Path| {
-            is_protected_output_with(dir, &project, Some(cwd), Some(home.as_std_path()))
+            is_protected_output_with(
+                dir,
+                &project,
+                Some(cwd),
+                &[home.clone().into_std_path_buf()],
+            )
         };
         assert!(check(&home), "home directory");
         assert!(check(&home.join("work")), "ancestor of the project");
@@ -2508,6 +2550,28 @@ mod tests {
             check(Utf8Path::new(std::path::MAIN_SEPARATOR_STR)),
             "filesystem root"
         );
+        assert!(!check(&project.join("dist")));
+    }
+
+    /// On Windows `HOME` and the OS profile can differ (BT-5674): both are
+    /// protected, and neither one's protection depends on the other.
+    #[test]
+    fn is_protected_output_refuses_every_home() {
+        let temp = TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let env_home = root.join("env-home");
+        let profile = root.join("profile");
+        let project = root.join("work/proj");
+        for d in [&env_home, &profile, &project.join("dist")] {
+            fs::create_dir_all(d.as_std_path()).unwrap();
+        }
+        let homes = [
+            env_home.clone().into_std_path_buf(),
+            profile.clone().into_std_path_buf(),
+        ];
+        let check = |dir: &Utf8Path| is_protected_output_with(dir, &project, None, &homes);
+        assert!(check(&env_home), "HOME");
+        assert!(check(&profile), "the OS profile");
         assert!(!check(&project.join("dist")));
     }
 }

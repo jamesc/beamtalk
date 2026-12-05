@@ -37,6 +37,7 @@ no stream.
 -spec show(term()) -> nil.
 show(Value) ->
     Text = beamtalk_primitive:display_string(Value),
+    ok = beamtalk_eval_limits:charge_output(byte_size(Text)),
     case stream() of
         {ok, Pid} ->
             via_stream(Pid, {'show:', [Text]}, fun() -> log(Text) end);
@@ -47,6 +48,7 @@ show(Value) ->
 -doc "`Transcript cr` — a newline on the stream; a no-op on the Logger route.".
 -spec cr() -> nil.
 cr() ->
+    ok = beamtalk_eval_limits:charge_output(1),
     case stream() of
         {ok, Pid} ->
             via_stream(Pid, {cr, []}, fun() -> ok end);
@@ -58,6 +60,8 @@ cr() ->
 -spec showCr(term()) -> nil.
 showCr(Value) ->
     Text = beamtalk_primitive:display_string(Value),
+    %% BT-5418: an evaluation's output is held to its workspace limit.
+    ok = beamtalk_eval_limits:charge_output(byte_size(Text) + 1),
     case stream() of
         {ok, Pid} ->
             via_stream(Pid, {'show:', [Text]}, fun() -> log(Text) end),

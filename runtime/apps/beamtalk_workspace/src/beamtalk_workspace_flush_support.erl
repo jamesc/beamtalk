@@ -41,7 +41,8 @@ them without calling back up into the orchestrator.
 -spec write_tmp(string(), binary()) -> {ok, string()} | {error, term()}.
 write_tmp(AbsPath, Body) ->
     _ = filelib:ensure_dir(AbsPath),
-    beamtalk_workspace_file:write_temp(AbsPath, Body).
+    %% BT-5409: tracked, so a workspace stopped before the commit deletes it.
+    beamtalk_workspace_staging:stage(AbsPath, Body).
 
 %% Undo Phase A staging for every not-yet-committed `Prepared` record, so an
 %% aborted flush (Phase A conflict on another file, or a Phase B failure
@@ -56,8 +57,7 @@ cleanup_tmps(Prepared) ->
 %% `<file>.tmp` — the original `file` was never touched, so there is nothing
 %% else to undo.
 cleanup_one(#prepared{op = write, tmp = Tmp}) ->
-    _ = file:delete(Tmp),
-    ok;
+    beamtalk_workspace_staging:discard(Tmp);
 %% `delete` (class removal) whose stage-rename happened *in this flush
 %% attempt* (`pre_existing = true`, per `prepare_remove_class/3`): rename the
 %% staged file back to its original location, undoing our own Phase A step —
@@ -79,8 +79,7 @@ cleanup_one(#prepared{op = noop}) ->
 %% `<new_path>.tmp` — Phase A never touches `old_path` for a move (only
 %% reads it), so, exactly like `write`, there is nothing else to undo.
 cleanup_one(#prepared{op = move, tmp = Tmp}) ->
-    _ = file:delete(Tmp),
-    ok;
+    beamtalk_workspace_staging:discard(Tmp);
 %% `move_noop` (the move already completed in an earlier attempt): no I/O
 %% happened this round, nothing to undo.
 cleanup_one(#prepared{op = move_noop}) ->

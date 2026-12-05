@@ -189,9 +189,7 @@ fn test_synthesized_keyword_agrees_with_anchor() {
         let combined = files.concat();
         let module = beamtalk_core::test_helpers::test_support::parse_bt(&combined);
         let hierarchy =
-            beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::build(&module)
-                .0
-                .expect("fixture hierarchy should build");
+            beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::build(&module).0;
         for meta in &metas {
             let generated = meta.is_value_subclass.then(|| meta.auto_kw.clone());
             let anchor = hierarchy
@@ -304,7 +302,6 @@ fn method_meta(selector: &str) -> MethodMeta {
     MethodMeta {
         arity: selector.matches(':').count(),
         selector: selector.to_string(),
-        kind: MethodKindMeta::Primary,
         is_sealed: false,
         is_internal: false,
         spawns_block: false,
@@ -670,7 +667,7 @@ fn test_collect_stdlib_protocol_infos_skips_unreadable_file() {
     let real = dir.join("printable.bt");
     fs::write(&real, "Protocol define: Printable\n  asString -> String\n").unwrap();
 
-    let (infos, defs, _sources) = collect_stdlib_protocol_infos(&[missing, real]);
+    let (infos, defs, _sources, _files) = collect_stdlib_protocol_infos(&[missing, real]);
     assert_eq!(infos.len(), 1);
     assert_eq!(infos[0].name.as_str(), "Printable");
     // `Printable` here declares no provided methods, so it contributes
@@ -701,7 +698,7 @@ fn test_collect_stdlib_protocol_infos_collects_provision_bearing_protocol_defs()
     )
     .unwrap();
 
-    let (infos, defs, _sources) =
+    let (infos, defs, _sources, files) =
         collect_stdlib_protocol_infos(&[requirement_only, with_provision]);
     assert_eq!(infos.len(), 2, "both protocols are tracked as ProtocolInfo");
     assert_eq!(
@@ -710,6 +707,11 @@ fn test_collect_stdlib_protocol_infos_collects_provision_bearing_protocol_defs()
         "only the provision-bearing protocol contributes a full AST: {defs:?}"
     );
     assert_eq!(defs[0].name.name.as_str(), "Comparable");
+    assert_eq!(
+        files,
+        vec!["comparable.bt".to_string(), "printable.bt".to_string()],
+        "every protocol-declaring file is embedded, requirements-only included (BT-5338)"
+    );
 }
 
 // --- alias_source_texts_sorted_by_name ---

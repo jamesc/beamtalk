@@ -479,46 +479,139 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
     end
   end
 
-  # BT-5189: Stop kills the workspace-side `:erpc` worker the run's task is
-  # waiting on — only processes on another node, never a local one.
-  test "kill_remote_workers leaves local processes the task monitors alone" do
-    local = spawn(fn -> Process.sleep(:infinity) end)
-    parent = self()
+  # Reports each `cancel_tests` to the test process: Stop sends it off the
+  # socket process, so a test waits for it with `assert_receive`.
+  defmodule CancelNotifyClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
 
-    task =
-      spawn(fn ->
-        Process.monitor(local)
-        send(parent, :monitoring)
-        Process.sleep(:infinity)
-      end)
-
-    assert_receive :monitoring
-    assert :ok = TestRunner.kill_remote_workers(task)
-    assert Process.alive?(local)
-    Process.exit(task, :kill)
-    Process.exit(local, :kill)
+    def cancel_tests(run) do
+      send(Application.fetch_env!(:bt_attach, :test_runner_test_pid), {:cancel_tests, run})
+      {:ok, 1}
+    end
   end
 
-  test "kill_remote_workers is a no-op for a task that already exited" do
-    task = spawn(fn -> :ok end)
-    ref = Process.monitor(task)
-    assert_receive {:DOWN, ^ref, :process, ^task, _}
-    assert :ok = TestRunner.kill_remote_workers(task)
+  # Reports each `cancel_tests` with the task sending it, then holds it until
+  # the test sends that task `:go`.
+  defmodule BlockingCancelClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def cancel_tests(run) do
+      send(
+        Application.fetch_env!(:bt_attach, :test_runner_test_pid),
+        {:cancel_tests, run, self()}
+      )
+
+      receive do
+        :go -> {:ok, 1}
+      after
+        5_000 -> {:ok, 0}
+      end
+    end
   end
 
-  # BT-5189: a run's task waits for the LiveView's go-ahead before calling the
-  # workspace, so Stop either cancels it before it calls or finds its pid.
-  test "the current run's task gets the go-ahead and its pid is recorded; a stale one gets neither" do
-    token = make_ref()
-    socket = base_socket(%{tests_running: true, test_op_token: token, test_op_pid: nil})
+  # BT-5728: Stop is the `cancel_tests` op naming this socket's run, never a
+  # signal to a workspace process.
+  describe "Stop (BT-5728)" do
+    setup do
+      Application.put_env(:bt_attach, :workspace_client, CancelNotifyClient)
+      Application.put_env(:bt_attach, :test_runner_test_pid, self())
+      on_exit(fn -> Application.delete_env(:bt_attach, :test_runner_test_pid) end)
+      :ok
+    end
 
-    {:noreply, socket} = TestRunner.handle_info({:test_op_task, token, self()}, socket)
-    assert_received {:test_op_go, ^token}
-    assert socket.assigns.test_op_pid == self()
+    test "tests_stop sends cancel_tests for the running run and frees the controls" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
 
-    stale = make_ref()
-    {:noreply, socket} = TestRunner.handle_info({:test_op_task, stale, self()}, socket)
-    refute_received {:test_op_go, ^stale}
-    assert socket.assigns.test_op_pid == self()
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
+
+      assert_receive {:cancel_tests, "run-1"}, 1_000
+      refute socket.assigns.tests_running
+      assert socket.assigns.test_op_run == nil
+      assert socket.assigns.tests_error == "Test run stopped."
+    end
+
+    test "a new run waits for the previous run's cancel before it is sent" do
+      me = self()
+
+      cancel =
+        spawn(fn ->
+          receive do
+            :go -> send(me, :cancelled)
+          end
+        end)
+
+      runner =
+        spawn(fn -> TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-2", cancel) end)
+
+      # Not sent while the cancel is still going.
+      refute_receive {:sent, _}, 100
+      send(cancel, :go)
+      assert_receive :cancelled, 1_000
+      assert_receive {:sent, "run-2"}, 1_000
+      refute Process.alive?(runner)
+    end
+
+    test "a first run sends at once" do
+      me = self()
+      TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-1", nil)
+      assert_receive {:sent, "run-1"}, 1_000
+    end
+
+    test "tests_stop with nothing running sends nothing" do
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, base_socket())
+
+      refute_receive {:cancel_tests, _}, 100
+      assert socket.assigns.tests_error == nil
+    end
+
+    # A -> B -> C: C waits for the latest cancel (B's), so that one must not
+    # end before A's has, or A could still be running when C is sent.
+    test "each cancel ends only after the one before it, so a new run waits for all" do
+      Application.put_env(:bt_attach, :workspace_client, BlockingCancelClient)
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", first}, 1_000
+      run_2 = socket.assigns.test_op_run
+
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, ^run_2, second}, 1_000
+      assert socket.assigns.test_cancel == second
+
+      # Stop chains on the same way, while the first two are still held.
+      run_3 = socket.assigns.test_op_run
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
+      assert_receive {:cancel_tests, ^run_3, third}, 1_000
+      assert socket.assigns.test_cancel == third
+
+      # Answered out of order, each still ends only after the one before it.
+      second_ref = Process.monitor(second)
+      third_ref = Process.monitor(third)
+      send(third, :go)
+      send(second, :go)
+      refute_receive {:DOWN, ^third_ref, _, _, _}, 100
+      refute_receive {:DOWN, ^second_ref, _, _, _}, 0
+
+      send(first, :go)
+      assert_receive {:DOWN, ^second_ref, _, _, _}, 1_000
+      assert_receive {:DOWN, ^third_ref, _, _, _}, 1_000
+    end
+
+    test "a new run stops the one still going, even if its own task never runs" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+
+      # The cancel is started by the LiveView process, not the new run's task
+      # (which a later replace or Stop could kill first, and which never runs
+      # on this unconnected test socket), so it is sent regardless.
+      assert_receive {:cancel_tests, "run-1"}, 1_000
+
+      assert socket.assigns.tests_running
+      assert is_binary(socket.assigns.test_op_run)
+      refute socket.assigns.test_op_run == "run-1"
+    end
   end
 end

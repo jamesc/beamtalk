@@ -342,6 +342,84 @@ fn goto_definition_excludes_dependency_internal_alias_but_resolves_public_one() 
     assert_eq!(loc.file, dep_file);
 }
 
+/// A protocol declared in a different project file must be visible to LSP
+/// diagnostics, so a `uses:` line naming it does not produce a false
+/// "unknown protocol" error, matching `beamtalk build`/`beamtalk lint`.
+/// Mirrors `diagnostics_resolve_cross_file_class_via_project_index`, but
+/// for protocols.
+#[test]
+fn diagnostics_resolve_cross_file_protocol_via_project_index() {
+    let mut service = SimpleLanguageService::new();
+    let base_file = Utf8PathBuf::from("src/Base.bt");
+    let user_file = Utf8PathBuf::from("src/Widget.bt");
+
+    service.update_file(
+        base_file,
+        "Protocol define: BaseProto\n  base -> Boolean\n  ping -> Boolean => true\n".to_string(),
+    );
+    service.update_file(
+        user_file.clone(),
+        "Object subclass: Widget\n  uses: BaseProto\n  base => true\n".to_string(),
+    );
+
+    let diags = service.diagnostics(&user_file);
+    let unknown_protocol: Vec<_> = diags
+        .iter()
+        .filter(|d| d.message.contains("unknown protocol"))
+        .collect();
+    assert!(
+        unknown_protocol.is_empty(),
+        "cross-file protocol `BaseProto` should resolve via ProjectIndex, got: {unknown_protocol:?}"
+    );
+}
+
+/// Negative control for the two tests around it: with no declaring file,
+/// the same `uses:` line does report an unknown protocol.
+#[test]
+fn diagnostics_report_unknown_protocol_when_no_file_declares_it() {
+    let mut service = SimpleLanguageService::new();
+    let user_file = Utf8PathBuf::from("src/Widget.bt");
+    service.update_file(
+        user_file.clone(),
+        "Object subclass: Widget\n  uses: BaseProto\n  base => true\n".to_string(),
+    );
+    let diags = service.diagnostics(&user_file);
+    assert!(
+        diags.iter().any(|d| d.message.contains("unknown protocol")),
+        "expected an unknown-protocol diagnostic, got: {diags:?}"
+    );
+}
+
+/// A protocol exported by an indexed path dependency (under
+/// `_build/deps/<name>/src/`, mirroring how the alias-resolution path
+/// already covers dependency files) must resolve in a consumer file —
+/// parity with `beamtalk-cli`'s dependency-side test for the same wiring.
+#[test]
+fn diagnostics_resolve_dependency_protocol_via_project_index() {
+    let mut service = SimpleLanguageService::new();
+    let dep_file = Utf8PathBuf::from("_build/deps/http/src/Base.bt");
+    let consumer_file = Utf8PathBuf::from("src/Widget.bt");
+
+    service.update_file(
+        dep_file,
+        "Protocol define: BaseProto\n  base -> Boolean\n  ping -> Boolean => true\n".to_string(),
+    );
+    service.update_file(
+        consumer_file.clone(),
+        "Object subclass: Widget\n  uses: BaseProto\n  base => true\n".to_string(),
+    );
+
+    let diags = service.diagnostics(&consumer_file);
+    let unknown_protocol: Vec<_> = diags
+        .iter()
+        .filter(|d| d.message.contains("unknown protocol"))
+        .collect();
+    assert!(
+        unknown_protocol.is_empty(),
+        "a dependency-exported protocol should resolve via ProjectIndex, got: {unknown_protocol:?}"
+    );
+}
+
 /// A same-project file's `internal type Foo = ...` must
 /// stay visible to every *other* same-project file (ADR 0108: internal
 /// aliases are usable throughout their declaring package, not just their
@@ -369,70 +447,6 @@ fn goto_definition_resolves_same_project_internal_alias_cross_file() {
     let def = service.goto_definition(&consumer_file, Position::new(1, 20));
     let loc = def.expect("a same-project internal alias should resolve (navigate) cross-file");
     assert_eq!(loc.file, alias_file);
-}
-
-/// `pre_loaded_protocols` must be populated on the LSP surface: a
-/// protocol declared in a different project file must be visible to
-/// LSP diagnostics, so an `extending:` clause naming it does not
-/// produce a false "extends unknown protocol" error, matching
-/// `beamtalk build`/`beamtalk lint`. Mirrors
-/// `diagnostics_resolve_cross_file_class_via_project_index` above, but
-/// for protocols.
-#[test]
-fn diagnostics_resolve_cross_file_protocol_via_project_index() {
-    let mut service = SimpleLanguageService::new();
-    let base_file = Utf8PathBuf::from("src/Base.bt");
-    let extending_file = Utf8PathBuf::from("src/Extended.bt");
-
-    service.update_file(
-        base_file,
-        "Protocol define: BaseProto\n  base => Boolean\n".to_string(),
-    );
-    service.update_file(
-        extending_file.clone(),
-        "Protocol define: ExtendedProto\n  extending: BaseProto\n  extra => Boolean\n".to_string(),
-    );
-
-    let diags = service.diagnostics(&extending_file);
-    let unknown_protocol: Vec<_> = diags
-        .iter()
-        .filter(|d| d.message.contains("extends unknown protocol"))
-        .collect();
-    assert!(
-        unknown_protocol.is_empty(),
-        "cross-file protocol `BaseProto` should resolve via ProjectIndex, got: {unknown_protocol:?}"
-    );
-}
-
-/// A protocol exported by an indexed path dependency
-/// (under `_build/deps/<name>/src/`, mirroring how the alias-resolution
-/// path already covers dependency files) must resolve in a consumer
-/// file — parity with `beamtalk-cli`'s dependency-side test for the same
-/// wiring.
-#[test]
-fn diagnostics_resolve_dependency_protocol_via_project_index() {
-    let mut service = SimpleLanguageService::new();
-    let dep_file = Utf8PathBuf::from("_build/deps/http/src/Base.bt");
-    let consumer_file = Utf8PathBuf::from("src/Extended.bt");
-
-    service.update_file(
-        dep_file,
-        "Protocol define: BaseProto\n  base => Boolean\n".to_string(),
-    );
-    service.update_file(
-        consumer_file.clone(),
-        "Protocol define: ExtendedProto\n  extending: BaseProto\n  extra => Boolean\n".to_string(),
-    );
-
-    let diags = service.diagnostics(&consumer_file);
-    let unknown_protocol: Vec<_> = diags
-        .iter()
-        .filter(|d| d.message.contains("extends unknown protocol"))
-        .collect();
-    assert!(
-        unknown_protocol.is_empty(),
-        "a dependency-exported protocol should resolve via ProjectIndex, got: {unknown_protocol:?}"
-    );
 }
 
 /// ADR 0100 Rule 3 surface parity: `SimpleLanguageService`
@@ -483,9 +497,7 @@ fn diagnostics_skip_stdlib_shadowing_for_stdlib_files() {
     // Pre-index a stdlib file defining `Counter`.
     let stdlib_path = Utf8PathBuf::from("stdlib/src/Counter.bt");
     let stdlib_source = "Object subclass: Counter\n  class zero => 0\n".to_string();
-    let (index_result, _) =
-        ProjectIndex::with_stdlib(&[(stdlib_path.clone(), stdlib_source.clone())]);
-    let index = index_result.unwrap();
+    let (index, _) = ProjectIndex::with_stdlib(&[(stdlib_path.clone(), stdlib_source.clone())]);
 
     let mut service = SimpleLanguageService::with_project_index(index);
     // Re-register through update_file so `files` has an entry for it.

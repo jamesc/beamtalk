@@ -328,8 +328,16 @@ pub(crate) fn detect_changes(
             Some(current_hash)
                 if previous_hashes.get(source_file.as_str()) == Some(current_hash) =>
             {
-                debug!(file = %source_file, "Up-to-date (content hash unchanged)");
-                unchanged_files.push(source_file.clone());
+                // BT-5417: the source is unchanged, but the `.beam` on disk
+                // must also still be the one that source produced. A beam
+                // overwritten since (a disk error, a killed copy, a
+                // quarantine) or one with no recorded hash is rebuilt.
+                if beam_output_is_intact(&previous_hashes, source_file, &beam_file) {
+                    debug!(file = %source_file, "Up-to-date (content hash unchanged)");
+                    unchanged_files.push(source_file.clone());
+                } else {
+                    changed_files.push(source_file.clone());
+                }
             }
             Some(_) => {
                 debug!(file = %source_file, "Content hash changed — needs recompilation");
@@ -360,6 +368,65 @@ pub(crate) fn detect_changes(
         unchanged_files,
         orphaned_beam_files,
         source_hashes,
+    }
+}
+
+/// The synthetic sidecar key stashing the content hash of the `.beam` that
+/// `source_file` compiled to (BT-5417), so a build notices an output that was
+/// changed or corrupted after it was written. `\0` can never appear in a real
+/// path, so this can never collide with one.
+fn beam_output_key(source_file: &Utf8Path) -> String {
+    format!("{source_file}\u{0}beam")
+}
+
+/// Whether `beam_file` is still the output recorded for `source_file` in the
+/// beam-hash sidecar (BT-5417). With no record (a sidecar written before
+/// outputs were recorded) the file is trusted only if it is a whole,
+/// well-formed BEAM file (BT-5730: not just a valid header), since this build
+/// then records its hash as the good one.
+fn beam_output_is_intact(
+    previous_hashes: &HashMap<String, String>,
+    source_file: &Utf8Path,
+    beam_file: &Utf8Path,
+) -> bool {
+    let recorded = previous_hashes.get(&beam_output_key(source_file));
+    let current = content_hash_of(beam_file);
+    match (recorded, current) {
+        (None, _) => crate::commands::util::beam_file_is_well_formed(beam_file),
+        (Some(recorded), Some(current)) if *recorded == current => true,
+        (Some(_), _) => {
+            warn!(
+                file = %source_file,
+                beam = %beam_file,
+                "Compiled output changed since it was built; recompiling it"
+            );
+            eprintln!(
+                "Recompiling '{source_file}': its compiled output '{beam_file}' changed since it was built"
+            );
+            false
+        }
+    }
+}
+
+/// Record, in `hashes`, the content hash of the `.beam` each source file in
+/// `file_module_pairs` compiled to (BT-5417). Call right before saving the
+/// beam-hash sidecar after a successful compile, when every `.beam` on disk
+/// is the one its source produced. A missing `.beam` drops the record.
+pub(crate) fn record_beam_output_hashes(
+    build_dir: &Utf8Path,
+    file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
+    hashes: &mut HashMap<String, String>,
+) {
+    for (source_file, module_name, _core_file) in file_module_pairs {
+        let beam_file = build_dir.join(format!("{module_name}.beam"));
+        match content_hash_of(&beam_file) {
+            Some(hash) => {
+                hashes.insert(beam_output_key(source_file), hash);
+            }
+            None => {
+                hashes.remove(&beam_output_key(source_file));
+            }
+        }
     }
 }
 

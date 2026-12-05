@@ -115,6 +115,18 @@ pub fn workspace_node_may_be_live(workspace_id: &str) -> bool {
         && beamtalk_workspace::pid_liveness::still_same_process(info.pid, info.start_time)
 }
 
+/// Whether the process `info` records is still that process: alive, and
+/// with the recorded start time (PID-reuse safe). `false` when the PID or
+/// its start time is unknown, since an unidentified PID proves nothing.
+/// With [`is_node_running`] false this means the node is hung (BT-5401's
+/// `unresponsive`), not dead (`stale`).
+pub(super) fn recorded_process_alive(info: &NodeInfo) -> bool {
+    info.pid != 0
+        && info.start_time.is_some()
+        && is_process_alive(info.pid)
+        && beamtalk_workspace::pid_liveness::still_same_process(info.pid, info.start_time)
+}
+
 /// Check whether a process is alive by PID.
 ///
 /// Implemented in `beamtalk_workspace::pid_liveness`, which is shared with

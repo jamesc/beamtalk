@@ -114,9 +114,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_method_return_type/2,
     lookup_class_method_return_type/2,
     flatten_ancestor_map/2,
-    class_var_kinds/1,
-    inherited_class_var_kinds/1,
-    class_var_kinds_or_unknown/1,
     read_meta/1,
     read_meta_detailed/1,
     read_meta_autoload/1,
@@ -129,6 +126,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     put_class_method_fun/3,
     lookup_class_method_fun/2,
     delete_class_method_funs/1,
+    delete_class_method_funs_except/2,
     delete_class_method_fun/2,
     set_class_method_selectors/2,
     has_runtime_class_methods/1,
@@ -145,6 +143,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-4363: certified literal class-side bodies (BT-4504: every scalar
     %% literal kind).
     put_constant_class_methods/2,
+    put_field_defaults/2,
+    is_module_less/1,
+    lookup_field_defaults/1,
     lookup_constant_class_methods/1,
     %% BT-4493: certified caller-safe signal primitives (the raise key's row).
     put_caller_safe_primitives/2,
@@ -307,7 +308,14 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% dead (`delete_if_owner/2`) deletes the row only while it still names that
     %% dead pid, so a class rebuilt under the same name in the meantime (its
     %% `insert/5` replaces the row, owner included) is never deleted.
-    owner :: pid() | undefined
+    owner :: pid() | undefined,
+    %% BT-5161: a module-less (`ClassBuilder`) class's own field defaults
+    %% (`field_defaults` from its `ClassInfo`), mirrored from the class process
+    %% so a `self new` in one of its class methods, which runs in the caller
+    %% (ADR 0153 §5), builds with them without a `gen_server:call` into the
+    %% class. Written only by `put_field_defaults/2`; `#{}` for a compiled
+    %% class (its defaults are baked into its module's `new/0`).
+    field_defaults = #{} :: map()
 }).
 
 -type side() :: instance | class.
@@ -986,72 +994,13 @@ flatten_ancestor_map(ClassAtom, ReadOwnMapFun) ->
     end.
 
 -doc """
-The class-variable (`classState:`) kinds `Name` itself declares (ADR 0013 §1,
-ADR 0130, BT-3801): variable name -> `eager | late`, read from the class's own
-compiled `__beamtalk_meta/0` (`class_field_kinds`) via the module this table
-records for it. Class variables are per class and **not inherited**, so an
-ancestor's declarations are deliberately not merged in; a subclass redeclares
-the variables its inherited methods touch. See `inherited_class_var_kinds/1`
-for the diagnostic-only ancestor view.
-
-Returns `#{}` for a class with no metadata row (never registered, or removed),
-and for a class whose module exports no readable `__beamtalk_meta/0` (a
-ClassBuilder or hand-written Erlang class). Callers that must tell "unknown"
-from "declares none" use `class_var_kinds_or_unknown/1`, which this wraps.
-""".
--spec class_var_kinds(class_name()) -> #{atom() => eager | late}.
-class_var_kinds(Name) ->
-    own_class_var_kinds(Name).
-
--doc """
-`class_var_kinds/1` that tells "unknown" from "declares none" in a single
-`__beamtalk_meta/0` read (BT-3808): `unknown` for a class with no registered
-module or whose module exports no readable `__beamtalk_meta/0` (a ClassBuilder
-or hand-written Erlang class, or no live class), else the class's own declared
-kinds, which may be `#{}` (the set is KNOWN empty). One read answers both
-questions, so a hot reload between two reads cannot make them disagree. Kept
-here, in the metadata leaf, so that `beamtalk_class_vars` (the class-variable
-access leaf, `undeclared_class_variable`; to be deleted by BT-5163) does not
-call up into the class gen_server or the reflection intrinsics.
-""".
--spec class_var_kinds_or_unknown(class_name()) -> unknown | #{atom() => eager | late}.
-class_var_kinds_or_unknown(Name) ->
-    case lookup_module(Name) of
-        {ok, Module} ->
-            case read_meta(Module) of
-                {ok, Meta} -> maps:get(class_field_kinds, Meta, #{});
-                not_available -> unknown
-            end;
-        not_found ->
-            unknown
-    end.
-
--doc """
-The class-variable kinds declared by the strict ancestors of `Name`, closer
-levels winning. Diagnostic-only (BT-3801): it never makes a variable accessible
-to `Name`; `beamtalk_class_vars` uses it to tell "this class declares no class
-variables" from "an ancestor declares it and this class forgot to redeclare it".
-""".
--spec inherited_class_var_kinds(class_name()) -> #{atom() => eager | late}.
-inherited_class_var_kinds(Name) ->
-    flatten_ancestor_map(Name, fun own_class_var_kinds/1).
-
-%% One level's own `class_field_kinds`; `#{}` when it cannot be read.
--spec own_class_var_kinds(class_name()) -> #{atom() => eager | late}.
-own_class_var_kinds(Name) ->
-    case class_var_kinds_or_unknown(Name) of
-        unknown -> #{};
-        Kinds -> Kinds
-    end.
-
--doc """
 Read a compiled class module's `__beamtalk_meta/0`.
 
 Returns `{ok, Meta}` when `Module` exports `__beamtalk_meta/0` and the call
 returns a map; `not_available` when it is not exported (a ClassBuilder or
 hand-written Erlang class), crashes, or returns a non-map. This is the shared
 guarded meta read for callers that treat every failure as "no metadata"
-(`beamtalk_behaviour_intrinsics:meta_for_module/1`, `class_var_kinds/1`, and the
+(`beamtalk_behaviour_intrinsics:meta_for_module/1` and the
 thin `#{}`-fallback wrappers in `beamtalk_object_class`, `beamtalk_shape_migration`
 and the REPL ops/loader). It is the only place that calls `__beamtalk_meta/0`
 behind an export guard. A caller that must tell the failures apart uses
@@ -1070,7 +1019,7 @@ Read a compiled class module's `__beamtalk_meta/0`, keeping why it failed.
 Returns `{ok, Meta}` for a map; `none` when `Module` is not an atom or does not
 export `__beamtalk_meta/0`; `{invalid, {not_a_map, Other}}` or
 `{invalid, {crashed, Class, Reason}}` when the export exists but is unusable.
-`beamtalk_class_var_abi` reports the `invalid` cases as an `abi_mismatch`
+`beamtalk_module_abi` reports the `invalid` cases as an `abi_mismatch`
 distinct from a module compiled before the ABI existed.
 """.
 -spec read_meta_detailed(term()) -> {ok, map()} | {invalid, term()} | none.
@@ -1469,6 +1418,36 @@ lookup_constant_class_methods(Name) ->
     end.
 
 -doc """
+Store a class's own field defaults (BT-5161), the module-less instantiation
+path's input (`beamtalk_class_instantiation:generic_field_defaults/1`). Written
+by the class process on `init/1`, reload and rename. A no-op if the row is
+absent.
+""".
+-spec put_field_defaults(class_name(), map()) -> ok.
+put_field_defaults(Name, Defaults) when is_map(Defaults) ->
+    put_if_changed(Name, #class_metadata.field_defaults, Defaults, fun() -> ok end).
+
+-doc """
+Whether `Name` is a module-less class: one built at run time by `ClassBuilder`,
+with no generated module behind it. Such a class registers its own class name
+as its module (`beamtalk_class_builder`'s `moduleName` default, `init/1`'s
+`module` default), and this reads that published row back. The one runtime
+predicate for it (BT-5161); the compiler reads the same registered value
+through `ClassInfo::registered_module_is_module_less`.
+""".
+-spec is_module_less(class_name()) -> boolean().
+is_module_less(Name) ->
+    lookup_module(Name) =:= {ok, Name}.
+
+-doc "Read a class's own field defaults (BT-5161); `#{}` when none are published.".
+-spec lookup_field_defaults(class_name()) -> map().
+lookup_field_defaults(Name) ->
+    case field(Name, #class_metadata.field_defaults) of
+        Defaults when is_map(Defaults) -> Defaults;
+        _ -> #{}
+    end.
+
+-doc """
 Whether `Term` is a `constant_value()` (BT-4504): the shape of a scalar
 literal's compiled term. The registration sync keeps only such entries of a
 module's `constant_class_methods`, so a malformed meta value never certifies
@@ -1728,6 +1707,31 @@ reload, so memory-only runtime methods do not survive a recompile (ADR 0082).
 -spec delete_class_method_funs(class_name()) -> ok.
 delete_class_method_funs(Name) ->
     drop_class_method_funs(Name, '_').
+
+-doc """
+Remove `Name`'s runtime class-method funs except those for `Keep`.
+
+The reload path's purge when the incoming class methods carry funs
+(`beamtalk_class_publish:replace_runtime_class_methods/2`): the incoming funs
+are seeded first, so a selector defined before and after the reload never
+reads as missing (ADR 0153 §5, BT-5161), and only the stale ones go.
+""".
+-spec delete_class_method_funs_except(class_name(), [selector()]) -> ok.
+delete_class_method_funs_except(Name, Keep) ->
+    try
+        lists:foreach(
+            fun([Selector]) ->
+                case lists:member(Selector, Keep) of
+                    true -> ok;
+                    false -> ets:delete(?FUN_TABLE, {Name, Selector})
+                end
+            end,
+            ets:match(?FUN_TABLE, {{Name, '$1'}, '_', '_'})
+        )
+    catch
+        error:badarg -> ok
+    end,
+    beamtalk_class_derived_cache:invalidate().
 
 -spec drop_class_method_funs(class_name(), owner_scope()) -> ok.
 drop_class_method_funs(Name, Owner) ->

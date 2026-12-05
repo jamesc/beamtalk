@@ -467,6 +467,7 @@ fn package_identity_names_stdlib_for_manifest_less_stdlib_mode() {
         description: None,
         licenses: None,
         strict_deps: false,
+        min_beamtalk: None,
     };
 
     // A manifest always wins — `--stdlib-mode` never renames a real package.
@@ -695,7 +696,6 @@ fn dependency_protocol_and_alias_infos_merge_and_resolve() {
         name: "Greetable".into(),
         type_params: vec![],
         type_param_bounds: vec![],
-        extending: None,
         methods: vec![],
         class_methods: vec![],
         package: None,

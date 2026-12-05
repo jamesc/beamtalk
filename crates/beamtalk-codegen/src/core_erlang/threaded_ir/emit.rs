@@ -168,7 +168,7 @@ impl Drop for LoopContextGuard<'_, '_> {
 ///
 /// Has real (non-test) production callers — every later `ThreadedIr`
 /// migration this module's §Status log records (conditionals, exception
-/// handling, `gen_server` state threading, class-var/NLR routing) renders
+/// handling, `gen_server` state threading, NLR routing) renders
 /// through this function; see module docs §Status for the full history.
 /// The FIRST such caller was `control_flow::while_loops`'s
 /// `try_render_while_direct_via_threaded_ir` pilot (gated behind
@@ -1018,7 +1018,7 @@ fn render_catch_step(vars: &OnDoCatchVars, step: &CatchStep) -> Document<'static
                     "beamtalk_exception_handler",
                     "matches_class",
                     [
-                        leaf::var(vars.ex_class_var.clone()),
+                        leaf::var(vars.ex_class_term.clone()),
                         leaf::var(vars.ex_obj_var.clone()),
                     ],
                 ),

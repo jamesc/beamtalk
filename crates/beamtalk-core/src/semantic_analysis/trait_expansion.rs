@@ -90,8 +90,8 @@ use ecow::EcoString;
 
 use crate::ast::{
     ClassDefinition, ClassKind, Expression, ExpressionStatement, Identifier, MessageSelector,
-    MethodDefinition, MethodKind, Module, ParameterDefinition, ProtocolDefinition,
-    ProtocolMethodSignature, ProtocolUse, TypeAnnotation, TypeParamDecl,
+    MethodDefinition, Module, ParameterDefinition, ProtocolDefinition, ProtocolMethodSignature,
+    ProtocolUse, TypeAnnotation, TypeParamDecl,
 };
 use crate::ast_walker::{walk_expression, walk_expression_mut};
 use crate::method_source_walker::collect_self_sends;
@@ -1221,7 +1221,6 @@ fn substitute_provision(
         is_sealed: method.is_sealed,
         is_internal: method.is_internal,
         is_class_method: false, // class-side provisions are post-v1 (§9)
-        kind: method.kind,
         expect: method.expect.clone(),
         comments: method.comments.clone(),
         doc_comment: method.doc_comment.clone(),
@@ -1305,9 +1304,6 @@ fn collect_local_type_vars(
             for t in parameters {
                 collect_local_type_vars(t, protocol_type_params, out);
             }
-        }
-        TypeAnnotation::FalseOr { inner, .. } => {
-            collect_local_type_vars(inner, protocol_type_params, out);
         }
         TypeAnnotation::Difference { base, excluded, .. } => {
             collect_local_type_vars(base, protocol_type_params, out);
@@ -1413,16 +1409,6 @@ fn substitute_type_annotation(
                     )
                 })
                 .collect(),
-            *span,
-        ),
-        TypeAnnotation::FalseOr { inner, span } => TypeAnnotation::false_or(
-            substitute_type_annotation(
-                inner,
-                type_arg_subst,
-                local_renames,
-                self_class_name,
-                self_class_type_params,
-            ),
             *span,
         ),
         TypeAnnotation::Difference {
@@ -1560,8 +1546,8 @@ const OVERRIDE_ALLOWLIST_ROOTS: &[&str] = &["Object", "Value"];
 ///
 /// Called by `analyse_full` right after `ProtocolRegistry` is registered
 /// (Phase 0.5) — both class-side checks (`resolves_selector`, the
-/// superclass-chain walk) and protocol-side checks (`all_conformance_selectors`,
-/// which needs the registry for `extending:` transitivity) depend on it.
+/// superclass-chain walk) and protocol-side checks (`conformance_selectors`)
+/// depend on it.
 ///
 /// `external_protocols` and `current_package` must be those [`expand_module_in_package`]
 /// flattened `module` against (BT-3591) — a class-side check for a `uses:` line that
@@ -1611,18 +1597,18 @@ fn check_protocol_provisions(
     }
 
     // §5: "self bounded by the protocol's required ∪ provided selectors plus
-    // `Object`'s". `all_conformance_selectors` already gives required ∪
-    // provided, transitively through `extending:` (ADR 0127 §8) — the exact
+    // `Object`'s". `conformance_selectors` already gives required ∪
+    // provided (ADR 0127 §8) — the exact
     // set `check_conformance_to_protocol` uses for the same reason.
     let mut allowed_self_sends: HashSet<String> = HashSet::new();
     if let Some(info) = protocol_registry.get(&protocol.name.name) {
-        for selector in info.all_conformance_selectors(protocol_registry) {
+        for selector in info.conformance_selectors() {
             allowed_self_sends.insert(selector.to_string());
         }
     } else {
         // Not found in the registry (e.g. a namespace collision already
         // reported elsewhere) — fall back to this definition's own
-        // required/provided selectors with no `extending:` transitivity, so
+        // required/provided selectors, so
         // the self-send check still runs rather than silently skipping the
         // protocol.
         for sig in &protocol.method_signatures {
@@ -1998,11 +1984,7 @@ fn check_dropped_provision_overrides(
         if !is_own_body_method {
             continue;
         }
-        let Some(own_method) = class
-            .methods
-            .iter()
-            .find(|m| m.kind == MethodKind::Primary && m.selector.name() == selector)
-        else {
+        let Some(own_method) = class.methods.iter().find(|m| m.selector.name() == selector) else {
             continue;
         };
 

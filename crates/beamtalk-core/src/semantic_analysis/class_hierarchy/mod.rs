@@ -11,8 +11,7 @@
 //! - **Diagnostics**: sealed class enforcement, method existence validation
 //!
 //! The hierarchy uses simple depth-first MRO (no multiple inheritance).
-use crate::ast::{ClassDefinition, MethodKind, Module};
-use crate::semantic_analysis::SemanticError;
+use crate::ast::{ClassDefinition, Module};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
@@ -163,11 +162,10 @@ impl ClassHierarchy {
     }
     /// Build a class hierarchy from built-in definitions and a parsed module.
     ///
-    /// Returns `(Ok(hierarchy), diagnostics)` where diagnostics may include
-    /// errors (e.g., sealed class violations). The `Result` is always `Ok`
-    /// since hierarchy construction is infallible; the `Result` wrapper follows
-    /// the project convention for user-facing operations.
-    pub fn build(module: &Module) -> (Result<Self, SemanticError>, Vec<Diagnostic>) {
+    /// Returns `(hierarchy, diagnostics)` where diagnostics may include
+    /// errors (e.g., sealed class violations). Hierarchy construction is
+    /// infallible: problems are reported as diagnostics, never as a failure.
+    pub fn build(module: &Module) -> (Self, Vec<Diagnostic>) {
         Self::build_with_options(module, false)
     }
     /// Build a class hierarchy with explicit stdlib compilation mode.
@@ -177,12 +175,8 @@ impl ClassHierarchy {
     /// based on class name alone — only when the compiler knows it is compiling
     /// stdlib sources.
     ///
-    /// Returns `(Ok(hierarchy), diagnostics)` per the project convention for
-    /// user-facing operations that produce both a result and diagnostics.
-    pub fn build_with_options(
-        module: &Module,
-        stdlib_mode: bool,
-    ) -> (Result<Self, SemanticError>, Vec<Diagnostic>) {
+    /// Returns `(hierarchy, diagnostics)`; construction is infallible.
+    pub fn build_with_options(module: &Module, stdlib_mode: bool) -> (Self, Vec<Diagnostic>) {
         // Test-only instrumentation — see `BUILD_CALL_COUNT`'s doc.
         #[cfg(any(test, feature = "test"))]
         BUILD_CALL_COUNT.with(|c| c.set(c.get() + 1));
@@ -190,7 +184,7 @@ impl ClassHierarchy {
         let mut hierarchy = Self::with_builtins();
         let diagnostics = hierarchy.add_module_classes(module, stdlib_mode);
         hierarchy.rebuild_all_indexes();
-        (Ok(hierarchy), diagnostics)
+        (hierarchy, diagnostics)
     }
     /// Register protocol definitions as synthetic class entries.
     ///
@@ -421,9 +415,11 @@ impl ClassHierarchy {
     /// receiver, through [`Self::class_reference_send_runs_in_caller`], which
     /// adds shadowing); codegen reads [`Self::is_direct_call_eligible`], which
     /// adds only the own-method condition. Like every compile-time verdict it
-    /// describes the classes as compiled: a class-side extension or ADR 0084
-    /// runtime fun sends the method back to the class process at run time,
-    /// which the guard of every static direct call re-checks.
+    /// describes the classes as compiled: an ADR 0084 runtime fun installed
+    /// later replaces the compiled method at run time, which the guard of
+    /// every static direct call re-checks (it turns the static call off). The
+    /// fun still runs in the caller unless the selector is process-bound
+    /// (ADR 0153 §5).
     #[must_use]
     pub fn runs_class_method_in_caller(&self, class_name: &str, selector: &str) -> bool {
         if selector == "new:"
@@ -942,11 +938,7 @@ impl ClassHierarchy {
                 let is_abstract_stdlib = stdlib_mode && class.is_abstract;
                 // Instance-method sealed checks: exempt builtin AND abstract stdlib classes.
                 if !is_stdlib_builtin && !is_abstract_stdlib {
-                    for method in class
-                        .methods
-                        .iter()
-                        .filter(|m| m.kind == MethodKind::Primary)
-                    {
+                    for method in &class.methods {
                         let selector = method.selector.name();
                         if let Some((sealed_class, _)) = self
                             .find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
@@ -964,11 +956,7 @@ impl ClassHierarchy {
                 // Class-method sealed checks: only exempt builtin stdlib classes.
                 // Abstract stdlib classes must still respect sealed class-method overrides.
                 if !is_stdlib_builtin {
-                    for method in class
-                        .class_methods
-                        .iter()
-                        .filter(|m| m.kind == MethodKind::Primary)
-                    {
+                    for method in &class.class_methods {
                         let selector = method.selector.name();
                         if let Some((sealed_class, _)) = self.find_sealed_class_method_in_ancestors(
                             superclass.name.as_str(),

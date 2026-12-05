@@ -133,7 +133,7 @@ port_forwards() -> ?PORT_FORWARDS.
     %% casts from `beamtalk_protocol_registry:register_protocol/1` /
     %% `unregister_protocol/1` instead of class (de)registration. Maps
     %% protocol name atom -> its `register_protocol/1` `Info` map (`name`,
-    %% `required_methods`, `type_params`, `extending`, ...). Threaded into
+    %% `required_methods`, `type_params`, ...). Threaded into
     %% `diagnostics/3` alongside `classes` (same `class_hierarchy => true`
     %% opt-in — see that function's moduledoc) so the runtime-seeded checker
     %% path can recognise a cross-file protocol instead of only ever seeing
@@ -1013,17 +1013,32 @@ parse_core_erlang(CoreErlangBin) when is_binary(CoreErlangBin) ->
 %% Both callers above pass `return_warnings' so `compile:forms' surfaces
 %% every warning instead of silently discarding it. This is the
 %% actual Port-owning gen_server (ADR 0022 Phase 1, see moduledoc) backing
-%% the REPL/LSP/in-memory compile path, so its warnings reach the
-%% developer the same way `beamtalk_build_worker''s do: printed to
-%% `standard_error' via `beamtalk_compile_diagnostics:print_warnings/1'.
+%% the REPL/LSP/in-memory compile path. It runs inside a live node, so its
+%% warnings go to that node's logger (`?LOG_WARNING', formatted by
+%% `beamtalk_compile_diagnostics:format_warnings/1' and naming the module),
+%% not as a bare write to the node's stderr (BT-5420); where the logger
+%% sends them (a workspace's log file, a release's console) is the node's
+%% logger configuration. `beamtalk_build_worker' (the batch
+%% CLI) still prints its warnings to `standard_error'.
 %% `compile_core_erlang/1''s `{ok, atom(), binary()} | {error, term()}'
 %% return contract is unchanged.
 compile_core_forms(CoreModule, Options) ->
     case compile:forms(CoreModule, Options) of
         {ok, ModuleName, Binary} ->
             {ok, ModuleName, Binary};
+        {ok, ModuleName, Binary, []} ->
+            {ok, ModuleName, Binary};
         {ok, ModuleName, Binary, Warnings} ->
-            beamtalk_compile_diagnostics:print_warnings(Warnings),
+            %% A live compile runs inside a node (a workspace, or a release
+            %% with the compiler bundled): its warnings go to that node's
+            %% logger, named by module, rather than a bare write to its
+            %% stderr (BT-5420). This runs in the caller's process, so the
+            %% domain is set here, not inherited from `init/1'.
+            ?LOG_WARNING(
+                "Compiler warnings for ~p:~n~ts",
+                [ModuleName, beamtalk_compile_diagnostics:format_warnings(Warnings)],
+                #{domain => [beamtalk, runtime]}
+            ),
             {ok, ModuleName, Binary};
         {error, Errors, _Warnings} ->
             %% Warnings deliberately NOT printed here (unlike the two `ok'

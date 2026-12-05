@@ -13,6 +13,8 @@ the `-z` NUL-delimited parsing must handle without whitespace splitting.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/file.hrl").
 
 %%% ============================================================================
 %%% Status classification (XY → {index, worktree})
@@ -450,6 +452,122 @@ run_git_in_diff_exit_code_empty_stderr_test() ->
     end).
 
 %%% ============================================================================
+%%% Work bounded at the source (BT-5728)
+%%% ============================================================================
+
+%% Output past `max_bytes` is cut there: git is stopped, never read to the end.
+run_git_in_cuts_output_at_max_bytes_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Big = binary:copy(<<"line of changed text\n">>, 100000),
+        ok = file:write_file(filename:join(Top, RelFile), Big),
+        Limits = #{deadline => erlang:monotonic_time(millisecond) + 20000, max_bytes => 1000},
+        Result = beamtalk_git:run_git_in(git_diff, [<<"diff">>, <<"--">>, RelFile], Top, Limits),
+        ?assertMatch({truncated, _}, Result),
+        {truncated, Cut} = Result,
+        ?assertEqual(1000, byte_size(Cut)),
+        %% Under the cap the call is whole.
+        Whole = beamtalk_git:run_git_in(
+            git_diff, [<<"diff">>, <<"--">>, RelFile], Top, Limits#{max_bytes => 10000000}
+        ),
+        ?assertMatch({ok, _, 0}, Whole),
+        %% `overflow => drop` (mutating ops) keeps the first bytes and lets git
+        %% run to its exit.
+        Dropped = beamtalk_git:run_git_in(
+            git_diff, [<<"diff">>, <<"--">>, RelFile], Top, Limits#{overflow => drop}
+        ),
+        ?assertMatch({ok, _, 0}, Dropped),
+        {ok, Kept, 0} = Dropped,
+        ?assertEqual(1000, byte_size(Kept))
+    end).
+
+%% A child that never stops printing is killed at the cap rather than buffered
+%% until the deadline. (An alias starting with `!` runs a shell command.)
+run_git_in_kills_endless_output_test_() ->
+    case os:type() of
+        {unix, _} ->
+            {timeout, 30, fun() ->
+                with_repo_root_project(fun(Top, _RelFile) ->
+                    Start = erlang:monotonic_time(millisecond),
+                    Limits = #{deadline => Start + 20000, max_bytes => 65536},
+                    Result = beamtalk_git:run_git_in(
+                        git_log, [<<"-c">>, <<"alias.flood=!yes">>, <<"flood">>], Top, Limits
+                    ),
+                    ?assertMatch({truncated, _}, Result),
+                    {truncated, Cut} = Result,
+                    ?assertEqual(65536, byte_size(Cut)),
+                    ?assert(erlang:monotonic_time(millisecond) - Start < 10000)
+                end)
+            end};
+        _ ->
+            []
+    end.
+
+%% A call past its deadline fails at once; git is not started.
+run_git_in_past_deadline_is_timeout_test() ->
+    with_repo_root_project(fun(Top, _RelFile) ->
+        Limits = #{deadline => erlang:monotonic_time(millisecond), max_bytes => 1000},
+        ?assertMatch(
+            {error, #beamtalk_error{kind = timeout}},
+            beamtalk_git:run_git_in(git_status, [<<"status">>], Top, Limits)
+        )
+    end).
+
+%% Both diff sides share the operation's one deadline: once it has passed, the
+%% diff fails rather than giving each side a fresh 30 s.
+diff_shares_the_operation_deadline_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Spent = #{dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond)},
+        ?assertMatch(
+            {error, #beamtalk_error{kind = timeout}}, beamtalk_git:diff(Spent, RelFile)
+        ),
+        Fresh = Spent#{deadline => erlang:monotonic_time(millisecond) + 20000},
+        ?assertMatch({ok, #{truncated := false}}, beamtalk_git:diff(Fresh, RelFile))
+    end).
+
+%% A mutating command gets extra time past the operation's read deadline, so a
+%% commit hook that runs past it is not killed mid-run (which can leave
+%% `.git/index.lock` behind), and the op stays bounded: past the extra time it
+%% fails with a timeout.
+mutate_gets_extra_time_past_the_read_deadline_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        ok = file:write_file(filename:join(Top, RelFile), <<"changed\n">>),
+        Now = erlang:monotonic_time(millisecond),
+        Stage = [<<"add">>, <<"--">>, RelFile],
+        ?assertEqual(
+            {ok, nil},
+            beamtalk_git:mutate(git_stage, Stage, <<"stage failed">>, #{
+                dir => Top, prefix => <<>>, deadline => Now
+            })
+        ),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = timeout}},
+            beamtalk_git:mutate(git_stage, Stage, <<"stage failed">>, #{
+                dir => Top, prefix => <<>>, deadline => Now - 25000
+            })
+        )
+    end).
+
+%% A diff side past 1 MiB is cut at 1 MiB and reported.
+diff_cuts_a_side_at_one_mib_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Big = binary:copy(<<"line of changed text\n">>, 100000),
+        ok = file:write_file(filename:join(Top, RelFile), Big),
+        Project = #{
+            dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond) + 20000
+        },
+        {ok, #{worktree := Worktree, staged := Staged, truncated := true}} =
+            beamtalk_git:diff(Project, RelFile),
+        ?assertEqual(1048576, byte_size(Worktree)),
+        ?assertEqual(<<>>, Staged)
+    end).
+
+%% A status output cut mid-record keeps only its whole records.
+whole_records_drops_a_cut_record_test() ->
+    ?assertEqual(<<"a", 0, "b", 0>>, beamtalk_git:whole_records(<<"a", 0, "b", 0, "c">>)),
+    ?assertEqual(<<"a", 0>>, beamtalk_git:whole_records(<<"a", 0>>)),
+    ?assertEqual(<<>>, beamtalk_git:whole_records(<<"abc">>)).
+
+%%% ============================================================================
 %%% exit_error/3 reachable via full stack (workspace_meta + empty repo)
 %%%
 %%% `exit_error/3` is only reached when a git subprocess exits non-zero with a
@@ -471,169 +589,340 @@ git_log_on_empty_repo_returns_structured_error_test() ->
     end.
 
 %%% ============================================================================
-%%% Subdirectory-project cwd/pathspec consistency
+%%% Project scope: a project in a subdirectory of a larger repository (BT-5727)
 %%%
-%%% These spawn a real `git` against a throwaway repo whose project root is a
-%%% *subdirectory* of the repo toplevel. They prove that the path `git status`
-%%% reports (repo-root-relative) is the same path that revert/stage/unstage
-%%% accept — the bug was that mutating ops ran with cwd = project subdir, so the
-%%% repo-root-relative pathspec was re-prefixed and matched nothing.
+%%% These drive the public API through the workspace_meta gen_server against a
+%%% throwaway repo whose project root is `sub/proj`, beside an `other/` tree
+%%% outside the project. Every op must see and touch the project only, with
+%%% paths relative to the project root.
 %%% ============================================================================
 
-%% `git rev-parse --show-toplevel` from a project subdir resolves to the repo
-%% toplevel, not the subdir.
-repo_toplevel_resolves_to_top_from_subdir_test() ->
-    with_subdir_repo(fun(Top, ProjectDir, _RelFile) ->
-        {ok, Resolved} = beamtalk_git:repo_toplevel(git_status, ProjectDir),
-        ?assertEqual(canonical(Top), canonical(Resolved))
+%% `git rev-parse --show-prefix` names the project's path below the toplevel,
+%% spelled the way git prints status paths; at the root it is empty.
+repo_prefix_from_subdir_test() ->
+    with_subdir_repo(fun(_Top, ProjectDir, _RelFile) ->
+        ?assertEqual({ok, <<"sub/proj/">>}, beamtalk_git:repo_prefix(git_status, ProjectDir))
     end).
 
-%% The end-to-end fix: a file modified in a subdir project is reported by
-%% `git status` with a repo-root-relative path, and `git restore` with that
-%% exact path (run at the toplevel) succeeds and discards the change.
-revert_in_subdir_project_succeeds_test() ->
-    with_subdir_repo(fun(_Top, ProjectDir, RelFile) ->
-        {ok, Top} = beamtalk_git:repo_toplevel(git_revert_file, ProjectDir),
-        %% Status reports the file under its repo-root-relative path.
-        {ok, StatusOut, 0} = beamtalk_git:run_git_in(
-            git_status, [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>], Top
-        ),
-        Status = beamtalk_git:parse_status(StatusOut),
-        Paths = [maps:get(path, F) || F <- maps:get(files, Status)],
-        ?assert(lists:member(RelFile, Paths)),
-        %% Revert with that exact repo-root-relative path, at the toplevel.
-        {ok, _, RevCode} = beamtalk_git:run_git_in(
-            git_revert_file, [<<"restore">>, <<"--">>, RelFile], Top
-        ),
-        ?assertEqual(0, RevCode),
-        %% The working tree is clean again for that path.
-        {ok, AfterOut, 0} = beamtalk_git:run_git_in(
-            git_status, [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>], Top
-        ),
-        AfterStatus = beamtalk_git:parse_status(AfterOut),
-        AfterPaths = [maps:get(path, F) || F <- maps:get(files, AfterStatus)],
-        ?assertNot(lists:member(RelFile, AfterPaths))
+repo_prefix_at_root_is_empty_test() ->
+    with_repo_root_project(fun(Top, _RelFile) ->
+        ?assertEqual({ok, <<>>}, beamtalk_git:repo_prefix(git_status, Top))
     end).
 
-%% Stage then unstage a subdir-project file using its repo-root-relative path,
-%% mirroring git_stage/1 and git_unstage/1 which share the same cwd assumption.
-stage_and_unstage_in_subdir_project_succeeds_test() ->
-    with_subdir_repo(fun(_Top, ProjectDir, RelFile) ->
-        {ok, Top} = beamtalk_git:repo_toplevel(git_stage, ProjectDir),
-        {ok, _, AddCode} = beamtalk_git:run_git_in(
-            git_stage, [<<"add">>, <<"--">>, RelFile], Top
+project_relative_test_() ->
+    [
+        ?_assertEqual({ok, <<"a.bt">>}, beamtalk_git:project_relative(<<>>, <<"a.bt">>)),
+        ?_assertEqual(
+            {ok, <<"src/a.bt">>}, beamtalk_git:project_relative(<<"p/">>, <<"p/src/a.bt">>)
         ),
-        ?assertEqual(0, AddCode),
-        StagedStatus = beamtalk_git:parse_status(
-            element(
-                2,
-                beamtalk_git:run_git_in(
-                    git_status, [<<"status">>, <<"--porcelain=v2">>, <<"-b">>, <<"-z">>], Top
-                )
+        %% A sibling sharing a string prefix is outside.
+        ?_assertEqual(error, beamtalk_git:project_relative(<<"p/">>, <<"p2/a.bt">>)),
+        ?_assertEqual(error, beamtalk_git:project_relative(<<"p/">>, <<"other/a.bt">>)),
+        %% The project directory itself names no file in it.
+        ?_assertEqual(error, beamtalk_git:project_relative(<<"p/">>, <<"p/">>))
+    ].
+
+%% Status lists only the project's changes, relative to the project root; the
+%% modified and untracked files outside it are not reported.
+status_in_subdir_project_reports_project_paths_only_test() ->
+    with_subdir_project(fun(_Top, _ProjectDir) ->
+        {ok, Status} = beamtalk_git:git_status(),
+        ?assertEqual(
+            [<<"src/counter.bt">>, <<"src/fresh.bt">>],
+            lists:sort([maps:get(path, F) || F <- maps:get(files, Status)])
+        )
+    end).
+
+%% Diff, stage, unstage and revert all take the project-relative path status
+%% reports, and act on that file.
+diff_stage_revert_in_subdir_project_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        {ok, Diff} = beamtalk_git:git_diff(<<"src/counter.bt">>),
+        ?assertNotEqual(nomatch, binary:match(maps:get(worktree, Diff), <<"counter.bt">>)),
+        ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"src/counter.bt">>)),
+        ?assertEqual({ok, nil}, beamtalk_git:git_unstage(<<"src/counter.bt">>)),
+        ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"src/counter.bt">>)),
+        ?assertEqual(
+            {ok, <<"original\n">>},
+            file:read_file(filename:join(Top, "sub/proj/src/counter.bt"))
+        ),
+        %% The file outside the project was not touched.
+        ?assertEqual(
+            {ok, <<"modified\n">>},
+            file:read_file(filename:join(Top, "other/outside.bt"))
+        )
+    end).
+
+%% A revert writes the file as git checks it out, under the repository's own
+%% line-ending policy: with core.autocrlf=true (Git for Windows' default) a file
+%% committed with LF comes back with CRLF, on every platform (BT-5746).
+revert_follows_the_repos_line_ending_policy_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        git_in(binary_to_list(Top), ["config", "core.autocrlf", "true"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"src/counter.bt">>)),
+        ?assertEqual(
+            {ok, <<"original\r\n">>},
+            file:read_file(filename:join(Top, "sub/proj/src/counter.bt"))
+        ),
+        ?assertEqual({ok, [<<"other/outside.bt">>]}, changed_paths(Top))
+    end).
+
+%% The repository-relative spelling of a project file, and any file outside the
+%% project, are not paths status reports: diff and revert refuse them.
+diff_and_revert_refuse_paths_status_does_not_report_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        [
+            ?assertMatch(
+                {error, #beamtalk_error{kind = invalid_argument}}, Fun(Path)
             )
+         || Fun <- [fun beamtalk_git:git_diff/1, fun beamtalk_git:git_revert_file/1],
+            Path <- [<<"sub/proj/src/counter.bt">>, <<"src/unchanged.bt">>]
+        ],
+        ?assertEqual(
+            {ok, <<"modified\n">>},
+            file:read_file(filename:join(Top, "sub/proj/src/counter.bt"))
         ),
-        ?assert(
-            lists:any(
-                fun(F) ->
-                    maps:get(path, F) =:= RelFile andalso
-                        maps:get(index, F) =/= unmodified
-                end,
-                maps:get(files, StagedStatus)
-            )
-        ),
-        {ok, _, UnstageCode} = beamtalk_git:run_git_in(
-            git_unstage, [<<"restore">>, <<"--staged">>, <<"--">>, RelFile], Top
-        ),
-        ?assertEqual(0, UnstageCode)
+        %% The refusal says why, in the message (not only the generic text).
+        {error, #beamtalk_error{message = Message}} = beamtalk_git:git_diff(<<"src/unchanged.bt">>),
+        ?assertNotEqual(
+            nomatch,
+            binary:match(iolist_to_binary(io_lib:format("~p", [Message])), <<"git-status">>)
+        )
     end).
 
-%% Regression guard: when the project root *is* the repo toplevel, resolution is
-%% a no-op and revert still works (the common case must not regress).
-revert_when_project_is_repo_root_succeeds_test() ->
-    with_repo_root_project(fun(Top, RelFile) ->
-        {ok, Resolved} = beamtalk_git:repo_toplevel(git_revert_file, Top),
-        ?assertEqual(canonical(Top), canonical(Resolved)),
-        {ok, _, RevCode} = beamtalk_git:run_git_in(
-            git_revert_file, [<<"restore">>, <<"--">>, RelFile], Top
-        ),
-        ?assertEqual(0, RevCode)
+%% A symlink inside the project that points outside it cannot carry a path out:
+%% every path op refuses it before git runs, and nothing outside is staged.
+symlink_out_of_project_is_refused_test() ->
+    with_subdir_project(fun(Top, ProjectDir) ->
+        case file:make_symlink(filename:join(Top, "other"), filename:join(ProjectDir, "escape")) of
+            ok ->
+                Path = <<"escape/outside.bt">>,
+                [
+                    ?assertMatch({error, #beamtalk_error{kind = invalid_argument}}, Fun(Path))
+                 || Fun <- [
+                        fun beamtalk_git:git_diff/1,
+                        fun beamtalk_git:git_stage/1,
+                        fun beamtalk_git:git_unstage/1,
+                        fun beamtalk_git:git_revert_file/1
+                    ]
+                ],
+                ?assertEqual({ok, []}, staged_paths(Top));
+            {error, _} ->
+                %% No symlink privilege (Windows without developer mode).
+                ok
+        end
     end).
 
-%% `git_diff/1` shared the same cwd contract as the mutating ops and had the
-%% same latent subdir bug: diffing a repo-root-relative path from the subdir
-%% silently returned empty. At the toplevel it now produces a real diff.
-diff_in_subdir_project_returns_nonempty_test() ->
-    with_subdir_repo(fun(_Top, ProjectDir, RelFile) ->
-        {ok, Top} = beamtalk_git:repo_toplevel(git_diff, ProjectDir),
-        {ok, Diff, 0} = beamtalk_git:run_git_in(
-            git_diff, [<<"diff">>, <<"--">>, RelFile], Top
+%% A tracked symlink in the project is the project's entry even when its target
+%% lies outside: git stores the link, never follows it, so it can be diffed,
+%% staged and reverted, and nothing outside is touched. A link in a parent
+%% directory still cannot carry a path out (`symlink_out_of_project_is_refused_test`).
+tracked_symlink_to_outside_target_is_the_projects_entry_test() ->
+    case symlink_probe() of
+        symlinks_supported ->
+            with_tracked_symlink(true, fun(_Top, Link) ->
+                ?assertMatch({ok, #file_info{type = symlink}}, file:read_link_info(Link)),
+                case os:type() of
+                    {win32, _} ->
+                        %% Windows' read_link/1 answers the resolved target,
+                        %% never the stored text; git's clean status (checked
+                        %% by with_tracked_symlink/2) says the text is HEAD's.
+                        ok;
+                    _ ->
+                        ?assertEqual({ok, "../../libs/a"}, file:read_link(Link))
+                end
+            end);
+        symlinks_unsupported ->
+            %% No symlink privilege (Windows without developer mode): git
+            %% cannot write a link here, and Git for Windows runs with
+            %% core.symlinks=false, so the entry is the plain file holding
+            %% the link text.
+            with_tracked_symlink(false, fun plain_file_link_entry/2)
+    end.
+
+%% With `core.symlinks=false` (Git for Windows' default) git keeps the entry a
+%% link in the index and writes it as a plain file holding the link text. It is
+%% still the project's entry, and a revert restores HEAD's text.
+tracked_symlink_as_plain_file_is_the_projects_entry_test() ->
+    with_tracked_symlink(false, fun plain_file_link_entry/2).
+
+plain_file_link_entry(_Top, Link) ->
+    ?assertMatch({ok, #file_info{type = regular}}, file:read_link_info(Link)),
+    ?assertEqual({ok, <<"../../libs/a">>}, file:read_file(Link)).
+
+%% Commit `sub/proj/vendor` as a link to `../../libs/a`, point the working-tree
+%% entry at `../../libs/b`, run diff, stage, unstage and revert on it from the
+%% project `sub/proj`, check git reports it clean and `libs/` untouched, then
+%% run Check(Top, Link). Git writes both links itself, so their text is the
+%% same on every platform (`file:make_symlink/2` on Windows resolves a relative
+%% target against the cwd, BT-5746).
+with_tracked_symlink(Symlinks, Check) ->
+    Top = make_temp_repo(),
+    try
+        git_in(Top, ["config", "core.symlinks", atom_to_list(Symlinks)]),
+        ProjectDir = filename:join(Top, "sub/proj"),
+        ok = filelib:ensure_path(ProjectDir),
+        ok = filelib:ensure_path(filename:join(Top, "libs/a")),
+        ok = filelib:ensure_path(filename:join(Top, "libs/b")),
+        checkout_link(Top, "sub/proj/vendor", "../../libs/a"),
+        commit(Top),
+        checkout_link(Top, "sub/proj/vendor", "../../libs/b"),
+        git_in(Top, ["reset", "-q", "--", "sub/proj/vendor"]),
+        ?assertEqual({ok, [<<"sub/proj/vendor">>]}, changed_paths(list_to_binary(Top))),
+        with_workspace_meta(list_to_binary(ProjectDir), <<"git_symlink_entry">>, fun() ->
+            ?assertMatch(
+                {ok, #{worktree := <<_, _/binary>>}}, beamtalk_git:git_diff(<<"vendor">>)
+            ),
+            ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"vendor">>)),
+            ?assertEqual({ok, nil}, beamtalk_git:git_unstage(<<"vendor">>)),
+            ?assertEqual({ok, nil}, beamtalk_git:git_revert_file(<<"vendor">>))
+        end),
+        ?assertEqual({ok, []}, changed_paths(list_to_binary(Top))),
+        ?assertEqual({ok, []}, staged_paths(list_to_binary(Top))),
+        ?assertEqual({ok, []}, file:list_dir(filename:join(Top, "libs/a"))),
+        ?assertEqual({ok, []}, file:list_dir(filename:join(Top, "libs/b"))),
+        Check(Top, filename:join(ProjectDir, "vendor"))
+    after
+        beamtalk_test_fs:rm_rf(Top)
+    end.
+
+%% Put a symlink to Target at Rel in the index and have git write it to the
+%% working tree (setup-side; a plain file holding Target under core.symlinks=false).
+checkout_link(Top, Rel, Target) ->
+    TextFile = filename:join(make_temp_dir(), "link"),
+    ok = file:write_file(TextFile, Target),
+    {ok, Sha, 0} = beamtalk_git:run_git_in(
+        git_status,
+        [<<"hash-object">>, <<"-w">>, <<"--no-filters">>, list_to_binary(TextFile)],
+        list_to_binary(Top)
+    ),
+    beamtalk_test_fs:rm_rf(filename:dirname(TextFile)),
+    CacheInfo = "120000," ++ string:trim(binary_to_list(Sha)) ++ "," ++ Rel,
+    git_in(Top, ["update-index", "--add", "--cacheinfo", CacheInfo]),
+    git_in(Top, ["checkout-index", "-f", "--", Rel]).
+
+%% `symlinks_unsupported` when this platform cannot create a symlink.
+symlink_probe() ->
+    Dir = make_temp_dir(),
+    try
+        case file:make_symlink(Dir, filename:join(Dir, "probe-link")) of
+            ok -> symlinks_supported;
+            {error, _} -> symlinks_unsupported
+        end
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+%% A user's `diff.relative=true` must not hide what is staged outside the
+%% project, nor make the project's own files look outside.
+commit_scope_ignores_diff_relative_config_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        git_in(binary_to_list(Top), ["config", "diff.relative", "true"]),
+        git_in(binary_to_list(Top), ["add", "other/outside.bt"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"src/counter.bt">>)),
+        ?assertMatch(
+            {error, #beamtalk_error{
+                kind = invalid_argument, details = #{paths := [<<"other/outside.bt">>]}
+            }},
+            beamtalk_git:git_commit(<<"project change">>)
         ),
-        %% Non-empty unified diff mentioning the file means the pathspec matched.
-        ?assertNotEqual(<<>>, Diff),
-        ?assertNotEqual(nomatch, binary:match(Diff, RelFile))
+        git_in(binary_to_list(Top), ["restore", "--staged", "other/outside.bt"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_commit(<<"project change">>))
     end).
 
-%% repo_toplevel/2 surfaces the structured not-a-git-repository error when the
-%% project dir is outside any git repo, rather than crashing (covers the
-%% not_a_repo_error branch end to end).
-repo_toplevel_outside_repo_errors_test() ->
+%% A staged outside path that is not UTF-8 still gives a refusal whose text is
+%% valid UTF-8 (the message is a String).
+commit_refusal_text_is_utf8_for_a_non_utf8_path_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        Name = <<"other/bad", 16#ff, ".bt">>,
+        case file:write_file(filename:join(binary_to_list(Top), Name), <<"x\n">>) of
+            ok ->
+                git_in(binary_to_list(Top), ["add", "--", binary_to_list(Name)]),
+                {error, #beamtalk_error{message = {beamtalk_string, Text}}} =
+                    beamtalk_git:git_commit(<<"project change">>),
+                ?assert(is_binary(unicode:characters_to_binary(Text)));
+            {error, _} ->
+                %% A file system that refuses the name (Windows, macOS).
+                ok
+        end
+    end).
+
+%% A commit from the workspace never carries a file outside the project: while
+%% one is staged it is refused, and once only project files are staged it runs.
+commit_refuses_changes_staged_outside_project_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        git_in(binary_to_list(Top), ["add", "other/outside.bt"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_stage(<<"src/counter.bt">>)),
+        {error, #beamtalk_error{kind = invalid_argument, message = Message}} =
+            beamtalk_git:git_commit(<<"project change">>),
+        ?assertNotEqual(
+            nomatch,
+            binary:match(iolist_to_binary(io_lib:format("~p", [Message])), <<"other/outside.bt">>)
+        ),
+        git_in(binary_to_list(Top), ["restore", "--staged", "other/outside.bt"]),
+        ?assertEqual({ok, nil}, beamtalk_git:git_commit(<<"project change">>)),
+        ?assertEqual({ok, [<<"other/outside.bt">>]}, changed_paths(Top))
+    end).
+
+%% The log lists the commits that touched the project, not the repository's.
+log_in_subdir_project_lists_project_commits_only_test() ->
+    with_subdir_project(fun(Top, _ProjectDir) ->
+        git_in(binary_to_list(Top), ["add", "other/outside.bt"]),
+        git_in(binary_to_list(Top), ["commit", "-q", "-m", "outside only"]),
+        {ok, Commits} = beamtalk_git:git_log(10),
+        ?assertEqual([<<"init">>], [maps:get(subject, C) || C <- Commits])
+    end).
+
+%% A project directory that git does not track yet is listed file by file, not
+%% as the one directory entry that names no file inside it.
+status_of_untracked_project_lists_its_files_test() ->
+    Top = make_temp_repo(),
+    try
+        ok = file:write_file(filename:join(Top, "seed.txt"), <<"x\n">>),
+        git_in(Top, ["add", "-A"]),
+        commit(Top),
+        ProjectDir = filename:join(Top, "newproj"),
+        ok = filelib:ensure_dir(filename:join(ProjectDir, "src/a.bt")),
+        ok = file:write_file(filename:join(ProjectDir, "src/a.bt"), <<"a\n">>),
+        with_workspace_meta(list_to_binary(ProjectDir), <<"git_untracked_proj">>, fun() ->
+            {ok, Status} = beamtalk_git:git_status(),
+            ?assertEqual([<<"src/a.bt">>], [maps:get(path, F) || F <- maps:get(files, Status)])
+        end)
+    after
+        beamtalk_test_fs:rm_rf(Top)
+    end.
+
+repo_prefix_outside_repo_errors_test() ->
     Dir = make_temp_dir(),
     try
         ?assertMatch(
             {error, _},
-            beamtalk_git:repo_toplevel(git_status, list_to_binary(Dir))
+            beamtalk_git:repo_prefix(git_status, list_to_binary(Dir))
         )
     after
         beamtalk_test_fs:rm_rf(Dir)
     end.
 
 %%% ============================================================================
-%%% Repo toplevel caching through beamtalk_workspace_meta
-%%%
-%%% These route real git ops through run_git/2 (which reads project_path from the
-%%% workspace_meta gen_server) to prove the toplevel is resolved once and cached,
-%%% with no behavioural regression (subdir status still correct).
+%%% Project prefix caching through beamtalk_workspace_meta
 %%% ============================================================================
 
-%% A git op populates the per-project-path toplevel cache and subsequent ops
-%% reuse it, while status still reports the modified subdir file under its
-%% repo-root-relative path.
-git_status_populates_toplevel_cache_test() ->
-    with_subdir_repo(fun(Top, ProjectDir, RelFile) ->
-        stop_meta_if_running(),
-        {ok, Pid} = beamtalk_workspace_meta:start_link(#{
-            workspace_id => <<"git_cache_test">>,
-            project_path => ProjectDir,
-            created_at => erlang:system_time(second),
-            mode => run
-        }),
-        try
-            %% Cold cache: nothing stored for this project path yet.
-            ?assertEqual(miss, beamtalk_workspace_meta:get_git_toplevel(ProjectDir)),
-
-            %% First status resolves + caches the toplevel and still lists the
-            %% modified file under its repo-root-relative path.
+%% A git op resolves the project's prefix once and caches it per project path;
+%% a second op reuses it and behaves the same.
+git_status_populates_prefix_cache_test() ->
+    with_subdir_repo(fun(_Top, ProjectDir, _RelFile) ->
+        with_workspace_meta(ProjectDir, <<"git_cache_test">>, fun() ->
+            {ok, Root} = beamtalk_repl_paths:project_root(),
+            ?assertEqual(miss, beamtalk_workspace_meta:get_git_prefix(Root)),
             {ok, Status1} = beamtalk_git:git_status(),
-            Paths1 = [maps:get(path, F) || F <- maps:get(files, Status1)],
-            ?assert(lists:member(RelFile, Paths1)),
-
-            %% Barrier: a synchronous call flushes the set_git_toplevel cast that
-            %% run_git/2 emitted (sent before this call from the same process).
-            {ok, _} = beamtalk_workspace_meta:get_metadata(),
-
-            %% The cache now holds the resolved repo toplevel.
             ?assertEqual(
-                {ok, canonical(Top)},
-                cache_canonical(beamtalk_workspace_meta:get_git_toplevel(ProjectDir))
+                [<<"src/counter.bt">>], [maps:get(path, F) || F <- maps:get(files, Status1)]
             ),
-
-            %% A second status reuses the cache and behaves identically.
-            {ok, Status2} = beamtalk_git:git_status(),
-            Paths2 = [maps:get(path, F) || F <- maps:get(files, Status2)],
-            ?assert(lists:member(RelFile, Paths2))
-        after
-            gen_server:stop(Pid)
-        end
+            %% Barrier: a synchronous call flushes the set_git_prefix cast.
+            {ok, _} = beamtalk_workspace_meta:get_metadata(),
+            ?assertEqual({ok, <<"sub/proj/">>}, beamtalk_workspace_meta:get_git_prefix(Root)),
+            ?assertEqual({ok, Status1}, beamtalk_git:git_status())
+        end)
     end).
 
 stop_meta_if_running() ->
@@ -645,17 +934,12 @@ stop_meta_if_running() ->
             beamtalk_test_wait:dead(Pid)
     end.
 
-%% Canonicalise the toplevel inside an {ok, _} cache result so it compares equal
-%% to canonical(Top) across symlinked temp dirs (macOS /tmp → /private/tmp).
-cache_canonical({ok, Top}) -> {ok, canonical(Top)};
-cache_canonical(Other) -> Other.
-
 %%% ============================================================================
 %%% Public API via workspace_meta — full-stack integration
 %%%
 %%% git_diff/1, git_log/1, git_stage/1, git_unstage/1, git_commit/1, and
-%%% git_revert_file/1 all route through run_git/2, which calls project_dir/0 →
-%%% cached_repo_toplevel/2 → repo_toplevel/2 → run_git_in/3. The tests above
+%%% git_revert_file/1 all route through with_project/2, which calls project_dir/0
+%%% → cached_repo_prefix/2 → repo_prefix/2, then run_git_in/3. The tests above
 %%% either exercise argument-validation guards (bad types) or call run_git_in
 %%% directly, leaving the full stack uncovered for these six functions.
 %%% ============================================================================
@@ -766,26 +1050,6 @@ git_revert_file_discards_change_test() ->
 %%% Helpers
 %%% ============================================================================
 
-%% Resolve symlinks so macOS `/tmp` → `/private/tmp` compares equal to the path
-%% `git rev-parse --show-toplevel` reports. `pwd -P` follows every symlink.
-canonical(Path) when is_binary(Path) ->
-    list_to_binary(canonical(binary_to_list(Path)));
-canonical(Path) ->
-    case os:type() of
-        {win32, _} ->
-            %% `Path` may carry a short (8.3) name segment inherited from a
-            %% GHA Windows runner's %TEMP% (e.g. `RUNNER~1` for the
-            %% `runneradmin` account), while `git rev-parse --show-toplevel`
-            %% always resolves such segments to their long-name form.
-            %% nativename/1 alone can't undo that, so route every path
-            %% through the same `--show-toplevel` resolution the code under
-            %% test uses -- every call site here passes a repo (sub)dir, so
-            %% this is a no-op re-resolution rather than a different path.
-            string:trim(os:cmd("git -C " ++ shell_quote(Path) ++ " rev-parse --show-toplevel"));
-        _ ->
-            string:trim(os:cmd("cd " ++ shell_quote(Path) ++ " && pwd -P"))
-    end.
-
 %% Create a throwaway git repo with a committed file inside a *subdirectory*
 %% project, modify that file, run Fun(Toplevel, ProjectDir, RepoRelFile), then
 %% clean up. RepoRelFile is the path as `git status` reports it (repo-root
@@ -808,6 +1072,49 @@ with_subdir_repo(Fun) ->
     after
         beamtalk_test_fs:rm_rf(Top)
     end.
+
+%% A repo with a project at `sub/proj` and a tree outside it at `other/`, each
+%% with a committed file that is now modified, plus an untracked project file
+%% and an unchanged one, and the workspace's project root set to `sub/proj`.
+%% Runs Fun(Toplevel, ProjectDir).
+with_subdir_project(Fun) ->
+    Top = make_temp_repo(),
+    try
+        Write = fun(Rel, Bin) ->
+            ok = filelib:ensure_dir(filename:join(Top, Rel)),
+            ok = file:write_file(filename:join(Top, Rel), Bin)
+        end,
+        Write("sub/proj/src/counter.bt", <<"original\n">>),
+        Write("sub/proj/src/unchanged.bt", <<"same\n">>),
+        Write("other/outside.bt", <<"original\n">>),
+        git_in(Top, ["add", "-A"]),
+        commit(Top),
+        Write("sub/proj/src/counter.bt", <<"modified\n">>),
+        Write("sub/proj/src/fresh.bt", <<"new\n">>),
+        Write("other/outside.bt", <<"modified\n">>),
+        Write("other/untracked.bt", <<"new\n">>),
+        ProjectDir = list_to_binary(filename:join(Top, "sub/proj")),
+        with_workspace_meta(ProjectDir, <<"git_subdir_project">>, fun() ->
+            Fun(list_to_binary(Top), ProjectDir)
+        end)
+    after
+        beamtalk_test_fs:rm_rf(Top)
+    end.
+
+%% Repository-relative paths staged in the index (setup-side check, not the
+%% code under test).
+staged_paths(Top) ->
+    {ok, Out, 0} = beamtalk_git:run_git_in(
+        git_status, [<<"diff">>, <<"--cached">>, <<"--name-only">>, <<"-z">>], Top
+    ),
+    {ok, [P || P <- binary:split(Out, <<0>>, [global]), P =/= <<>>]}.
+
+%% Repository-relative paths of tracked files with a working-tree change.
+changed_paths(Top) ->
+    {ok, Out, 0} = beamtalk_git:run_git_in(
+        git_status, [<<"diff">>, <<"--name-only">>, <<"-z">>], Top
+    ),
+    {ok, [P || P <- binary:split(Out, <<0>>, [global]), P =/= <<>>]}.
 
 %% Start beamtalk_workspace_meta with ProjectPath as the project path, run Fun(),
 %% then stop the gen_server regardless of outcome. WorkspaceId distinguishes
@@ -866,6 +1173,11 @@ make_temp_repo() ->
     git_in(Dir, ["config", "user.email", "test@example.com"]),
     git_in(Dir, ["config", "user.name", "Test"]),
     git_in(Dir, ["config", "commit.gpgsign", "false"]),
+    %% Git for Windows' system config sets core.autocrlf=true, which checks text
+    %% out with CRLF; pin LF so every platform writes the bytes a test committed
+    %% (BT-5746). `revert_follows_the_repos_line_ending_policy_test` covers
+    %% autocrlf=true.
+    git_in(Dir, ["config", "core.autocrlf", "false"]),
     Dir.
 
 commit(Dir) ->

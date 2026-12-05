@@ -13,8 +13,9 @@
 use std::collections::HashMap;
 
 use crate::ast::{Module, TypeAnnotation};
-use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::string_utils::intersection_parts;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
@@ -89,30 +90,27 @@ impl TypeChecker {
         // Instance-side receivers resolve against instance methods;
         // Meta (class object) receivers against class-side methods.
         let sel_name = selector.name();
-        let param_types: Option<Vec<Option<String>>> = match self.type_map.get(receiver.span()) {
-            Some(InferredType::Known { class_name, .. }) => hierarchy
-                .find_method(class_name, &sel_name)
-                .map(|m| Self::param_type_strings(&m.param_types)),
-            Some(InferredType::Meta { class_name, .. }) => hierarchy
-                .find_class_method(class_name, &sel_name)
-                .map(|m| Self::param_type_strings(&m.param_types)),
-            // ADR 0144: a `P class` receiver's parameters come
-            // from `P`'s matching `class` requirement.
-            Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
-                .get(protocol_name)
-                .and_then(|info| {
-                    info.all_class_requirements(protocol_registry)
-                        .into_iter()
-                        .find(|req| req.selector == sel_name)
-                })
-                .map(|req| {
-                    req.param_types
-                        .iter()
-                        .map(|t| t.as_ref().map(ToString::to_string))
-                        .collect()
-                }),
-            _ => None,
-        };
+        let param_types: Option<Vec<Option<DeclaredType>>> =
+            match self.type_map.get(receiver.span()) {
+                Some(InferredType::Known { class_name, .. }) => hierarchy
+                    .find_method(class_name, &sel_name)
+                    .map(|m| m.param_types.clone()),
+                Some(InferredType::Meta { class_name, .. }) => hierarchy
+                    .find_class_method(class_name, &sel_name)
+                    .map(|m| m.param_types.clone()),
+                // ADR 0144: a `P class` receiver's parameters come
+                // from `P`'s matching `class` requirement.
+                Some(InferredType::ProtocolMeta { protocol_name, .. }) => protocol_registry
+                    .get(protocol_name)
+                    .and_then(|info| info.find_class_requirement(&sel_name))
+                    .map(|req| {
+                        req.param_types
+                            .iter()
+                            .map(|t| t.as_deref().map(DeclaredType::parse))
+                            .collect()
+                    }),
+                _ => None,
+            };
         if let Some(param_types) = param_types {
             for (i, arg) in arguments.iter().enumerate() {
                 if let Some(Some(expected_ty)) = param_types.get(i) {
@@ -120,40 +118,34 @@ impl TypeChecker {
                         continue;
                     };
                     let arg_type = arg_type.clone();
-                    // `split_intersection_type_string` / `is_protocol_type`
-                    // / `check_protocol_argument_conformance` key
-                    // protocol/hierarchy lookups by name string, not a
-                    // resolved `InferredType` — `Display` renders the
-                    // same text `type_name()` used to (byte-identical,
-                    // see `DeclaredType`'s doc), so this is a pure
-                    // representation swap, not a behaviour change.
-                    //
-                    // ADR 0068 §Protocol Composition / ADR 0102
-                    // §1/§3: a parameter declared
-                    // `:: P1 & P2` requires conformance to
-                    // *every* protocol part. The rendered form is
-                    // `"P1 & P2"`; split it and check each protocol
-                    // part independently instead of treating the
-                    // whole compound string as one (unregistered)
-                    // name.
-                    let expected_ty = expected_ty.clone();
-                    if let Some(parts) = Self::split_intersection_type_string(&expected_ty) {
-                        for part in parts {
-                            if Self::is_protocol_type(part, hierarchy, protocol_registry) {
-                                self.check_protocol_argument_conformance(
-                                    &arg_type,
-                                    part,
-                                    send.span,
-                                    hierarchy,
-                                    protocol_registry,
-                                );
-                            }
-                        }
-                    } else if Self::is_protocol_type(&expected_ty, hierarchy, protocol_registry) {
+                    // ADR 0068 §Protocol Composition / ADR 0102 §1/§3: a
+                    // parameter declared `:: P1 & P2` requires conformance
+                    // to *every* protocol operand. Each operand is resolved
+                    // through its alias (chain) first, so `Animal & Noisy`
+                    // with `type Noisy = Barker` checks `Barker` (BT-5364),
+                    // and an alias to an intersection (`type Pet = Animal &
+                    // Barker`) is split the same way (BT-5360). A union
+                    // parameter, or an intersection with a union operand
+                    // (which distributes), is judged by the argument check
+                    // instead (`union_accepts`, BT-5363), which also reports
+                    // the protocol operands itself when it reaches no verdict
+                    // (`check_distributed_protocols`).
+                    if self.intersection_has_union_operand(expected_ty, &mut Vec::new()) {
+                        continue;
+                    }
+                    let mut protocols = Vec::new();
+                    self.protocol_operands(
+                        expected_ty,
+                        hierarchy,
+                        protocol_registry,
+                        &mut Vec::new(),
+                        &mut protocols,
+                    );
+                    for protocol in protocols {
                         self.check_protocol_argument_conformance(
                             &arg_type,
-                            &expected_ty,
-                            send.span,
+                            &protocol,
+                            arg.span(),
                             hierarchy,
                             protocol_registry,
                         );
@@ -163,15 +155,61 @@ impl TypeChecker {
         }
     }
 
-    /// A method's declared parameter types rendered as the name strings the
-    /// protocol checks key on (`None` = unannotated).
-    fn param_type_strings(
-        param_types: &[Option<crate::semantic_analysis::class_hierarchy::DeclaredType>],
-    ) -> Vec<Option<String>> {
-        param_types
-            .iter()
-            .map(|t| t.as_ref().map(ToString::to_string))
-            .collect()
+    /// The protocols a value of the declared type `declared` must conform
+    /// to, rendered as the names the conformance check keys on: `declared`
+    /// itself when it names a protocol, or each protocol operand of an
+    /// intersection (spelled, or rendered into one name), with every alias
+    /// (chain) expanded first, at any depth. Records the aliases it expands.
+    /// A union contributes none. `path` holds the aliases being expanded: an
+    /// alias cycle is a reported compile error, and stopping at a repeat
+    /// keeps this walk linear on one.
+    pub(super) fn protocol_operands(
+        &mut self,
+        declared: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+        path: &mut Vec<EcoString>,
+        out: &mut Vec<String>,
+    ) {
+        match declared {
+            DeclaredType::Intersection { left, right } => {
+                self.protocol_operands(left, hierarchy, protocol_registry, path, out);
+                self.protocol_operands(right, hierarchy, protocol_registry, path, out);
+            }
+            DeclaredType::Union(_) => {}
+            DeclaredType::Simple(name) if path.contains(name) => {}
+            other => {
+                if let DeclaredType::Simple(name) = other
+                    && let Some(expansion) = self.alias_expansion(name)
+                {
+                    path.push(name.clone());
+                    self.protocol_operands(&expansion, hierarchy, protocol_registry, path, out);
+                    path.pop();
+                    return;
+                }
+                // A rendered `A & B` held as one leaf, which
+                // `DeclaredType::parse` (BEAM metadata, protocol requirements)
+                // has no grammar for; it may even read `F(A) & G(B)` as one
+                // generic.
+                let name = other.to_string();
+                let parts = intersection_parts(&name);
+                if parts.len() > 1 {
+                    for part in parts {
+                        self.protocol_operands(
+                            &DeclaredType::parse(part),
+                            hierarchy,
+                            protocol_registry,
+                            path,
+                            out,
+                        );
+                    }
+                } else if Self::is_protocol_type(&name, hierarchy, protocol_registry)
+                    && !out.contains(&name)
+                {
+                    out.push(name);
+                }
+            }
+        }
     }
 
     /// Records every alias name a protocol's declared method signatures
@@ -248,18 +286,20 @@ impl TypeChecker {
                 if let Some(ref ann) = state_decl.type_annotation {
                     self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
                 }
+                // BT-5343: block parameters and local annotations inside the
+                // default expression.
+                if let Some(ref default) = state_decl.default_value {
+                    self.check_bounds_in_expression_annotations(
+                        default,
+                        hierarchy,
+                        protocol_registry,
+                    );
+                }
             }
 
             // Check method parameter and return type annotations
             for method in class.methods.iter().chain(class.class_methods.iter()) {
-                for param in &method.parameters {
-                    if let Some(ref ann) = param.type_annotation {
-                        self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
-                    }
-                }
-                if let Some(ref ann) = method.return_type {
-                    self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
-                }
+                self.check_bounds_in_method(method, hierarchy, protocol_registry);
             }
 
             // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`)
@@ -268,17 +308,106 @@ impl TypeChecker {
             }
         }
 
-        // Check standalone method definitions
-        for standalone in &module.method_definitions {
-            for param in &standalone.method.parameters {
-                if let Some(ref ann) = param.type_annotation {
+        // Protocol required-method signatures (instance and class side)
+        // (BT-5345): `take: b :: Boxed(X) -> Boxed(Y)` is an annotation site
+        // like a class method's.
+        for protocol in &module.protocols {
+            for sig in protocol
+                .method_signatures
+                .iter()
+                .chain(protocol.class_method_signatures.iter())
+            {
+                for param in &sig.parameters {
+                    if let Some(ref ann) = param.type_annotation {
+                        self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                    }
+                }
+                if let Some(ref ann) = sig.return_type {
                     self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
                 }
             }
-            if let Some(ref ann) = standalone.method.return_type {
+        }
+
+        // Provided methods no class carries a copy of (a protocol-only file, or
+        // every user drops or overrides them): the flattener never splices them
+        // into a class, so they would otherwise go unchecked.
+        for method in module.unused_protocol_provided_methods() {
+            self.check_bounds_in_method(method, hierarchy, protocol_registry);
+        }
+
+        // Top-level script / REPL statements (`b :: Boxed(X) := ...`, typed
+        // block parameters)
+        self.check_bounds_in_body_annotations(&module.expressions, hierarchy, protocol_registry);
+
+        // Check standalone method definitions
+        for standalone in &module.method_definitions {
+            self.check_bounds_in_method(&standalone.method, hierarchy, protocol_registry);
+        }
+    }
+
+    /// Check bounds on a method's parameter and return annotations and on the
+    /// annotations in its body. The one place this per-method rule lives.
+    fn check_bounds_in_method(
+        &mut self,
+        method: &crate::ast::MethodDefinition,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+    ) {
+        for param in &method.parameters {
+            if let Some(ref ann) = param.type_annotation {
                 self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
             }
         }
+        if let Some(ref ann) = method.return_type {
+            self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+        }
+        self.check_bounds_in_body_annotations(&method.body, hierarchy, protocol_registry);
+    }
+
+    /// Check bounds on local-variable annotations (`b :: Boxed(X) := …`) in a
+    /// method body, including those in nested blocks (BT-5333).
+    fn check_bounds_in_body_annotations(
+        &mut self,
+        body: &[crate::ast::ExpressionStatement],
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+    ) {
+        for statement in body {
+            self.check_bounds_in_expression_annotations(
+                &statement.expression,
+                hierarchy,
+                protocol_registry,
+            );
+        }
+    }
+
+    /// Check bounds on every assignment annotation and typed block parameter
+    /// in one expression tree (BT-5333, BT-5343). Typed pattern bindings
+    /// (`b :: T`) name a bare class — type arguments there are a parse error
+    /// (ADR 0107) — so patterns carry nothing to check; match-arm bodies are
+    /// ordinary expression children.
+    fn check_bounds_in_expression_annotations(
+        &mut self,
+        expr: &crate::ast::Expression,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+    ) {
+        crate::ast_walker::walk_expression(expr, &mut |e| match e {
+            crate::ast::Expression::Assignment {
+                type_annotation: Some(ann),
+                ..
+            } => {
+                self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+            }
+            crate::ast::Expression::Block(block) => {
+                for param in &block.parameters {
+                    if let Some(ann) = &param.type_annotation {
+                        self.check_bounds_in_type_annotation(ann, hierarchy, protocol_registry);
+                    }
+                }
+            }
+            _ => {}
+        });
     }
 
     /// Check type parameter bounds within a single type annotation.
@@ -384,9 +513,6 @@ impl TypeChecker {
                 for ty in types {
                     self.check_bounds_in_type_annotation(ty, hierarchy, protocol_registry);
                 }
-            }
-            TypeAnnotation::FalseOr { inner, .. } => {
-                self.check_bounds_in_type_annotation(inner, hierarchy, protocol_registry);
             }
             TypeAnnotation::Difference { base, excluded, .. } => {
                 self.check_bounds_in_type_annotation(base, hierarchy, protocol_registry);
@@ -617,63 +743,71 @@ impl TypeChecker {
                         {
                             continue;
                         }
-                        // `type_string_references_class_param` /
-                        // `is_assignable_to_with_variance` below are
-                        // string-level helpers (`DeclaredType`
-                        // is out of scope here) — render the structured type once
-                        // at this boundary (byte-identical to the
-                        // old stored string) and keep them
-                        // unchanged; `resolve_type_param` itself
-                        // takes the structured `DeclaredType`
-                        // directly.
-                        let expected_declared_str: EcoString = expected_declared.to_string().into();
-                        let substituted_expected;
-                        let expected_ty = if !class_subst.is_empty()
-                            && TypeChecker::type_string_references_class_param(
-                                &expected_declared_str,
-                                &class_subst,
-                            ) {
-                            substituted_expected = TypeChecker::resolve_type_param(
-                                expected_declared,
-                                &class_subst,
-                                &HashMap::new(),
-                                hierarchy,
-                            )
-                            .display_name();
-                            &substituted_expected
-                        } else {
-                            &expected_declared_str
-                        };
-                        // Only check when expected type is generic
-                        if expected_ty.contains('(')
-                            && let Some(arg_type) = self.type_map.get(arg.span())
-                            && let InferredType::Known { type_args, .. } = arg_type
-                            && !type_args.is_empty()
-                        {
-                            let arg_str = arg_type.display_annotation();
-                            if !Self::is_assignable_to_with_variance(
-                                &arg_str,
-                                expected_ty,
-                                hierarchy,
-                                protocol_registry,
-                            ) {
-                                let param_pos = i + 1;
-                                // Render `UndefinedObject` as `Nil` in user-facing messages.
-                                let expected_display =
-                                    InferredType::class_name_for_diagnostic(expected_ty.as_str());
-                                let arg_display =
-                                    InferredType::class_name_for_diagnostic(arg_str.as_str());
-                                let message = format!(
-                                    "Argument {param_pos} of '{sel_name}' on {class_name} expects {expected_display}, got {arg_display}"
-                                );
-                                let hint = format!(
-                                    "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
-                                );
-                                self.diagnostics.push(
-                                    Diagnostic::warning(message, send.span)
-                                        .with_category(DiagnosticCategory::Type)
-                                        .with_hint(hint),
-                                );
+                        // ADR 0102: a value of `A & B` is a value of each
+                        // operand, so each generic operand is checked on its
+                        // own; the whole `A(X) & P` rendering is no generic
+                        // type the variance rule can compare (BT-5360).
+                        for expected_declared in expected_declared.intersection_operands() {
+                            // `type_string_references_class_param` /
+                            // `is_assignable_to_with_variance` below are
+                            // string-level helpers (`DeclaredType`
+                            // is out of scope here) — render the structured type once
+                            // at this boundary (byte-identical to the
+                            // old stored string) and keep them
+                            // unchanged; `resolve_type_param` itself
+                            // takes the structured `DeclaredType`
+                            // directly.
+                            let expected_declared_str: EcoString =
+                                expected_declared.to_string().into();
+                            let substituted_expected;
+                            let expected_ty = if !class_subst.is_empty()
+                                && TypeChecker::type_string_references_class_param(
+                                    &expected_declared_str,
+                                    &class_subst,
+                                ) {
+                                substituted_expected = TypeChecker::resolve_type_param(
+                                    expected_declared,
+                                    &class_subst,
+                                    &HashMap::new(),
+                                    hierarchy,
+                                )
+                                .display_name();
+                                &substituted_expected
+                            } else {
+                                &expected_declared_str
+                            };
+                            // Only check when expected type is generic
+                            if expected_ty.contains('(')
+                                && let Some(arg_type) = self.type_map.get(arg.span())
+                                && let InferredType::Known { type_args, .. } = arg_type
+                                && !type_args.is_empty()
+                            {
+                                let arg_str = arg_type.display_annotation();
+                                if !Self::is_assignable_to_with_variance(
+                                    &arg_str,
+                                    expected_ty,
+                                    hierarchy,
+                                    protocol_registry,
+                                ) {
+                                    let param_pos = i + 1;
+                                    // Render `UndefinedObject` as `Nil` in user-facing messages.
+                                    let expected_display = InferredType::class_name_for_diagnostic(
+                                        expected_ty.as_str(),
+                                    );
+                                    let arg_display =
+                                        InferredType::class_name_for_diagnostic(arg_str.as_str());
+                                    let message = format!(
+                                        "Argument {param_pos} of '{sel_name}' on {class_name} expects {expected_display}, got {arg_display}"
+                                    );
+                                    let hint = format!(
+                                        "Type arguments are not compatible: expected {expected_display}, got {arg_display}"
+                                    );
+                                    self.diagnostics.push(
+                                        Diagnostic::warning(message, arg.span())
+                                            .with_category(DiagnosticCategory::Type)
+                                            .with_hint(hint),
+                                    );
+                                }
                             }
                         }
                     }

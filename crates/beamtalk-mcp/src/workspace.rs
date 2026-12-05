@@ -663,12 +663,11 @@ mod tests {
                     if let Some(Ok(Message::Text(body))) = ws.next().await {
                         let req: serde_json::Value =
                             serde_json::from_str(&body).unwrap_or_default();
-                        let challenge = req["challenge"].as_str().unwrap_or_default();
-                        let proof = beamtalk_repl_protocol::handshake::identity_proof(
-                            FAKE_NONCE, challenge,
-                        );
-                        let reply = serde_json::json!({"type": "identity", "proof": proof});
-                        let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                        if let Some(reply) =
+                            beamtalk_repl_protocol::test_ports::identity_reply_to(&req, FAKE_NONCE)
+                        {
+                            let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                        }
                     }
                 });
             }

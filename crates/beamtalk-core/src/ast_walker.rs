@@ -89,7 +89,7 @@ where
 }
 
 /// Calls `f` once for every root expression in the module: top-level
-/// statements, every method body statement, every state and class-variable
+/// statements, every method body statement, every state
 /// default (BT-5026), and the bodies of protocol provided methods that no
 /// class carries a copy of.
 ///
@@ -121,10 +121,10 @@ where
 /// Returns `true` if `expr`'s tree contains an [`Expression::Block`] literal
 /// anywhere (descending into nested blocks, like [`walk_expression`]).
 ///
-/// Shared by `beamtalk-core`'s `@expect` target check (a plausibly-lint-only
-/// `@expect dead_assignment` target is one that holds a block) and
-/// `beamtalk-codegen`'s class-variable send commit rule (a send whose
-/// arguments build a closure must keep committing, BT-3690).
+/// Used by `beamtalk-core`'s `@expect` target check (a plausibly-lint-only
+/// `@expect dead_assignment` target is one that holds a block).
+/// `beamtalk-codegen`'s class-variable send commit rule (BT-3690) used it too,
+/// until ADR 0153 removed class variables.
 #[must_use]
 pub fn expression_contains_block(expr: &Expression) -> bool {
     let mut found = false;
@@ -486,7 +486,6 @@ pub fn for_each_type_child<'a>(ty: &'a TypeAnnotation, f: &mut dyn FnMut(&'a Typ
         | TypeAnnotation::Generic {
             parameters: types, ..
         } => types.iter().for_each(f),
-        TypeAnnotation::FalseOr { inner, .. } => f(inner),
         TypeAnnotation::Difference { base, excluded, .. } => {
             f(base);
             f(excluded);
@@ -536,7 +535,6 @@ pub fn dismantle_type_annotation(ty: TypeAnnotation) {
             | TypeAnnotation::Generic {
                 parameters: types, ..
             } => stack.extend(types),
-            TypeAnnotation::FalseOr { inner, .. } => stack.push(*inner),
             TypeAnnotation::Difference { base, excluded, .. } => {
                 stack.push(*base);
                 stack.push(*excluded);
@@ -651,10 +649,15 @@ where
 {
     walk_expression(expr, &mut |e| {
         f(WalkNode::Expr(e));
-        if let Expression::Match { arms, .. } = e {
-            for arm in arms {
-                walk_pattern_nodes(&arm.pattern, f);
+        match e {
+            Expression::Match { arms, .. } => {
+                for arm in arms {
+                    walk_pattern_nodes(&arm.pattern, f);
+                }
             }
+            // `{a :: Integer, _} := t` names a class in its pattern (BT-5284).
+            Expression::DestructureAssignment { pattern, .. } => walk_pattern_nodes(pattern, f),
+            _ => {}
         }
     });
 }
@@ -920,7 +923,7 @@ where
             walk_expression(&stmt.expression, f);
         }
     });
-    // BT-5026: state / class-variable defaults and the provided-method bodies
+    // BT-5026: state defaults and the provided-method bodies
     // that have no flattened copy (`Module::unused_protocol_provided_methods`)
     // are not statement sequences of
     // `for_each_expr_seq`, but the validators built on this walker must see
@@ -1355,6 +1358,22 @@ mod tests {
         });
         assert_eq!(classes, ["Result", "Wrapper"]);
         assert!(exprs > 0, "expression nodes are still reported");
+    }
+
+    #[test]
+    fn walk_expression_and_patterns_reports_type_patterns_in_a_destructure() {
+        let module = parse_bt("Object subclass: C\n  f: x =>\n    {_, n :: Integer} := x\n    n\n");
+        let mut classes = Vec::new();
+        for_each_expr_seq(&module, |seq| {
+            for stmt in seq {
+                walk_expression_and_patterns(&stmt.expression, &mut |node| {
+                    if let WalkNode::Pattern(Pattern::Type { class, .. }) = node {
+                        classes.push(class.name.to_string());
+                    }
+                });
+            }
+        });
+        assert_eq!(classes, ["Integer"]);
     }
 
     // ── children_in_source_order / CursorBound ────────────────────────────

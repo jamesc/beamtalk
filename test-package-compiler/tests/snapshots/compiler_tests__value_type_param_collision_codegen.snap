@@ -17,8 +17,8 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
 
 
 'compute:'/2 = fun (Self, _seq0@1) ->
-    let _seq@2 = let _BinLeft@3 = _seq0@1 in let _BinRight@4 = 1 in case call 'erlang':'is_number'(_BinLeft@3) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@3, _BinRight@4) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@3, '+', [_BinRight@4]) <_BinOpNoMatch@5> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@5}) end in
-    let _BinLeft@6 = _seq0@1 in let _BinRight@7 = 2 in case call 'erlang':'is_number'(_BinLeft@6) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@6, _BinRight@7) <'false'> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@6, '*', [_BinRight@7]) <_BinOpNoMatch@8> when 'true' -> call 'erlang':'error'({'case_clause', _BinOpNoMatch@8}) end
+    let _seq@2 = let _BinLeft@3 = _seq0@1 in let _BinRight@4 = 1 in case call 'erlang':'is_number'(_BinLeft@3) of <'true'> when 'true' -> call 'erlang':'+'(_BinLeft@3, _BinRight@4) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@3, '+', [_BinRight@4]) end in
+    let _BinLeft@5 = _seq0@1 in let _BinRight@6 = 2 in case call 'erlang':'is_number'(_BinLeft@5) of <'true'> when 'true' -> call 'erlang':'*'(_BinLeft@5, _BinRight@6) <_> when 'true' -> call 'beamtalk_message_dispatch':'send'(_BinLeft@5, '*', [_BinRight@6]) end
 
 'dispatch'/3 = fun (Selector, Args, Self) ->
     case Selector of
@@ -64,10 +64,6 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
             call 'value_type_param_collision':'compute:'(Self, DispArg0)
         <_Other> when 'true' ->
             case Selector of
-                <'class'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'clearField:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'delegate'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'displayString'> when 'true' ->
@@ -75,14 +71,6 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
                 <'equals:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'error:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldAt:put:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'fieldNames'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'hasField:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'hash'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -104,13 +92,7 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'notNil'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'perform:withArguments:'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'printString'> when 'true' ->
-                    call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
-                <'respondsTo:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
                 <'show:'> when 'true' ->
                     call 'bt@stdlib@object':'dispatch'(Selector, Args, Self)
@@ -176,7 +158,6 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
             'classMethodSignatures' => ~{}~,
             'methodXref' => [~{'class_side' => 'false', 'selector' => 'compute:', 'line' => 1, 'sends' => [~{'selector' => '+', 'line' => 2, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~, ~{'selector' => '*', 'line' => 3, 'recv_kind' => 'other', 'recv_type' => 'dynamic'}~], 'references' => [], 'source_status' => 'indexed'}~],
             'stateVarXref' => [],
-            'classState' => ~{}~,
             'classDoc' => 'none',
             'methodDocs' => ~{}~,
             'classMethodDocs' => ~{}~,
@@ -199,7 +180,7 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
       'initialize_assigns' => [],
       'method_info' => ~{'compute:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'
@@ -236,7 +217,7 @@ module 'value_type_param_collision' ['new'/0, 'new'/1, 'compute:'/2, 'dispatch'/
       'initialize_assigns' => [],
       'method_info' => ~{'compute:' => ~{'arity' => 1, 'param_types' => ['none'], 'return_type' => 'none', 'is_sealed' => 'false', 'visibility' => 'public'}~}~,
       'class_method_info' => ~{}~,
-      'class_var_abi' => 3,
+      'module_abi' => 4,
       'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', 'spawn', 'spawnWith:', 'supervise', 'spawnAs:', 'spawnWith:as:', 'runAll', 'runAll:', 'run:', 'run:method:'],
       'defines_user_class_new1' => 'false',
       'defines_user_class_new0' => 'false'

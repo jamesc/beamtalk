@@ -418,18 +418,50 @@ impl TypeChecker {
         );
     }
 
-    /// Types the variables of a top-level map pattern `#{#k => v}` matched
-    /// against `scrutinee_ty` (a shape, or a union of shapes and `Nil`):
-    /// `v :: T` for a named key, `v :: Object` for an unnamed key of an open
-    /// shape. A pattern on a key every closed shape lacks can never match.
-    /// Any non-shape member leaves the variables as `bind_pattern_vars` set
-    /// them.
-    pub(super) fn bind_map_pattern_types(
-        &mut self,
-        pattern: &Pattern,
+    /// The value types a map pattern's `key` can bind, one per shape of
+    /// `split` that names it (`Object` for an open shape that does not).
+    fn shape_value_parts(split: &SplitReceiver<'_>, key: &str) -> Vec<InferredType> {
+        let mut parts = Vec::new();
+        for shape in &split.shapes {
+            match lookup(shape, key) {
+                Some(KeyLookup::Field(f)) => parts.push(f.value.clone()),
+                Some(KeyLookup::OpenUnnamed) => parts.push(object()),
+                _ => {}
+            }
+        }
+        parts
+    }
+
+    /// BT-5336: the type of the value at `key` in a map pattern matched
+    /// against `scrutinee_ty`, or `None` when the scrutinee is not purely
+    /// shapes (and `Nil`) or no shape names the key.
+    pub(super) fn map_pattern_value_type(
         scrutinee_ty: &InferredType,
-        env: &mut TypeEnv,
-    ) {
+        key: &str,
+    ) -> Option<InferredType> {
+        let split = SplitReceiver::of(scrutinee_ty)?;
+        if !split.others.is_empty() {
+            return None;
+        }
+        let parts = Self::shape_value_parts(&split, key);
+        (!parts.is_empty()).then(|| InferredType::union_of(&parts))
+    }
+
+    /// Whether `key` is absent from every value of `scrutinee_ty`: the type is
+    /// purely closed shapes (and `Nil`), and none of them names the key
+    /// (ADR 0155).
+    pub(super) fn map_key_always_absent(scrutinee_ty: &InferredType, key: &str) -> bool {
+        SplitReceiver::of(scrutinee_ty).is_some_and(|split| {
+            split.others.is_empty() && Self::shape_value_parts(&split, key).is_empty()
+        })
+    }
+
+    /// Warns on a map pattern `#{#k => v}` whose key no closed shape of
+    /// `scrutinee_ty` names (it can never match, or is always absent for an
+    /// optional key). Called once per `Pattern::Map` by `narrow_in_position`
+    /// at any depth (BT-5361), with `scrutinee_ty` the type at that position;
+    /// the same walk types the variables (BT-5351).
+    pub(super) fn warn_map_pattern_keys(&mut self, pattern: &Pattern, scrutinee_ty: &InferredType) {
         let Pattern::Map { pairs, .. } = pattern else {
             return;
         };
@@ -443,24 +475,16 @@ impl TypeChecker {
             let MapPatternKey::Symbol(key) = &pair.key else {
                 continue;
             };
-            let mut parts = Vec::new();
-            for shape in &split.shapes {
-                match lookup(shape, key) {
-                    Some(KeyLookup::Field(f)) => parts.push(f.value.clone()),
-                    Some(KeyLookup::OpenUnnamed) => parts.push(object()),
-                    _ => {}
-                }
-            }
+            let parts = Self::shape_value_parts(&split, key);
             if parts.is_empty() {
-                self.warn_key_not_in_shape(
-                    scrutinee_ty,
-                    &split,
-                    key,
-                    "This pattern can never match",
-                    pair.span,
-                );
-            } else if let Pattern::Variable(id) = &pair.value {
-                env.set_local(id.name.clone(), InferredType::union_of(&parts));
+                // ADR 0155: an optional key the shape does not name is always
+                // absent, so the pattern still matches and binds the default.
+                let consequence = if pair.is_optional() {
+                    "The key is always absent, so the pattern binds its default (or nil)"
+                } else {
+                    "This pattern can never match"
+                };
+                self.warn_key_not_in_shape(scrutinee_ty, &split, key, consequence, pair.span);
             }
         }
     }

@@ -99,6 +99,14 @@ pub struct WorkspaceConfig<'a> {
     pub root_package: Option<&'a str>,
     /// Hex dependency names whose OTP apps should be started before the project app.
     pub hex_dep_names: &'a [String],
+    /// Give a newly started node this process's whole environment, less the
+    /// variables that would change how it boots
+    /// ([`startup_command::is_node_boot_var`]), instead of the usual
+    /// allowlist. `beamtalk run .` sets it: the service is the user's own
+    /// program, configured the usual way (`PORT=8080 beamtalk run .`), as a
+    /// script run already is (BT-5389). Has no effect on a workspace that is
+    /// already running.
+    pub caller_env: bool,
 }
 
 /// Resolve a workspace ID from a project path and optional name.
@@ -652,7 +660,7 @@ mod tests {
         };
         save_workspace_metadata(&metadata).unwrap();
 
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let found = workspaces.iter().find(|w| w.workspace_id == ws.id);
         assert!(found.is_some(), "Should find the created workspace");
 
@@ -676,7 +684,7 @@ mod tests {
         // writes for a release node.
         fs::write(ws.dir().join("port"), "0\nsome-nonce").unwrap();
 
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let found = workspaces.iter().find(|w| w.workspace_id == ws.id);
         assert!(found.is_some(), "Should find the release node");
 
@@ -699,7 +707,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let _guard = crate::commands::test_support::BeamtalkHomeOverride::new(home.path());
         assert!(!home.path().join("workspaces").exists());
-        let workspaces = list_workspaces().expect("a missing workspaces dir is not an error");
+        let workspaces = list_workspaces()
+            .expect("a missing workspaces dir is not an error")
+            .workspaces;
         assert!(workspaces.is_empty(), "got {workspaces:?}");
     }
 
@@ -718,7 +728,7 @@ mod tests {
             save_workspace_metadata(&metadata).unwrap();
         }
 
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let ids: Vec<&str> = workspaces
             .iter()
             .filter(|w| w.workspace_id.starts_with("list_sort_"))
@@ -851,6 +861,10 @@ mod tests {
 
     #[test]
     fn test_find_workspace_by_project_path_returns_none() {
+        // BT-5272: reads the workspaces dir under `beamtalk_root_dir()`, so it
+        // must hold the shared hermetic home; unguarded, the dir another holder
+        // owns can be removed between `exists()` and `read_dir`.
+        let _home_guard = crate::commands::test_support::real_home_guard();
         let result = find_workspace_by_project_path(Path::new("/nonexistent/path/test")).unwrap();
         assert!(result.is_none());
     }
@@ -1061,20 +1075,23 @@ mod tests {
         panic!("{msg}");
     }
 
-    /// Assert that `list_workspaces` reports the given workspace as `Stopped`,
-    /// with retries to handle port `TIME_WAIT` races.
+    /// Assert that `list_workspaces` reports the given workspace with
+    /// `expected` status, with retries to handle port `TIME_WAIT` races.
     #[track_caller]
-    fn assert_workspace_stopped(workspace_id: &str) {
+    fn assert_workspace_status(workspace_id: &str, expected: WorkspaceStatus) {
+        let mut last = None;
         for _ in 0..10 {
-            let workspaces = list_workspaces().unwrap();
-            if let Some(found) = workspaces.iter().find(|w| w.workspace_id == workspace_id)
-                && found.status == WorkspaceStatus::Stopped
-            {
+            let workspaces = list_workspaces().unwrap().workspaces;
+            last = workspaces
+                .iter()
+                .find(|w| w.workspace_id == workspace_id)
+                .map(|w| w.status);
+            if last == Some(expected) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        panic!("Workspace '{workspace_id}' should be reported as Stopped");
+        panic!("Workspace '{workspace_id}' should be reported as {expected}, got {last:?}");
     }
 
     /// Default `WorkspaceConfig` for integration tests.
@@ -1090,6 +1107,7 @@ mod tests {
             otp_app_name: None,
             root_package: None,
             hex_dep_names: &[],
+            caller_env: false,
         }
     }
 
@@ -1178,7 +1196,7 @@ mod tests {
         caller_label: &str,
         mut start_fn: impl FnMut() -> miette::Result<T>,
     ) -> T {
-        let node_name = format!("beamtalk_workspace_{workspace_id}@localhost");
+        let node_name = beamtalk_workspace::workspace_node_name(workspace_id);
         let mut last_err = None;
         for attempt in 0..3_usize {
             if attempt > 0 {
@@ -1392,7 +1410,7 @@ mod tests {
         }
 
         // ── list_workspaces: includes this workspace as Running ───────────
-        let workspaces = list_workspaces().unwrap();
+        let workspaces = list_workspaces().unwrap().workspaces;
         let found = workspaces
             .iter()
             .find(|w| w.workspace_id == tw.id)
@@ -1530,6 +1548,7 @@ mod tests {
                         otp_app_name: None,
                         root_package: None,
                         hex_dep_names: &[],
+                        caller_env: false,
                     };
                     barrier.wait();
                     get_or_start_workspace(&project_path, Some(&tw_id), &paths, &[], &config)
@@ -1731,7 +1750,11 @@ mod tests {
     #[test]
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
-    fn test_list_workspaces_stale_cleanup_integration() {
+    fn test_list_workspaces_reports_killed_node_stale_until_pruned_integration() {
+        // BT-5401 (uat J10 "a killed workspace is reported differently from a
+        // cleanly stopped one"): a node killed with SIGKILL is `stale`, not
+        // `stopped`, in both `list` and `status`, every time it is asked;
+        // `prune` then removes it.
         // Use start_test_node for retry logic — WebSocket health check is
         // the most common transient failure cause.
         let (tw, node_info, _guard) = start_test_node("integ_list_stale");
@@ -1740,7 +1763,188 @@ mod tests {
         // _guard will also try to kill on drop; force_kill_process(ESRCH) is a no-op.
         kill_node_raw(&node_info);
 
-        assert_workspace_stopped(&tw.id);
+        assert_workspace_status(&tw.id, WorkspaceStatus::Stale);
+        // Asking again must not have turned the crash into `stopped`.
+        assert_workspace_status(&tw.id, WorkspaceStatus::Stale);
+        assert_eq!(
+            workspace_status(Some(&tw.id)).unwrap().status,
+            WorkspaceStatus::Stale
+        );
+
+        let report = prune_workspaces(false, Some(&tw.id), false).expect("prune");
+        assert_eq!(
+            report.removed,
+            vec![tw.id.clone()],
+            "prune removes a stale workspace: {report:?}"
+        );
+        assert!(
+            !list_workspaces()
+                .unwrap()
+                .workspaces
+                .iter()
+                .any(|w| w.workspace_id == tw.id),
+            "a pruned workspace is no longer listed"
+        );
+    }
+
+    #[test]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_create_straight_after_graceful_stop_integration() {
+        // BT-5398 (uat J10 "workspace create works straight after workspace
+        // stop"): `stop` used to return once the REPL port closed, while the
+        // node was still exiting and registered with epmd, so starting the
+        // same name again failed with a PID-file timeout.
+        let tw = TestWorkspace::new("integ_stop_restart");
+        let project_path = crate::commands::test_support::stable_project_dir();
+        let paths = beam_dirs_for_tests();
+        let config = test_workspace_config();
+
+        let (first, _, _) =
+            get_or_start_workspace_with_retry(&project_path, &tw.id, &paths, &config);
+        let _first_guard = NodeGuard::new(&first);
+
+        stop_workspace(Some(&tw.id), false).expect("graceful stop");
+        assert!(
+            !(beamtalk_workspace::pid_liveness::is_process_alive(first.pid)
+                && beamtalk_workspace::pid_liveness::still_same_process(
+                    first.pid,
+                    first.start_time
+                )),
+            "stop must not return while the node's process is alive"
+        );
+        assert!(
+            !beamtalk_workspace::epmd::is_registered(&first.node_name).unwrap(),
+            "stop must not return while epmd still holds the node name"
+        );
+        assert_workspace_status(&tw.id, WorkspaceStatus::Stopped);
+
+        // No pause, no retry wrapper: the uat repro is back-to-back commands.
+        let (second, started, _) =
+            get_or_start_workspace(&project_path, Some(&tw.id), &paths, &[], &config)
+                .expect("create straight after stop must succeed");
+        let _second_guard = NodeGuard::new(&second);
+        assert!(started, "a new node should have been started");
+    }
+
+    #[test]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_metadata_names_node_when_start_returns_integration() {
+        // BT-5422 (uat J7 "bin/server <workspace-id> attaches straight after
+        // beamtalk run . reports the workspace started"): `bin/server` reads
+        // `node_name` from metadata.json, which the node used to write only
+        // ~2s after the CLI had returned.
+        let tw = TestWorkspace::new("integ_meta_node_name");
+        let project_path = crate::commands::test_support::stable_project_dir();
+        let paths = beam_dirs_for_tests();
+        let config = test_workspace_config();
+
+        let (info, _, _) =
+            get_or_start_workspace_with_retry(&project_path, &tw.id, &paths, &config);
+        let _guard = NodeGuard::new(&info);
+
+        let raw = fs::read_to_string(tw.dir().join("metadata.json")).expect("metadata.json");
+        let json: serde_json::Value = serde_json::from_str(&raw).expect("valid JSON");
+        assert_eq!(
+            json.get("node_name").and_then(serde_json::Value::as_str),
+            Some(info.node_name.as_str()),
+            "metadata.json must name the node as soon as start returns: {raw}"
+        );
+    }
+
+    /// Run `body` with `ERL_EPMD_PORT` set for this process (and so for the
+    /// nodes it starts), then kill the private epmd it started and restore
+    /// the variable. Callers are `#[serial(workspace_integration)]` and
+    /// `test-integration` runs one test thread.
+    #[cfg(unix)]
+    fn with_private_epmd_port(body: impl FnOnce(u16)) {
+        // A port nothing listens on: bind an ephemeral one, then free it.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("pick a free port")
+            .port();
+        let previous = std::env::var_os("ERL_EPMD_PORT");
+        // SAFETY: serial integration test, single test thread (see doc).
+        unsafe { std::env::set_var("ERL_EPMD_PORT", port.to_string()) };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(port)));
+        let _ = std::process::Command::new("epmd")
+            .args(["-port", &port.to_string(), "-kill"])
+            .output();
+        // SAFETY: as above.
+        unsafe {
+            match previous {
+                Some(v) => std::env::set_var("ERL_EPMD_PORT", v),
+                None => std::env::remove_var("ERL_EPMD_PORT"),
+            }
+        }
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_detached_node_registers_with_erl_epmd_port_integration() {
+        // BT-5396: with ERL_EPMD_PORT set, the workspace node must register
+        // with that epmd, not the default one on 4369.
+        with_private_epmd_port(|port| {
+            let tw = TestWorkspace::new("integ_epmd_port");
+            let project_path = crate::commands::test_support::stable_project_dir();
+            let paths = beam_dirs_for_tests();
+            let config = test_workspace_config();
+            let (info, _, _) =
+                get_or_start_workspace_with_retry(&project_path, &tw.id, &paths, &config);
+            let _guard = NodeGuard::new(&info);
+
+            let short = info.node_name.split('@').next().unwrap();
+            let names = std::process::Command::new("epmd")
+                .args(["-port", &port.to_string(), "-names"])
+                .output()
+                .expect("run epmd -names");
+            let names = String::from_utf8_lossy(&names.stdout);
+            assert!(
+                names.contains(&format!("name {short} ")),
+                "node must register with the epmd on ERL_EPMD_PORT={port}; it lists: {names}"
+            );
+            stop_workspace(Some(&tw.id), false).expect("graceful stop");
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "integration test — requires Erlang/OTP runtime"]
+    #[serial(workspace_integration)]
+    fn test_same_name_under_another_home_reports_name_in_use_integration() {
+        // BT-5396: two homes, one epmd, one workspace name. The second start
+        // must say the node name is taken, not time out waiting for a PID file.
+        with_private_epmd_port(|_port| {
+            let id = format!("integ_dup_{}", std::process::id());
+            let project_path = crate::commands::test_support::stable_project_dir();
+            let paths = beam_dirs_for_tests();
+            let config = test_workspace_config();
+
+            let home_a = tempfile::TempDir::new().expect("tempdir");
+            let home_b = tempfile::TempDir::new().expect("tempdir");
+            let first = {
+                let _home = crate::commands::test_support::BeamtalkHomeOverride::new(home_a.path());
+                get_or_start_workspace_with_retry(&project_path, &id, &paths, &config).0
+            };
+            let _guard = NodeGuard::new(&first);
+
+            let _home = crate::commands::test_support::BeamtalkHomeOverride::new(home_b.path());
+            let started = std::time::Instant::now();
+            let err = get_or_start_workspace(&project_path, Some(&id), &paths, &[], &config)
+                .expect_err("a second node with the same name must not start");
+            let msg = err.to_string();
+            assert!(msg.contains("already in use"), "got: {msg}");
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(25),
+                "must not wait out the PID-file timeout"
+            );
+        });
     }
 
     #[test]

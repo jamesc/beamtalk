@@ -1,0 +1,286 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_class_lock_tests).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc "BT-5415: the per-class edit lock.".
+
+-include_lib("eunit/include/eunit.hrl").
+
+no_server_runs_the_fun_test() ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    ?assertEqual(undefined, whereis(beamtalk_workspace_class_lock)),
+    ?assertEqual(42, beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> 42 end)).
+
+lock_test_() ->
+    {foreach, fun start/0, fun stop/1, [
+        fun serialises_one_class/1,
+        fun waiters_are_served_in_order/1,
+        fun other_classes_do_not_wait/1,
+        fun is_reentrant/1,
+        fun dead_holder_releases/1,
+        fun raising_fun_releases/1,
+        fun nested_out_of_order_raises/1,
+        fun available_takes_only_in_order_keys/1,
+        fun discovered_widens_until_stable/1,
+        fun held_is_cleared_after/1
+    ]}.
+
+start() ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    {ok, Pid} = beamtalk_workspace_class_lock:start_link(),
+    unlink(Pid),
+    Pid.
+
+stop(Pid) ->
+    beamtalk_test_proc:stop(Pid).
+
+%% Many concurrent holders of one class never overlap.
+serialises_one_class(_) ->
+    fun() ->
+        Counter = atomics:new(2, []),
+        Self = self(),
+        Pids = [
+            spawn(fun() ->
+                beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() ->
+                    In = atomics:add_get(Counter, 1, 1),
+                    atomics:put(Counter, 2, max(In, atomics:get(Counter, 2))),
+                    erlang:yield(),
+                    atomics:sub(Counter, 1, 1)
+                end),
+                Self ! {done, self()}
+            end)
+         || _ <- lists:seq(1, 20)
+        ],
+        [
+            receive
+                {done, P} -> ok
+            after 5000 -> error(timeout)
+            end
+         || P <- Pids
+        ],
+        ?assertEqual(1, atomics:get(Counter, 2))
+    end.
+
+waiters_are_served_in_order(_) ->
+    fun() ->
+        Self = self(),
+        Holder = hold(<<"Foo">>),
+        Waiters = [
+            begin
+                W = spawn(fun() ->
+                    beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> Self ! {got, N} end)
+                end),
+                wait_queued(W),
+                W
+            end
+         || N <- lists:seq(1, 5)
+        ],
+        ?assertEqual(5, length(Waiters)),
+        Holder ! release,
+        Order = [
+            receive
+                {got, N} -> N
+            after 5000 -> error(timeout)
+            end
+         || _ <- lists:seq(1, 5)
+        ],
+        ?assertEqual([1, 2, 3, 4, 5], Order)
+    end.
+
+other_classes_do_not_wait(_) ->
+    fun() ->
+        Holder = hold(<<"Foo">>),
+        ?assertEqual(ok, beamtalk_workspace_class_lock:with_class(<<"Bar">>, fun() -> ok end)),
+        Holder ! release
+    end.
+
+is_reentrant(_) ->
+    fun() ->
+        ?assertEqual(
+            inner,
+            beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() ->
+                %% `Foo` is held already; `Zed` sorts after it (BT-5724 order).
+                beamtalk_workspace_class_lock:with_classes(['Foo', <<"Zed">>], fun() -> inner end)
+            end)
+        ),
+        %% Fully released: another process gets it at once.
+        ?assertEqual(ok, in_other_process(<<"Foo">>)),
+        ?assertEqual(ok, in_other_process(<<"Zed">>))
+    end.
+
+dead_holder_releases(_) ->
+    fun() ->
+        Holder = hold(<<"Foo">>),
+        exit(Holder, kill),
+        ?assertEqual(ok, in_other_process(<<"Foo">>))
+    end.
+
+raising_fun_releases(_) ->
+    fun() ->
+        ?assertError(
+            boom,
+            beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> error(boom) end)
+        ),
+        ?assertEqual(ok, in_other_process(<<"Foo">>))
+    end.
+
+%%% Helpers
+
+%% A process holding `Class` until it is sent `release`.
+hold(Class) ->
+    Self = self(),
+    Pid = spawn(fun() ->
+        beamtalk_workspace_class_lock:with_class(Class, fun() ->
+            Self ! {holding, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {holding, Pid} -> Pid
+    after 5000 -> error(holder_timeout)
+    end.
+
+%% Wait until `Pid` is blocked in its acquire call (queued behind the holder).
+wait_queued(Pid) ->
+    wait_queued(Pid, 200).
+
+wait_queued(_Pid, 0) ->
+    error(not_queued);
+wait_queued(Pid, N) ->
+    case erlang:process_info(Pid, current_function) of
+        {current_function, {gen, do_call, 4}} ->
+            ok;
+        _ ->
+            erlang:yield(),
+            %% sleep: polling until the waiter's acquire call is in flight
+            timer:sleep(5),
+            wait_queued(Pid, N - 1)
+    end.
+
+in_other_process(Class) ->
+    Self = self(),
+    _ = spawn(fun() ->
+        Self ! {other, beamtalk_workspace_class_lock:with_class(Class, fun() -> ok end)}
+    end),
+    receive
+        {other, R} -> R
+    after 5000 -> timeout
+    end.
+
+%%% BT-5724: canonical lock order, chokepoint locks, keys found under the lock.
+
+%% A holder may take more keys only if they all sort after what it holds:
+%% anything else could deadlock against another holder, so it raises.
+nested_out_of_order_raises(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            ?assertEqual(
+                ok,
+                beamtalk_workspace_class_lock:with_classes([<<"M">>, <<"Z">>], fun() -> ok end)
+            ),
+            ?assertError(
+                {class_lock_order, [<<"A">>], [<<"M">>]},
+                beamtalk_workspace_class_lock:with_classes([<<"A">>], fun() -> ok end)
+            )
+        end)
+    end.
+
+%% `with_available/2` never runs a key unlocked: an in-order key is waited for,
+%% an out-of-order one is taken if free, and raises if another holder has it
+%% (waiting could deadlock).
+available_takes_only_in_order_keys(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_available([<<"B">>, <<"A">>], fun() ->
+            ?assertEqual([<<"A">>, <<"B">>], beamtalk_workspace_class_lock:held())
+        end),
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            beamtalk_workspace_class_lock:with_available([<<"A">>, <<"Z">>], fun() ->
+                ?assertEqual(
+                    [<<"A">>, <<"M">>, <<"Z">>], beamtalk_workspace_class_lock:held()
+                )
+            end),
+            ?assertEqual([<<"M">>], beamtalk_workspace_class_lock:held())
+        end),
+        Holder = hold(<<"A">>),
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            ?assertError(
+                {class_lock_busy, <<"A">>},
+                beamtalk_workspace_class_lock:with_available([<<"A">>], fun() -> ran end)
+            )
+        end),
+        exit(Holder, kill)
+    end.
+
+%% The key set is re-discovered under the lock and widened until stable; the
+%% final set is what `Fun` sees and holds.
+discovered_widens_until_stable(_) ->
+    fun() ->
+        Calls = counters:new(1, []),
+        Discover = fun() ->
+            counters:add(Calls, 1, 1),
+            case counters:get(Calls, 1) of
+                1 -> [<<"P">>];
+                _ -> [<<"P">>, <<"U1">>]
+            end
+        end,
+        Result = beamtalk_workspace_class_lock:with_discovered(Discover, fun(Keys) ->
+            {Keys, beamtalk_workspace_class_lock:held()}
+        end),
+        ?assertEqual({[<<"P">>, <<"U1">>], [<<"P">>, <<"U1">>]}, Result)
+    end.
+
+held_is_cleared_after(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_classes([<<"A">>, <<"B">>], fun() -> ok end),
+        ?assertEqual([], beamtalk_workspace_class_lock:held()),
+        ?assertError(
+            boom, beamtalk_workspace_class_lock:with_class(<<"A">>, fun() -> error(boom) end)
+        ),
+        ?assertEqual([], beamtalk_workspace_class_lock:held())
+    end.
+
+%% BT-5724: a class's module is installed, and its stored source written, only
+%% through the two chokepoints that take its edit lock
+%% (`beamtalk_repl_loader_support:load_binary_scoped/4` and
+%% `store_class_source/2`). A loader that called `code:load_binary/3` or
+%% `beamtalk_workspace_meta:set_class_source/2` itself would bypass the lock.
+install_goes_through_the_locked_chokepoints_test() ->
+    Src = filename:join(code:lib_dir(beamtalk_workspace), "src"),
+    Files = filelib:wildcard(filename:join(Src, "*.erl")),
+    ?assert(length(Files) > 50),
+    SourceWriters = [
+        {filename:basename(F), N}
+     || F <- Files,
+        not lists:member(filename:basename(F), [
+            "beamtalk_repl_loader_support.erl", "beamtalk_workspace_meta.erl"
+        ]),
+        {N, Line} <- code_lines(F),
+        binary:match(Line, <<"beamtalk_workspace_meta:set_class_source(">>) =/= nomatch
+    ],
+    ?assertEqual([], SourceWriters),
+    Loaders = [
+        {filename:basename(F), N}
+     || F <- filelib:wildcard(filename:join(Src, "beamtalk_repl_loader*.erl")),
+        filename:basename(F) =/= "beamtalk_repl_loader_support.erl",
+        {N, Line} <- code_lines(F),
+        binary:match(Line, <<"code:load_binary(">>) =/= nomatch
+    ],
+    ?assertEqual([], Loaders).
+
+%% `{LineNumber, Line}` for every line of `File` that is not a comment.
+code_lines(File) ->
+    {ok, Bin} = file:read_file(File),
+    Lines = binary:split(Bin, <<"\n">>, [global]),
+    [
+        {N, L}
+     || {N, L} <- lists:zip(lists:seq(1, length(Lines)), Lines),
+        not is_comment(string:trim(L, leading))
+    ].
+
+is_comment(<<"%", _/binary>>) -> true;
+is_comment(_) -> false.

@@ -54,10 +54,12 @@ pub(crate) use class_index::{
     scan_source_file,
 };
 pub(crate) use environment::{
-    BuildEnvironment, DependencyContext, package_identity, resolve_and_validate_dependencies,
-    setup_build_environment,
+    BuildEnvironment, DependencyContext, lock_check_build, package_identity,
+    resolve_and_validate_dependencies, setup_build_environment,
 };
-pub(crate) use native::{Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources};
+pub(crate) use native::{
+    Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources, compile_own_native_for_check,
+};
 pub(crate) use outputs::{
     PackageBuildOutputs, build_alias_metadata, build_class_metadata, generate_package_corpus,
     generate_package_outputs,
@@ -125,15 +127,10 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
     // the lock. Taken *before* the manifest and source list are read (BT-5133),
     // so a build that waited on `deps add` sees the manifest it left behind.
     // Held to the end of `build`; released on every exit path.
-    let _project_lock = if environment::is_package_build(path) {
-        Some(crate::commands::dir_lock::lock_project_build(
-            &environment::project_root_of(path),
-        )?)
-    } else {
-        None
-    };
+    let _project_lock = environment::lock_package_build(path)?;
 
     let env = setup_build_environment(path)?;
+    crate::diagnostic::collect_fact("output_dir", env.build_dir.as_str().into());
 
     let options = prepare_options(&env, path, options);
     let options = &options;
@@ -149,9 +146,66 @@ pub fn build(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) 
         eprintln!("{}", passes.diagnostic_summary);
     }
 
-    post_process_package_artifacts(&env, &dep_ctx, &passes, options)?;
+    post_process_package_artifacts(&env, &dep_ctx, &passes)?;
+    write_provenance_stamp(&env, options);
 
     Ok(())
+}
+
+/// [`build`] with `--format json`: the human rendering still goes to stderr
+/// and the exit code is unchanged, and stdout gets exactly one JSON document
+/// (see `docs/cli-json-output.md`), also when the build fails.
+pub fn build_json(path: &str, options: &beamtalk_core::CompilerOptions, force: bool) -> Result<()> {
+    crate::diagnostic::collect_begin();
+    let result = build(path, options, force);
+    let (diagnostics, facts) = crate::diagnostic::collect_finish();
+    let report = build_report_json(
+        &diagnostics,
+        &facts,
+        result.as_ref().err().map(ToString::to_string).as_deref(),
+    );
+    println!("{report}");
+    result
+}
+
+/// How many of the JSON `diagnostics` have `severity` (shared by the `build`
+/// and `check` reports).
+pub(crate) fn count_severity(diagnostics: &[serde_json::Value], severity: &str) -> usize {
+    diagnostics
+        .iter()
+        .filter(|d| d["severity"] == severity)
+        .count()
+}
+
+/// The `beamtalk build --format json` document: `success`, the `diagnostics`
+/// array, an `error` string (`null` unless the build failed) and a `summary`
+/// of counts. Counts a build never reached are `0`; `output_dir` is `null`
+/// when the build stopped before locating it.
+pub(crate) fn build_report_json(
+    diagnostics: &[serde_json::Value],
+    facts: &serde_json::Map<String, serde_json::Value>,
+    error: Option<&str>,
+) -> serde_json::Value {
+    let count = |severity: &str| count_severity(diagnostics, severity);
+    let fact_count = |key: &str| {
+        facts
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    };
+    serde_json::json!({
+        "success": error.is_none(),
+        "error": error,
+        "diagnostics": diagnostics,
+        "summary": {
+            "files_compiled": fact_count("files_compiled"),
+            "files_unchanged": fact_count("files_unchanged"),
+            "errors": count("error"),
+            "warnings": count("warning"),
+            "hints": count("hint"),
+            "output_dir": facts.get("output_dir").cloned().unwrap_or(serde_json::Value::Null),
+        },
+    })
 }
 
 /// Shape `options` for a build or check of `path`: the cross-file knowledge
@@ -209,8 +263,7 @@ pub(crate) struct Pass2Inputs {
 /// Resolve the Pass 2 inputs: the project-known Erlang modules (BT-4022) and
 /// the ADR 0075 type registry with its stub diagnostics. Call it after native
 /// compilation so freshly compiled native modules and dependency ebins are
-/// visible; `check` calls it without compiling anything and reads only
-/// already-built artifacts.
+/// visible; `check` compiles the native sources first too (BT-5342).
 pub(crate) fn pass2_inputs(
     env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
@@ -317,8 +370,8 @@ fn execute_build_passes(
     dep_ctx: &DependencyContext,
     force: bool,
 ) -> Result<BuildPassesResult> {
-    // ADR 0098 Phase 1: gate the project build on provenance before Pass 1, so a
-    // toolchain-version mismatch forces a full rebuild regardless of mtime.
+    // ADR 0098 Phase 1: gate the build on provenance before Pass 1, so a
+    // toolchain, flag or OTP mismatch forces a full rebuild regardless of mtime.
     let force = force || provenance_requires_rebuild(env, options);
 
     // BT-5074: derive every file's module first, so two files that map to one
@@ -403,7 +456,7 @@ fn execute_build_passes(
         .provision_sink
         .flush(&compile_ctx.hierarchy.pre_loaded_protocol_sources, options);
 
-    let diagnostic_summary = finish_pass2(env, &mut compiled, &changes, file_module_pairs.len())?;
+    let diagnostic_summary = finish_pass2(env, &mut compiled, &changes, &file_module_pairs)?;
 
     Ok(BuildPassesResult {
         module_names: compiled.module_names,
@@ -655,8 +708,9 @@ fn finish_pass2(
     env: &BuildEnvironment,
     compiled: &mut Pass2Compiled<'_>,
     changes: &changes::ChangeDetectionResult,
-    total_files: usize,
+    file_module_pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
 ) -> Result<beamtalk_core::source_analysis::DiagnosticSummary> {
+    let total_files = file_module_pairs.len();
     // BT-5074: the erlc worker writes beams one module at a time, so a batch
     // that fails - or a build killed mid-batch - can leave a new beam beside a
     // stored hash that still describes the previous content. Forget the batch's
@@ -669,11 +723,18 @@ fn finish_pass2(
         );
     }
     let miss_recompiles = compiled.diagnostics_cache_miss_recompiles;
+    let compiled_count = changes.changed_files.len() + miss_recompiles;
+    let unchanged_count = changes
+        .unchanged_files
+        .len()
+        .saturating_sub(miss_recompiles);
+    crate::diagnostic::collect_fact("files_compiled", compiled_count.into());
+    crate::diagnostic::collect_fact("files_unchanged", unchanged_count.into());
     compile_to_beam(
         &env.build_dir,
         &compiled.core_files,
-        changes.changed_files.len() + miss_recompiles,
-        changes.unchanged_files.len() - miss_recompiles,
+        compiled_count,
+        unchanged_count,
         total_files,
     )?;
 
@@ -692,7 +753,11 @@ fn finish_pass2(
     // Only persist the beam-hash sidecar once compilation has
     // actually succeeded (the `?` above already returned on failure) — the
     // saved hashes assert "this content produced the `.beam` now on disk".
-    crate::commands::build_cache::save_beam_hash_cache(&env.build_dir, &changes.source_hashes);
+    // BT-5417: record each output's hash too, so the next build notices a
+    // `.beam` that was overwritten or corrupted after this one wrote it.
+    let mut hashes = changes.source_hashes.clone();
+    changes::record_beam_output_hashes(&env.build_dir, file_module_pairs, &mut hashes);
+    crate::commands::build_cache::save_beam_hash_cache(&env.build_dir, &hashes);
 
     let all_build_diags = crate::diagnostic::dedupe_provision_diagnostics(std::mem::take(
         &mut compiled.all_build_diags,
@@ -747,24 +812,24 @@ fn env_build_flags(options: &beamtalk_core::CompilerOptions) -> String {
     crate::commands::build_stamp::build_flags(options.stdlib_mode, options.allow_primitives)
 }
 
-/// ADR 0098 Phase 1: project provenance gate.
+/// ADR 0098 Phase 1: build-scope provenance gate.
 ///
-/// Returns `true` when the project's build scope was produced by a different
-/// toolchain (a `beamtalk_version` or OTP-version mismatch) or the stamp is
-/// missing/corrupt/unknown-schema — meaning every module must be recompiled
-/// regardless of mtime. On a miss the version-sensitive Pass 1 metadata cache is
-/// discarded too (its `ClassInfo` is compiler-derived). No-op (returns `false`)
-/// for single-file builds, which have no `_build/dev/` scope or stamp.
+/// Returns `true` when the build scope was produced by a different
+/// toolchain (a `beamtalk_version`, dirty-tag or OTP-version mismatch), under
+/// different build-mode flags, or the stamp is missing/corrupt/unknown-schema
+/// — meaning every module must be recompiled regardless of mtime. On a miss the
+/// version-sensitive Pass 1 metadata cache is discarded too (its `ClassInfo` is
+/// compiler-derived). A manifest-less build is gated the same way on a stamp
+/// in its `build/` directory (BT-5794): its beam-hash and diagnostics sidecars
+/// are keyed on source content, not on the toolchain or flags. (It keeps no
+/// Pass 1 cache, so the discard is a no-op there.)
 fn provenance_requires_rebuild(
     env: &BuildEnvironment,
     options: &beamtalk_core::CompilerOptions,
 ) -> bool {
-    if env.pkg_manifest().is_none() {
-        return false;
-    }
     let current_otp = crate::commands::build_stamp::current_otp_version();
     match crate::commands::build_stamp::read_stamp_status_with_flags(
-        &env.layout.stamp_path(),
+        &env.stamp_path(),
         current_otp,
         &env_build_flags(options),
     ) {
@@ -777,13 +842,25 @@ fn provenance_requires_rebuild(
     }
 }
 
+/// ADR 0098 Phase 1: write the build scope's provenance stamp, for a package
+/// and a manifest-less build alike (BT-5794). Called LAST, after every
+/// artifact in the scope has landed, so a crash mid-build never leaves a stamp
+/// claiming freshness for incomplete output. Best-effort (a write failure just
+/// means the next build sees no stamp and rebuilds).
+fn write_provenance_stamp(env: &BuildEnvironment, options: &beamtalk_core::CompilerOptions) {
+    crate::commands::build_stamp::write_stamp_with_flags(
+        &env.stamp_path(),
+        crate::commands::build_stamp::current_otp_version(),
+        &env_build_flags(options),
+    );
+}
+
 /// Phase 9: Clean stale artifacts and generate OTP application outputs
 /// (.app file, corpus, supervisor callback) for package builds.
 fn post_process_package_artifacts(
     env: &BuildEnvironment,
     dep_ctx: &DependencyContext,
     passes: &BuildPassesResult,
-    options: &beamtalk_core::CompilerOptions,
 ) -> Result<()> {
     let Some(pkg) = env.pkg_manifest() else {
         return Ok(());
@@ -828,16 +905,6 @@ fn post_process_package_artifacts(
             own_class_infos: &passes.own_class_infos,
         },
     )?;
-
-    // ADR 0098 Phase 1: write the provenance stamp LAST, after every artifact in
-    // the scope has landed, so a crash mid-build never leaves a stamp claiming
-    // freshness for incomplete output. Best-effort (a write failure just means
-    // the next build sees no stamp and rebuilds).
-    crate::commands::build_stamp::write_stamp_with_flags(
-        &env.layout.stamp_path(),
-        crate::commands::build_stamp::current_otp_version(),
-        &env_build_flags(options),
-    );
 
     Ok(())
 }

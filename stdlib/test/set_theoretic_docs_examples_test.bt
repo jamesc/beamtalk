@@ -1,0 +1,53 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5353: the examples in `docs/beamtalk-language-features.md`
+// § "When to write `&` or `\`" (ADR 0102, ADR 0068), kept compiling.
+//
+// `just test-bunit` compiles with --warnings-as-errors and Type-category
+// warnings are promoted to errors, so if any example below stopped
+// type-checking cleanly this file would fail to compile and the suite would
+// go red. Keep each method body identical to the snippet in the docs.
+//
+// The one diagnostic the docs show (`#west` is not handled) is a warning, so
+// it cannot live in a file that compiles with warnings-as-errors; it is
+// pinned by `test-package-compiler/cases/set_theoretic_operators/main.bt`
+// and `type_checker/tests/singleton_match_exhaustiveness.rs`.
+
+TestCase subclass: SetTheoreticDocsExamplesTest
+
+  // --- `&`: protocol composition (ADR 0068) -------------------------------
+  testIntersectionParameterAcceptsConformingCollection =>
+    // A String is a Collection and is Comparable, so it satisfies both halves.
+    self assert: (self countOrdered: "abc") equals: 3
+
+  // --- `\`: difference over symbols ----------------------------------------
+  // Pins that the `\` annotation resolves and runs. The call-site rejection of
+  // `#north` is a warning, so it is pinned in
+  // `type_checker/tests/bt5360_set_operator_params.rs` (BT-5360).
+  testDifferenceParameter =>
+    self assert: (self describeHeading: #south) equals: "south"
+
+  testEqualityGuardNarrowsToDifference =>
+    self assert: (self stopOrGo: #stop) equals: "stopped"
+    self assert: (self stopOrGo: #go) equals: "go"
+
+  // --- narrowing by `isKindOf:` --------------------------------------------
+  testKindGuardNarrows =>
+    self assert: (self incrementIfInteger: 41) equals: 42
+    self assert: (self incrementIfInteger: "x") equals: 0
+
+  // --- examples under test -------------------------------------------------
+  countOrdered: items :: Collection(Object) & Comparable -> Integer =>
+    items size
+
+  describeHeading: heading :: Symbol \ #north -> String => heading asString
+
+  stopOrGo: signal :: Symbol -> String =>
+    signal =:= #stop ifTrue: [^"stopped"]
+    rest :: Symbol \ #stop := signal
+    rest asString
+
+  incrementIfInteger: x :: Object -> Integer =>
+    (x isKindOf: Integer) ifFalse: [^0]
+    x + 1

@@ -9,15 +9,16 @@
 //! ([`crate::beam_compiler::analyse_source_with_bindings`]) as `beamtalk
 //! build`, so annotation/type errors surface with identical diagnostics —
 //! then stops before Core Erlang codegen. In particular it never writes
-//! `.core`/`.beam` files, never compiles the package's own native Erlang
-//! sources, never runs the post-codegen verifier, and never produces OTP
-//! packaging artifacts (`.app` file, corpus files).
+//! `.core`/`.beam` files for Beamtalk sources, never runs the post-codegen
+//! verifier, and never produces OTP packaging artifacts (`.app` file, corpus
+//! files).
 //!
 //! Dependency resolution is shared with `build` (stale dependencies are
 //! built for their metadata, exactly as a build would do), and the reused
-//! environment setup creates the otherwise-empty build directory. FFI and
-//! native-module checks see only already-built artifacts, so a passing
-//! check does not guarantee `beamtalk build` succeeds.
+//! environment setup creates the otherwise-empty build directory. The
+//! package's own `native/*.erl` is `erlc`-compiled first (BT-5342; no rebar3,
+//! no network, no lockfile rewrite, failures are warnings), so its `-spec`s type FFI calls identically on a clean tree and after a
+//! build; a passing check still does not guarantee `beamtalk build` succeeds.
 //!
 //! **DDD Context:** Compilation (CLI surface for the semantic checker).
 
@@ -26,10 +27,52 @@ use tracing::{debug, error, info, instrument};
 
 use crate::beam_compiler::{analyse_source_with_bindings, diagnostics_are_errors};
 use crate::commands::build::{
-    Pass2Inputs, build_class_index, compute_file_module_pairs, new_compile_context, pass2_inputs,
-    prepare_options, resolve_and_validate_dependencies, setup_build_environment,
-    warn_if_otp_out_of_window,
+    Pass2Inputs, build_class_index, compile_own_native_for_check, compute_file_module_pairs,
+    lock_check_build, new_compile_context, pass2_inputs, prepare_options,
+    resolve_and_validate_dependencies, setup_build_environment, warn_if_otp_out_of_window,
 };
+
+/// [`run_check`] with `--format json`: the human rendering still goes to
+/// stderr and the exit code is unchanged, and stdout gets exactly one JSON
+/// document (see `docs/cli-json-output.md`), also when the check fails.
+pub fn run_check_json(path: &str, options: &beamtalk_core::CompilerOptions) -> Result<()> {
+    crate::diagnostic::collect_begin();
+    let result = run_check(path, options);
+    let (diagnostics, facts) = crate::diagnostic::collect_finish();
+    let report = check_report_json(
+        &diagnostics,
+        &facts,
+        result.as_ref().err().map(ToString::to_string).as_deref(),
+    );
+    println!("{report}");
+    result
+}
+
+/// The `beamtalk check --format json` document: `success`, an `error` string
+/// (`null` unless the check failed), the `diagnostics` array (the record
+/// shape `build --format json` uses) and a `summary` of counts.
+/// `files_checked` is `0` when the check stopped before analysing any file.
+pub(crate) fn check_report_json(
+    diagnostics: &[serde_json::Value],
+    facts: &serde_json::Map<String, serde_json::Value>,
+    error: Option<&str>,
+) -> serde_json::Value {
+    let count = |severity: &str| crate::commands::build::count_severity(diagnostics, severity);
+    serde_json::json!({
+        "success": error.is_none(),
+        "error": error,
+        "diagnostics": diagnostics,
+        "summary": {
+            "files_checked": facts
+                .get("files_checked")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            "errors": count("error"),
+            "warnings": count("warning"),
+            "hints": count("hint"),
+        },
+    })
+}
 
 /// Check Beamtalk source files for errors without emitting bytecode.
 ///
@@ -45,6 +88,15 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     crate::commands::build_stamp::require_supported_otp()?;
     warn_if_otp_out_of_window();
 
+    // `check` writes `_build/` (dependency builds, the class header and the
+    // package's own native `.beam`s), so it serialises with `build`, `test`
+    // and the rest under the project build lock for its whole run, as
+    // `build` does (BT-5813: a `check` beside a `test`'s build raced it on
+    // erlc's `.bea#` → `.beam` rename in `_build/dev/native/ebin`). Outside
+    // a package the native step runs only under the lock, which is taken
+    // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
+    let project_lock = lock_check_build(path)?;
+
     let env = setup_build_environment(path)?;
 
     // Same `CompilerOptions` shaping as `build`, by the same function.
@@ -58,9 +110,21 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // diagnostics-cache replay) - every file is analysed from scratch.
     let mut index = build_class_index(&env, &dep_ctx, options, true)?;
 
+    // BT-5342: compile the package's own `native/*.erl` first, exactly as
+    // `build` does after Pass 1, so its `-spec`s are visible to Pass 2 on a
+    // clean tree. Without this the FFI type registry reads only already-built
+    // artifacts and every call into the package's own native module is
+    // inferred as Dynamic, making the result depend on whether `_build`
+    // exists. Only `erlc` over `native/*.erl`, writing under `_build`: no
+    // rebar3, no network, no `beamtalk.lock` rewrite, and failures are
+    // warnings so every `.bt` file is still checked.
+    if project_lock.run_native_step() {
+        compile_own_native_for_check(&env, &dep_ctx, &index.class_module_index);
+    }
+
     // Same Pass 2 inputs as `build`: project-known Erlang modules for the
     // `unresolved_ffi` check, plus the ADR 0075 FFI type registry (read from
-    // existing `.beam` files/caches - never compiled here).
+    // the `.beam` files/caches, now including the package's own natives).
     let Pass2Inputs {
         options: pass2_options,
         stub_diagnostics,
@@ -87,6 +151,7 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
     // as `build` does.
     let mut all_check_diags: Vec<beamtalk_core::source_analysis::Diagnostic> = stub_diagnostics;
     let mut failed_files = 0usize;
+    let mut files_checked = 0usize;
 
     // Unlike `build` (which stops at the first failing file), check analyses
     // every file so one run reports the whole error surface.
@@ -107,6 +172,8 @@ pub fn run_check(path: &str, options: &beamtalk_core::CompilerOptions) -> Result
                     continue;
                 }
             };
+        files_checked += 1;
+        crate::diagnostic::collect_fact("files_checked", files_checked.into());
         if diagnostics_are_errors(&file_diags, options, &check_ctx.diagnostics_overrides) {
             error!("Check failed for '{file}'");
             failed_files += 1;

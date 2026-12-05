@@ -34,6 +34,18 @@ pub(crate) use beamtalk_core::semantic_analysis::consulted::ConsultedSurface;
 pub(crate) use std::fs;
 pub(crate) use tempfile::TempDir;
 
+/// Save the beam-hash sidecar the way a successful build does (`finish_pass2`):
+/// `source_hashes` plus the hash of each `.beam` on disk (BT-5417).
+pub(crate) fn save_as_build(
+    build_dir: &Utf8Path,
+    pairs: &[(Utf8PathBuf, String, Utf8PathBuf)],
+    source_hashes: &HashMap<String, String>,
+) {
+    let mut hashes = source_hashes.clone();
+    super::changes::record_beam_output_hashes(build_dir, pairs, &mut hashes);
+    crate::commands::build_cache::save_beam_hash_cache(build_dir, &hashes);
+}
+
 pub(crate) fn create_test_project(temp: &TempDir) -> Utf8PathBuf {
     let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
     let src_path = project_path.join("src");

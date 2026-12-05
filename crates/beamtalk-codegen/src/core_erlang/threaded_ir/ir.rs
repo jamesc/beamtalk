@@ -151,9 +151,9 @@ impl FrameId {
 /// discipline (state: reset+restore per branch; self: reset+restore, closing
 /// the prior "neither" landmine — see `with_branch_context`'s doc comment in
 /// `mod.rs`) remains explicit per-prefix policy, enforced by the generator's
-/// `BranchContextGuard`; this type only unifies the *shape*. Class variables
-/// have no prefix: they live in the class process (ADR 0130), so no class
-/// method threads them.
+/// `BranchContextGuard`; this type only unifies the *shape*. A class method
+/// has no prefix: a class has no state of its own (ADR 0153), so it threads
+/// none.
 ///
 /// [`VersionCounter`] is the single implementation behind
 /// `CoreErlangGenerator`'s two (formerly independently implemented)
@@ -594,8 +594,11 @@ pub(in crate::core_erlang) enum FoldCarry {
 /// result list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::core_erlang) enum ConsPerCall {
-    /// A filter (`select:`/`reject:`): the element, or nothing.
-    AtMostOne,
+    /// A filter (`select:`/`reject:`): the element, or nothing — exactly one
+    /// of the two boolean arms conses (BT-5190), the one taken when the
+    /// *block's answer* is `keep_when` (`true` for `select:`, `false` for
+    /// `reject:`, whichever way the epilogue's `case` is written).
+    Filter { keep_when: bool },
     /// A map (`collect:`): the block's answer, always.
     ExactlyOne,
 }
@@ -1718,7 +1721,7 @@ pub(in crate::core_erlang) struct OnDoCatchVars {
     pub built_stack_var: String,
     pub ex_obj_var: String,
     pub match_var: String,
-    pub ex_class_var: String,
+    pub ex_class_term: String,
     /// The pattern variable of the exhaustive fallback clause that closes the
     /// class filter's `case` ([`CatchStep::FilterMiss`]).
     pub filter_fallback_var: String,

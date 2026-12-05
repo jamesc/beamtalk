@@ -655,20 +655,465 @@ fn test_match_type_pattern_dictionary_and_tagged_class_arms_interleave_in_one_ca
 }
 
 #[test]
-fn test_match_type_pattern_nested_in_tuple_pattern_is_codegen_error() {
-    // A `Pattern::Type` nested inside a composite pattern (here a `Tuple`)
-    // has no codegen path — `generate_type_pattern` only handles a
-    // top-level arm pattern, since its per-class runtime test needs to wrap
-    // the whole arm. Verifies this is a clean, reported codegen error, not
-    // a panic or silently-wrong output.
-    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      {s :: String, n} -> n;\n      _ -> 0\n    ]\n";
+fn test_match_type_pattern_nested_in_tuple_pattern_lowers_after_shape_match() {
+    // BT-5294: a `Pattern::Type` nested in a tuple is hoisted to a plain
+    // variable in the native tuple pattern, then class-tested afterwards
+    // (here `is_integer`), with a miss falling through to the later arms.
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      {_, n :: Integer} -> n;\n      _ -> 0\n    ]\n";
     let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _diags) = beamtalk_core::source_analysis::parse(tokens);
-    let err = generate_module(&module, CodegenOptions::new("foo"))
-        .expect_err("nested Pattern::Type should be a codegen error, not silently accepted");
-    let message = err.to_string();
-    assert!(
-        message.contains("Type pattern") && message.contains("nested"),
-        "error should describe the nested Type pattern restriction. Got: {message}"
+    let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
+    assert!(diags.is_empty(), "parse diagnostics: {diags:?}");
+    let code = generate_module(&module, CodegenOptions::new("foo"))
+        .expect("nested Pattern::Type should lower");
+    assert_has(
+        "type test follows the tuple shape match",
+        &code,
+        &["'erlang':'is_integer'", "{"],
     );
+    let tuple_at = code.find("<{").expect("native tuple pattern");
+    let test_at = code.find("'erlang':'is_integer'").expect("is_integer test");
+    assert!(
+        tuple_at < test_at,
+        "shape match must precede the type test. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_match_wildcard_type_pattern_lowers() {
+    // BT-5294: `_ :: T` is a type test that binds nothing; two in one
+    // pattern must not collide on a shared `_` variable.
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      {_ :: Integer, _ :: String} -> 1;\n      _ -> 0\n    ]\n";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
+    assert!(diags.is_empty(), "parse diagnostics: {diags:?}");
+    let code = generate_module(&module, CodegenOptions::new("foo")).expect("`_ :: T` should lower");
+    assert_has(
+        "both type tests are emitted",
+        &code,
+        &["'erlang':'is_integer'", "'beamtalk_string'"],
+    );
+}
+
+#[test]
+fn test_match_top_level_wildcard_type_pattern_emits_no_binding() {
+    // BT-5332: a top-level `_ :: T` tests the class and binds nothing, so
+    // the arm has no `let _ = Match` (the binding was dead).
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      _ :: Integer -> 1;\n      _ -> 0\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_has(
+        "the class test is still emitted",
+        &code,
+        &["'erlang':'is_integer'"],
+    );
+    assert_lacks(
+        "`_ :: T` must not bind the scrutinee",
+        &code,
+        &["let _ = ", "let _Match = ", "let __ = "],
+    );
+}
+
+#[test]
+fn test_match_top_level_named_type_pattern_still_binds() {
+    // BT-5332: only the discard drops its binding; `n :: T` still binds `n`.
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      n :: Integer -> n;\n      _ -> 0\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert!(
+        code.contains("let N@ = _Match@"),
+        "named binding kept. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_match_guarded_type_patterns_use_guard_position_case() {
+    // BT-5332: the guard wrapper shared by the top-level and the nested type
+    // arm is `case 'true' of <'true'> when GUARD -> body <'true'> when 'true'
+    // -> rest end`, so a guard that raises falls through to the next arm.
+    for pattern in [
+        "n :: Integer",
+        "{_, n :: Integer}",
+        "{_ :: Atom, n :: Integer}",
+    ] {
+        let src = format!(
+            "Object subclass: Foo\n  test: x =>\n    x match: [\n      {pattern} when: [n > 5] -> n;\n      _ -> 0\n    ]\n"
+        );
+        let code = codegen_named(&src, "foo");
+        assert_has(
+            "guard sits in guard position with a fallthrough clause",
+            &code,
+            &["case 'true' of <'true'> when ", "<'true'> when 'true' -> "],
+        );
+    }
+}
+
+// ── BT-5301: list patterns in `match:` arms and destructuring ─────────
+
+/// Codegen for `src` (which must parse cleanly), for list-pattern tests.
+fn list_pattern_core(src: &str) -> String {
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (_, diags) = beamtalk_core::source_analysis::parse(tokens);
+    assert!(diags.is_empty(), "parse diagnostics: {diags:?}");
+    codegen_named(src, "foo")
+}
+
+#[test]
+fn test_match_list_patterns_lower_to_native_list_patterns() {
+    // `#()`, `#(a)`, `#(a, b | rest)` are native Core Erlang list patterns in
+    // one `case` (the all-native fast path), each with its exact shape.
+    let code = list_pattern_core(
+        "Object subclass: Foo\n  test: xs =>\n    xs match: [\n      #() -> 0;\n      #(a) -> a;\n      #(a, b | rest) -> a + b\n    ]\n",
+    );
+    assert_has(
+        "native list patterns",
+        &code,
+        &[
+            "<[]> when 'true'",
+            "<[A@]> when 'true'",
+            "<[A@, B@ | Rest@]> when 'true'",
+        ],
+    );
+}
+
+#[test]
+fn test_match_nested_cons_pattern_lowers_to_nested_native_list() {
+    let code = list_pattern_core(
+        "Object subclass: Foo\n  test: xs =>\n    xs match: [#(a | #(b | t)) -> b; _ -> 0]\n",
+    );
+    assert_has("nested cons", &code, &["<[A@ | [B@ | T@]]>"]);
+}
+
+#[test]
+fn test_match_type_pattern_nested_in_list_pattern_lowers_after_shape_match() {
+    // BT-5294 x BT-5301: `n :: Integer` inside a list pattern is hoisted to a
+    // plain variable in the native list pattern and class-tested afterwards.
+    let code = list_pattern_core(
+        "Object subclass: Foo\n  test: xs =>\n    xs match: [#(n :: Integer | _) -> n; _ -> 0]\n",
+    );
+    let shape_at = code.find("<[N@ |").expect("native cons pattern binding N");
+    let test_at = code.find("'erlang':'is_integer'").expect("is_integer test");
+    assert!(
+        shape_at < test_at,
+        "shape match must precede the type test. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_cons_destructure_binds_all_variables_from_one_native_case() {
+    let code =
+        list_pattern_core("Object subclass: Foo\n  test: xs =>\n    #(h | t) := xs\n    h\n");
+    assert_has(
+        "one case binds both variables, a miss raises #pattern_mismatch",
+        &code,
+        &[
+            "let <H@, T@> = case ",
+            "<[H@ | T@]> when 'true' -> <H@, T@>",
+            "'pattern_mismatch'",
+        ],
+    );
+}
+
+#[test]
+fn test_nested_and_annotated_cons_destructure() {
+    // A nested tail list is part of the native pattern; `k :: Integer` binds
+    // like `k` (a trusted annotation, not a runtime test, BT-5284).
+    let code = list_pattern_core(
+        "Object subclass: Foo\n  test: xs =>\n    #(k :: Integer | #(b | t)) := xs\n    k + b\n",
+    );
+    assert_has(
+        "nested cons",
+        &code,
+        &["<[K@ | [B@ | T@]]> when 'true' -> <K@, B@, T@>"],
+    );
+    assert_lacks("no runtime class test", &code, &["'is_integer'"]);
+}
+
+#[test]
+fn test_empty_list_destructure_checks_emptiness() {
+    let code = list_pattern_core("Object subclass: Foo\n  test: xs =>\n    #() := xs\n    0\n");
+    assert_has(
+        "an empty-list match",
+        &code,
+        &["<[]> when 'true' -> 'ok'", "'pattern_mismatch'"],
+    );
+}
+
+#[test]
+fn test_list_destructure_rejects_nested_array_pattern() {
+    let src = "Object subclass: Foo\n  test: xs =>\n    #(#[a] | t) := xs\n    a\n";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
+    assert!(diags.is_empty(), "parse diagnostics: {diags:?}");
+    let err = generate_module(&module, CodegenOptions::new("foo"))
+        .expect_err("an array nested in a list destructure is not native");
+    assert!(
+        format!("{err:?}").contains("nested in a list destructure"),
+        "{err:?}"
+    );
+}
+
+// ── ADR 0155 / BT-5344: optional map-pattern keys ─────────────
+
+#[test]
+fn test_match_optional_map_key_lowers_to_maps_get_after_dictionary_check() {
+    // An optional key without a type test is one `maps:get/3` with its
+    // default, read after the native match of the required keys and the
+    // untagged-map (`Dictionary`) check; it is not in the native pattern.
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{#id => id, ?#port => p = 80} -> {id, p};\n      _ -> 0\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_has(
+        "required key native, optional key read with its default",
+        &code,
+        &["~{ 'id' := Id@ }~", "call 'maps':'get'('port', ", ", 80)"],
+    );
+    assert_lacks(
+        "the optional key is not in the native pattern",
+        &code,
+        &["'port' :="],
+    );
+    let native_at = code.find("~{ 'id' := Id@ }~").expect("native pattern");
+    let arm = &code[native_at..];
+    let dict_at = arm.find("'$beamtalk_class'").expect("dictionary check");
+    let get_at = arm.find("call 'maps':'get'('port'").expect("maps:get");
+    assert!(
+        dict_at < get_at,
+        "native match, then the Dictionary check, then the lookup. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_match_optional_map_key_with_type_test_uses_maps_find() {
+    // `?k => n :: Integer` looks the key up once with `maps:find/2`: the
+    // test runs on a present value, and an absent key passes with its default.
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{?\"n\" => n :: Integer = 3} -> n;\n      _ -> 0\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_has(
+        "one maps:find, the class test, and the default on error",
+        &code,
+        &[
+            "call 'maps':'find'(",
+            "'erlang':'is_integer'",
+            "<'error'> when 'true' -> <'true', 3>",
+        ],
+    );
+    assert_lacks(
+        "no second lookup",
+        &code,
+        &["call 'maps':'get'({'beamtalk_string'"],
+    );
+}
+
+#[test]
+fn test_match_optional_map_key_guard_sees_binding() {
+    // The arm's `when:` guard runs after the optional lookup, so it can name
+    // the optional binding (the native fast path would put the guard in
+    // clause position, before the binding exists).
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{?#n => n = 0} when: [n > 5] -> #big;\n      _ -> #small\n    ]\n";
+    let code = codegen_named(src, "foo");
+    let get_at = code.find("call 'maps':'get'('n'").expect("maps:get");
+    let guard_at = code.find("call 'erlang':'>'(N").expect("guard on N");
+    assert!(
+        get_at < guard_at,
+        "lookup must precede the guard. Got:\n{code}"
+    );
+}
+
+#[test]
+fn test_match_optional_map_key_ordering_guard_is_kind_checked() {
+    // BT-5355 replaced ADR 0155's optional-binding nil check: an absent
+    // optional key binds `nil`, and the general ordering-guard kind check
+    // already fails on it, like on any other `nil`.
+    let src = "Object subclass: Foo\n  test: x =>\n    x match: [\n      #{?#n => n, ?#m => m = 0} when: [n > m] -> #big;\n      _ -> #small\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_has(
+        "both unknown operands are kind-tested",
+        &code,
+        &["call 'erlang':'is_number'(N", "call 'erlang':'is_number'(M"],
+    );
+    assert_lacks("no per-binding nil-check variable", &code, &["_OptNil"]);
+    assert_compiles_through_erlc("foo", &code);
+}
+
+#[test]
+fn test_match_optional_map_key_nested_match_guard_is_kind_checked() {
+    let src = "Object subclass: Foo\n  test: x y: y =>\n    x match: [\n      #{?#p => p} -> y match: [_ when: [p > 5] -> #big; _ -> #small];\n      _ -> #none\n    ]\n";
+    let code = codegen_named(src, "foo");
+    assert_has(
+        "kind test in the nested guard",
+        &code,
+        &["call 'erlang':'and'(call 'erlang':'is_number'(P"],
+    );
+    assert_compiles_through_erlc("foo", &code);
+}
+
+// --- BT-5355: ordering guards order only same-kind operands ---
+
+/// The guard `when: [<guard>]` on a `{a, b}` arm over `{x, y}`.
+fn ordering_guard_code(guard: &str) -> String {
+    let src = format!(
+        "Object subclass: Foo\n  test: x y: y =>\n    {{x, y}} match: [\n      {{a, b}} when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
+    );
+    let code = codegen_named(&src, "foo");
+    assert_compiles_through_erlc("foo", &code);
+    code
+}
+
+#[test]
+fn test_ordering_guard_against_number_literal_tests_is_number() {
+    for op in ["<", ">", "<=", ">="] {
+        let code = ordering_guard_code(&format!("a {op} 5"));
+        assert_has(
+            op,
+            &code,
+            &["call 'erlang':'and'(call 'erlang':'is_number'(A"],
+        );
+        assert_lacks(op, &code, &["is_record", "is_atom"]);
+    }
+}
+
+#[test]
+fn test_ordering_guard_number_literal_on_the_left_tests_the_right() {
+    let code = ordering_guard_code("5.5 < a");
+    assert_has(
+        "right operand tested",
+        &code,
+        &[
+            "call 'erlang':'and'(call 'erlang':'is_number'(A",
+            "call 'erlang':'<'(5.5, A",
+        ],
+    );
+}
+
+#[test]
+fn test_ordering_guard_character_literal_is_a_number() {
+    let code = ordering_guard_code("a < $z");
+    assert_has("is_number", &code, &["call 'erlang':'is_number'(A"]);
+    assert_lacks("no other kind", &code, &["is_record", "is_atom"]);
+}
+
+#[test]
+fn test_ordering_guard_against_string_literal_tests_the_string_tag() {
+    let code = ordering_guard_code("a < \"m\"");
+    assert_has(
+        "String tag test",
+        &code,
+        &["call 'erlang':'is_record'(A", "'beamtalk_string'"],
+    );
+    assert_lacks("no number test", &code, &["is_number"]);
+}
+
+#[test]
+fn test_ordering_guard_against_symbol_literal_tests_symbol() {
+    let code = ordering_guard_code("a < #m");
+    assert_has(
+        "Symbol test excludes nil, true and false",
+        &code,
+        &[
+            "call 'erlang':'is_atom'(A",
+            "'=/='(A@",
+            ", 'nil')",
+            ", 'true')",
+            ", 'false')",
+        ],
+    );
+    assert_lacks("no number test", &code, &["is_number", "is_record"]);
+}
+
+#[test]
+fn test_ordering_guard_between_unknowns_tests_every_kind_pairwise() {
+    let code = ordering_guard_code("a < b");
+    assert_has(
+        "a disjunction of same-kind pairs",
+        &code,
+        &[
+            "call 'erlang':'or'(",
+            "call 'erlang':'is_number'(A",
+            "call 'erlang':'is_number'(B",
+            "call 'erlang':'is_record'(A",
+            "call 'erlang':'is_record'(B",
+            "call 'erlang':'is_atom'(A",
+            "call 'erlang':'is_atom'(B",
+            "call 'erlang':'<'(A",
+        ],
+    );
+}
+
+#[test]
+fn test_ordering_guard_over_arithmetic_is_a_number() {
+    let code = ordering_guard_code("(a + 1) > b");
+    assert_has(
+        "only the right is tested",
+        &code,
+        &["call 'erlang':'is_number'(B"],
+    );
+    assert_lacks("no other kind", &code, &["is_record", "is_atom"]);
+}
+
+#[test]
+fn test_ordering_guard_between_proven_kinds() {
+    // Same kind: the bare comparison. Different kinds: never true.
+    let same = ordering_guard_code("\"a\" < \"b\"");
+    assert_lacks(
+        "no test for two literals",
+        &same,
+        &["is_record", "is_number"],
+    );
+    let differ = ordering_guard_code("5 < \"b\"");
+    assert_lacks("no comparison", &differ, &["call 'erlang':'<'("]);
+}
+
+#[test]
+fn test_ordering_guard_on_a_comparison_is_false() {
+    // A comparison answers a Boolean, which orders against nothing.
+    let code = ordering_guard_code("(a < b) < 5");
+    assert_has("folded to false", &code, &["when 'false'"]);
+    assert_lacks(
+        "no comparison against 5",
+        &code,
+        &["call 'erlang':'<'(call"],
+    );
+}
+
+#[test]
+fn test_ordering_guard_on_self_in_integer_is_proven() {
+    let src = "sealed Object subclass: Integer\n  probe =>\n    3 match: [\n      _ when: [self < 0] -> #neg;\n      _ -> #other\n    ]\n";
+    let code = codegen_named(src, "integer");
+    assert_has(
+        "the bare comparison",
+        &code,
+        &["call 'erlang':'<'(Self, 0)"],
+    );
+    assert_lacks("self is proven a number", &code, &["is_number(Self"]);
+}
+
+#[test]
+fn test_equality_guard_is_not_kind_checked() {
+    for op in ["=:=", "=/=", "/="] {
+        let code = ordering_guard_code(&format!("a {op} 5"));
+        assert_lacks(op, &code, &["is_number", "is_record", "is_atom"]);
+    }
+}
+
+#[test]
+fn test_destructure_optional_map_key_uses_maps_get_and_required_uses_map_get() {
+    let src = "Object subclass: Foo\n  test: x =>\n    #{#host => h, ?\"port\" => p = 80, ?#path => q} := x\n    {h, p, q}\n";
+    let code = codegen_named(src, "foo");
+    assert_has(
+        "required key raises, optional keys default",
+        &code,
+        &[
+            "call 'erlang':'map_get'('host', ",
+            "call 'maps':'get'({'beamtalk_string'",
+            ", 80)",
+            "call 'maps':'get'('path', ",
+            ", 'nil')",
+            "'pattern_mismatch'",
+        ],
+    );
+}
+
+#[test]
+fn test_destructure_required_only_map_has_no_dictionary_check() {
+    // Unchanged lowering for a pattern with no optional key.
+    let src = "Object subclass: Foo\n  test: x =>\n    #{#host => h} := x\n    h\n";
+    let code = codegen_named(src, "foo");
+    assert_lacks("no Dictionary check", &code, &["DictOk"]);
 }

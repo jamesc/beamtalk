@@ -22,13 +22,27 @@ defmodule BtAttach.FacadeTest do
     def kill_actor(term), do: record({:kill, term}) && :ok
     def actors, do: record({:actors}) && {:ok, []}
     def sessions, do: record({:sessions}) && {:ok, [%{id: "s1"}]}
-    def flush, do: record({:flush}) && {:ok, %{}}
-    def save_method(c, s, src), do: record({:save, c, s, src}) && {:ok, c}
+    def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
+
+    def save_method(c, s, src, side, author),
+      do: record({:save, c, s, src, side, author}) && {:ok, c}
+
+    def load_source(pid, src), do: record({:load_source, pid, src}) && {:ok, [], []}
 
     # ADR 0082 Phase 5 (BT-2293): the New File + ChangeLog revert affordances.
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
-    def new_class(src, path), do: record({:new_class, src, path}) && {:ok, path}
+    def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
+    # BT-5728: the structural refactors. Each records its ChangeLog author
+    # last, as the save calls above do.
+    def remove_method(c, s, side, author),
+      do: record({:remove_method, c, s, side, author}) && {:ok, []}
+
+    def remove_class(c, author), do: record({:remove_class, c, author}) && {:ok, []}
+    def rename_class(c, n, author), do: record({:rename_class, c, n, author}) && {:ok, []}
+
+    def rename_method(c, s, n, side, author),
+      do: record({:rename_method, c, s, n, side, author}) && {:ok, []}
 
     def subscribe_transcript(pid), do: record({:sub_t, pid}) && :ok
     def subscribe_bindings(pid), do: record({:sub_b, pid}) && :ok
@@ -118,9 +132,9 @@ defmodule BtAttach.FacadeTest do
     def list_tests,
       do: record({:list_tests}) && {:ok, [%{"class" => "FooTest", "selectors" => ["testOne"]}]}
 
-    def run_tests(class),
+    def run_tests(class, run),
       do:
-        record({:run_tests, class}) &&
+        record({:run_tests, class, run}) &&
           {:ok,
            %{
              "total" => 1,
@@ -134,10 +148,13 @@ defmodule BtAttach.FacadeTest do
            }}
 
     # BT-2557: load the project's test/ files into the live image.
-    def load_tests,
+    def load_tests(run),
       do:
-        record({:load_tests}) &&
+        record({:load_tests, run}) &&
           {:ok, %{"classes" => ["FooTest"], "errors" => [], "summary" => "Reloaded 1 of 1 files"}}
+
+    # BT-5728: the test-runner Stop.
+    def cancel_tests(run), do: record({:cancel_tests, run}) && {:ok, 1}
 
     # BT-2586: the cockpit git panel — read ops (status/diff/log) + mutating ops
     # (stage/unstage/commit/revert).
@@ -169,7 +186,6 @@ defmodule BtAttach.FacadeTest do
   describe "vocabulary + capability classes (RBAC substrate, BT-2421)" do
     test "catalog covers the ADR 0091 op surface with correct capabilities" do
       assert Facade.capability(:eval) == :execute
-      assert Facade.capability(:load_source) == :execute
       assert Facade.capability(:save) == :execute
       # ADR 0082 Phase 5 (BT-2293): New File + revert install/run code → :execute.
       assert Facade.capability(:new_class) == :execute
@@ -184,9 +200,9 @@ defmodule BtAttach.FacadeTest do
       # :execute (Owner-only, like save/new_class).
       assert Facade.capability(:save_native_source) == :execute
 
-      for read <- ~w(info inspect bindings actors processes sessions complete hover
+      for read <- ~w(inspect bindings actors complete hover
                      diagnostics
-                     subscribe_transcript subscribe_bindings subscribe_actors
+                     subscribe_transcript subscribe_bindings
                      subscribe_classes
                      subscribe_object unsubscribe_object pid_stats
                      browse_classes browse_protocols browse_method_source
@@ -206,11 +222,9 @@ defmodule BtAttach.FacadeTest do
         assert Facade.capability(execute) == :execute, "#{execute} should be :execute"
       end
 
-      # ADR 0092: the privileged `system`-scope supervision view is execute-gated.
-      assert Facade.capability(:processes_system) == :execute
-
       assert Facade.capability(:kill) == :admin
-      assert Facade.capability(:rotate_cookie) == :admin
+      # BT-5206: cookie rotation belongs in the release tooling, not the editor.
+      refute Facade.known?(:rotate_cookie)
     end
 
     test "known?/1 and an unknown op" do
@@ -248,21 +262,32 @@ defmodule BtAttach.FacadeTest do
                MapSet.new([:eval, :inspect, :bindings, :changes, :flush, :save, :sub_t, :sub_b])
     end
 
-    test "a catalog op with no UI binding is unsupported, not a dist call" do
-      # `info` is in the vocabulary (so RBAC can reason about it) but has no route
-      # yet — it must not silently no-op or hit the client.
-      assert Facade.dispatch(:info, %{}) == {:error, {:unsupported_op, :info}}
+    test "a dropped op is forbidden, and a known op with unusable params is not a dist call" do
+      # BT-5206: `rotate_cookie` left the vocabulary, so it is off-catalog.
+      assert Facade.dispatch(:rotate_cookie, %{}) == {:error, :forbidden_op}
+
+      # A known op whose params no clause accepts must not silently no-op or hit
+      # the client.
+      assert Facade.dispatch(:eval, %{}) == {:error, {:unsupported_op, :eval}}
       assert RecordingClient.calls() == []
     end
 
-    test "kill, actors and sessions route to the client's wire operations (BT-5199)" do
+    test "kill and actors route to the client's wire operations (BT-5199)" do
       term = {:beamtalk_object, :Counter, :counter, self()}
 
       assert Facade.dispatch(:kill, %{term: term}) == :ok
       assert Facade.dispatch(:actors, %{}) == {:ok, []}
-      assert Facade.dispatch(:sessions, %{}) == {:ok, [%{id: "s1"}]}
 
-      assert Enum.reverse(RecordingClient.calls()) == [{:kill, term}, {:actors}, {:sessions}]
+      assert Enum.reverse(RecordingClient.calls()) == [{:kill, term}, {:actors}]
+    end
+
+    # BT-5728: ops with no caller in the editor left the vocabulary.
+    test "the ops nothing called are gone" do
+      for op <- ~w(info load_source sessions processes processes_system nodes subscribe_actors)a do
+        assert Facade.dispatch(op, %{session_pid: self(), pid: self()}) == {:error, :forbidden_op}
+      end
+
+      assert RecordingClient.calls() == []
     end
 
     test "an Observer may list actors but not kill one (kill is :admin)" do
@@ -543,6 +568,17 @@ defmodule BtAttach.FacadeTest do
       assert {:git_log, 20} in RecordingClient.calls()
     end
 
+    test "flush forwards its scope and confirmation as client opts, and nothing else (BT-5204)" do
+      assert Facade.dispatch(:flush, %{class: "Foo", confirm_destructive: true, junk: 1}) ==
+               {:ok, %{}}
+
+      flushes = fn -> for {:flush, opts} <- RecordingClient.calls(), do: Enum.sort(opts) end
+      assert flushes.() == [[class: "Foo", confirm_destructive: true]]
+
+      assert Facade.dispatch(:flush, %{}) == {:ok, %{}}
+      assert Enum.sort(flushes.()) == [[], [class: "Foo", confirm_destructive: true]]
+    end
+
     test "autoflush routes to the client and returns the bare boolean (BT-2590)" do
       assert Facade.dispatch(:autoflush, %{}) == true
       assert {:autoflush} in RecordingClient.calls()
@@ -766,12 +802,12 @@ defmodule BtAttach.FacadeTest do
 
     test "run_tests with a class runs that class" do
       assert {:ok, %{"passed" => 1}} = Facade.dispatch(:run_tests, %{class: "FooTest"})
-      assert {:run_tests, "FooTest"} in RecordingClient.calls()
+      assert {:run_tests, "FooTest", nil} in RecordingClient.calls()
     end
 
     test "run_tests with a nil class runs all" do
       assert {:ok, %{"total" => 1}} = Facade.dispatch(:run_tests, %{class: nil})
-      assert {:run_tests, nil} in RecordingClient.calls()
+      assert {:run_tests, nil, nil} in RecordingClient.calls()
     end
 
     test "a bad class shape is invalid params, with no dist call" do
@@ -788,13 +824,166 @@ defmodule BtAttach.FacadeTest do
 
     test "load_tests routes to the client (BT-2557)" do
       assert {:ok, %{"classes" => ["FooTest"]}} = Facade.dispatch(:load_tests, %{})
-      assert {:load_tests} in RecordingClient.calls()
+      assert {:load_tests, nil} in RecordingClient.calls()
     end
 
     test "the observer role may NOT load tests (execute capability)" do
       observer = %{role: :observer}
 
       assert Facade.dispatch(:load_tests, %{}, observer) == {:error, :unauthorized}
+      assert RecordingClient.calls() == []
+    end
+
+    # BT-5728: a run carries the id Stop names, and Stop is an op.
+    test "run_tests and load_tests pass the run id; cancel_tests stops by it" do
+      assert {:ok, _} = Facade.dispatch(:run_tests, %{class: "FooTest", run: "r1"})
+      assert {:ok, _} = Facade.dispatch(:load_tests, %{run: "r2"})
+      assert Facade.dispatch(:cancel_tests, %{run: "r1"}) == {:ok, 1}
+
+      assert Enum.reverse(RecordingClient.calls()) == [
+               {:run_tests, "FooTest", "r1"},
+               {:load_tests, "r2"},
+               {:cancel_tests, "r1"}
+             ]
+    end
+
+    test "a bad run id is invalid params, with no dist call" do
+      for bad <- ["", 42, :r1] do
+        assert Facade.dispatch(:run_tests, %{class: nil, run: bad}) == {:error, :invalid_params}
+        assert Facade.dispatch(:load_tests, %{run: bad}) == {:error, :invalid_params}
+        assert Facade.dispatch(:cancel_tests, %{run: bad}) == {:error, :invalid_params}
+      end
+
+      assert Facade.dispatch(:cancel_tests, %{}) == {:error, :invalid_params}
+      assert RecordingClient.calls() == []
+    end
+
+    test "the observer role may NOT stop a run (execute capability)" do
+      assert Facade.dispatch(:cancel_tests, %{run: "r1"}, %{role: :observer}) ==
+               {:error, :unauthorized}
+
+      assert RecordingClient.calls() == []
+    end
+  end
+
+  describe "ChangeLog author (BT-5728)" do
+    # Every facade op that records a ChangeLog entry under an author: those whose
+    # wire ops (`wire_ops/1`) include one of the workspace ops below. The facade
+    # ops are found from `wire_ops/1`, but this list of authored wire ops is kept
+    # by hand: a new authored wire op must be added here, and the "are exactly"
+    # test below fails until it is, since its expected list pins the facade ops.
+    @save_wire_ops [
+      "save-method",
+      "save-class",
+      "remove-method",
+      "remove-class",
+      "rename-class",
+      "rename-method"
+    ]
+
+    defp save_ops do
+      Enum.filter(Facade.ops(), fn op ->
+        case Facade.wire_ops(op) do
+          wire when is_list(wire) -> Enum.any?(wire, &(&1 in @save_wire_ops))
+          _ -> false
+        end
+      end)
+    end
+
+    defp save_params(:save), do: %{class: "C", selector: "m", source: "m => 1"}
+    defp save_params(:new_class), do: %{source: "Object subclass: G", path: "src/g.bt"}
+    defp save_params(:remove_method), do: %{class: "C", selector: "m"}
+    defp save_params(:remove_class), do: %{class: "C"}
+    defp save_params(:rename_class), do: %{class: "C", new_name: "D"}
+    defp save_params(:rename_method), do: %{class: "C", selector: "m", new_selector: "n"}
+
+    defp recorded_author do
+      [call] = RecordingClient.calls()
+      elem(call, tuple_size(call) - 1)
+    end
+
+    test "the authored ops are exactly the saves, removals and renames" do
+      assert Enum.sort(save_ops()) ==
+               [:new_class, :remove_class, :remove_method, :rename_class, :rename_method, :save]
+    end
+
+    test "every authored op records the signed-in user, never an author from the browser" do
+      for op <- save_ops() do
+        Process.put(:facade_calls, [])
+        user = %{"sub" => "u-123", "email" => "alice@example.com", "email_verified" => true}
+        # A crafted event cannot name its own author: params are ignored for it.
+        params = Map.merge(save_params(op), %{author: "mallory", author_kind: "agent"})
+
+        Facade.dispatch(op, params, %{user: user, role: :owner})
+        assert recorded_author() == "liveview:alice@example.com", "op #{op}"
+      end
+    end
+
+    test "every authored op falls back to liveview without a signed-in user" do
+      for op <- save_ops() do
+        Process.put(:facade_calls, [])
+        Facade.dispatch(op, save_params(op))
+        assert recorded_author() == "liveview", "op #{op}"
+      end
+    end
+  end
+
+  describe "structural refactors (BT-5728)" do
+    test "remove/rename route to their own client call with the names as values" do
+      assert Facade.dispatch(:remove_method, %{class: "Counter", selector: "inc"}) == {:ok, []}
+
+      assert Facade.dispatch(:remove_method, %{class: "Counter", selector: "make", side: "class"}) ==
+               {:ok, []}
+
+      assert Facade.dispatch(:remove_class, %{class: "Counter"}) == {:ok, []}
+      assert Facade.dispatch(:rename_class, %{class: "Counter", new_name: "Acc"}) == {:ok, []}
+
+      assert Facade.dispatch(:rename_method, %{class: "C", selector: "a", new_selector: "b c"}) ==
+               {:ok, []}
+
+      assert RecordingClient.calls() |> Enum.reverse() == [
+               {:remove_method, "Counter", "inc", "instance", "liveview"},
+               {:remove_method, "Counter", "make", "class", "liveview"},
+               {:remove_class, "Counter", "liveview"},
+               {:rename_class, "Counter", "Acc", "liveview"},
+               {:rename_method, "C", "a", "b c", "instance", "liveview"}
+             ]
+    end
+
+    test "a bad side or a non-binary name is invalid params, with no dist call" do
+      assert Facade.dispatch(:remove_method, %{class: "C", selector: "a", side: "meta"}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:rename_class, %{class: "C", new_name: :D}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:rename_method, %{class: "C", selector: "a", new_selector: 1}) ==
+               {:error, :invalid_params}
+
+      # A missing name is a bad request, not an unsupported op.
+      assert Facade.dispatch(:remove_method, %{class: "C"}) == {:error, :invalid_params}
+      assert Facade.dispatch(:rename_class, %{class: "C"}) == {:error, :invalid_params}
+
+      assert RecordingClient.calls() == []
+    end
+
+    test "the observer role is denied every refactor (execute), with no dist call" do
+      observer = %{role: :observer}
+
+      assert Facade.dispatch(:remove_method, %{class: "C", selector: "a"}, observer) ==
+               {:error, :unauthorized}
+
+      assert Facade.dispatch(:remove_class, %{class: "C"}, observer) == {:error, :unauthorized}
+
+      assert Facade.dispatch(:rename_class, %{class: "C", new_name: "D"}, observer) ==
+               {:error, :unauthorized}
+
+      assert Facade.dispatch(
+               :rename_method,
+               %{class: "C", selector: "a", new_selector: "b"},
+               observer
+             ) == {:error, :unauthorized}
+
       assert RecordingClient.calls() == []
     end
   end
@@ -806,7 +995,7 @@ defmodule BtAttach.FacadeTest do
 
       assert Facade.dispatch(:revert, %{class: "Counter", selector: "value"}) == {:ok, "Counter"}
 
-      assert {:new_class, "Object subclass: G", "src/g.bt"} in RecordingClient.calls()
+      assert {:new_class, "Object subclass: G", "src/g.bt", "liveview"} in RecordingClient.calls()
       # No `side` key in params — the client sees `nil` (the old side-agnostic
       # behavior), not a crash / missing arg.
       assert {:revert, "Counter", "value", nil} in RecordingClient.calls()

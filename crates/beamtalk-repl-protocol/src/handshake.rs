@@ -174,6 +174,62 @@ pub fn verify_identity(frame: &Value, nonce: &str, challenge: &str) -> bool {
             == Some(identity_proof(nonce, challenge).as_str())
 }
 
+/// A fresh, unpredictable identity challenge: 16 random bytes, hex.
+#[must_use]
+pub fn fresh_challenge() -> String {
+    use rand::Rng;
+    let mut bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut bytes);
+    beamtalk_workspace::hex_encode(&bytes)
+}
+
+/// The nonce a server on `port` must prove it knows before it gets the
+/// cookie (BT-5188). Shared by every verifying client (BT-5731).
+///
+/// `Ok(None)` without a workspace id (an explicit `--port`: nothing to check
+/// against). With one, the port file must name `port` and carry a nonce;
+/// otherwise this is an error and the cookie is not sent — the workspace
+/// moved or stopped, and whatever now listens on `port` is unverified.
+///
+/// # Errors
+/// The workspace moved, stopped, or has a port file without a nonce.
+pub fn expected_nonce(workspace_id: Option<&str>, port: u16) -> Result<Option<String>, String> {
+    let Some(id) = workspace_id else {
+        return Ok(None);
+    };
+    let port_file = beamtalk_workspace::read_port_file(id).ok().flatten();
+    nonce_for_dialled_port(id, port_file, port).map(Some)
+}
+
+/// The rule [`expected_nonce`] applies to workspace `id`'s parsed port file
+/// (`None`: missing or unparseable) when dialling `port` (BT-5731): it must
+/// name `port` and carry a nonce. Pinned, with the TypeScript client's
+/// `expectedIdentityFromPortFile`, to
+/// `tests/conformance/expected_nonce_conformance.json`.
+///
+/// # Errors
+/// The workspace moved, stopped, or has a port file without a nonce.
+pub fn nonce_for_dialled_port(
+    id: &str,
+    port_file: Option<(u16, Option<String>)>,
+    port: u16,
+) -> Result<String, String> {
+    match port_file {
+        Some((file_port, Some(nonce))) if file_port == port => Ok(nonce),
+        Some((file_port, _)) if file_port != port => Err(format!(
+            "Workspace '{id}' is no longer on port {port} (its port file names {file_port}); \
+             the cookie was not sent."
+        )),
+        Some(_) => Err(format!(
+            "Workspace '{id}' has no nonce in its port file, so it cannot be verified; the \
+             cookie was not sent. Restart it with `beamtalk workspace stop {id}`."
+        )),
+        None => Err(format!(
+            "Workspace '{id}' has no port file (it is not running); the cookie was not sent."
+        )),
+    }
+}
+
 /// The error when a workspace fails the identity check: the cookie was not
 /// sent.
 pub const IDENTITY_MISMATCH: &str = "the process on this port did not prove it is the workspace \
@@ -1198,5 +1254,40 @@ mod tests {
         ));
         assert_eq!(session, Ok(Some("s-2".to_string())));
         assert_eq!(io.sent.len(), 1);
+    }
+
+    /// BT-5731: [`nonce_for_dialled_port`] against the fixture the
+    /// TypeScript client is pinned to.
+    #[test]
+    fn nonce_for_dialled_port_matches_the_shared_conformance_fixture() {
+        let raw = std::fs::read_to_string(
+            beamtalk_workspace::cargo_workspace_root!()
+                .join("tests/conformance/expected_nonce_conformance.json"),
+        )
+        .unwrap();
+        let fixture: Value = serde_json::from_str(&raw).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            // Parsed by the one port-file parser, as `expected_nonce` reads it.
+            let tmp = tempfile::TempDir::new().unwrap();
+            let dir = tmp.path().join("ws");
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(content) = case["port_file"].as_str() {
+                std::fs::write(dir.join("port"), content).unwrap();
+            }
+            let parsed = beamtalk_workspace::read_port_file_under(tmp.path(), "ws").unwrap();
+            let port = u16::try_from(case["dialled_port"].as_u64().unwrap()).unwrap();
+            let got = nonce_for_dialled_port("ws", parsed, port);
+            match (case["nonce"].as_str(), case["error_contains"].as_str()) {
+                (Some(nonce), None) => assert_eq!(got.as_deref(), Ok(nonce), "{name}"),
+                (None, Some(fragment)) => {
+                    let err = got.expect_err(name);
+                    assert!(err.contains(fragment), "{name}: {err}");
+                }
+                _ => panic!("{name}: a case names a nonce or an error"),
+            }
+        }
     }
 }

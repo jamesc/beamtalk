@@ -63,6 +63,7 @@ Used by protocol handlers and op modules.
     class_not_found/2,
     class_not_found_message/1,
     empty_expression/1,
+    session_down/1,
     ensure_structured_error/1,
     ensure_structured_error/2,
     format_name/1,
@@ -71,7 +72,7 @@ Used by protocol handlers and op modules.
     resolve_qualified_class_name/1
 ]).
 
--type class_not_found_context() :: repl | tracing | connect.
+-type class_not_found_context() :: repl | tracing | connect | release.
 -export_type([class_not_found_context/0]).
 
 %%% Public API
@@ -104,6 +105,14 @@ empty_expression(Hint) ->
     make(empty_expression, 'REPL', <<"Empty expression">>, Hint).
 
 -doc """
+The one `session_down` error: the request's REPL session process has died.
+`Hint` says how to recover for the op that was refused.
+""".
+-spec session_down(binary()) -> #beamtalk_error{}.
+session_down(Hint) ->
+    make(session_down, 'REPL', <<"REPL session is not running">>, Hint).
+
+-doc """
 The one wording for "no such class": `Unknown class: Name`.
 
 Shared by `class_not_found/2` and by the browse ops, which report a plain
@@ -122,6 +131,8 @@ name. The hint depends on where the lookup failed (`Context`):
 - `repl`: point at `Workspace classes`
 - `tracing`: the filter must name an existing actor class
 - `connect`: the class must be loaded into the running workspace first
+- `release`: a release launcher (`bin/<name> rpc|eval`) — name a class compiled
+  into the release; no REPL, workspace or `--connect` advice applies
 """.
 -spec class_not_found(term(), class_not_found_context()) -> #beamtalk_error{}.
 class_not_found(Name, Context) ->
@@ -136,6 +147,7 @@ class_not_found(Name, Context) ->
 -spec class_not_found_source(class_not_found_context()) -> atom().
 class_not_found_source(tracing) -> 'Tracing';
 class_not_found_source(connect) -> 'Program';
+class_not_found_source(release) -> 'Program';
 class_not_found_source(_) -> 'REPL'.
 
 -spec class_not_found_hint(class_not_found_context()) -> binary().
@@ -145,6 +157,11 @@ class_not_found_hint(connect) ->
     <<
         "Load the project into the running workspace first (open it with `beamtalk repl` "
         "or start it with `beamtalk run .`), or omit `--connect` to run it in a fresh node."
+    >>;
+class_not_found_hint(release) ->
+    <<
+        "Name a class compiled into this release (its own application's classes or "
+        "the standard library)."
     >>;
 class_not_found_hint(_) ->
     <<"Use Workspace classes to see loaded classes.">>.
@@ -237,6 +254,10 @@ ensure_structured_error({file_not_found, Path}) ->
     make(file_not_found, 'File', iolist_to_binary([<<"File not found: ">>, format_name(Path)]));
 ensure_structured_error({read_error, Reason}) ->
     make(io_error, 'File', iolist_to_binary([<<"Failed to read file: ">>, format_name(Reason)]));
+ensure_structured_error({load_error, #beamtalk_error{} = Error}) ->
+    %% A load that already explains itself (BT-5724: a `not_purged` load names
+    %% the class and the processes holding its old code).
+    Error;
 ensure_structured_error({load_error, Reason}) ->
     make(
         io_error,

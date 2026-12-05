@@ -201,9 +201,9 @@ TestCase subclass: ResultTest
 
   testTryDoErrorReasonIsException =>
     // isKindOf: does not work for actor-based class instances (Exception);
-    // verify the error reason is non-nil (not nil) instead.
+    // verify the captured reason carries the signalled message instead.
     r := Result tryDo: [Exception signal: "boom"]
-    self deny: r error isNil
+    self assert: r error message equals: "boom"
 
   testTryDoCanUnwrapException =>
     r := Result tryDo: [Exception signal: "boom"]
@@ -224,9 +224,9 @@ TestCase subclass: ResultTest
   testFromTupleErrorReason =>
     // fromTuple: delegates to from_tagged_tuple which wraps the error reason
     // via ensure_wrapped — so the error is an Exception object, not a bare symbol.
-    // Verify we can access it without crashing.
+    // Verify the wrapped reason keeps the original reason text as its message.
     r := Result fromTuple: {#error, #oops}
-    self deny: r error isNil
+    self assert: r error message asString equals: "oops"
 
   testFromTupleOkWithString =>
     r := Result fromTuple: {#ok, "hello"}

@@ -3,7 +3,7 @@
 
 //! Lexer and parser recovery and literal edge cases (BT-5182).
 //!
-//! An unterminated string or block comment must not swallow the rest of the
+//! An unterminated string, or a stray `/*`, must not swallow the rest of the
 //! file, top-level recovery must stop at the next definition, and the number,
 //! BOM, CRLF and escape edge cases must lex as one literal (or one named
 //! error). Each test parses whole files the way the compiler and the LSP do,
@@ -186,9 +186,126 @@ fn multi_line_string_still_lexes_as_one_string() {
 }
 
 #[test]
+fn terminated_string_may_contain_class_source() {
+    // BT-5726: the recovery heuristic cut every string at a column-1
+    // definition header, so a valid string embedding class source was
+    // reported "not closed before the definition". A file whose strings
+    // all close is lexed as written.
+    let source = "Object subclass: Gen\n  \
+                  template => \"\n\
+                  Object subclass: Foo\n  \
+                  bar => 1\n\
+                  Protocol define: P\n  \
+                  greet\n\"\n\n\
+                  Object subclass: Next\n  \
+                  size => 1\n";
+    let (module, diagnostics) = parse_file(source);
+    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
+    assert_eq!(class_names(&module), ["Gen", "Next"]);
+    // Valid, but never silent: the same shape is what a missing quote
+    // looks like when later quotes happen to pair up.
+    let warnings: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        warnings,
+        ["string literal runs over a line that starts a definition \
+          (`Object subclass: Foo`); if a closing \" is missing before it, add one"]
+    );
+    assert!(module.protocols.is_empty());
+    let template = "\nObject subclass: Foo\n  bar => 1\nProtocol define: P\n  greet\n";
+    assert!(
+        lex(source)
+            .iter()
+            .any(|t| *t.kind() == TokenKind::String(template.into())),
+        "the string keeps the class source"
+    );
+}
+
+#[test]
+fn terminated_interpolated_string_may_contain_class_source() {
+    let source = "x := \"head {y}\nObject subclass: Foo\n  bar => 1\n\"\ny := 2\n";
+    let (module, diagnostics) = parse_file(source);
+    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
+    assert!(module.classes.is_empty());
+    assert_eq!(module.expressions.len(), 2);
+    assert!(is_input_complete(source));
+}
+
+#[test]
+fn definition_line_warning_needs_a_source_line() {
+    // An escaped `\n` is no source line: the header recovery never applies
+    // to a one-line string, so it gets no warning.
+    let (_, diagnostics) = parse_file("x := \"doc\\nObject subclass: Foo\\n  bar => 1\"\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn definition_line_warning_skips_a_string_that_is_already_an_error() {
+    // Read over the header as written, the string holds an unknown escape:
+    // its error is the diagnostic, with no warning on top.
+    let (_, diagnostics) = parse_file("x := \"a\\q\nObject subclass: Foo\n\"\n");
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Warning),
+        "{diagnostics:?}"
+    );
+    assert!(!errors(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn definition_line_warning_is_once_per_literal() {
+    let source = "x := \"\nObject subclass: A\n{y}\nObject subclass: B\n\"\n";
+    let (_, diagnostics) = parse_file(source);
+    let warnings: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .collect();
+    assert_eq!(warnings.len(), 1, "{diagnostics:?}");
+    assert!(warnings[0].message.contains("(`Object subclass: A`)"));
+}
+
+#[test]
+fn missing_quote_balanced_by_a_later_quote_is_not_silent() {
+    // A later `$"` closes the string the missing quote left open, so the
+    // file is valid as written and `B` is part of `greet`'s string. The
+    // warning names the definition line it swallowed.
+    let source = "Object subclass: A\n  \
+                  greet => \"hello\n\n\
+                  Object subclass: B\n  \
+                  quote => $\"\n";
+    let (module, diagnostics) = parse_file(source);
+    assert_eq!(class_names(&module), ["A"]);
+    assert!(
+        diagnostics.iter().any(
+            |d| d.severity == Severity::Warning && d.message.contains("(`Object subclass: B`)")
+        ),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn valid_string_with_class_source_does_not_shield_a_later_typo() {
+    // One string closes as written and crosses a header; a later one is
+    // not closed. The file does not close every string, so the recovery
+    // applies to every string, and no header is swallowed: once the first
+    // string is cut, the quote pairing after it is shifted, and a decision
+    // per string would read a later one over `A`'s header.
+    let source = "x := \"\nObject subclass: Foo\n\"\n\
+                  Object subclass: A\n  \
+                  greet => \"hello\n\n\
+                  Object subclass: B\n  \
+                  size => 1\n";
+    let (module, _) = parse_file(source);
+    assert_eq!(class_names(&module), ["Foo", "A", "B"]);
+}
+
+#[test]
 fn string_cannot_span_a_class_header() {
-    // A string still open at a definition header is unterminated even though
-    // a quote follows the header.
+    // The quote after the header closes this string as written, but the one
+    // after it is left open at end of file, so the file does not close
+    // every string and recovery stops the first string at the header.
     let source = "x := \"abc\nObject subclass: B\n  size => \"z\"\n";
     let (module, diagnostics) = parse_file(source);
     assert_eq!(class_names(&module), ["B"]);
@@ -208,11 +325,13 @@ fn line_and_column_are_counted_in_the_file_for_multibyte_text() {
 }
 
 // ============================================================================
-// Unterminated block comments
+// Block comments are not supported (BT-5229)
 // ============================================================================
 
+const BLOCK_COMMENT_ERROR: &str = "block comments are not supported; use `//` on each line";
+
 #[test]
-fn unterminated_block_comment_stops_at_next_class_header() {
+fn stray_block_comment_opener_reports_one_diagnostic_and_keeps_later_classes() {
     let source = "Object subclass: A\n  \
                   /* never closed\n  \
                   greet => 1\n\n\
@@ -222,35 +341,117 @@ fn unterminated_block_comment_stops_at_next_class_header() {
     assert_eq!(class_names(&module), ["A", "B"]);
     let errors = errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(
-        errors[0].message,
-        "unterminated block comment starting at line 2, column 3: add a closing */"
-    );
-    // The error ends before the blank line in front of `B`.
-    let end = source.find("\n\nObject subclass: B").expect("B header");
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
+    // The diagnostic covers the `/*` to the end of its own line, no further.
+    let start = source.find("/*").expect("opener");
+    let end = start + "/* never closed".len();
+    assert_eq!(errors[0].span.start() as usize, start);
     assert_eq!(errors[0].span.end() as usize, end);
 }
 
 #[test]
-fn unterminated_block_comment_without_later_header_runs_to_end() {
-    let (_, diagnostics) = parse_file("x := 1\n/* never closed\ny := 2\n");
+fn block_comment_in_a_class_body_keeps_the_methods_after_it() {
+    // BT-5782: parsing resumes on the next line, so the methods after the
+    // `/*` stay in the class (and in the editor's outline).
+    let source = "// A block comment on line 3 (BT-5229).\n\
+                  Object subclass: Blocky\n  \
+                  /* not a comment in Beamtalk */\n\n  \
+                  class alpha => 1\n\n  \
+                  class beta => 2\n";
+    let (module, diagnostics) = parse_file(source);
+    assert_eq!(class_names(&module), ["Blocky"]);
+    let selectors: Vec<String> = module.classes[0]
+        .class_methods
+        .iter()
+        .map(|m| m.selector.name().to_string())
+        .collect();
+    assert_eq!(selectors, ["alpha", "beta"]);
     let errors = errors(&diagnostics);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(
-        errors[0]
-            .message
-            .starts_with("unterminated block comment starting at line 2, column 1")
-    );
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
 }
 
 #[test]
-fn terminated_block_comment_may_contain_a_class_header() {
-    // Commented-out code is not cut short: recovery applies only to a
-    // comment with no `*/`.
+fn block_comment_in_a_protocol_body_keeps_the_signatures_after_it() {
+    let source = "Protocol define: Greeter\n  /* note */\n  greet\n  wave\n";
+    let (module, diagnostics) = parse_file(source);
+    assert_eq!(module.protocols.len(), 1);
+    assert_eq!(module.protocols[0].method_signatures.len(), 2);
+    let errors = errors(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
+}
+
+#[test]
+fn block_comment_before_column_zero_code_still_ends_the_body() {
+    // The `/*` keeps a body going only while the next line is indented: a
+    // column-0 line after it is top-level code, not a member.
+    let (module, diagnostics) = parse_file("Protocol define: G\n  greet\n\n/* demo */\ng := 3\n");
+    assert_eq!(module.protocols[0].method_signatures.len(), 1);
+    assert_eq!(errors(&diagnostics).len(), 1, "{diagnostics:?}");
+    let (module, diagnostics) = parse_file("Object subclass: A\n  foo => 1\n/* demo */\ng := 3\n");
+    assert_eq!(module.classes[0].methods.len(), 1);
+    assert_eq!(module.expressions.len(), 1, "`g := 3` is top-level");
+    assert_eq!(errors(&diagnostics).len(), 1, "{diagnostics:?}");
+}
+
+#[test]
+fn doc_comment_above_a_block_comment_line_still_documents_the_method() {
+    let (module, diagnostics) =
+        parse_file("Object subclass: A\n  foo => 1\n  /// Doc for bar\n  /* x */\n  bar => 2\n");
+    let bar = &module.classes[0].methods[1];
+    assert_eq!(bar.selector.name(), "bar");
+    assert_eq!(bar.doc_comment.as_deref(), Some("Doc for bar"));
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+}
+
+#[test]
+fn stray_character_line_between_methods_keeps_the_later_methods() {
+    let (module, diagnostics) =
+        parse_file("Object subclass: A\n  foo => 1\n  ` bar => 2\n  baz => 3\n");
+    let selectors: Vec<String> = module.classes[0]
+        .methods
+        .iter()
+        .map(|m| m.selector.name().to_string())
+        .collect();
+    assert_eq!(selectors, ["foo", "bar", "baz"]);
+    assert_eq!(errors(&diagnostics).len(), 1, "{diagnostics:?}");
+}
+
+#[test]
+fn stray_block_comment_opener_skips_only_its_own_line() {
+    let (module, diagnostics) = parse_file("x := 1\n/* never closed\ny := 2\n");
+    let errors = errors(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
+    assert_eq!(module.expressions.len(), 2, "`y := 2` is still parsed");
+}
+
+#[test]
+fn closed_block_comment_is_still_a_diagnostic() {
+    let source = "/* note */\nObject subclass: New\n  y => 2\n";
+    let (module, diagnostics) = parse_file(source);
+    let errors = errors(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, BLOCK_COMMENT_ERROR);
+    assert_eq!(class_names(&module), ["New"]);
+}
+
+#[test]
+fn commented_out_class_in_block_comment_does_not_hide_later_classes() {
     let source = "/*\nObject subclass: Old\n  x => 1\n*/\nObject subclass: New\n  y => 2\n";
     let (module, diagnostics) = parse_file(source);
-    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
-    assert_eq!(class_names(&module), ["New"]);
+    assert!(
+        errors(&diagnostics)
+            .iter()
+            .any(|d| d.message == BLOCK_COMMENT_ERROR),
+        "{diagnostics:?}"
+    );
+    assert!(
+        class_names(&module).contains(&"New"),
+        "{:?}",
+        class_names(&module)
+    );
 }
 
 // ============================================================================
@@ -563,7 +764,8 @@ fn unterminated_string_is_still_incomplete_input() {
     assert!(!is_input_complete("x := \"abc"));
     assert!(!is_input_complete("x := \"abc {y"));
     assert!(!is_input_complete("x := \"abc\\"));
-    assert!(!is_input_complete("x := 1 /* note"));
+    // A stray `/*` is complete but invalid (BT-5229): more input cannot fix it.
+    assert!(is_input_complete("x := 1 /* note"));
     assert!(is_input_complete("x := \"abc\ndef\""));
 }
 

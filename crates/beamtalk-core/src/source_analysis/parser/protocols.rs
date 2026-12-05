@@ -7,7 +7,7 @@ use crate::ast::{
     CommentAttachment, Identifier, MethodDefinition, NativeDeclaration, ParameterDefinition,
     ProtocolDefinition, ProtocolMethodSignature, TypeAliasDefinition, TypeAnnotation,
 };
-use crate::source_analysis::TokenKind;
+use crate::source_analysis::{Span, Token, TokenKind};
 
 use super::declarations::{
     SelectorContext, is_class_state_keyword, is_state_like_declaration_keyword, is_uses_keyword,
@@ -105,7 +105,6 @@ impl Parser {
     /// Syntax:
     /// ```text
     /// Protocol define: <Name>
-    ///   extending: <OtherProtocol>        // optional
     ///   selectorName -> ReturnType
     ///   + other :: Self -> Boolean
     ///   doSomething: arg :: Type -> ReturnType
@@ -127,7 +126,6 @@ impl Parser {
             return ProtocolDefinition {
                 name: Identifier::new("Error", start),
                 type_params: Vec::new(),
-                extending: None,
                 method_signatures: Vec::new(),
                 class_method_signatures: Vec::new(),
                 provided_methods: Vec::new(),
@@ -147,19 +145,33 @@ impl Parser {
 
         // Collect a trailing end-of-line comment on the declaration header
         // line (e.g. `Protocol define: Sortable // comment`), mirroring the
-        // identical handling for `type` declarations. Collected before
-        // `extending:`/the body since those start on their own indented
-        // lines and aren't part of the header.
+        // identical handling for `type` declarations. Collected before the
+        // body, which starts on its own indented lines and is not part of
+        // the header.
         comments.trailing = self.collect_trailing_comment();
 
-        // Parse optional `extending:` clause
-        let extending = if matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:")
-        {
+        // `extending:` was removed (BT-5354, ADR 0068 amendment). Parse and
+        // discard each clause (so the body still parses) and report a
+        // targeted error pointing at intersection types. A bare
+        // `extending:` with no parent name on its line does not swallow the
+        // first signature of the body.
+        while self.at_removed_protocol_extending(true) {
+            let kw_span = self.current_token().span();
             self.advance(); // consume `extending:`
-            Some(self.parse_identifier("Expected protocol name after 'extending:'"))
-        } else {
-            None
-        };
+            let parent_follows = self.is_protocol_name_on_this_line();
+            let (parent, span) = if parent_follows {
+                let parent = self.parse_identifier("Expected protocol name after 'extending:'");
+                let span = kw_span.merge(parent.span);
+                (Some(parent.name), span)
+            } else {
+                (None, kw_span)
+            };
+            self.diagnostics.push(removed_protocol_extending_diagnostic(
+                Some(&name.name),
+                parent.as_deref(),
+                span,
+            ));
+        }
 
         // Parse protocol body: required signatures (no `=>`) and provided
         // methods (`=>` body — ADR 0127 §1).
@@ -173,9 +185,6 @@ impl Parser {
         let mut end = name.span;
         if let Some(tp) = type_params.last() {
             end = end.merge(tp.span);
-        }
-        if let Some(ref ext) = extending {
-            end = end.merge(ext.span);
         }
         if let Some(sig) = method_signatures.last() {
             end = end.merge(sig.span);
@@ -191,7 +200,6 @@ impl Parser {
         ProtocolDefinition {
             name,
             type_params,
-            extending,
             method_signatures,
             class_method_signatures,
             provided_methods,
@@ -200,6 +208,43 @@ impl Parser {
             doc_comment,
             span,
         }
+    }
+
+    /// `true` when the current token is the removed protocol `extending:`
+    /// clause (BT-5354).
+    ///
+    /// The removed clause always had the shape `extending: <ProtocolName>`:
+    /// an uppercase name on the same line, not followed by `::` or `->`. Only
+    /// that shape is reported, so a genuine requirement such as
+    /// `extending: other :: Builder -> Builder` keeps compiling. In the
+    /// header (`in_header`), a bare `extending:` with nothing after it also
+    /// counts, because no signature can start there.
+    pub(super) fn at_removed_protocol_extending(&self, in_header: bool) -> bool {
+        if !matches!(self.current_kind(), TokenKind::Keyword(k) if k == "extending:") {
+            return false;
+        }
+        let name_follows = matches!(
+            self.peek_at(1),
+            Some(TokenKind::Identifier(n)) if n.chars().next().is_some_and(char::is_uppercase)
+        ) && self
+            .peek_token_at(1)
+            .is_some_and(|t| !t.has_leading_newline());
+        if name_follows {
+            return !matches!(
+                self.peek_at(2),
+                Some(TokenKind::DoubleColon | TokenKind::Arrow)
+            );
+        }
+        in_header && self.peek_token_at(1).is_none_or(Token::has_leading_newline)
+    }
+
+    /// `true` when the current token is a protocol name on the same line as
+    /// the previous token (the parent of a removed `extending:` clause).
+    fn is_protocol_name_on_this_line(&self) -> bool {
+        matches!(
+            self.current_kind(),
+            TokenKind::Identifier(n) if n.chars().next().is_some_and(char::is_uppercase)
+        ) && !self.current_token().has_leading_newline()
     }
 
     /// Parses a native (Erlang FFI) type declaration (ADR 0075, Phase 2).
@@ -323,6 +368,7 @@ impl Parser {
     /// - A standalone method definition (`Class >>`)
     ///
     /// Returns `(instance_signatures, class_method_signatures, provided_methods)`.
+    #[allow(clippy::too_many_lines)] // one dispatch loop over several declaration kinds
     fn parse_protocol_body(
         &mut self,
     ) -> (
@@ -404,7 +450,7 @@ impl Parser {
                 continue;
             }
 
-            // `state:`/`field:`/`classState:` — protocols are stateless (ADR
+            // `state:`/`field:` — protocols are stateless (ADR
             // 0127 §7, §13). Parsed and discarded (rather than left for the
             // signature parser below, which would see a non-signature token
             // and silently end the body early) so a real diagnostic is
@@ -430,6 +476,16 @@ impl Parser {
                         "protocols are stateless — declare `slot -> Type` as a required method",
                         span,
                     ));
+                }
+                while self.match_token(&TokenKind::Period) {}
+                continue;
+            }
+
+            // A lexer error between signatures (a `/*`, BT-5229): report it
+            // and go on, as in a class body (BT-5782).
+            if matches!(self.current_kind(), TokenKind::Error(_)) {
+                if !self.skip_error_line_in_body("a method signature") {
+                    break;
                 }
                 while self.match_token(&TokenKind::Period) {}
                 continue;
@@ -540,4 +596,29 @@ impl Parser {
             span,
         })
     }
+}
+
+/// The error for the removed protocol `extending:` clause (BT-5354, ADR 0068
+/// amendment), pointing at intersection types as the replacement. One
+/// definition for both positions the parser can meet the clause in: the
+/// header (`protocol` and `parent` known) and inside the body (`protocol`
+/// unknown, `parent` unknown).
+pub(super) fn removed_protocol_extending_diagnostic(
+    protocol: Option<&str>,
+    parent: Option<&str>,
+    span: Span,
+) -> Diagnostic {
+    let example = match (protocol, parent) {
+        (Some(p), Some(q)) => format!("{p} & {q}"),
+        _ => "P & Q".to_string(),
+    };
+    Diagnostic::error(
+        format!(
+            "protocol `extending:` has been removed; compose protocols with an intersection type (`{example}`)"
+        ),
+        span,
+    )
+    .with_hint(
+        "use an intersection type `P & Q` where both protocols are required, e.g. `x :: Sortable & Comparable`",
+    )
 }

@@ -43,6 +43,21 @@ defmodule BtAttachWeb.ReadinessControllerTest do
     def readiness, do: {:error, :dead_workspace}
   end
 
+  defmodule TooOldClient do
+    @moduledoc false
+    def readiness, do: {:error, :workspace_too_old}
+  end
+
+  defmodule CookieUnreadableClient do
+    @moduledoc false
+    def readiness, do: {:error, :cookie_unreadable}
+  end
+
+  defmodule LongNameTargetClient do
+    @moduledoc false
+    def readiness, do: {:error, {:long_name_target, :"app@web1.example.com"}}
+  end
+
   setup do
     on_exit(fn -> Application.delete_env(:bt_attach, :workspace_client) end)
     :ok
@@ -114,5 +129,44 @@ defmodule BtAttachWeb.ReadinessControllerTest do
     conn = get(conn, ~p"/readiness")
 
     assert redirected_to(conn) == ~p"/oidc/auth"
+  end
+
+  test "503 with reason workspace_too_old and a message saying what to do", %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, TooOldClient)
+
+    body = conn |> get(~p"/readiness") |> json_response(503)
+
+    assert %{"status" => "error", "reason" => "workspace_too_old", "message" => message} = body
+    assert message =~ "older than this app"
+    assert message =~ "beamtalk workspace stop"
+  end
+
+  # BT-5730: an unusable cookie file is its own bucket, not a bad cookie.
+  test "503 with reason cookie_unreadable and a message naming the setting", %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, CookieUnreadableClient)
+
+    body = conn |> get(~p"/readiness") |> json_response(503)
+
+    assert %{"status" => "error", "reason" => "cookie_unreadable", "message" => message} = body
+    assert message =~ "BT_WORKSPACE_COOKIE_FILE"
+  end
+
+  # BT-5729: a long-named target (every RELEASE_DISTRIBUTION=tls release) is
+  # refused with a reason of its own and a message saying why.
+  test "503 with reason long_name_target and a message naming TLS distribution", %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, LongNameTargetClient)
+
+    body = conn |> get(~p"/readiness") |> json_response(503)
+
+    assert %{
+             "status" => "error",
+             "reason" => "long_name_target",
+             "message" => message,
+             "node" => "app@web1.example.com"
+           } = body
+
+    assert message =~ "app@web1.example.com"
+    assert message =~ "RELEASE_DISTRIBUTION=tls"
+    assert message =~ "short names over plain TCP"
   end
 end

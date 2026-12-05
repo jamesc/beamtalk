@@ -220,7 +220,6 @@ fn test_is_protocol_type_with_registered_protocol_classes() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Printable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("asString".into()),
                 parameters: vec![],
@@ -301,7 +300,6 @@ fn setup_json_class_side_fixture(
             ProtocolDefinition {
                 name: Identifier::new("Printable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],
@@ -320,7 +318,6 @@ fn setup_json_class_side_fixture(
             ProtocolDefinition {
                 name: Identifier::new("Serializable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("serialize".into()),
                     parameters: vec![],
@@ -355,7 +352,6 @@ fn setup_json_class_side_fixture(
         class_methods: vec![MethodInfo {
             selector: "generate:".into(),
             arity: 1,
-            kind: MethodKind::Primary,
             defined_in: "JsonEncoder".into(),
             is_sealed: false,
             is_internal: false,
@@ -606,7 +602,6 @@ fn test_protocol_typed_param_non_conforming_still_warns() {
         protocols: vec![ProtocolDefinition {
             name: Identifier::new("Serializable", span()),
             type_params: vec![],
-            extending: None,
             method_signatures: vec![ProtocolMethodSignature {
                 selector: MessageSelector::Unary("serialize".into()),
                 parameters: vec![],
@@ -694,8 +689,19 @@ fn test_protocol_typed_param_non_conforming_still_warns() {
 /// (Class-side receivers are exercised separately via
 /// `setup_json_class_side_fixture` — the conformance walk resolves `Meta`
 /// receivers through `find_class_method` too.)
-#[allow(clippy::too_many_lines)] // declarative protocol/class fixture data
 fn setup_intersection_param_fixture() -> (
+    ClassHierarchy,
+    crate::semantic_analysis::protocol_registry::ProtocolRegistry,
+) {
+    setup_intersection_param_fixture_with("Printable & Serializable")
+}
+
+/// [`setup_intersection_param_fixture`] with `Zzyzx>>process:`'s parameter
+/// type as `rendered` (as BEAM metadata carries it).
+#[allow(clippy::too_many_lines)] // declarative protocol/class fixture data
+fn setup_intersection_param_fixture_with(
+    rendered: &str,
+) -> (
     ClassHierarchy,
     crate::semantic_analysis::protocol_registry::ProtocolRegistry,
 ) {
@@ -709,7 +715,6 @@ fn setup_intersection_param_fixture() -> (
             ProtocolDefinition {
                 name: Identifier::new("Printable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("asString".into()),
                     parameters: vec![],
@@ -728,7 +733,6 @@ fn setup_intersection_param_fixture() -> (
             ProtocolDefinition {
                 name: Identifier::new("Serializable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("serialize".into()),
                     parameters: vec![],
@@ -750,7 +754,6 @@ fn setup_intersection_param_fixture() -> (
             ProtocolDefinition {
                 name: Identifier::new("Describable", span()),
                 type_params: vec![],
-                extending: None,
                 method_signatures: vec![ProtocolMethodSignature {
                     selector: MessageSelector::Unary("printString".into()),
                     parameters: vec![],
@@ -781,7 +784,6 @@ fn setup_intersection_param_fixture() -> (
             MethodInfo {
                 selector: "process:".into(),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: "Zzyzx".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -797,7 +799,7 @@ fn setup_intersection_param_fixture() -> (
                 // `DeclaredType`'s doc — before splitting on `&`), which
                 // behaves identically for a `Simple` whose text happens to
                 // look like an intersection and a real `Intersection` node.
-                param_types: vec![Some(DeclaredType::parse("Printable & Serializable"))],
+                param_types: vec![Some(DeclaredType::parse(rendered))],
                 doc: None,
 
                 origin: None,
@@ -808,7 +810,6 @@ fn setup_intersection_param_fixture() -> (
             MethodInfo {
                 selector: "store:".into(),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: "Zzyzx".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -825,7 +826,6 @@ fn setup_intersection_param_fixture() -> (
             MethodInfo {
                 selector: "describe:".into(),
                 arity: 1,
-                kind: MethodKind::Primary,
                 defined_in: "Zzyzx".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -912,6 +912,70 @@ fn test_intersection_param_missing_one_protocol_warns() {
 }
 
 #[test]
+fn test_rendered_generic_intersection_param_checks_both_protocols() {
+    // `DeclaredType::parse` reads a rendered `F(A) & G(B)` as one generic
+    // `F` whose argument is `A) & G(B`; the conformance pass must still split
+    // it on the top-level `&` and check both protocols (BT-5364 review).
+    let (hierarchy, registry) =
+        setup_intersection_param_fixture_with("Printable(Object) & Serializable(Object)");
+
+    // Distinct-span regression note: every synthetic node built by the `common`
+    // helpers (`var`, `msg_send`, …) shares the single fixed `span()`
+    // (`Span::new(0, 1)`), and `check_protocol_conformance_in_expr` looks up
+    // the receiver/argument types by span in the checker's `TypeMap`. With a
+    // shared span, the receiver's and argument's type_map entries collide and
+    // clobber each other — so this test gives the receiver and argument
+    // *distinct* spans (unlike the pre-existing class-side fixtures, which
+    // only ever asserted "no warning" and so never observed the collision).
+    let zzyzx_ident = Identifier::new("zzyzx", Span::new(10, 14));
+    let n_ident = Identifier::new("n", Span::new(20, 21));
+    let test_method = make_keyword_method(
+        &["run:", "with:"],
+        vec![("zzyzx", Some("Zzyzx")), ("n", Some("Integer"))],
+        vec![msg_send(
+            Expression::Identifier(zzyzx_ident),
+            MessageSelector::Keyword(vec![KeywordPart::new("process:", span())]),
+            vec![Expression::Identifier(n_ident)],
+        )],
+    );
+    let test_class = ClassDefinition::new(
+        ident("TestRunner"),
+        ident("Object"),
+        vec![],
+        vec![test_method],
+        span(),
+    );
+    let module = make_module_with_classes(vec![], vec![test_class]);
+
+    let checker = check_with_protocols(&module, &hierarchy, &registry);
+
+    let conformance_warnings: Vec<_> = checker
+        .diagnostics()
+        .iter()
+        .filter(|d| d.message.contains("does not conform"))
+        .collect();
+    assert_eq!(
+        conformance_warnings.len(),
+        1,
+        "Integer conforms to Printable but not Serializable — expected exactly 1 warning, got: {:?}",
+        conformance_warnings
+            .iter()
+            .map(|d| &d.message)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        conformance_warnings[0].message.contains("Serializable"),
+        "Warning should mention the missing protocol Serializable, got: {}",
+        conformance_warnings[0].message
+    );
+    assert!(
+        !conformance_warnings[0].message.contains("Printable"),
+        "Integer conforms to Printable — it should not be named in the warning, got: {}",
+        conformance_warnings[0].message
+    );
+}
+
+#[test]
 fn test_intersection_param_conforms_to_both_no_warning() {
     // A class implementing both `asString` and `serialize` conforms to
     // `Printable & Serializable` — no warning expected.
@@ -925,7 +989,6 @@ fn test_intersection_param_conforms_to_both_no_warning() {
             MethodInfo {
                 selector: "asString".into(),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: "Report".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -942,7 +1005,6 @@ fn test_intersection_param_conforms_to_both_no_warning() {
             MethodInfo {
                 selector: "serialize".into(),
                 arity: 0,
-                kind: MethodKind::Primary,
                 defined_in: "Report".into(),
                 is_sealed: false,
                 is_internal: false,
@@ -1016,7 +1078,6 @@ fn add_widget_class(hierarchy: &mut ClassHierarchy, class_side_selectors: &[&str
         .map(|sel| MethodInfo {
             selector: (*sel).into(),
             arity: 0,
-            kind: MethodKind::Primary,
             defined_in: "Widget".into(),
             is_sealed: false,
             is_internal: false,
@@ -1253,30 +1314,6 @@ fn test_class_object_arg_intersection_param_missing_one_warns() {
     );
 }
 
-#[test]
-fn test_split_intersection_type_string() {
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("Printable & Serializable"),
-        Some(vec!["Printable", "Serializable"])
-    );
-    // Chained `&` (left-associative AST, flat `type_name()` rendering).
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("A & B & C"),
-        Some(vec!["A", "B", "C"])
-    );
-    // No top-level `&` — not an intersection annotation.
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("Printable"),
-        None
-    );
-    // A `&` nested inside a generic type argument's own parens must not be
-    // mistaken for a top-level split point.
-    assert_eq!(
-        TypeChecker::split_intersection_type_string("Collection(A & B)"),
-        None
-    );
-}
-
 /// A project-complete hierarchy still warns when a receiver provably does not
 /// conform to the protocol.
 #[test]
@@ -1339,7 +1376,7 @@ fn generic_state_default_dnu_diagnosed_once_not_twice() {
     )];
     let class = counter_class_with_typed_state(vec![], state);
     let module = make_module_with_classes(vec![], vec![class]);
-    let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+    let hierarchy = ClassHierarchy::build(&module).0;
     let registry = ProtocolRegistry::new();
     let checker = check_with_protocols(&module, &hierarchy, &registry);
 

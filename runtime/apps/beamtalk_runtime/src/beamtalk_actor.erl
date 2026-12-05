@@ -37,13 +37,12 @@ ref := counter monitor
 counter increment   %% handle 'DOWN' message if actor dies
 ```
 
-WARNING (remote actors, ADR 0126 §7.3): for an actor on another node,
-`isAlive` answers `true` optimistically without probing the peer, and
-keeps answering `true` even after that actor has genuinely died — it
-never becomes `false` through this selector. This mirrors the internal
-liveness guard's "let the send fail with its real reason" policy, not
-a liveness probe. Use a monitor's `'DOWN'` message to detect a dead
-remote actor.
+Remote actors (ADR 0126 §7.3, BT-5192): for an actor on another node,
+`isAlive` asks that node (bounded by the remote-call timeout) and answers its
+`true`/`false`. When the node cannot tell, it raises `node_down`
+(unreachable) or `timeout` (no answer in time), never `true` or `false`.
+`kill` and `stop` classify the same way: a lost kill signal or stop request
+raises `node_down`, because across a partition the actor may still be alive.
 
 ## Where the code lives (BT-5047)
 
@@ -114,6 +113,7 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 | self spawn/spawnWith: | safe_spawn/2, unlinked (or linked if inside a `withClassMethod:` supervisor factory) | Class method | Yes |
 | self spawnAs:/spawnWith:as: | safe_spawn_named/5, unlinked after (or stays linked, same exception) | Class method | Yes |
 | withName: supervisor child | beamtalk_supervisor:start_actor_child/3 → beamtalk_actor_registry:spawnAs/3 | Supervised | Yes |
+| withName:scope: #global supervisor child | beamtalk_supervisor:start_global_child/4 → beamtalk_actor_registry:spawnAsGlobal/3 | Supervised | Yes |
 | Supervisor child (unnamed, plain spawn/spawnWith:) | beamtalk_supervisor:start_actor_child/2 → gen_server:start_link → init/1 | Supervised | Yes |
 | withClassMethod: supervisor child | start_child_via_class_method/4 → factory's `self spawn`/`spawnWith:`/`spawnAs:`/`spawnWith:as:` → safe_spawn/2 or safe_spawn_named/5, linked | Supervised | Yes |
 
@@ -356,6 +356,7 @@ decode/encode helpers and the pending-action helpers.
     normalize_stop_reason/1,
     request_continuation/4,
     stop_timeout_type_error/1,
+    stop_outcome/4,
     sync_stop/4
 ]).
 
@@ -641,7 +642,8 @@ safe_spawn_linked(Module, InitArgs) ->
 %%% - Dead actor detection rejects futures / returns errors immediately
 %%%
 %%% WARNING: Race condition! beamtalk_pid:is_alive/1 is a snapshot check
-%%% (and answers `true` optimistically for a remote pid — ADR 0126 §7.3).
+%%% (and answers `true` optimistically for a remote pid — ADR 0126 §7.3; the
+%%% user-facing `isAlive` selector asks the node instead, BT-5192).
 %%% The actor could die between the alive check and the gen_server:cast.
 %%% For robust lifecycle management, use monitors instead of isAlive polling.
 
@@ -650,7 +652,8 @@ Send an asynchronous message to an actor, with lifecycle handling.
 
 Handles lifecycle methods locally without involving the actor process:
 - `isAlive` - checks if process is alive, resolves Future with boolean
-  (remote pid: always `true`, ADR 0126 §7.3 — see moduledoc)
+  (remote pid: its node is asked from a separate process, and the Future is
+  rejected with `node_down`/`timeout` when it cannot tell, BT-5192)
 - `monitor` - creates a monitor reference, resolves Future with ref
 - `stop` - gracefully stops the actor process, resolves Future with ok
 
@@ -705,11 +708,18 @@ there is no liveness pre-check (BT-4113).
 %% send paths (BT-4676): the name-only selectors (`isAlive`, `isRegistered`,
 %% `registeredName`) are NOT answered locally — a cast has no reply to carry
 %% an answer, so they are forwarded like any other selector.
+%% BT-5271: a node-qualified ref on another node is cast to `{Name, Node}`
+%% directly, with no resolve first.
 cast_send(Ref, Selector, Args) when ?IS_PROXY_REF(Ref) ->
-    case beamtalk_actor_send:resolve_proxy(Ref) of
-        {ok, Pid} -> cast_send(Pid, Selector, Args);
-        undefined -> ok;
-        {node_down, _Node} -> ok
+    case beamtalk_actor_send:cast_send_registered(Ref, Selector, Args) of
+        ok ->
+            ok;
+        false ->
+            case beamtalk_actor_send:resolve_proxy(Ref) of
+                {ok, Pid} -> cast_send(Pid, Selector, Args);
+                undefined -> ok;
+                {unreachable, _Node, _Failure} -> ok
+            end
     end;
 cast_send(ActorPid, Selector, Args) ->
     beamtalk_actor_send:cast_send_pid(ActorPid, Selector, Args, undefined).
@@ -737,7 +747,8 @@ Send a synchronous message to an actor, with lifecycle handling.
 Handles lifecycle methods locally without involving the actor process:
 - `pid` - returns the raw Erlang PID backing the actor
 - `isAlive` - checks if process is alive, returns boolean
-  (remote pid: always `true`, ADR 0126 §7.3 — see moduledoc)
+  (remote pid: asks its node, bounded; raises `node_down`/`timeout` when it
+  cannot tell, BT-5192)
 - `isRemote` - asks the actor for its `node` and compares it with the
   caller's node (ADR 0126 §2 — see is_remote/2)
 - `monitor` - creates a monitor reference, returns ref
@@ -755,9 +766,10 @@ All other messages go via gen_server:call and the result is unwrapped:
     term().
 %% ADR 0079: name-resolving proxy fan-out. Name-only methods answer from the
 %% proxy itself; other methods resolve to the currently-registered pid,
-%% raising `no_such_process` if the name has vanished.
+%% raising `no_such_process` if the name has vanished. A node-qualified ref
+%% on another node calls `{Name, Node}` directly instead (BT-5271).
 sync_send(Ref, Selector, Args) when ?IS_PROXY_REF(Ref) ->
-    beamtalk_actor_send:sync_send_proxy(Ref, Selector, Args, fun(Pid) ->
+    beamtalk_actor_send:sync_send_proxy(Ref, Selector, Args, default, fun(Pid) ->
         sync_send(Pid, Selector, Args)
     end);
 sync_send(ActorPid, Selector, Args) ->
@@ -813,7 +825,7 @@ Used by TimeoutProxy to forward messages with a custom timeout.
 %% ADR 0079: name-resolving proxy fan-out for the explicit-timeout path;
 %% shares one body with sync_send/3 (BT-4676).
 sync_send(Ref, Selector, Args, Timeout) when ?IS_PROXY_REF(Ref) ->
-    beamtalk_actor_send:sync_send_proxy(Ref, Selector, Args, fun(Pid) ->
+    beamtalk_actor_send:sync_send_proxy(Ref, Selector, Args, {timeout, Timeout}, fun(Pid) ->
         sync_send(Pid, Selector, Args, Timeout)
     end);
 sync_send(ActorPid, Selector, Args, Timeout) ->
@@ -881,43 +893,43 @@ stop_external(ActorPid, Reason, Timeout) ->
     end.
 
 -doc """
-Sync-send half of stop_actor/3: answers `ok` or raises the structured
-`actor_dead` error `stop` has always raised for a failed stop.
+Sync-send half of stop_actor/3: answers `ok` or raises the structured error
+for a failed stop (`beamtalk_actor_send:lifecycle_exit_error/3`: `node_down`,
+`timeout` or `actor_dead`).
 """.
 -spec sync_stop(pid(), term(), timeout(), atom()) -> ok.
 sync_stop(ActorPid, Reason, Timeout, Selector) ->
-    case stop_actor(ActorPid, Reason, Timeout) of
-        ok ->
-            ok;
-        {exit, Other} ->
-            %% Preserve sync_send/3 contract: translate exits to structured errors
-            beamtalk_exception_handler:reraise(
-                beamtalk_error:with_details(
-                    beamtalk_actor_send:actor_dead_error_record(Selector), #{exit_reason => Other}
-                )
-            )
+    case stop_outcome(ActorPid, Reason, Timeout, Selector) of
+        {ok, ok} -> ok;
+        {error, Error} -> beamtalk_exception_handler:reraise(Error)
     end.
 
 -doc """
 Async-send half of stop_actor/3: resolves `FuturePid` with `ok`, or rejects
-it with the structured error `stop` has always used for a failed stop.
+it with the same structured error `sync_stop/4` raises.
 """.
 -spec async_stop(pid(), term(), timeout(), atom(), pid()) -> ok.
 async_stop(ActorPid, Reason, Timeout, Selector, FuturePid) ->
-    case stop_actor(ActorPid, Reason, Timeout) of
-        ok ->
-            beamtalk_future:resolve(FuturePid, ok);
-        {exit, Other} ->
-            %% Other stop failures (e.g., timeout) - reject Future deterministically
-            Error = beamtalk_error:new(
-                actor_dead,
-                unknown,
-                Selector,
-                beamtalk_error:chars_to_binary(io_lib:format("Actor stop failed: ~tp", [Other]))
-            ),
-            beamtalk_future:reject(FuturePid, Error)
+    case stop_outcome(ActorPid, Reason, Timeout, Selector) of
+        {ok, ok} -> beamtalk_future:resolve(FuturePid, ok);
+        {error, Error} -> beamtalk_future:reject(FuturePid, Error)
     end,
     ok.
+
+-doc """
+stop_actor/3 as `{ok, ok}`, or `{error, Error}` with the structured error for
+a failed stop (`beamtalk_actor_send:lifecycle_exit_error/3`: `node_down`,
+`timeout` or `actor_dead`). Shared by `sync_stop/4`, `async_stop/5` and the
+off-sender async stop of a remote actor (BT-5729).
+""".
+-spec stop_outcome(pid(), term(), timeout(), atom()) -> {ok, ok} | {error, #beamtalk_error{}}.
+stop_outcome(ActorPid, Reason, Timeout, Selector) ->
+    case stop_actor(ActorPid, Reason, Timeout) of
+        ok ->
+            {ok, ok};
+        {exit, Other} ->
+            {error, beamtalk_actor_send:lifecycle_exit_error(ActorPid, Selector, Other)}
+    end.
 
 -doc "Whether `Timeout` is a valid `gen_server:stop/3` timeout.".
 -spec is_stop_timeout(term()) -> boolean().

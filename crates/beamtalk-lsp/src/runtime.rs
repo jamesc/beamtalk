@@ -7,7 +7,7 @@
 //! **DDD Context:** Language Service ↔ REPL (Workspace) bridge
 //!
 //! Mirrors the shape of `beamtalk-mcp`'s `ReplClient` but trimmed to the LSP
-//! surface: `evaluate` for `workspace/executeCommand` dispatch, plus a
+//! surface: `send_call` for `workspace/executeCommand` dispatch, plus a
 //! background listener for `flush_completed` push frames so the LSP can emit
 //! `workspace/applyEdit` per touched file.
 //!
@@ -37,7 +37,7 @@ use beamtalk_language_service::{
 use beamtalk_repl_protocol::{ReplResponse, RequestBuilder, handshake, ws_client};
 
 /// How long to wait for individual WebSocket reads / writes during the auth
-/// handshake and per `evaluate` call. Generous enough that a slow local
+/// handshake and per `send_call`. Generous enough that a slow local
 /// workspace startup doesn't time out, tight enough that LSP commands return
 /// in a reasonable time when the workspace has gone away.
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -299,7 +299,7 @@ pub struct RuntimeClient {
 
 struct RuntimeInner {
     /// Sender half of the writer task channel. The LSP side calls
-    /// `evaluate(...)` which sends a request + correlation oneshot here; the
+    /// `send_call(...)` which sends a request + correlation oneshot here; the
     /// writer task serialises to the socket and the reader task fulfills the
     /// oneshot when the reply arrives.
     sender: mpsc::Sender<EvalRequest>,
@@ -373,7 +373,7 @@ impl RuntimeClient {
                 }
             })?;
 
-        let (port, _nonce) = beamtalk_workspace::read_port_file(&workspace_id)
+        let (port, nonce) = beamtalk_workspace::read_port_file(&workspace_id)
             .map_err(|e| RuntimeError::WorkspaceNotFound {
                 project_path: project_path.display().to_string(),
                 reason: format!("failed to read port file: {e}"),
@@ -393,14 +393,33 @@ impl RuntimeClient {
                 reason: "no cookie file under ~/.beamtalk/workspaces/<id>/".to_string(),
             })?;
 
-        Self::connect_to(port, &cookie, flush_tx, class_changed_tx, reload_check_tx).await
+        // BT-5731: the node on `port` must prove it is the workspace whose
+        // port file names it before it gets the cookie — a dead workspace's
+        // reused port must not. A port file without a nonce fails closed.
+        // Checked against the port-file read above, not a second read a
+        // restart could race.
+        let nonce = handshake::nonce_for_dialled_port(&workspace_id, Some((port, nonce)), port)
+            .map_err(|reason| RuntimeError::Connect { port, reason })?;
+
+        Self::connect_to(
+            port,
+            &cookie,
+            Some(&nonce),
+            flush_tx,
+            class_changed_tx,
+            reload_check_tx,
+        )
+        .await
     }
 
-    /// Connect directly to a workspace on `port` with `cookie`. Used by
-    /// tests; production callers go through [`RuntimeClient::connect`].
+    /// Connect directly to a workspace on `port` with `cookie`. Production
+    /// callers go through [`RuntimeClient::connect`]. With `nonce` (the
+    /// workspace's port-file nonce), the server must prove it knows it
+    /// before the cookie is sent (BT-5731).
     pub async fn connect_to(
         port: u16,
         cookie: &str,
+        nonce: Option<&str>,
         flush_tx: mpsc::UnboundedSender<FlushEvent>,
         class_changed_tx: mpsc::UnboundedSender<ClassChangedEvent>,
         reload_check_tx: mpsc::UnboundedSender<ReloadCheckEvent>,
@@ -421,7 +440,7 @@ impl RuntimeClient {
                 },
             })?;
 
-        perform_auth_handshake(&mut ws, cookie)
+        perform_auth_handshake(&mut ws, cookie, nonce)
             .await
             .map_err(|e| RuntimeError::Connect { port, reason: e })?;
         verify_server_versions(&mut ws)
@@ -455,25 +474,27 @@ impl RuntimeClient {
         })
     }
 
-    /// Submit `code` as an `eval` request and wait for the reply.
-    ///
-    /// Returns the parsed [`ReplResponse`]; the caller checks `is_error()` to
-    /// distinguish between a structured `#beamtalk_error{}` and a successful
-    /// value. A transport-level failure (socket closed, timeout) surfaces as
-    /// [`RuntimeError::Protocol`].
-    pub async fn evaluate(&self, code: &str) -> Result<ReplResponse, RuntimeError> {
-        let request = RequestBuilder::eval(code);
+    /// Send the request for an `executeCommand` call (`eval`, or `save-class`
+    /// for `beamtalk.saveClass`) and wait for the reply. Returns the parsed
+    /// [`ReplResponse`]; the caller checks `is_error()` to tell a structured
+    /// `#beamtalk_error{}` from a value. Transport failures (socket closed,
+    /// timeout) surface as [`RuntimeError::Protocol`].
+    pub(crate) async fn send_call(
+        &self,
+        call: &crate::server::CommandCall,
+    ) -> Result<ReplResponse, RuntimeError> {
+        let request = call.request();
         let id = request
             .get("id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| RuntimeError::Protocol("eval request missing id".to_string()))?
+            .ok_or_else(|| RuntimeError::Protocol(format!("{} request missing id", call.op())))?
             .to_string();
-        self.dispatch_request(request, &id, "eval").await
+        self.dispatch_request(request, &id, call.op()).await
     }
 
     /// Submit a structured `nav-query` request and decode the typed reply.
     ///
-    /// Unlike [`Self::evaluate`], this op bypasses the Beamtalk inspect-string
+    /// Unlike `eval`, this op bypasses the Beamtalk inspect-string
     /// formatter — the runtime serialises `beamtalk_xref` site records as
     /// plain JSON arrays/objects, so the reply decodes directly into typed
     /// [`NavSite`] records.
@@ -832,24 +853,37 @@ fn handle_push_frame(
     }
 }
 
-async fn perform_auth_handshake(ws: &mut WsStream, cookie: &str) -> Result<(), String> {
+async fn perform_auth_handshake(
+    ws: &mut WsStream,
+    cookie: &str,
+    nonce: Option<&str>,
+) -> Result<(), String> {
     use tokio_tungstenite::tungstenite::Message;
 
     // The step sequence is shared (BT-4682). No resume: the LSP always opens a
     // fresh session; `client` tags it so `Workspace sessions` shows its origin.
-    handshake::perform_auth_sequence(
-        ws,
-        cookie,
-        "lsp",
-        None,
-        async |ws: &mut WsStream, text: String| {
-            ws.send(Message::Text(text.into()))
-                .await
-                .map_err(|e| e.to_string())
-        },
-        async |ws: &mut WsStream| read_text(ws).await,
-    )
-    .await
+    let send = async |ws: &mut WsStream, text: String| {
+        ws.send(Message::Text(text.into()))
+            .await
+            .map_err(|e| e.to_string())
+    };
+    let recv = async |ws: &mut WsStream| read_text(ws).await;
+    match nonce {
+        Some(nonce) => {
+            let challenge = handshake::fresh_challenge();
+            handshake::perform_verified_auth_sequence(
+                ws,
+                cookie,
+                "lsp",
+                None,
+                (nonce, &challenge),
+                send,
+                recv,
+            )
+            .await
+        }
+        None => handshake::perform_auth_sequence(ws, cookie, "lsp", None, send, recv).await,
+    }
     .map(|_session_id| ())
 }
 
@@ -880,6 +914,10 @@ async fn read_text(ws: &mut WsStream) -> Result<String, String> {
         .map_err(|e| match e {
             ws_client::ReadError::Closed => {
                 "workspace closed websocket during handshake".to_string()
+            }
+            // The pre-auth frame cap (BT-5066), not the request limit.
+            ws_client::ReadError::TooLarge => {
+                "workspace refused a handshake frame as too big (close 1009)".to_string()
             }
             ws_client::ReadError::Ended => "websocket stream ended during handshake".to_string(),
             ws_client::ReadError::Failed(e) => format!("websocket read failed: {e}"),
@@ -1505,6 +1543,7 @@ mod tests {
         RuntimeClient::connect_to(
             ws.port,
             "test-cookie",
+            None,
             sinks.flush_tx.clone(),
             sinks.class_tx.clone(),
             sinks.reload_tx.clone(),
@@ -1530,6 +1569,7 @@ mod tests {
         let result = RuntimeClient::connect_to(
             ws.port,
             "test-cookie",
+            None,
             sinks.flush_tx.clone(),
             sinks.class_tx.clone(),
             sinks.reload_tx.clone(),
@@ -1647,6 +1687,7 @@ mod tests {
         let result = RuntimeClient::connect_to(
             port,
             "test-cookie",
+            None,
             sinks.flush_tx,
             sinks.class_tx,
             sinks.reload_tx,
@@ -1744,12 +1785,15 @@ mod tests {
     // --- request/response ops -----------------------------------------
 
     #[tokio::test]
-    async fn evaluate_round_trips_a_value() {
+    async fn send_call_eval_round_trips_a_value() {
         let ws = spawn_workspace(Handshake::Ok, reply_with(json!("42"))).await;
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
 
-        let response = client.evaluate("40 + 2").await.expect("eval reply");
+        let response = client
+            .send_call(&crate::server::CommandCall::Eval("40 + 2".to_string()))
+            .await
+            .expect("eval reply");
         assert!(!response.is_error());
         assert_eq!(response.value, Some(json!("42")));
 
@@ -1760,8 +1804,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn evaluate_surfaces_a_structured_error_reply_as_ok() {
-        // `evaluate` does not decode — a `#beamtalk_error{}` reply comes back
+    async fn send_call_save_class_sends_the_save_class_op() {
+        use crate::server::CommandCall;
+        let ws = spawn_workspace(Handshake::Ok, reply_with(json!({"path": "src/x.bt"}))).await;
+        let sinks = Sinks::new();
+        let client = connect_client(&ws, &sinks).await;
+
+        let response = client
+            .send_call(&CommandCall::SaveClass {
+                source: "Object subclass: X \"{q}\"".to_string(),
+                path: "src/x.bt".to_string(),
+            })
+            .await
+            .expect("save-class reply");
+        assert!(!response.is_error());
+
+        let seen = ws.seen.lock().await;
+        let request = seen.last().expect("save-class request");
+        assert_eq!(request["op"], "save-class");
+        assert_eq!(request["source"], "Object subclass: X \"{q}\"");
+        assert_eq!(request["path"], "src/x.bt");
+        assert!(request.get("code").is_none());
+        // BT-5774: the workspace receives the LSP's ChangeLog author.
+        assert_eq!(request["author"], "lsp");
+        assert_eq!(request["author_kind"], "human");
+    }
+
+    #[tokio::test]
+    async fn send_call_surfaces_a_structured_error_reply_as_ok() {
+        // `send_call` does not decode — a `#beamtalk_error{}` reply comes back
         // as a successful transport result the caller inspects with
         // `is_error()`. Only transport failures are `Err`.
         let ws = spawn_workspace(
@@ -1778,7 +1849,10 @@ mod tests {
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
 
-        let response = client.evaluate("1 nope").await.expect("transport ok");
+        let response = client
+            .send_call(&crate::server::CommandCall::Eval("1 nope".to_string()))
+            .await
+            .expect("transport ok");
         assert!(response.is_error());
         assert_eq!(
             response.error.as_deref(),
@@ -1992,7 +2066,10 @@ mod tests {
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
 
-        let response = client.evaluate("3 + 4").await.expect("reply arrives");
+        let response = client
+            .send_call(&crate::server::CommandCall::Eval("3 + 4".to_string()))
+            .await
+            .expect("reply arrives");
         assert_eq!(response.value, Some(json!("7")));
     }
 
@@ -2008,7 +2085,10 @@ mod tests {
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
 
-        let err = client.evaluate("1").await.expect_err("malformed reply");
+        let err = client
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect_err("malformed reply");
         let msg = err.to_string();
         assert!(
             msg.starts_with("runtime protocol error: failed to parse runtime reply:"),
@@ -2038,7 +2118,10 @@ mod tests {
         let mut sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
 
-        client.evaluate("Counter new").await.expect("reply");
+        client
+            .send_call(&crate::server::CommandCall::Eval("Counter new".to_string()))
+            .await
+            .expect("reply");
         let event = sinks.class_rx.recv().await.expect("class_changed event");
         assert_eq!(event.class_name, "Counter");
         assert!(sinks.flush_rx.try_recv().is_err());
@@ -2051,7 +2134,10 @@ mod tests {
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
 
-        let err = client.evaluate("1").await.expect_err("socket closed");
+        let err = client
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect_err("socket closed");
         assert_eq!(
             err.to_string(),
             "runtime protocol error: runtime websocket closed before reply"
@@ -2070,9 +2156,14 @@ mod tests {
         let client = connect_client(&ws, &sinks).await;
 
         tokio::time::pause();
-        let err = client.evaluate("Program sleepForever").await.expect_err(
-            "a workspace that never replies must surface a timeout, not hang the command",
-        );
+        let err = client
+            .send_call(&crate::server::CommandCall::Eval(
+                "Program sleepForever".to_string(),
+            ))
+            .await
+            .expect_err(
+                "a workspace that never replies must surface a timeout, not hang the command",
+            );
         let msg = err.to_string();
         assert!(
             msg.starts_with("runtime protocol error: eval timed out after 30s waiting for reply"),
@@ -2089,7 +2180,10 @@ mod tests {
         let ws = spawn_workspace(Handshake::Ok, reply_with(json!("1"))).await;
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
-        client.evaluate("1").await.expect("works before close");
+        client
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect("works before close");
 
         client.close().await;
         // `close` aborts the writer task, which drops the request receiver.
@@ -2106,7 +2200,10 @@ mod tests {
         }
         assert!(client.inner.sender.is_closed(), "writer task did not stop");
 
-        let err = client.evaluate("1").await.expect_err("client is shut down");
+        let err = client
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect_err("client is shut down");
         assert_eq!(
             err.to_string(),
             "runtime protocol error: runtime client shut down"
@@ -2122,11 +2219,17 @@ mod tests {
         let sinks = Sinks::new();
         let client = connect_client(&ws, &sinks).await;
         let clone = client.clone();
-        client.evaluate("1").await.expect("connected");
+        client
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect("connected");
 
         drop(client);
         // One handle still alive: the connection must survive.
-        clone.evaluate("1").await.expect("clone keeps it alive");
+        clone
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect("clone keeps it alive");
 
         drop(clone);
         // `RuntimeInner::drop` aborts both tasks, so the server sees EOF.
@@ -2191,13 +2294,31 @@ mod tests {
 
     impl WorkspaceFiles {
         fn new(project: &Path, port: Option<u16>, cookie: Option<&str>) -> Self {
+            Self::with_nonce(
+                project,
+                port,
+                cookie,
+                Some(beamtalk_repl_protocol::test_support::FAKE_NONCE),
+            )
+        }
+
+        fn with_nonce(
+            project: &Path,
+            port: Option<u16>,
+            cookie: Option<&str>,
+            nonce: Option<&str>,
+        ) -> Self {
             let id = beamtalk_workspace::generate_workspace_id(project).expect("workspace id");
             let dir = beamtalk_workspace::workspaces_base_dir()
                 .expect("workspaces dir")
                 .join(id);
             std::fs::create_dir_all(&dir).expect("create workspace dir");
             if let Some(port) = port {
-                std::fs::write(dir.join("port"), format!("{port}\ntest-nonce\n")).expect("port");
+                let contents = match nonce {
+                    Some(nonce) => format!("{port}\n{nonce}\n"),
+                    None => format!("{port}\n"),
+                };
+                std::fs::write(dir.join("port"), contents).expect("port");
             }
             if let Some(cookie) = cookie {
                 std::fs::write(dir.join("cookie"), cookie).expect("cookie");
@@ -2235,6 +2356,68 @@ mod tests {
         }
     }
 
+    /// Every frame the fake received, flattened.
+    async fn frames_seen(ws: &FakeWorkspace) -> Vec<serde_json::Value> {
+        ws.seen.lock().await.clone()
+    }
+
+    /// BT-5731: a node on the port file's port that cannot prove the port
+    /// file's nonce (a dead workspace's port, reused) never gets the cookie.
+    #[tokio::test]
+    async fn connect_does_not_send_the_cookie_to_a_node_that_fails_the_identity_check() {
+        let ws = spawn_workspace(Handshake::WrongIdentity, reply_nothing()).await;
+        let project = tempfile::tempdir().expect("tempdir");
+        let _files = WorkspaceFiles::new(project.path(), Some(ws.port), Some("secret-cookie"));
+
+        let sinks = Sinks::new();
+        let result = RuntimeClient::connect(
+            project.path(),
+            sinks.flush_tx,
+            sinks.class_tx,
+            sinks.reload_tx,
+        )
+        .await;
+        let err = expect_connect_failure(result, "connecting to an impostor");
+        assert_connect_error(&err, ws.port, "identity check failed");
+        let seen = frames_seen(&ws).await;
+        assert!(
+            seen.iter().any(|f| f["type"] == handshake::TYPE_IDENTIFY),
+            "the client challenged the node first: {seen:?}"
+        );
+        assert!(
+            !seen.iter().any(|f| f.get("cookie").is_some()),
+            "the cookie was never sent: {seen:?}"
+        );
+    }
+
+    /// BT-5731: a port file without a nonce cannot be verified, so the LSP
+    /// does not send the cookie (as the MCP client).
+    #[tokio::test]
+    async fn connect_fails_closed_without_a_port_file_nonce() {
+        let ws = spawn_workspace(Handshake::Ok, reply_nothing()).await;
+        let project = tempfile::tempdir().expect("tempdir");
+        let _files =
+            WorkspaceFiles::with_nonce(project.path(), Some(ws.port), Some("secret-cookie"), None);
+
+        let sinks = Sinks::new();
+        let result = RuntimeClient::connect(
+            project.path(),
+            sinks.flush_tx,
+            sinks.class_tx,
+            sinks.reload_tx,
+        )
+        .await;
+        let err = expect_connect_failure(result, "connecting without a nonce");
+        assert_connect_error(&err, ws.port, "no nonce");
+        assert!(
+            !frames_seen(&ws)
+                .await
+                .iter()
+                .any(|f| f.get("cookie").is_some()),
+            "the cookie was never sent"
+        );
+    }
+
     #[tokio::test]
     async fn connect_discovers_the_port_and_cookie_and_authenticates() {
         let ws = spawn_workspace(Handshake::Ok, reply_with(json!("discovered"))).await;
@@ -2252,12 +2435,17 @@ mod tests {
         .await
         .expect("discovery + handshake");
 
-        let response = client.evaluate("1").await.expect("reply");
+        let response = client
+            .send_call(&crate::server::CommandCall::Eval("1".to_string()))
+            .await
+            .expect("reply");
         assert_eq!(response.value, Some(json!("discovered")));
 
         // The cookie read from disk is the one presented to the workspace,
         // trimmed of the trailing newline the port/cookie writer leaves.
+        // BT-5731: only after the node proved the port file's nonce.
         let seen = ws.seen.lock().await;
-        assert_eq!(seen[0]["cookie"], "discovered-cookie");
+        assert_eq!(seen[0]["type"], handshake::TYPE_IDENTIFY);
+        assert_eq!(seen[1]["cookie"], "discovered-cookie");
     }
 }

@@ -67,3 +67,17 @@ TestCase subclass: RenameToTest
   // ensure_class_renamable/2 and dependency_rename_refusal_error/2.
   testRenameRefusesDependencyClass =>
     self should: [Counter renameTo: #CounterRenamed] raise: #runtime_error
+
+  // BT-5803: a ClassBuilder class has no source to recompile, so nothing
+  // but the primitive's own name check stands between `renameTo:` and an
+  // installed class whose name is not a class name.
+  testRenameRefusesNameThatIsNotAClassName =>
+    self.renamedClass := Object classBuilder name: #Bt5803RenameBadName; superclass: Object; register
+
+    self should: [
+      self.renamedClass renameTo: #'Bt5803 Bad'
+    ] raise: #invalid_argument
+    self should: [
+      self.renamedClass renameTo: #bt5803lower
+    ] raise: #invalid_argument
+    self assert: (SystemNavigation findClass: #Bt5803RenameBadName) equals: self.renamedClass

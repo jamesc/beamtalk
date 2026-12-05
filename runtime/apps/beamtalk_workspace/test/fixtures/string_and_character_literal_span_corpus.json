@@ -99,7 +99,7 @@
     "kind": "string",
     "source": "\"{x /* } */ y}\" rest",
     "expected_end": 15,
-    "why": "a block comment inside an interpolation hides its brace"
+    "why": "a `/*` inside an interpolation is not a comment, so its brace closes the interpolation (BT-5229)"
   },
   {
     "kind": "string",
@@ -159,13 +159,13 @@
     "kind": "unterminated_string",
     "source": "\"a\nb\nObject subclass: Foo\n  x => \"q\"",
     "expected_end": 2,
-    "why": "a string cannot run over a line that starts a definition, even when a quote follows it (BT-5182)"
+    "why": "a string stops at a line that starts a definition when the text leaves a string open at its end: here the quote after the header closes it as written, but the one after that is left open (BT-5182, BT-5726)"
   },
   {
     "kind": "unterminated_string",
     "source": "\"ab\\\nObject subclass: B\n  x => \"q\"",
     "expected_end": 4,
-    "why": "a backslash before the line ending does not carry the string over the definition header on the next line"
+    "why": "a backslash before the line ending does not carry the string over the definition header on the next line (the text leaves a string open, so recovery applies)"
   },
   {
     "kind": "unterminated_string",
@@ -177,18 +177,90 @@
     "kind": "unterminated_string",
     "source": "\"a {x\nObject subclass: B\n  y => \"}\"",
     "expected_end": 5,
-    "why": "an interpolation body never runs over a definition header"
+    "why": "an interpolation body stops at a definition header when the text leaves a string open at its end"
   },
   {
-    "kind": "unterminated_string",
+    "kind": "string",
     "source": "\"a {x /* c\nObject subclass: B\n */ }\"",
-    "expected_end": 10,
-    "why": "a block comment inside an interpolation never runs over a definition header"
+    "expected_end": 36,
+    "why": "an interpolation containing `/*` runs over a definition header when every later string closes (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"a {{x\nObject subclass: B\n}}\"",
+    "expected_end": 29,
+    "why": "doubled braces run over a definition header when every later string closes (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"\nObject subclass: Foo\n  bar => 1\n\"\nx := 1",
+    "expected_end": 35,
+    "why": "a closed string may hold class source: the header recovery applies only when a later string is left open (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"a {x}\nProtocol define: P\n\"",
+    "expected_end": 27,
+    "why": "an interpolated string that closes may run over a protocol header (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"ab\nObject subclass: B\n\" x := 'it\"s'",
+    "expected_end": 24,
+    "why": "a `\"` inside a single-quoted string does not open a string, so every string closes (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"ab\nObject subclass: B\n\" x := #'a\"b'",
+    "expected_end": 24,
+    "why": "a `\"` inside a quoted symbol does not open a string, so every string closes (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"ab\nObject subclass: B\n\" x := $\" // \"\ny := 1",
+    "expected_end": 24,
+    "why": "a `\"` character literal or one in a comment does not open a string (BT-5726)"
   },
   {
     "kind": "unterminated_string",
-    "source": "\"a {{x\nObject subclass: B\n}}\"",
+    "source": "\"ab\nObject subclass: B\n\" x := \"cd",
+    "expected_end": 3,
+    "why": "a later string left open brings the header recovery back for an earlier string (BT-5726)"
+  },
+  {
+    "kind": "string",
+    "source": "\"a {\"x\nObject subclass: B\n\"} y\"\nz := 1",
+    "expected_end": 31,
+    "why": "a nested string in an interpolation may run over a definition header when every string closes (BT-5726)"
+  },
+  {
+    "kind": "unterminated_string",
+    "source": "\"\nObject subclass: Foo\n\"\nObject subclass: A\n  greet => \"hello\n\nObject subclass: B\n",
+    "expected_end": 1,
+    "why": "once a string is left open anywhere in the text, every string stops at a definition header, even one that closes when read as written (BT-5726)"
+  },
+  {
+    "kind": "unterminated_string",
+    "source": "\"ab\nObject subclass: B\n\" z := \"a {\"q \\\"",
+    "expected_end": 3,
+    "why": "after an unclosed nested string in an interpolation, lexing resumes after its quote, where `\\\"` opens a string left open, so recovery applies (BT-5726)"
+  },
+  {
+    "kind": "unterminated_string",
+    "source": "\"a {x /* c\nObject subclass: B\n */ }\" z := \"q",
+    "expected_end": 10,
+    "why": "an interpolation containing `/*` stops at a definition header when a later string is left open"
+  },
+  {
+    "kind": "unterminated_string",
+    "source": "\"a {{x\nObject subclass: B\n}}\" z := \"q",
     "expected_end": 6,
-    "why": "doubled braces never run over a definition header"
+    "why": "doubled braces stop at a definition header when a later string is left open"
+  },
+  {
+    "kind": "unterminated_string",
+    "source": "\"ab\nObject subclass: B\n\" x := y +// note \"",
+    "expected_end": 3,
+    "why": "`//` right after an operator character is part of the binary selector, not a comment, so the `\"` after it opens a string left open (BT-5726)"
   }
 ]

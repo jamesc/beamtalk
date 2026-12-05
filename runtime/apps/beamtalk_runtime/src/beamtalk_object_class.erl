@@ -168,10 +168,10 @@ before any class registers.
 """.
 -spec start(class_name(), map()) -> {ok, pid()} | {error, term()}.
 start(ClassName, ClassInfo) ->
-    %% ADR 0130 Phase 3: refuse a compiled module with a different
-    %% `class_var_abi` before any process is started (see
-    %% `beamtalk_class_var_abi:check_class_info_abi/2`).
-    case beamtalk_class_var_abi:check_class_info_abi(ClassName, ClassInfo) of
+    %% ADR 0153 Phase 3: refuse a compiled module with a different
+    %% `module_abi` before any process is started (see
+    %% `beamtalk_module_abi:check_class_info_abi/2`).
+    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
         ok -> do_start(ClassName, ClassInfo);
         {error, _} = Refused -> Refused
     end.
@@ -284,8 +284,8 @@ rename(OldName, NewName) ->
 -doc """
 Update an existing class process with new metadata after redefinition.
 
-The hot-reload path of the ADR 0130 `class_var_abi` gate: a module whose
-`class_var_abi` differs from the running runtime's is refused with a structured
+The hot-reload path of the ADR 0130 `module_abi` gate: a module whose
+`module_abi` differs from the running runtime's is refused with a structured
 `abi_mismatch` and the class keeps its current definition.
 
 The gate is atomic only for a caller that has not loaded the new code yet
@@ -296,7 +296,7 @@ refuses, though the class process keeps its previous metadata.
 """.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
-    case beamtalk_class_var_abi:check_class_info_abi(ClassName, ClassInfo) of
+    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
         ok ->
             case beamtalk_class_registry:whereis_class(ClassName) of
                 undefined ->
@@ -440,11 +440,11 @@ Resolves `Selector` through the class-method chain starting at the receiving
 class (`beamtalk_class_dispatch:find_class_method_from_class/2`, the walk the
 class process uses), so a subclass override wins and an inherited method is
 found (BT-4300), then calls DefiningModule:class_<Selector>(Receiver, Args...)
-directly — bypassing the class object's gen_server. The receiver class object is passed as `ClassSelf` and the
-call runs inside `beamtalk_class_vars:with_snapshot/2` (ADR 0130 §5):
-class-variable reads see the snapshot (the ETS mirror as of the last completed
-invocation), writes raise `class_state_read_only`, and when called from inside
-the class's own method mid-invocation the live map is read and written.
+directly — bypassing the class object's gen_server. The receiver class object
+is passed as `ClassSelf`. A class has no state of its own (ADR 0153), so there is
+nothing to snapshot: the call is an ordinary in-caller class send.
+
+Used by the shape-migration runner for `migrateFromVN:` steps (ADR 0123 §3).
 
 Raises beamtalk_error if the receiver is not a class object, or if the
 class does not define the requested method.
@@ -458,9 +458,7 @@ local_call(Receiver = #beamtalk_object{class = Tag}, Selector, Args) when
             FunName = beamtalk_class_dispatch:class_method_fun_name(Selector),
             case local_call_module(Tag, Selector, FunName, length(Args) + 1) of
                 {ok, Module} ->
-                    beamtalk_class_vars:with_snapshot(Receiver, fun() ->
-                        erlang:apply(Module, FunName, [Receiver | Args])
-                    end);
+                    erlang:apply(Module, FunName, [Receiver | Args]);
                 not_found ->
                     ClassName = Receiver#beamtalk_object.class,
                     Error = beamtalk_error:new(
@@ -860,8 +858,7 @@ join_class_registry() ->
     beamtalk_class_registry:ensure_pid_table(),
     beamtalk_class_registry:ensure_loaded_classes_table(),
     beamtalk_class_registry:ensure_backing_module_index_table(),
-    beamtalk_class_registry:ensure_class_state_table(),
-    ok = pg:join(beamtalk_classes, self()).
+    ok = beamtalk_local_pg:join(beamtalk_classes, self()).
 
 %% The class's `__beamtalk_meta/0` map, preferring the one the compiler baked into
 %% `ClassInfo` (shared by init/1 and apply_class_info/2).
@@ -941,6 +938,8 @@ publish_init_identity(ClassName, Module, Superclass, IsAbstract, ClassMethods, M
 cache_self_dispatch_state(ClassInfo, InstanceMethods) ->
     FieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
     put(beamtalk_class_field_defaults, FieldDefaults),
+    %% BT-5161: mirrored into the row for a `self new` running in the caller.
+    beamtalk_class_metadata:put_field_defaults(get(beamtalk_class_name), FieldDefaults),
     put(beamtalk_class_instance_methods, InstanceMethods),
     FieldDefaults.
 
@@ -973,15 +972,10 @@ register_class_indexes(ClassName, Meta) ->
     end.
 
 %% Publish the freshly built state to the readers outside this process: the
-%% (empty) classVars snapshot row, the reflection rows, the xref index, the protocol registry
+%% reflection rows, the xref index, the protocol registry
 %% and the system bus. The order is the init/1 contract.
 -spec publish_init_state(#class_state{}, map(), map()) -> ok.
 publish_init_state(#class_state{name = ClassName} = State, ClassInfo, Meta) ->
-    %% ADR 0153 (BT-5160): a class has no class variables, so its classVars
-    %% snapshot row is always empty. The row is still written before init/1
-    %% returns, so `beamtalk_class_vars:with_snapshot/2` sees a live class
-    %% until BT-5162 removes the snapshot rows together with it.
-    beamtalk_class_registry:record_class_state_snapshot(self(), #{}),
     ok = beamtalk_class_publish:publish_reflection(reflection_view(State)),
     %% ADR 0087 Phase 2: Forward the per-method cross-reference index
     %% to beamtalk_xref synchronously, before init returns. Running inside init/1
@@ -1257,6 +1251,10 @@ call_rename_class(
             beamtalk_class_metadata:put_process_bound_selectors(
                 NewName, maps:get(process_bound_selectors, Facts)
             ),
+            %% BT-5161: and the field defaults a `self new` in the caller reads.
+            beamtalk_class_metadata:put_field_defaults(
+                NewName, maps:get(field_defaults, Facts)
+            ),
             beamtalk_class_registry:record_class_pid(self(), NewName),
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is
@@ -1304,7 +1302,8 @@ renamed_class_facts(OldName) ->
             case beamtalk_class_metadata:lookup_process_bound_selectors(OldName) of
                 {ok, ProcessBound} -> ProcessBound;
                 unknown -> undefined
-            end
+            end,
+        field_defaults => beamtalk_class_metadata:lookup_field_defaults(OldName)
     }.
 
 -spec call_put_method(selector(), fun(), binary(), #class_state{}) ->
@@ -1587,17 +1586,6 @@ terminate(Reason, #class_state{name = ClassName}) ->
         true -> beamtalk_object_class_teardown:remove_class_registration(ClassName);
         false -> ok
     end,
-    %% Drop this class's classVars live-snapshot row, whatever the reason.
-    %% It is keyed by this pid and only read through a live class pid
-    %% (`beamtalk_class_vars`), so a row for a dead/reloaded pid could never
-    %% be read again — pure accumulation for the life of the node across
-    %% hot-reload, a core dev workflow.
-    _ =
-        (try
-            beamtalk_class_registry:forget_class_state_snapshot(self())
-        catch
-            _:_ -> ok
-        end),
     ok.
 
 %% ADR 0032 Phase 1: No flattened tables to rebuild after hot reload.
@@ -2047,6 +2035,7 @@ apply_class_info(State, ClassInfo) ->
     %% and they are re-cached. Keep the process-dict cache in sync for self new.
     NewFieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
     put(beamtalk_class_field_defaults, NewFieldDefaults),
+    beamtalk_class_metadata:put_field_defaults(State#class_state.name, NewFieldDefaults),
 
     %% ADR 0071 Phase 5: Recompute is_internal on reload/redefinition.
     %% Same logic as init/1 — keeps visibility in sync after hot-reload.
@@ -2100,13 +2089,14 @@ apply_class_info(State, ClassInfo) ->
     %% methods).
     %%
     %% ADR 0084: reload is memory-vs-disk reconciliation (ADR 0082) —
-    %% disk wins. Purge stale runtime class-method funs and explicitly reset the
-    %% gate (no longer an implicit side effect of a full-row
-    %% overwrite — merge_identity/5 below leaves it alone), then re-seed from
-    %% the incoming class methods. A pure compiled reload thus drops runtime
-    %% funs; a builder re-register that supplies funs re-installs them.
-    beamtalk_class_metadata:delete_class_method_funs(State#class_state.name),
-    beamtalk_class_metadata:reset_runtime_class_methods(State#class_state.name),
+    %% disk wins. A pure compiled reload purges the runtime class-method funs
+    %% and explicitly resets the gate (no longer an implicit side effect of a
+    %% full-row overwrite — merge_identity/5 below leaves it alone); a builder
+    %% re-register that supplies funs seeds them before dropping the stale
+    %% ones, so an in-caller send never sees the gap (BT-5161).
+    beamtalk_class_publish:replace_runtime_class_methods(
+        State#class_state.name, NewClassMethods
+    ),
     beamtalk_class_publish:sync_identity(
         State#class_state.name,
         NewModule,
@@ -2127,7 +2117,6 @@ apply_class_info(State, ClassInfo) ->
     %% any stale row for this class name before writing the current one (or
     %% none). Mirrors sync_identity/6 immediately above.
     beamtalk_class_registry:record_backing_module_entry(State#class_state.name, Meta, self()),
-    beamtalk_class_publish:seed_runtime_class_methods(State#class_state.name, NewClassMethods),
     %% Refresh the direct-construction verdicts from the fresh meta (e.g. a
     %% reload adding a custom `new` drops it from the baked set immediately).
     beamtalk_class_publish:sync_direct_constructors(State#class_state.name, Meta),

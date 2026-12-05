@@ -38,6 +38,7 @@ for at least one release.
     remote_spawn_target/2,
     remote_spawn_with/5,
     remote_spawn_with_target/3,
+    remote_failure_error/4,
     remote_timeout_error_record/3
 ]).
 
@@ -198,6 +199,18 @@ remote_spawn_erpc(Node, ClassName, NameOrUndefined, Selector, TargetFun, BuildEx
             end
     end.
 
+%% BT-5192: the answer contracts of the spawn and `named:on:` erpc targets
+%% (`beamtalk_call_failure:erpc/6`).
+-spec is_spawn_answer(term()) -> boolean().
+is_spawn_answer({ok, Pid}) -> is_pid(Pid);
+is_spawn_answer({error, _}) -> true;
+is_spawn_answer(_) -> false.
+
+-spec is_named_answer(term()) -> boolean().
+is_named_answer({ok, #beamtalk_object{}}) -> true;
+is_named_answer({error, #beamtalk_error{}}) -> true;
+is_named_answer(_) -> false.
+
 -spec remote_spawn_erpc_call(
     node(), atom(), atom() | undefined, atom(), atom(), [term()]
 ) -> {ok, pid()} | {error, #beamtalk_error{}}.
@@ -208,7 +221,8 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
             ?BT_ACTOR_WIRE_MODULE,
             TargetFun,
             [ClassName, NameOrUndefined | ExtraArgs],
-            ?BT_REMOTE_CALL_TIMEOUT
+            ?BT_REMOTE_CALL_TIMEOUT,
+            fun is_spawn_answer/1
         )
     of
         {ok, {ok, Pid}} ->
@@ -249,7 +263,8 @@ remote_named(Node, ReceiverClass, Name) ->
                     ?BT_ACTOR_WIRE_MODULE,
                     remote_named_target,
                     [ReceiverClass, Name],
-                    ?BT_REMOTE_CALL_TIMEOUT
+                    ?BT_REMOTE_CALL_TIMEOUT,
+                    fun is_named_answer/1
                 )
             of
                 {ok, {ok, Obj}} ->
@@ -289,7 +304,12 @@ remote_all_registered(Node) ->
         ok ->
             case
                 beamtalk_call_failure:erpc(
-                    Node, ?BT_ACTOR_WIRE_MODULE, allRegistered, [undefined], ?BT_REMOTE_CALL_TIMEOUT
+                    Node,
+                    ?BT_ACTOR_WIRE_MODULE,
+                    allRegistered,
+                    [undefined],
+                    ?BT_REMOTE_CALL_TIMEOUT,
+                    fun is_list/1
                 )
             of
                 {ok, List} when is_list(List) ->
@@ -302,8 +322,10 @@ remote_all_registered(Node) ->
 -doc """
 The `#beamtalk_error{}` for a failed `beamtalk_call_failure:erpc/5` call made by
 `Selector` against `Class` on `Node`: node-down, timeout, or the generic remote
-error. The two origin-side lookups here share it; `remote_spawn_erpc_call/6`
-builds spawn-specific errors for the generic case instead.
+error. The origin-side lookups share it: the two here and the `erlang:whereis/1`
+behind a `{registered, Name, Node}` ref (`beamtalk_actor_send`, BT-5729);
+`remote_spawn_erpc_call/6` builds spawn-specific errors for the generic case
+instead.
 """.
 -spec remote_failure_error(
     beamtalk_call_failure:erpc_error(), node(), atom(), atom()

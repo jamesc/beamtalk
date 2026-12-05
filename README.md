@@ -147,11 +147,9 @@ curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh -s -- --prefix /usr
 ```bash
 brew install erlang
 ```
+The versioned formulas (`erlang@28`) are keg-only and do not link `erl` onto PATH; if you use one, add `export PATH="$(brew --prefix erlang@28)/bin:$PATH"` to your shell profile.
 
-**Ubuntu/Debian:**
-```bash
-sudo apt install erlang
-```
+**Ubuntu/Debian:** do not use `sudo apt install erlang` — the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
 
 **Windows:** Download the installer from [erlang.org](https://www.erlang.org/downloads).
 
@@ -159,7 +157,8 @@ sudo apt install erlang
 ```bash
 asdf plugin add erlang
 asdf install erlang 29.0
-asdf global erlang 29.0
+asdf set -u erlang 29.0    # select it (asdf >= 0.16; older asdf: `asdf global erlang 29.0`)
+export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"   # add to your shell profile
 ```
 </details>
 
@@ -271,7 +270,7 @@ Docker image (`ghcr.io/jamesc/beamtalk-ide`) — separate from the toolchain bun
 **New to Beamtalk?** See the [REPL Tutorial](examples/repl-tutorial.md) for a complete beginner's guide!
 
 ```text
-Beamtalk v0.6.0
+Beamtalk v0.7.0
 Type :help for available commands, :exit to quit.
 
 > message := "Hello, Beamtalk!"

@@ -24,6 +24,51 @@ async fn evaluate_returns_value_and_output() {
     assert!(text.contains("Output: hi"), "expected output in {text:?}");
 }
 
+/// BT-5780: code over the workspace's frame limit is refused before it is
+/// sent, with an error that names the limit; the connection stays usable.
+#[tokio::test]
+async fn evaluate_over_the_frame_limit_is_refused_with_the_limit() {
+    use beamtalk_repl_protocol::frame_limit::MAX_REQUEST_FRAME_BYTES;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let largest_eval = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&largest_eval);
+    let (_fake, mcp) = fake_mcp(Box::new(move |req| {
+        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        seen.fetch_max(code.len(), Ordering::SeqCst);
+        serde_json::json!({"value": "2"})
+    }))
+    .await;
+    let err = mcp
+        .evaluate(Parameters(EvaluateParams {
+            code: "x".repeat(MAX_REQUEST_FRAME_BYTES + 1),
+            trace: None,
+            timeout_secs: None,
+        }))
+        .await
+        .expect_err("an over-limit request is an error");
+    assert!(err.message.contains("too large"), "{err:?}");
+    assert!(
+        err.message.contains(&MAX_REQUEST_FRAME_BYTES.to_string()),
+        "the error names the limit: {err:?}"
+    );
+    assert!(!err.message.contains("connection closed"), "{err:?}");
+    assert!(
+        largest_eval.load(Ordering::SeqCst) < MAX_REQUEST_FRAME_BYTES,
+        "nothing over the limit reached the workspace"
+    );
+
+    let result = mcp
+        .evaluate(Parameters(EvaluateParams {
+            code: "1 + 1".to_string(),
+            trace: None,
+            timeout_secs: None,
+        }))
+        .await
+        .expect("the connection is still usable");
+    assert!(call_text(&result).contains('2'));
+}
+
 #[tokio::test]
 async fn evaluate_renders_warning_with_its_hint() {
     // BT-4449: `warnings` stays message strings; the hint arrives in
@@ -426,26 +471,50 @@ async fn list_actors_error() {
 
 // --- supervision_tree ---
 
+/// BT-5728: the snapshot is the `process-tree` operation, answered as JSON
+/// rows; nothing is evaluated.
 #[tokio::test]
 async fn supervision_tree_default_scope() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("#()"))).await;
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "process-tree"}),
+        serde_json::json!({"value": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}]}),
+    ))
+    .await;
     let result = mcp
         .supervision_tree(Parameters(SupervisionTreeParams { scope: None }))
         .await
         .unwrap();
-    assert_eq!(result.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("\"pid\": \"<0.1.0>\""));
 }
 
 #[tokio::test]
 async fn supervision_tree_system_scope() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("#()"))).await;
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "process-tree-system"}),
+        serde_json::json!({"value": []}),
+    ))
+    .await;
     let result = mcp
         .supervision_tree(Parameters(SupervisionTreeParams {
             scope: Some("system".to_string()),
         }))
         .await
         .unwrap();
-    assert_eq!(result.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+}
+
+/// BT-5728: the node list is the `nodes` operation; nothing is evaluated.
+#[tokio::test]
+async fn nodes_dispatches_the_nodes_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "nodes"}),
+        serde_json::json!({"value": [{"name": "peer@host", "skewCount": 2}]}),
+    ))
+    .await;
+    let result = mcp.nodes().await.unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("peer@host"));
 }
 
 #[tokio::test]
@@ -739,10 +808,25 @@ async fn show_codegen_error() {
 
 // --- test ---
 
+/// A `results` document of the shape `beamtalk_repl_protocol:encode_test_results/2`
+/// sends: `passed` passing tests of `CounterTest`, then `failed` failing ones.
+fn test_results(passed: u64, failed: u64) -> serde_json::Value {
+    let mut tests: Vec<serde_json::Value> = (0..passed)
+        .map(|i| serde_json::json!({"class": "CounterTest", "name": format!("testPass{i}"), "status": "pass"}))
+        .collect();
+    tests.extend((0..failed).map(|i| {
+        serde_json::json!({"class": "CounterTest", "name": format!("testFail{i}"), "status": "fail", "error": "boom"})
+    }));
+    serde_json::json!({
+        "duration": 0.017, "total": passed + failed, "passed": passed,
+        "failed": failed, "skipped": 0, "tests": tests
+    })
+}
+
 #[tokio::test]
 async fn test_by_class_success() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "results": {"passed": 3, "failed": 0}
+        "results": test_results(3, 0)
     })))
     .await;
     let result = mcp
@@ -759,7 +843,7 @@ async fn test_by_class_success() {
 #[tokio::test]
 async fn test_by_file_and_all_default() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
-        "results": {"passed": 1, "failed": 0}
+        "results": test_results(1, 0)
     })))
     .await;
     let by_file = mcp
@@ -772,7 +856,7 @@ async fn test_by_file_and_all_default() {
     assert_eq!(by_file.is_error, Some(false));
 
     let (_fake2, mcp2) = fake_mcp(respond(serde_json::json!({
-        "results": {"passed": 1, "failed": 0}
+        "results": test_results(1, 0)
     })))
     .await;
     let all = mcp2
@@ -803,7 +887,7 @@ async fn test_rejects_class_and_file_together() {
 async fn test_failures_are_reported_as_error() {
     let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
         "status": ["done", "test-error"],
-        "results": {"passed": 1, "failed": 1}
+        "results": test_results(1, 1)
     })))
     .await;
     let result = mcp
@@ -815,6 +899,90 @@ async fn test_failures_are_reported_as_error() {
         .unwrap();
     assert_eq!(result.is_error, Some(true));
     assert!(call_text(&result).contains("TEST FAILURES"));
+    // The failing run is structured too, with the failure on its test.
+    let run = result.structured_content.expect("structuredContent");
+    assert_eq!(run["failed"], 1);
+    assert_eq!(run["tests"][1]["status"], "fail");
+    assert_eq!(run["tests"][1]["error"], "boom");
+}
+
+/// BT-5410: `test` returns its run as `structuredContent` (the uat J6
+/// contract: `{duration, total, passed, failed, skipped, tests: [{class,
+/// name, status}]}`), the same document as its text, and declares the
+/// matching `outputSchema`.
+#[tokio::test]
+async fn test_returns_the_run_as_structured_content() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "results": {
+            "duration": 0.017, "total": 1, "passed": 1, "failed": 0, "skipped": 0,
+            "tests": [{"class": "CounterTest", "name": "testIncrement", "status": "pass"}]
+        }
+    })))
+    .await;
+    let result = mcp
+        .test(Parameters(TestParams {
+            class: Some("CounterTest".to_string()),
+            file: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false));
+    let expected = serde_json::json!({
+        "duration": 0.017, "total": 1, "passed": 1, "failed": 0, "skipped": 0,
+        "tests": [{"class": "CounterTest", "name": "testIncrement", "status": "pass"}]
+    });
+    assert_eq!(
+        result.structured_content.as_ref(),
+        Some(&expected),
+        "no or wrong structuredContent; text was {}",
+        call_text(&result)
+    );
+    let text: serde_json::Value =
+        serde_json::from_str(&call_text(&result)).expect("the text is the JSON document");
+    assert_eq!(text, expected, "text and structuredContent agree");
+
+    let tool = BeamtalkMcp::tool_router()
+        .list_all()
+        .into_iter()
+        .find(|t| t.name == "test")
+        .expect("test tool");
+    let schema = serde_json::Value::Object(
+        tool.output_schema
+            .expect("test declares an outputSchema")
+            .as_ref()
+            .clone(),
+    );
+    let required = schema["required"].as_array().expect("required");
+    for field in ["duration", "total", "passed", "failed", "skipped", "tests"] {
+        assert!(
+            required.contains(&serde_json::json!(field)),
+            "{field} required: {schema}"
+        );
+    }
+}
+
+/// A `results` document of another shape is a tool error, never
+/// `structuredContent` that fails the client's schema validation.
+#[tokio::test]
+async fn test_results_of_another_shape_are_an_error() {
+    let (_fake, mcp) = fake_mcp(respond(serde_json::json!({
+        "results": {"passed": 3, "failed": 0}
+    })))
+    .await;
+    let result = mcp
+        .test(Parameters(TestParams {
+            class: Some("CounterTest".to_string()),
+            file: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(result.structured_content.is_none());
+    assert!(
+        call_text(&result).contains("unexpected test results"),
+        "{}",
+        call_text(&result)
+    );
 }
 
 #[tokio::test]

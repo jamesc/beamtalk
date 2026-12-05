@@ -103,7 +103,7 @@ pub fn generate_module_with_warnings(
         mut driver_method_return_types,
         protocol_registry,
         mut self_flattened,
-    } = derive_analysis_basis(module, options.analysis.take(), &mut generator)?;
+    } = derive_analysis_basis(module, options.analysis.take(), &mut generator);
 
     // BT-4151: before the pre-loaded entries are folded into `hierarchy`
     // (which keeps one entry per name), record which class names more than
@@ -197,9 +197,9 @@ pub fn generate_module_with_warnings(
     // Stashed first: the direct-call table is answered lazily per class from it
     // (BT-4690).
     // Pre-compute direct-call eligible class methods from the hierarchy.
-    // For sealed classes with no class variables, their class methods can be called
-    // directly (bypassing gen_server dispatch). This is safe because the methods
-    // are pure functions that don't mutate class state.
+    // A class method that its class defines and that runs in the caller
+    // (ADR 0142 §2) can be called directly (bypassing gen_server dispatch):
+    // a class has no state of its own (ADR 0153).
     generator.set_direct_call_eligible(&hierarchy, module);
 
     // BT-4486/BT-4630: protocol conformers are computed lazily per protocol
@@ -360,7 +360,7 @@ fn derive_analysis_basis(
     module: &Module,
     analysis: Option<beamtalk_core::semantic_analysis::AnalysisResult>,
     generator: &mut CoreErlangGenerator,
-) -> Result<AnalysisBasis> {
+) -> AnalysisBasis {
     // Consume the driver's already-computed analysis when supplied
     // (`CodegenOptions::with_analysis`) instead of re-deriving semantic facts,
     // the class hierarchy, and inferred method return types from scratch —
@@ -424,12 +424,10 @@ fn derive_analysis_basis(
                 beamtalk_core::semantic_analysis::compute_semantic_facts(flattened_module);
 
             // Build hierarchy once for the entire generation (ADR 0006)
-            let (hierarchy_result, _) =
+            let (mut hierarchy, _) =
                 beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy::build(
                     flattened_module,
                 );
-            let mut hierarchy = hierarchy_result
-                .map_err(|e| CodeGenError::Internal(format!("hierarchy: {e:?}")))?;
             // Stamp `MethodInfo::origin` for flattened provisions, exactly as
             // `analyse_full` does for the driver-handoff path (BT-3626).
             beamtalk_core::semantic_analysis::trait_expansion::apply_origins(
@@ -438,13 +436,13 @@ fn derive_analysis_basis(
             );
             (hierarchy, false, None)
         };
-    Ok(AnalysisBasis {
+    AnalysisBasis {
         hierarchy,
         analysis_handed_off,
         driver_method_return_types,
         protocol_registry,
         self_flattened,
-    })
+    }
 }
 
 /// The module generation reads: as the driver prepared it when its hand-off
@@ -864,8 +862,8 @@ impl CoreErlangGenerator {
     /// The per-class eligibility rule behind [`Self::direct_call_info`].
     ///
     /// Eligibility is `ClassHierarchy::is_direct_call_eligible` in
-    /// `beamtalk-core` (the class defines the method, no class variables in
-    /// its chain, not a process-bound selector); the class must also have
+    /// `beamtalk-core` (the class defines the method, not a process-bound
+    /// selector); the class must also have
     /// class methods or a direct constructor.
     fn direct_call_info_for(
         hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
@@ -887,8 +885,8 @@ impl CoreErlangGenerator {
         // Skip the method scan (but not the constructor rule below) for
         // method-less classes: a method-less Value still gets a direct `new/0`.
         for method in &class_info.class_methods {
-            // ADR 0142 §1: own method, no class variables in the chain, not
-            // process-bound. The single rule shared with REPL codegen and the lints.
+            // ADR 0142 §1: own method, not process-bound. The single rule
+            // shared with REPL codegen and the lints.
             if hierarchy.is_direct_call_eligible(class_name, &method.selector) {
                 selectors.insert(method.selector.to_string());
             }

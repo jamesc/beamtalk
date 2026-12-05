@@ -31,11 +31,12 @@ pub enum ExpectCategory {
     /// comments). Intended for test fixtures that deliberately pin a
     /// codegen shape the style lint would otherwise rewrite away.
     Lint,
-    /// Suppress deprecation warnings — wrong keyword/class-kind.
-    Deprecation,
-    /// Suppress actor-new errors — using `new`/`new:` on an Actor subclass.
+    /// Accepted for existing directives, suppresses nothing: using `new`/`new:`
+    /// on an Actor subclass is always an error, and `@expect` never removes an
+    /// error (BT-5725); such a directive reports `@expect cannot suppress an error`.
     ActorNew,
-    /// Suppress visibility errors/warnings — cross-package internal method access (ADR 0071).
+    /// Suppress visibility warnings — cross-package internal method access
+    /// (ADR 0071). The visibility errors are not suppressible (BT-5725).
     Visibility,
     /// Suppress unresolved class warnings.
     UnresolvedClass,
@@ -43,11 +44,11 @@ pub enum ExpectCategory {
     UnresolvedFfi,
     /// Suppress arity mismatch warnings.
     ArityMismatch,
-    /// Suppress workspace-binding-shadows-class warnings.
-    ShadowedClass,
     /// Suppress missing type annotation warnings in typed classes.
     TypeAnnotation,
-    /// Suppress inheritance constraint errors — sealed subclass/method.
+    /// Accepted for existing directives, suppresses nothing: the inheritance
+    /// constraint violations (sealed subclass/method) are errors, and `@expect`
+    /// never removes an error (BT-5725).
     Inheritance,
     /// Suppress sendability advisories — scoped handle crossing a process
     /// boundary or undeclared handle-wrapping class (ADR 0103).
@@ -97,11 +98,87 @@ pub enum ExpectCategory {
     /// Deprecated, parse-only (ADR 0153): the `class-process-ffi` lint was
     /// removed with class variables; reported as a stale expectation.
     ClassProcessFfi,
+    /// Deprecated, parse-only (BT-5196): the `deprecation` diagnostic was
+    /// never emitted; reported as a stale expectation.
+    Deprecation,
+    /// Deprecated, parse-only (BT-5196): the shadowed-class diagnostic was
+    /// never emitted; reported as a stale expectation.
+    ShadowedClass,
     /// Suppress any diagnostic on the following expression.
     All,
 }
 
 impl ExpectCategory {
+    /// Every variant, in declaration order: the one list tests iterate when
+    /// they must cover every `ExpectCategory`. A new variant needs an arm in
+    /// [`Self::ordinal`] (an exhaustive match), which points at this list.
+    pub const ALL: &'static [Self] = &[
+        Self::Dnu,
+        Self::Type,
+        Self::Unused,
+        Self::DeadAssignment,
+        Self::Lint,
+        Self::ActorNew,
+        Self::Visibility,
+        Self::UnresolvedClass,
+        Self::UnresolvedFfi,
+        Self::ArityMismatch,
+        Self::TypeAnnotation,
+        Self::Inheritance,
+        Self::Sendability,
+        Self::MatchArmBlock,
+        Self::ClassMethodProcessResource,
+        Self::ClassVarReflectionShadowing,
+        Self::ActorStateAbroad,
+        Self::FfiNestedString,
+        Self::BinaryStringCompare,
+        Self::CascadeDropsUpdate,
+        Self::DiscardedUpdate,
+        Self::StoredClosure,
+        Self::ClassStateAbroad,
+        Self::ClassProcessFfi,
+        Self::Deprecation,
+        Self::ShadowedClass,
+        Self::All,
+    ];
+
+    /// This variant's position in [`Self::ALL`]. The match is exhaustive, so a
+    /// new variant must be given an ordinal; `all_lists_every_variant` checks
+    /// that every listed variant sits at its ordinal and that the ordinals are
+    /// exactly `0..ALL.len()`.
+    #[must_use]
+    pub const fn ordinal(self) -> usize {
+        match self {
+            Self::Dnu => 0,
+            Self::Type => 1,
+            Self::Unused => 2,
+            Self::DeadAssignment => 3,
+            Self::Lint => 4,
+            Self::ActorNew => 5,
+            Self::Visibility => 6,
+            Self::UnresolvedClass => 7,
+            Self::UnresolvedFfi => 8,
+            Self::ArityMismatch => 9,
+            Self::TypeAnnotation => 10,
+            Self::Inheritance => 11,
+            Self::Sendability => 12,
+            Self::MatchArmBlock => 13,
+            Self::ClassMethodProcessResource => 14,
+            Self::ClassVarReflectionShadowing => 15,
+            Self::ActorStateAbroad => 16,
+            Self::FfiNestedString => 17,
+            Self::BinaryStringCompare => 18,
+            Self::CascadeDropsUpdate => 19,
+            Self::DiscardedUpdate => 20,
+            Self::StoredClosure => 21,
+            Self::ClassStateAbroad => 22,
+            Self::ClassProcessFfi => 23,
+            Self::Deprecation => 24,
+            Self::ShadowedClass => 25,
+            Self::All => 26,
+        }
+    }
+
     /// Parses a category name from a Beamtalk identifier string.
     #[must_use]
     pub fn from_name(s: &str) -> Option<Self> {
@@ -111,13 +188,11 @@ impl ExpectCategory {
             "unused" => Some(Self::Unused),
             "dead_assignment" => Some(Self::DeadAssignment),
             "lint" => Some(Self::Lint),
-            "deprecation" => Some(Self::Deprecation),
             "actor_new" => Some(Self::ActorNew),
             "visibility" => Some(Self::Visibility),
             "unresolved_class" => Some(Self::UnresolvedClass),
             "unresolved_ffi" => Some(Self::UnresolvedFfi),
             "arity_mismatch" => Some(Self::ArityMismatch),
-            "shadowed_class" => Some(Self::ShadowedClass),
             "type_annotation" => Some(Self::TypeAnnotation),
             "inheritance" => Some(Self::Inheritance),
             "sendability" => Some(Self::Sendability),
@@ -132,6 +207,8 @@ impl ExpectCategory {
             "stored_closure" => Some(Self::StoredClosure),
             "class_state_abroad" => Some(Self::ClassStateAbroad),
             "class_process_ffi" => Some(Self::ClassProcessFfi),
+            "deprecation" => Some(Self::Deprecation),
+            "shadowed_class" => Some(Self::ShadowedClass),
             "all" => Some(Self::All),
             _ => None,
         }
@@ -146,13 +223,11 @@ impl ExpectCategory {
             Self::Unused => "unused",
             Self::DeadAssignment => "dead_assignment",
             Self::Lint => "lint",
-            Self::Deprecation => "deprecation",
             Self::ActorNew => "actor_new",
             Self::Visibility => "visibility",
             Self::UnresolvedClass => "unresolved_class",
             Self::UnresolvedFfi => "unresolved_ffi",
             Self::ArityMismatch => "arity_mismatch",
-            Self::ShadowedClass => "shadowed_class",
             Self::TypeAnnotation => "type_annotation",
             Self::Inheritance => "inheritance",
             Self::Sendability => "sendability",
@@ -167,14 +242,17 @@ impl ExpectCategory {
             Self::StoredClosure => "stored_closure",
             Self::ClassStateAbroad => "class_state_abroad",
             Self::ClassProcessFfi => "class_process_ffi",
+            Self::Deprecation => "deprecation",
+            Self::ShadowedClass => "shadowed_class",
             Self::All => "all",
         }
     }
 
     /// Returns the list of valid category name strings, for use in error messages.
     /// Omits the deprecated parse-only names (`stored_closure`,
-    /// `class_state_abroad`, `class_process_ffi`,
-    /// `class_var_reflection_shadowing`) so they are not advertised.
+    /// `class_state_abroad`, `class_process_ffi`, `deprecation`,
+    /// `shadowed_class`, `class_var_reflection_shadowing`) so they are not
+    /// advertised.
     #[must_use]
     pub const fn valid_names() -> &'static [&'static str] {
         &[
@@ -183,13 +261,11 @@ impl ExpectCategory {
             "unused",
             "dead_assignment",
             "lint",
-            "deprecation",
             "actor_new",
             "visibility",
             "unresolved_class",
             "unresolved_ffi",
             "arity_mismatch",
-            "shadowed_class",
             "type_annotation",
             "inheritance",
             "sendability",
@@ -574,6 +650,48 @@ impl Expression {
         matches!(self.unwrap_parens(), Self::Identifier(id) if id.name == "self")
     }
 
+    /// Whether this expression names the `ClassBuilder` class — either as a
+    /// `ClassReference` (the usual parse for a capitalised name) or a bare
+    /// identifier.
+    ///
+    /// Single authority for "is this `ClassBuilder`": the name resolver and
+    /// codegen's builder-source pass must call this rather than re-matching
+    /// the name themselves.
+    #[must_use]
+    pub fn is_class_builder_name(&self) -> bool {
+        match self {
+            Self::ClassReference { name, .. } => name.name == "ClassBuilder",
+            Self::Identifier(id) => id.name == "ClassBuilder",
+            _ => false,
+        }
+    }
+
+    /// Whether this expression constructs a fresh `ClassBuilder`:
+    /// `ClassBuilder new` or `<receiver> classBuilder`, looking through
+    /// `Parenthesized` wrappers.
+    ///
+    /// Single authority, shared by the name resolver and codegen (see
+    /// [`Self::is_class_builder_name`]).
+    #[must_use]
+    pub fn is_class_builder_construction(&self) -> bool {
+        match self {
+            Self::Parenthesized { expression, .. } => expression.is_class_builder_construction(),
+            Self::MessageSend {
+                receiver,
+                selector,
+                arguments,
+                ..
+            } => match selector {
+                MessageSelector::Unary(name) if name == "classBuilder" => true,
+                MessageSelector::Unary(name) if name == "new" => {
+                    arguments.is_empty() && receiver.is_class_builder_name()
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// Whether this expression is `super`. Deliberately *not*
     /// paren-transparent: `(super) foo` is not a super send (`ast::normalize`
     /// keeps `(super)` whole).
@@ -684,6 +802,20 @@ impl Literal {
             |_| Self::BigInteger(EcoString::from(decimal)),
             Self::Integer,
         )
+    }
+
+    /// The `f64` that equals an integer literal's decimal `digits` exactly,
+    /// or `None` when there is none (more than 53 significant bits, or a
+    /// bignum of about 309 digits or more). Only an exact value is folded
+    /// into a `float` binary segment: the BEAM's `float/1` on a bignum may
+    /// round differently from Rust's parse for an inexact one (BT-5239), so
+    /// that is left to the runtime. The one rule the parser's warning and
+    /// codegen share.
+    #[must_use]
+    pub fn bignum_as_f64(digits: &str) -> Option<f64> {
+        let f = digits.parse::<f64>().ok().filter(|f| f.is_finite())?;
+        // `{:.0}` prints the float's exact integer value.
+        (format!("{f:.0}") == digits).then_some(f)
     }
 
     /// The literal with its sign flipped, for a `-` written before a numeric
@@ -1151,15 +1283,6 @@ pub enum TypeAnnotation {
         /// Source location of the entire generic type.
         span: Span,
     },
-    /// A false-or type (Option/Maybe pattern).
-    ///
-    /// Example: `Integer | False`
-    FalseOr {
-        /// The inner type.
-        inner: Box<TypeAnnotation>,
-        /// Source location of the entire false-or type.
-        span: Span,
-    },
     /// A difference/negation type (e.g., `Symbol \ #foo`) — ADR 0102 §1.
     ///
     /// Denotes the values of `base` that are *not* values of `excluded`.
@@ -1309,7 +1432,6 @@ impl TypeAnnotation {
             Self::Union { span, .. }
             | Self::Singleton { span, .. }
             | Self::Generic { span, .. }
-            | Self::FalseOr { span, .. }
             | Self::Difference { span, .. }
             | Self::Intersection { span, .. }
             | Self::SelfType { span }
@@ -1334,7 +1456,6 @@ impl TypeAnnotation {
             Self::Union { span: s, .. }
             | Self::Singleton { span: s, .. }
             | Self::Generic { span: s, .. }
-            | Self::FalseOr { span: s, .. }
             | Self::Difference { span: s, .. }
             | Self::Intersection { span: s, .. }
             | Self::SelfType { span: s }
@@ -1372,15 +1493,6 @@ impl TypeAnnotation {
         Self::Generic {
             base,
             parameters,
-            span,
-        }
-    }
-
-    /// Creates a false-or type annotation.
-    #[must_use]
-    pub fn false_or(inner: TypeAnnotation, span: Span) -> Self {
-        Self::FalseOr {
-            inner: Box::new(inner),
             span,
         }
     }
@@ -1443,15 +1555,6 @@ impl TypeAnnotation {
                 }
                 result.push(')');
                 result
-            }
-            Self::FalseOr { inner, .. } => {
-                let inner_name = match inner.as_ref() {
-                    Self::Union { .. } | Self::FalseOr { .. } => {
-                        eco_format!("({})", inner.type_name())
-                    }
-                    _ => inner.type_name(),
-                };
-                eco_format!("{inner_name} | False")
             }
             Self::Difference { base, excluded, .. } => {
                 // `\` binds tighter than `|` and shares a tier with `&`, so a
@@ -1520,7 +1623,7 @@ impl TypeAnnotation {
     /// this, not by duplicating the match.
     pub(crate) fn needs_parens_in_difference(&self, is_excluded: bool) -> bool {
         match self {
-            Self::Union { .. } | Self::FalseOr { .. } | Self::Intersection { .. } => true,
+            Self::Union { .. } | Self::Intersection { .. } => true,
             Self::Difference { .. } => is_excluded,
             _ => false,
         }
@@ -1535,7 +1638,7 @@ impl TypeAnnotation {
     /// intersection (`A & (B & C)`).
     pub(crate) fn needs_parens_in_intersection(&self, is_right: bool) -> bool {
         match self {
-            Self::Union { .. } | Self::FalseOr { .. } | Self::Difference { .. } => true,
+            Self::Union { .. } | Self::Difference { .. } => true,
             Self::Intersection { .. } => is_right,
             _ => false,
         }
@@ -1548,9 +1651,9 @@ impl TypeAnnotation {
     /// Block parameter annotations are read with
     /// `parse_single_type_annotation`, which stops at a top-level `|` (the
     /// block's own parameter separator) and does not consume the `&`/`\`
-    /// tier — so a top-level [`Self::Union`], [`Self::FalseOr`],
-    /// [`Self::Difference`], or [`Self::Intersection`] (only reachable via
-    /// explicit grouping parens in the source) keeps its parens:
+    /// tier — so a top-level [`Self::Union`], [`Self::Difference`] or
+    /// [`Self::Intersection`] (only reachable via explicit grouping parens
+    /// in the source) keeps its parens:
     /// `:x :: (Integer | String)`. Grouping parens re-parse transparently,
     /// so the round-tripped AST is identical.
     ///
@@ -1559,10 +1662,57 @@ impl TypeAnnotation {
     pub(crate) fn needs_parens_in_block_param(&self) -> bool {
         matches!(
             self,
-            Self::Union { .. }
-                | Self::FalseOr { .. }
-                | Self::Difference { .. }
-                | Self::Intersection { .. }
+            Self::Union { .. } | Self::Difference { .. } | Self::Intersection { .. }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Expression;
+
+    fn parse_expr(src: &str) -> Expression {
+        let tokens = crate::source_analysis::lex_with_eof(src);
+        let (module, diagnostics) = crate::source_analysis::parse(tokens);
+        assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
+        module
+            .expressions
+            .into_iter()
+            .next()
+            .expect("one expression")
+            .expression
+    }
+
+    #[test]
+    fn class_builder_construction_recognises_builder_shapes() {
+        for src in [
+            "ClassBuilder new",
+            "(ClassBuilder new)",
+            "((ClassBuilder new))",
+            "Object classBuilder",
+            "(Object classBuilder)",
+        ] {
+            assert!(parse_expr(src).is_class_builder_construction(), "{src}");
+        }
+    }
+
+    #[test]
+    fn class_builder_construction_rejects_other_sends() {
+        for src in [
+            "ClassBuilder new: 3",
+            "Foo new",
+            "ClassBuilder",
+            "ClassBuilder foo",
+            "x new",
+        ] {
+            assert!(!parse_expr(src).is_class_builder_construction(), "{src}");
+        }
+    }
+
+    #[test]
+    fn class_builder_name_matches_only_class_builder() {
+        assert!(parse_expr("ClassBuilder").is_class_builder_name());
+        assert!(!parse_expr("Foo").is_class_builder_name());
+        assert!(!parse_expr("ClassBuilder new").is_class_builder_name());
     }
 }

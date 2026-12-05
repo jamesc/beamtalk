@@ -33,9 +33,9 @@ type CascadeSelfMessage<'e> = (&'e MessageSelector, &'e [Expression], Span);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PreludeProbe {
     /// Everything `threaded_expression` produces a prelude for, including a
-    /// class-side in-place effect (a class-variable write or a same-class
-    /// self-send, ADR 0130), which must pin its evaluation order against its
-    /// siblings.
+    /// class-side effect (a same-class self-send or a reflective write sent to
+    /// the class, `is_class_side_effect`), which must pin its evaluation order
+    /// against its siblings.
     Sequencing,
     /// As [`Self::Sequencing`] without the class-side effects: they thread
     /// nothing, so they do not make a conditional need its mutation-threaded
@@ -201,8 +201,8 @@ impl CoreErlangGenerator {
             return Ok(tv);
         }
 
-        // ADR 0130: a class-method context's own producer — a class-variable
-        // write or a same-class self-send — threads nothing, but pins its
+        // A class-method context's own producer — a same-class self-send or a
+        // reflective write sent to the class — threads nothing, but pins its
         // evaluation order against its siblings (see
         // `class_method_prelude_producer`).
         if self.in_class_method()
@@ -217,7 +217,7 @@ impl CoreErlangGenerator {
         // sequence. Compiled as a plain sub-expression it was a closed
         // document that scoped the rebind away (`unbound variable 'State1'`).
         // (`is_field_assignment` is `false` in a class method, where the write
-        // is an in-place class-variable `put`, ADR 0130 §2.)
+        // is a compile error: a class has no slots, ADR 0153.)
         if self.is_field_assignment(inner) {
             let mut prelude = Vec::new();
             let val_var = self.lower_field_assignment_bind(inner, frame, span, &mut prelude)?;
@@ -360,8 +360,8 @@ impl CoreErlangGenerator {
         Ok(ThreadedValue { prelude, value })
     }
 
-    /// The receiver-prelude splice: a conditional (producer or not) whose
-    /// receiver's prelude rebinds a threaded family
+    /// The receiver-prelude splice: a conditional or `match:` (producer or not)
+    /// whose receiver's (scrutinee's) prelude rebinds a threaded family
     /// ([`Self::conditional_receiver_is_sequenced`]) sequences the receiver
     /// ahead, so that prelude lands in the caller's frame instead of a closed
     /// document, and then lowers the conditional over the sequenced receiver
@@ -376,13 +376,15 @@ impl CoreErlangGenerator {
     ///   the conditional's `State` extraction read a version no `Bind` of the
     ///   loop frame produced (`UnboundVersion`), and the loop's recursive call
     ///   carried the pre-statement `State`, dropping the self-send's change.
+    /// - BT-5289: a `match:` scrutinee whose evaluation advances `State` (the
+    ///   construct's [`Self::sequenced_construct_operand`]), for the same reason.
     fn conditional_receiver_operand(
         &mut self,
         expr: &Expression,
         frame: FrameId,
     ) -> Result<Option<ThreadedValue>> {
         let inner = expr.unwrap_parens();
-        let Some(receiver) = Self::conditional_send_receiver(inner)
+        let Some(receiver) = Self::sequenced_construct_operand(inner)
             .filter(|r| self.conditional_receiver_is_sequenced(r))
         else {
             return Ok(None);
@@ -753,15 +755,14 @@ impl CoreErlangGenerator {
         })
     }
 
-    /// ADR 0130: compiles `expr` (already paren-unwrapped) through the
+    /// Compiles `expr` (already paren-unwrapped) through the
     /// class-method-context producer when it is, at its own top level, a
-    /// class-variable write or a same-class class-method self-send
-    /// ([`Self::is_class_side_effect`]) — `None` for anything else. Called
+    /// same-class class-method self-send or a reflective write sent to the
+    /// class ([`Self::is_class_side_effect`]) — `None` for anything else. Called
     /// from [`Self::threaded_expression`] (falls through to its generic paths
     /// on `None`), gated to `self.in_class_method()`.
     ///
-    /// Nothing is threaded (a write is an in-place `put`, a send rebinds
-    /// nothing), but a class variable is shared mutable state and Core Erlang
+    /// Nothing is threaded (a send rebinds nothing), but Core Erlang
     /// leaves the evaluation order of call arguments and tuple/list elements
     /// unspecified, so the effect is bound in an ordered `let` of its own to
     /// pin its order against its siblings.
@@ -775,13 +776,13 @@ impl CoreErlangGenerator {
     /// handlers — a selector the class itself declares as a class method can
     /// never collide with one of those reserved well-known names.
     ///
-    /// ADR 0131 Phase 2d (BT-3795): the value of a class-variable write is a
-    /// sequenced operand site (`sequenced_operand_sites`), so a local-threading
-    /// producer in it (`self.n := (xs collect: [...]) size`) is sequenced
-    /// ahead of the write and its prelude spliced before it. BT-4014: so are
-    /// the arguments of a same-class self-send (also sequenced operand
-    /// sites). Only an effect that holds a producer is sequenced, so every
-    /// other class-variable write and self-send compiles exactly as before.
+    /// BT-4014: the arguments of a same-class self-send are sequenced operand
+    /// sites (`sequenced_operand_sites`; ADR 0131 Phase 2d, BT-3795, made a
+    /// class-variable write's value one too, before ADR 0153 removed class
+    /// variables), so a local-threading producer in them is sequenced ahead of
+    /// the send and its prelude spliced before it. Only an effect that holds a
+    /// producer is sequenced, so every other self-send compiles exactly as
+    /// before.
     fn class_method_prelude_producer(
         &mut self,
         expr: &Expression,
@@ -789,8 +790,8 @@ impl CoreErlangGenerator {
     ) -> Result<Option<ThreadedValue>> {
         if self.is_class_side_effect(expr) {
             // BT-4014: the operands of either kind of effect are sequenced
-            // alike: a class-variable write's value, and a self-send's
-            // arguments (`self take: ([n > 0] whileTrue: [n := n - 1])`). The
+            // alike: its arguments
+            // (`self take: ([n > 0] whileTrue: [n := n - 1])`). The
             // effect itself is closed into the `let` below, so a producer left
             // to compile inside it would scope its `LocalRebind`s there and
             // every later read of the local would be unbound
@@ -832,8 +833,9 @@ impl CoreErlangGenerator {
         Ok(None)
     }
 
-    /// Whether a conditional's `receiver` is sequenced ahead of the
-    /// conditional by [`Self::conditional_receiver_operand`], its prelude
+    /// Whether a conditional's `receiver` (or a `match:`'s scrutinee,
+    /// BT-5289: [`Self::sequenced_construct_operand`]) is sequenced ahead of
+    /// the construct by [`Self::conditional_receiver_operand`], its prelude
     /// spliced into the caller's frame: it holds a value-position local
     /// assignment (BT-3910), or, in an actor instance method, its evaluation
     /// advances the `State` family (an actor self-send anywhere in its
@@ -864,14 +866,44 @@ impl CoreErlangGenerator {
         self.in_actor_instance_context() && self.subexpr_needs_prelude(receiver)
     }
 
-    /// Whether `expr` is a conditional send whose receiver is sequenced ahead
-    /// of it ([`Self::conditional_receiver_is_sequenced`], BT-3910 / BT-4000).
-    pub(in crate::core_erlang) fn is_conditional_with_sequenced_receiver(
+    /// Whether `expr` is a conditional send or a `match:` whose
+    /// [`Self::sequenced_construct_operand`] is sequenced ahead of it
+    /// ([`Self::conditional_receiver_is_sequenced`], BT-3910 / BT-4000 /
+    /// BT-5289).
+    pub(in crate::core_erlang) fn is_construct_with_sequenced_operand(
         &self,
         expr: &Expression,
     ) -> bool {
-        Self::conditional_send_receiver(expr.unwrap_parens())
+        Self::sequenced_construct_operand(expr.unwrap_parens())
             .is_some_and(|r| self.conditional_receiver_is_sequenced(r))
+    }
+
+    /// The operand an inline-lowered construct evaluates first and
+    /// unconditionally, ahead of choosing an arm: a conditional send's
+    /// receiver ([`Self::conditional_send_receiver`]) or a `match:`'s
+    /// scrutinee. The one operand [`Self::conditional_receiver_operand`]
+    /// sequences into the caller's frame when its prelude advances a threaded
+    /// family.
+    ///
+    /// BT-5289: a `match:` scrutinee is that operand too. Compiled inside the
+    /// `match:`'s own tuple document (`generate_match`), a scrutinee whose
+    /// evaluation advances `State` (a send run in a `SyncedCall` window, a
+    /// self-send) bound that version where `verify()` could not see it, so
+    /// the frame's `State` extraction off the tuple read a version no `Bind`
+    /// of the frame produced (`UnboundVersion` / `NonLinearVersion`). In a
+    /// conditional arm the emitted code was still right; in a `Letrec` loop
+    /// body the recursive call carried the pre-statement `State`, dropping the
+    /// scrutinee's and the arms' field writes.
+    pub(super) fn sequenced_construct_operand(expr: &Expression) -> Option<&Expression> {
+        match expr {
+            // Test-only fault injection: the pre-BT-5289 routing, so a
+            // producer `match:` compiles its own scrutinee and
+            // `SeedBeforeScrutinee` can seed ahead of it
+            // (`tests/match_scrutinee_state_corpus.rs`).
+            Expression::Match { .. } if fault!(SeedBeforeScrutinee) => None,
+            Expression::Match { value, .. } => Some(value.as_ref()),
+            _ => Self::conditional_send_receiver(expr),
+        }
     }
 
     /// The receiver of a conditional send (`ifTrue:`, `and:`, ...), the one
@@ -988,9 +1020,10 @@ impl CoreErlangGenerator {
     /// already unwrapped (paren-unwrapped `expr`), restricted to those `probe`
     /// counts: an inline-threaded conditional or `match:` (ADR 0118 phase 4;
     /// not a field-write producer), an `on:do:`/`ensure:` producer (ADR 0131
-    /// Phase 3b), an evaluated literal block (BT-3841), or a conditional whose
-    /// receiver's prelude is spliced into the caller's frame (BT-3910 /
-    /// BT-4000, `conditional_receiver_operand`).
+    /// Phase 3b), an evaluated literal block (BT-3841), or a conditional or
+    /// `match:` whose receiver's (scrutinee's) prelude is spliced into the
+    /// caller's frame (BT-3910 / BT-4000 / BT-5289,
+    /// `conditional_receiver_operand`).
     ///
     /// Both [`Self::thread_ahead_unwraps`] (at [`PreludeProbe::Sequencing`])
     /// and [`Self::subexpr_needs_prelude_with`] read this one function, so
@@ -1002,7 +1035,7 @@ impl CoreErlangGenerator {
     fn unwrapped_producer_under(&self, expr: &Expression, probe: PreludeProbe) -> bool {
         let inner = expr.unwrap_parens();
         self.inline_producer_construct_under(inner, probe)
-            || self.is_conditional_with_sequenced_receiver(inner)
+            || self.is_construct_with_sequenced_operand(inner)
     }
 
     /// The inline-threaded constructs of [`Self::unwrapped_producer_under`]
@@ -1078,7 +1111,7 @@ impl CoreErlangGenerator {
         }
         // ADR 0118 phase 5b: mirrors `threaded_expression`'s
         // `class_method_prelude_producer` branch — a same-class self-send
-        // or a direct class-var assignment, in class-method context, needs
+        // or a reflective write to the class, in class-method context, needs
         // a prelude regardless of nesting depth (a message argument, a
         // binary operand, a cascade message, ...). A pure predicate check
         // (not the mutating producer call itself) so this stays a probe.
@@ -1198,7 +1231,7 @@ impl CoreErlangGenerator {
     /// [`Self::inline_control_flow_needs_threading`], so this function needs
     /// no `and:`/`or:` carve-out of its own — the signal is never lost in
     /// the first place. This predicate special-cases no remaining
-    /// class-var/actor-state receiver positions — kept as a thin wrapper
+    /// actor-state receiver positions — kept as a thin wrapper
     /// for its own call sites' sake.
     pub(in crate::core_erlang) fn conditional_receiver_needs_threading(
         &self,
@@ -1284,13 +1317,18 @@ impl CoreErlangGenerator {
     ) -> Result<(Vec<ThreadedStmt>, PrecompiledScope)> {
         let mut prelude: Vec<ThreadedStmt> = Vec::new();
         let mut scope = PrecompiledScope::new();
-        // BT-4722: a block literal whose capture reads live state races with a
-        // sibling that runs code (`last_racing_operand`), so the hoisting point
-        // extends to it; the sibling is bound to a temp ahead of the capture.
+        // BT-4722 / BT-5339: a child that needs no prelude can still race with
+        // a sibling: a block literal whose capture reads live state, a `late`
+        // field read that may raise, a call that may raise. The parent may
+        // build its operands in place (a self-send's argument list,
+        // `capture_argument_list_doc`), where erlc evaluates them last-first,
+        // so the hoisting point extends to the last racing operand
+        // (`last_racing_operand`, the rule `thread_subexprs` applies) and every
+        // racing child before it is bound to a temp in source order.
         let Some(k) = children
             .iter()
             .rposition(|child| self.subexpr_needs_prelude(child))
-            .max(self.last_racing_block_capture(children))
+            .max(self.sequence_children_racing_point(children))
         else {
             return Ok((prelude, scope));
         };

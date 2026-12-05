@@ -21,7 +21,8 @@ use super::lockfile::LockEntry;
 // same rules (BT-5068); re-exported so existing `git::validate_git_url` call
 // sites are unchanged.
 pub use beamtalk_package::manifest::{
-    check_git_transport, insecure_git_allowed, redact_url_credentials, validate_git_url,
+    check_git_transport, insecure_git_allowed, redact_url_credentials, validate_git_reference,
+    validate_git_url,
 };
 
 /// Refuse a plaintext git URL (`http://`, `git://`) unless
@@ -80,6 +81,11 @@ pub fn resolve_git_dep(
     let deps_dir = beamtalk_core::build_layout::BuildLayout::new(project_root).deps_dir();
     let checkout_path = deps_dir.join(name);
 
+    // Screen the URL and the reference before touching the disk: both can come
+    // from a registry index (third-party data), and a refusal must leave no
+    // checkout behind (BT-5405, BT-5425).
+    validate_git_url(name, url)?;
+    validate_git_reference(name, reference)?;
     check_url_transport(name, url, insecure_git_allowed())?;
 
     // Check if we can skip re-clone based on lockfile.
@@ -124,6 +130,24 @@ pub fn resolve_git_dep(
 
     // Check out the requested reference
     checkout_ref(name, reference, &checkout_path)?;
+
+    // A fetched package is third-party code: a symlink it commits must not
+    // reach outside its checkout, or building it would compile (or read) a
+    // directory elsewhere on the user's machine (BT-5402).
+    if let Some(link) =
+        beamtalk_project::dependency_graph::escaping_symlink_in_checkout(&checkout_path)
+    {
+        if let Err(err) = std::fs::remove_dir_all(&checkout_path) {
+            debug!(name, error = %err, "Could not remove refused checkout");
+        }
+        miette::bail!(
+            "Dependency '{name}' contains a symbolic link '{link}' that points outside \
+             its own checkout.\n\n  \
+             A package fetched from git or a registry may only link within itself; \
+             building it would read a directory elsewhere on this machine, so it was \
+             refused. Report this to the package's maintainer."
+        );
+    }
 
     // Resolve to exact commit SHA
     let resolved_sha = resolve_head_sha(name, &checkout_path)?;
@@ -241,22 +265,21 @@ fn clone_command(url: &str, target: &Utf8Path) -> Option<Command> {
 
 /// Describe a git reference for use in an error message, e.g. `tag 'v1.0.0'`.
 fn describe_reference(reference: &GitReference) -> String {
-    match reference {
-        GitReference::Tag(tag) => format!("tag '{tag}'"),
-        GitReference::Branch(branch) => format!("branch '{branch}'"),
-        GitReference::Rev(rev) => format!("rev '{rev}'"),
-    }
+    let (kind, value) = reference.kind_and_value();
+    format!("{kind} '{value}'")
 }
 
 /// Check out the requested reference (tag, branch, or rev).
 fn checkout_ref(name: &str, reference: &GitReference, repo_path: &Utf8Path) -> Result<()> {
-    let (ref_type, ref_value) = match reference {
-        GitReference::Tag(tag) => ("tag", tag.as_str()),
-        GitReference::Branch(branch) => ("branch", branch.as_str()),
-        GitReference::Rev(rev) => ("rev", rev.as_str()),
-    };
+    let (ref_type, ref_value) = reference.kind_and_value();
 
     debug!(name, ref_type, ref_value, "Checking out git reference");
+
+    // `git checkout` has no end-of-options marker that works with `--detach`
+    // (`--` marks pathspecs, not a commit-ish), so option-looking references
+    // are refused outright — tags and branches as well as revs, whatever
+    // prefix is added below (BT-5405).
+    validate_git_reference(name, reference)?;
 
     let checkout_target = match reference {
         // For tags, use the full refs/tags/ path to avoid ambiguity
@@ -264,17 +287,6 @@ fn checkout_ref(name: &str, reference: &GitReference, repo_path: &Utf8Path) -> R
         GitReference::Branch(branch) => format!("origin/{branch}"),
         GitReference::Rev(rev) => rev.clone(),
     };
-
-    // `git checkout` has no end-of-options marker that works with `--detach`
-    // (`--` marks pathspecs, not a commit-ish), so reject option-looking targets
-    // outright. Only `Rev` can reach this — tags and branches are prefixed above.
-    if checkout_target.starts_with('-') {
-        miette::bail!(
-            "Invalid {ref_type} '{ref_value}' for dependency '{name}'\n\n\
-             A git reference must not start with '-'; git would read it as an option.\n\n\
-             Check the {ref_type} in your beamtalk.toml."
-        );
-    }
 
     let output = Command::new("git")
         .args(["checkout", "--quiet", "--detach", &checkout_target])
@@ -527,6 +539,92 @@ mod tests {
             err.contains("must not start with '-'"),
             "unexpected error: {err}"
         );
+    }
+
+    /// BT-5405: a tag or branch starting with '-' (from `deps add --tag/--branch`
+    /// or a registry index entry) is refused with the same message as a rev,
+    /// before git runs and without leaving a checkout behind.
+    #[test]
+    fn test_tag_or_branch_starting_with_dash_is_rejected_before_clone() {
+        let (_repo, url, _sha) = create_test_repo();
+        let project_dir = TempDir::new().unwrap();
+        let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
+
+        for reference in [
+            GitReference::Tag("--upload-pack=touch owned".to_string()),
+            GitReference::Branch("--upload-pack=touch owned".to_string()),
+        ] {
+            let err = resolve_git_dep("test_dep", &url, &reference, &project_root, None)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("must not start with '-'"),
+                "{reference:?}: unexpected error: {err}"
+            );
+            assert!(
+                !beamtalk_core::build_layout::BuildLayout::new(&project_root)
+                    .deps_dir()
+                    .join("test_dep")
+                    .exists(),
+                "{reference:?}: a refused reference left a checkout behind"
+            );
+        }
+    }
+
+    /// BT-5402: a fetched package that commits a symlink pointing outside its
+    /// checkout (here `src` to a directory elsewhere) is refused and removed.
+    #[cfg(unix)]
+    #[test]
+    fn test_symlink_out_of_the_checkout_is_rejected() {
+        let (repo, url, _sha) = create_test_repo();
+        let outside = TempDir::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), repo.path().join("src")).unwrap();
+        run_git(repo.path(), &["add", "."]);
+        run_git(repo.path(), &["commit", "-m", "link"]);
+        let project_dir = TempDir::new().unwrap();
+        let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
+
+        let head = get_git_sha(repo.path());
+
+        let err = resolve_git_dep(
+            "test_dep",
+            &url,
+            &GitReference::Rev(head),
+            &project_root,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("symbolic link 'src'"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            !beamtalk_core::build_layout::BuildLayout::new(&project_root)
+                .dep_checkout_dir("test_dep")
+                .exists()
+        );
+    }
+
+    /// BT-5425: an option-looking ssh host is refused by beamtalk, not by git.
+    #[test]
+    fn test_option_like_ssh_host_is_rejected_before_git() {
+        let project_dir = TempDir::new().unwrap();
+        let project_root = Utf8PathBuf::from_path_buf(project_dir.path().to_path_buf()).unwrap();
+        let err = resolve_git_dep(
+            "sshpkg",
+            "ssh://-oProxyCommand=touch${IFS}owned/x",
+            &GitReference::Tag("v0.1.0".to_string()),
+            &project_root,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("would be read as a git option"),
+            "unexpected error: {err}"
+        );
+        assert!(!err.contains("strange hostname"), "git ran: {err}");
     }
 
     #[test]

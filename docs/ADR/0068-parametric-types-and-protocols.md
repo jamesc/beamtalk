@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-03-20)
 
+> **Amended (2026-11-28, BT-5354, decided in BT-5348): protocol `extending:` removed.** The `Protocol define: Sortable extending: Comparable` clause described under "Protocol Composition" below no longer exists. It had no use in the stdlib, the examples or any satellite repository, and its only executable use was a REPL protocol case. It also duplicated what intersection types already express: a value that must satisfy two protocols is typed `P & Q`, with no extra declaration form, and a protocol hierarchy was never needed for structural conformance. Writing `extending:` is now a targeted compile error that names the intersection-type replacement. The parser, AST, protocol registry, conformance checker, runtime registration metadata (the `extending` key) and LSP all dropped the clause. The rest of this ADR is unchanged.
+
 ## Context
 
 Phases 1 and 2 of ADR 0025 (Gradual Typing) are complete — the compiler infers types from known classes and supports optional `:: Type` annotations that generate Dialyzer `-spec` attributes. However, two critical features remain unimplemented: **parametric (generic) types** and **structural protocols**.
@@ -625,12 +627,25 @@ Actor subclass: Proxy
 display: Proxy spawn       // ✅ No warning — Proxy has DNU override
 ```
 
-When conformance cannot be verified (Dynamic values, runtime-constructed classes):
+A `Dynamic` argument (a value whose class is unknown, such as an unannotated
+parameter) is accepted by a protocol-typed parameter without a warning, as it
+is by a class-typed parameter. This is gradual typing; the original design
+warned here ("cannot verify Printable conformance for Dynamic value"), which
+BT-5338 removed because it failed `--warnings-as-errors` builds on every untyped
+value. Strictness for untyped values belongs to the "Dynamic in typed class"
+lint, which fires on the argument expression itself (BT-5345):
 
 ```beamtalk
-display: someUnknownValue
-// ⚠️ Warning: cannot verify Printable conformance for Dynamic value
+typed Object subclass: Shower
+  show: someUnknownValue => Printer new display: someUnknownValue
+// where Printer>>display: takes a `:: Printable` parameter
+// No conformance warning — someUnknownValue is Dynamic.
+// "Dynamic in typed class" warns on the argument (unannotated parameter).
 ```
+
+The lint is scoped to `typed` classes and skips an explicit `Dynamic`
+annotation, so an untyped class, or a value the author declared `Dynamic`,
+passes silently.
 
 #### Diagnostic Philosophy: Warnings, Never Errors
 
@@ -639,7 +654,7 @@ The type system — including generics and protocol conformance — **never prod
 | Situation | Diagnostic | Severity |
 |---|---|---|
 | Unknown message send | "Counter does not respond to 'foo'" | Warning |
-| Protocol conformance unverifiable | "cannot verify Printable conformance" | Warning |
+| Protocol conformance unverifiable (`Dynamic` argument) | none — accepted (gradual typing, BT-5338) | — |
 | Type mismatch in argument | "expected Integer, got String" | Warning |
 | Missing annotation in `typed` class | "untyped parameter in typed class" | Warning |
 | Unparameterized generic return | "someMethod returns unparameterized Result" | Warning + hint |
@@ -686,13 +701,9 @@ Runtime queries use the protocol registry compiled into module attributes. `conf
 ```beamtalk
 // Require multiple protocols
 sort: items :: Collection(Object) & Comparable => ...
-
-// Protocol extending another
-Protocol define: Sortable
-  extending: Comparable
-  /// The key used for sort ordering.
-  sortKey -> Object
 ```
+
+(An earlier draft also had `Protocol define: Sortable extending: Comparable`; it was removed — see the amendment note under Status.)
 
 #### Generic Protocol Bounds (Connecting Stages 1 and 2)
 

@@ -120,6 +120,11 @@ pub(crate) fn render_stub_reports(reports: &[StubReport], echo: Option<OutputFor
                     if diagnostic.severity == beamtalk_core::source_analysis::Severity::Lint {
                         continue;
                     }
+                    crate::diagnostic::record_diagnostic(
+                        diagnostic,
+                        file.path.as_str(),
+                        &file.source,
+                    );
                     match format {
                         OutputFormat::Text => {
                             let compile_diag =
@@ -141,7 +146,10 @@ pub(crate) fn render_stub_reports(reports: &[StubReport], echo: Option<OutputFor
                 package,
                 diagnostic,
             } => match format {
-                OutputFormat::Text => eprintln!("warning: {}", diagnostic.message),
+                OutputFormat::Text => {
+                    crate::diagnostic::record_diagnostic(diagnostic, package, "");
+                    eprintln!("warning: {}", diagnostic.message);
+                }
                 OutputFormat::Json => println!(
                     "{}",
                     crate::diagnostic::diagnostic_to_json(package, diagnostic)

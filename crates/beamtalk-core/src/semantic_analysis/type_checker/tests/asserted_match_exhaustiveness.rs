@@ -17,6 +17,7 @@ use super::common::*;
 
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::Severity;
+use crate::test_helpers::test_support::wildcard_arm;
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 
@@ -27,11 +28,6 @@ fn sym_arm(name: &str, body: Expression) -> MatchArm {
         body,
         span(),
     )
-}
-
-/// An unguarded `_ -> body` wildcard arm — full coverage.
-fn wildcard_arm(body: Expression) -> MatchArm {
-    MatchArm::new(Pattern::Wildcard(span()), body, span())
 }
 
 fn asserted_match_expr(value: Expression, arms: Vec<MatchArm>) -> Expression {
@@ -288,4 +284,290 @@ fn advisory_match_still_silent_on_dynamic_scrutinee() {
         warnings.is_empty(),
         "Dynamic scrutinee under plain match: must stay silent, got: {warnings:?}"
     );
+}
+
+// ── `Result` as a closed `ok:` / `error:` pair (BT-5278) ────────────────
+
+fn result_type() -> InferredType {
+    InferredType::known_with_args(
+        "Result",
+        vec![
+            InferredType::known("Integer"),
+            InferredType::known("String"),
+        ],
+    )
+}
+
+fn result_arm(selector: &str, binding: Pattern, body: Expression) -> MatchArm {
+    MatchArm::new(
+        Pattern::Constructor {
+            class: Identifier::new("Result", span()),
+            keywords: vec![(Identifier::new(selector, span()), binding)],
+            span: span(),
+        },
+        body,
+        span(),
+    )
+}
+
+#[test]
+fn result_scrutinee_with_ok_and_error_arms_is_accepted() {
+    let diags = asserted_diagnostics(
+        result_type(),
+        vec![
+            result_arm(
+                "ok:",
+                Pattern::Variable(Identifier::new("v", span())),
+                str_lit("a"),
+            ),
+            result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+        ],
+    );
+    assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
+}
+
+#[test]
+fn result_scrutinee_with_redundant_wildcard_warns_unreachable() {
+    let diags = asserted_diagnostics(
+        result_type(),
+        vec![
+            result_arm(
+                "ok:",
+                Pattern::Variable(Identifier::new("v", span())),
+                str_lit("a"),
+            ),
+            result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+            wildcard_arm(str_lit("c")),
+        ],
+    );
+    assert_eq!(diags.len(), 1, "got: {diags:?}");
+    assert_eq!(diags[0].severity, Severity::Warning);
+    assert!(diags[0].message.contains("unreachable"), "{diags:?}");
+}
+
+#[test]
+fn result_refutable_ok_arm_is_left_to_the_pattern_validator() {
+    // `Result ok: {a, b}` cannot be proven total (BT-5278 review). Since
+    // BT-5725 the pattern-based `check_match_exhaustiveness` validator reports
+    // it for `match:` and `matchExhaustive:` alike, so the type checker must
+    // not report it a second time.
+    let tuple = Pattern::Tuple {
+        elements: vec![
+            Pattern::Variable(Identifier::new("a", span())),
+            Pattern::Variable(Identifier::new("b", span())),
+        ],
+        span: span(),
+    };
+    let diags = asserted_diagnostics(
+        result_type(),
+        vec![
+            result_arm("ok:", tuple, str_lit("a")),
+            result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+        ],
+    );
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
+// ── BT-5725: type patterns nested in `Result` arms ──────────────────────
+
+fn type_pat(binding: &str, class: &str) -> Pattern {
+    Pattern::Type {
+        binding: Identifier::new(binding, span()),
+        class: Identifier::new(class, span()),
+        span: span(),
+    }
+}
+
+fn typed_ok_arms() -> Vec<MatchArm> {
+    vec![
+        result_arm("ok:", type_pat("n", "Integer"), str_lit("a")),
+        result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+    ]
+}
+
+/// Every diagnostic of a plain `match:` over `compass`.
+fn plain_diagnostics(scrutinee_ty: InferredType, arms: Vec<MatchArm>) -> Vec<Diagnostic> {
+    let hierarchy = ClassHierarchy::with_builtins();
+    let expr = plain_match_expr(var("compass"), arms);
+    let (_, diags) = infer_with_diags(&expr, &hierarchy, &[("compass", scrutinee_ty)]);
+    diags
+}
+
+#[test]
+fn result_type_pattern_guaranteed_by_scrutinee_type_covers() {
+    // `r :: Result(Integer, String)`: `ok: n :: Integer` matches every `ok:`.
+    for diags in [
+        plain_diagnostics(result_type(), typed_ok_arms()),
+        asserted_diagnostics(result_type(), typed_ok_arms()),
+    ] {
+        assert!(diags.is_empty(), "got: {diags:?}");
+    }
+}
+
+/// A type pattern has `isKindOf:` semantics (BT-4319): `n :: Number`
+/// covers an `ok:` payload typed `Integer`, or `Integer | Float`.
+#[test]
+fn result_type_pattern_covers_subclasses_and_unions_of_them() {
+    for ok_ty in [
+        InferredType::known("Integer"),
+        InferredType::simple_union(&["Integer", "Float"]),
+    ] {
+        let scrutinee =
+            InferredType::known_with_args("Result", vec![ok_ty, InferredType::known("String")]);
+        let arms = vec![
+            result_arm("ok:", type_pat("n", "Number"), str_lit("a")),
+            result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+        ];
+        let diags = plain_diagnostics(scrutinee, arms);
+        assert!(diags.is_empty(), "got: {diags:?}");
+    }
+}
+
+fn result_of(ok: InferredType) -> InferredType {
+    InferredType::known_with_args("Result", vec![ok, InferredType::known("String")])
+}
+
+/// Type arms cover a variant together: a union payload split across arms, a
+/// type arm plus a `nil` arm, and a symbol-singleton payload under `Symbol`.
+#[test]
+fn result_type_patterns_cover_a_variant_together() {
+    let error_arm = || result_arm("error:", Pattern::Wildcard(span()), str_lit("e"));
+    let cases = vec![
+        (
+            result_of(InferredType::simple_union(&["Integer", "String"])),
+            vec![
+                result_arm("ok:", type_pat("n", "Integer"), str_lit("a")),
+                result_arm("ok:", type_pat("s", "String"), str_lit("b")),
+                error_arm(),
+            ],
+        ),
+        (
+            result_of(InferredType::simple_union(&["Integer", "UndefinedObject"])),
+            vec![
+                result_arm("ok:", type_pat("n", "Integer"), str_lit("a")),
+                result_arm("ok:", Pattern::Nil(span()), str_lit("b")),
+                error_arm(),
+            ],
+        ),
+        (
+            result_of(InferredType::simple_union(&["#ok", "#retry"])),
+            vec![
+                result_arm("ok:", type_pat("s", "Symbol"), str_lit("a")),
+                error_arm(),
+            ],
+        ),
+    ];
+    for (scrutinee, arms) in cases {
+        for diags in [
+            plain_diagnostics(scrutinee.clone(), arms.clone()),
+            asserted_diagnostics(scrutinee.clone(), arms.clone()),
+        ] {
+            assert!(diags.is_empty(), "{scrutinee:?}: {diags:?}");
+        }
+    }
+}
+
+/// `Result(Integer, String) | Nil` with a `nil` arm: the `Result` member
+/// decides the `ok:` coverage.
+#[test]
+fn result_or_nil_scrutinee_type_pattern_covers() {
+    let scrutinee =
+        InferredType::union_of(&[result_type(), InferredType::known("UndefinedObject")]);
+    let arms = vec![
+        MatchArm::new(Pattern::Nil(span()), str_lit("n"), span()),
+        result_arm("ok:", type_pat("n", "Integer"), str_lit("a")),
+        result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+    ];
+    let diags = plain_diagnostics(scrutinee, arms);
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
+/// A type arm proven by the annotation does not make a later `Result ok: _`
+/// unreachable under `matchExhaustive:`: the annotation is not enforced at
+/// runtime, so the fallback is still live.
+#[test]
+fn result_type_pattern_does_not_mark_fallback_unreachable() {
+    let arms = vec![
+        result_arm("ok:", type_pat("n", "Integer"), str_lit("a")),
+        result_arm("ok:", Pattern::Wildcard(span()), str_lit("c")),
+        result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+    ];
+    let diags = asserted_diagnostics(result_type(), arms);
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
+#[test]
+fn result_type_pattern_not_guaranteed_errors_under_match() {
+    let other_ok = InferredType::known_with_args(
+        "Result",
+        vec![
+            InferredType::simple_union(&["Integer", "String"]),
+            InferredType::known("String"),
+        ],
+    );
+    for scrutinee in [
+        InferredType::Dynamic(DynamicReason::Unknown),
+        other_ok,
+        InferredType::known_with_args(
+            "Result",
+            vec![InferredType::known("String"), InferredType::known("String")],
+        ),
+    ] {
+        for diags in [
+            plain_diagnostics(scrutinee.clone(), typed_ok_arms()),
+            asserted_diagnostics(scrutinee.clone(), typed_ok_arms()),
+        ] {
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1, "{scrutinee:?}: {diags:?}");
+            assert!(
+                errors[0].message.contains("cannot verify")
+                    || (errors[0].message.contains("ok:")
+                        && errors[0].message.contains("type pattern")),
+                "{scrutinee:?}: {diags:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn result_type_pattern_followed_by_irrefutable_arm_is_covered() {
+    let arms = vec![
+        result_arm("ok:", type_pat("n", "Integer"), str_lit("a")),
+        result_arm("ok:", Pattern::Wildcard(span()), str_lit("c")),
+        result_arm("error:", Pattern::Wildcard(span()), str_lit("b")),
+    ];
+    let diags = plain_diagnostics(InferredType::Dynamic(DynamicReason::Unknown), arms);
+    assert!(diags.is_empty(), "got: {diags:?}");
+}
+
+#[test]
+fn result_leading_wildcard_marks_later_arms_unreachable() {
+    let diags = asserted_diagnostics(
+        result_type(),
+        vec![
+            wildcard_arm(str_lit("c")),
+            result_arm("ok:", Pattern::Wildcard(span()), str_lit("a")),
+        ],
+    );
+    assert_eq!(diags.len(), 1, "got: {diags:?}");
+    assert_eq!(diags[0].severity, Severity::Warning);
+}
+
+#[test]
+fn result_variable_catch_all_after_ok_is_accepted() {
+    let diags = asserted_diagnostics(
+        result_type(),
+        vec![
+            result_arm("ok:", Pattern::Wildcard(span()), str_lit("a")),
+            MatchArm::new(
+                Pattern::Variable(Identifier::new("other", span())),
+                str_lit("b"),
+                span(),
+            ),
+        ],
+    );
+    assert!(diags.is_empty(), "got: {diags:?}");
 }

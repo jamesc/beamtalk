@@ -478,6 +478,19 @@ actually returns `#west`). Therefore:
   > unchanged by that follow-up. See
   > [ADR 0106](0106-opt-in-match-exhaustiveness-assertion.md).
 
+  > **Amendment (2026-12-05, BT-5725):** the singleton-union residual check
+  > above stays advisory. Separately, the pattern-based sealed-constructor
+  > error (BT-1299, an `Error` on plain `match:` too) now counts a `Result`
+  > arm as covering its variant only when its nested pattern matches every
+  > value of it. A literal, tuple or map sub-pattern never does. A type
+  > pattern (`Result ok: n :: Integer`) does only when the scrutinee's type
+  > guarantees the class; the type checker supplies that proof, so this one
+  > `Error` depends on inference: under `Dynamic` it fires, because other
+  > `ok:` values really do fall through to a runtime `#pattern_mismatch`.
+  > The fix it names (`Result ok: _`, `_`, or an annotation) is always
+  > available. This is a deliberate exception to "silent under `Dynamic`",
+  > limited to type patterns nested in sealed constructors.
+
 ### 5. Phase 1b design note — nominal-class difference (2026-07-10, BT-2744)
 
 Answers the four open questions this ADR deferred in §1/§2 (Consequences:
@@ -822,6 +835,30 @@ existing hint machinery, and any affected test is updated in the same change.
 advisory (`Warning`/`Lint`), so no previously-clean build newly fails — even when
 a scrutinee is now *inferred* as a singleton union. No existing `.bt` source
 changes meaning.
+
+## Review note (2026-11-26, BT-5219)
+
+A pass over `stdlib/src` and `examples/` for difference (`A \ B`) and
+intersection (`A & B`) annotations found no genuine use. The stdlib's unions
+are plain closed sets (`type FileMode = #read | #write | ...`), and its
+parameters name one class or protocol, so nothing needs "this set minus that
+member" or "both of these protocols" spelled in a signature. The operators are
+exercised only by their own tests. Reconsider the feature at the next review:
+keep it if downstream code has started to use it, otherwise weigh its
+maintenance cost against that. Nothing is removed here.
+
+### Downstream search (2026-11-27, BT-5227)
+
+The downstream adoption epic (BT-5221) extended the search to the 15 public
+satellite packages. A grep of their `src/` and `test/` found no annotation
+using `A \ B` or `A & B`. The adoption child issues were not scoped to look for
+these operators, so this is a grep result, not a per-repo review. The only
+users remain `stdlib/test/set_theoretic_operators_e2e_test.bt` and the
+language reference. The report `docs/research/feature-adoption-2026.md` rates
+the surface syntax a candidate for removal, and BT-5349 asks the owner to
+decide. Note that the checker's `Negation` type also drives narrowing of
+`Symbol` after a failed comparison, so the decision is not syntax-only.
+Nothing is removed here.
 
 ## References
 - Related issues: Epic BT-2738 (implementation — see Implementation Tracking

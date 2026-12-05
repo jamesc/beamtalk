@@ -284,3 +284,116 @@ platform_name_nt_test() ->
 
 platform_name_other_atom_test() ->
     ?assertEqual(<<"freebsd">>, beamtalk_system:platform_name(freebsd)).
+
+%%% ============================================================================
+%%% Non-ASCII names and values (BT-5737)
+%%%
+%%% `os:getenv/1` returns code points in a Unicode VM (`+fnu`, always on
+%%% Windows) and raw bytes in a Latin-1 VM (`+fnl`, no UTF-8 locale). The
+%%% encoding is fixed at VM boot, so each mode is checked in its own fresh node.
+%%% ============================================================================
+
+-define(NON_ASCII_VALUE, <<"日本語-é-€"/utf8>>).
+-define(NON_ASCII_NAME, <<"BT_TEST_ENV_日本"/utf8>>).
+
+non_ascii_env_test_() ->
+    Modes =
+        case os:type() of
+            %% Windows has no byte-oriented environment: `+fnl` is not a mode.
+            {win32, _} -> [{"unicode VM (+fnu)", "+fnu"}];
+            _ -> [{"unicode VM (+fnu)", "+fnu"}, {"latin1 VM (+fnl)", "+fnl"}]
+        end,
+    [
+        {Title,
+            {setup, fun() -> start_env_node(Flag) end, fun stop_env_node/1, fun(Peer) ->
+                [
+                    {"getEnv: returns a non-ASCII value the OS holds", fun() ->
+                        put_os_env(Peer, <<"BT_TEST_NA_GET">>, ?NON_ASCII_VALUE),
+                        ?assertEqual(
+                            {beamtalk_string, ?NON_ASCII_VALUE},
+                            peer:call(Peer, beamtalk_system, getEnv, [<<"BT_TEST_NA_GET">>])
+                        )
+                    end},
+                    {"getEnv:default: returns a non-ASCII value, not the default", fun() ->
+                        put_os_env(Peer, <<"BT_TEST_NA_DEFAULT">>, ?NON_ASCII_VALUE),
+                        ?assertEqual(
+                            {beamtalk_string, ?NON_ASCII_VALUE},
+                            peer:call(Peer, beamtalk_system, getEnv, [
+                                <<"BT_TEST_NA_DEFAULT">>, <<"fallback">>
+                            ])
+                        )
+                    end},
+                    {"setEnv:value: then getEnv: round-trips a non-ASCII name and value", fun() ->
+                        ?assertEqual(
+                            true,
+                            peer:call(Peer, beamtalk_system, setEnv, [
+                                ?NON_ASCII_NAME, ?NON_ASCII_VALUE
+                            ])
+                        ),
+                        ?assertEqual(
+                            {beamtalk_string, ?NON_ASCII_VALUE},
+                            peer:call(Peer, beamtalk_system, getEnv, [?NON_ASCII_NAME])
+                        ),
+                        ?assertEqual(
+                            true, peer:call(Peer, beamtalk_system, unsetEnv, [?NON_ASCII_NAME])
+                        ),
+                        ?assertEqual(
+                            nil, peer:call(Peer, beamtalk_system, getEnv, [?NON_ASCII_NAME])
+                        )
+                    end},
+                    {"setEnv:value: stores the OS-native form in the node's environment", fun() ->
+                        true = peer:call(Peer, beamtalk_system, setEnv, [
+                            <<"BT_TEST_NA_OS">>, ?NON_ASCII_VALUE
+                        ]),
+                        ?assertEqual(
+                            peer:call(Peer, os, getenv, [
+                                peer:call(Peer, erlang, binary_to_list, [<<"BT_TEST_NA_OS">>])
+                            ]),
+                            os_form(Peer, ?NON_ASCII_VALUE)
+                        )
+                    end}
+                ]
+            end}}
+     || {Title, Flag} <- Modes
+    ].
+
+non_ascii_env_native_vm_test() ->
+    %% The test VM itself, whatever encoding it booted with.
+    Name = <<"BT_TEST_NA_NATIVE">>,
+    ?assertEqual(true, beamtalk_system:setEnv(Name, ?NON_ASCII_VALUE)),
+    ?assertEqual({beamtalk_string, ?NON_ASCII_VALUE}, beamtalk_system:getEnv(Name)),
+    ?assertEqual(
+        {beamtalk_string, ?NON_ASCII_VALUE}, beamtalk_system:getEnv(Name, <<"fallback">>)
+    ),
+    beamtalk_system:unsetEnv(Name).
+
+start_env_node(Flag) ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        name => peer:random_name("bt5737"),
+        connection => standard_io,
+        args => [Flag | lists:append([["-pa", P] || P <- code:get_path()])],
+        wait_boot => 60000
+    }),
+    Peer.
+
+stop_env_node(Peer) ->
+    peer:stop(Peer).
+
+%% The string an OS-level environment entry holds, in the node's native form.
+os_form(Peer, Bin) ->
+    case peer:call(Peer, file, native_name_encoding, []) of
+        utf8 -> unicode:characters_to_list(Bin);
+        latin1 -> binary_to_list(Bin)
+    end.
+
+%% Put a variable into the node's environment the way the OS would hand it over:
+%% code points in a Unicode VM, UTF-8 bytes in a Latin-1 one.
+put_os_env(Peer, Name, Value) ->
+    true = peer:call(Peer, os, putenv, [binary_to_list(Name), os_form(Peer, Value)]).
+
+non_ascii_env_invalid_utf8_name_does_not_crash_test() ->
+    %% Not valid UTF-8: reaches the OS as raw bytes rather than raising.
+    Name = <<255, 254, "BT_TEST_BAD_UTF8">>,
+    ?assertEqual(true, beamtalk_system:setEnv(Name, <<"v">>)),
+    ?assertEqual({beamtalk_string, <<"v">>}, beamtalk_system:getEnv(Name)),
+    beamtalk_system:unsetEnv(Name).

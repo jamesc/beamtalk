@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use tracing::{debug, info};
 
 use beamtalk_package::manifest::{self, ParsedManifest};
+use beamtalk_project::dependency_graph::path_dep_within_checkout;
 
 use super::lockfile::{LockEntry, Lockfile, RegistryVersion};
 use super::registry::{self, RegistryLocation};
@@ -177,12 +178,16 @@ fn discover_dependency_graph(
         registry_identity: registry::registry_identity(root_manifest.registry.as_ref()),
     };
 
-    discover_deps(&mut ctx, project_root, &root_name, root_manifest)?;
+    discover_deps(&mut ctx, project_root, &root_name, root_manifest, None)?;
     Ok((ctx.graph, ctx.new_lock_entries))
 }
 
 /// What `deps update` asks the resolver to forget before re-resolving.
 pub(crate) enum Unlock<'a> {
+    /// No entry: keep every pin and only fetch and pin what the lock lacks.
+    /// `deps add` uses it to pin the closure of the dependency it just
+    /// added (BT-5390).
+    Nothing,
     /// Every git and registry lock entry.
     All,
     /// `name` and everything it pulls in that no *other* direct dependency
@@ -221,6 +226,7 @@ pub(crate) fn relock_dependency_graph(
     let mut lockfile = Lockfile::read(project_root)?.unwrap_or_default();
 
     let (unlocked, candidates_for_removal): (Vec<String>, Vec<String>) = match unlock {
+        Unlock::Nothing => (Vec::new(), Vec::new()),
         Unlock::All => {
             let all: Vec<String> = lockfile.packages.keys().cloned().collect();
             (all.clone(), all)
@@ -477,6 +483,50 @@ fn check_not_circular(ctx: &DiscoveryContext<'_>, dep_name: &str) -> Result<()> 
     );
 }
 
+/// The checkout of a package fetched from git or a registry, which bounds the
+/// path dependencies it (and any path dependency inside it) may declare.
+#[derive(Clone, Copy)]
+struct FetchedScope<'a> {
+    /// The fetched package's name.
+    package: &'a str,
+    /// Its checkout, `_build/deps/<package>`.
+    root: &'a Utf8Path,
+}
+
+/// Refuse a path dependency that a fetched package declares but that resolves
+/// outside that package's own checkout (BT-5402).
+///
+/// A git or registry package is third-party code; its manifest must not be
+/// able to make the consumer compile and link an arbitrary directory on the
+/// user's machine (`path = "/home/me/other"` or `path = "../../../.."`). Path
+/// dependencies the root project declares, and path dependencies of those,
+/// are the user's own choice and are not checked (`scope` is `None`).
+///
+/// The rule itself is [`path_dep_within_checkout`], shared with the offline walk.
+fn check_path_dep_in_scope(
+    scope: Option<FetchedScope<'_>>,
+    dep_name: &str,
+    parent_name: &str,
+    declared: &Utf8Path,
+    dep_root: &Utf8Path,
+) -> Result<()> {
+    let Some(scope) = scope else {
+        return Ok(());
+    };
+    if path_dep_within_checkout(scope.root, dep_root) {
+        return Ok(());
+    }
+    miette::bail!(
+        "Dependency '{dep_name}' (required by '{parent_name}') is a path dependency \
+         outside the checkout of '{package}': path = \"{declared}\".\n\n  \
+         '{package}' was fetched from git or a registry, so its path dependencies \
+         may only point inside its own checkout. Building it would compile a \
+         directory elsewhere on this machine into your project, so it was refused. \
+         Report this to the maintainer of '{package}'.",
+        package = scope.package,
+    );
+}
+
 /// Recursively discover dependencies by walking manifests.
 ///
 /// Builds the `graph` map of all packages found in the transitive closure.
@@ -487,6 +537,7 @@ fn discover_deps(
     parent_root: &Utf8Path,
     parent_name: &str,
     parent_manifest: &ParsedManifest,
+    scope: Option<FetchedScope<'_>>,
 ) -> Result<()> {
     for (dep_name, spec) in &parent_manifest.dependencies {
         // Before any source handling: the git/registry diamond skip below
@@ -502,6 +553,7 @@ fn discover_deps(
                     )
                 })?;
                 let dep_root = canonicalize_dep_path(parent_root, relative_utf8);
+                check_path_dep_in_scope(scope, dep_name, parent_name, relative_utf8, &dep_root)?;
 
                 // Path sources are checked inside `discover_single_dep`, after
                 // the version comparison, so differing versions still report
@@ -513,6 +565,7 @@ fn discover_deps(
                     &format!("path: {relative_utf8}"),
                     parent_name,
                     Some(SourceId::Path(dep_root.clone())),
+                    scope,
                 )?;
             }
             DependencySource::Git { url, reference } => {
@@ -562,6 +615,10 @@ fn discover_deps(
                     &format!("git: {url}"),
                     parent_name,
                     None,
+                    Some(FetchedScope {
+                        package: dep_name,
+                        root: &checkout_root,
+                    }),
                 )?;
             }
             DependencySource::Registry { version } => {
@@ -584,6 +641,10 @@ fn discover_deps(
                     &format!("registry: {version}"),
                     parent_name,
                     None,
+                    Some(FetchedScope {
+                        package: dep_name,
+                        root: &checkout_root,
+                    }),
                 )?;
             }
         }
@@ -700,11 +761,7 @@ pub(crate) fn validate_checkout_version(
         .package;
 
     if manifest.version != requested {
-        let tag = match reference {
-            GitReference::Tag(tag) => tag.as_str(),
-            GitReference::Branch(branch) => branch.as_str(),
-            GitReference::Rev(rev) => rev.as_str(),
-        };
+        let (_, tag) = reference.kind_and_value();
         miette::bail!(
             "Registry dependency '{dep_name}' version mismatch.\n  \
              Requested: '{requested}' (from [dependencies] in beamtalk.toml)\n  \
@@ -719,11 +776,31 @@ pub(crate) fn validate_checkout_version(
     Ok(())
 }
 
+/// The one name rule for a dependency: the package found must call itself
+/// what the `[dependencies]` key calls it. `build` applies it on every walk and
+/// `deps add` before it writes anything (BT-5399, BT-5403).
+pub(crate) fn check_package_name(
+    dep_name: &str,
+    parent_name: &str,
+    found_name: &str,
+    manifest_path: &Utf8Path,
+) -> Result<()> {
+    if found_name != dep_name {
+        miette::bail!(
+            "Dependency '{dep_name}' has mismatched package name (required by '{parent_name}').\n  \
+             Expected: '{dep_name}' (from [dependencies] key)\n  \
+             Found: '{found_name}' (in {manifest_path})"
+        );
+    }
+    Ok(())
+}
+
 /// Discover a single dependency from its root directory.
 ///
 /// Validates the manifest and checks version conflicts (the caller,
 /// [`discover_deps`], has already ruled out a cycle),
 /// then recurses into the dependency's own dependencies.
+#[allow(clippy::too_many_arguments)] // one per facet of the edge being walked
 fn discover_single_dep(
     ctx: &mut DiscoveryContext<'_>,
     dep_name: &str,
@@ -731,6 +808,7 @@ fn discover_single_dep(
     source_description: &str,
     parent_name: &str,
     source: Option<SourceId>,
+    scope: Option<FetchedScope<'_>>,
 ) -> Result<()> {
     // Validate directory exists
     if !dep_root.exists() {
@@ -750,15 +828,12 @@ fn discover_single_dep(
     let dep_manifest = manifest::parse_dependency_manifest_full(&dep_manifest_path)
         .wrap_err_with(|| format!("Failed to parse manifest for dependency '{dep_name}'"))?;
 
-    // Validate package name matches dependency key
-    if dep_manifest.package.name != dep_name {
-        miette::bail!(
-            "Dependency '{dep_name}' (required by '{parent_name}') has mismatched package name.\n  \
-             Expected: '{dep_name}' (from [dependencies] key)\n  \
-             Found: '{}' (in {dep_manifest_path})",
-            dep_manifest.package.name
-        );
-    }
+    check_package_name(
+        dep_name,
+        parent_name,
+        &dep_manifest.package.name,
+        &dep_manifest_path,
+    )?;
 
     // Single-version policy: if we've already seen this package, check version matches
     if let Some(existing) = ctx.graph.get(dep_name) {
@@ -804,7 +879,7 @@ fn discover_single_dep(
     // Recurse into this dependency's own dependencies
     if has_transitive_deps {
         ctx.discovery_stack.push(dep_name.to_string());
-        discover_deps(ctx, dep_root, dep_name, &dep_manifest)?;
+        discover_deps(ctx, dep_root, dep_name, &dep_manifest, scope)?;
         ctx.discovery_stack.pop();
     }
 
@@ -1630,6 +1705,103 @@ dep_pkg = {{ path = "{dep_str}" }}"#
         assert!(
             err.contains("Circular dependency detected: pkg_a -> pkg_b -> pkg_a"),
             "the error must name the cycle path: {err}"
+        );
+    }
+
+    /// A root project depending on the git package `evil`, whose own manifest
+    /// is `evil_deps`. Returns (`TempDir` keeping it all alive, the root, the
+    /// victim package outside the root, evil's repo).
+    fn project_with_fetched_dep(
+        evil_deps: impl FnOnce(&Utf8Path, &Utf8Path) -> String,
+    ) -> (TempDir, Utf8PathBuf, Utf8PathBuf, TempDir) {
+        let top = TempDir::new().unwrap();
+        let top_path = Utf8PathBuf::from_path_buf(top.path().to_path_buf()).unwrap();
+        let victim = top_path.join("elsewhere").join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        write_manifest(victim.as_std_path(), "victim", "0.1.0", "");
+        let root = top_path.join("root");
+        fs::create_dir_all(&root).unwrap();
+        let checkout =
+            beamtalk_core::build_layout::BuildLayout::new(&root).dep_checkout_dir("evil");
+        let (evil_dir, url, _sha) =
+            create_git_dep_repo("evil", "0.1.0", &evil_deps(&checkout, &victim));
+        write_manifest(
+            root.as_std_path(),
+            "my_app",
+            "0.1.0",
+            &format!("[dependencies]\nevil = {{ git = '{url}', tag = \"v1.0.0\" }}\n"),
+        );
+        (top, root, victim, evil_dir)
+    }
+
+    /// BT-5402: a fetched (git) package cannot make the consumer build a
+    /// directory outside its own checkout through a path dependency, whether
+    /// the path is absolute or climbs out with `..`.
+    #[test]
+    fn test_fetched_package_path_dep_outside_its_checkout_is_refused() {
+        let absolute = |_: &Utf8Path, victim: &Utf8Path| {
+            format!("[dependencies]\nvictim = {{ path = '{victim}' }}\n")
+        };
+        let relative = |checkout: &Utf8Path, victim: &Utf8Path| {
+            // From `_build/deps/evil` up to the directory holding `root`.
+            let top = victim.parent().unwrap().parent().unwrap();
+            let ups = checkout.strip_prefix(top).unwrap().components().count();
+            format!(
+                "[dependencies]\nvictim = {{ path = '{}elsewhere/victim' }}\n",
+                "../".repeat(ups)
+            )
+        };
+        for (label, deps) in [
+            (
+                "absolute",
+                &absolute as &dyn Fn(&Utf8Path, &Utf8Path) -> String,
+            ),
+            ("relative", &relative),
+        ] {
+            let (_top, root, victim, _evil) = project_with_fetched_dep(deps);
+            let err = resolve_dependency_graph(&root, &beamtalk_core::CompilerOptions::default())
+                .err()
+                .unwrap_or_else(|| panic!("{label}: the outside package was resolved"));
+            let msg = err.to_string();
+            assert!(msg.contains("'victim'"), "{label}: {msg}");
+            assert!(
+                msg.contains("outside the checkout of 'evil'"),
+                "{label}: {msg}"
+            );
+            let layout = beamtalk_core::build_layout::BuildLayout::new(&root);
+            assert!(
+                !layout.dep_checkout_dir("victim").exists(),
+                "{label}: the outside package was compiled into the consumer"
+            );
+            assert!(!victim.join("_build").exists(), "{label}: victim touched");
+        }
+    }
+
+    /// BT-5402: a fetched package's path dependency inside its own checkout (a
+    /// monorepo subpackage) still resolves; only leaving the checkout is refused.
+    #[test]
+    fn test_fetched_package_path_dep_inside_its_checkout_is_allowed() {
+        let (_top, root, _victim, evil) = project_with_fetched_dep(|_, _| String::new());
+        // Re-commit `evil` with a subpackage it depends on by relative path.
+        let evil_path = evil.path();
+        fs::create_dir_all(evil_path.join("sub")).unwrap();
+        write_manifest(&evil_path.join("sub"), "sub", "0.1.0", "");
+        write_manifest(
+            evil_path,
+            "evil",
+            "0.1.0",
+            "[dependencies]\nsub = { path = 'sub' }\n",
+        );
+        run_git_cmd(evil_path, &["add", "."]);
+        run_git_cmd(evil_path, &["commit", "-m", "sub"]);
+        run_git_cmd(evil_path, &["tag", "-f", "-m", "v1.0.0", "v1.0.0"]);
+
+        let resolved =
+            resolve_dependency_graph(&root, &beamtalk_core::CompilerOptions::default()).unwrap();
+        let names: Vec<&str> = resolved.iter().map(|d| d.name.as_str()).collect();
+        assert!(
+            names.contains(&"sub") && names.contains(&"evil"),
+            "{names:?}"
         );
     }
 

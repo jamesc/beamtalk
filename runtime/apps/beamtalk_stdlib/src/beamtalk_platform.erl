@@ -17,17 +17,18 @@ environment variables (HOME vs USERPROFILE, filesystem roots, etc.).
 -doc """
 Return the user's home directory, or `false` if unavailable.
 
-Checks `HOME` first (Unix, WSL, Git Bash on Windows), then falls back
-to `USERPROFILE` (native Windows). Empty strings are treated as unset.
+Checks `HOME` first on every platform (Unix, WSL, Git Bash or an isolated
+`HOME` on Windows), then falls back to `USERPROFILE` (native Windows).
+Empty strings are treated as unset, so an empty `HOME` falls through to
+`USERPROFILE`. The Rust counterpart is `beamtalk_env::home_dir`, which
+follows the same order (plus a last OS-profile step Erlang cannot query).
 """.
 -spec home_dir() -> string() | false.
 home_dir() ->
-    normalize_env(
-        case os:getenv("HOME") of
-            false -> os:getenv("USERPROFILE");
-            Home -> Home
-        end
-    ).
+    case normalize_env(os:getenv("HOME")) of
+        false -> normalize_env(os:getenv("USERPROFILE"));
+        Home -> Home
+    end.
 
 -doc """
 Return the Beamtalk global config directory (`~/.beamtalk`), or `undefined`
@@ -43,8 +44,12 @@ counterpart is `beamtalk_env::beamtalk_root_dir`. Resolution, in order:
    never be discovered by it. Callers skip persistence (or return a
    structured error) on `undefined`.
 
-The Rust/Erlang agreement is enforced by the shared fixture
-`runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json`.
+The Rust/Erlang agreement is enforced on every platform by the shared
+fixture `runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json`
+(`BEAMTALK_HOME`, `HOME`, `USERPROFILE`). The CLI still hands every node it
+starts the root it resolved as `BEAMTALK_HOME`
+(`cookie_env::pin_beamtalk_root`, BT-5658), so a node never depends on
+inheriting the same environment.
 """.
 -spec beamtalk_root_dir() -> file:filename() | undefined.
 beamtalk_root_dir() ->

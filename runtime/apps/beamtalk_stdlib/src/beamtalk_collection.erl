@@ -22,6 +22,9 @@ Provides the numeric aggregates `sum/1`, `maximum/1`, `minimum/1`,
 and `average/1` — backing the `@primitive` `sum`/`max`/`min`/`average` on
 Collection. They fold over `to_list/1`; `max`/`min`/`average` raise
 `empty_collection` on an empty collection.
+
+Provides `sort/2`, the default `sort` of List and Array, which orders by the
+same rule as `max`/`min`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
@@ -32,6 +35,7 @@ Collection. They fold over `to_list/1`; `max`/`min`/`average` raise
     inject_into/3,
     maximum/1,
     minimum/1,
+    sort/2,
     sum/1,
     to_list/1,
     to_list_for_threading/2,
@@ -87,31 +91,173 @@ sum(Self) ->
     lists:foldl(fun(Elem, Acc) -> Acc + Elem end, 0, to_list(Self)).
 
 -doc """
-Return the largest element using Erlang's native term ordering (`>`), not a
-dispatched Beamtalk `>` message.
+Return the largest element.
 
 Backs `@primitive "max"` on Collection. Raises `empty_collection` on an empty
 collection — there is no sensible maximum of nothing.
+
+When every element is a number, or every element is a String, or every
+element is a Symbol, the elements compare natively. Any other mix is folded
+pairwise with a dispatched `>`, exactly as `Number>>max:` does (`Acc > Elem`
+keeps `Acc`, otherwise `Elem`), so a user type's `>` and the
+`greaterThanFromNumber:` hooks are honoured and `#(3, nil) max` raises what
+`3 max: nil` raises.
+
+Ties: both paths answer the *later* of two equal elements, as the pairwise
+`max:` fold does (`3 max: 3.0` answers `3.0`, so `#(3, 3.0) max` answers `3.0`
+too). Only numbers can tie without being identical (`3` and `3.0`); equal
+Strings or Symbols are the same term.
 """.
 -spec maximum(term()) -> term().
 maximum(Self) ->
     case to_list(Self) of
-        [] -> raise_empty('max');
-        List -> lists:max(List)
+        [] ->
+            raise_empty('max');
+        [First | Rest] = List when is_number(First) ->
+            case num_max(Rest, First) of
+                {ok, Max} -> Max;
+                not_numbers -> extreme(List, '>')
+            end;
+        List ->
+            extreme(List, '>')
     end.
 
 -doc """
-Return the smallest element using Erlang's native term ordering (`<`), not a
-dispatched Beamtalk `<` message.
+Return the smallest element.
 
 Backs `@primitive "min"` on Collection. Raises `empty_collection` on an empty
-collection.
+collection. Same strategy as `maximum/1`, with a dispatched `<`
+(`Acc < Elem` keeps `Acc`, otherwise `Elem`, as `Number>>min:`). Ties take
+the later element on both paths, as the pairwise `min:` fold does
+(`#(3, 3.0) min` answers `3.0`, as `3 min: 3.0` does).
 """.
 -spec minimum(term()) -> term().
 minimum(Self) ->
     case to_list(Self) of
-        [] -> raise_empty('min');
-        List -> lists:min(List)
+        [] ->
+            raise_empty('min');
+        [First | Rest] = List when is_number(First) ->
+            case num_min(Rest, First) of
+                {ok, Min} -> Min;
+                not_numbers -> extreme(List, '<')
+            end;
+        List ->
+            extreme(List, '<')
+    end.
+
+%% All-number fast paths for `max` and `min`: one pass that tracks the extreme
+%% and gives up at the first non-number. The comparison comes before
+%% `is_number/1` in each guard, so the check rides along with the one compare
+%% per element. A tie takes the later element (`>=` / `=<`), as the pairwise
+%% `Number>>max:` / `min:` fold does (BT-5770); `lists:max/1` and
+%% `lists:min/1` keep the first, which is why they are not used here.
+-spec num_max(list(), number()) -> {ok, number()} | not_numbers.
+num_max([H | T], Acc) when H >= Acc, is_number(H) -> num_max(T, H);
+num_max([H | T], Acc) when H < Acc, is_number(H) -> num_max(T, Acc);
+num_max([], Acc) -> {ok, Acc};
+num_max(_, _) -> not_numbers.
+
+-spec num_min(list(), number()) -> {ok, number()} | not_numbers.
+num_min([H | T], Acc) when H =< Acc, is_number(H) -> num_min(T, H);
+num_min([H | T], Acc) when H > Acc, is_number(H) -> num_min(T, Acc);
+num_min([], Acc) -> {ok, Acc};
+num_min(_, _) -> not_numbers.
+
+%% Strings (all binaries) and Symbols (all atoms) keep native term order;
+%% any other mix is folded pairwise with the dispatched operator.
+-spec extreme([term(), ...], '>' | '<') -> term().
+extreme([First | Rest] = List, Op) ->
+    case native_orderable(First, Rest) of
+        true when Op =:= '>' -> lists:max(List);
+        true -> lists:min(List);
+        false -> fold_dispatched(Rest, First, Op)
+    end.
+
+-spec native_orderable(term(), list()) -> boolean().
+native_orderable({beamtalk_string, _}, Rest) ->
+    lists:all(fun is_string/1, Rest);
+native_orderable(First, Rest) ->
+    is_symbol(First) andalso lists:all(fun is_symbol/1, Rest).
+
+%% A String is the tagged tuple `{beamtalk_string, Bin}` (BT-4170); a Symbol
+%% is an atom other than the ones that stand for nil and the Booleans.
+-spec is_string(term()) -> boolean().
+is_string({beamtalk_string, _}) -> true;
+is_string(_) -> false.
+
+-spec is_symbol(term()) -> boolean().
+is_symbol(nil) -> false;
+is_symbol(true) -> false;
+is_symbol(false) -> false;
+is_symbol(A) -> is_atom(A).
+
+-doc """
+Sort `List` into ascending order. Backs the default `sort` of List and Array;
+`Class` names the receiver's class in a type error.
+
+The same rule as `maximum/1`: when every element is a number, or every element
+is a String, or every element is a Symbol, this is `lists:sort/1` (native
+order, which is what their `<` answers). Any other mix is sorted with a
+dispatched `<` (`A` stays before `B` unless `B < A`), so a user type's `<` and
+the `lessThanFromNumber:` hooks are honoured, and `#(3, nil) sort` raises what
+`nil < 3` raises instead of ordering by BEAM term order (BT-5732). The
+dispatched sort is stable. A `<` that answers a non-Boolean raises a
+`type_error`.
+
+Cost: the all-number path is one `lists:sort/1` plus one `lists:last/1`; the
+String and Symbol paths add one `lists:all/2` pass. Only a mixed or user-type
+list pays a dispatched send per comparison.
+""".
+-spec sort(atom(), list()) -> list().
+sort(_Class, []) ->
+    [];
+sort(Class, [First | _] = List) when is_number(First) ->
+    Sorted = lists:sort(List),
+    %% Every non-number sorts above every number in term order, so a number
+    %% last proves the whole list is numbers.
+    case lists:last(Sorted) of
+        Last when is_number(Last) -> Sorted;
+        _ -> sort_dispatched(Class, List)
+    end;
+sort(Class, [First | Rest] = List) ->
+    case native_orderable(First, Rest) of
+        true -> lists:sort(List);
+        false -> sort_dispatched(Class, List)
+    end.
+
+-spec sort_dispatched(atom(), list()) -> list().
+sort_dispatched(Class, List) ->
+    lists:sort(fun(A, B) -> not dispatched_less(Class, B, A) end, List).
+
+-spec dispatched_less(atom(), term(), term()) -> boolean().
+dispatched_less(Class, A, B) ->
+    case beamtalk_message_dispatch:send(A, '<', [B]) of
+        Bool when is_boolean(Bool) ->
+            Bool;
+        Other ->
+            Hint = beamtalk_error:chars_to_binary(
+                io_lib:format("sort: `<` must answer a Boolean, got ~tp", [Other])
+            ),
+            beamtalk_error:raise_type_error(Class, sort, Hint)
+    end.
+
+-spec fold_dispatched(list(), term(), '>' | '<') -> term().
+fold_dispatched([], Acc, _Op) ->
+    Acc;
+fold_dispatched([Elem | Rest], Acc, Op) ->
+    case beamtalk_message_dispatch:send(Acc, Op, [Elem]) of
+        true ->
+            fold_dispatched(Rest, Acc, Op);
+        false ->
+            fold_dispatched(Rest, Elem, Op);
+        Other ->
+            %% `Number>>max:` is `(self > other) ifTrue: [self] ifFalse: [other]`,
+            %% so a non-Boolean answer is *sent* `ifTrue:ifFalse:` (DNU unless
+            %% it understands it). Do exactly that, for the same error.
+            Chosen = beamtalk_message_dispatch:send(Other, 'ifTrue:ifFalse:', [
+                fun() -> Acc end, fun() -> Elem end
+            ]),
+            fold_dispatched(Rest, Chosen, Op)
     end.
 
 -doc """
@@ -404,9 +550,9 @@ The checks of `to_list_for_threading/2` without the conversion (BT-5097): `ok`
 when the in-place fold may stand in for `Selector` on `Recv`, otherwise the
 `stateful_block_dispatch` / `does_not_understand` it raises. `keyed_foldl/5` runs
 it once per call for a `Dictionary`, which is folded over its pairs instead of
-its `to_list/1`. An inlined writing `to:do:` / `to:by:do:` counted loop calls it
-on a start that is not an Integer (BT-5215), so it raises what the pure send of
-that selector to the start raises.
+its `to_list/1`. An inlined writing `to:do:` / `to:by:do:` / `timesRepeat:`
+counted loop calls it on a receiver that is not an Integer (BT-5215, BT-5190),
+so it raises what the pure send of that selector to the receiver raises.
 """.
 -spec guard_writing_fold(term(), atom()) -> ok.
 guard_writing_fold(Recv, Selector) ->
@@ -452,6 +598,16 @@ guard_writing_fold(Recv, Selector) ->
             end;
         none ->
             beamtalk_error:raise(beamtalk_error:new(does_not_understand, Class, Selector));
+        dnu ->
+            refuse_writing_fold(
+                Class,
+                Selector,
+                [
+                    <<" forwards '">>,
+                    atom_to_binary(Selector, utf8),
+                    <<"' through its own 'doesNotUnderstand:args:', which the in-place fold would skip">>
+                ]
+            );
         user ->
             refuse_writing_fold(
                 Class,
@@ -469,16 +625,45 @@ guard_writing_fold(Recv, Selector) ->
 %% Array and Set (String, Binary and Dictionary never reach here); a Bag would
 %% answer a raw List instead of a Bag, so refuse. A user `Collection` with the
 %% default `species` answers a List on both paths and is allowed.
+%% BT-5190: this is an allowlist, not a denylist: a receiver the fold can stand
+%% in for is a `Collection` or gets `Selector` from a stdlib trait provision (a
+%% fold over `do:`) or the eager `inject:into:` (BT-5263); any other object, a
+%% `Stream`, is refused. BT-5770: the check applies to every receiver kind, not
+%% only map-backed objects, so a non-map receiver (a tuple-backed `Tuple` or
+%% `String`, a `Binary`, an actor reference, a plain-map `Dictionary`) passes
+%% only because its class is on the allowlist. A raw List never gets here
+%% (`to_list_for_threading/2` takes it first), and an Array or Set skips the
+%% allowlist in the clause below (`from_list_like/2` rebuilds both).
 -spec guard_species_rebuild(term(), atom(), atom()) -> ok.
 guard_species_rebuild(#{?BT_CLASS_TAG_KEY := Tag}, _Class, _Selector) when
     Tag =:= 'Array'; Tag =:= 'Set'
 ->
     ok;
-guard_species_rebuild(Recv, Class, Selector) when is_map(Recv) ->
-    case
-        beamtalk_primitive:is_object(Recv) andalso
-            beamtalk_behaviour_intrinsics:speciesDependentThroughCollectionFromName(Class, Selector)
-    of
+guard_species_rebuild(_Recv, Class, Selector) ->
+    case beamtalk_behaviour_intrinsics:foldsOverDoFromName(Class, Selector) of
+        true -> guard_species_dependent(Class, Selector);
+        false -> refuse_not_a_fold_over_do(Class, Selector)
+    end.
+
+%% BT-5190: the receiver's stdlib `Selector` is its own native method, not a
+%% fold over `do:`. An in-place fold would force the receiver (never ending on
+%% an infinite `Stream`) and answer a List where the pure path answers a lazy
+%% Stream, or short-circuits for `detect:` / `anySatisfy:`.
+-spec refuse_not_a_fold_over_do(atom(), atom()) -> no_return().
+refuse_not_a_fold_over_do(Class, Selector) ->
+    refuse_writing_fold(
+        Class,
+        Selector,
+        [
+            <<" answers '">>,
+            atom_to_binary(Selector, utf8),
+            <<"' with its own method, not a fold over 'do:', which the in-place fold would force and answer as a List">>
+        ]
+    ).
+
+-spec guard_species_dependent(atom(), atom()) -> ok.
+guard_species_dependent(Class, Selector) ->
+    case beamtalk_behaviour_intrinsics:speciesDependentThroughCollectionFromName(Class, Selector) of
         true ->
             refuse_writing_fold(
                 Class,
@@ -491,9 +676,7 @@ guard_species_rebuild(Recv, Class, Selector) when is_map(Recv) ->
             );
         false ->
             ok
-    end;
-guard_species_rebuild(_Recv, _Class, _Selector) ->
-    ok.
+    end.
 
 -spec refuse_writing_fold(atom(), atom(), iodata()) -> no_return().
 refuse_writing_fold(Class, Selector, Reason) ->
@@ -521,18 +704,42 @@ refuse_writing_fold(Class, Selector, Reason) ->
 %% object answers from its class side: whatever the class defines there is a
 %% method the fold would bypass, and the generic `Class` protocol does not
 %% define the collection selectors.
--spec selector_provider(term(), atom()) -> {atom(), stdlib | user | none}.
+-spec selector_provider(term(), atom()) -> {atom(), stdlib | user | dnu | none}.
 selector_provider(Recv, Selector) ->
     case beamtalk_class_registry:is_class_object(Recv) of
         true ->
             Name = beamtalk_primitive:class_name_from_tag(element(2, Recv)),
             case beamtalk_primitive:class_responds_to(Name, Selector) of
                 true -> {Name, user};
-                false -> {Name, none}
+                false -> {Name, class_dnu_provider(Name)}
             end;
         false ->
             Class = beamtalk_primitive:class_of(Recv),
-            {Class, beamtalk_behaviour_intrinsics:selectorProviderFromName(Class, Selector)}
+            case beamtalk_behaviour_intrinsics:selectorProviderFromName(Class, Selector) of
+                none -> {Class, dnu_provider(Class)};
+                Provider -> {Class, Provider}
+            end
+    end.
+
+%% BT-5236: nothing answers the selector, but a class with its own
+%% `doesNotUnderstand:args:` (a forwarding proxy, user or stdlib) would run it on
+%% the pure send, which the guard cannot stand in for: report `dnu` so it
+%% refuses with `stateful_block_dispatch`.
+-spec dnu_provider(atom()) -> dnu | none.
+dnu_provider(Class) ->
+    case beamtalk_behaviour_intrinsics:overridesDoesNotUnderstandFromName(Class) of
+        true -> dnu;
+        false -> none
+    end.
+
+%% BT-5270: the class-object counterpart of `dnu_provider/1`. A class-side
+%% `doesNotUnderstand:args:` (own or a superclass's) receives the unknown message
+%% on the pure send. The class-side tables exclude the `ProtoObject` default.
+-spec class_dnu_provider(atom()) -> dnu | none.
+class_dnu_provider(Name) ->
+    case beamtalk_class_dispatch:class_dnu_override(Name) of
+        true -> dnu;
+        false -> none
     end.
 
 %% Drain the elements posted by the iteration block, oldest first.

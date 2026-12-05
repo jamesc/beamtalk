@@ -147,6 +147,14 @@
 %% this macro and both call sites move together.
 -define(PROTOCOL_VERSION, <<"2.0">>).
 
+%% @doc The largest WebSocket frame an authenticated REPL client may send, in
+%% bytes (BT-5780). `beamtalk_ws_handler` lifts cowboy's `max_frame_size` to
+%% this at auth; a bigger frame is closed with 1009 (message too big). The
+%% Rust clients refuse a request over it before sending, with a "too large"
+%% error: `MAX_REQUEST_FRAME_BYTES` in `beamtalk-repl-protocol`, pinned to
+%% this macro by `max_request_frame_bytes_matches_erlang_macro`.
+-define(WS_MAX_FRAME_BYTES, 1048576).
+
 %% @doc ADR 0126 §5.1 wire-envelope format version (distinct from any class's
 %% own `shapeVersion`).
 %%
@@ -227,6 +235,15 @@
 %% `beamtalk_object_class.erl` — so their presence alone cannot distinguish
 %% "inside a real supervisor" from "inside a class's own gen_server").
 -define(BT_SUPERVISOR_SPAWN_CONTEXT_KEY, '$bt_supervisor_spawn_context').
+
+%% BT-5213: the head of the raw error term a `String` or `Symbol` ordering
+%% comparison (`<`, `<=`, `>`, `>=`) raises for a right operand of another kind:
+%% `erlang:error({?BT_ORDERING_TYPE_ERROR_TAG, Left, Op, Right})`. Codegen
+%% raises it frame-free on both send paths (`operators::ORDERING_TYPE_ERROR_TAG`
+%% in beamtalk-codegen); `beamtalk_exception_handler:wrap_raw/2` turns it into
+%% the structured `type_error`. The beamtalk-codegen test
+%% `the_ordering_type_error_tag_matches_the_runtime_header` reads this line.
+-define(BT_ORDERING_TYPE_ERROR_TAG, beamtalk_ordering_type_error).
 
 %% @doc Is `T` an in-flight `^` non-local return signal?
 %%

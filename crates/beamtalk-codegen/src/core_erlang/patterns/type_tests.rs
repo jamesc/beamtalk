@@ -16,8 +16,77 @@ use super::match_lowering::MatchThreading;
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Identifier, MatchArm};
+use beamtalk_core::ast::{Identifier, MatchArm, Pattern};
+
+/// The head of the `String` representation, the `{'beamtalk_string', Bytes}`
+/// tuple ([`Guard::StringTag`], BT-4173): shared by the `case` renderer
+/// ([`CoreErlangGenerator::wrap_string_test`]) and the expression renderer
+/// ([`guard_boolean_test`]). Its size is the shared fixture's
+/// ([`string_tag_size`]).
+const STRING_TAG: &str = "beamtalk_string";
+
+/// The size of the [`STRING_TAG`] tuple, read from the shared routing
+/// fixture's reserved tuple tags, which must list it.
+fn string_tag_size() -> i64 {
+    routing::reserved_tuple_tags()
+        .iter()
+        .find(|reserved| reserved.tag == STRING_TAG)
+        .map_or_else(
+            || unreachable!("the routing fixture reserves the {STRING_TAG} tag"),
+            |reserved| i64::from(reserved.size),
+        )
+}
+
+/// The atoms that are not `Symbol`s ([`Guard::Symbol`]): `nil`, `true` and
+/// `false` belong to `UndefinedObject` and `Boolean`. Shared by the `case`
+/// renderer ([`CoreErlangGenerator::wrap_symbol_test`]) and the expression
+/// renderer ([`guard_boolean_test`]).
+pub(super) const NON_SYMBOL_ATOMS: [&str; 3] = ["nil", "true", "false"];
+
+/// The expression form of a routing [`Guard`]: one guard-safe boolean built
+/// only from `erlang` type-test and comparison BIFs, for a site that needs
+/// the test as a value rather than a `case` around its two outcomes (the
+/// right-operand test of a `String` or `Symbol` ordering comparison, BT-5213,
+/// which the `@primitive` bodies build without a generator). `None` for the
+/// guard kinds with no such form here. The `case` renderers
+/// ([`CoreErlangGenerator::render_type_test`]) stay the renderers of record;
+/// `patterns::tests::boolean_guard_tests_agree_with_the_case_renderers` runs
+/// both over the same terms.
+///
+/// `subject` is any guard-safe expression, not just a variable: a `when:`
+/// guard cannot bind one, so it repeats the operand (BT-5355).
+pub(in crate::core_erlang) fn guard_boolean_test(
+    guard: Guard,
+    subject: &Document<'static>,
+) -> Option<Document<'static>> {
+    let subject = || subject.clone();
+    match guard {
+        Guard::Bif(bif) => Some(form::call("erlang", bif, [subject()])),
+        Guard::StringTag => Some(form::call(
+            "erlang",
+            "is_record",
+            [
+                subject(),
+                leaf::atom(STRING_TAG),
+                leaf::int_lit(string_tag_size()),
+            ],
+        )),
+        Guard::Symbol => Some(NON_SYMBOL_ATOMS.iter().fold(
+            form::call("erlang", "is_atom", [subject()]),
+            |acc, excluded| {
+                let differs = form::call("erlang", "=/=", [subject(), leaf::atom(*excluded)]);
+                form::call("erlang", "and", [acc, differs])
+            },
+        )),
+        Guard::ExactAtom(atom) => Some(form::call("erlang", "=:=", [subject(), leaf::atom(atom)])),
+        Guard::BinaryOrStringTag
+        | Guard::UnalignedBitstring
+        | Guard::UnreservedTuple
+        | Guard::UntaggedMap => None,
+    }
+}
 
 fn true_doc() -> Document<'static> {
     Document::Str("'true'")
@@ -25,6 +94,188 @@ fn true_doc() -> Document<'static> {
 
 fn false_doc() -> Document<'static> {
     Document::Str("'false'")
+}
+
+/// Whether a *nested* sub-pattern (inside a tuple, list, map value or
+/// constructor keyword) is a type pattern (BT-5294). A top-level type arm is
+/// not counted: it has its own path (`generate_type_pattern`).
+pub(super) fn pattern_has_nested_type(pattern: &Pattern) -> bool {
+    fn any_type(pattern: &Pattern) -> bool {
+        match pattern {
+            Pattern::Type { .. } => true,
+            _ => pattern_has_nested_type(pattern),
+        }
+    }
+    match pattern {
+        Pattern::Tuple { elements, .. } => elements.iter().any(any_type),
+        Pattern::List { elements, tail, .. } => {
+            elements.iter().any(any_type) || tail.as_deref().is_some_and(any_type)
+        }
+        Pattern::Map { pairs, .. } => pairs.iter().any(|pair| any_type(&pair.value)),
+        Pattern::Constructor { keywords, .. } => {
+            keywords.iter().any(|(_, binding)| any_type(binding))
+        }
+        Pattern::Array { .. }
+        | Pattern::Binary { .. }
+        | Pattern::Type { .. }
+        | Pattern::Wildcard(_)
+        | Pattern::Literal(..)
+        | Pattern::Nil(_)
+        | Pattern::Variable(_) => false,
+    }
+}
+
+impl CoreErlangGenerator {
+    /// BT-5294: replaces every type sub-pattern nested inside a composite
+    /// pattern with a plain variable (the binding itself, or a fresh one for
+    /// `_ :: T`), collecting `(core variable, class)` pairs in source order.
+    /// The class test cannot be a native sub-pattern, so the arm matches the
+    /// shape first and tests each hoisted value afterwards
+    /// ([`Self::generate_nested_type_arm`]).
+    pub(super) fn hoist_nested_types(
+        &mut self,
+        pattern: &mut Pattern,
+        hoisted: &mut Vec<(String, Identifier)>,
+    ) {
+        match pattern {
+            Pattern::Tuple { elements, .. } => {
+                for elem in elements {
+                    self.hoist_type_subpattern(elem, hoisted);
+                }
+            }
+            Pattern::List { elements, tail, .. } => {
+                for elem in elements {
+                    self.hoist_type_subpattern(elem, hoisted);
+                }
+                if let Some(tail) = tail {
+                    self.hoist_type_subpattern(tail, hoisted);
+                }
+            }
+            Pattern::Map { pairs, .. } => {
+                for pair in pairs {
+                    self.hoist_type_subpattern(&mut pair.value, hoisted);
+                }
+            }
+            Pattern::Constructor { keywords, .. } => {
+                for (_, binding) in keywords {
+                    self.hoist_type_subpattern(binding, hoisted);
+                }
+            }
+            Pattern::Array { .. }
+            | Pattern::Binary { .. }
+            | Pattern::Type { .. }
+            | Pattern::Wildcard(_)
+            | Pattern::Literal(..)
+            | Pattern::Nil(_)
+            | Pattern::Variable(_) => {}
+        }
+    }
+
+    fn hoist_type_subpattern(
+        &mut self,
+        sub: &mut Pattern,
+        hoisted: &mut Vec<(String, Identifier)>,
+    ) {
+        if let Pattern::Type {
+            binding,
+            class,
+            span,
+        } = sub
+        {
+            let (class, span) = (class.clone(), *span);
+            let var = if binding.name == "_" {
+                let tmp = self.fresh_temp_var("TypeNested");
+                *sub = Pattern::Variable(Identifier::new(tmp.as_str(), span));
+                tmp
+            } else {
+                let var = Self::to_core_erlang_var(&binding.name);
+                *sub = Pattern::Variable(binding.clone());
+                var
+            };
+            hoisted.push((var, class));
+        } else {
+            self.hoist_nested_types(sub, hoisted);
+        }
+    }
+
+    /// Compiles a match arm whose composite pattern nests type sub-patterns
+    /// (BT-5294), e.g. `{#ok, n :: Integer} -> ...`.
+    ///
+    /// The outer pattern (with each `x :: T` hoisted to a plain variable)
+    /// matches natively; then each hoisted value is class-tested in source
+    /// order, exactly like a top-level type arm; the arm guard runs last,
+    /// with every variable bound. Any miss falls through to the later arms.
+    pub(super) fn generate_nested_type_arm(
+        &mut self,
+        match_var: &str,
+        arm: &MatchArm,
+        outer: &Pattern,
+        hoisted: &[(String, Identifier)],
+        rest_arms: &[MatchArm],
+        threading: Option<&MatchThreading<'_>>,
+    ) -> Result<Document<'static>> {
+        self.push_scope();
+        Self::collect_pattern_variables(outer, |name, core_var| {
+            self.bind_var(name, core_var);
+        });
+        let guard_doc = match &arm.guard {
+            Some(guard) => Some(self.generate_guard_expression(guard)?),
+            None => None,
+        };
+        let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
+        self.pop_scope();
+
+        let shared = self.generate_shared_rest(match_var, rest_arms, threading)?;
+        let rest_doc = shared.apply();
+
+        let outer_doc = self.generate_pattern(outer)?;
+
+        let mut inner = match guard_doc {
+            Some(guard_doc) => Self::guarded_success_doc(guard_doc, body_doc, &rest_doc),
+            None => body_doc,
+        };
+        for (var, class) in hoisted.iter().rev() {
+            inner = self.dispatch_type_pattern_strategy(var, &class.name, inner, &rest_doc);
+        }
+
+        let fallthrough = self.fresh_temp_var("NoMatch");
+        Ok(shared.bind_around(form::case_of(
+            leaf::var(match_var.to_string()),
+            [
+                form::clause([outer_doc], None, inner, form::Layout::Flat),
+                form::clause([leaf::var(fallthrough)], None, rest_doc, form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        )))
+    }
+
+    /// `case 'true' of <'true'> when GUARD -> body <'true'> when 'true' ->
+    /// rest end`: the guard sits in Core Erlang guard position, so a guard
+    /// that raises fails silently and falls through to `rest`.
+    pub(super) fn guarded_success_doc(
+        guard_doc: Document<'static>,
+        body_doc: Document<'static>,
+        rest_doc: &Document<'static>,
+    ) -> Document<'static> {
+        form::case_of(
+            leaf::atom("true"),
+            [
+                form::clause(
+                    [leaf::atom("true")],
+                    Some(guard_doc),
+                    body_doc,
+                    form::Layout::Flat,
+                ),
+                form::clause(
+                    [leaf::atom("true")],
+                    None,
+                    rest_doc.clone(),
+                    form::Layout::Flat,
+                ),
+            ],
+            form::Layout::Flat,
+        )
+    }
 }
 
 impl CoreErlangGenerator {
@@ -119,7 +370,9 @@ impl CoreErlangGenerator {
         // ordering rationale as `generate_array_match_arm`.
         self.push_scope();
         let core_binding = Self::to_core_erlang_var(&binding.name);
-        self.bind_var(&binding.name, &core_binding);
+        if binding.name != "_" {
+            self.bind_var(&binding.name, &core_binding);
+        }
         let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
         self.pop_scope();
 
@@ -136,30 +389,24 @@ impl CoreErlangGenerator {
         // its own optional guard.
         let success_doc = if let Some(guard) = &arm.guard {
             let guard_doc = self.generate_guard_expression(guard)?;
-            docvec![
-                "case 'true' of ",
-                "<'true'> when ",
-                guard_doc,
-                " -> ",
-                body_doc,
-                " <'true'> when 'true' -> ",
-                rest_doc.clone(),
-                " end"
-            ]
+            Self::guarded_success_doc(guard_doc, body_doc, &rest_doc)
         } else {
             body_doc
         };
 
         // `binding` denotes the whole matched value — not a decomposed
-        // field, unlike `Pattern::Array`'s per-element extraction.
-        let bound_success = docvec![
-            "let ",
-            leaf::var(core_binding),
-            " = ",
-            leaf::var(match_var.to_string()),
-            " in ",
+        // field, unlike `Pattern::Array`'s per-element extraction. `_ :: T`
+        // (BT-5332) binds nothing, so it emits no `let`.
+        let bound_success = if binding.name == "_" {
             success_doc
-        ];
+        } else {
+            form::let_in(
+                leaf::var(core_binding),
+                leaf::var(match_var.to_string()),
+                success_doc,
+                form::Layout::Flat,
+            )
+        };
 
         let test_doc =
             self.dispatch_type_pattern_strategy(match_var, &class.name, bound_success, &rest_doc);
@@ -178,7 +425,7 @@ impl CoreErlangGenerator {
     /// [`Self::render_type_test`]. The fallback below (actor/supervisor/
     /// generic tagged-class) stays a hand-written default: it needs a
     /// hierarchy lookup a static table keyed by name alone cannot express.
-    fn dispatch_type_pattern_strategy(
+    pub(super) fn dispatch_type_pattern_strategy(
         &mut self,
         match_var: &str,
         class_name: &str,
@@ -422,12 +669,16 @@ impl CoreErlangGenerator {
             "<'true'> when 'true' -> ",
             "case call 'erlang':'=='(call 'erlang':'tuple_size'(",
             v.clone(),
-            "), 2) of ",
+            "), ",
+            leaf::int_lit(string_tag_size()),
+            ") of ",
             "<'true'> when 'true' -> ",
             "case call 'erlang':'element'(1, ",
             v,
             ") of ",
-            "<'beamtalk_string'> when 'true' -> ",
+            "<",
+            leaf::atom(STRING_TAG),
+            "> when 'true' -> ",
             success,
             " <",
             leaf::var(no_match_tag),
@@ -507,24 +758,27 @@ impl CoreErlangGenerator {
         rest: &Document<'static>,
     ) -> Document<'static> {
         let v = leaf::var(match_var.to_string());
-        let tests: [Document<'static>; 4] = [
-            docvec!["call 'erlang':'is_atom'(", v.clone(), ")"],
-            docvec!["call 'erlang':'=/='(", v.clone(), ", 'nil')"],
-            docvec!["call 'erlang':'=/='(", v.clone(), ", 'true')"],
-            docvec!["call 'erlang':'=/='(", v, ", 'false')"],
-        ];
-        tests.into_iter().rev().fold(success, |acc, test| {
-            docvec![
-                "case ",
-                test,
-                " of ",
-                "<'true'> when 'true' -> ",
-                acc,
-                " <'false'> when 'true' -> ",
-                rest.clone(),
-                " end"
-            ]
-        })
+        let tests = std::iter::once(form::call("erlang", "is_atom", [v.clone()])).chain(
+            NON_SYMBOL_ATOMS
+                .iter()
+                .map(|excluded| form::call("erlang", "=/=", [v.clone(), leaf::atom(*excluded)])),
+        );
+        tests
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .fold(success, |acc, test| {
+                docvec![
+                    "case ",
+                    test,
+                    " of ",
+                    "<'true'> when 'true' -> ",
+                    acc,
+                    " <'false'> when 'true' -> ",
+                    rest.clone(),
+                    " end"
+                ]
+            })
     }
 
     /// `case is_map(_Match) of <'true'> -> case maps:get('$beamtalk_class',
@@ -831,29 +1085,56 @@ impl CoreErlangGenerator {
         success: Document<'static>,
         rest: &Document<'static>,
     ) -> Document<'static> {
+        let is_untagged = self.untagged_map_test_doc(match_var);
+        Self::branch_on_test(is_untagged, success, rest)
+    }
+
+    /// A boolean expression: whether `match_var` is a plain `Dictionary`, an
+    /// Erlang map with no class tag (`'$beamtalk_class'`) and no class-module
+    /// key. Shared by the `x :: Dictionary` type test and the optional-key
+    /// map patterns of ADR 0155.
+    pub(in crate::core_erlang) fn untagged_map_test_doc(
+        &mut self,
+        match_var: &str,
+    ) -> Document<'static> {
         let tagged = self.fresh_temp_var("Tagged");
         let v = leaf::var(match_var.to_string());
-        let is_untagged = docvec![
-            "case call 'erlang':'is_map'(",
-            v.clone(),
-            ") of ",
-            "<'true'> when 'true' -> ",
-            "case call 'maps':'get'(",
-            leaf::atom(sentinel_tags::CLASS_TAG),
-            ", ",
-            v.clone(),
-            ", 'undefined') of ",
-            "<'undefined'> when 'true' -> ",
-            "call 'erlang':'not'(call 'erlang':'is_map_key'(",
-            leaf::atom(sentinel_tags::CLASS_MOD),
-            ", ",
-            v,
-            ")) ",
-            "<",
-            leaf::var(tagged),
-            "> when 'true' -> 'false' end ",
-            "<'false'> when 'true' -> 'false' end"
-        ];
-        Self::branch_on_test(is_untagged, success, rest)
+        let untagged = form::case_of(
+            form::call(
+                "maps",
+                "get",
+                [
+                    leaf::atom(sentinel_tags::CLASS_TAG),
+                    v.clone(),
+                    leaf::atom("undefined"),
+                ],
+            ),
+            [
+                form::clause(
+                    [leaf::atom("undefined")],
+                    None,
+                    form::call(
+                        "erlang",
+                        "not",
+                        [form::call(
+                            "erlang",
+                            "is_map_key",
+                            [leaf::atom(sentinel_tags::CLASS_MOD), v.clone()],
+                        )],
+                    ),
+                    form::Layout::Flat,
+                ),
+                form::clause([leaf::var(tagged)], None, false_doc(), form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        );
+        form::case_of(
+            form::call("erlang", "is_map", [v]),
+            [
+                form::clause([leaf::atom("true")], None, untagged, form::Layout::Flat),
+                form::clause([leaf::atom("false")], None, false_doc(), form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        )
     }
 }

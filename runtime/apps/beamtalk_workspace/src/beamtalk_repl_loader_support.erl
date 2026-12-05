@@ -13,14 +13,28 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
 
+%% How often a `not_purged` load is retried, `?NOT_PURGED_RETRY_MS` apart.
+-define(NOT_PURGED_RETRIES, 25).
+-define(NOT_PURGED_RETRY_MS, 20).
+
 -export([
+    not_purged_error/3,
     track_protocol_source/2,
     track_protocol_source/3,
     with_ambient_protocol_sources/1,
+    with_ambient_protocol_sources/2,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
     load_class_binary/4,
+    store_class_source/2,
+    class_lock_keys/1,
+    module_class_keys/1,
+    with_module_classes_locked/2,
+    with_module_classes_locked/3,
+    with_discovered_module_classes_locked/3,
+    answer_lock_refusal/3,
+    class_busy_error/1,
     maybe_add_loaded_module/2,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -80,8 +94,274 @@ autoload) is discarded first instead of being blamed on this load's real cause.
 -spec load_binary_scoped(atom(), string(), binary(), [map()]) ->
     {module, atom()} | {error, term()}.
 load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
-    ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
-    code:load_binary(ModuleName, LoadPath, Binary).
+    %% BT-5724: the one place a loader installs a class module, under the
+    %% classes' edit locks (see `beamtalk_workspace_class_lock`).
+    try
+        beamtalk_workspace_class_lock:with_available(class_lock_keys(Classes), fun() ->
+            ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
+            load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
+        end)
+    catch
+        error:{class_lock_busy, Key} -> {error, class_busy_error(Key)}
+    end.
+
+-doc """
+The error for an edit that needs class `Key`'s lock while another edit holds
+it, and waiting for it could deadlock (see
+`beamtalk_workspace_class_lock:with_available/2`).
+""".
+-spec class_busy_error(binary()) -> #beamtalk_error{}.
+class_busy_error(Key) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(load_error, 'Workspace'),
+            iolist_to_binary([<<"Class ">>, Key, <<" is being changed by another edit">>])
+        ),
+        <<"Try again once that edit has finished.">>
+    ).
+
+-doc """
+The lock keys for every class in `ClassName`'s current module, `ClassName`
+included: what an edit of one class must lock up front, since loading the
+module replaces them all (BT-5724). Just `ClassName` when it has no module.
+""".
+-spec module_class_keys(binary() | atom()) -> [binary()].
+module_class_keys(ClassName) ->
+    Key = normalize_class_source_key(ClassName),
+    Others =
+        case ?ENTRIES:class_module(Key) of
+            {ok, Module} -> beamtalk_module_activation:extract_class_names(Module);
+            error -> []
+        end,
+    lists:usort([Key | [normalize_class_source_key(C) || C <- Others]]).
+
+-doc """
+Run `Fun` holding the edit locks of every class in `ClassNames` and of the
+other classes of their modules (`module_class_keys/1`), what an edit of those
+classes must hold, since loading a module replaces every class in it.
+
+The module's class set is read again under the lock and the lock widened
+until the set is stable (`beamtalk_workspace_class_lock:with_discovered/2`,
+BT-5743): a REPL-defined module can gain a class between the first read and
+taking the lock, and the edit then waits for that class instead of storing
+its source unlocked or failing with `class_lock_busy` once its module is
+installed.
+""".
+-spec with_module_classes_locked([binary() | atom()], fun(() -> T)) -> T.
+with_module_classes_locked(ClassNames, Fun) ->
+    beamtalk_workspace_class_lock:with_discovered(
+        fun() -> lists:flatmap(fun module_class_keys/1, ClassNames) end,
+        fun(_Keys) -> Fun() end
+    ).
+
+-doc """
+`with_module_classes_locked/2` for an edit entry point: when the locks cannot
+be taken in order (a caller already holding a class lock gets
+`beamtalk_workspace_class_lock:with_available/2` semantics, which raise
+rather than wait), answers `OnBusy(class_busy_error(Key))` instead of letting
+a raw `{class_lock_busy, Key}` escape (BT-5749). `OnBusy` puts the structured
+error in the entry point's own result shape.
+
+Only a refusal to take these locks is answered so. One raised from inside
+`Fun`, after the edit may have changed something, propagates unchanged: the
+busy error reads as "nothing changed, try again".
+""".
+-spec with_module_classes_locked(
+    [binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)
+) -> T.
+with_module_classes_locked(ClassNames, Fun, OnBusy) ->
+    answer_lock_refusal(
+        fun(Locked) -> with_module_classes_locked(ClassNames, Locked) end, Fun, OnBusy
+    ).
+
+-doc """
+`with_module_classes_locked/3` for an edit whose classes depend on state the
+locks protect (BT-5798): `Discover()` answers `{ClassNames, Payload}`, and is
+read before the locks and again under them
+(`beamtalk_workspace_class_lock:with_discovered/2`), so the edit runs as
+`Fun(Payload)` on what it found while holding the locks, never on a stale
+first read. A dynamic class's rename finds its reference sites so: a class
+that gains a reference to it while the rename waits for its locks is locked
+and rewritten too.
+
+A class named by the last `Discover()`, or another class of its module, whose
+lock is not held (it appeared after the lock set settled, or the caller
+already held other locks and so took the set once, `with_available/2`) is
+refused like a lock that cannot be
+taken in order, with `OnBusy(class_busy_error(Key))`, before `Fun` runs.
+""".
+-spec with_discovered_module_classes_locked(
+    fun(() -> {[binary() | atom()], P}), fun((P) -> T), fun((#beamtalk_error{}) -> T)
+) -> T.
+with_discovered_module_classes_locked(Discover, Fun, OnBusy) ->
+    answer_lock_refusal(
+        fun(Locked) ->
+            beamtalk_workspace_class_lock:with_discovered(
+                fun() ->
+                    {ClassNames, _Payload} = Discover(),
+                    lists:flatmap(fun module_class_keys/1, ClassNames)
+                end,
+                fun(Held) ->
+                    {ClassNames, Payload} = Discover(),
+                    case
+                        [
+                            Key
+                         || Key <- lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
+                            not lists:member(Key, Held)
+                        ]
+                    of
+                        [] -> Locked(Payload);
+                        [Key | _] -> erlang:error({class_lock_busy, Key})
+                    end
+                end
+            )
+        end,
+        Fun,
+        OnBusy
+    ).
+
+-doc """
+Run `Fun` through `Lock` (a function that runs its argument holding some class
+locks), answering `OnBusy(class_busy_error(Key))` when `Lock` itself is refused
+a lock with `{class_lock_busy, Key}`. A busy error raised from inside `Fun`,
+once the locks are held, propagates unchanged: the edit may have changed
+something by then, and the busy error reads as "nothing changed, try again".
+
+`Fun` takes no argument, or one when `Lock` passes it one (the protocol reload
+passes the keys it holds, BT-5789).
+
+The one rule behind `with_module_classes_locked/3` and the protocol edit and
+reload entry points (`beamtalk_repl_loader_protocol`, BT-5775), which lock
+differently.
+""".
+-spec answer_lock_refusal
+    (fun((fun(() -> T)) -> T), fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T;
+    (fun((fun((A) -> T)) -> T), fun((A) -> T), fun((#beamtalk_error{}) -> T)) -> T.
+answer_lock_refusal(Lock, Fun, OnBusy) when is_function(Fun, 0); is_function(Fun, 1) ->
+    Inner = make_ref(),
+    Mark = fun(Run) ->
+        try
+            Run()
+        catch
+            error:{class_lock_busy, _} = Busy:Stack -> error({Inner, Busy, Stack})
+        end
+    end,
+    Locked =
+        case is_function(Fun, 0) of
+            true -> fun() -> Mark(Fun) end;
+            false -> fun(Arg) -> Mark(fun() -> Fun(Arg) end) end
+        end,
+    try
+        Lock(Locked)
+    catch
+        error:{Inner, InnerBusy, InnerStack} -> erlang:raise(error, InnerBusy, InnerStack);
+        error:{class_lock_busy, Key} -> OnBusy(class_busy_error(Key))
+    end.
+
+-doc """
+Record `Source` as class `Name`'s stored source (`beamtalk_workspace_meta`), the
+text the next method save merges into. The one place a loader writes it
+(BT-5724), under the class's edit lock, so a write never lands between another
+edit's read of the source and its own write.
+""".
+-spec store_class_source(atom() | binary() | string(), string()) -> ok.
+store_class_source(Name, Source) ->
+    Key = normalize_class_source_key(Name),
+    beamtalk_workspace_class_lock:with_available([Key], fun() ->
+        beamtalk_workspace_meta:set_class_source(Key, Source)
+    end).
+
+-doc "The class-lock keys for a loader's `[#{name := _}]` class list.".
+-spec class_lock_keys([map()]) -> [binary()].
+class_lock_keys(Classes) ->
+    [normalize_class_source_key(Name) || #{name := Name} <- Classes].
+
+%% BT-5415: `not_purged` means the module still had old code when this load
+%% came to replace it. `code:load_binary/3` hard-purges old code before it
+%% loads, so that old code was left by another load of the same module that
+%% finished in between (two loads racing; a module's `on_load` hook widens the
+%% window). Nothing was loaded (the `on_load` hook did not run), so purge softly
+%% and try again. The loader paths hold the class's edit lock
+%% (`beamtalk_workspace_class_lock`), so what is left is a load from outside
+%% them (module activation, the code server's autoload). If the race outlasts
+%% the retries, the load fails with an error naming the class (BT-5724).
+-spec load_binary_retrying(atom(), string(), binary(), non_neg_integer(), [map()]) ->
+    {module, atom()} | {error, term()}.
+load_binary_retrying(ModuleName, LoadPath, Binary, Retries, Classes) ->
+    case code:load_binary(ModuleName, LoadPath, Binary) of
+        {error, not_purged} when Retries =:= 0 ->
+            {error, not_purged_error(ModuleName, Classes, old_code_holders(ModuleName))};
+        {error, not_purged} ->
+            case code:soft_purge(ModuleName) of
+                true ->
+                    ok;
+                false ->
+                    receive
+                    after ?NOT_PURGED_RETRY_MS -> ok
+                    end
+            end,
+            load_binary_retrying(ModuleName, LoadPath, Binary, Retries - 1, Classes);
+        Result ->
+            Result
+    end.
+
+%% The processes still running `ModuleName`'s old code.
+-spec old_code_holders(atom()) -> [pid()].
+old_code_holders(ModuleName) ->
+    [
+        P
+     || P <- processes(),
+        P =/= self(),
+        try erlang:check_process_code(P, ModuleName) of
+            Holds -> Holds
+        catch
+            _:_ -> false
+        end
+    ].
+
+-doc """
+The error for a load that kept finding old code of `ModuleName` (BT-5724): it
+names the classes, says another load of the same module raced it, and lists
+the processes still running the old code, if any.
+""".
+-spec not_purged_error(atom(), [map()], [pid()]) -> #beamtalk_error{}.
+not_purged_error(ModuleName, Classes, Holders) ->
+    Shown = lists:sublist(Holders, 5),
+    ClassText =
+        case class_lock_keys(Classes) of
+            [] -> atom_to_binary(ModuleName, utf8);
+            Names -> iolist_to_binary(lists:join(<<", ">>, Names))
+        end,
+    HolderText =
+        case Shown of
+            [] ->
+                <<>>;
+            _ ->
+                iolist_to_binary([
+                    <<"; ">>,
+                    integer_to_binary(length(Holders)),
+                    <<" process(es) still run the old code (">>,
+                    lists:join(<<", ">>, [list_to_binary(pid_to_list(P)) || P <- Shown]),
+                    <<")">>
+                ])
+        end,
+    beamtalk_error:with_details(
+        beamtalk_error:with_hint(
+            beamtalk_error:with_message(
+                beamtalk_error:new(load_error, 'Workspace'),
+                iolist_to_binary([
+                    <<"Cannot replace the code of ">>,
+                    ClassText,
+                    <<": another load of its module (">>,
+                    atom_to_binary(ModuleName, utf8),
+                    <<") kept replacing it at the same time">>,
+                    HolderText
+                ])
+            ),
+            <<"Another tool or session was loading the same class. Load it again.">>
+        ),
+        #{module => ModuleName, holders => Shown}
+    ).
 
 -doc "Check if a file path refers to a stdlib file (under stdlib/src/ directory).".
 -spec is_stdlib_path(string()) -> boolean().
@@ -127,9 +407,8 @@ track_module_source(ModuleName, SourcePath, State) ->
     beamtalk_repl_state:set_module_tracker(NewTracker, State).
 
 -spec normalize_class_source_key(atom() | binary() | list()) -> binary().
-normalize_class_source_key(Name) when is_binary(Name) -> Name;
-normalize_class_source_key(Name) when is_atom(Name) -> atom_to_binary(Name, utf8);
-normalize_class_source_key(Name) when is_list(Name) -> list_to_binary(Name).
+normalize_class_source_key(Name) ->
+    beamtalk_workspace_class_lock:key(Name).
 
 %% Resolve a class's package-qualified module name + on-disk source path for a
 %% patch, by reusing the class's CURRENT loaded module (which already carries the
@@ -195,9 +474,19 @@ cannot substitute for this.
 """.
 -spec with_ambient_protocol_sources(map()) -> map().
 with_ambient_protocol_sources(Indexes) ->
+    with_ambient_protocol_sources(Indexes, beamtalk_workspace_meta:all_protocol_sources()).
+
+-doc """
+`with_ambient_protocol_sources/1` with the protocol sources given: the
+snapshot a class load re-checks after it installs
+(`beamtalk_repl_loader_protocol:recheck_users/3`, BT-5743), so the compile
+reads exactly the sources the re-check compares against.
+""".
+-spec with_ambient_protocol_sources(map(), #{binary() => string()}) -> map().
+with_ambient_protocol_sources(Indexes, ProtocolSources) ->
     maps:merge(
         #{
-            protocol_sources => beamtalk_workspace_meta:all_protocol_sources(),
+            protocol_sources => ProtocolSources,
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
             protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()

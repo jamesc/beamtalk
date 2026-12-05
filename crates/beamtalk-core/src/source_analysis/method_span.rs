@@ -100,6 +100,16 @@ pub enum SpanResolveError {
         /// How many definitions matched.
         count: usize,
     },
+    /// The replacement selector of a rename is not a selector (BT-5728): it
+    /// would be spliced into source as text, so it is refused before any
+    /// span is resolved. Checked with
+    /// [`crate::source_analysis::validate_selector_input`], the one rule.
+    InvalidSelector {
+        /// The rejected replacement text.
+        selector: String,
+        /// Why it was rejected.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for SpanResolveError {
@@ -127,6 +137,9 @@ impl std::fmt::Display for SpanResolveError {
                 "{side} method `{selector}` in class `{class}` is ambiguous ({count} definitions)",
                 side = side.as_str()
             ),
+            SpanResolveError::InvalidSelector { reason, .. } => {
+                write!(f, "cannot rename to it: {reason}")
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, Me
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
 use crate::semantic_analysis::type_checker::known_remote;
+use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts, FactsCtx};
 use crate::semantic_analysis::type_checker::narrowing::visitors::expr_contains_returning_self_send;
 use crate::semantic_analysis::type_checker::type_resolver;
@@ -258,6 +259,13 @@ impl TypeChecker {
             }
         }
 
+        // ADR 0102 / ADR 0068: an intersection-typed receiver (BT-5360).
+        if let Some(ty) =
+            self.infer_intersection_receiver_send(&ctx, &arg_types, binary_operand_check_ran, env)
+        {
+            return ty;
+        }
+
         // A standalone singleton (in)equality send (`flag := unionVar
         // =:= #west`) is statically decidable when `#west` can never be a member
         // of the union — but `infer_union_message_send` short-circuits equality
@@ -312,6 +320,88 @@ impl TypeChecker {
         } else {
             DynamicReason::DynamicReceiver
         })
+    }
+
+    /// A send to an intersection-typed receiver (ADR 0102 §1, ADR 0068 §
+    /// Protocol Composition), judged as a send to the member that answers
+    /// the selector: a class member first (its signature gives the better
+    /// result type), then a protocol member. When no member answers, the
+    /// send is judged against the first class member, whose ordinary path
+    /// reports the DNU (and keeps that path's open-world downgrades). `None`
+    /// when the receiver is not an intersection or no member has a name to
+    /// dispatch on. A value of an intersection is a value of every member,
+    /// so it understands a selector when any member does.
+    fn infer_intersection_receiver_send(
+        &mut self,
+        ctx: &SendCtx<'_>,
+        arg_types: &[InferredType],
+        binary_operand_check_ran: bool,
+        env: &mut TypeEnv,
+    ) -> Option<InferredType> {
+        let InferredType::Intersection { members, .. } = ctx.receiver_ty else {
+            return None;
+        };
+        let hierarchy = ctx.hierarchy;
+        let selector = ctx.selector_name.as_str();
+        let named = |m: &&InferredType| matches!(m, InferredType::Known { .. });
+        let protocol_registry = self.protocol_registry.as_deref();
+        let is_protocol = |m: &InferredType| {
+            m.as_known()
+                .is_some_and(|n| Self::names_protocol(n, hierarchy, protocol_registry))
+        };
+        let answers = |this: &Self, m: &InferredType| {
+            let Some(name) = m.as_known() else {
+                return false;
+            };
+            match this.protocol_send_resolution(name, selector, hierarchy) {
+                Some(ProtocolSendResolution::Protocol | ProtocolSendResolution::Object) => true,
+                Some(ProtocolSendResolution::Unknown) => false,
+                None => hierarchy
+                    .resolves_selector(super::super::method_resolution_class(name), selector),
+            }
+        };
+        let target = members
+            .iter()
+            .filter(named)
+            .filter(|m| !is_protocol(m))
+            .chain(members.iter().filter(named).filter(|m| is_protocol(m)))
+            .find(|m| answers(self, m))
+            .or_else(|| {
+                members
+                    .iter()
+                    .filter(named)
+                    .find(|m| !is_protocol(m))
+                    .or_else(|| members.iter().find(named))
+            })?;
+        let InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } = target
+        else {
+            return None;
+        };
+        let member_ctx = SendCtx {
+            receiver_ty: target,
+            ..*ctx
+        };
+        Some(
+            match self.infer_known_receiver_send(
+                &member_ctx,
+                class_name,
+                type_args,
+                arg_types,
+                binary_operand_check_ran,
+                env,
+            ) {
+                ControlFlow::Break(ty) => ty,
+                ControlFlow::Continue(unannotated) => InferredType::Dynamic(if unannotated {
+                    DynamicReason::UnannotatedReturn
+                } else {
+                    DynamicReason::DynamicReceiver
+                }),
+            },
+        )
     }
 
     /// ADR 0102 §5 and ADR 0147: the receiver type a send is judged under.
@@ -454,6 +544,8 @@ impl TypeChecker {
             connective: connective_facts,
             loop_body: loop_facts,
         } = self.send_block_facts(ctx, env);
+        Self::forget_error_variants_written_by_send_blocks(None, selector, arguments, env);
+        self.mark_run_once_blocks(None, selector, arguments);
 
         // `Object >> then:` (ADR 0145 § 2, BT-4515): types a literal block's
         // parameter as the receiver and answers the block's result type. Only
@@ -548,6 +640,9 @@ impl TypeChecker {
                 env,
                 in_abstract_method,
             )]
+        } else if let Some(types) = self.infer_args_for_result_branches(ctx, env) {
+            // BT-5290: the error block of `x ifError:` / `x ifOk:ifError:`.
+            types
         } else {
             self.infer_generic_send_args(
                 arguments,
@@ -565,6 +660,76 @@ impl TypeChecker {
         Self::apply_deferred_block_widenings(&deferred, env);
 
         (arg_types, is_object_then)
+    }
+
+    /// BT-5290: infer the block arguments of `x ifError:` and
+    /// `x ifOk:ifError:` when `x` is a variable typed `Result(T, E)`.
+    ///
+    /// The `ifOk:` block's parameter is `T` and the `ifError:` block's is
+    /// `E`, exactly as the generic signature path types them; in addition the
+    /// error block runs only for the error variant, so `x` is narrowed there
+    /// to [`Self::result_error_variant`] (`Result(Never, E)`), the same
+    /// narrowing as `x isError ifTrue:`. `^x` inside it then fits any
+    /// declared `Result(U, E')`.
+    ///
+    /// Answers `None` (the caller keeps the generic path) for any other
+    /// selector, a receiver that is not a local (a `self.<field>` is not
+    /// narrowed, as for `isError`), or a receiver type that is not a
+    /// two-argument `Result`.
+    fn infer_args_for_result_branches(
+        &mut self,
+        ctx: &SendCtx<'_>,
+        env: &mut TypeEnv,
+    ) -> Option<Vec<InferredType>> {
+        let SendCtx {
+            receiver,
+            receiver_ty,
+            selector_name,
+            arguments,
+            hierarchy,
+            in_abstract_method,
+            ..
+        } = *ctx;
+        // Index of the error block in the argument list.
+        let error_index =
+            crate::state_threading_selectors::result_error_block_index(selector_name.as_str())?;
+        let var_key = extract_variable_name(receiver)?;
+        if !matches!(var_key, EnvKey::Local(_)) {
+            return None;
+        }
+        let (success_ty, error_ty) = Self::result_type_args(receiver_ty)?;
+        let (success_ty, error_ty) = (success_ty.clone(), error_ty.clone());
+        let error_variant = Self::result_error_variant(receiver_ty);
+        let types = arguments
+            .iter()
+            .enumerate()
+            .map(|(i, arg)| {
+                let Expression::Block(block) = arg else {
+                    return self.infer_expr(arg, hierarchy, env, in_abstract_method);
+                };
+                if i == error_index {
+                    self.infer_block_with_typed_params_narrowed(
+                        block,
+                        arg.span(),
+                        std::slice::from_ref(&error_ty),
+                        &[(&var_key, &error_variant)],
+                        hierarchy,
+                        env,
+                        in_abstract_method,
+                    )
+                } else {
+                    self.infer_block_with_typed_params(
+                        block,
+                        arg.span(),
+                        std::slice::from_ref(&success_ty),
+                        hierarchy,
+                        env,
+                        in_abstract_method,
+                    )
+                }
+            })
+            .collect();
+        Some(types)
     }
 
     /// Selectors whose result is decided before any receiver-kind dispatch:
@@ -1145,6 +1310,41 @@ impl TypeChecker {
             binary_operand_check_ran,
             env,
         );
+        // ADR 0116: a number-on-the-left send answered by the argument's
+        // reflected hook is typed from the hook's declared return type.
+        if let (
+            MessageSelector::Binary(op),
+            Some(InferredType::Known {
+                class_name: arg_ty,
+                type_args: arg_type_args,
+                ..
+            }),
+        ) = (selector, arg_types.first())
+            && !super::super::super::is_type_var_placeholder(arg_ty, hierarchy)
+            && let Some(hook) = Self::reflected_hook(hierarchy, class_name, op, arg_ty)
+        {
+            // A hook with no declared return type is not the numeric
+            // operator's result either: answer Dynamic, never `Integer>>+`.
+            let Some(ret_ty) = hook.return_type.as_ref() else {
+                return ControlFlow::Break(InferredType::Dynamic(DynamicReason::UnannotatedReturn));
+            };
+            let hook_ctx = SendCtx {
+                receiver_ty: &arg_types[0],
+                ..*ctx
+            };
+            return ControlFlow::Break(self.declared_return_type(
+                &hook_ctx,
+                &KnownRecv {
+                    class_name: arg_ty,
+                    type_args: arg_type_args,
+                    resolve_class: arg_ty,
+                    via_object: false,
+                },
+                hook,
+                ret_ty,
+                &[InferredType::known(class_name.clone())],
+            ));
+        }
         self.known_receiver_return_type(
             ctx,
             &KnownRecv {
@@ -1546,8 +1746,8 @@ impl TypeChecker {
     ) -> Option<MethodInfo> {
         let registry = self.protocol_registry.as_deref()?;
         let info = registry.get(protocol_name)?;
-        let requirement = info.find_class_requirement(registry, selector)?;
-        let type_params = info.all_type_params(registry);
+        let requirement = info.find_class_requirement(selector)?;
+        let type_params = info.type_params.clone();
         Some(MethodInfo {
             arity: requirement.arity,
             ..MethodInfo::synthesized(
@@ -1593,8 +1793,8 @@ impl TypeChecker {
         let Some((requirement, type_params)) = self.protocol_registry.as_deref().and_then(|r| {
             r.get(protocol_name).map(|info| {
                 (
-                    info.find_class_requirement(r, selector).cloned(),
-                    info.all_type_params(r),
+                    info.find_class_requirement(selector).cloned(),
+                    info.type_params.clone(),
                 )
             })
         }) else {

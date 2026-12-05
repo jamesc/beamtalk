@@ -21,8 +21,8 @@
 //! truth and removes the drift risk that previously existed between codegen
 //! and the hierarchy.
 
-use crate::ast::StateDeclaration;
-use crate::semantic_analysis::class_hierarchy::DeclaredType;
+use crate::ast::{ClassDefinition, StateDeclaration};
+use crate::semantic_analysis::class_hierarchy::{DeclaredType, format_default_value};
 
 /// Computes the `with*:` copy-setter selector name for a slot field.
 ///
@@ -172,6 +172,119 @@ pub fn synthesized_constructor_param_type(slot: &StateDeclaration) -> Option<Dec
     synthesized_getter_return_type(slot)
 }
 
+/// One compiler-synthesized `Value subclass:` method, as a plain signature
+/// record that each consumer maps onto its own method-metadata type
+/// (`MethodInfo` in the class hierarchy, `MethodMeta` in the stdlib builtins
+/// generator).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SynthesizedMethod {
+    /// Message selector (`x`, `withX:`, `x:y:`).
+    pub selector: String,
+    /// Declared return type, if any.
+    pub return_type: Option<DeclaredType>,
+    /// Declared parameter types, one per parameter (`None` = untyped).
+    pub param_types: Vec<Option<DeclaredType>>,
+    /// Generated doc comment.
+    pub doc: String,
+}
+
+/// The full set of methods synthesized for a `Value subclass:` class.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SynthesizedValueMethods {
+    /// Instance-side getters and `with*:` copy-setters, in slot order.
+    pub instance: Vec<SynthesizedMethod>,
+    /// The class-side keyword constructor, unless a user method collides with
+    /// its selector or the class has no slots.
+    pub constructor: Option<SynthesizedMethod>,
+}
+
+/// Computes every method synthesized for the `Value subclass:` class `class`
+/// (slot getters, `with*:` copy-setters, keyword constructor), skipping any
+/// selector the user already defines.
+///
+/// Single definition of the synthesis rules shared by the class hierarchy
+/// (type checker / LSP) and the stdlib builtins generator, so the two cannot
+/// drift in selectors, types or docs.
+#[must_use]
+pub fn synthesized_value_methods(
+    class: &ClassDefinition,
+    user_defines_instance: impl Fn(&str) -> bool,
+    user_defines_class_side: impl FnOnce(&str) -> bool,
+) -> SynthesizedValueMethods {
+    let class_name = class.name.name.as_str();
+    let mut instance = Vec::new();
+
+    for slot in &class.state {
+        let slot_name = slot.name.name.as_str();
+
+        // Auto-getter: unary method returning the slot value
+        if !user_defines_instance(slot_name) {
+            let default_str = slot
+                .default_value
+                .as_ref()
+                .map_or_else(|| "nil".to_string(), format_default_value);
+            instance.push(SynthesizedMethod {
+                selector: slot_name.to_string(),
+                return_type: synthesized_getter_return_type(slot),
+                param_types: vec![],
+                doc: format!(
+                    "Returns the `{slot_name}` field value. Default: `{default_str}`.\n\n*(compiler-generated)*"
+                ),
+            });
+        }
+
+        // Auto with*: setter: keyword method returning a new instance
+        let with_sel = with_star_selector(slot_name);
+        if !user_defines_instance(&with_sel) {
+            instance.push(SynthesizedMethod {
+                selector: with_sel,
+                return_type: Some(synthesized_copy_return_type()),
+                param_types: vec![synthesized_copy_param_type(slot)],
+                doc: format!(
+                    "Returns a new `{class_name}` with `{slot_name}` set to the given value.\n\n*(compiler-generated)*"
+                ),
+            });
+        }
+    }
+
+    // Auto keyword constructor on the class side (e.g., `x:y:`)
+    let constructor = synthesized_keyword_constructor(
+        class.state.iter().map(|s| s.name.name.as_str()),
+        user_defines_class_side,
+    )
+    .map(|selector| {
+        let args_desc = class
+            .state
+            .iter()
+            .map(|s| {
+                let dv = s
+                    .default_value
+                    .as_ref()
+                    .map_or_else(|| "nil".to_string(), format_default_value);
+                format!("{} (default: {})", s.name.name, dv)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        SynthesizedMethod {
+            selector,
+            return_type: Some(synthesized_constructor_return_type(class_name)),
+            param_types: class
+                .state
+                .iter()
+                .map(synthesized_constructor_param_type)
+                .collect(),
+            doc: format!(
+                "Creates a new `{class_name}`. Args: {args_desc}.\n\n*(compiler-generated)*"
+            ),
+        }
+    });
+
+    SynthesizedValueMethods {
+        instance,
+        constructor,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +356,48 @@ mod tests {
         // keyword part this convention describes, even with the right
         // "with" + uppercase shape.
         assert!(!is_with_star_selector("withCounter"));
+    }
+
+    fn slot(name: &str, ty: Option<&str>) -> StateDeclaration {
+        use crate::ast::{Identifier, TypeAnnotation};
+        use crate::source_analysis::Span;
+        let span = Span::default();
+        StateDeclaration {
+            type_annotation: ty.map(|t| TypeAnnotation::Simple(Identifier::new(t, span))),
+            ..StateDeclaration::new(Identifier::new(name, span), span)
+        }
+    }
+
+    #[test]
+    fn copy_return_type_is_self_type() {
+        // `Self`, not the class name, so generic receivers keep type args.
+        assert_eq!(synthesized_copy_return_type(), DeclaredType::SelfType);
+    }
+
+    #[test]
+    fn constructor_return_type_is_the_defining_class() {
+        // Not `Self`: an inherited constructor still builds the defining class.
+        assert_eq!(
+            synthesized_constructor_return_type("Point"),
+            DeclaredType::simple("Point")
+        );
+    }
+
+    #[test]
+    fn typed_slot_propagates_declared_type_to_all_synthesized_signatures() {
+        let s = slot("x", Some("Integer"));
+        let expected = Some(DeclaredType::simple("Integer"));
+        assert_eq!(synthesized_getter_return_type(&s), expected);
+        assert_eq!(synthesized_copy_param_type(&s), expected);
+        assert_eq!(synthesized_constructor_param_type(&s), expected);
+    }
+
+    #[test]
+    fn untyped_slot_yields_no_declared_types() {
+        let s = slot("x", None);
+        assert_eq!(synthesized_getter_return_type(&s), None);
+        assert_eq!(synthesized_copy_param_type(&s), None);
+        assert_eq!(synthesized_constructor_param_type(&s), None);
     }
 
     /// `with_star_selector` has a hand-rolled Erlang mirror,

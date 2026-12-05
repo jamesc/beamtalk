@@ -107,7 +107,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0078](0078-actor-initialize-inheritance.md) | Actor Initialize Inheritance | Implemented | 2026-04-12 |
 | [0079](0079-named-actor-registration.md) | Named Actor Registration | Implemented | 2026-04-15 |
 | [0080](0080-supervisor-lifecycle-result.md) | Migrate Supervisor Lifecycle to Result | Implemented | 2026-04-16 |
-| [0081](0081-first-class-session-object.md) | First-Class Session Object — Walkable Binding Layers | Implemented | 2026-05-09 |
+| [0081](0081-first-class-session-object.md) | First-Class Session Object — Walkable Binding Layers | Implemented (amended by BT-5733, 2026-12-02) | 2026-05-09 |
 | [0082](0082-method-level-edit-save-and-changelog.md) | Method-Level Edit and Save in the Live Workspace | Implemented | 2026-05-17 |
 | [0083](0083-metaclass-aware-type-inference.md) | Metaclass-Aware Type Inference | Implemented | 2026-05-23 |
 | [0084](0084-class-side-runtime-method-fun-dispatch.md) | Class-Side Runtime Method Installation and Fun Dispatch | Implemented (amended by 0142, 2026-10-30) | 2026-05-24 |
@@ -180,6 +180,8 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0151](0151-elixir-interop-and-mix-backed-packages.md) | Elixir Interop and Mix-Backed Packages | Proposed (2026-11-16) | 2026-11-16 |
 | [0152](0152-remove-cross-file-extension-methods.md) | Remove Cross-File Extension Methods (Supersedes ADR 0066 in Part) | Accepted | 2026-11-24 |
 | [0153](0153-remove-class-variables.md) | Remove Class Variables (`classState:`) | Accepted | 2026-11-24 |
+| [0154](0154-uat-external-acceptance-gate-for-full-environments.md) | beamtalk-uat as the External Acceptance Gate for Full Environments | Accepted (2026-11-26) | 2026-11-26 |
+| [0155](0155-optional-keys-in-map-patterns.md) | Optional Keys in Map Patterns | Accepted | 2026-11-27 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

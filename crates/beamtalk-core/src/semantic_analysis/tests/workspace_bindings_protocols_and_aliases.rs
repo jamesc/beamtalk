@@ -35,7 +35,6 @@ fn fixture_sourced_protocol_name_is_not_unresolved() {
         name: EcoString::from("Displayable"),
         type_params: vec![],
         type_param_bounds: vec![],
-        extending: None,
         methods: vec![],
         class_methods: vec![],
         package: None,
@@ -87,8 +86,7 @@ fn pre_loaded_synthetic_protocol_class_entry_does_not_shadow_protocol() {
         "Protocol define: TimeoutToken\n  cancel -> Boolean\n  isActive -> Boolean\n";
     let (protocol_module, _) =
         crate::source_analysis::parse(crate::source_analysis::lex_with_eof(protocol_src));
-    let (hierarchy, _) = ClassHierarchy::build(&protocol_module);
-    let mut hierarchy = hierarchy.expect("protocol file hierarchy builds");
+    let (mut hierarchy, _) = ClassHierarchy::build(&protocol_module);
     hierarchy.register_protocol_classes(&protocol_module);
     let synthetic_entry = hierarchy
         .get_class("TimeoutToken")

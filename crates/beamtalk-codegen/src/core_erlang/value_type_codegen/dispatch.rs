@@ -121,7 +121,8 @@ impl CoreErlangGenerator {
         };
 
         // Route each class-defined method to its individual function
-        let method_branches = Self::generate_dispatch_method_branches(class, &mod_name);
+        let method_branches =
+            Self::generate_dispatch_method_branches(class, &mod_name, DISPATCH_PREFIX_SELECTORS);
 
         // Check whether this class has a catch-all DNU handler.
         let has_catch_all_dnu = dispatch_spec::class_has_catch_all_dnu(class);
@@ -297,6 +298,12 @@ impl CoreErlangGenerator {
         info.methods
             .iter()
             .filter(|m| m.defined_in == superclass)
+            // BT-5590: the full `dispatch/3` emits the reflection arms before
+            // the default arm, so a one-hop clause for them is shadowed (and
+            // `beam_core_to_ssa` warns about it). The minimal dispatch emits
+            // fewer of them; the rest merely take the equivalent
+            // `inherited_target` route.
+            .filter(|m| !DISPATCH_PREFIX_SELECTORS.contains(&m.selector.as_str()))
             .filter(|m| {
                 !class
                     .methods
@@ -448,13 +455,21 @@ impl CoreErlangGenerator {
     ///
     /// Each arm calls the module-level function for that method and answers
     /// its return (BT-4503: the function answers the send's result itself).
+    /// Methods named in `answered_earlier` are left out: an arm ahead of these
+    /// answers them first.
     pub(in crate::core_erlang) fn generate_dispatch_method_branches(
         class: &ClassDefinition,
         mod_name: &str,
+        answered_earlier: &[&str],
     ) -> Vec<Document<'static>> {
         let mut method_branches: Vec<Document<'static>> = Vec::new();
         for method in &class.methods {
             let mangled = method.selector.name().to_string();
+            // BT-5590: an arm ahead of these answers the selector first, so a
+            // second clause for it is shadowed (`beam_core_to_ssa` warns).
+            if answered_earlier.contains(&mangled.as_str()) {
+                continue;
+            }
             method_branches.push(docvec![
                 "        <",
                 leaf::atom(mangled.clone()),

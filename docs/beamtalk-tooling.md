@@ -11,6 +11,8 @@ beamtalk new myapp --app    # Create new application project (supervisor + Main)
 beamtalk build              # Compile to BEAM
 beamtalk run                # Compile and start (status to stderr, program output to stdout)
 beamtalk check              # Check for errors without compiling
+beamtalk agents refresh     # Rewrite the generated region of AGENTS.md and .github/copilot-instructions.md from this toolchain's template
+beamtalk agents check       # Exit non-zero if either generated region is out of date (BT-5228)
 
 # Dependencies (see Package Management guide)
 beamtalk deps add json --git https://github.com/jamesc/beamtalk-json --tag v1.0.0
@@ -50,7 +52,7 @@ For full details on `beamtalk.toml`, dependencies, lockfiles, qualified names, a
 | Library (default) | `beamtalk new foo` | `beamtalk.toml`, `src/foo.bt`, `test/foo_test.bt` |
 | Application | `beamtalk new foo --app` | Above plus `[application]` in toml, `src/foo_app_sup.bt`, `src/main.bt` |
 
-Both variants generate a `Justfile`, `.github/workflows/ci.yml`, `AGENTS.md`, and `.mcp.json`.
+Both variants generate a `Justfile`, `.github/workflows/ci.yml`, `AGENTS.md`, and `.mcp.json`. The generated part of `AGENTS.md` and `.github/copilot-instructions.md` sits between `<!-- beamtalk:template begin -->` and `<!-- beamtalk:template end -->` markers; `beamtalk agents refresh` rewrites only that region (text outside the markers is kept) and `beamtalk agents check` fails when it differs from the installed toolchain's template. A file with no marker pair is reported as an error, and a missing file is skipped (BT-5228).
 
 ### Standard Justfile Targets
 
@@ -69,9 +71,27 @@ Every generated project includes a `Justfile` with these targets:
 | `publish` | `git push origin --tags` | Push release tags |
 | `run` | `beamtalk run` | Run the application (**`--app` only**) |
 
-**`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings. The LSP's document formatting applies the same check and returns no edits when it fails.
+**`beamtalk fmt` never loses source (BT-5183).** Before writing a file, the formatter re-parses its own output and checks that every comment is still there, every number keeps its spelling (`16rFF`, `1e10`) and the program is unchanged. A binary-selector symbol in an expression or a match pattern keeps its spelling too: `#+` stays `#+` and `#'+'` stays `#'+'` (BT-5781). A bare one that would land directly before a `,` (written `#+ ,`) prints quoted, since `#+,` reads as the one symbol `+,`; so does one used as a map-pattern key or in a `uses:` selector list, and `#\` (in an interpolation, `#\}` would read as the escape `\}`). If any check fails — a formatter bug — the file is left untouched, `fmt` prints what would have been lost and exits non-zero (`fmt-check` too). A file with parse errors is skipped with a warning, as before. A CRLF file keeps CRLF line endings, and a file that starts with a UTF-8 byte order mark keeps it (BT-5788). A line comment keeps its exact prefix when the text after `//` starts with a symbol (`//// banner`, `//! note`, `//-----`); `//note` becomes `// note` (BT-5726). The LSP's document formatting applies the same check and returns no edits when it fails.
+
+**Comment positions `fmt` supports (BT-5788).** A comment in one of these places is kept (it may move to its own line or to the end of the line before):
+
+- before or after a statement, at the end of a file, and on the first line of a method or block body;
+- before a class, a method or a class method, between methods, at the end of a class, after a method body and after a `state:` declaration;
+- inside an expression: before a keyword part of a send, between a keyword and its argument, around a binary operator, around a cascade `;`, between unary messages, after `(` and before `)`, around a block's parameters, `|` and `]`, after `:=`, `^` or `=` before the value, before `match:` and after a match arm;
+- between the pairs of a map literal and after a pair's `=>`, and between the elements of a list or array literal.
+
+A comment in one of these places is refused: `fmt` leaves the file unchanged, exits non-zero and names the comment's line (`lost: // c on line 4`; if the same comment text is also written where it is kept, every line holding it is named):
+
+- inside a class header (`Object subclass: Foo`) or a method header (between selector parts, or before `=>`);
+- inside a `state:` declaration before its `=`, and inside any type annotation (`x :: Integer`, `-> Integer`);
+- inside a string interpolation (`"a{x // c\n}"`);
+- inside a map pattern or a destructuring pattern (`{a, // c\n b} := t`).
+
+Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comment_positions.rs`.
 
 **`beamtalk run --raw-mfa`** (script and `--connect` modes) follows an uncaught error's message with the complete stack, one `  at Class>>selector (file:line)  [module:function/arity]` line per frame, hidden frames included. Without it the message is followed by the visible frames, `  at Class>>selector (file:line)`, and `(N frames hidden; --raw-mfa shows all)` when some were left out, as `beamtalk test` prints. Put the flag before the program arguments (`beamtalk run Greeter main: --raw-mfa Alice`); after the first argument it is passed to the program. It is rejected for service mode (`beamtalk run .`).
+
+**`beamtalk run .` environment:** service mode starts the workspace node with your shell's environment, so a service reads its configuration the usual way (`PORT=8080 beamtalk run .`), as script mode does. The node does not take `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ERL_LIBS`, `ERL_COMPILER_OPTIONS`, `ERL_ROOTDIR` or `ERL_INETRC`, which would change how it boots or compiles. The workspace is persistent, so a client that attaches to it later (you, with its cookie) can read the same variables through `System getEnv:`. Other workspaces (`beamtalk repl`, `beamtalk workspace start`) still get only a short allowlist (`PATH`, `HOME`, locale, temp directories, …). If the project's workspace is already running, `run .` starts the service in it, with that workspace's environment; run `beamtalk workspace stop` first to pass your shell's.
 
 **`beamtalk run` output routing:** Status and progress lines (`Building...`, `Running ClassName>>selector...`, `Connecting to workspace...`, and service mode's `Started <app> v<version> / Supervisor / REPL port` banner) are written to **stderr** in all three run modes — script, connected, and service (`beamtalk run .`). Stdout carries only the dispatched program's own output, keeping it clean for piped/programmatic consumers (`beamtalk run MyApp run | head`). `beamtalk build --escript` follows the same convention for its `Building...` line.
 
@@ -114,6 +134,8 @@ Diagnostic summary (42 files):
 
 The summary is suppressed when `--no-warnings` is passed.
 
+`beamtalk test`, `build`, `check` and `deps list` also take `--format json`; see [CLI machine-readable output](cli-json-output.md).
+
 `beamtalk lint` prints the same summary at end of run. In `--format json` mode, a `summary` JSON object is emitted as the last line with `totals_by_severity`, `totals_by_category`, `files_checked`, and `total` fields for CI diffing.
 
 When walking a directory, `beamtalk lint` — like `fmt` and MCP lint — skips paths ignored by `.gitignore` (BT-4135): the `.gitignore` files in and below the walked directory, plus, inside a git repository, those between the repository root and the walked directory. A gitignored `.worktrees/` directory holding nested checkouts is therefore not linted twice. As in git, a nested repository (a subdirectory containing `.git`, such as a submodule) is governed only by its own `.gitignore` files: the outer repository's rules decide whether it is walked, but not which files inside it are skipped. Neither the per-clone `.git/info/exclude` nor the global `core.excludesFile` is consulted, so every clone sees the same files, and a directory passed explicitly is always walked even if an ancestor rule ignores it. `build`, `test`, `doc` and the LSP workspace preload do **not** consult `.gitignore`: what gets compiled never depends on it, so a generated, uncommitted `.bt` source under `src/` still builds, and the LSP indexes exactly what builds.
@@ -137,7 +159,7 @@ same scope as `build`.
 
 - `beamtalk build` / `beamtalk test` fail on `Error` diagnostics, and with
   `--warnings-as-errors` also on `Warning`/`Hint` (except the documented
-  `Deprecation`/`UnresolvedClass`/`UnresolvedFfi`/`ArityMismatch` exclusions,
+  `UnresolvedClass`/`UnresolvedFfi`/`ArityMismatch` exclusions,
   which an explicit `[diagnostics]` entry can opt back in).
 - `beamtalk lint` is the lint-severity gate by default. With
   `--warnings-as-errors` it additionally fails on the live-recheck set — the
@@ -285,9 +307,9 @@ beamtalk check path/to/file.bt  # Check a single file
 
 **What it runs:** Pass 1 indexing plus the full semantic-analysis pipeline over every source file. It checks all files instead of stopping at the first failure.
 
-**What it skips:** No `.core` or `.beam` files are written, native Erlang sources are not compiled, the post-codegen verifier does not run, and no OTP packaging (`.app` file, corpus) is produced.
+**What it skips:** No `.core` or `.beam` files are written for Beamtalk sources (the package's own `native/*.erl` is compiled, see below), the post-codegen verifier does not run, and no OTP packaging (`.app` file, corpus) is produced.
 
-**FFI caveat:** FFI and native-module checks see only already-built artifacts (from a prior `beamtalk build`). A passing `beamtalk check` does not guarantee `beamtalk build` succeeds.
+**FFI note:** `check` compiles the package's own `native/*.erl` first (as `build` does), so its `-spec`s type FFI calls the same on a clean tree as after a build. A passing `beamtalk check` still does not guarantee `beamtalk build` succeeds.
 
 **Warning flags:** `--warnings-as-errors` also fails on `Warning`/`Hint` diagnostics (same exclusions as `build`); `--no-warnings` suppresses warning output. The two are mutually exclusive (BT-5045).
 
@@ -338,7 +360,7 @@ The release name must not contain `@` (it forms part of the `-sname` flag).
 | `releases/RELEASES` | OTP release metadata |
 | `bin/<name>` | POSIX launcher script |
 | `bin/<name>.cmd` | Windows launcher script |
-| `<name>-<vsn>.tar.gz` | Distributable tarball |
+| `<name>-<vsn>.tar.gz` | Distributable tarball: the same release as the directory, launcher included — unpack it anywhere and run `bin/<name>`. It leaves out `releases/RELEASES` (absolute paths of the build host's directory) and the `.beamtalk-release` output marker |
 
 ### Launcher Commands
 
@@ -348,13 +370,15 @@ The generated `bin/<name>` script (and `bin/<name>.cmd` on Windows) supports the
 |---------|-------------|
 | `foreground` (default) | Start the release in the foreground |
 | `stop` | Stop a running release |
-| `ping` | Check if the release is running |
+| `ping` | Check if the release is running. Answers `pong` (exit 0) only once the release has finished booting, so its own classes are registered and an `rpc` straight after is safe; while it is still starting it exits 1 with "is starting" |
 | `remote_console` | Attach a remote Erlang shell |
 | `eval "Class selector [args]"` | Dispatch one entry in a throwaway VM (no distribution) |
 | `rpc "Class selector [args]"` | Dispatch one entry into the running node over Erlang distribution |
 | `version` | Print the release version |
 
 The launcher enforces an OTP-major boot check — it refuses to start when the host OTP version is outside the build-major window declared in `otp-support.toml`.
+
+epmd (the Erlang port mapper) keeps running after `stop`, as it always does. On Windows, `bin\<name>.cmd` has erl start it from outside the release directory, with its working directory outside it too, so a stopped release can be replaced in place with `beamtalk release --output <dir>`. It uses the host's `epmd.exe` on `PATH`, unless that one belongs to a beamtalk release, and otherwise a per-user copy of the bundled one in `%LOCALAPPDATA%\beamtalk\epmd\erts-<vsn>\`. It honours `ERL_EPMD_PORT`. A release built by an older beamtalk started epmd from `<dir>\erts-*\bin`, in the launcher's working directory. If such an epmd is still running, `beamtalk release --output <dir>` names it and prints how to stop it: `epmd -kill` with its port when no node is registered with it, or `taskkill` when its port cannot be found.
 
 ### Upgrade Preflight
 
@@ -369,7 +393,7 @@ Use this as a CI deploy gate to catch missing migration methods before productio
 
 The Beamtalk REPL is an interactive development environment connected to a persistent workspace — a detached BEAM node that survives disconnections ([ADR 0004](ADR/0004-persistent-workspace-management.md)). Actors keep running between sessions; REPL variable bindings are session-local.
 
-**`BEAMTALK_HOME`.** The CLI, VS Code extension and runtime resolve workspace state under `~/.beamtalk` by default. Set `BEAMTALK_HOME` to override this root (e.g. `export BEAMTALK_HOME=/data/beamtalk`). The detached BEAM node, `beamtalk workspace`, and the VS Code extension all honour the same variable, so they agree on where workspaces live. Every other environment variable the code reads is listed in [environment-variables](development/environment-variables.md); the `beamtalk workspace` subcommands and flags are in [cli-workspace](cli-workspace.md).
+**`BEAMTALK_HOME`.** The CLI, VS Code extension and runtime resolve workspace state under `~/.beamtalk` by default. Set `BEAMTALK_HOME` to override this root (e.g. `export BEAMTALK_HOME=/data/beamtalk`). Without it, the root is `<home>/.beamtalk`, where `<home>` is resolved by the same rule on every platform and in every component (CLI, MCP, LSP and runtime): `HOME` if set and non-empty, then `USERPROFILE`, then the operating system's profile folder. On Windows this means a `HOME` set by Git Bash, MSYS or an isolated test environment wins over your profile folder. Earlier CLI versions ignored `HOME` on Windows, so if you set it, workspaces started before upgrading live under `%USERPROFILE%\.beamtalk`: stop them with the old CLI first, or set `BEAMTALK_HOME=%USERPROFILE%\.beamtalk` to keep using that root. The detached BEAM node, `beamtalk workspace`, and the VS Code extension all honour the same variable, so they agree on where workspaces live. The CLI always passes the root it resolved to the nodes it starts as `BEAMTALK_HOME`, so code in a workspace sees it set even when you did not set it. Every other environment variable the code reads is listed in [environment-variables](development/environment-variables.md); the `beamtalk workspace` subcommands and flags are in [cli-workspace](cli-workspace.md).
 
 ### Starting the REPL
 
@@ -387,7 +411,7 @@ beamtalk repl --node mynode  # Use a specific node name
 On startup, the REPL prints the version and a help hint:
 
 ```
-Beamtalk v0.6.0
+Beamtalk v0.7.0
 Type :help for available commands, :exit to quit.
 
 >
@@ -605,12 +629,14 @@ for the full model.
 |---------|-------------------|-------------|
 | `:changes` | `Workspace changes` | Show the ChangeLog (returns a `ChangeLog` object) |
 | `:dirty` | `Workspace changes dirtyMethods` | Per-class set of dirty selectors |
-| `:flush` | `Workspace flush` | Write every durable + flushable Tier 1 entry back to its source file |
-| `:flush Counter` | `Workspace flush: Counter` | Flush entries targeting one class |
-| `:flush #'new-class'` | `Workspace flush: #'new-class'` | Flush only entries of one kind |
-| `:flush #{ #file => "path" }` | `Workspace flush: #{ #file => "path" }` | Flush entries against one file |
-| `:flush-destructive` | `Workspace flushIncludingDestructive` | Flush all pending entries including Tier 2 (`remove-class` — file deletion); prompts `y/N` |
-| `:flush-destructive Counter` | `Workspace flush: Counter confirmDestructive: true` | Destructive flush scoped to one class; prompts `y/N` |
+| `:flush` | `flush` operation (as `Workspace flush`) | Write every durable + flushable Tier 1 entry back to its source file |
+| `:flush Counter` | `flush` operation, class scope | Flush entries targeting one class |
+| `:flush #'new-class'` | `flush` operation, kind scope (`new-class`, `remove-method`, `remove-class`, `rename-class`, `rename-method`) | Flush only entries of one kind |
+| `:flush #increment` | `flush` operation, selector scope | Flush entries for one method selector in every class |
+| `:flush Counter>>#increment` | `flush` operation, class + selector scope | Flush entries for one method of one class |
+| `:flush #{ #file => "path" }` | `flush` operation, file scope | Flush entries against one file |
+| `:flush-destructive` | `flush` operation with `confirm_destructive` | Flush all pending entries including Tier 2 (`remove-class` — file deletion); prompts `y/N` |
+| `:flush-destructive Counter` | `flush` operation, class scope, `confirm_destructive` | Destructive flush scoped to one class; prompts `y/N` |
 | `:remove-method Counter increment` | `Counter removeSelector: #increment` | Remove a method from a class (strips optional `#` from selector) |
 | `:remove-class Counter` | `Counter removeFromSystem` | Remove a class entirely (memory-only; prompts `y/N`). Flush separately to delete the file |
 | `:rename-class Counter Accumulator` | `Counter renameTo: #Accumulator` | Rename a class (memory-only; prompts `y/N`). Flush separately (`:flush-destructive`) to move the file and rewrite cross-file references |
@@ -806,7 +832,7 @@ Logging and debug control (`logLevel`, `enableDebug:`, ...) live on `Logger`, no
 
 ```beamtalk
 > Beamtalk version
-0.6.0
+0.7.0
 
 > Beamtalk allClasses
 #(Integer, String, Array, ...)
@@ -987,7 +1013,7 @@ ok
 
 Beamtalk includes an MCP (Model Context Protocol) server that gives AI coding agents structured access to the live workspace. The MCP tools connect via the same WebSocket protocol as the REPL and VS Code extension — the agent interacts with the same running system.
 
-The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
+The server binary is `beamtalk-mcp` (generated projects get an `.mcp.json` that runs `beamtalk-mcp --start`, which starts a workspace if none is running, with the `beamtalk` beside `beamtalk-mcp` in the same install, falling back to the one on `PATH` only when there is none). Tool names use underscores, exactly as listed below; `beamtalk-surface-drift` fails CI if this table and the server's tool list disagree.
 
 **Which workspace it attaches to (BT-5080).** `beamtalk-mcp` attaches only to the running workspace of the current project; it never silently attaches to another project's. With no flag and no running workspace for this project, startup fails; if other projects' workspaces are running, the error names them and says to pick one with `--workspace-id <id>`, give a port with `--port`, or start this project's with `--start`. An explicit `--workspace-id` that is not running is an error and never falls back to a different workspace. Tool output shows which workspace a call touched: `describe` starts with a `Workspace: <id>` line, and `flush`, `remove_class` and `rename_class` end with one (`Workspace: (explicit --port)` when the server was given `--port`).
 
@@ -995,7 +1021,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 
 | MCP Tool | Description |
 |----------|-------------|
-| `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values) |
+| `evaluate` | Run any Beamtalk expression in the workspace (optional `timeout_secs` overrides the default 30 s; `BEAMTALK_MCP_EVAL_TIMEOUT` env var sets the server-wide default; `trace=true` returns per-statement step values). A request is at most 1 MiB; a bigger one is refused, unsent, with a "Request too large" error naming the limit (BT-5780, [REPL protocol § Transport](repl-protocol.md#transport)) |
 | `complete` | Autocompletion suggestions for partial input |
 | `interrupt` | Cancel a running evaluation |
 | `inspect` | Inspect a running actor's state by PID |
@@ -1008,7 +1034,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `list_packages` | List loaded packages with versions, class counts and dependencies |
 | `package_classes` | List the classes belonging to a named package |
 | `docs` | Query class/method documentation (`class`, or `erlang_module` for Erlang FFI, plus optional selector) |
-| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive) |
+| `test` | Run tests (all, by `class`, or by `file`; `class` and `file` are mutually exclusive). Returns the run as `structuredContent` (`duration`, `total`, `passed`, `failed`, `skipped`, `tests`), with an `outputSchema`. A `file` with no loaded `TestCase` class is an error |
 | `lint` | Style and redundancy lint of a file or directory (`path`, `warnings_as_errors`) |
 | `search_examples` | Search the bundled example corpus (offline) |
 | `search_classes` | Search class names and documentation (offline) |
@@ -1018,7 +1044,7 @@ Path arguments of `lint`, `diagnostic_summary`, `load_file`, `load_project`, `te
 | `nodes` | List connected BEAM nodes with their shape-skew counts |
 | `save_method` | Durable live patch (ADR 0082): wraps `aClass compile: #sel source: body`; logs a durable ChangeEntry |
 | `try_method` | Ephemeral spike (ADR 0082): wraps `aClass tryCompile: #sel source: body`; logs an ephemeral ChangeEntry (not flushable — pruned on workspace restart or via `Workspace changes clear`) |
-| `save_class` | Create a new class file (ADR 0082): wraps `Workspace newClass: source at: path`; logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
+| `save_class` | Create a new class file (ADR 0082): sends the `save-class` op (`Workspace newClass: source at: path` semantics); logs a `kind: #'new-class'` ChangeEntry (flush writes the file to disk) |
 | `remove_method` | Remove a method from a class (ADR 0112): wraps `Behaviour>>removeSelector:` with optional `if_absent` fallback |
 | `remove_class` | Remove a class entirely (ADR 0113): wraps `removeFromSystem`, returns the resulting `remove-class` ChangeEntry |
 | `rename_class` | Rename a class in the running system (ADR 0114): wraps `renameTo:`, auto-rewriting in-project cross-file references |
@@ -1143,7 +1169,6 @@ beamtalk test              # Auto parallelism (default)
 beamtalk test --jobs 4     # Up to 4 classes concurrently
 beamtalk test -j 1         # Sequential (backward-compatible)
 beamtalk test --raw-mfa    # Every stack frame per failure (hidden ones too), raw module:function/arity beside each name
-# `--full-traces` still works but is deprecated: it is a hidden alias of `--raw-mfa`
 ```
 
 From code: `TestRunner runAll: 0` (auto), `TestRunner runAll: 4` (bounded), `TestRunner runAll` (sequential).

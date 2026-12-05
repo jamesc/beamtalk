@@ -36,10 +36,10 @@ use crate::source_analysis::Span;
 /// inside a block, a cascade, a destructuring,
 /// a `match:` or an interpolation.
 ///
-/// ADR 0131 Phase 2d (BT-3795): the value of a method-body field or
-/// class-variable write `self.f := V` is a site too, and so are its operands
-/// (`self.n := (xs collect: [...]) size`): the actor field-write arms and the
-/// class method's class-variable write splice the producer's prelude before
+/// ADR 0131 Phase 2d (BT-3795): the value of a method-body field
+/// write `self.f := V` is a site too, and so are its operands
+/// (`self.n := (xs collect: [...]) size`): the actor field-write arms
+/// splice the producer's prelude before
 /// the write. Not the value of a `^self.f := V`, nor of a write inside a block.
 ///
 /// The Phase 0 allow-set check and codegen's producer both read this, so a
@@ -475,15 +475,14 @@ fn operand_sites_of_statement(stmt: &Expression, construct_operands: bool) -> Ve
         {
             site(value, &mut out);
         }
-        // ADR 0131 Phase 2d (BT-3795): the value of a method-body field or
-        // class-variable write `self.f := V`. Its three consumers (the actor
-        // `FieldAssignment`/`FieldAssignmentControlFlow` arms and the class
-        // method's `class_method_prelude_producer`) sequence `V` through
+        // ADR 0131 Phase 2d (BT-3795): the value of a method-body field
+        // write `self.f := V`. Its consumers (the actor
+        // `FieldAssignment`/`FieldAssignmentControlFlow` arms) sequence `V` through
         // `threaded_expression` before the write. ADR 0131 Phase 3b (BT-3817):
         // also a statement of a loop, fold or arm frame body
         // (`construct_operands`): the frame's field-write lowering
-        // (`lower_field_assignment_bind`, the class-variable write's
-        // `thread_ahead`) splices the value's prelude ahead of the write too.
+        // (`lower_field_assignment_bind`) splices the value's prelude ahead of
+        // the write too.
         Expression::Assignment { target, value, .. } if is_self_field_target(target) => {
             site(value, &mut out);
         }
@@ -529,9 +528,9 @@ pub fn ends_with_self_field_write(body: &[ExpressionStatement]) -> bool {
     )
 }
 
-/// Whether `target` is `self.<field>`, the target of a field or class-variable
-/// write: the one shape the field-write rules share (here, and codegen's
-/// `field_assignment_name` and `class_var_assignment_shape`).
+/// Whether `target` is `self.<field>`, the target of a field write: the one
+/// shape the field-write rules share (here, and codegen's
+/// `field_assignment_name`).
 #[must_use]
 pub fn is_self_field_target(target: &Expression) -> bool {
     matches!(

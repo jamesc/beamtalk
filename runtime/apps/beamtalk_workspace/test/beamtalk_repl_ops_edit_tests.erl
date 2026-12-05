@@ -1,0 +1,599 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_repl_ops_edit_tests).
+
+%%% **DDD Context:** REPL Session Context
+
+-moduledoc """
+The code-editing ops (BT-5203): `save-method`, `save-class`, `revert-method`,
+`reload-file`.
+
+These are driven through `beamtalk_repl_ops:request/3`, the entry point
+LiveView and MCP use, so this is the one runtime test of "save this method":
+validation, install, ChangeLog recording and the structured error all happen
+here, once, for every surface that calls the op.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+edit_ops_test_() ->
+    {setup, fun setup/0, fun cleanup/1, [
+        {"save-method installs a method the live image runs", fun save_method_installs/0},
+        {"save-method with side class patches the class-side method", fun save_method_class_side/0},
+        {"save-method rejects an unrecognised side", fun save_method_bad_side/0},
+        {"save-method takes quotes, braces and backslashes as a value",
+            fun save_method_special_characters/0},
+        {"save-method stamps the ChangeLog entry with the given author",
+            fun save_method_records_author/0},
+        {"save-method reports a ChangeLog append failure as a warning",
+            fun save_method_reports_changelog_warning/0},
+        {"save-class stamps the ChangeLog entry with the given author",
+            fun save_class_records_author/0},
+        {"save-class rejects a bad author_kind and leaves the caller unstamped",
+            fun save_class_bad_author_kind/0},
+        {"every save op caps an over-long author at 256 bytes", fun every_save_op_caps_author/0},
+        {"every save op cuts a long multi-byte author on a character boundary",
+            fun every_save_op_cuts_author_on_character_boundary/0},
+        {"every save op refuses a non-String author",
+            fun every_save_op_refuses_non_string_author/0},
+        {"every save op reads a null author as absent",
+            fun every_save_op_reads_null_author_as_absent/0},
+        {"save-method on an unknown class is a structured error", fun save_method_unknown_class/0},
+        {"save-method rejects a bad author_kind", fun save_method_bad_author_kind/0},
+        {"each op names the missing param in a structured error", fun missing_params/0},
+        {"revert-method answers what the revert chokepoint answers", fun revert_undoes_save/0},
+        {"revert-method with nothing to revert is a structured error",
+            fun revert_nothing_to_revert/0},
+        {"save-class refuses a path outside the project", fun save_class_bad_path/0},
+        {"reload-file reloads a file's classes", fun reload_file_reloads/0},
+        {"save-class returns no warnings key when the ChangeLog append is clean",
+            fun save_class_clean_has_no_warnings/0},
+        {"collect_changelog_warnings returns the queue and cleans up after a raise",
+            fun collect_changelog_warnings_returns_queued_and_cleans_up/0},
+        {"revert-method rejects an unrecognised side", fun revert_bad_side/0},
+        {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
+        {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
+        {"reload-file refuses a symlink out of the project",
+            fun reload_file_refuses_symlink_out_of_project/0}
+    ]}.
+
+setup() ->
+    beamtalk_test_boot:compiler(),
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_test_wait:class('Object'),
+    {WorkspaceId, Tmp, OldHome} = beamtalk_test_fs:changelog_workspace(),
+    {ok, ClogPid} = beamtalk_workspace_changelog:start_link(#{workspace_id => WorkspaceId}),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    {ok, MetaPid} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => WorkspaceId,
+        project_path => list_to_binary(Tmp),
+        created_at => erlang:system_time(second),
+        mode => run
+    }),
+    case whereis(beamtalk_workspace_signature_store) of
+        undefined -> {ok, _} = beamtalk_workspace_signature_store:start_link();
+        _ -> ok
+    end,
+    #{clog => ClogPid, meta => MetaPid, tmp => Tmp, old_home => OldHome}.
+
+cleanup(#{clog := ClogPid, meta := MetaPid, tmp := Tmp, old_home := OldHome}) ->
+    _ = application:stop(beamtalk_compiler),
+    beamtalk_test_proc:shutdown(MetaPid),
+    beamtalk_test_proc:shutdown(ClogPid),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_signature_store),
+    beamtalk_test_fs:restore_home(OldHome),
+    _ = file:del_dir_r(Tmp),
+    ok.
+
+%%% Helpers
+
+request(Op, Params) ->
+    beamtalk_repl_ops:request(Op, Params, self()).
+
+%% Define `Name` (an `Object subclass:` with `v => 1`) and record its source, the
+%% way `Workspace load:` does for a file-backed class.
+define_class(Name) ->
+    Source = iolist_to_binary(["Value subclass: ", Name, "\n  v => 1"]),
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(Source), beamtalk_repl_state:new(undefined, 0)
+    ),
+    ok = beamtalk_workspace_meta:set_class_source(Name, Source),
+    ok.
+
+%% The value `Name new v` answers right now.
+current_v(Name) ->
+    Code = binary_to_list(iolist_to_binary([Name, " new v"])),
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new(undefined, 0)),
+    Value.
+
+%% The value `Name motto` (a class-side send) answers right now.
+class_motto(Name) ->
+    Code = binary_to_list(iolist_to_binary([Name, " motto"])),
+    {ok, Value, _, _, _} = beamtalk_repl_eval:do_eval(Code, beamtalk_repl_state:new(undefined, 0)),
+    Value.
+
+%%% Tests
+
+save_method_installs() ->
+    define_class(<<"EditOpsInstall">>),
+    ?assertEqual(1, current_v(<<"EditOpsInstall">>)),
+    ?assertEqual(
+        {value, #{<<"class">> => <<"EditOpsInstall">>, <<"selector">> => <<"v">>}},
+        request(<<"save-method">>, #{
+            <<"class">> => <<"EditOpsInstall">>,
+            <<"selector">> => <<"v">>,
+            <<"source">> => <<"2">>
+        })
+    ),
+    ?assertEqual(2, current_v(<<"EditOpsInstall">>)).
+
+%% BT-5421: the IDE saves a class-side method as its full definition with
+%% `side => class`. It used to compile onto the instance side, leaving the
+%% class-side method unchanged.
+save_method_class_side() ->
+    Name = <<"EditOpsClassSide">>,
+    Source = <<"Value subclass: EditOpsClassSide\n  class motto => 1">>,
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(Source), beamtalk_repl_state:new(undefined, 0)
+    ),
+    ok = beamtalk_workspace_meta:set_class_source(Name, Source),
+    ?assertEqual(1, class_motto(Name)),
+    ?assertEqual(
+        {value, #{<<"class">> => Name, <<"selector">> => <<"motto">>}},
+        request(<<"save-method">>, #{
+            <<"class">> => Name,
+            <<"selector">> => <<"motto">>,
+            <<"source">> => <<"class motto => 2">>,
+            <<"side">> => <<"class">>
+        })
+    ),
+    ?assertEqual(2, class_motto(Name)),
+    %% Without the side, a `class` header is refused rather than installed on
+    %% the instance side.
+    ?assertMatch(
+        {error, #beamtalk_error{}},
+        request(<<"save-method">>, #{
+            <<"class">> => Name,
+            <<"selector">> => <<"motto">>,
+            <<"source">> => <<"class motto => 3">>
+        })
+    ),
+    ?assertEqual(2, class_motto(Name)).
+
+save_method_bad_side() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"save-method">>, #{
+                <<"class">> => <<"C">>,
+                <<"selector">> => <<"v">>,
+                <<"source">> => <<"1">>,
+                <<"side">> => Side
+            })
+        )
+     || Side <- [<<"Class">>, <<>>, <<"meta">>]
+    ].
+
+save_method_special_characters() ->
+    %% The body rides as a value, so nothing in it needs escaping: a quote, a
+    %% brace and a backslash in a leading comment reach the compiler untouched.
+    define_class(<<"EditOpsSpecial">>),
+    Body = <<"// he said \"hi\" {x} \\ end\nv => 5">>,
+    ?assertMatch(
+        {value, #{<<"class">> := <<"EditOpsSpecial">>}},
+        request(<<"save-method">>, #{
+            <<"class">> => <<"EditOpsSpecial">>,
+            <<"selector">> => <<"v">>,
+            <<"source">> => Body
+        })
+    ),
+    ?assertEqual(5, current_v(<<"EditOpsSpecial">>)).
+
+save_method_records_author() ->
+    %% Without author params the entry is a human REPL patch; with them it
+    %% carries the caller's kind, the way LiveView / MCP identify themselves.
+    define_class(<<"EditOpsAuthor">>),
+    {value, _} = request(<<"save-method">>, #{
+        <<"class">> => <<"EditOpsAuthor">>,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"3">>,
+        <<"author">> => <<"mcp">>,
+        <<"author_kind">> => <<"agent">>
+    }),
+    {value, _} = request(<<"save-method">>, #{
+        <<"class">> => <<"EditOpsAuthor">>,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"4">>
+    }),
+    Kinds = [
+        beamtalk_workspace_changelog:entry_author_kind(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= <<"EditOpsAuthor">>
+    ],
+    ?assertEqual([agent, human], lists:sort(Kinds)).
+
+%% BT-5206: a ChangeLog append that fails for a patch that is already live is
+%% returned as `warnings`, as `save-class` does, instead of being dropped. The
+%% ChangeLog server is unregistered for the call, so the append exits `noproc`.
+save_method_reports_changelog_warning() ->
+    define_class(<<"EditOpsClogWarn">>),
+    Clog = whereis(beamtalk_workspace_changelog),
+    true = erlang:unregister(beamtalk_workspace_changelog),
+    try
+        {value, Value} = request(<<"save-method">>, #{
+            <<"class">> => <<"EditOpsClogWarn">>,
+            <<"selector">> => <<"v">>,
+            <<"source">> => <<"5">>
+        }),
+        ?assertMatch(
+            #{<<"class">> := <<"EditOpsClogWarn">>, <<"warnings">> := [_ | _]},
+            Value
+        ),
+        [Warning | _] = maps:get(<<"warnings">>, Value),
+        ?assertMatch(<<"The change is live", _/binary>>, Warning),
+        %% The patch itself is live, and the process is left unmarked.
+        ?assertEqual(5, current_v(<<"EditOpsClogWarn">>)),
+        ?assertEqual(undefined, erlang:get('$beamtalk_changelog_eval'))
+    after
+        true = erlang:register(beamtalk_workspace_changelog, Clog)
+    end.
+
+%% BT-5206: MCP stamps its saves `agent` (ADR 0082); `save-class` takes the same
+%% `author` / `author_kind` params as `save-method`, so a new class is recorded
+%% as the agent's too, and the stamp does not leak onto the calling process.
+save_class_records_author() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    Path = filename:join(Project, <<"EditOpsAuthorNew.bt">>),
+    {value, _} = request(<<"save-class">>, #{
+        <<"source">> => <<"Value subclass: EditOpsAuthorNew">>,
+        <<"path">> => Path,
+        <<"author">> => <<"mcp:save_class">>,
+        <<"author_kind">> => <<"agent">>
+    }),
+    [Entry] = [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= <<"EditOpsAuthorNew">>
+    ],
+    ?assertEqual(agent, beamtalk_workspace_changelog:entry_author_kind(Entry)),
+    ?assertEqual(undefined, erlang:get('$beamtalk_author_kind')),
+    ?assertEqual(undefined, erlang:get('$beamtalk_author')),
+    %% Without the params the caller's own (human) author is recorded.
+    Path2 = filename:join(Project, <<"EditOpsHumanNew.bt">>),
+    {value, _} = request(<<"save-class">>, #{
+        <<"source">> => <<"Value subclass: EditOpsHumanNew">>,
+        <<"path">> => Path2
+    }),
+    [Human] = [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= <<"EditOpsHumanNew">>
+    ],
+    ?assertEqual(human, beamtalk_workspace_changelog:entry_author_kind(Human)).
+
+save_class_bad_author_kind() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"save-class">>, #{
+            <<"source">> => <<"Value subclass: EditOpsBadKind">>,
+            <<"path">> => filename:join(Project, <<"EditOpsBadKind.bt">>),
+            <<"author_kind">> => <<"robot">>
+        })
+    ).
+
+%% BT-5728: the audit author is client-supplied, so the op layer bounds it for
+%% every op that records a ChangeLog entry: the ones the op table says take
+%% `author` (the saves and the remove / rename refactors). `save_op_params/2`
+%% must know each of them, so a new authored op cannot skip this check.
+save_ops() ->
+    Ops = lists:sort([
+        Op
+     || #{op := Op, optional := Optional} <- beamtalk_repl_op_table:ops(),
+        lists:member(<<"author">>, Optional)
+    ]),
+    ?assertEqual(
+        [
+            <<"remove-class">>,
+            <<"remove-method">>,
+            <<"rename-class">>,
+            <<"rename-method">>,
+            <<"save-class">>,
+            <<"save-method">>
+        ],
+        Ops
+    ),
+    Ops.
+
+%% The authored ops whose entry this module's fixtures can read back: the
+%% saves. The remove / rename refactors need a running workspace, which
+%% `beamtalk_repl_ops_refactor_tests` sets up; here every authored op is checked
+%% for refusing a bad author, which happens before anything runs, so each is
+%% shown to read its author through the same `author/2` that caps it.
+recorded_ops() ->
+    [Op || <<"save-", _/binary>> = Op <- save_ops()].
+
+%% Params for one `Op` whose ChangeLog entry is recorded against class `Name`.
+save_op_params(<<"save-method">>, Name) ->
+    define_class(Name),
+    #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"source">> => <<"7">>};
+save_op_params(<<"remove-method">>, Name) ->
+    #{<<"class">> => Name, <<"selector">> => <<"v">>};
+save_op_params(<<"remove-class">>, Name) ->
+    #{<<"class">> => Name};
+save_op_params(<<"rename-method">>, Name) ->
+    #{<<"class">> => Name, <<"selector">> => <<"v">>, <<"new_selector">> => <<"w">>};
+save_op_params(<<"rename-class">>, Name) ->
+    #{<<"class">> => Name, <<"new_name">> => <<Name/binary, "Renamed">>};
+save_op_params(<<"save-class">>, Name) ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    #{
+        <<"source">> => <<"Value subclass: ", Name/binary>>,
+        <<"path">> => filename:join(Project, <<Name/binary, ".bt">>)
+    }.
+
+%% A per-op class name, so each op's entry is found on its own.
+save_op_class(Prefix, Op) ->
+    Suffix = binary:replace(Op, <<"-">>, <<>>),
+    <<Prefix/binary, Suffix/binary>>.
+
+%% The authors of the entries recorded against `Class` (or, for a class
+%% rename, its new name, which starts with `Class`).
+recorded_authors(Class) ->
+    Size = byte_size(Class),
+    [
+        beamtalk_workspace_changelog:entry_author(E)
+     || E <- beamtalk_workspace_changelog:entries(),
+        binary:longest_common_prefix([beamtalk_workspace_changelog:entry_class(E), Class]) =:=
+            Size
+    ].
+
+every_save_op_caps_author() ->
+    Long = binary:copy(<<"a">>, 1000),
+    lists:foreach(
+        fun(Op) ->
+            Class = save_op_class(<<"EditOpsCap">>, Op),
+            Params = save_op_params(Op, Class),
+            ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
+            ?assertEqual({Op, [binary:part(Long, 0, 256)]}, {Op, recorded_authors(Class)})
+        end,
+        recorded_ops()
+    ).
+
+every_save_op_cuts_author_on_character_boundary() ->
+    %% "é" is two bytes, so byte 256 falls inside the 129th character.
+    Long = <<"x", (binary:copy(<<"é"/utf8>>, 200))/binary>>,
+    lists:foreach(
+        fun(Op) ->
+            Class = save_op_class(<<"EditOpsCut">>, Op),
+            Params = save_op_params(Op, Class),
+            ?assertMatch({value, _}, request(Op, Params#{<<"author">> => Long})),
+            [Author] = recorded_authors(Class),
+            ?assertEqual(255, byte_size(Author)),
+            ?assertEqual(<<"x", (binary:copy(<<"é"/utf8>>, 127))/binary>>, Author)
+        end,
+        recorded_ops()
+    ).
+
+%% JSON `null` reads as absent, as an empty author does: the caller's own.
+every_save_op_reads_null_author_as_absent() ->
+    lists:foreach(
+        fun(Op) ->
+            Class = save_op_class(<<"EditOpsNull">>, Op),
+            Params = save_op_params(Op, Class),
+            ?assertMatch(
+                {value, _},
+                request(Op, Params#{<<"author">> => null, <<"author_kind">> => null})
+            ),
+            ?assertEqual({Op, [<<"repl">>]}, {Op, recorded_authors(Class)})
+        end,
+        recorded_ops()
+    ).
+
+every_save_op_refuses_non_string_author() ->
+    lists:foreach(
+        fun(Op) ->
+            lists:foreach(
+                fun({Tag, Bad}) ->
+                    Class = save_op_class(<<"EditOpsBad", Tag/binary>>, Op),
+                    Params = save_op_params(Op, Class),
+                    ?assertMatch(
+                        {error, #beamtalk_error{kind = invalid_argument}},
+                        request(Op, Params#{<<"author">> => Bad})
+                    ),
+                    ?assertEqual({Op, []}, {Op, recorded_authors(Class)})
+                end,
+                [{<<"Int">>, 42}, {<<"Utf">>, <<255, 254>>}]
+            )
+        end,
+        save_ops()
+    ).
+
+save_method_unknown_class() ->
+    Result = request(<<"save-method">>, #{
+        <<"class">> => <<"EditOpsNoSuchClass">>,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"1">>
+    }),
+    ?assertMatch({error, #beamtalk_error{}}, Result).
+
+save_method_bad_author_kind() ->
+    define_class(<<"EditOpsKind">>),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"save-method">>, #{
+            <<"class">> => <<"EditOpsKind">>,
+            <<"selector">> => <<"v">>,
+            <<"source">> => <<"3">>,
+            <<"author_kind">> => <<"robot">>
+        })
+    ),
+    %% Refused before any install: the method is unchanged.
+    ?assertEqual(1, current_v(<<"EditOpsKind">>)).
+
+missing_params() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}}, request(Op, Params)
+        )
+     || {Op, Params} <- [
+            {<<"save-method">>, #{<<"class">> => <<"C">>, <<"selector">> => <<"v">>}},
+            {<<"save-method">>, #{
+                <<"class">> => <<>>, <<"selector">> => <<"v">>, <<"source">> => <<"1">>
+            }},
+            {<<"save-class">>, #{<<"source">> => <<"Object subclass: Foo">>}},
+            {<<"revert-method">>, #{<<"class">> => <<"C">>}},
+            {<<"reload-file">>, #{}}
+        ]
+    ],
+    {error, Err} = request(<<"save-class">>, #{<<"source">> => <<"Object subclass: Foo">>}),
+    ?assertNotEqual(nomatch, binary:match(element(2, Err#beamtalk_error.message), <<"path">>)).
+
+revert_undoes_save() ->
+    %% The op reaches the revert chokepoint for the entry `save-method` just
+    %% logged. A class defined from a string has no recoverable prior body in
+    %% this harness, so the chokepoint answers `revert_not_possible`; the op must
+    %% hand back that same structured error, side included. A successful revert
+    %% needs a flushed project file and is covered by the repl-protocol e2e
+    %% (`Workspace changes revert:`), which shares this chokepoint.
+    define_class(<<"EditOpsRevert">>),
+    {value, _} = request(<<"save-method">>, #{
+        <<"class">> => <<"EditOpsRevert">>,
+        <<"selector">> => <<"v">>,
+        <<"source">> => <<"9">>
+    }),
+    Direct = beamtalk_workspace_interface_primitives:revert_method(
+        <<"EditOpsRevert">>, <<"v">>, <<"instance">>
+    ),
+    ?assertMatch({error, #beamtalk_error{kind = revert_not_possible}}, Direct),
+    ?assertEqual(
+        Direct,
+        request(<<"revert-method">>, #{
+            <<"class">> => <<"EditOpsRevert">>,
+            <<"selector">> => <<"v">>,
+            <<"side">> => <<"instance">>
+        })
+    ).
+
+revert_nothing_to_revert() ->
+    ?assertMatch(
+        {error, #beamtalk_error{}},
+        request(<<"revert-method">>, #{
+            <<"class">> => <<"EditOpsNeverSaved">>, <<"selector">> => <<"v">>
+        })
+    ).
+
+save_class_bad_path() ->
+    %% The loader's own validation answers: a path outside the project tree is
+    %% refused with a structured error and nothing is created.
+    Result = request(<<"save-class">>, #{
+        <<"source">> => <<"Object subclass: EditOpsOutside">>,
+        <<"path">> => <<"../outside/EditOpsOutside.bt">>
+    }),
+    ?assertMatch({error, #beamtalk_error{}}, Result).
+
+%% BT-5727: the path is relative to the project root, the form git-status
+%% reports, never to the node's cwd (the project here is a temp directory the
+%% node does not run in).
+reload_file_reloads() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    {ok, Cwd} = file:get_cwd(),
+    ?assertNotEqual(filename:absname(Project), list_to_binary(Cwd)),
+    File = filename:join([Project, "src", "edit_ops_reload_tmp.bt"]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, <<"Value subclass: EditOpsReloaded\n  v => 11\n">>),
+    try
+        ?assertEqual(
+            {value, #{<<"classes">> => [<<"EditOpsReloaded">>]}},
+            request(<<"reload-file">>, #{<<"path">> => <<"src/edit_ops_reload_tmp.bt">>})
+        ),
+        ?assertEqual(11, current_v(<<"EditOpsReloaded">>))
+    after
+        _ = file:delete(File)
+    end.
+
+%% BT-5727: a symlink inside the project that leads outside it cannot carry a
+%% reload out of the project.
+reload_file_refuses_symlink_out_of_project() ->
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    Outside = beamtalk_test_fs:tmp_dir("bt5727_reload_outside"),
+    ok = file:write_file(
+        filename:join(Outside, "Escaped.bt"), <<"Value subclass: EditOpsEscaped\n  v => 1\n">>
+    ),
+    Link = filename:join(Project, "escape"),
+    try
+        case file:make_symlink(Outside, Link) of
+            ok ->
+                ?assertMatch(
+                    {error, #beamtalk_error{kind = invalid_argument}},
+                    request(<<"reload-file">>, #{<<"path">> => <<"escape/Escaped.bt">>})
+                );
+            {error, _} ->
+                %% No symlink privilege (Windows without developer mode).
+                ok
+        end
+    after
+        _ = file:delete(Link),
+        _ = file:del_dir_r(Outside)
+    end.
+
+reload_file_missing() ->
+    ?assertMatch(
+        {error, #beamtalk_error{}},
+        request(<<"reload-file">>, #{<<"path">> => <<"no/such/file.bt">>})
+    ).
+
+revert_bad_side() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"revert-method">>, #{
+                <<"class">> => <<"C">>, <<"selector">> => <<"v">>, <<"side">> => Side
+            })
+        )
+     || Side <- [<<"Instance">>, <<>>, <<"meta">>]
+    ].
+
+reload_file_bad_paths() ->
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"reload-file">>, #{<<"path">> => Path})
+        )
+     || Path <- [<<"/etc/passwd">>, <<"../x.bt">>, <<"src/../../x.bt">>, <<"src/Counter.erl">>]
+    ].
+
+save_class_clean_has_no_warnings() ->
+    %% A clean create replies with the path alone: no `warnings` key.
+    {ok, #{project_path := Project}} = beamtalk_workspace_meta:get_metadata(),
+    Path = filename:join(Project, <<"EditOpsWarn.bt">>),
+    ?assertEqual(
+        {value, #{<<"path">> => Path}},
+        request(<<"save-class">>, #{
+            <<"source">> => <<"Value subclass: EditOpsWarn">>,
+            <<"path">> => Path
+        })
+    ),
+    %% A refused create leaves the process unmarked as collecting.
+    {error, _} = request(<<"save-class">>, #{
+        <<"source">> => <<"Value subclass: EditOpsWarn2">>,
+        <<"path">> => <<"../outside/EditOpsWarn2.bt">>
+    }),
+    ?assertEqual(undefined, erlang:get('$beamtalk_changelog_eval')).
+
+collect_changelog_warnings_returns_queued_and_cleans_up() ->
+    ?assertEqual(
+        {done, [<<"w1">>, <<"w2">>]},
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            ok = beamtalk_refactor_support:note_changelog_result({warning, <<"w1">>}),
+            ok = beamtalk_refactor_support:note_changelog_result({warning, <<"w2">>}),
+            done
+        end)
+    ),
+    ?assertError(
+        boom,
+        beamtalk_refactor_support:collect_changelog_warnings(fun() -> erlang:error(boom) end)
+    ),
+    ?assertEqual(undefined, erlang:get('$beamtalk_changelog_eval')).

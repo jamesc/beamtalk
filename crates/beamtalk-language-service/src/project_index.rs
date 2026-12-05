@@ -21,7 +21,7 @@
 
 use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
 use beamtalk_core::semantic_analysis::{
-    AliasInfo, AliasRegistry, ClassHierarchy, ProtocolInfo, ProtocolRegistry, SemanticError,
+    AliasInfo, AliasRegistry, ClassHierarchy, ProtocolInfo, ProtocolRegistry,
 };
 use beamtalk_core::source_analysis::{Diagnostic, lex_with_eof, parse};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -49,7 +49,7 @@ pub(crate) fn build_hierarchy_with_trait_origins(
     module: &beamtalk_core::ast::Module,
     current_package: Option<&str>,
     external_protocols: impl FnOnce() -> HashMap<EcoString, beamtalk_core::ast::ProtocolDefinition>,
-) -> (Result<ClassHierarchy, SemanticError>, Vec<Diagnostic>) {
+) -> (ClassHierarchy, Vec<Diagnostic>) {
     use beamtalk_core::semantic_analysis::trait_expansion;
 
     if !module.classes.iter().any(|c| !c.uses.is_empty()) {
@@ -61,12 +61,9 @@ pub(crate) fn build_hierarchy_with_trait_origins(
         &external_protocols(),
         trait_expansion::known_package(current_package),
     );
-    let (result, diags) = ClassHierarchy::build(&expanded);
-    let result = result.map(|mut hierarchy| {
-        trait_expansion::apply_origins(&mut hierarchy, &origins);
-        hierarchy
-    });
-    (result, diags)
+    let (mut hierarchy, diags) = ClassHierarchy::build(&expanded);
+    trait_expansion::apply_origins(&mut hierarchy, &origins);
+    (hierarchy, diags)
 }
 
 // `CURRENT_PROJECT_PACKAGE_MARKER` — the package stamp used for a same-project
@@ -155,7 +152,6 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
         name,
         type_params,
         type_param_bounds,
-        extending,
         methods,
         class_methods,
         provided,
@@ -165,11 +161,75 @@ fn protocol_eq_ignoring_span(a: &ProtocolInfo, b: &ProtocolInfo) -> bool {
     *name == b.name
         && *type_params == b.type_params
         && *type_param_bounds == b.type_param_bounds
-        && *extending == b.extending
         && *methods == b.methods
         && *class_methods == b.class_methods
         && *provided == b.provided
         && *package == b.package
+}
+
+/// What [`ProjectIndex::file_interface_name_changes`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct InterfaceNameChanges {
+    /// A name the baseline lacks appeared.
+    pub added: bool,
+    /// A name the baseline has disappeared.
+    pub removed: bool,
+}
+
+/// The kinds of name [`interface_names`] collects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum NameKind {
+    Class,
+    Selector,
+    ClassSelector,
+    Alias,
+    Protocol,
+    ProtocolSelector,
+    ProtocolClassSelector,
+}
+
+/// Every name an interface exports, as `(kind, owner, name)`; `owner` is the
+/// class or protocol a selector belongs to, empty otherwise.
+fn interface_names<'a>(
+    classes: impl Iterator<Item = &'a beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
+    aliases: impl Iterator<Item = &'a EcoString>,
+    protocols: impl Iterator<Item = &'a ProtocolInfo>,
+) -> HashSet<(NameKind, &'a str, &'a str)> {
+    let mut names = HashSet::new();
+    for class in classes {
+        names.insert((NameKind::Class, "", class.name.as_str()));
+        for m in &class.methods {
+            names.insert((NameKind::Selector, class.name.as_str(), m.selector.as_str()));
+        }
+        for m in &class.class_methods {
+            names.insert((
+                NameKind::ClassSelector,
+                class.name.as_str(),
+                m.selector.as_str(),
+            ));
+        }
+    }
+    for alias in aliases {
+        names.insert((NameKind::Alias, "", alias.as_str()));
+    }
+    for protocol in protocols {
+        names.insert((NameKind::Protocol, "", protocol.name.as_str()));
+        for m in &protocol.methods {
+            names.insert((
+                NameKind::ProtocolSelector,
+                protocol.name.as_str(),
+                m.selector.as_str(),
+            ));
+        }
+        for m in &protocol.class_methods {
+            names.insert((
+                NameKind::ProtocolClassSelector,
+                protocol.name.as_str(),
+                m.selector.as_str(),
+            ));
+        }
+    }
+    names
 }
 
 /// Cross-file project index holding a merged class hierarchy.
@@ -215,7 +275,7 @@ pub struct ProjectIndex {
     /// (`trait_expansion::is_carried_protocol`) declared in that
     /// file — the trait-flattening counterpart to `file_protocols` (ADR 0127
     /// §10a; BT-3591). `ProtocolInfo` above carries name/signature metadata
-    /// only, enough for `extending:`/conformance resolution; flattening a
+    /// only, enough for conformance resolution; flattening a
     /// cross-file `uses:` needs the provided methods' actual bodies, which
     /// only live here. Feeds [`Self::cross_file_protocol_defs_for`].
     file_protocol_defs: HashMap<Utf8PathBuf, Vec<beamtalk_core::ast::ProtocolDefinition>>,
@@ -305,17 +365,9 @@ impl ProjectIndex {
     /// Each `(path, source)` pair is parsed and its class definitions are
     /// merged into the project-wide hierarchy.
     ///
-    /// Returns `(Result<Self, SemanticError>, Vec<Diagnostic>)` following the
-    /// project convention for fallible operations, even though in practice
-    /// `ClassHierarchy::build` is infallible and will always return `Ok`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SemanticError`] if `ClassHierarchy::build` fails for any
-    /// stdlib source file (cannot happen in practice).
-    pub fn with_stdlib(
-        stdlib_sources: &[(Utf8PathBuf, String)],
-    ) -> (Result<Self, SemanticError>, Vec<Diagnostic>) {
+    /// Returns `(Self, Vec<Diagnostic>)`: hierarchy construction is
+    /// infallible, so problems are reported only as diagnostics.
+    pub fn with_stdlib(stdlib_sources: &[(Utf8PathBuf, String)]) -> (Self, Vec<Diagnostic>) {
         let mut index = Self::new();
         let mut all_diagnostics = Vec::new();
         // Parse every file first so a trait declared in one stdlib file can
@@ -338,15 +390,11 @@ impl ProjectIndex {
             .map(|p| (p.name.name.clone(), p.clone()))
             .collect();
         for (path, module) in parsed {
-            let (file_hierarchy_result, hierarchy_diags) =
+            let (mut file_hierarchy, hierarchy_diags) =
                 build_hierarchy_with_trait_origins(&module, Some(STDLIB_PACKAGE_MARKER), || {
                     stdlib_protocols.clone()
                 });
             all_diagnostics.extend(hierarchy_diags);
-            let mut file_hierarchy = match file_hierarchy_result {
-                Ok(h) => h,
-                Err(e) => return (Err(e), all_diagnostics),
-            };
 
             // Register protocol definitions as synthetic class entries
             file_hierarchy.register_protocol_classes(&module);
@@ -385,8 +433,8 @@ impl ProjectIndex {
             }
 
             // Track stdlib `Protocol define: ...` declarations too,
-            // so a stdlib-defined protocol resolves cross-file (`extending:`/
-            // conformance checks) the same as any project-file protocol —
+            // so a stdlib-defined protocol resolves cross-file (conformance
+            // checks) the same as any project-file protocol —
             // mirrors the alias tracking immediately above.
             let protocol_infos = ProtocolRegistry::extract_protocol_infos(&module);
             if !protocol_infos.is_empty() {
@@ -409,7 +457,7 @@ impl ProjectIndex {
             index.update_file_protocol_uses(path.clone(), &module);
         }
         index.rebuild_alias_registry();
-        (Ok(index), all_diagnostics)
+        (index, all_diagnostics)
     }
 
     /// Returns the merged class hierarchy across all files.
@@ -926,6 +974,37 @@ impl ProjectIndex {
                 .all(|(a, b)| protocol_eq_ignoring_span(a, b))
     }
 
+    /// Which names `file`'s current interface gained and lost relative to
+    /// `baseline` (BT-5731): classes, type aliases, protocols, and the
+    /// instance- and class-side selectors of its classes and protocols.
+    /// Nothing else (superclasses, signatures, state) counts. `None`, or a
+    /// file that is not indexed, counts as exporting nothing.
+    #[must_use]
+    pub fn file_interface_name_changes(
+        &self,
+        file: &Utf8PathBuf,
+        baseline: Option<&FileInterface>,
+    ) -> InterfaceNameChanges {
+        let empty = FileInterface::default();
+        let base = baseline.unwrap_or(&empty);
+        let now = self.interface_view(file).map_or_else(HashSet::new, |view| {
+            interface_names(
+                view.classes.iter().copied(),
+                view.aliases.iter().map(|(name, ..)| *name),
+                view.protocols.iter().copied(),
+            )
+        });
+        let before = interface_names(
+            base.classes.iter(),
+            base.aliases.iter().map(|(name, ..)| name),
+            base.protocols.iter(),
+        );
+        InterfaceNameChanges {
+            added: now.iter().any(|n| !before.contains(n)),
+            removed: before.iter().any(|n| !now.contains(n)),
+        }
+    }
+
     /// The borrowed parts of `file`'s interface, sorted by name; shared by
     /// [`Self::file_interface`] and [`Self::file_interface_matches`].
     fn interface_view(&self, file: &Utf8PathBuf) -> Option<InterfaceView<'_>> {
@@ -1166,7 +1245,7 @@ impl ProjectIndex {
     /// `_build/deps/*/src/` dependency files), for seeding into
     /// `ProjectDiagnosticContext::pre_loaded_protocols` so a `Protocol
     /// define: Name ...` declared in a different project file or dependency
-    /// resolves during LSP diagnostics (`extending:`/conformance checks) the
+    /// resolves during LSP diagnostics (conformance checks) the
     /// same way `beamtalk build`/`beamtalk lint` already do. No
     /// package filtering — protocols have no `internal` modifier, so every
     /// declared protocol is exported project-wide (see [`Self::file_protocols`]'s
@@ -1369,8 +1448,7 @@ mod tests {
             Utf8PathBuf::from("stdlib/src/Counter.bt"),
             "Object subclass: Counter\n  increment => 1".to_string(),
         )];
-        let (index_result, _) = ProjectIndex::with_stdlib(&stdlib);
-        let index = index_result.unwrap();
+        let (index, _) = ProjectIndex::with_stdlib(&stdlib);
         assert!(index.hierarchy().has_class("Counter"));
         assert!(
             index
@@ -1386,7 +1464,7 @@ mod tests {
 
         let tokens = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
 
         assert!(index.hierarchy().has_class("Foo"));
@@ -1404,14 +1482,14 @@ mod tests {
         // First version defines Foo
         let tokens = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         assert!(index.hierarchy().has_class("Foo"));
 
         // Second version defines Bar instead
         let tokens = lex_with_eof("Object subclass: Bar\n  baz => 2");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         assert!(index.hierarchy().has_class("Bar"));
         assert!(!index.hierarchy().has_class("Foo"));
@@ -1424,7 +1502,7 @@ mod tests {
 
         let tokens = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         assert!(index.hierarchy().has_class("Foo"));
 
@@ -1438,7 +1516,7 @@ mod tests {
             Utf8PathBuf::from("stdlib/src/Counter.bt"),
             "Object subclass: Counter\n  increment => 1".to_string(),
         )];
-        let mut index = ProjectIndex::with_stdlib(&stdlib).0.unwrap();
+        let mut index = ProjectIndex::with_stdlib(&stdlib).0;
         assert!(index.hierarchy().has_class("Counter"));
 
         // Remove the stdlib file — Counter should persist because it's stdlib
@@ -1457,12 +1535,12 @@ mod tests {
 
         let tokens_a = lex_with_eof("Object subclass: ClassA\n  methodA => 1");
         let (module_a, _) = parse(tokens_a);
-        let hierarchy_a = ClassHierarchy::build(&module_a).0.unwrap();
+        let hierarchy_a = ClassHierarchy::build(&module_a).0;
         index.update_file(Utf8PathBuf::from("a.bt"), &hierarchy_a);
 
         let tokens_b = lex_with_eof("Object subclass: ClassB\n  methodB => 2");
         let (module_b, _) = parse(tokens_b);
-        let hierarchy_b = ClassHierarchy::build(&module_b).0.unwrap();
+        let hierarchy_b = ClassHierarchy::build(&module_b).0;
         index.update_file(Utf8PathBuf::from("b.bt"), &hierarchy_b);
 
         // Both classes visible in merged hierarchy
@@ -1480,13 +1558,13 @@ mod tests {
         // a.bt defines Dup with methodA
         let tokens_a = lex_with_eof("Object subclass: Dup\n  methodA => 1");
         let (module_a, _) = parse(tokens_a);
-        let hierarchy_a = ClassHierarchy::build(&module_a).0.unwrap();
+        let hierarchy_a = ClassHierarchy::build(&module_a).0;
         index.update_file(Utf8PathBuf::from("a.bt"), &hierarchy_a);
 
         // b.bt defines Dup with methodB
         let tokens_b = lex_with_eof("Object subclass: Dup\n  methodB => 2");
         let (module_b, _) = parse(tokens_b);
-        let hierarchy_b = ClassHierarchy::build(&module_b).0.unwrap();
+        let hierarchy_b = ClassHierarchy::build(&module_b).0;
         index.update_file(Utf8PathBuf::from("b.bt"), &hierarchy_b);
 
         // BT-5080: the winner is the sorted-first path (a.bt) regardless of
@@ -1505,7 +1583,7 @@ mod tests {
         let (module, _) = parse(lex_with_eof(&format!(
             "Object subclass: Dup\n  {method} => 1"
         )));
-        ClassHierarchy::build(&module).0.unwrap()
+        ClassHierarchy::build(&module).0
     }
 
     /// BT-5080: the winner of a class defined in two files does not depend on
@@ -1557,14 +1635,14 @@ mod tests {
             Utf8PathBuf::from("stdlib/src/Counter.bt"),
             "Object subclass: Counter\n  increment => 1".to_string(),
         )];
-        let mut index = ProjectIndex::with_stdlib(&stdlib).0.unwrap();
+        let mut index = ProjectIndex::with_stdlib(&stdlib).0;
         assert!(index.hierarchy().has_class("Counter"));
 
         // User file shadows stdlib Counter
         let user_file = Utf8PathBuf::from("user/counter.bt");
         let tokens = lex_with_eof("Object subclass: Counter\n  decrement => 1");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(user_file.clone(), &hierarchy);
 
         // User's Counter (with decrement) is now the active definition
@@ -1585,7 +1663,7 @@ mod tests {
 
         let tokens = lex_with_eof("Object subclass: MyClass\n  doStuff => 1");
         let (module, _) = parse(tokens);
-        let mut hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let mut hierarchy = ClassHierarchy::build(&module).0;
         // Stamp the package on the hierarchy (simulating build pipeline behaviour)
         hierarchy.stamp_package("my_app");
         index.update_file(file.clone(), &hierarchy);
@@ -1604,7 +1682,7 @@ mod tests {
 
         let tokens = lex_with_eof("Object subclass: Scratch\n  run => 1");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
 
         assert_eq!(
@@ -1630,14 +1708,14 @@ mod tests {
         // File A defines a protocol
         let tokens_a = lex_with_eof("Protocol define: Printable\n  asString -> String");
         let (module_a, _) = parse(tokens_a);
-        let mut hierarchy_a = ClassHierarchy::build(&module_a).0.unwrap();
+        let mut hierarchy_a = ClassHierarchy::build(&module_a).0;
         hierarchy_a.register_protocol_classes(&module_a);
         index.update_file(Utf8PathBuf::from("a.bt"), &hierarchy_a);
 
         // File B defines a class
         let tokens_b = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (module_b, _) = parse(tokens_b);
-        let hierarchy_b = ClassHierarchy::build(&module_b).0.unwrap();
+        let hierarchy_b = ClassHierarchy::build(&module_b).0;
         index.update_file(Utf8PathBuf::from("b.bt"), &hierarchy_b);
 
         // Both should be visible in merged hierarchy
@@ -1657,7 +1735,7 @@ mod tests {
 
         let tokens = lex_with_eof("Protocol define: Printable\n  asString -> String");
         let (module, _) = parse(tokens);
-        let mut hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let mut hierarchy = ClassHierarchy::build(&module).0;
         hierarchy.register_protocol_classes(&module);
         index.update_file(Utf8PathBuf::from("proto.bt"), &hierarchy);
         assert!(index.hierarchy().has_class("Printable"));
@@ -1678,13 +1756,13 @@ mod tests {
         // File A: real class
         let tokens_a = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (module_a, _) = parse(tokens_a);
-        let hierarchy_a = ClassHierarchy::build(&module_a).0.unwrap();
+        let hierarchy_a = ClassHierarchy::build(&module_a).0;
         index.update_file(Utf8PathBuf::from("a.bt"), &hierarchy_a);
 
         // File B: protocol with same name (indexed after)
         let tokens_b = lex_with_eof("Protocol define: Foo\n  baz");
         let (module_b, _) = parse(tokens_b);
-        let mut hierarchy_b = ClassHierarchy::build(&module_b).0.unwrap();
+        let mut hierarchy_b = ClassHierarchy::build(&module_b).0;
         hierarchy_b.register_protocol_classes(&module_b);
         index.update_file(Utf8PathBuf::from("b.bt"), &hierarchy_b);
 
@@ -1710,7 +1788,7 @@ mod tests {
 
         let alias_tokens = lex_with_eof("type RestartStrategy = #temporary | #transient");
         let (alias_module, _) = parse(alias_tokens);
-        let alias_hierarchy = ClassHierarchy::build(&alias_module).0.unwrap();
+        let alias_hierarchy = ClassHierarchy::build(&alias_module).0;
         index.update_file(Utf8PathBuf::from("aliases.bt"), &alias_hierarchy);
         index.update_file_aliases(
             Utf8PathBuf::from("aliases.bt"),
@@ -1721,7 +1799,7 @@ mod tests {
         // Now repeatedly "edit" an unrelated, alias-less file.
         let plain_tokens = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (plain_module, _) = parse(plain_tokens);
-        let plain_hierarchy = ClassHierarchy::build(&plain_module).0.unwrap();
+        let plain_hierarchy = ClassHierarchy::build(&plain_module).0;
         for _ in 0..3 {
             index.update_file(Utf8PathBuf::from("foo.bt"), &plain_hierarchy);
             index.update_file_aliases(Utf8PathBuf::from("foo.bt"), Vec::new());
@@ -1740,7 +1818,7 @@ mod tests {
 
         let tokens = lex_with_eof("type RestartStrategy = #temporary | #transient | #permanent");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file, infos);
@@ -1755,7 +1833,7 @@ mod tests {
 
         let tokens = lex_with_eof("type Foo = Integer");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file.clone(), infos);
@@ -1764,7 +1842,7 @@ mod tests {
         // Re-index the same file with a differently-named alias.
         let tokens = lex_with_eof("type Bar = Symbol");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file, infos);
@@ -1937,7 +2015,7 @@ mod tests {
 
         let tokens = lex_with_eof("type Foo = Integer");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(dep_file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(dep_file.clone(), infos);
@@ -1952,7 +2030,7 @@ mod tests {
         index.remove_file(&dep_file);
         let tokens = lex_with_eof("type Foo = Integer");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(project_file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(project_file, infos);
@@ -1983,11 +2061,10 @@ mod tests {
     #[test]
     fn update_file_aliases_reopen_preserves_stdlib_package_stamp() {
         let stdlib_file = Utf8PathBuf::from("stdlib/Direction.bt");
-        let (index_result, _) = ProjectIndex::with_stdlib(&[(
+        let (mut index, _) = ProjectIndex::with_stdlib(&[(
             stdlib_file.clone(),
             "internal type Direction = #north | #south".to_string(),
         )]);
-        let mut index = index_result.unwrap();
         assert!(index.is_stdlib_file(&stdlib_file));
 
         // Simulate the LSP re-indexing the same stdlib file after a
@@ -1996,7 +2073,7 @@ mod tests {
         // `update_file_aliases` pair as any project file.
         let tokens = lex_with_eof("internal type Direction = #north | #south");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(stdlib_file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(stdlib_file.clone(), infos);
@@ -2034,7 +2111,7 @@ mod tests {
 
         let tokens = lex_with_eof("internal type Direction = #north | #south");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(stdlib_file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(stdlib_file, infos);
@@ -2062,7 +2139,7 @@ mod tests {
         // same-project fallback marker.
         let tokens = lex_with_eof("internal type Direction = #north | #south");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(stdlib_file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(stdlib_file.clone(), infos);
@@ -2090,7 +2167,7 @@ mod tests {
 
         let tokens = lex_with_eof("internal type Foo = Integer");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file.clone(), infos);
@@ -2131,14 +2208,14 @@ mod tests {
 
         let tokens = lex_with_eof("internal type Foo = Integer");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file_a.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file_a.clone(), infos);
 
         let tokens = lex_with_eof("internal type Foo = String");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file_b.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file_b.clone(), infos);
@@ -2212,7 +2289,7 @@ mod tests {
 
         let tokens = lex_with_eof("type RestartStrategy = #temporary | #transient | #permanent");
         let (module, _) = parse(tokens);
-        let hierarchy = ClassHierarchy::build(&module).0.unwrap();
+        let hierarchy = ClassHierarchy::build(&module).0;
         index.update_file(file.clone(), &hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&module);
         index.update_file_aliases(file.clone(), infos);
@@ -2232,12 +2309,12 @@ mod tests {
 
         let class_tokens = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (class_module, _) = parse(class_tokens);
-        let class_hierarchy = ClassHierarchy::build(&class_module).0.unwrap();
+        let class_hierarchy = ClassHierarchy::build(&class_module).0;
         index.update_file(Utf8PathBuf::from("foo.bt"), &class_hierarchy);
 
         let alias_tokens = lex_with_eof("type Foo = Integer");
         let (alias_module, _) = parse(alias_tokens);
-        let alias_hierarchy = ClassHierarchy::build(&alias_module).0.unwrap();
+        let alias_hierarchy = ClassHierarchy::build(&alias_module).0;
         index.update_file(Utf8PathBuf::from("alias_foo.bt"), &alias_hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&alias_module);
         index.update_file_aliases(Utf8PathBuf::from("alias_foo.bt"), infos);
@@ -2264,7 +2341,7 @@ mod tests {
         // File A: alias `Foo` registers cleanly (no collision yet).
         let alias_tokens = lex_with_eof("type Foo = Integer");
         let (alias_module, _) = parse(alias_tokens);
-        let alias_hierarchy = ClassHierarchy::build(&alias_module).0.unwrap();
+        let alias_hierarchy = ClassHierarchy::build(&alias_module).0;
         index.update_file(Utf8PathBuf::from("alias_foo.bt"), &alias_hierarchy);
         let infos = AliasRegistry::extract_alias_infos(&alias_module);
         index.update_file_aliases(Utf8PathBuf::from("alias_foo.bt"), infos);
@@ -2274,7 +2351,7 @@ mod tests {
         // at all) later defines a colliding class `Foo`.
         let class_tokens = lex_with_eof("Object subclass: Foo\n  bar => 1");
         let (class_module, _) = parse(class_tokens);
-        let class_hierarchy = ClassHierarchy::build(&class_module).0.unwrap();
+        let class_hierarchy = ClassHierarchy::build(&class_module).0;
         index.update_file(Utf8PathBuf::from("foo.bt"), &class_hierarchy);
 
         assert!(

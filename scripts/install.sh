@@ -8,7 +8,7 @@
 #   curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh
 #   curl ... | sh -s -- --version v0.1.0         # specific version
 #   curl ... | sh -s -- --nightly                # latest nightly build
-#   curl ... | sh -s -- --edge                   # latest main (linux-x86_64 only)
+#   curl ... | sh -s -- --edge                   # latest main (linux-x86_64, macos-arm64)
 #   curl ... | sh -s -- --prefix /usr/local       # custom install location
 #   curl ... | sh -s -- --uninstall               # remove an installed copy
 #   curl ... | sh -s -- --insecure-skip-checksum  # install without verifying
@@ -19,9 +19,11 @@
 #   BEAMTALK_NIGHTLY   - set to 1 for nightly build
 #   BEAMTALK_EDGE      - set to 1 for the edge build
 #   BEAMTALK_PREFIX    - install prefix (default: ~/.beamtalk)
-#   GITHUB_TOKEN       - optional; authenticates the "latest release" lookup
-#                        (GH_TOKEN also works). Nightly and edge need no
-#                        API call.
+#   GITHUB_TOKEN       - optional; authenticates the GitHub API fallback of the
+#                        "latest release" lookup (GH_TOKEN also works). The
+#                        lookup first reads the redirect of
+#                        github.com/<repo>/releases/latest, which needs no
+#                        API call; nightly and edge need none either.
 
 set -eu
 
@@ -29,6 +31,10 @@ REPO="jamesc/beamtalk"
 DEFAULT_PREFIX="${HOME}/.beamtalk"
 GITHUB_API="https://api.github.com"
 GITHUB_RELEASES="https://github.com/${REPO}/releases"
+# Targets the rolling edge release is built for: the `platform:` entries of
+# .github/workflows/edge.yml's matrix. scripts/ci/test-install.sh checks the two
+# lists are the same.
+EDGE_PLATFORMS="linux-x86_64 macos-arm64"
 
 # ─── Parse arguments ────────────────────────────────────────────────────
 
@@ -63,7 +69,7 @@ while [ $# -gt 0 ]; do
             echo "  --version VERSION   Install a specific version (e.g., v0.1.0)"
             echo "  --nightly           Install the latest nightly build"
             echo "  --edge              Install the build of the latest main commit"
-            echo "                      (linux-x86_64 only; for CI of downstream packages)"
+            echo "                      (linux-x86_64 and macos-arm64; for CI of downstream packages)"
             echo "  --prefix PATH       Install to PATH (default: ~/.beamtalk)"
             echo "  --insecure-skip-checksum"
             echo "                      Install even if the archive's SHA-256 cannot be fetched"
@@ -75,7 +81,7 @@ while [ $# -gt 0 ]; do
             echo "  BEAMTALK_NIGHTLY    Set to 1 for nightly build"
             echo "  BEAMTALK_EDGE       Set to 1 for edge build"
             echo "  BEAMTALK_PREFIX     Same as --prefix"
-            echo "  GITHUB_TOKEN        Optional; authenticates the latest-release lookup"
+            echo "  GITHUB_TOKEN        Optional; authenticates the latest-release API fallback"
             exit 0
             ;;
         *)  echo "Unknown option: $1"; exit 1 ;;
@@ -88,6 +94,73 @@ case "${PREFIX}" in
     *'|'*|*'
 '*) echo "Error: --prefix may not contain '|' or a newline"; exit 1 ;;
 esac
+
+# ─── Prefix checks ──────────────────────────────────────────────────────
+
+# A path as the user knows it. Under Git Bash/MSYS (Windows) the shell sees
+# /c/Users/..., but the user typed, and their tools print, C:\Users\..., so an
+# error names both (BT-5549).
+display_path() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            if command -v cygpath >/dev/null 2>&1; then
+                native=$(native_path "$1") || native=""
+                if [ -n "${native}" ] && [ "${native}" != "$1" ]; then
+                    printf '%s (%s)' "${native}" "$1"
+                    return
+                fi
+            fi ;;
+    esac
+    printf '%s' "$1"
+}
+
+# `cygpath -w` of a path, or, when cygpath cannot convert it (a path below a
+# regular file: ENOTDIR), of its parent with the last component appended.
+# So a prefix that cannot be created is still named in full (BT-5751).
+# Backslashes are read as separators, so `C:\a-file\bt` splits like
+# `C:/a-file/bt`. Call it only in a command substitution: it sets globals.
+native_path() {
+    if _np_n=$(cygpath -w "$1" 2>/dev/null) && [ -n "${_np_n}" ]; then
+        printf '%s' "${_np_n}"
+        return 0
+    fi
+    _np_path=$(printf '%s' "$1" | tr '\\' '/')
+    _np_parent=$(dirname "${_np_path}")
+    [ "${_np_parent}" != "${_np_path}" ] && [ "${_np_parent}" != "." ] || return 1
+    _np_n=$(native_path "${_np_parent}") || return 1
+    case "${_np_n}" in
+        *\\) printf '%s%s' "${_np_n}" "$(basename "${_np_path}")" ;;
+        *) printf '%s\\%s' "${_np_n}" "$(basename "${_np_path}")" ;;
+    esac
+}
+
+# Fail before detecting the platform or downloading anything when PREFIX
+# cannot be created or written:
+# the nearest existing ancestor must be a writable directory. The error names
+# the prefix and the reason (BT-5318, BT-5549).
+check_prefix_writable() {
+    p="${PREFIX}"
+    # A prefix typed the Windows way (C:\...) walks up like C:/... .
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) p=$(printf '%s' "${p}" | tr '\\' '/') ;;
+    esac
+    while [ ! -e "${p}" ] && [ ! -L "${p}" ]; do
+        parent=$(dirname "${p}")
+        if [ "${parent}" = "${p}" ]; then break; fi
+        p="${parent}"
+    done
+    if [ -L "${p}" ] && [ ! -e "${p}" ]; then
+        reason="$(display_path "${p}") is a broken symbolic link"
+    elif [ -e "${p}" ] && [ ! -d "${p}" ]; then
+        reason="$(display_path "${p}") is not a directory"
+    elif [ -d "${p}" ] && [ ! -w "${p}" ]; then
+        reason="$(display_path "${p}") is not writable (permission denied)"
+    else
+        return 0
+    fi
+    echo "Error: cannot create install prefix $(display_path "${PREFIX}"): ${reason}"
+    exit 1
+}
 
 # ─── Detect platform ────────────────────────────────────────────────────
 
@@ -120,6 +193,15 @@ detect_platform() {
 
 # ─── Determine version ──────────────────────────────────────────────────
 
+# A version (without its leading v) is spliced into a download URL and a file
+# name: no path or URL metacharacters.
+is_safe_version() {
+    case "$1" in
+        ''|*[!A-Za-z0-9._+-]*|[!A-Za-z0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
 resolve_version() {
     if [ -n "${VERSION}" ] && [ "${NIGHTLY}" = "1" ]; then
         echo "Error: --version and --nightly cannot be used together"
@@ -133,13 +215,10 @@ resolve_version() {
     if [ -n "${VERSION}" ]; then
         # Strip leading 'v' if present for consistency, then add it back
         VERSION="${VERSION#v}"
-        # It is spliced into a download URL and a file name: no path or URL
-        # metacharacters.
-        case "${VERSION}" in
-            ''|*[!A-Za-z0-9._+-]*|[!A-Za-z0-9]*)
-                echo "Error: invalid version '${VERSION}'"
-                exit 1 ;;
-        esac
+        if ! is_safe_version "${VERSION}"; then
+            echo "Error: invalid version '${VERSION}'"
+            exit 1
+        fi
         TAG="v${VERSION}"
         return
     fi
@@ -158,19 +237,32 @@ resolve_version() {
 
     if [ "${EDGE}" = "1" ]; then
         # The rolling edge release (edge.yml) is rebuilt on every merge to
-        # main, with the same versionless asset naming as nightly. It is only
-        # built for linux-x86_64.
-        if [ "${PLATFORM}" != "linux-x86_64" ]; then
-            echo "Error: --edge is only built for linux-x86_64 (this is ${PLATFORM})."
-            echo "  Use --nightly, or build from source with 'just dist'."
-            exit 1
-        fi
+        # main, with the same versionless asset naming as nightly. It is built
+        # for the targets in EDGE_PLATFORMS only (edge.yml's matrix; BT-5307).
+        case " ${EDGE_PLATFORMS} " in
+            *" ${PLATFORM} "*) ;;
+            *)
+                echo "Error: edge is not built for ${PLATFORM} (--edge covers: $(echo "${EDGE_PLATFORMS}" | sed 's/ /, /g'))."
+                echo "  Use --nightly, or build from source with 'just dist'."
+                exit 1 ;;
+        esac
         TAG="edge"
         VERSION="edge"
         return
     fi
 
     echo "Fetching latest release..."
+    # BT-5761: read the tag from the redirect of the web URL
+    # .../releases/latest -> .../releases/tag/vX.Y.Z. It is not under the
+    # GitHub API's rate limit for unauthenticated calls (60 requests/hour per
+    # IP), which a shared IP (CI runners, corporate NAT, cloud shells) uses up.
+    TAG=$(latest_tag_from_redirect)
+    if [ -n "${TAG}" ]; then
+        VERSION="${TAG#v}"
+        return
+    fi
+
+    # Fallback: the GitHub API.
     RELEASE_URL="${GITHUB_API}/repos/${REPO}/releases/latest"
     # Authenticate when a token is available (GitHub Actions sets
     # GITHUB_TOKEN; `gh` users have GH_TOKEN): 1,000+ requests/hour instead of
@@ -208,8 +300,56 @@ resolve_version() {
         echo "  Set GITHUB_TOKEN to authenticate, or pass --version VERSION."
         exit 1
     fi
+    if ! is_safe_version "${TAG#v}"; then
+        echo "Error: invalid latest version '${TAG}' from ${RELEASE_URL}"
+        echo "  Pass --version VERSION."
+        exit 1
+    fi
 
     VERSION="${TAG#v}"
+}
+
+# Prints the tag that ${GITHUB_RELEASES}/latest redirects to, or nothing when
+# the redirect cannot be read or does not name a vX.Y.Z tag (e.g. no release
+# yet, where GitHub redirects to the releases list). The tag is spliced into
+# download URLs and file names, so it must match ^v[0-9]+\.[0-9]+\.[0-9]+$.
+latest_tag_from_redirect() {
+    LATEST_URL="${GITHUB_RELEASES}/latest"
+    LOCATION=""
+    if command -v curl >/dev/null 2>&1; then
+        # %{redirect_url} is the Location of the first response, so the
+        # redirect must not be followed: -q (first) ignores a ~/.curlrc that
+        # sets -L, and --max-redirs 0 makes sure. The time is bounded, as the
+        # API fallback follows.
+        LOCATION=$(curl -q -sS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+            --connect-timeout 10 --max-time 20 --retry 2 \
+            -o /dev/null -w '%{redirect_url}' "${LATEST_URL}" 2>/dev/null) || LOCATION=""
+    elif command -v wget >/dev/null 2>&1; then
+        # Runs in a command substitution, so it cannot report a wget without
+        # --https-only itself: it prints nothing and the API fallback's
+        # require_https_only_wget says what is missing.
+        wget_has_https_only || return 0
+        # -S prints the response headers; --max-redirect=0 stops at the 302
+        # (wget then exits non-zero, so its status is not checked).
+        LOCATION=$(wget --https-only --max-redirect=0 --timeout=10 --tries=2 \
+            -S -O /dev/null "${LATEST_URL}" 2>&1 \
+            | sed -n 's/^ *[Ll]ocation: *\([^ ]*\).*/\1/p' | head -1) || LOCATION=""
+    fi
+    LOCATION=$(printf '%s' "${LOCATION}" | tr -d '\r')
+    case "${LOCATION}" in
+        "${GITHUB_RELEASES}/tag/"*) ;;
+        *) return 0 ;;
+    esac
+    LATEST_TAG="${LOCATION#"${GITHUB_RELEASES}/tag/"}"
+    # ^v[0-9]+\.[0-9]+\.[0-9]+$: a leading v, then digits and dots only, no
+    # empty component, and exactly two dots.
+    case "${LATEST_TAG}" in v*) ;; *) return 0 ;; esac
+    LATEST_NUM="${LATEST_TAG#v}"
+    case "${LATEST_NUM}" in
+        ''|*[!0-9.]*|.*|*.|*..*) return 0 ;;
+    esac
+    [ "$(printf '%s' "${LATEST_NUM}" | tr -cd '.')" = ".." ] || return 0
+    printf '%s\n' "${LATEST_TAG}"
 }
 
 # ─── Download and verify ────────────────────────────────────────────────
@@ -217,8 +357,12 @@ resolve_version() {
 # BT-5185: downloads must stay on https, redirects included. GNU wget has
 # --https-only; BusyBox wget (Alpine) does not and would fail with an
 # unrelated-looking usage error, so say what is missing instead.
+wget_has_https_only() {
+    wget --help 2>&1 | grep -q -- '--https-only'
+}
+
 require_https_only_wget() {
-    if ! wget --help 2>&1 | grep -q -- '--https-only'; then
+    if ! wget_has_https_only; then
         echo "Error: this wget does not support --https-only (BusyBox wget?), so downloads"
         echo "  cannot be kept on https. Install curl (e.g. 'apk add curl') or GNU wget and retry."
         exit 1
@@ -252,7 +396,7 @@ verify_checksum() {
         echo "Error: Could not fetch the checksum file (${CHECKSUM_URL})."
         echo "  Refusing to install an unverified archive."
         echo "  Retry, or pass --insecure-skip-checksum to install without verification."
-        exit 1
+        return 1
     fi
 
     EXPECTED=$(awk '{print $1}' "${CHECKSUM_FILE}")
@@ -272,10 +416,27 @@ verify_checksum() {
         echo "  Expected: ${EXPECTED}"
         echo "  Actual:   ${ACTUAL}"
         rm -f "${ARCHIVE}" "${CHECKSUM_FILE}"
-        exit 1
+        return 1
     fi
 
     echo "✅ Checksum verified"
+}
+
+# BT-5337: edge.yml republishes the rolling `edge` release on every merge, and
+# GitHub has no atomic multi-asset replace, so for a few seconds an asset can
+# be missing or an archive can sit next to its old checksum. Fetch and verify
+# in one step so a caller can retry the whole pair. Never relaxes the check:
+# every attempt ends in verify_checksum.
+fetch_and_verify() {
+    if ! download "${ARCHIVE_URL}" "${TMPDIR}/${ARCHIVE_NAME}"; then
+        echo "Error: Could not download ${ARCHIVE_URL}"
+        return 1
+    fi
+    if [ "${SKIP_CHECKSUM}" != "1" ]; then
+        rm -f "${TMPDIR}/${ARCHIVE_NAME}.sha256"
+        download "${CHECKSUM_URL}" "${TMPDIR}/${ARCHIVE_NAME}.sha256" 2>/dev/null || true
+    fi
+    verify_checksum "${TMPDIR}/${ARCHIVE_NAME}" "${TMPDIR}/${ARCHIVE_NAME}.sha256"
 }
 
 # ─── Install ────────────────────────────────────────────────────────────
@@ -289,20 +450,37 @@ install_beamtalk() {
     trap 'rm -rf "${TMPDIR}"' EXIT
 
     echo "Downloading beamtalk ${VERSION} for ${PLATFORM}..."
-    download "${ARCHIVE_URL}" "${TMPDIR}/${ARCHIVE_NAME}"
-    if [ "${SKIP_CHECKSUM}" != "1" ]; then
-        download "${CHECKSUM_URL}" "${TMPDIR}/${ARCHIVE_NAME}.sha256" 2>/dev/null || true
-    fi
-
-    verify_checksum "${TMPDIR}/${ARCHIVE_NAME}" "${TMPDIR}/${ARCHIVE_NAME}.sha256"
+    # Only the rolling releases (edge, nightly) are republished under a
+    # reader's feet, so only they retry (4 attempts, backoff 5s/10s/20s;
+    # BEAMTALK_RETRY_DELAY overrides the first delay). Tagged releases make a
+    # single attempt.
+    MAX_ATTEMPTS=1
+    if [ "${EDGE}" = "1" ] || [ "${NIGHTLY}" = "1" ]; then MAX_ATTEMPTS=4; fi
+    DELAY="${BEAMTALK_RETRY_DELAY:-5}"
+    case "${DELAY}" in ''|*[!0-9]*) DELAY=5 ;; esac
+    ATTEMPT=1
+    while ! fetch_and_verify; do
+        if [ "${ATTEMPT}" -ge "${MAX_ATTEMPTS}" ]; then exit 1; fi
+        echo "The ${TAG} release may be mid-publish; the error above is usually transient."
+        echo "  Retrying in ${DELAY}s (attempt $((ATTEMPT + 1)) of ${MAX_ATTEMPTS})..."
+        sleep "${DELAY}"
+        DELAY=$((DELAY * 2))
+        ATTEMPT=$((ATTEMPT + 1))
+    done
 
     echo "Installing to ${PREFIX}..."
-    mkdir -p "${PREFIX}"
+    if ! mkdir -p "${PREFIX}"; then
+        echo "Error: cannot create install prefix $(display_path "${PREFIX}")"
+        exit 1
+    fi
 
     # Extract into a fresh staging directory inside PREFIX (same filesystem, so
     # the swaps below are renames), never over the existing install: files a
     # newer release dropped must not linger.
-    STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX")
+    STAGE=$(mktemp -d "${PREFIX}/.beamtalk-stage.XXXXXX") || {
+        echo "Error: install prefix $(display_path "${PREFIX}") is not writable"
+        exit 1
+    }
     trap 'rm -rf "${TMPDIR}" "${STAGE}"' EXIT
 
     # Archives contain a top-level beamtalk-{version}/ directory.
@@ -423,14 +601,13 @@ swap_into_prefix() {
             if [ -d "${PREFIX}/${rel}" ] && [ ! -L "${PREFIX}/${rel}" ] \
                 && [ "${rel}" = "${rel%%/*}" ]; then
                 # A bare top-level directory an older install.sh installed
-                # wholesale: carry its children as units instead, since
-                # --uninstall never removes a bare directory.
-                for child in "${PREFIX}/${rel}/"*; do
-                    [ -e "${child}" ] || [ -L "${child}" ] || continue
-                    unit="${rel}/$(basename "${child}")"
-                    grep -qxF -- "${unit}" "${OLD}/manifest" \
-                        || printf '%s\n' "${unit}" >> "${OLD}/manifest" || rollback_swap
-                done
+                # wholesale (include, man). Drop it (BT-5744): which of its
+                # children that install put there is not recorded, and in a
+                # shared prefix the rest belong to other packages, so none is
+                # claimed. The children this release installs are already
+                # recorded above; any only the older release shipped are left
+                # in place rather than risk removing someone else's file.
+                continue
             elif [ -e "${PREFIX}/${rel}" ] || [ -L "${PREFIX}/${rel}" ]; then
                 grep -qxF -- "${rel}" "${OLD}/manifest" \
                     || printf '%s\n' "${rel}" >> "${OLD}/manifest" || rollback_swap
@@ -557,6 +734,9 @@ main() {
         return
     fi
 
+    # Before anything else: the check is local and names the prefix even
+    # where the platform turns out to be unsupported.
+    check_prefix_writable
     detect_platform
     resolve_version
 

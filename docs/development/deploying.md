@@ -26,7 +26,10 @@ release is a long-running service.
 
 The output lands at `_build/release/<name>-<vsn>/` (override with
 `--output`), plus a `<name>-<vsn>.tar.gz` tarball next to it — the artifact
-you `COPY` into a container or copy to a server. An existing
+you `COPY` into a container or copy to a server. The tarball is the same
+release as the directory: unpack it anywhere and start it with
+`bin/<name> foreground`. Only `releases/RELEASES`, whose paths name the build
+host's directory, and the `.beamtalk-release` marker stay out. An existing
 `--output` directory is replaced only if it carries the `.beamtalk-release`
 marker the command writes (or an older release's provenance manifest); the
 previous output is kept until the new release is assembled, and restored if
@@ -45,6 +48,13 @@ release is parked, a `<output>.beamtalk-swap` journal sits beside the output:
 until the new release is complete the previous one is restored; once the
 journal says `committed`, the new release is kept and the leftover old copy
 removed.
+
+Each run holds an exclusive lock on `<output>.beamtalk-lock` for its whole
+duration, taken before that recovery, so two projects (or checkouts) sharing one
+`--output` cannot interleave. Like the project build lock, a second run waits
+(printing a notice) rather than failing; the OS frees the lock if the holder
+dies. The lock file stays beside the output (safe to delete or git-ignore), and
+`BEAMTALK_NO_BUILD_LOCK=1` turns it off along with the other beamtalk file locks.
 
 `Beamtalk releaseInfo` is the parity-neutral reflective send that names the
 release, its version and the toolchain OTP release. `rpc`/`eval` resolve `Beamtalk`, `Workspace` and `Transcript` as ordinary
@@ -101,7 +111,7 @@ alongside the release and carry the same verbs (ADR 0027 tier 1):
 | `foreground` (default) | Boots in the foreground. Stdout is the container's stdout — `Console` output (ADR 0099) lands there, which is what 12-factor logging wants. |
 | `stop` | Graceful `init:stop()` in the running node, via distribution. |
 | `ping` | Liveness check, via distribution. |
-| `remote_console` | Attach an *Erlang* shell to the running node, from the same host only (ADR 0091). A Beamtalk `eval` inside it needs `include-compiler`. |
+| `remote_console` | Attach an *Erlang* shell to the running node, from the same host (ADR 0091), or over TLS with [`RELEASE_DISTRIBUTION=tls`](#clustering-across-hosts). A Beamtalk `eval` inside it needs `include-compiler`. |
 | `eval "Class selector [args]"` | Start a **separate** throwaway VM — the runtime closure only, no distribution, not the project's own application — dispatch one entry, halt with its exit code. |
 | `rpc "Class selector [args]"` | Dispatch one entry **into the running node** over distribution and print the result. |
 | `version` | Print the release name, version, `beamtalk`/`otp` toolchain versions and platform. |
@@ -119,6 +129,13 @@ RELEASE_COOKIE=$(cat /run/secrets/orders_cookie) bin/orders foreground
 RELEASE_COOKIE=$(cat /run/secrets/orders_cookie) bin/orders stop
 ```
 
+Every verb, `version` and `eval` included, checks a set `RELEASE_COOKIE`
+before it does anything else, and exits 2 with an error if the cookie breaks
+a rule. A cookie must be at most 255 printable ASCII characters, with no
+whitespace, quotes or backslashes, and must not start with `-` or `+` (nor
+with `=` on Windows). These are the cookies OTP itself accepts and the
+launchers can pass on safely.
+
 The launcher never puts the cookie on `erl`'s command line. It writes it to a
 private directory under `$TMPDIR` (`%TEMP%` on Windows), starts `erl` with that
 directory as its home, and clears `RELEASE_COOKIE` so processes the node starts
@@ -132,6 +149,159 @@ writable temp directory: with a read-only root filesystem (Kubernetes
 point `TMPDIR` at it. Applications the boot script starts before
 `beamtalk_runtime` still see the private `HOME`, so they should not resolve
 paths from it while starting.
+
+On Unix, a client verb (`ping`, `rpc`, `stop`, …) that gets INT, TERM or HUP
+stops its `erl` before it exits: it sends TERM again while `erl` is still up,
+and KILL after about 5 s. A supervisor that stops a client verb should allow
+it that long before it sends KILL itself, or the private cookie directory can
+be left behind.
+
+## Clustering across hosts
+
+By default a release never leaves its host: the node is `-sname
+<name>@localhost`, epmd listens on `127.0.0.1`, and distribution listens on
+`127.0.0.1`. To cluster nodes on two or more hosts, opt in to TLS distribution
+with peer verification (ADR 0126 §9 and its amendment, decision D2). Plain TCP
+distribution off the host is not offered.
+
+| Variable | Meaning |
+|---|---|
+| `RELEASE_DISTRIBUTION=tls` | The opt-in. Any other value is refused. |
+| `RELEASE_HOST` | This host's name as the other nodes reach it, and the name its certificate carries: a fully qualified name (with a `.`) or an IP address, since Erlang long names refuse a bare `node1` or `localhost`. The node becomes `-name <RELEASE_NODE or release name>@<RELEASE_HOST>`. |
+| `RELEASE_DIST_INTERFACE` | The IP address to listen on, for distribution and epmd. There is no default; `0.0.0.0` listens on every interface only if you name it. An IPv6 address selects `inet6_tls`. |
+| `RELEASE_SSL_DIST_OPTFILE` | The `-ssl_dist_optfile` file: this node's certificate, key and CA. |
+
+The LiveView attach front (ADR 0097) connects with short names over plain TCP,
+so it cannot attach to a node started this way and says so (`long_name_target`;
+see [the remote IDE guide](../deployment/remote-liveview-ide.md#tls-distributed-nodes-are-not-supported-bt-5729)).
+Use `remote_console` there.
+
+The launcher checks all of this before it starts any node, and refuses with an
+explanation unless the option file:
+
+- sets `{verify, verify_peer}` on **both** the server and client sides and
+  `{fail_if_no_peer_cert, true}` on the server side. Without them TLS only
+  encrypts the link: any client is let in;
+- names a CA on both sides (a non-empty `cacertfile` or `cacerts`). With
+  `verify_peer` and no CA every handshake fails, so the launcher says so up
+  front;
+- keeps host-name checking on. When the option file leaves the client's
+  `server_name_indication` unset, OTP's TLS distribution sets it on each
+  connection to the host part of the node it dials (the `RELEASE_HOST` of the
+  other node) and, with `verify_peer`, checks that the peer's certificate names
+  that host. Any `server_name_indication` in the file replaces that per-dial
+  name, so it is refused: `disable` turns the check off, and a fixed name lets
+  any certificate for that one name pass for every node.
+  `customize_hostname_check`, which can loosen the match, is refused too;
+- allows only TLS 1.2 or later. With no `versions` set, OTP's distribution
+  default is TLS 1.2; a `versions` list that includes `tlsv1` or `tlsv1.1` is
+  refused;
+- sets neither `verify_fun` nor `partial_chain`, which can accept a peer the
+  CA did not sign.
+
+On Linux and macOS it also refuses a private key file (`keyfile`, or
+`certfile` when that file holds the key, also inside `certs_keys`) that other
+users can read, or that its group can read unless root owns it (the Debian
+`root:ssl-cert` 0640 layout is fine): `chmod 600` it. `Node connect:` runs the same option checks (not the
+file-mode one) before it connects off-host.
+
+One thing the check cannot see is yours to get right:
+
+- **Trust only your own CA.** Point `cacertfile` at a private CA that signs
+  nothing but your nodes. An option file that trusts public CAs (for example
+  `{cacerts, public_key:cacerts_get()}`) would let in any holder of a publicly
+  issued certificate.
+
+Issue each node a certificate whose subjectAltName is its `RELEASE_HOST` (a DNS
+name, or an IP address entry if `RELEASE_HOST` is an IP address): that is the
+name its peers check.
+
+A two-host recipe, with `web1.example.com` (10.0.0.5) and `web2.example.com`
+(10.0.0.6). Issue each host a certificate for its own name from one private CA,
+then write the option file on each:
+
+```erlang
+%% /etc/orders/ssl_dist.conf on web1 (web2's names its own cert and key)
+[{server, [{certfile, "/etc/orders/web1.pem"},
+           {keyfile, "/etc/orders/web1.key"},
+           {cacertfile, "/etc/orders/ca.pem"},
+           {verify, verify_peer},
+           {fail_if_no_peer_cert, true}]},
+ {client, [{certfile, "/etc/orders/web1.pem"},
+           {keyfile, "/etc/orders/web1.key"},
+           {cacertfile, "/etc/orders/ca.pem"},
+           {verify, verify_peer}]}].
+```
+
+```bash
+# on web1 (on web2: RELEASE_HOST=web2.example.com RELEASE_DIST_INTERFACE=10.0.0.6)
+export RELEASE_DISTRIBUTION=tls RELEASE_HOST=web1.example.com \
+       RELEASE_DIST_INTERFACE=10.0.0.5 \
+       RELEASE_SSL_DIST_OPTFILE=/etc/orders/ssl_dist.conf \
+       RELEASE_COOKIE=$(cat /run/secrets/orders_cookie)
+bin/orders foreground
+```
+
+`RELEASE_HOST` must resolve, on the node's own host too, to an address the
+node listens on: the local client verbs dial it. Debian and Ubuntu map the
+machine's own name to `127.0.1.1` in `/etc/hosts`; with an interface such as
+`10.0.0.5`, `ping` and `stop` then report the running node as down. Fix that
+line, or name a wildcard interface.
+
+Both hosts use the same cookie. Open epmd (TCP 4369) and the distribution
+ports between them, and pin the distribution ports with
+`inet_dist_listen_min`/`inet_dist_listen_max` in a `[release] vm-args` overlay
+to keep the firewall rule small. A node then reaches the other with `(Node
+named: 'orders@web2.example.com') connect`. `stop`, `ping`, `rpc` and
+`remote_console` need the same four variables (and the cookie) and talk to the
+local node over TLS. Each of them first runs the TLS check in a short-lived VM,
+so a `ping` takes about twice as long as on loopback: allow for that in health
+check timeouts.
+
+`ping` is a readiness check, not just a liveness check: it answers `pong`
+(exit 0) only once the release has finished booting and its classes are
+registered, and exits 1 with "is starting" before that. A container
+`HEALTHCHECK` or systemd watchdog needs a start period (grace window) at least
+as long as the release's boot, or it will restart a node that is starting
+normally. An `rpc` sent during that window waits for boot to finish.
+
+**Unauthenticated clients and the distribution port.** A client that does
+not speak TLS (for example a plain `erl -sname` node) is turned away in a few
+milliseconds and does not hold up the next peer. A client that opens TCP
+connections and then sends nothing does. OTP's TLS distribution listener runs
+at most one pending handshake per scheduler (`erlang:system_info(schedulers_online)`),
+and each one waits up to `net_setuptime` (7 s by default) for the peer's TLS
+hello. A host that holds that many idle connections open stops this node from
+accepting new peers until they time out, and can keep doing so. Established
+connections are not affected. So:
+
+- Firewall epmd and the distribution ports to your cluster's own hosts. This is
+  the real mitigation: only hosts you trust can reach the listener at all.
+- Optionally shorten the window with `-kernel net_setuptime 2` (seconds) in a
+  `[release] vm-args` overlay. Keep it above the slowest TLS handshake between
+  your hosts.
+
+**macOS and a wildcard interface.** On macOS, an epmd that listens on every
+interface (`RELEASE_DIST_INTERFACE=0.0.0.0` or `::`) does not stop a second,
+loopback-only epmd from starting on the same port; Linux refuses the second
+one. That second epmd would answer every loopback lookup and not know this
+node, so the local `ping`, `stop`, `rpc` and `remote_console` would report it
+as down (the node keeps running and other hosts still reach it) until it is
+stopped (`epmd -kill`, with its nodes stopped).
+
+The release launcher's own `stop`, `ping`, `rpc` and `remote_console` (both
+`bin/<name>` and `bin/<name>.cmd`) no longer start that second epmd: before
+starting, each asks `epmd -names` whether one already answers on the port
+(`ERL_EPMD_PORT`, default 4369) and, if so, passes `-start_epmd false`. What
+they print does not change: they still report a node that is not running as
+down, whether or not an epmd answers. They start an epmd only when none
+answers, as before. If no `epmd` binary is found beside `erl` or on `PATH`
+they also start one as before.
+
+Anything else that starts a non-TLS Erlang node on that host still can, such as
+a beamtalk REPL or a node you start by hand. On macOS, name a specific
+interface address instead of a wildcard if such nodes run beside this one: epmd
+then holds loopback on that port itself, and a second epmd cannot start there.
 
 ## Docker
 
@@ -263,7 +433,8 @@ Measure before choosing a size: `benchmarks/vs-elixir/benchee.sh` with
 
 ### Hardening: `-start_epmd false`
 
-Every release runs loopback-bound Erlang distribution and, by OTP default,
+Every release runs loopback-bound Erlang distribution (unless it opts in to
+[TLS across hosts](#clustering-across-hosts)) and, by OTP default,
 an `epmd`, because that's what makes `stop`/`ping`/`rpc` work with zero
 configuration. An operator who wants no `epmd` at all can set
 `-start_epmd false` with a fixed `inet_dist_listen_min`/`inet_dist_listen_max`

@@ -379,28 +379,6 @@ Object subclass: Caller
 }
 
 #[test]
-fn extending_protocol_metatype_is_assignable_to_base_protocol_metatype() {
-    let source = r"
-Protocol define: Base
-  class base -> Integer
-
-Protocol define: Derived
-  extending: Base
-  class derived -> Integer
-
-Object subclass: Caller
-  run: d :: Derived class =>
-    b :: Base class := d
-    d base
-";
-    let diags = checker_diagnostics(source);
-    assert!(
-        diags.is_empty(),
-        "Derived class <: Base class, and inherited requirements resolve: {diags:#?}"
-    );
-}
-
-#[test]
 fn open_world_conformer_is_accepted() {
     // A class with a `doesNotUnderstand:` override is open-world (ADR 0100):
     // the checker cannot prove it misses a selector, so it conforms.
@@ -525,7 +503,7 @@ fn intersection_of_protocol_metatypes_is_not_never() {
 
 #[test]
 fn protocol_metatype_assignability_between_protocols_is_structural() {
-    // `Wire` restates `Labelled`'s requirement without `extending:` it:
+    // `Wire` restates `Labelled`'s requirement without declaring a relationship to it:
     // every `Wire` conformer conforms to `Labelled`, so `Wire class` flows
     // into `Labelled class` — the same structural rule as `check_conformance`.
     // `Counted` needs a class selector `Wire` lacks, so it stays a mismatch.
@@ -1156,32 +1134,6 @@ Object subclass: Caller
 }
 
 #[test]
-fn typed_provision_is_not_hidden_by_an_untyped_inherited_requirement() {
-    // `Base` requires an untyped `name`; `Child extending: Base` provides a
-    // `name -> String`. The provision's own type must count.
-    let source = r#"
-Protocol define: Base
-  name
-
-Protocol define: Child
-  extending: Base
-  name -> String => "c"
-
-Protocol define: Requires
-  name -> String
-
-Object subclass: Caller
-  requires: r :: Requires class => r
-  run: c :: Child class => self requires: c
-"#;
-    let msgs = messages(&checker_diagnostics(source));
-    assert!(
-        !msgs.iter().any(|m| m.contains("Requires class")),
-        "Child's typed provision refines Requires: {msgs:#?}"
-    );
-}
-
-#[test]
 fn class_is_judged_against_a_provisions_return_type() {
     // `Clash` answers `name -> Integer`, clashing with `Provides`'s
     // `name -> String` provision; it must not slip through `:: Provides
@@ -1205,61 +1157,6 @@ Object subclass: Caller
     assert!(
         msgs.iter().any(|m| m.contains("Provides class")),
         "Clash's `name -> Integer` clashes with the provision: {msgs:#?}"
-    );
-}
-
-#[test]
-fn class_cannot_reach_requires_through_a_typed_provision_over_an_untyped_requirement() {
-    // `Base` requires an untyped `name`, `Child extending: Base` provides
-    // `name -> String`. `Clash` (`name -> Integer`) must be refused at
-    // `:: Child class`, or it would reach `Requires class` (String) through
-    // `Child class <: Requires class`.
-    let source = r#"
-Protocol define: Base
-  name
-
-Protocol define: Child
-  extending: Base
-  name -> String => "c"
-
-sealed Object subclass: Clash
-  name -> Integer => 1
-
-Object subclass: Caller
-  child: c :: Child class => c
-  run => self child: Clash
-"#;
-    let msgs = messages(&checker_diagnostics(source));
-    assert!(
-        msgs.iter().any(|m| m.contains("Child class")),
-        "Clash answers Integer where Child's provision promises String: {msgs:#?}"
-    );
-}
-
-#[test]
-fn narrower_requirement_refines_even_when_a_parent_provision_is_broader() {
-    // `Base` provides `name -> Object`; `Child extending: Base` requires the
-    // narrower `name -> String`. Every `Child` conformer answers a String, so
-    // `Child class <: Requires class` holds.
-    let source = r"
-Protocol define: Base
-  name -> Object => 1
-
-Protocol define: Child
-  extending: Base
-  name -> String
-
-Protocol define: Requires
-  name -> String
-
-Object subclass: Caller
-  requires: r :: Requires class => r
-  run: c :: Child class => self requires: c
-";
-    let msgs = messages(&checker_diagnostics(source));
-    assert!(
-        !msgs.iter().any(|m| m.contains("Requires class")),
-        "{msgs:#?}"
     );
 }
 

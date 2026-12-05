@@ -144,7 +144,7 @@ pub(super) fn index_lit(n: usize) -> Document<'static> {
     int_lit(i64::try_from(n).unwrap_or(i64::MAX))
 }
 
-/// ADR 0124 §2/B2: `true` when `decl` (a `state:` or `classState:`
+/// ADR 0124 §2/B2: `true` when `decl` (a `state:`
 /// declaration) must be left out of an `init/1` state literal entirely,
 /// rather than emitted as `<name> => 'nil'` or its default — i.e. a `late`
 /// slot with no declared default. Its key then starts absent from the map
@@ -156,12 +156,10 @@ pub(super) fn index_lit(n: usize) -> Document<'static> {
 /// a real assignment, so the slot still starts present, exactly like an
 /// eager one; only being unassigned is what `late` excuses.
 ///
-/// Shared by every state-literal emitter across `core_erlang` (instance-side
-/// `init/1` in `gen_server::state`, and the class-side `classState` map in
-/// `class_registry`/`gen_server::native_facade`) per AGENTS.md's no-
-/// duplicate-implementations rule — this is the one place that decides
-/// "does this slot's key appear at all", so those four loops can't drift out
-/// of sync on the rule.
+/// Shared by every state-literal emitter across `core_erlang` (`init/1` in
+/// `gen_server::state`) per AGENTS.md's no-duplicate-implementations rule —
+/// this is the one place that decides "does this slot's key appear at all",
+/// so those loops can't drift out of sync on the rule.
 pub(super) fn omit_late_defaultless_slot(decl: &StateDeclaration) -> bool {
     decl.slot_kind == SlotKind::Late && decl.default_value.is_none()
 }
@@ -386,6 +384,31 @@ impl CoreErlangGenerator {
                 "error",
                 [form::tuple([leaf::atom("case_clause"), leaf::var(var)])],
             ),
+            form::Layout::Flat,
+        )
+    }
+
+    /// `case Test of <'true'> -> OnTrue <_> -> Otherwise end` for a `Test`
+    /// that is a type-test BIF (`is_map/1`, `is_number/1`, `is_record/3`, …)
+    /// or an `and`/`or` of them — a boolean the Core Erlang compiler knows.
+    ///
+    /// The second arm is the catch-all, so the `case` is statically
+    /// exhaustive (what [`Self::case_clause_fallback`] guarantees elsewhere)
+    /// without an unreachable clause. A `<'false'>` arm plus that fallback is
+    /// a clause `sys_core_fold` proves can never match and warns about on
+    /// every compile (BT-5420); use this for every boolean type-test `case`.
+    pub(super) fn type_test_case(
+        test: beamtalk_cerl_doc::Document<'static>,
+        on_true: beamtalk_cerl_doc::Document<'static>,
+        otherwise: beamtalk_cerl_doc::Document<'static>,
+    ) -> beamtalk_cerl_doc::Document<'static> {
+        use beamtalk_cerl_doc::{form, leaf};
+        form::case_of(
+            test,
+            [
+                form::clause([leaf::atom("true")], None, on_true, form::Layout::Flat),
+                form::clause([leaf::var("_")], None, otherwise, form::Layout::Flat),
+            ],
             form::Layout::Flat,
         )
     }

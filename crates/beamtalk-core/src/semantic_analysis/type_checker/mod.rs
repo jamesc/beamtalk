@@ -57,6 +57,8 @@ mod binary_string_compare;
 mod diagnostic_facts;
 mod env_key;
 mod exhaustiveness;
+mod guard_ordering;
+pub use guard_ordering::GUARD_ORDERABLE_ROOTS;
 mod inference;
 // ADR 0126 §6: known-remote flow-fact classification, shared between the
 // live-`TypeEnv` message-argument check (`validation/`) and the
@@ -110,6 +112,9 @@ pub(crate) use inference::TypeStringContext;
 #[derive(Debug, Clone, Default)]
 pub struct TypeMap {
     types: HashMap<Span, InferredType>,
+    /// BT-5298: while a speculative pass runs, the prior entry of every span
+    /// it records, so [`TypeMap::rollback_journal`] can restore the map.
+    journal: Option<Vec<(Span, Option<InferredType>)>>,
 }
 
 impl TypeMap {
@@ -118,6 +123,7 @@ impl TypeMap {
     pub fn new() -> Self {
         Self {
             types: HashMap::new(),
+            journal: None,
         }
     }
 
@@ -148,7 +154,34 @@ impl TypeMap {
 
     /// Records an inferred type for an expression span.
     fn insert(&mut self, span: Span, ty: InferredType) {
-        self.types.insert(span, ty);
+        let prior = self.types.insert(span, ty);
+        if let Some(journal) = &mut self.journal {
+            journal.push((span, prior));
+        }
+    }
+
+    /// BT-5298: start recording every insert so it can be undone.
+    fn begin_journal(&mut self) {
+        debug_assert!(self.journal.is_none(), "speculative passes do not nest");
+        self.journal = Some(Vec::new());
+    }
+
+    /// BT-5298: undo every insert since [`TypeMap::begin_journal`], newest
+    /// first, and stop recording.
+    fn rollback_journal(&mut self) {
+        let Some(journal) = self.journal.take() else {
+            return;
+        };
+        for (span, prior) in journal.into_iter().rev() {
+            match prior {
+                Some(ty) => {
+                    self.types.insert(span, ty);
+                }
+                None => {
+                    self.types.remove(&span);
+                }
+            }
+        }
     }
 }
 
@@ -629,6 +662,13 @@ pub struct TypeChecker {
     /// may run at any later point, so such a local is never treated as a
     /// raw `Binary` — see [`binary_string_compare::block_written_locals`].
     pub(super) block_written_locals: std::collections::HashSet<EcoString>,
+    /// BT-5283: the inferred type of every `^expr` visited while checking the
+    /// current method body — early returns, `^` inside blocks (non-local
+    /// return) and inside match arms alike. Each one answers the method, so
+    /// `check_method_body_inner` checks each distinct type against the
+    /// declared return type on its own. Cleared at method entry (and before
+    /// top-level module expressions, whose `^`s are never read).
+    pub(super) collected_returns: Vec<CollectedReturn>,
     /// BT-4636: set while a send's arguments are being inferred, so a block
     /// argument's writes to outer locals are collected in
     /// [`Self::deferred_block_widenings`] and joined into the environment once
@@ -649,6 +689,23 @@ pub struct TypeChecker {
     /// [`Self::defer_block_widening`] is set.
     pub(in crate::semantic_analysis::type_checker) deferred_block_widenings:
         Vec<inference::block_outer_writes::BlockWriteWidening>,
+    /// BT-5298: the spans of the block literals that run at most once per
+    /// evaluation of their send (`ifTrue:` arms, a `value` receiver, ...).
+    /// Every other block literal's body starts from the loop-head join of
+    /// the outer locals it writes (see `inference::loop_head`).
+    pub(super) run_once_blocks: std::collections::HashSet<Span>,
+    /// BT-5298: for a block literal that runs interleaved with other
+    /// repeatable block literals of the same send (`[...] whileTrue: [...]`,
+    /// `do:separatedBy:`), those other blocks: their writes reach its loop
+    /// head too.
+    pub(super) loop_siblings: HashMap<Span, Vec<crate::ast::Block>>,
+    /// BT-5298: the parameter types each block literal's body was last
+    /// inferred with, so a later sibling's loop head can infer it again with
+    /// the same parameters.
+    pub(super) resolved_block_params: HashMap<Span, Vec<InferredType>>,
+    /// BT-5298: true during a speculative pass of a block body, whose side
+    /// effects are rolled back afterwards.
+    pub(super) speculating: bool,
 }
 
 impl TypeChecker {
@@ -676,10 +733,15 @@ impl TypeChecker {
             discarded_update_off: false,
             known_remote_spans: HashMap::new(),
             block_written_locals: std::collections::HashSet::new(),
+            collected_returns: Vec::new(),
             defer_block_widening: false,
             self_send_epoch: 0,
             in_value_type_body: false,
             deferred_block_widenings: Vec::new(),
+            run_once_blocks: std::collections::HashSet::new(),
+            loop_siblings: HashMap::new(),
+            resolved_block_params: HashMap::new(),
+            speculating: false,
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
         }
@@ -706,10 +768,15 @@ impl TypeChecker {
             discarded_update_off: false,
             known_remote_spans: HashMap::new(),
             block_written_locals: std::collections::HashSet::new(),
+            collected_returns: Vec::new(),
             defer_block_widening: false,
             self_send_epoch: 0,
             in_value_type_body: false,
             deferred_block_widenings: Vec::new(),
+            run_once_blocks: std::collections::HashSet::new(),
+            loop_siblings: HashMap::new(),
+            resolved_block_params: HashMap::new(),
+            speculating: false,
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
         }
@@ -947,6 +1014,23 @@ struct TypeOrigin {
     span: Span,
 }
 
+/// BT-5283: one `^expr` collected while checking a method body.
+#[derive(Debug, Clone)]
+pub(super) struct CollectedReturn {
+    /// The span of the `^` expression (BT-5292: diagnostics anchor here).
+    pub(super) span: Span,
+    pub(super) kind: CollectedReturnKind,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum CollectedReturnKind {
+    /// An ordinary return of the value's inferred type.
+    Value(InferredType),
+    /// BT-5290: `^x` where the local `x` is known to be a `Result`'s error
+    /// variant, recorded as `Result(Never, E)`.
+    ResultErrorVariant(InferredType),
+}
+
 /// Type environment for tracking variable → type mappings.
 ///
 /// Keyed by [`EnvKey`] so that `self.field` bindings used by
@@ -978,6 +1062,16 @@ struct TypeEnv {
     /// `set` too, so they drop the aliases that mention the refined variable
     /// (safe: only precision is lost).
     cond_aliases: HashMap<EnvKey, narrowing::facts::AliasFacts>,
+    /// BT-5290: locals whose `Result(T, E)` value is known to be the error
+    /// variant here — inside `x isError ifTrue:`, `x isOk ifFalse:`, the
+    /// error block of `x ifError:` / `x ifOk:ifError:`. The binding keeps its
+    /// full `Result(T, E)` type, so sends on `x` (`valueOr:`, `value`, …) are
+    /// typed exactly as before; only a `^x` reads this fact, recording the
+    /// return as [`TypeChecker::result_error_variant`]. A narrowing refinement
+    /// to the error variant of the local's current binding lands here (see
+    /// [`TypeEnv::push_refinement`]); any write to the binding, including one
+    /// in a block (`apply_deferred_block_widenings`), clears it.
+    result_error_variants: std::collections::HashSet<EnvKey>,
 }
 
 impl TypeEnv {
@@ -989,6 +1083,7 @@ impl TypeEnv {
             known_remote: HashMap::new(),
             raw_binary: std::collections::HashSet::new(),
             cond_aliases: HashMap::new(),
+            result_error_variants: std::collections::HashSet::new(),
         }
     }
 
@@ -1009,6 +1104,7 @@ impl TypeEnv {
 
     fn set(&mut self, key: EnvKey, ty: InferredType) {
         self.raw_binary.remove(&key);
+        self.result_error_variants.remove(&key);
         self.invalidate_cond_aliases(&key);
         self.bindings.insert(key, ty);
     }
@@ -1023,7 +1119,25 @@ impl TypeEnv {
         self.origins.remove(key);
         self.known_remote.remove(key);
         self.raw_binary.remove(key);
+        self.result_error_variants.remove(key);
         self.invalidate_cond_aliases(key);
+    }
+
+    /// BT-5290: whether `key`'s `Result` value is known to be the error
+    /// variant here (see [`TypeEnv::result_error_variants`]).
+    fn is_result_error_variant(&self, key: &EnvKey) -> bool {
+        self.result_error_variants.contains(key)
+    }
+
+    /// BT-5290: whether any variable is known to be a `Result`'s error
+    /// variant here.
+    fn has_result_error_variants(&self) -> bool {
+        !self.result_error_variants.is_empty()
+    }
+
+    /// BT-5290: forget that `key` is known to be a `Result`'s error variant.
+    fn clear_result_error_variant(&mut self, key: &EnvKey) {
+        self.result_error_variants.remove(key);
     }
 
     /// BT-4714: `key` was written. Forget the alias held *by* `key` and every
@@ -1096,6 +1210,7 @@ impl TypeEnv {
             },
         );
         self.raw_binary.remove(&key);
+        self.result_error_variants.remove(&key);
         self.invalidate_cond_aliases(&key);
         self.bindings.insert(key, ty);
     }
@@ -1144,6 +1259,31 @@ impl TypeEnv {
         // the field here keeps the intent visible and silences dead-code
         // warnings without an `#[allow]`.
         let _scope = layer.scope;
+        // BT-5290: a narrowing of a local `Result(T, E)` to its error variant
+        // (`Result(Never, E)`, from `refine_result_narrowing` or
+        // `infer_args_for_result_branches`) is kept as a flow fact, not
+        // written to the binding: the binding stays `Result(T, E)`, so
+        // `x valueOr: d` still answers `T` and no send that returns normally
+        // is typed `Never`. Recognised against the current binding, so a
+        // refinement to a `Result(Never, E)` the user declared is an ordinary
+        // narrowing. A join of the error variant with the binding itself
+        // (`(x isError or: [...x...])`) narrows nothing.
+        if let Some(current) = self.bindings.get(&layer.variable)
+            && matches!(layer.variable, EnvKey::Local(_))
+            && TypeChecker::result_type_args(current)
+                .is_some_and(|(success, _)| !matches!(success, InferredType::Never))
+        {
+            let error_variant = TypeChecker::result_error_variant(current);
+            if layer.ty == error_variant {
+                self.result_error_variants.insert(layer.variable);
+                return;
+            }
+            if let InferredType::Union { members, .. } = &layer.ty
+                && members.iter().all(|m| m == current || *m == error_variant)
+            {
+                return;
+            }
+        }
         self.set(layer.variable, layer.ty);
     }
 }

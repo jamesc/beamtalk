@@ -36,7 +36,7 @@ Extracted from beamtalk_repl_server.
 
 -doc """
 Handle complete/describe/show-codegen/methods/inherited-methods/list-classes/
-test/test-all/erlang-help/erlang-complete ops for the WebSocket transport —
+test/test-all/cancel-tests/erlang-help/erlang-complete ops for the WebSocket transport —
 encodes the term result to JSON at the edge.
 """.
 -spec handle(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid()) -> binary().
@@ -88,9 +88,12 @@ handle_term(<<"inherited-methods">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"list-classes">>, Params, _Msg, SessionPid) ->
     handle_list_classes(Params, SessionPid);
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
-    handle_test(Params);
-handle_term(<<"test-all">>, _Params, _Msg, _SessionPid) ->
-    run_test_op(undefined);
+    %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
+    beamtalk_repl_test_runs:run(run_param(Params), fun() -> handle_test(Params) end);
+handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_test_runs:run(run_param(Params), fun() -> run_test_op(undefined) end);
+handle_term(<<"cancel-tests">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_test_runs:cancel(run_param(Params));
 handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
     %% Discover loaded TestCase subclasses + their selectors for the
     %% cockpit's test-runner pane. Pure reflection over the class registry — runs
@@ -107,8 +110,8 @@ handle_term(<<"list-tests">>, _Params, _Msg, _SessionPid) ->
      || T <- Discovered
     ],
     {value, #{<<"classes">> => Classes}};
-handle_term(<<"load-tests">>, _Params, _Msg, _SessionPid) ->
-    handle_load_tests();
+handle_term(<<"load-tests">>, Params, _Msg, _SessionPid) ->
+    beamtalk_repl_test_runs:run(run_param(Params), fun handle_load_tests/0);
 handle_term(<<"describe">>, _Params, _Msg, _SessionPid) ->
     Ops = describe_ops(),
     BeamtalkVsnBin = beamtalk_version:app_vsn(beamtalk_workspace),
@@ -555,6 +558,11 @@ handle_list_classes(Params, SessionPid) ->
             end
     end.
 
+%% BT-5728: the `run` id a test op can be stopped by (`beamtalk_repl_test_runs`).
+-spec run_param(map()) -> term().
+run_param(Params) ->
+    maps:get(<<"run">>, Params, undefined).
+
 -spec handle_test(map()) -> beamtalk_repl_ops:op_result().
 handle_test(Params) ->
     ClassName = maps:get(<<"class">>, Params, undefined),
@@ -827,12 +835,21 @@ Execute a file-scoped test run and return the result term.
 
 Discovers all TestCase subclasses whose beamtalk_source attribute matches
 FilePath (by path suffix) and runs them. Returns an aggregated TestResult.
+
+A file with no loaded TestCase subclass is an error, never a green run of
+zero tests (BT-5412): `file_not_found` when FilePath is not a file, and
+`no_tests` when it is one but none of its TestCase classes is loaded (a
+test file not loaded yet, or one that defines no TestCase subclass).
 """.
 -spec run_test_op_file(binary()) -> beamtalk_repl_ops:op_result().
 run_test_op_file(FilePath) ->
     try
-        TestResult = beamtalk_test_runner:run_file(FilePath),
-        {test_results, TestResult}
+        case beamtalk_test_runner:file_test_classes(FilePath) of
+            [] ->
+                {error, no_test_classes_error(FilePath)};
+            Classes ->
+                {test_results, beamtalk_test_runner:run_classes(Classes)}
+        end
     catch
         error:#{error := #beamtalk_error{} = Err} ->
             {error, Err};
@@ -851,6 +868,32 @@ run_test_op_file(FilePath) ->
     end.
 
 %%% Internal helpers
+
+-doc """
+The error for a `test` file with no loaded TestCase subclass: the file is
+missing, or it is there but none of its TestCase classes is loaded.
+""".
+-spec no_test_classes_error(binary()) -> #beamtalk_error{}.
+no_test_classes_error(FilePath) ->
+    case filelib:is_regular(FilePath) of
+        false ->
+            beamtalk_repl_errors:make(
+                file_not_found,
+                'TestRunner',
+                iolist_to_binary([<<"Test file not found: ">>, FilePath])
+            );
+        true ->
+            beamtalk_repl_errors:make(
+                no_tests,
+                'TestRunner',
+                iolist_to_binary([
+                    <<"No loaded TestCase class comes from ">>,
+                    FilePath,
+                    <<": load the file into the workspace first, then run its tests ",
+                        "(or the file defines no TestCase subclass)">>
+                ])
+            )
+    end.
 
 %% Only the tests call this (BT-5048).
 -ifdef(TEST).

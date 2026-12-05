@@ -42,6 +42,9 @@ pub(super) struct TestResultDetail {
     pub(super) class: Option<String>,
     pub(super) status: String, // "pass", "fail", "skip"
     pub(super) error: Option<String>,
+    /// The runner's structured stack frames for a failure, passed through
+    /// verbatim to `--format json` (`None` when none were captured).
+    pub(super) frames: Option<serde_json::Value>,
 }
 
 /// Parsed per-module `EUnit` output sections, split by `NATIVE_EUNIT_DONE` markers.
@@ -86,7 +89,7 @@ pub(super) struct TestResults {
 /// tests were compiled, then runs native `EUnit` test modules if any were
 /// discovered in `native/test/`.
 pub(super) fn execute_tests(pipeline: &TestPipeline) -> Result<TestResults> {
-    println!("Running tests...\n");
+    crate::commands::human_line(pipeline.format, "Running tests...\n");
 
     let bunit = if pipeline.compiled_tests.is_empty() && pipeline.compiled_doc_test_classes == 0 {
         None
@@ -269,11 +272,13 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str) -> Result<BunitResult> {
             let class = t["class"].as_str().map(String::from);
             let status = t["status"].as_str().unwrap_or("unknown").to_string();
             let error = t["error"].as_str().map(String::from);
+            let frames = t.get("frames").filter(|f| f.is_array()).cloned();
             TestResultDetail {
                 name,
                 class,
                 status,
                 error,
+                frames,
             }
         })
         .collect();

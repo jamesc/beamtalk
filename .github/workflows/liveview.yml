@@ -10,17 +10,27 @@ on:
     branches: [main]
     paths:
       - 'scripts/ci/liveview-server-smoke.sh'
+      # BT-5767: the version mix.exs embeds comes from these.
+      - 'scripts/ci/test-liveview-version.sh'
+      - 'scripts/version.escript'
       - 'editors/liveview/**'
       - 'tests/conformance/**'
       - 'runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json'
+      # BT-5201: the allowlist test pins this inventory table to its allowlist.
+      - 'docs/development/surface-parity.md'
       - '.github/workflows/liveview.yml'
   pull_request:
     branches: [main]
     paths:
       - 'scripts/ci/liveview-server-smoke.sh'
+      # BT-5767: the version mix.exs embeds comes from these.
+      - 'scripts/ci/test-liveview-version.sh'
+      - 'scripts/version.escript'
       - 'editors/liveview/**'
       - 'tests/conformance/**'
       - 'runtime/apps/beamtalk_runtime/test/fixtures/beamtalk_root_dir_conformance.json'
+      # BT-5201: the allowlist test pins this inventory table to its allowlist.
+      - 'docs/development/surface-parity.md'
       - '.github/workflows/liveview.yml'
 
 concurrency:
@@ -73,6 +83,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-liveview-mix-
 
+      # BT-5767: a channel build (nightly) embeds `<VERSION>-<channel>+<sha>`,
+      # a plain build the bare VERSION. Loads only mix.exs.
+      - name: Check the embedded version
+        working-directory: .
+        run: scripts/ci/test-liveview-version.sh
+
       - name: Fetch deps
         run: mix deps.get
 
@@ -90,7 +106,7 @@ jobs:
       - name: Build assets
         run: mix assets.build
 
-      # Workspace-attach tests are skipped automatically (no BT_WORKSPACE_COOKIE).
+      # Workspace-attach tests are skipped automatically (no BT_WORKSPACE_COOKIE_FILE).
       # --cover instruments via OTP's built-in :cover (same tool family as the
       # Erlang runtime's rebar3 cover) and enforces the threshold set in
       # mix.exs test_coverage (BT-3288) — a real CI gate, not just a report.

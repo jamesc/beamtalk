@@ -9,6 +9,10 @@ defmodule BtAttach.Application do
 
   @impl true
   def start(_type, _args) do
+    # BT-5730: take a BT_WORKSPACE_COOKIE value out of the OS environment
+    # before anything starts a child process that would inherit it.
+    BtAttach.Workspace.adopt_cookie_env()
+
     # BT-5065: the operator explicitly allowed a non-loopback bind with no auth.
     # Say so on every boot.
     if ip = Application.get_env(:bt_attach, :unauthenticated_remote_bind) do

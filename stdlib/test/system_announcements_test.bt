@@ -18,6 +18,8 @@ TestCase subclass: SystemAnnouncementsTest
     self assert: (BindingChanged new isKindOf: Announcement)
     self assert: (SupervisionChildAdded new isKindOf: Announcement)
     self assert: (SupervisionChildCrashed new isKindOf: Announcement)
+    // BT-5729: a supervised #global child not started (name held elsewhere).
+    self assert: (SupervisionChildNameHeld new isKindOf: Announcement)
     // ADR 0095 §5 / BT-2489: per-object change event.
     self assert: (ObjectStateChanged new isKindOf: Announcement)
     // BT-2530: workspace flush completion event.
@@ -30,6 +32,24 @@ TestCase subclass: SystemAnnouncementsTest
     self assert: e name equals: #unknown
     self assert: e value equals: nil
     self assert: e sessionId equals: nil
+
+  // --- SupervisionChildNameHeld carries the child and the holder (BT-5729) ---
+  testSupervisionChildNameHeldFields =>
+    e := SupervisionChildNameHeld new
+    self assert: e childId equals: nil
+    self assert: e name equals: #unknown
+    self assert: e holderNode equals: nil
+    e2 := SupervisionChildNameHeld
+      supervisor: #AppSup
+      childId: #scheduler
+      childClass: #Scheduler
+      name: #scheduler
+      holderNode: Node current
+    self assert: e2 supervisor equals: #AppSup
+    self assert: e2 childId equals: #scheduler
+    self assert: e2 childClass equals: #Scheduler
+    self assert: e2 name equals: #scheduler
+    self assert: e2 holderNode =:= Node current
 
   // --- FlushCompleted carries the flushed file paths (BT-2530) ---
   testFlushCompletedFields =>

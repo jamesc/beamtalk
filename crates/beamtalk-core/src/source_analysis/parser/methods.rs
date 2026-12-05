@@ -4,8 +4,8 @@
 //! Method definition, selector/parameter and method-body parsing (split from `declarations.rs`).
 
 use crate::ast::{
-    ExpressionStatement, KeywordPart, MessageSelector, MethodDefinition, MethodKind,
-    MethodModifiers, ParameterDefinition, StandaloneMethodDefinition, TypeAnnotation,
+    ExpressionStatement, KeywordPart, MessageSelector, MethodDefinition, MethodModifiers,
+    ParameterDefinition, StandaloneMethodDefinition, TypeAnnotation,
 };
 use crate::source_analysis::TokenKind;
 
@@ -31,7 +31,6 @@ impl Parser {
         let header_indent = self.current_token().indentation_after_newline();
         let doc_comment = self.collect_doc_comment();
         let comments = self.collect_comment_attachment();
-        let method_kind = MethodKind::Primary;
         let mut method_is_sealed = false;
         let mut method_is_internal = false;
         let mut method_is_class = false;
@@ -112,7 +111,6 @@ impl Parser {
                 is_sealed: method_is_sealed,
                 is_internal: method_is_internal,
                 is_class_method: method_is_class,
-                kind: method_kind,
             },
             span,
         );
@@ -182,10 +180,17 @@ impl Parser {
                 Some((selector, vec![param]))
             }
             // Keyword: `at: index put: value` or `deposit: amount :: Integer`
-            TokenKind::Keyword(kw) => {
-                // Protocol bodies: `extending:` is the protocol extension keyword.
-                if in_protocol && kw == "extending:" {
-                    return None;
+            TokenKind::Keyword(_) => {
+                // A removed `extending: <Protocol>` clause past the header
+                // (after a signature): report the same targeted error, then
+                // parse it as an ordinary signature so recovery stays local.
+                // A real `extending: x :: T -> R` requirement is untouched.
+                if in_protocol && self.at_removed_protocol_extending(false) {
+                    let span = self.current_token().span();
+                    self.diagnostics
+                        .push(super::protocols::removed_protocol_extending_diagnostic(
+                            None, None, span,
+                        ));
                 }
                 let mut keywords = Vec::new();
                 let mut parameters = Vec::new();
@@ -237,7 +242,7 @@ impl Parser {
 
     /// Checks whether the current position starts a new class/protocol/
     /// type-alias/method/standalone-method declaration, or a `state:`/
-    /// `field:`/`classState:`/`uses:` keyword — the set of tokens that
+    /// `field:`/`uses:` keyword — the set of tokens that
     /// always end a method body no matter how the body was left (a trailing
     /// period, a cast `!`, or error recovery). Factored out of
     /// `parse_method_body` because the same check is needed at three
@@ -347,6 +352,15 @@ impl Parser {
             && !is_uses_keyword(self.current_kind())
             && !self.is_at_late_modifier()
             && !(self.in_class_body && self.current_token().indentation_after_newline() == Some(0))
+            // A lexer error on a line of its own at member indentation (a
+            // `/*` line, BT-5229) is between members, not in this body: the
+            // class or protocol body reports it and goes on (BT-5782).
+            && !(self.in_class_body
+                && matches!(self.current_kind(), TokenKind::Error(_))
+                && self
+                    .current_token()
+                    .indentation_after_newline()
+                    .is_some_and(|col| col <= self.current_method_header_indent.unwrap_or(2)))
         {
             let pos_before = self.current;
             // Detect blank lines (2+ newlines) before this statement

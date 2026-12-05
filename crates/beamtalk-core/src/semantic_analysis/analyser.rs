@@ -93,7 +93,7 @@ impl Analyser {
     fn analyse_class(&mut self, class: &crate::ast::ClassDefinition) {
         self.scope.push(); // Enter class scope (depth 1)
 
-        // BT-5026: state / class-variable defaults, before the state names are
+        // BT-5026: state defaults, before the state names are
         // defined (same order as `NameResolver::resolve_class`).
         for default in class.state_default_exprs() {
             self.analyse_expression(default, None);
@@ -435,16 +435,11 @@ impl Analyser {
                     self.define_pattern_variables_in_scope(binding);
                 }
             }
-            // Defensive parity with `Pattern::Constructor` above —
-            // the parser currently never produces a `Pattern::Type` here
-            // (`identifier :: Type := expr` is rejected as "Type annotations
-            // on destructuring assignments are not yet supported"), so this
-            // arm is unreachable today. Handling it the same way `Variable`
-            // is handled keeps this function correct-by-construction if that
-            // parser restriction is ever lifted, rather than silently
-            // leaving `binding` unbound in scope.
+            // `x :: T` element of a destructuring pattern (BT-5284) binds
+            // the name like a plain variable.
             Pattern::Type { binding, .. } => {
-                if self.scope.lookup_immut(&binding.name).is_none() {
+                // `_ :: T` (BT-5294) binds nothing.
+                if binding.name != "_" && self.scope.lookup_immut(&binding.name).is_none() {
                     self.scope
                         .define(&binding.name, binding.span, BindingKind::Local);
                 }

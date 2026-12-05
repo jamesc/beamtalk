@@ -171,7 +171,7 @@ Coverage reports are saved to:
 The Nightly Coverage workflow (`coverage.yml`) measures coverage in two
 parallel legs, `coverage-rust` and `coverage-erlang`. It runs once a day on
 `main` (05:00 UTC), not on every PR or merge: re-running both suites
-instrumented costs about 43 runner-minutes, which competed with PR jobs for
+instrumented costs about 65 runner-minutes (BT-5356 measurement), which competed with PR jobs for
 runners (BT-4609). A failed leg is triaged like a red `main` by
 `ci-triage.yml`. To exercise a coverage-recipe change before it merges,
 dispatch the workflow on the branch: `gh workflow run coverage.yml --ref
@@ -181,8 +181,30 @@ uploads it as an artifact.
 On a run of `main`, `publish-coverage` then updates the Rust and Erlang
 badges on the `badges` branch from whatever report each leg produced — even
 when a leg failed its threshold, in which case its badge goes red. A leg
-that produced no report at all leaves its badge unchanged. The failed leg
-job, not the badge, is what fails the run.
+that produced no report at all leaves its badge unchanged.
+
+The run's red/green signal is the `coverage-status` job, which fails unless
+both legs succeeded. A job killed by its job-level timeout concludes
+`cancelled`, and GitHub rolls any cancelled job up as a cancelled run (grey)
+even when another job fails; `ci-triage.yml` triages `failure`, so before
+BT-5356 the Rust leg timed out on most nights and the run looked grey with a
+stale badge. The long steps therefore carry their own `timeout-minutes` (a
+step timeout is a plain failure) and the job timeouts are only a backstop;
+`ci-triage.yml` also triages a cancelled scheduled run of this workflow. Each
+leg prints its wall time and warns above a budget of 75% of its job timeout
+(`coverage-rust` 52 of 70 min, `coverage-erlang` 37 of 50 min), so growth
+shows up before it becomes a timeout. `coverage-rust` also lists its slowest
+test binaries in its job summary (nextest's `coverage` profile,
+`.config/nextest.toml`).
+
+**Artifacts** (30-day retention; these are the only copies of the nightly
+reports, so read them from the latest successful `coverage.yml` run, not from
+the old `coverage-reports` artifact of `ci.yml`, which stopped in BT-4609):
+
+| Artifact | Produced by | Contents |
+|----------|-------------|----------|
+| `rust-coverage-reports` | `coverage-rust` | `coverage.cobertura.xml`, `rust-coverage-results.md` |
+| `erlang-coverage-reports` | `coverage-erlang` | `erlang-coverage-results.md`, `cover/index.html`, `cover/aggregate/*.html`, `covertool/*.xml` (one per runtime app) |
 
 **Coverage Thresholds:**
 
@@ -492,7 +514,16 @@ EUnit tests for the Erlang runtime modules.
 ```bash
 just test-runtime                              # every suite (what CI runs)
 cd runtime && rebar3 eunit --module=beamtalk_actor_tests   # one suite
+# a two-node suite (beamtalk_dist_*, beamtalk_node_tests, ...) needs a private epmd:
+cd runtime && ERL_EPMD_PORT=4373 rebar3 eunit --module=beamtalk_dist_wire_tests
 ```
+
+**Two-node suites use a private epmd (BT-5729).** `beamtalk_dist_test_helper`
+refuses to make the test node distributed on the host's shared epmd port
+(4369), so a test run neither registers in nor depends on the epmd every other
+Erlang node uses. `just test-runtime`, `just coverage-runtime` and `just
+test-isolation` set `ERL_EPMD_PORT` (default 4373, `BEAMTALK_TEST_EPMD_PORT`
+picks another); set it yourself when running one of those suites directly.
 
 **Every suite runs — the test set is generated (BT-3896).** `just test-runtime`,
 `just coverage-runtime` and CI run a bare `rebar3 eunit` (no `--app`), which
@@ -957,7 +988,7 @@ gated by tags in `test/test_helper.exs`:
 |-------|-----|-------|---------|
 | Pure / unit | *(none — bare `mix test`)* | nothing | `test/bt_attach/doc_format_test.exs` |
 | LiveView integration | *(none)* | the `StubWorkspaceClient` stub | `test/bt_attach_web/workspace_doc_block_test.exs` |
-| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE` | `test/bt_attach_web/workspace_live_test.exs` |
+| Workspace integration | `:workspace` | a live workspace node + `BT_WORKSPACE_COOKIE_FILE` | `test/bt_attach_web/workspace_live_test.exs` |
 | Browser e2e | `:playwright` | a workspace node **and** Playwright/Chromium (`PHX_PLAYWRIGHT=1`) | `test/bt_attach_web/workspace_browser_test.exs` |
 
 The bare `mix test` lane (the `liveview` CI job) runs the first two layers
@@ -1007,7 +1038,12 @@ agent must add each one.
 | `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | The PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
-| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop) | Nightly schedule | The PR is platform-sensitive (paths, processes, file system) |
+| `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
+| `ci:all-platforms` | `ci-platforms.yml` (macOS, Windows, desktop; macOS `platform-check` runs `test-rust-platform` in two nextest shards, `just test-rust-platform-shard count:i/2`, and shard 1 proves with `just check-rust-platform-partition 2` that they run every test once, BT-5771) | Nightly schedule, and a push to `main` that changes `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `ci-platforms.yml` (runs `platform-check` only, to warm the Rust cache, BT-5273) | The PR is platform-sensitive (paths, processes, file system) |
+
+`uat-pr.yml` triggers on `pull_request`, never `pull_request_target`: it runs the
+PR's own code, so it gets a read-only token and no secrets, and the uat gate is
+pinned by full SHA (the same SHA in `uses:` and `uat_ref`).
 
 Because `main` runs the corpus tier on every merge, and `ci-triage.yml` files
 an issue for a red `main` run, a PR that should have carried `ci:corpus` but
@@ -1067,6 +1103,23 @@ that never starts stays pending, and the queue stalls.
 reason for each. Adding a workflow that runs on `pull_request` fails that test
 until the workflow either gets a `merge_group` trigger or is added to that list.
 
+**Dependabot PRs (BT-5254).** `dependabot-auto.yml` approves a dependabot PR and
+enables squash auto-merge when every updated dependency is a patch or minor bump
+(read by `dependabot/fetch-metadata`); the merge queue then takes it once `ci-ok`
+is green. Majors, and anything without a semver type, are left for the weekly
+fold-in session. `Claude BeamTalk Review` needs no stand-in: `claude-review.yml`
+skips dependabot, and GitHub counts a skipped job as a passing required check.
+The workflow runs on `pull_request_target`, so it never checks out or runs PR
+code, and it runs only when both the PR author and the event's actor are
+`dependabot[bot]`. Because `main` no longer requires up-to-date branches, there is
+no branch-updater job. Two repo settings are needed: Settings → Actions → General →
+"Allow GitHub Actions to create and approve pull requests", and Settings →
+General → "Allow auto-merge". `ci-ok` is the only gate on a bump, so a 0.x minor
+or a GitHub Actions bump merges once CI is green. To check it, wait for
+the next Monday dependabot PR (or comment `@dependabot recreate` on one): a
+patch/minor PR gets an approval from `github-actions[bot]` and auto-merge enabled;
+a major PR gets neither. `scripts/ci/test_dependabot_auto.py` pins the rest.
+
 **Batch size.** 2–4 PRs per queue run (*Maximum pull requests to build*), with
 *Minimum pull requests to merge* at 1. A larger batch saves runner time but a
 failure costs every PR in it a re-run. A queue run is the full suite, as long as
@@ -1118,18 +1171,79 @@ number that goes stale. Shape and relative speed are stable and shown below:
 | **BUnit tests** | **`find stdlib/test -maxdepth 1 -name '*.bt' \| wc -l`** | **—** | **Language features (TestCase classes)** |
 | E2E tests | `find tests/repl-protocol/cases -name '*.btscript' \| wc -l` | ~50s | REPL/workspace integration |
 
-### Cross-Repo Package Tests
+### Acceptance gate (beamtalk-uat)
 
-The [cross-repo workflow](../../.github/workflows/cross-repo.yml) tests first-party packages that have been extracted to their own repositories (per [ADR 0073](../ADR/0073-package-distribution-and-discovery.md)). It builds the compiler from source, then checks out and tests each package against it.
+[beamtalk-uat](https://github.com/jamesc/beamtalk-uat) is the external acceptance gate
+([ADR 0154](../ADR/0154-uat-external-acceptance-gate-for-full-environments.md)). Every
+suite above builds from the commit it tests and asks "is the code right?". uat installs
+the **published** bundle and asks "does the shipped thing work for a user?".
 
-**Runs on:** push to main + nightly schedule (7am UTC)
+**The user-only rule (ADR 0154 § 1).** A uat test may use only what a user has: the
+bundle for its target installed the documented way (`install.sh`, or the Windows zip
+plus `PATH`), an Erlang/OTP the user installs themselves within `otp-support.toml`'s
+window, the IDE archive, `.vsix` and image, the public registry and package
+repositories, documented commands, flags and environment variables, and the OS's own
+tools. It never checks out beamtalk source, sets an undocumented variable or calls an
+internal function. A test that needs one is a finding (a `docs` Bug or a missing
+feature), not a reason to reach into the repo.
 
-**Current packages tested:**
-- [`beamtalk-http`](https://github.com/jamesc/beamtalk-http) — HTTP client and server
+**What it tests** (ADR 0154 § 5–§ 8):
 
-**Adding a new package:** Add a new job to `cross-repo.yml` following the `beamtalk-http` job as a template. Each job checks out the compiler, builds it, installs the binary, then checks out and tests the package.
+- **Layer 1 contracts:** one file per CLI command: flags, exit codes, stream routing,
+  file-system effects and Zod-validated `--format json`.
+- **Journeys:** J1 install, J2 project lifecycle, J3 an app on a registry package,
+  J4 releases (including TLS), J5 clusters, J6 live development (REPL, MCP, LSP),
+  J7 the LiveView IDE, J8 upgrades, J10 workspaces, and **J9 downstream canaries**:
+  every package in the [registry index](https://github.com/jamesc/beamtalk-registry),
+  beamtalk-http included, built and tested at its latest tag and default branch, once
+  as a consumer and once with `--warnings-as-errors`.
+- **Adversarial:** path traversal, injection, signals and atomic writes, locks,
+  concurrency and hot reload, exhaustion and corrupt state, and a malicious registry.
+- **User-level performance:** see [benchmarks.md](benchmarks.md#where-benchmarks-live).
 
-**Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds this canary on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); the cross-repo job doesn't set it, so `Test beamtalk-http` is a plain `beamtalk test` with no retry wrapper.
+J9, J3 and the malicious-registry tests run third-party code, so they run only in
+uat's isolated `j9.yml` jobs (no token permissions, no secrets).
+
+**When it runs:**
+
+| Run | Toolchain | What | Result |
+|-----|-----------|------|--------|
+| `edge-fast.yml` | each edge publish (a newer edge cancels the run in flight) | the `@fast` set (contracts, J1, J2, J4) on linux | uat's Actions run |
+| `edge-hourly.yml` | the latest edge, hourly, only if edge moved | J9 (linux, 4 shards), J3, J6 | `uat/edge/<version>` status on the merged commit |
+| `edge-hourly-macos.yml` | the latest macOS edge build, hourly, only if it changed | the `@fast` set on macos-arm64 | uat's Actions run |
+| `gate.yml` nightly | the nightly | every layer on every target; J9 on linux | `uat/nightly/<version>` status |
+| `gate.yml` release candidate | the candidate | every layer on every target; J9 on linux | `uat/release/<version>` status and the `uat-gate` dispatch that `promote.yml` acts on |
+| `gate.yml` weekly | `latest` | the gate again; J9 on every target (linux, both macOS, Windows) | uat's Actions run |
+| `post-promotion.yml` | the release `promote.yml` just made `latest` | J1 unflagged, the documented install, on every target | a priority-2 Bug on a red |
+| `uat-pr.yml` (here, `ci:uat` label) | the PR's linux bundle | contracts, J2, J4, `@fast` adversarial | an informational check on the PR |
+
+**Where results appear.** On beamtalk commits, as `uat/<channel>/<version>` commit
+statuses (display only, except that a release candidate's result gates promotion). A
+red is triaged by uat's `triage.yml`, which files a Linear `BT` Bug by failure class
+(`toolchain`, `performance`, `security`, `docs`), or files in the package's own repo
+for a J9 `downstream` red with a `BT` Bug linking it. `harness` reds are uat issues.
+Only `blocking` tests count toward a result; `incubating` and `advisory` reds are
+filed but never block.
+
+**How it relates to the in-repo suites.** The in-repo suites stay the place to pin a
+behaviour precisely and fast, before merge. uat does not re-assert at finer grain what
+a fast in-repo test already pins. It covers what lies between the source tree and the
+user: packaging and `install.sh`, the archive layout, the user's own OTP, release-build
+settings, the registry index, the separately released IDE and editor extension, and
+the satellite packages' own builds. A uat red that an in-repo test could have caught
+should come with that in-repo test in the fix.
+
+#### `cross-repo.yml` (until J9 retires it)
+
+The [cross-repo workflow](../../.github/workflows/cross-repo.yml) still builds the
+compiler from source on every push to main and daily at 7am UTC, then builds and tests
+[`beamtalk-http`](https://github.com/jamesc/beamtalk-http)'s default branch with it.
+J9 covers the same package from the latest published edge bundle, hourly (so one run
+can span several merges), and ADR 0154 retires this workflow once J9 has covered
+beamtalk-http in the hourly edge run for a week with no gaps (BT-5312). Don't add new packages to it: publish them to the registry, and J9
+picks them up with no edit.
+
+**Network-dependent tests:** Package suites owned by other repos must not reach the public internet by default — a default `beamtalk test` run has to stay hermetic, or runner network noise reds this canary (and J9) on an unrelated compiler change. `beamtalk-http`'s one live-network case (`HTTPTest>>testHttpsGetReturnsOkStatus`) is opt-in, gated behind the `BEAMTALK_HTTP_LIVE_NETWORK_TESTS` env var and skipped by default (BT-3191); neither the cross-repo job nor J9 sets it.
 
 ---
 

@@ -9,6 +9,7 @@
 //! that boots a real one.
 
 use crate::cli_common;
+use crate::cli_common::WorkspaceStopGuard;
 
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -262,22 +263,6 @@ fn run_dot_without_application_section_errors() {
 // output on stdout, status lines on stderr
 // ---------------------------------------------------------------------------
 
-/// Stops the fixture project's workspace on drop, so a failed assertion in
-/// the test body doesn't leak a detached BEAM node between test runs.
-struct WorkspaceStopGuard {
-    project_dir: std::path::PathBuf,
-}
-
-impl Drop for WorkspaceStopGuard {
-    fn drop(&mut self) {
-        let _ = cli_common::beamtalk()
-            .current_dir(&self.project_dir)
-            .args(["workspace", "stop"])
-            .timeout(std::time::Duration::from_mins(1))
-            .output();
-    }
-}
-
 #[test]
 #[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
 fn run_connected_status_lines_go_to_stderr_not_stdout() {
@@ -324,6 +309,7 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
     // unique workspace ID, so parallel runs don't collide).
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     cli_common::beamtalk()
         .current_dir(project.path())
@@ -368,19 +354,10 @@ fn run_connected_status_lines_go_to_stderr_not_stdout() {
 // script and connected mode in keeping status lines off stdout
 // ---------------------------------------------------------------------------
 
-#[test]
-#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
-fn run_service_mode_status_lines_go_to_stderr_not_stdout() {
-    // `run_package_as_otp_application`'s status
-    // banner — "Building..." and the "Started <pkg> v<ver> / Supervisor /
-    // REPL port" block — must land on stderr, matching the script-mode split
-    // asserted by `run_script_mode_invokes_class_method` above. Service mode
-    // has no dispatched program output of its own to protect, but leaving it
-    // on stdout made `beamtalk run`'s stream contract mode-dependent.
+/// The library fixture turned into an OTP application: `run .` requires an
+/// `[application]` section naming a root supervisor.
+fn application_fixture_project() -> tempfile::TempDir {
     let project = cli_common::fixture_project();
-
-    // Turn the library fixture into an OTP application: `run .` requires an
-    // `[application]` section naming a root supervisor.
     std::fs::write(
         project.path().join("beamtalk.toml"),
         "# Copyright 2026 James Casey\n\
@@ -406,11 +383,146 @@ fn run_service_mode_status_lines_go_to_stderr_not_stdout() {
          \x20\x20childSpecs => #()\n",
     )
     .unwrap();
+    project
+}
+
+/// BT-5376: `run .` starts a background workspace and *returns*, also to a
+/// caller that pipes its stdout and stderr and reads them to end of output
+/// (CI, scripts, editor integrations; uat's J2 lifecycle journey). On Windows
+/// the detached workspace node used to inherit `beamtalk.exe`'s own stdio
+/// handles, i.e. the caller's pipes, so the caller never saw end of output
+/// although the workspace was up within seconds.
+///
+/// Runs on Windows, where the bug was; elsewhere it is `#[ignore]`d with the
+/// other live-workspace tests (the contract is the same, it is just slow).
+/// The bound turns the old hang into a failure instead of a stuck CI leg.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn run_service_mode_returns_to_a_caller_that_reads_its_output_bt_5376() {
+    let project = application_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let mut cmd = cli_common::beamtalk_run_std();
+    cmd.current_dir(project.path()).arg(".");
+
+    let out = cli_common::output_within(cmd, std::time::Duration::from_secs(150))
+        .unwrap_or_else(|e| panic!("`beamtalk run .` did not return to its caller: {e}"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run . failed: {stderr}");
+    assert!(
+        stderr.contains("Started cli_subprocess_fixture v0.1.0"),
+        "unexpected output: {stderr}"
+    );
+}
+
+/// One `beamtalk <args>` in `project`, with its output piped, bounded like
+/// `run .` below so a leaked pipe holder fails instead of hanging.
+fn bt_step_within(project: &std::path::Path, args: &[&str], limit_secs: u64) {
+    let mut cmd = cli_common::beamtalk_std();
+    cmd.current_dir(project).args(args);
+    let out = cli_common::output_within(cmd, std::time::Duration::from_secs(limit_secs))
+        .unwrap_or_else(|e| panic!("`beamtalk {}` did not return: {e}", args.join(" ")));
+    assert!(
+        out.status.success(),
+        "`beamtalk {}` failed:\n{}{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A local git repository holding the one-class library `seeds`, tagged
+/// `v0.1.0`; its `file://` URL.
+fn seeds_git_repo(parent: &std::path::Path) -> String {
+    let repo = parent.join("seeds");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(
+        repo.join("beamtalk.toml"),
+        "[package]\nname = \"seeds\"\nversion = \"0.1.0\"\n\n[dependencies]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("src/seed.bt"),
+        "// Copyright 2026 James Casey\n\
+         // SPDX-License-Identifier: Apache-2.0\n\
+         \n\
+         Object subclass: Seed\n\
+         \n\
+         \x20\x20class sprout: n :: Integer -> Integer => n * 2\n",
+    )
+    .unwrap();
+    cli_common::git(&repo, &["init", "-q", "-b", "main"]);
+    cli_common::git(&repo, &["add", "-A"]);
+    cli_common::git(&repo, &["commit", "-q", "-m", "seeds 0.1.0"]);
+    cli_common::git(&repo, &["tag", "v0.1.0"]);
+    cli_common::file_url(&repo)
+}
+
+/// BT-5667: uat's J8 upgrade journey runs `run .` after a git dependency
+/// (`deps add --git`), `build`, `test` and `release`, each with its output
+/// piped, and must get end of output back. Before the BT-5376 fix (v0.6.0,
+/// J8's previous release) it never did on Windows: `run .` exited 0 while the
+/// workspace node held the caller's pipes. This replays that sequence on the
+/// application fixture, every step bounded.
+///
+/// Runs on Windows, where the bug was; elsewhere it is `#[ignore]`d with the
+/// other live-workspace tests.
+#[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
+)]
+fn run_service_mode_returns_after_the_j8_sequence_bt_5667() {
+    cli_common::require_built_stdlib();
+    let project = application_fixture_project();
+    let _guard = WorkspaceStopGuard {
+        project_dir: project.path().to_path_buf(),
+        name: None,
+    };
+    let repos = tempfile::tempdir().unwrap();
+    let url = seeds_git_repo(repos.path());
+    bt_step_within(
+        project.path(),
+        &["deps", "add", "seeds", "--git", &url, "--tag", "v0.1.0"],
+        150,
+    );
+    bt_step_within(project.path(), &["build"], 240);
+    bt_step_within(project.path(), &["test"], 240);
+    bt_step_within(project.path(), &["release"], 240);
+
+    let mut cmd = cli_common::beamtalk_run_std();
+    cmd.current_dir(project.path()).arg(".");
+    let out = cli_common::output_within(cmd, std::time::Duration::from_secs(150))
+        .unwrap_or_else(|e| panic!("`beamtalk run .` did not return to its caller: {e}"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run . failed: {stderr}");
+    assert!(
+        stderr.contains("Started cli_subprocess_fixture v0.1.0"),
+        "unexpected output: {stderr}"
+    );
+}
+
+#[test]
+#[ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"]
+fn run_service_mode_status_lines_go_to_stderr_not_stdout() {
+    // `run_package_as_otp_application`'s status
+    // banner — "Building..." and the "Started <pkg> v<ver> / Supervisor /
+    // REPL port" block — must land on stderr, matching the script-mode split
+    // asserted by `run_script_mode_invokes_class_method` above. Service mode
+    // has no dispatched program output of its own to protect, but leaving it
+    // on stdout made `beamtalk run`'s stream contract mode-dependent.
+    let project = application_fixture_project();
 
     // `run .` leaves a detached workspace node running; stop it on drop so a
     // failed assertion doesn't leak a BEAM node between test runs.
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
 
     cli_common::beamtalk_run()
@@ -721,6 +833,7 @@ fn run_connected_matches_script_mode_for_bare_reasons_bt_4850() {
     write_bare_reason_fixture(project.path());
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     cli_common::beamtalk()
         .current_dir(project.path())
@@ -765,6 +878,7 @@ fn run_connected_lists_the_raise_site_frames_bt_4835() {
     );
     let _guard = WorkspaceStopGuard {
         project_dir: project.path().to_path_buf(),
+        name: None,
     };
     cli_common::beamtalk()
         .current_dir(project.path())

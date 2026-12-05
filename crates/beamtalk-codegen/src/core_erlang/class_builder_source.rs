@@ -33,41 +33,9 @@ use beamtalk_core::ast::{
     Block, CascadeMessage, Expression, Identifier, KeywordPart, Literal, LiteralComments, MapPair,
     MessageSelector, MethodDefinition, ParameterDefinition, PipelineSends,
 };
-use beamtalk_core::source_analysis::{Span, is_binary_selector_char};
+use beamtalk_core::source_analysis::{Span, is_binary_selector};
 
 use super::generator::as_written_method_source;
-
-/// Returns `true` if `expr` names the `ClassBuilder` class — either as a
-/// `ClassReference` (the usual parse for a capitalised name) or a bare
-/// identifier.
-fn is_class_builder_name(expr: &Expression) -> bool {
-    match expr {
-        Expression::ClassReference { name, .. } => name.name == "ClassBuilder",
-        Expression::Identifier(id) => id.name == "ClassBuilder",
-        _ => false,
-    }
-}
-
-/// Returns `true` if `expr` constructs a fresh `ClassBuilder`:
-/// `ClassBuilder new` or `<receiver> classBuilder`.
-fn is_class_builder_construction(expr: &Expression) -> bool {
-    match expr {
-        Expression::Parenthesized { expression, .. } => is_class_builder_construction(expression),
-        Expression::MessageSend {
-            receiver,
-            selector,
-            arguments,
-            ..
-        } => match selector {
-            MessageSelector::Unary(name) if name == "classBuilder" => true,
-            MessageSelector::Unary(name) if name == "new" => {
-                arguments.is_empty() && is_class_builder_name(receiver)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
 
 /// Parses a selector symbol string into a [`MessageSelector`].
 ///
@@ -86,7 +54,7 @@ pub(super) fn selector_from_symbol(sym: &str) -> Option<MessageSelector> {
             .map(|part| KeywordPart::new(part, Span::new(0, 0)))
             .collect();
         Some(MessageSelector::Keyword(parts))
-    } else if sym.chars().all(is_binary_selector_char) {
+    } else if is_binary_selector(sym) {
         Some(MessageSelector::Binary(sym.into()))
     } else {
         Some(MessageSelector::Unary(sym.into()))
@@ -236,7 +204,7 @@ pub(super) fn inject_method_source(
             other => (other, None),
         };
 
-    if !is_class_builder_construction(underlying) {
+    if !underlying.is_class_builder_construction() {
         return None;
     }
 
@@ -344,7 +312,7 @@ pub(super) fn builder_class_method_context(
             other => (other, None),
         };
 
-    if !is_class_builder_construction(underlying) {
+    if !underlying.is_class_builder_construction() {
         return None;
     }
 

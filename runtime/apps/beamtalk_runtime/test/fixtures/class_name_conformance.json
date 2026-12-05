@@ -1,0 +1,21 @@
+[
+  {"name": "Point", "valid": true},
+  {"name": "A", "valid": true},
+  {"name": "HTTPRouter", "valid": true},
+  {"name": "Bt5728_Gadget2", "valid": true},
+  {"name": "X_", "valid": true},
+  {"name": "Z9", "valid": true},
+  {"name": "", "valid": false},
+  {"name": "point", "valid": false},
+  {"name": "_Point", "valid": false},
+  {"name": "9Point", "valid": false},
+  {"name": "Point Bad", "valid": false},
+  {"name": "Point. Object", "valid": false},
+  {"name": "Point\nevil", "valid": false},
+  {"name": "Point:", "valid": false},
+  {"name": "json@Parser", "valid": false},
+  {"name": "Foo-Bar", "valid": false},
+  {"name": "Café", "valid": false},
+  {"name": "Éclair", "valid": false},
+  {"name": "Point'", "valid": false}
+]

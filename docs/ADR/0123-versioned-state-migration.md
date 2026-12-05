@@ -4,6 +4,8 @@
 Implemented (2026-09-19) — via Epic BT-3533 (Phases 0–5,
 BT-3531…BT-3540).
 
+> **Scope clarified (2026-12-02, owner decision; BT-5282, BT-5287).** The intended audience is actors whose new slots need values derived from old slots; ephemeral OTP-style services can rely on slot defaults and need no migration. Persisted `Value` state (`Binary serialize:` / `Binary deserialize:`) is out of scope: the versioned envelope is runtime-only, so a `Value` read from disk is not migrated. Revisit if a package needs it.
+
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), the migration-hook rule on class variables.** The rule that `migrateFromVN:` may not access class variables is moot: a class has no class variables, and class-side `self.x` is a compile error everywhere.
 
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** Hot-reload migration enumerates a class's actors with one process scan (`beamtalk_runtime_api:all_instances/1`, by marker) instead of `beamtalk_object_instances:all/1`, so supervised and named actors are included. A migration that fails leaves a supervised actor suspended, and a supervisor shutdown waits out its timeout.
@@ -515,6 +517,11 @@ validator enforces.
   belongs to the backing Erlang module in whatever shape it chose.
   `shapeVersion:` on such a class is a compile error, and the §4 checks
   skip classes whose meta carries `native`.
+- **Persisted `Value` state is out of scope** (owner decision, 2026-12-02,
+  BT-5282). `Binary serialize:` / `Binary deserialize:` write and read a
+  `Value` without the versioned envelope, so a `Value` read from disk carries no
+  shape version and is not migrated. A package that persists `Value`s owns its
+  on-disk format; revisit this ADR if one needs migration.
 
 **Envelope** (`pack/1`, `unpack/1`) — the contract BT-3527 and the
 persistence ADR consume:
@@ -1025,6 +1032,33 @@ reuse; an ADR 0113-style hard gate on lossy reloads.
 | 5 | [BT-3540](https://linear.app/beamtalk/issue/BT-3540) | Docs + REPL-protocol e2e | S | BT-3538, BT-3539 |
 
 All nine issues shipped; the epic is closed.
+
+## Adoption note (2026-11-27, BT-5227)
+
+Evidence from the downstream adoption epic (BT-5221; full report in
+`docs/research/feature-adoption-2026.md`). The ADR has one downstream user.
+
+- **Used.** beamtalk-exdura's `ExduraHttpServer` declares `shapeVersion: 2`
+  with `migrateFromV1:`. The migration derives a new `listening` field from the
+  presence of a `late` slot, which the structural reconcile cannot express, and
+  `migrateShape:from:` made it easy to test. The hot-reload path of a bound
+  server was not exercised in a test because it would start a real listener
+  (BT-5224; the test gap is recorded in BT-5282).
+- **No site.** beamtalk-symphony keeps all actor state ephemeral by design and
+  rebuilds it from the tracker, and its `Orchestrator` has not changed its
+  `state:` slots. A hot reload that adds a slot is already served by the slot
+  default. Writing a migration there would have added code only to raise a
+  usage count (BT-5287).
+- **Gap, closed as out of scope (BT-5282, 2026-12-02).** `shapeVersion:` does not reach persisted `Value`
+  state. exdura persists `StoredSnapshot` and `ReplaySnapshot` with `Binary
+  serialize:` and reads them back with `Binary deserialize:`. The versioned
+  envelope (`pack/1`, `unpack/1`) is runtime-only, so a `Value` read from disk
+  is never migrated and carries no shape version.
+- **Narrowing, adopted (BT-5287, 2026-12-02).** The intended audience is
+  actors whose new slots need values derived from old slots. Ephemeral OTP-style
+  services will not use it, and persisted `Value`s are out of scope (see the
+  scope note under Status and the out-of-scope list).
+- **Verdict.** Niche but justified.
 
 ## References
 - Related issues: [BT-3524](https://linear.app/beamtalk/issue/BT-3524)

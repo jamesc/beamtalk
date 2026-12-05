@@ -30,10 +30,10 @@ pub enum BrokerError {
     UnknownWorkspace(String),
 
     /// A workspace directory exists but has no `cookie` file (or it's empty)
-    /// — the Windows spawn path needs to read `BT_WORKSPACE_COOKIE`
-    /// itself before invoking `bin\bt_attach.bat` directly, since there is no
+    /// — the Windows spawn path checks it and passes its path as
+    /// `BT_WORKSPACE_COOKIE_FILE` itself before invoking `bin\bt_attach.bat` directly, since there is no
     /// `bin/server` shell script there to resolve it. On Unix this can't
-    /// happen in practice (`bin/server` re-resolves the cookie itself and
+    /// happen in practice (`bin/server` resolves the cookie file itself and
     /// would fail the same way), but it's a real, reachable state here.
     #[error("workspace '{0}' has no cookie file under ~/.beamtalk/workspaces/{0}/cookie")]
     MissingCookie(String),

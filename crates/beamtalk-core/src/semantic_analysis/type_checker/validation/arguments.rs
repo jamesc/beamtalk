@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use crate::announce_selectors::is_announce_selector;
 use crate::ast::{Expression, Literal, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
+use crate::semantic_analysis::number_coercion::reflected_operator;
 use crate::semantic_analysis::string_utils::is_symbol_singleton_name;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_operator_is_negated};
 use ecow::EcoString;
@@ -433,16 +434,10 @@ impl TypeChecker {
             // type once at this boundary (byte-
             // identical to the old stored string); `resolve_type_param`
             // itself takes the structured `DeclaredType` directly.
-            // ADR 0147: a shape on either side (an alias to one included) is
-            // judged structurally; everything else keeps the string-level
-            // nominal rules below, which know no `#{...}` class.
-            let expected_resolved = (arg_ty.contains_shape()
-                || class_subst.values().any(InferredType::contains_shape)
-                || self.declared_may_be_shape(expected_declared))
-            .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
-            .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
-            if let Some(expected_resolved) = expected_resolved {
-                self.check_shape_arg(&site, arg_ty, &expected_resolved, hierarchy);
+            // A shape (ADR 0147) or a `\` / `&` type (ADR 0102) is judged
+            // structurally; everything else keeps the string-level nominal
+            // rules below, which know neither.
+            if self.check_structural_arg(&site, arg_ty, expected_declared, class_subst, hierarchy) {
                 continue;
             }
             let expected_declared_str: EcoString = expected_declared.to_string().into();
@@ -569,6 +564,307 @@ impl TypeChecker {
                 | InferredType::Shape { .. } => {}
             }
         }
+    }
+
+    /// Judges an argument structurally when a shape (ADR 0147) or a set
+    /// operator (ADR 0102) is involved; `true` when it did (the argument is
+    /// then fully judged), `false` to leave it to the nominal rules of
+    /// [`Self::check_args_against_param_types`].
+    fn check_structural_arg(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        // ADR 0147: a shape on either side (an alias to one included) is
+        // judged structurally; the nominal rules know no `#{...}` class.
+        let expected_resolved = (arg_ty.contains_shape()
+            || class_subst.values().any(InferredType::contains_shape)
+            || self.declared_may_be_shape(expected_declared))
+        .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
+        .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
+        // `handled`: the shape or set-operator rules took the argument;
+        // `set_operator_verdict`: `union_accepts` judged it, protocols
+        // included.
+        let (handled, set_operator_verdict) = if let Some(expected_resolved) = expected_resolved {
+            self.check_shape_arg(site, arg_ty, &expected_resolved, hierarchy);
+            (true, false)
+        } else {
+            let judged = self.check_set_operator_arg(
+                site,
+                arg_ty,
+                expected_declared,
+                class_subst,
+                hierarchy,
+            );
+            (judged, judged)
+        };
+        if !set_operator_verdict
+            && self.intersection_has_union_operand(expected_declared, &mut Vec::new())
+        {
+            self.check_distributed_protocols(site, arg_ty, expected_declared, hierarchy);
+        }
+        handled
+    }
+
+    /// The protocol operands of an intersection with a union operand
+    /// (`(A | B) & P`), checked by structural conformance when the argument
+    /// check reached no verdict on it (the shape rules took the argument, or
+    /// the distributed union could not be judged). The protocol-conformance
+    /// pass always leaves such a parameter to this check (BT-5363), so this
+    /// is the one place its protocols are reported in that case.
+    fn check_distributed_protocols(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let Some(registry) = self.protocol_registry.clone() else {
+            return;
+        };
+        let span = site
+            .arg_exprs
+            .and_then(|exprs| exprs.get(site.index))
+            .map_or(site.span, Expression::span);
+        let mut protocols = Vec::new();
+        self.protocol_operands(
+            expected_declared,
+            hierarchy,
+            &registry,
+            &mut Vec::new(),
+            &mut protocols,
+        );
+        for protocol in protocols {
+            self.check_protocol_argument_conformance(arg_ty, &protocol, span, hierarchy, &registry);
+        }
+    }
+
+    /// ADR 0102: judges an argument against a `\` or `&` parameter (or an
+    /// alias to one) by the type algebra, since the name-based rules of
+    /// [`Self::check_args_against_param_types`] would read its rendering as an
+    /// unknown class and accept anything (BT-5360). `true` when the parameter
+    /// was such a type (the argument is then fully judged here).
+    fn check_set_operator_arg(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        if !self.declared_may_be_set_operator(expected_declared) {
+            return false;
+        }
+        // A spelled `&` / `\`, or an alias whose right-hand side is one
+        // (`type Puppy = Animal & Dog`), is resolved operand by operand with
+        // the hierarchy; any other alias resolves as usual.
+        let operator = self.spelled_operator(expected_declared);
+        let spelled = operator.is_some();
+        let expected_resolved = match &operator {
+            Some(op) => self.resolve_set_operator_operands(op, class_subst, hierarchy),
+            None => self.resolve_declared_recording_aliases(expected_declared, class_subst),
+        };
+        // An intersection with a union operand (`Animal & (Barker | Nil)`,
+        // `(A | B) & P`) distributes, so the conformance pass cannot split
+        // its protocols out and leaves it alone; judge them here. Any other
+        // `&` keeps its protocol operands for that pass (BT-5360).
+        let distributed_intersection =
+            if self.intersection_has_union_operand(expected_declared, &mut Vec::new()) {
+                let protocol_registry = self.protocol_registry.as_deref();
+                match &expected_resolved {
+                    InferredType::Union { members, .. } => {
+                        Self::union_accepts(arg_ty, members, hierarchy, protocol_registry)
+                    }
+                    resolved @ (InferredType::Known { .. } | InferredType::Intersection { .. }) => {
+                        Self::union_accepts(
+                            arg_ty,
+                            std::slice::from_ref(resolved),
+                            hierarchy,
+                            protocol_registry,
+                        )
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        let protocol_registry = self.protocol_registry.as_deref();
+        let Some(fits) = distributed_intersection
+            .or_else(|| {
+                Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
+            })
+            .or_else(|| {
+                spelled
+                    .then(|| {
+                        Self::collapsed_operator_accepts(
+                            arg_ty,
+                            &expected_resolved,
+                            hierarchy,
+                            protocol_registry,
+                        )
+                    })
+                    .flatten()
+            })
+        else {
+            return false;
+        };
+        if !fits {
+            // The source spelling (`Integer & Comparable`, not the normalised
+            // `Comparable & Integer`); an alias renders as `Alias (expansion)`.
+            let expected_display: EcoString = match (expected_declared, &operator) {
+                (DeclaredType::Simple(name), Some(op)) => format!("{name} ({op})").into(),
+                (DeclaredType::Simple(_), None) => expected_resolved
+                    .display_for_diagnostic()
+                    .unwrap_or_else(|| expected_declared.to_string().into()),
+                _ => expected_declared.to_string().into(),
+            };
+            self.push_set_operator_arg_mismatch(site, arg_ty, &expected_display);
+        }
+        true
+    }
+
+    /// `declared` as a spelled `A & B` / `A \ B`, or a union with such a
+    /// member (BT-5363): itself when spelled so, or the right-hand side of
+    /// the alias (chain) it names when that is spelled so, with each union
+    /// member that is (an alias to) such a type expanded the same way.
+    /// Records the aliases it expands; `None` when no set operator is
+    /// spelled.
+    fn spelled_operator(&mut self, declared: &DeclaredType) -> Option<DeclaredType> {
+        self.spelled_operator_on_path(declared, &mut Vec::new())
+    }
+
+    /// [`Self::spelled_operator`], with `path` holding the aliases being
+    /// expanded: an alias cycle (`type T = T | Nil`) is a reported compile
+    /// error, and stopping at a repeat keeps this walk linear on one.
+    fn spelled_operator_on_path(
+        &mut self,
+        declared: &DeclaredType,
+        path: &mut Vec<EcoString>,
+    ) -> Option<DeclaredType> {
+        match declared {
+            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
+                Some(declared.clone())
+            }
+            DeclaredType::Union(members) => {
+                let mut any = false;
+                let expanded = members
+                    .iter()
+                    .map(|m| {
+                        self.spelled_operator_on_path(m, path).map_or_else(
+                            || m.clone(),
+                            |op| {
+                                any = true;
+                                op
+                            },
+                        )
+                    })
+                    .collect();
+                any.then_some(DeclaredType::Union(expanded))
+            }
+            DeclaredType::Simple(name) if !path.contains(name) => {
+                let expansion = self.alias_expansion(name)?;
+                path.push(name.clone());
+                let operator = self.spelled_operator_on_path(&expansion, path);
+                path.pop();
+                operator
+            }
+            _ => None,
+        }
+    }
+
+    /// `declared` resolved with the class hierarchy at each spelled `&` / `\`
+    /// (ADR 0102 §1), so `Animal & Dog` is `Dog` rather than the
+    /// hierarchy-blind resolver's `Never`; any other type (an alias included)
+    /// resolves as usual.
+    fn resolve_set_operator_operands(
+        &mut self,
+        declared: &DeclaredType,
+        class_subst: &HashMap<EcoString, InferredType>,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        let provenance = super::super::TypeProvenance::Inferred(Span::default());
+        match declared {
+            DeclaredType::Intersection { left, right } => {
+                let left = self.resolve_set_operator_operands(left, class_subst, hierarchy);
+                let right = self.resolve_set_operator_operands(right, class_subst, hierarchy);
+                let protocol_registry = self.protocol_registry.clone();
+                InferredType::intersect(
+                    &left,
+                    &right,
+                    provenance,
+                    Some(hierarchy),
+                    protocol_registry.as_deref(),
+                )
+            }
+            DeclaredType::Difference { base, excluded } => {
+                let base = self.resolve_set_operator_operands(base, class_subst, hierarchy);
+                let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
+                InferredType::difference(&base, &excluded, provenance, Some(hierarchy))
+            }
+            DeclaredType::Union(members) => {
+                let members: Vec<InferredType> = members
+                    .iter()
+                    .map(|m| self.resolve_set_operator_operands(m, class_subst, hierarchy))
+                    .collect();
+                InferredType::union_of(&members)
+            }
+            other => self.resolve_declared_recording_aliases(other, class_subst),
+        }
+    }
+
+    /// Whether `declared` may resolve to a set-operator type (ADR 0102):
+    /// spelled `A \ B` or `A & B`, a registered alias name (whose expansion
+    /// may be one), or a union with such a member (BT-5363). Keeps the resolution in
+    /// [`Self::check_args_against_param_types`] off the common path.
+    fn declared_may_be_set_operator(&self, declared: &DeclaredType) -> bool {
+        match declared {
+            DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => true,
+            DeclaredType::Simple(name) => self
+                .alias_registry
+                .as_ref()
+                .is_some_and(|registry| registry.get(name).is_some()),
+            DeclaredType::Union(members) => {
+                members.iter().any(|m| self.declared_may_be_set_operator(m))
+            }
+            _ => false,
+        }
+    }
+
+    /// The warning for an argument that does not fit a `\` / `&` parameter
+    /// (see [`Self::set_operator_accepts`]). One argument of
+    /// [`Self::check_args_against_param_types`].
+    fn push_set_operator_arg_mismatch(
+        &mut self,
+        site: &ArgSite<'_>,
+        arg_ty: &InferredType,
+        expected_display: &EcoString,
+    ) {
+        let ArgSite {
+            class_name,
+            selector,
+            index: i,
+            span,
+            ..
+        } = *site;
+        let param_pos = i + 1;
+        let actual_display = arg_ty
+            .display_for_diagnostic()
+            .unwrap_or_else(|| EcoString::from("Dynamic"));
+        let diag = Diagnostic::warning(
+            format!(
+                "Argument {param_pos} of '{selector}' on {class_name} expects {expected_display}, got {actual_display}"
+            ),
+            span,
+        )
+        .with_hint(format!(
+            "Expected {expected_display}, got {actual_display}"
+        ));
+        let diag = Self::with_arg_origin_note(diag, site);
+        self.diagnostics
+            .push(diag.with_category(DiagnosticCategory::Type));
     }
 
     /// When `arg_ty` is a bare `Known` type naming a registered alias,
@@ -1155,6 +1451,15 @@ impl TypeChecker {
             || is_concat
             || (is_comparison && comparison_expectation.is_some());
 
+        // ADR 0116: an argument class that implements the reflected hook is
+        // valid; the hook's parameter is checked against the receiver.
+        if !is_generic && self.check_reflected_hook(receiver_ty, operator, arg_ty, span, hierarchy)
+        {
+            return handled;
+        }
+        let missing_hook_hint =
+            |kind: &str| Self::missing_hook_hint(kind, operator, arg_display.as_str());
+
         // Arithmetic operators on numeric types require numeric arguments
         if is_arithmetic && is_numeric(receiver_ty) && !is_numeric(arg_ty) {
             // Use hint severity for generic type params (likely false positive)
@@ -1175,7 +1480,7 @@ impl TypeChecker {
             };
             diag = diag
                 .with_category(DiagnosticCategory::Type)
-                .with_hint("Arithmetic operators require Integer or Float operands");
+                .with_hint(missing_hook_hint("Arithmetic"));
             if let Some((desc, origin_span)) = arg_origin {
                 diag = diag.with_note(desc.clone(), *origin_span);
             }
@@ -1189,27 +1494,7 @@ impl TypeChecker {
             && arg_ty.as_str() != "Symbol"
             && !is_symbol_singleton_name(arg_ty)
         {
-            // Use hint severity for generic type params (likely false positive)
-            let mut diag = if is_generic {
-                Diagnostic::hint(
-                    format!("`++` on String expects a String argument, got {arg_display}"),
-                    span,
-                )
-                .with_hint(
-                    "This is likely a false positive — the generic type may be String at runtime. \
-                     Use `displayString` or `@expect type` to suppress",
-                )
-            } else {
-                Diagnostic::warning(
-                    format!("`++` on String expects a String argument, got {arg_display}"),
-                    span,
-                )
-                .with_hint("Convert the argument to String first")
-            };
-            diag = diag.with_category(DiagnosticCategory::Type);
-            if let Some((desc, origin_span)) = arg_origin {
-                diag = diag.with_note(desc.clone(), *origin_span);
-            }
+            let diag = Self::concat_mismatch_diag(&arg_display, is_generic, span, arg_origin);
             self.diagnostics.push(diag);
             return handled;
         }
@@ -1234,15 +1519,98 @@ impl TypeChecker {
                     span,
                 )
             };
-            diag = diag
-                .with_category(DiagnosticCategory::Type)
-                .with_hint("Comparison operators require compatible types");
+            diag = diag.with_category(DiagnosticCategory::Type).with_hint(
+                if is_numeric(receiver_ty) {
+                    missing_hook_hint("Comparison")
+                } else {
+                    "Comparison operators require compatible types".to_string()
+                },
+            );
             if let Some((desc, origin_span)) = arg_origin {
                 diag = diag.with_note(desc.clone(), *origin_span);
             }
             self.diagnostics.push(diag);
         }
         handled
+    }
+
+    /// The `++` on String argument-mismatch diagnostic (a hint for a generic
+    /// argument, which is likely a false positive).
+    fn concat_mismatch_diag(
+        arg_display: &str,
+        is_generic: bool,
+        span: Span,
+        arg_origin: Option<&(EcoString, Option<Span>)>,
+    ) -> Diagnostic {
+        let message = format!("`++` on String expects a String argument, got {arg_display}");
+        let diag = if is_generic {
+            Diagnostic::hint(message, span).with_hint(
+                "This is likely a false positive — the generic type may be String at runtime. \
+                 Use `displayString` or `@expect type` to suppress",
+            )
+        } else {
+            Diagnostic::warning(message, span).with_hint("Convert the argument to String first")
+        };
+        let mut diag = diag.with_category(DiagnosticCategory::Type);
+        if let Some((desc, origin_span)) = arg_origin {
+            diag = diag.with_note(desc.clone(), *origin_span);
+        }
+        diag
+    }
+
+    /// The hint for a number-on-the-left send whose argument lacks the hook.
+    fn missing_hook_hint(kind: &str, operator: &str, arg_display: &str) -> String {
+        let selector =
+            reflected_operator(operator).map_or("the reflected selector", |r| r.selector);
+        format!(
+            "{kind} `{operator}` with a non-number argument raises `does_not_understand` \
+             at run time; implement `{selector}` on {arg_display} to support it"
+        )
+    }
+
+    /// Checks the hook parameter against the receiver when `arg_ty` declares
+    /// the reflected hook for `operator`. `false` when there is no hook.
+    fn check_reflected_hook(
+        &mut self,
+        receiver_ty: &EcoString,
+        operator: &str,
+        arg_ty: &EcoString,
+        span: Span,
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        let Some(hook) = Self::reflected_hook(hierarchy, receiver_ty, operator, arg_ty) else {
+            return false;
+        };
+        let selector = hook.selector.clone();
+        self.check_argument_types(
+            arg_ty,
+            &selector,
+            &[InferredType::known(receiver_ty.clone())],
+            span,
+            hierarchy,
+            false,
+            None,
+            None,
+            &[],
+        );
+        true
+    }
+
+    /// The reflected hook (ADR 0116) a number-on-the-left binary send falls
+    /// back to: the `<name>FromNumber:` method declared on the argument's
+    /// class when `receiver_ty` is numeric, `arg_ty` is a known non-numeric
+    /// class and `operator` is one of the eight reflected operators.
+    pub(in super::super) fn reflected_hook<'h>(
+        hierarchy: &'h ClassHierarchy,
+        receiver_ty: &str,
+        operator: &str,
+        arg_ty: &str,
+    ) -> Option<&'h crate::semantic_analysis::class_hierarchy::MethodInfo> {
+        let reflected = reflected_operator(operator)?;
+        if !hierarchy.is_numeric_type(receiver_ty) || hierarchy.is_numeric_type(arg_ty) {
+            return None;
+        }
+        hierarchy.find_method(arg_ty, reflected.selector)
     }
 
     /// Warn when an `Exception`-typed expression is compared for equality
