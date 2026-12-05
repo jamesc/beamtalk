@@ -33,6 +33,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     resolve_method_span/5,
     resolve_class_span/3,
     validate_class_name/2,
+    validate_selector/2,
     categorize_methods/3,
     class_state_field_defaults/3,
     reindent_method_source/3,
@@ -721,19 +722,41 @@ validate_class_name(Port, Name) when is_atom(Name); is_binary(Name) ->
         Request,
         validate_class_name,
         ?PORT_TIMEOUT_MS,
-        fun handle_validate_class_name_response/1,
+        fun handle_validate_name_response/1,
         port
     );
 validate_class_name(_Port, _Name) ->
     {error, bad_argument, <<"validate_class_name: name must be binary or atom">>}.
 
--spec handle_validate_class_name_response(map()) -> ok | {error, atom(), binary()}.
-handle_validate_class_name_response(#{status := ok}) ->
+-doc """
+Check that `Selector' is a rename's new selector (BT-5728), by the rule the
+selector resolvers refuse by
+(`beamtalk_core::method_source_walker::validate_rename_selector'). The
+workspace `rename-method' op asks before it turns the selector into an atom.
+Returns `ok', `{error, invalid_selector, Message}', or a transport error.
+""".
+-spec validate_selector(port(), atom() | binary()) -> ok | {error, atom(), binary()}.
+validate_selector(Port, Selector) when is_atom(Selector); is_binary(Selector) ->
+    Request = #{command => validate_selector, selector => to_binary(Selector)},
+    port_roundtrip(
+        Port,
+        Request,
+        validate_selector,
+        ?PORT_TIMEOUT_MS,
+        fun handle_validate_name_response/1,
+        port
+    );
+validate_selector(_Port, _Selector) ->
+    {error, bad_argument, <<"validate_selector: selector must be binary or atom">>}.
+
+%% The answer to `validate_class_name' and `validate_selector'.
+-spec handle_validate_name_response(map()) -> ok | {error, atom(), binary()}.
+handle_validate_name_response(#{status := ok}) ->
     ok;
-handle_validate_class_name_response(#{status := error, reason := _} = Resp) ->
+handle_validate_name_response(#{status := error, reason := _} = Resp) ->
     reason_error(Resp);
-handle_validate_class_name_response(Other) ->
-    unexpected_port_response("Unexpected validate-class-name response", Other).
+handle_validate_name_response(Other) ->
+    unexpected_port_response("Unexpected name-validation response", Other).
 
 -doc """
 Resolve the exact byte span(s) of every self/super-directed send of

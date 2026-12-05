@@ -303,6 +303,33 @@ fn validate_class_name_accepts_an_identifier_and_refuses_anything_else() {
     }
 }
 
+#[test]
+fn validate_selector_accepts_a_selector_and_refuses_anything_else() {
+    for good in ["greet", "at:put:", "+", "=:="] {
+        let ok = handle_validate_selector(&Map::from([(atom("selector"), binary(good))]));
+        let Term::Map(ref m) = ok else {
+            panic!("Expected map response, got: {ok:?}");
+        };
+        assert_eq!(map_get(m, "status"), Some(&atom("ok")), "{good}: {ok:?}");
+    }
+    for bad in [
+        "x. evil",
+        "a b",
+        "",
+        "a:b",
+        "1abc",
+        ":run",
+        "hi => 1.\n  evil",
+    ] {
+        let response = handle_validate_selector(&Map::from([(atom("selector"), binary(bad))]));
+        assert_eq!(
+            error_reason(&response),
+            Some(atom("invalid_selector")),
+            "{bad:?}"
+        );
+    }
+}
+
 // --- resolve_class_span tests (ADR 0082 extension) ---
 
 #[test]

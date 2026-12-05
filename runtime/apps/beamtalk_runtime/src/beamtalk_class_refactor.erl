@@ -53,6 +53,9 @@ and `selector_not_found_error/2` are exported only because method rename
 (`beamtalk_selector_refactor`) reuses the class-rename site-rewrite pipeline
 and the removal target/refusal helpers; they are not part of any
 Beamtalk-visible surface.
+
+`ensure_valid_class_name/2` is exported for the workspace `rename-class` op,
+which checks the new name before it turns it into an atom (BT-5728).
 """.
 
 -include("beamtalk.hrl").
@@ -79,7 +82,9 @@ Beamtalk-visible surface.
     refuse_if_protocol_provided/4,
     removal_target/1,
     rewrite_class_sites/5,
-    selector_not_found_error/2
+    selector_not_found_error/2,
+    %% Shared with the workspace `rename-class` op (BT-5728).
+    ensure_valid_class_name/2
 ]).
 
 -ifdef(TEST).
@@ -528,8 +533,10 @@ do_rename_and_rewrite(
 %% rule the MCP and LSP surfaces use), after the workspace classification and
 %% before any side effect. If the compiler cannot answer, the rename is refused
 %% rather than spliced unchecked; with no compiler at all, that is the same
-%% no-workspace refusal the classification gives.
--spec ensure_valid_class_name(atom(), atom()) -> ok.
+%% no-workspace refusal the classification gives. The workspace `rename-class`
+%% op calls this with the new name as a binary, before making its atom, so a
+%% refused name creates no atom.
+-spec ensure_valid_class_name(atom(), atom() | binary()) -> ok.
 ensure_valid_class_name(OldName, NewName) ->
     Result =
         try

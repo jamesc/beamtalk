@@ -43,7 +43,6 @@ they are workspace-global, like the browse ops.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
--include("beamtalk_workspace_changelog.hrl").
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 
@@ -211,6 +210,12 @@ handle_term(<<"rename-class">>, Params, _Msg, _SessionPid) ->
         ],
         fun([Class, NewName]) ->
             refactor(Op, Params, Class, fun(ClassObject) ->
+                %% The new name is checked before it becomes an atom, so a
+                %% refused name leaves none behind; the primitive checks it
+                %% again (that covers eval).
+                ok = beamtalk_class_refactor:ensure_valid_class_name(
+                    class_name(ClassObject), NewName
+                ),
                 _ = beamtalk_class_refactor:classRenameTo(
                     ClassObject, name_atom(Op, <<"new_name">>, NewName)
                 ),
@@ -232,8 +237,14 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
                 refactor(Op, Params, Class, fun(ClassObject) ->
                     Receiver = side_receiver(ClassObject, Side),
                     %% The existing selector first: an absent one creates no
-                    %% atom for either name.
+                    %% atom for either name. Then the new selector is checked
+                    %% before it becomes an atom, so a refused one leaves none
+                    %% behind; the primitive's resolvers check it again (that
+                    %% covers eval).
                     OldAtom = existing_selector(Receiver, Selector),
+                    ok = beamtalk_selector_refactor:ensure_valid_new_selector(
+                        class_name(Receiver), NewSelector
+                    ),
                     NewAtom = name_atom(Op, <<"new_selector">>, NewSelector),
                     _ = beamtalk_selector_refactor:classRenameSelector(
                         Receiver, OldAtom, NewAtom
@@ -293,9 +304,9 @@ existing_selector(Receiver, Selector) ->
 
 %% A NEW selector or class name as the Symbol the Beamtalk message receives
 %% (its `#name` literal creates the atom too). Called once the class (and any
-%% existing selector) is resolved, so a request naming no loaded class creates
-%% no atom; whether the name is a class name or selector is the primitive's
-%% check, by the compiler's one rule. A value no atom can hold (over 255
+%% existing selector) is resolved and the name has passed the compiler's one
+%% rule (`ensure_valid_class_name/2` / `ensure_valid_new_selector/2`), so a
+%% refused request creates no atom. A value no atom can hold (over 255
 %% characters) raises a structured `invalid_argument`, which `run_refactor/4`
 %% answers.
 -spec name_atom(binary(), binary(), binary()) -> atom().
@@ -388,28 +399,41 @@ class_object(Class) ->
 side_receiver(ClassObject, instance) -> ClassObject;
 side_receiver(ClassObject, class) -> beamtalk_behaviour_intrinsics:classClass(ClassObject).
 
+%% The class a class object (either side) names, as the refactor primitives
+%% read it for their errors.
+-spec class_name(#beamtalk_object{}) -> atom().
+class_name(#beamtalk_object{pid = ClassPid}) ->
+    beamtalk_object_class_read:class_name_safe(ClassPid).
+
 %% The highest ChangeLog seq so far (0 for an empty log): entries appended
 %% after this call have a higher one.
 -spec latest_seq() -> non_neg_integer().
 latest_seq() ->
-    lists:max([0 | [E#entry.seq || E <- beamtalk_workspace_changelog:entries()]]).
+    lists:max([
+        0
+        | [beamtalk_workspace_changelog:entry_seq(E) || E <- beamtalk_workspace_changelog:entries()]
+    ]).
 
 %% Add the `flushable` flag of the `remove-class` entry this removal appended
 %% for `Class` (seq above `Floor`), so the caller learns whether a confirmed
 %% flush can delete the file. No such entry (a failed append, reported as a
 %% warning) adds nothing; an older removal of a same-named class never counts.
+%% The entry type is opaque, so it is read through the ChangeLog's accessors.
 -spec with_flushable(map(), binary(), non_neg_integer()) -> map().
 with_flushable(Value, Class, Floor) ->
     Entries = [
-        E
-     || #entry{kind = 'remove-class', class = C, seq = Seq} = E <-
-            beamtalk_workspace_changelog:entries(),
-        C =:= Class,
-        Seq > Floor
+        {beamtalk_workspace_changelog:entry_seq(E), E}
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_kind(E) =:= 'remove-class',
+        beamtalk_workspace_changelog:entry_class(E) =:= Class,
+        beamtalk_workspace_changelog:entry_seq(E) > Floor
     ],
-    case lists:keysort(#entry.seq, Entries) of
-        [] -> Value;
-        Sorted -> Value#{<<"flushable">> => (lists:last(Sorted))#entry.flushable}
+    case lists:keysort(1, Entries) of
+        [] ->
+            Value;
+        Sorted ->
+            {_, Latest} = lists:last(Sorted),
+            Value#{<<"flushable">> => beamtalk_workspace_changelog:entry_flushable(Latest)}
     end.
 
 %% `side` is absent (side-agnostic: the highest-seq entry wins) or exactly

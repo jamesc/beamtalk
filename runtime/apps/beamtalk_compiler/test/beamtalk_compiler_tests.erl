@@ -512,6 +512,12 @@ assert_command_recognized(<<"validate_class_name">>) ->
         {error, invalid_class_name, _},
         beamtalk_compiler:validate_class_name(<<"Span Counter">>)
     );
+assert_command_recognized(<<"validate_selector">>) ->
+    ?assertEqual(ok, beamtalk_compiler:validate_selector(<<"at:put:">>)),
+    ?assertMatch(
+        {error, invalid_selector, _},
+        beamtalk_compiler:validate_selector(<<"a:b">>)
+    );
 assert_command_recognized(<<"categorize_methods">>) ->
     ?assertMatch(
         {ok, _},

@@ -609,7 +609,7 @@ pub fn first_token_span_after(source: &str, pos: u32) -> Option<Span> {
 /// # Errors
 ///
 /// [`SpanResolveError::InvalidSelector`] when `new_selector` is not a
-/// selector ([`validate_selector_input`]): it becomes replacement text
+/// selector ([`validate_rename_selector`]): it becomes replacement text
 /// spliced into source, so anything else could add code (BT-5728).
 #[expect(
     clippy::cast_possible_truncation,
@@ -660,9 +660,7 @@ pub fn find_selector_send_spans(
 /// nothing between them. `validate_selector_input` lets through text such as
 /// `a:b`, `1abc` or `:run`, which lexes as something else: spliced as a
 /// method's selector, `a:b` would turn `greet => 1` into a keyword method with
-/// a new parameter `b` (BT-5728). A well-formed selector of another shape
-/// (`greet` to `foo:`) is still spliced and refused by the rewrite's compile
-/// check; a keyword selector's arity is checked below.
+/// a new parameter `b` (BT-5728).
 fn lexes_as_one_selector(new_selector: &str) -> bool {
     let tokens: Vec<_> = lex_with_eof(new_selector)
         .into_iter()
@@ -691,11 +689,36 @@ fn lexes_as_one_selector(new_selector: &str) -> bool {
     }
 }
 
+/// The one rule for a rename's replacement selector (BT-5728): it passes
+/// [`validate_selector_input`] and lexes as exactly one selector. The
+/// selector resolvers below return it as `new_text`, which a rewrite splices
+/// into source verbatim, so anything else could add code. The compiler
+/// port's `validate_selector` command answers by this function, so a caller
+/// can refuse a name before it turns it into an atom.
+///
+/// A well-formed selector of another shape (`greet` to `foo:`) passes: the
+/// resolvers skip an arity mismatch, and the rewrite's compile check refuses
+/// a definition whose parameters no longer match.
+///
+/// # Errors
+///
+/// A message saying why `new_selector` is not a selector.
+pub fn validate_rename_selector(new_selector: &str) -> Result<(), String> {
+    validate_selector_input(new_selector)?;
+    if lexes_as_one_selector(new_selector) {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{new_selector}' is not one selector: use a unary (name), keyword (at:put:) \
+             or binary (+) selector"
+        ))
+    }
+}
+
 /// Refuse a rename's replacement selector that is not a selector
-/// ([`validate_selector_input`], the one rule): the selector resolvers return
-/// it as `new_text`, which a rewrite splices into source verbatim (BT-5728).
+/// ([`validate_rename_selector`], the one rule).
 fn check_new_selector(new_selector: &str) -> Result<(), SpanResolveError> {
-    validate_selector_input(new_selector).map_err(|reason| SpanResolveError::InvalidSelector {
+    validate_rename_selector(new_selector).map_err(|reason| SpanResolveError::InvalidSelector {
         selector: new_selector.to_string(),
         reason,
     })
@@ -834,10 +857,6 @@ fn selector_send_spans_for_match(
     source: &str,
     new_selector: &str,
 ) -> Option<Vec<SelectorSendSpan>> {
-    if !lexes_as_one_selector(new_selector) {
-        // Not one selector: skip this occurrence, never splice it.
-        return None;
-    }
     match selector {
         MessageSelector::Keyword(parts) => {
             let new_parts = split_keyword_parts(new_selector);
@@ -965,11 +984,6 @@ pub fn find_definition_selector_spans(
         }
     };
 
-    if !lexes_as_one_selector(new_selector) {
-        // Not one selector (`a:b` would make a keyword method with a new
-        // parameter): the "shape mismatch" answer, never spliced.
-        return Ok(Vec::new());
-    }
     match &method.selector {
         MessageSelector::Keyword(parts) => {
             let new_parts = split_keyword_parts(new_selector);
@@ -1592,10 +1606,13 @@ mod tests {
             ("greet", ":run"),
             ("+", "+a"),
         ] {
-            let spans =
+            let err =
                 find_definition_selector_spans(src, "Counter", old, new, MethodSide::Instance)
-                    .unwrap_or_default();
-            assert!(spans.is_empty(), "{old} -> {new}: {spans:?}");
+                    .expect_err("not one selector is refused");
+            assert!(
+                matches!(err, SpanResolveError::InvalidSelector { .. }),
+                "{old} -> {new}: {err:?}"
+            );
         }
         // The lexer's own binary selectors are selectors.
         let spans =
@@ -1606,10 +1623,29 @@ mod tests {
     }
 
     #[test]
-    fn send_spans_skip_a_new_selector_that_is_not_one_selector() {
+    fn send_spans_refuse_a_new_selector_that_is_not_one_selector() {
         let src = "greet\n  ^self hello";
-        let occurrences = find_selector_send_spans(src, "hello", "a:b").expect("a selector");
-        assert!(occurrences.is_empty(), "{occurrences:?}");
+        let err = find_selector_send_spans(src, "hello", "a:b").expect_err("refused");
+        assert!(matches!(err, SpanResolveError::InvalidSelector { .. }));
+    }
+
+    #[test]
+    fn validate_rename_selector_is_the_resolvers_rule() {
+        for good in ["greet", "at:put:", "+", "=:=", "value:"] {
+            assert!(validate_rename_selector(good).is_ok(), "{good}");
+        }
+        for bad in [
+            INJECTED_SELECTOR,
+            "",
+            "a b",
+            "x.y",
+            "a:b",
+            "1abc",
+            ":run",
+            "+a",
+        ] {
+            assert!(validate_rename_selector(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

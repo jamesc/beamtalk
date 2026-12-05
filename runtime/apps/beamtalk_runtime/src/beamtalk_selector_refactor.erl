@@ -32,7 +32,9 @@ workspace layer dynamically (see that module's moduledoc).
 
 -export([
     classRenameSelector/3,
-    classRenameSelectorIfAbsent/4
+    classRenameSelectorIfAbsent/4,
+    %% Shared with the workspace `rename-method` op (BT-5728).
+    ensure_valid_new_selector/2
 ]).
 
 -doc """
@@ -593,17 +595,7 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% compiler's one rule) is refused, never degraded to "no
                     %% definition site". Nothing has changed yet.
                     beamtalk_error:raise(
-                        beamtalk_error:with_hint(
-                            beamtalk_error:with_message(
-                                beamtalk_error:new(
-                                    invalid_argument,
-                                    binary_to_existing_atom(ClassNameBin, utf8),
-                                    'renameSelector:to:'
-                                ),
-                                Message
-                            ),
-                            <<"Pass a unary (name), keyword (at:put:) or binary (+) selector.">>
-                        )
+                        invalid_selector_error(binary_to_existing_atom(ClassNameBin, utf8), Message)
                     );
                 {ok, Spans} ->
                     SourceFile = beamtalk_class_refactor:class_source_file_for(ClassNameBin),
@@ -651,6 +643,48 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     )
             end
     end.
+
+-doc """
+Refuse `NewSelector` unless it is a rename's new selector, by the compiler's
+one rule (`beamtalk_compiler:validate_selector/1`, the rule the selector
+resolvers refuse by) — BT-5728. The workspace `rename-method` op calls this
+with the selector as a binary, before making its atom, so a refused selector
+creates no atom; `renameSelector:to:` itself is still checked by the
+resolvers. If the compiler cannot answer, the rename is refused; with no
+compiler at all, that is the no-workspace refusal.
+""".
+-spec ensure_valid_new_selector(atom(), atom() | binary()) -> ok.
+ensure_valid_new_selector(ClassName, NewSelector) ->
+    Result =
+        try
+            erlang:apply(beamtalk_compiler, validate_selector, [NewSelector])
+        catch
+            error:undef -> beamtalk_capability:raise_no_workspace('renameSelector:to:', ClassName)
+        end,
+    case Result of
+        ok ->
+            ok;
+        {error, invalid_selector, Message} ->
+            beamtalk_error:raise(invalid_selector_error(ClassName, Message));
+        {error, _Reason, Message} ->
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(runtime_error, ClassName, 'renameSelector:to:'),
+                    iolist_to_binary([
+                        <<"Cannot rename: the new selector could not be checked: ">>, Message
+                    ])
+                )
+            )
+    end.
+
+-spec invalid_selector_error(atom(), binary()) -> #beamtalk_error{}.
+invalid_selector_error(ClassName, Message) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(
+            beamtalk_error:new(invalid_argument, ClassName, 'renameSelector:to:'), Message
+        ),
+        <<"Pass a unary (name), keyword (at:put:) or binary (+) selector.">>
+    ).
 
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
     {ok, [map()]} | {error, term()} | {error, atom(), binary()}.

@@ -107,6 +107,8 @@ refactor_ops_test_() ->
             fun rename_method_refuses_injected_selector/0},
         {"rename-class refuses a new name that is not a class name",
             fun rename_class_refuses_bad_name/0},
+        {"a refused new selector or class name creates no atom",
+            fun refused_new_name_creates_no_atom/0},
         {"rename-method renames the selector", fun rename_method_renames/0},
         {"rename-method of a missing selector is selector_not_found",
             fun rename_method_missing_selector/0},
@@ -277,6 +279,38 @@ rename_class_refuses_bad_name() ->
     ],
     ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gadget')),
     ?assertEqual(Before, beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>)).
+
+%% BT-5728: a new name is checked by the compiler's rule before it becomes an
+%% atom, so a refused rename leaves no atom behind. Each name is fresh: one is
+%% not a selector at all, one is not one selector, one is not a class name.
+refused_new_name_creates_no_atom() ->
+    Id = list_to_binary(beamtalk_test_unique:id()),
+    BadSelectors = [
+        <<"bt5728 refused", Id/binary>>,
+        <<"bt5728a:refused", Id/binary>>
+    ],
+    BadName = <<"Bt5728 Refused", Id/binary>>,
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"rename-method">>, #{
+                <<"class">> => <<"Bt5728Gadget">>,
+                <<"selector">> => <<"shout">>,
+                <<"new_selector">> => Bad
+            }),
+            Bad
+        )
+     || Bad <- BadSelectors
+    ],
+    ?assertMatch(
+        {error, #beamtalk_error{kind = invalid_argument}},
+        request(<<"rename-class">>, #{<<"class">> => <<"Bt5728Gadget">>, <<"new_name">> => BadName})
+    ),
+    [
+        ?assertError(badarg, binary_to_existing_atom(Bad, utf8))
+     || Bad <- [BadName | BadSelectors]
+    ],
+    ?assert(includes('Bt5728Gadget', shout)).
 
 rename_method_renames() ->
     ?assertEqual(
