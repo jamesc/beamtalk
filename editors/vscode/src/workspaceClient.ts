@@ -183,6 +183,12 @@ export const WORKSPACE_CLIENT_SURFACE = "vscode";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const RECONNECT_JITTER_MS = 500;
+/**
+ * Failed identity checks in a row retried before giving up (BT-5731): a
+ * restarted node listens a moment before it rewrites its port file, so a
+ * reconnect in that gap checks against the old nonce.
+ */
+const MAX_IDENTITY_RETRIES = 3;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 // ─── WorkspaceClient ─────────────────────────────────────────────────────────
@@ -225,6 +231,8 @@ export class WorkspaceClient {
   private readonly expectedIdentity: () => IdentityExpectation;
   /** The nonce and challenge of an `identify` awaiting its `identity` reply. */
   private pendingIdentity: { nonce: string; challenge: string } | null = null;
+  /** Identity checks failed in a row; reset by a completed handshake. */
+  private identityFailures = 0;
   /** The identity seen at the last `connected`; `null` before the first one. */
   private connectedIdentity: string | undefined | null = null;
   private nodeChanged = false;
@@ -757,6 +765,21 @@ export class WorkspaceClient {
     );
   }
 
+  /**
+   * The node could not be verified (BT-5731); the cookie was not sent. Retried
+   * on the normal reconnect backoff up to {@link MAX_IDENTITY_RETRIES} times
+   * in a row, then a terminal failure.
+   */
+  private _identityFailed(message: string): void {
+    this.pendingIdentity = null;
+    this.identityFailures++;
+    if (this.identityFailures > MAX_IDENTITY_RETRIES) {
+      this._failAuth(message);
+      return;
+    }
+    this.ws?.close();
+  }
+
   /** A terminal auth failure: no reconnect (neither the cookie nor the node's identity will change). */
   private _failAuth(message: string): void {
     this.authFailed = true;
@@ -784,7 +807,7 @@ export class WorkspaceClient {
       this.pendingIdentity = null;
       const expected = this.expectedIdentity();
       if (expected !== undefined && "error" in expected) {
-        this._failAuth(expected.error);
+        this._identityFailed(expected.error);
         return;
       }
       if (expected !== undefined) {
@@ -803,7 +826,7 @@ export class WorkspaceClient {
       const pending = this.pendingIdentity;
       this.pendingIdentity = null;
       if (pending === null || msg.proof !== identityProof(pending.nonce, pending.challenge)) {
-        this._failAuth(
+        this._identityFailed(
           "workspace identity check failed: the process on this port did not prove it is the workspace the port file names (a dead workspace's port may have been reused); the cookie was not sent"
         );
         return;
@@ -819,7 +842,17 @@ export class WorkspaceClient {
 
     // Auth failure — terminal, do not reconnect (cookie won't change)
     if (msg.type === "auth_error") {
-      this._failAuth(String(msg.message ?? "unknown"));
+      const message = String(msg.message ?? "unknown");
+      if (this.pendingIdentity !== null) {
+        // A node that does not know `identify` (an older toolchain) rejects
+        // it as a bad auth message: say so, as the Rust clients do.
+        this.pendingIdentity = null;
+        this._failAuth(
+          `workspace identity check failed: the workspace rejected it (${message}); it may be running a different beamtalk version — restart it with \`beamtalk workspace stop ${this.workspaceId}\`. The cookie was not sent.`
+        );
+        return;
+      }
+      this._failAuth(message);
       return;
     }
 
@@ -827,6 +860,7 @@ export class WorkspaceClient {
     if (msg.op === "session-started") {
       this.sessionId = msg.session as string;
       this.reconnectAttempts = 0;
+      this.identityFailures = 0;
       const identity = this.nodeIdentity();
       this.nodeChanged =
         this.connectedIdentity !== null &&

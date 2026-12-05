@@ -911,6 +911,13 @@ describe("session and log lifecycle ops (BT-5199)", () => {
 // ─── Workspace identity (BT-5731) ─────────────────────────────────────────────
 
 describe("workspace identity check", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   // The shared wire corpus pins the proof for Rust, Erlang and this client.
   it("computes the identity proof the shared wire corpus pins", () => {
     const corpus = JSON.parse(
@@ -979,7 +986,7 @@ describe("workspace identity check", () => {
     const authErrors: string[] = [];
     client.onAuthError((m) => authErrors.push(m));
     client.connect();
-    return { client, ws: sockets[0], authErrors };
+    return { client, ws: sockets[0], sockets, dir, authErrors };
   }
 
   const sentCookie = (ws: MockWebSocket) => ws.sent.some((f) => "cookie" in f);
@@ -998,21 +1005,56 @@ describe("workspace identity check", () => {
     client.dispose();
   });
 
-  it("never sends the cookie to a node that fails the identity check", async () => {
-    const { client, ws, authErrors } = await fileClient("4000\nthe-nonce");
-    ws.receive({ op: "auth-required" });
-    answerIdentify(ws, "someone-else");
-    expect(sentCookie(ws)).toBe(false);
+  it("never sends the cookie to a node that keeps failing the identity check", async () => {
+    const { client, sockets, authErrors } = await fileClient("4000\nthe-nonce");
+    // Retried a few times (a restart can lag its port file), then terminal.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const ws = sockets[attempt];
+      ws.receive({ op: "auth-required" });
+      answerIdentify(ws, "someone-else");
+      expect(sentCookie(ws)).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
     expect(authErrors).toHaveLength(1);
     expect(authErrors[0]).toContain("identity check failed");
     expect(client.state).toBe("disconnected");
+    expect(sockets).toHaveLength(4);
+    client.dispose();
+  });
+
+  it("recovers when a restarted node's port file catches up", async () => {
+    const { client, sockets, dir, authErrors } = await fileClient("4000\nold-nonce");
+    // The node restarted on the same port; its port file still names the
+    // old nonce when the client first reconnects.
+    sockets[0].receive({ op: "auth-required" });
+    answerIdentify(sockets[0], "new-nonce");
+    writeFileSync(path.join(dir, "port"), "4000\nnew-nonce");
+    await vi.advanceTimersByTimeAsync(60_000);
+    sockets[1].receive({ op: "auth-required" });
+    answerIdentify(sockets[1], "new-nonce");
+    sockets[1].receive({ type: "auth_ok" });
+    sockets[1].receive({ op: "session-started", session: "s" });
+    expect(client.state).toBe("connected");
+    expect(authErrors).toHaveLength(0);
+    client.dispose();
+  });
+
+  it("explains a node that rejects identify as a version mismatch", async () => {
+    const { client, ws, authErrors } = await fileClient("4000\nthe-nonce");
+    ws.receive({ op: "auth-required" });
+    ws.receive({ type: "auth_error", message: "invalid auth message" });
+    expect(sentCookie(ws)).toBe(false);
+    expect(authErrors[0]).toContain("different beamtalk version");
     client.dispose();
   });
 
   it("fails closed when the port file has no nonce", async () => {
-    const { client, ws, authErrors } = await fileClient("4000\n");
-    ws.receive({ op: "auth-required" });
-    expect(ws.sent).toHaveLength(0);
+    const { client, sockets, authErrors } = await fileClient("4000\n");
+    for (let attempt = 0; attempt < 4; attempt++) {
+      sockets[attempt].receive({ op: "auth-required" });
+      expect(sockets[attempt].sent).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
     expect(authErrors[0]).toContain("no nonce");
     client.dispose();
   });

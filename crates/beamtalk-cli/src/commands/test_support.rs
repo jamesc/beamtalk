@@ -374,9 +374,7 @@ pub(crate) fn send_json(ws: &mut WebSocket<std::net::TcpStream>, value: &serde_j
     let _ = ws.send(Message::Text(value.to_string().into()));
 }
 
-/// The port-file nonce every fake node here proves when a client sends
-/// `identify` (BT-5731); [`WorkspaceFixture`] writes it to its port file.
-pub(crate) const FAKE_NODE_NONCE: &str = "fake-node-nonce";
+pub(crate) use beamtalk_repl_protocol::test_ports::FAKE_NONCE as FAKE_NODE_NONCE;
 
 /// Read the client's auth frame, first answering an `identify` (BT-5731)
 /// with a proof of [`FAKE_NODE_NONCE`], as the workspace that wrote the
@@ -384,20 +382,14 @@ pub(crate) const FAKE_NODE_NONCE: &str = "fake-node-nonce";
 pub(crate) fn read_auth_frame(
     ws: &mut WebSocket<std::net::TcpStream>,
 ) -> Option<serde_json::Value> {
-    use beamtalk_repl_protocol::handshake;
     let frame = read_json(ws)?;
-    if frame["type"] != handshake::TYPE_IDENTIFY {
-        return Some(frame);
+    match beamtalk_repl_protocol::test_ports::identity_reply_to(&frame, FAKE_NODE_NONCE) {
+        Some(reply) => {
+            send_json(ws, &reply);
+            read_json(ws)
+        }
+        None => Some(frame),
     }
-    let challenge = frame["challenge"].as_str().unwrap_or_default();
-    send_json(
-        ws,
-        &serde_json::json!({
-            "type": handshake::TYPE_IDENTITY,
-            "proof": handshake::identity_proof(FAKE_NODE_NONCE, challenge),
-        }),
-    );
-    read_json(ws)
 }
 
 /// Server side of a fake workspace node's ADR 0020 handshake (BT-4382):

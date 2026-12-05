@@ -373,7 +373,7 @@ impl RuntimeClient {
                 }
             })?;
 
-        let (port, _) = beamtalk_workspace::read_port_file(&workspace_id)
+        let (port, nonce) = beamtalk_workspace::read_port_file(&workspace_id)
             .map_err(|e| RuntimeError::WorkspaceNotFound {
                 project_path: project_path.display().to_string(),
                 reason: format!("failed to read port file: {e}"),
@@ -396,13 +396,15 @@ impl RuntimeClient {
         // BT-5731: the node on `port` must prove it is the workspace whose
         // port file names it before it gets the cookie — a dead workspace's
         // reused port must not. A port file without a nonce fails closed.
-        let nonce = handshake::expected_nonce(Some(&workspace_id), port)
+        // Checked against the port-file read above, not a second read a
+        // restart could race.
+        let nonce = handshake::nonce_for_dialled_port(&workspace_id, Some((port, nonce)), port)
             .map_err(|reason| RuntimeError::Connect { port, reason })?;
 
         Self::connect_to(
             port,
             &cookie,
-            nonce.as_deref(),
+            Some(&nonce),
             flush_tx,
             class_changed_tx,
             reload_check_tx,

@@ -43,7 +43,11 @@ fn is_transport_error(e: &WsError) -> bool {
 
 /// The port-file nonce the node on `port` must prove before it gets
 /// `cookie` (BT-5731): that of the workspace whose cookie file holds
-/// `cookie`, under [`handshake::expected_nonce`]'s rules. `None` when no
+/// `cookie`, under [`handshake::expected_nonce`]'s rules. A node that does
+/// not understand `identify` (older than BT-5188, though its port file has a
+/// nonce) is refused too, even on the shutdown surface: falling back to a
+/// plain `auth` would hand the cookie to any impostor that rejects
+/// `identify`. `workspace stop` then stops it by its recorded pid instead. `None` when no
 /// local workspace owns the cookie (an explicit `--port`/`--cookie`, a
 /// release node): nothing to check against. With `allow_legacy`, a port file
 /// that names `port` but has no nonce is `None` too rather than an error.
@@ -52,21 +56,27 @@ fn is_transport_error(e: &WsError) -> bool {
 /// The workspace's port file names another port, is missing, or (without
 /// `allow_legacy`) has no nonce: the cookie must not be sent.
 fn expected_identity(port: u16, cookie: &str, allow_legacy: bool) -> Result<Option<String>> {
-    let Some(id) = beamtalk_workspace::workspaces_base_dir()
-        .ok()
-        .and_then(|root| beamtalk_workspace::find_workspace_with_cookie_in(&root, cookie))
+    let owners = beamtalk_workspace::workspaces_base_dir()
+        .map(|root| beamtalk_workspace::workspaces_with_cookie_in(&root, cookie))
+        .unwrap_or_default();
+    // More than one owner only for a copied workspace directory: prefer the
+    // one whose port file names this port, else the first by id.
+    let Some(id) = owners
+        .iter()
+        .find(|id| matches!(beamtalk_workspace::read_port_file(id), Ok(Some((p, _))) if p == port))
+        .or_else(|| owners.first())
     else {
         return Ok(None);
     };
     if allow_legacy
         && matches!(
-            beamtalk_workspace::read_port_file(&id),
+            beamtalk_workspace::read_port_file(id),
             Ok(Some((file_port, None))) if file_port == port
         )
     {
         return Ok(None);
     }
-    handshake::expected_nonce(Some(&id), port).map_err(|e| miette!("{e}"))
+    handshake::expected_nonce(Some(id), port).map_err(|e| miette!("{e}"))
 }
 
 /// How `connect_impl` performs the handshake.
@@ -317,8 +327,9 @@ impl ProtocolClient {
         // BT-5731: the node must prove it is the workspace this cookie
         // belongs to before the cookie is sent — a dead workspace's reused
         // port must not get it. The version-exempt shutdown surface also
-        // accepts a legacy port file without a nonce, so a pre-BT-5188 node
-        // can still be stopped.
+        // accepts a port file without any nonce (a node too old to write
+        // one); a node that writes a nonce but predates `identify` is
+        // refused, and `workspace stop` falls back to its pid-verified kill.
         if let Some(nonce) = expected_identity(self.port, &self.cookie, !self.verify_versions)? {
             auth = auth.with_identity_check(&nonce, &handshake::fresh_challenge());
         }
@@ -1079,7 +1090,6 @@ mod tests {
             u16,
             std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
         ) {
-            use beamtalk_repl_protocol::handshake;
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("addr").port();
             let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1094,29 +1104,21 @@ mod tests {
                 send_json(&mut ws, &serde_json::json!({"op": "auth-required"}));
                 while let Some(frame) = read_json(&mut ws) {
                     log.lock().unwrap().push(frame.clone());
-                    match frame["type"].as_str() {
-                        Some(handshake::TYPE_IDENTIFY) => {
-                            let challenge = frame["challenge"].as_str().unwrap_or_default();
-                            send_json(
-                                &mut ws,
-                                &serde_json::json!({
-                                    "type": handshake::TYPE_IDENTITY,
-                                    "proof": handshake::identity_proof(proves, challenge),
-                                }),
-                            );
-                        }
-                        Some("auth") => {
-                            send_json(&mut ws, &serde_json::json!({"type": "auth_ok"}));
-                            send_json(
-                                &mut ws,
-                                &serde_json::json!({"op": "session-started", "session": "s"}),
-                            );
-                        }
-                        _ => {
-                            let versions =
-                                beamtalk_repl_protocol::test_versions::matching_versions();
-                            answer_describe(&mut ws, &frame, Some(&versions));
-                        }
+                    if let Some(reply) =
+                        beamtalk_repl_protocol::test_ports::identity_reply_to(&frame, proves)
+                    {
+                        send_json(&mut ws, &reply);
+                        continue;
+                    }
+                    if frame["type"] == "auth" {
+                        send_json(&mut ws, &serde_json::json!({"type": "auth_ok"}));
+                        send_json(
+                            &mut ws,
+                            &serde_json::json!({"op": "session-started", "session": "s"}),
+                        );
+                    } else {
+                        let versions = beamtalk_repl_protocol::test_versions::matching_versions();
+                        answer_describe(&mut ws, &frame, Some(&versions));
                     }
                 }
             });
