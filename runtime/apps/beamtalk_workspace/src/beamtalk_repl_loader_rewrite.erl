@@ -267,7 +267,8 @@ freshly (re-)registered for a same-name class-group.
         | {invalid_or_overlapping_span, binary(), rewrite_span()}
         | {validation_failed, [{binary(), term()}]}
         | {partial_install_failure, binary(), term(), [binary()]}
-        | {stale_snapshot, binary()}}.
+        | {stale_snapshot, binary()}
+        | #beamtalk_error{}}.
 rewrite_sites(undefined, []) ->
     {error, no_sites};
 rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
@@ -278,12 +279,16 @@ rewrite_sites(DefinitionSite, ReferenceSites) when is_list(ReferenceSites) ->
     %% (An `undefined` definition site matches no `#{class := _}` and is skipped.)
     %% Each site's class and the other classes of its module, all reloaded.
     Classes = [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]],
-    beamtalk_repl_loader_support:with_module_classes_locked(Classes, fun() ->
-        case validate_and_group_sites(DefinitionSite, ReferenceSites) of
-            {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
-            {error, _} = Err -> Err
-        end
-    end).
+    beamtalk_repl_loader_support:with_module_classes_locked(
+        Classes,
+        fun() ->
+            case validate_and_group_sites(DefinitionSite, ReferenceSites) of
+                {ok, Validated} -> install_rewrite_groups(Validated, DefinitionSite);
+                {error, _} = Err -> Err
+            end
+        end,
+        fun(Busy) -> {error, Busy} end
+    ).
 
 -doc """
 Run `rewrite_sites/2`'s own validation pass (grouping + the non-mutating
@@ -918,6 +923,9 @@ move_class_dependency_refusal_error(ClassName, Reason) ->
     ).
 
 -spec move_class_rewrite_failed_error(atom(), term()) -> #beamtalk_error{}.
+move_class_rewrite_failed_error(_ClassName, #beamtalk_error{} = Error) ->
+    %% Already structured (a busy class, BT-5749): keep its message and hint.
+    Error;
 move_class_rewrite_failed_error(ClassName, Reason) ->
     ClassNameBin = atom_to_binary(ClassName, utf8),
     move_class_error(

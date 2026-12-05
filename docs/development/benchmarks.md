@@ -4,6 +4,25 @@ Performance measurements for Beamtalk, recorded as features land. Each entry
 notes the harness, the workspace shape, and the before/after numbers so claims
 in ADRs and issues can be checked against real data.
 
+## Where benchmarks live
+
+Two kinds of benchmark, in two repositories ([ADR 0154](../ADR/0154-uat-external-acceptance-gate-for-full-environments.md) § 8):
+
+| Kind | Lives in | Measures | Built from |
+|------|----------|----------|------------|
+| Micro and dispatch benchmarks | beamtalk: criterion compiler benches (`just bench`), `benchmarks/dispatch-overhead` (`just bench-dispatch`), `benchmarks/vs-elixir` (`just bench-vs-elixir`), `runtime/perf/` escripts, reduction and word counts | One code path or compiler stage: is it fast, and did this PR fix it? | source |
+| User-level perf gates | [beamtalk-uat](https://github.com/jamesc/beamtalk-uat): its `perf.test.ts` suite, with thresholds in its owner-gated `bench/thresholds.toml` | What a user waits for: cold and warm `build`, `new` to `build` to `test`, REPL startup and eval round trip, release start, actor throughput and latency, cross-node send, registry resolve, LSP hover, completion and definition | the published bundle |
+
+The two do not overlap. uat does not re-measure dispatch paths. beamtalk does not
+gate on packaging, release-build flags, startup, install layout or registry
+behaviour, which only the installed bundle shows. uat gates on p75 of 5 measured
+runs (after 2 warmups) on `linux-x86_64` and `macos-arm64`, report-only elsewhere
+and until its thresholds are calibrated; edge runs skip perf. A nightly breach
+files a `performance` Bug, and a release-candidate breach blocks promotion. See
+[testing-strategy.md § Acceptance gate (beamtalk-uat)](testing-strategy.md#acceptance-gate-beamtalk-uat).
+
+The entries below are the in-repo measurements, recorded as features land.
+
 ## SystemNavigation `sendersOf:` — xref index migration (ADR 0087 Phase 3, BT-2299)
 
 ADR 0087 introduces a runtime-maintained cross-reference index

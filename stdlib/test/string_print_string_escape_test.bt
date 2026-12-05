@@ -13,14 +13,13 @@ TestCase subclass: StringPrintStringEscapeTest
 
   testPrintStringMatchesEscapeCorpus =>
     raw := (File readAll: "test/fixtures/string_escape_corpus.json") unwrap
-    cases := (Json parse: raw) unwrap
+    // The corpus is a JSON array of objects. `Json parse:` answers the
+    // JsonValue union, so narrow it to `List` here (BT-5725: `@expect type`
+    // can no longer hide the `at:`-with-a-string error the union produced).
+    cases :: List := (Json parse: raw) unwrap
     // Tripwire: the loop below must actually run — a silently empty corpus
     // would pass every assertion by running none of them.
-    // (`Json parse:` erases to the JsonValue union, so each send below needs
-    // the same `@expect type` marker the JsonTest suite uses.)
-    @expect type
     self assert: (cases size > 0)
-    @expect type
     cases
       do: [:case |
         value := case at: "value"

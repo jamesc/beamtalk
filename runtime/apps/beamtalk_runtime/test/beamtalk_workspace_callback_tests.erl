@@ -190,6 +190,20 @@ rename_rewrite_failed_error_maps_no_workspace_like_workspace_unavailable_test() 
     ),
     ?assertEqual(Unavailable, NoWorkspace).
 
+%%% A structured rewrite failure (a busy class, BT-5749) is kept, not printed
+
+rename_rewrite_failed_error_keeps_structured_reason_test() ->
+    Busy = beamtalk_error:with_hint(
+        beamtalk_error:with_message(beamtalk_error:new(load_error, 'Workspace'), <<"busy">>),
+        <<"Try again">>
+    ),
+    ?assertEqual(
+        Busy,
+        beamtalk_refactor_support:rename_rewrite_failed_error(
+            'Foo', <<"renameTo:">>, <<"class">>, <<"no sites">>, Busy
+        )
+    ).
+
 %%% An unexpected classification failure is reported, not read as "dynamic"
 
 %% Load a throwaway callback module whose classification crashes.

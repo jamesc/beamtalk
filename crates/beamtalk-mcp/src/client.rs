@@ -1075,40 +1075,7 @@ where
     }
 }
 
-/// A fresh, unpredictable identity challenge: 16 random bytes, hex.
-fn fresh_challenge() -> String {
-    use rand::Rng;
-    let mut bytes = [0u8; 16];
-    rand::rng().fill_bytes(&mut bytes);
-    beamtalk_workspace::hex_encode(&bytes)
-}
-
-/// The nonce a server on `port` must prove it knows before it gets the
-/// cookie (BT-5188).
-///
-/// `Ok(None)` without a workspace id (an explicit `--port`: nothing to check
-/// against). With one, the port file must name `port` and carry a nonce;
-/// otherwise this is an error and the cookie is not sent — the workspace
-/// moved or stopped, and whatever now listens on `port` is unverified.
-pub fn expected_nonce(workspace_id: Option<&str>, port: u16) -> Result<Option<String>, String> {
-    let Some(id) = workspace_id else {
-        return Ok(None);
-    };
-    match beamtalk_workspace::read_port_file(id).ok().flatten() {
-        Some((file_port, Some(nonce))) if file_port == port => Ok(Some(nonce)),
-        Some((file_port, _)) if file_port != port => Err(format!(
-            "Workspace '{id}' is no longer on port {port} (its port file names {file_port}); \
-             the cookie was not sent."
-        )),
-        Some(_) => Err(format!(
-            "Workspace '{id}' has no nonce in its port file, so it cannot be verified; the \
-             cookie was not sent. Restart it with `beamtalk workspace stop {id}`."
-        )),
-        None => Err(format!(
-            "Workspace '{id}' has no port file (it is not running); the cookie was not sent."
-        )),
-    }
-}
+pub use handshake::{expected_nonce, fresh_challenge};
 
 /// What an identity probe found on a port (BT-5188).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

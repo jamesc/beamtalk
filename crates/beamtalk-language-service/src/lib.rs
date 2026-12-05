@@ -266,7 +266,7 @@ struct FileData {
 /// This is a purely syntactic classification — it doesn't require the name to
 /// resolve to anything. `TypeReference` covers every AST position where the
 /// grammar guarantees a name can only denote a class, protocol, or alias: type
-/// annotations (state/class-var/param/return, alias RHS), superclass clauses,
+/// annotations (state/param/return, alias RHS), superclass clauses,
 /// type-parameter bounds, and constructor/type-pattern
 /// class names. `Expression` covers everything else (locals, message args,
 /// fields, class-literal references, declaration names). This lets
