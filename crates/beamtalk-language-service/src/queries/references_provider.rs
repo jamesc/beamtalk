@@ -98,8 +98,8 @@ pub fn find_class_references<'a>(
             collect_method_signature_refs(&smd.method, class_name, file_path, &mut results);
         }
 
-        // Every expression root: statements, method bodies, state and
-        // class-variable defaults, protocol provided-method bodies (BT-5079).
+        // Every expression root: statements, method bodies, state
+        // defaults, protocol provided-method bodies (BT-5079).
         for_each_root_expr(module, |expr| {
             collect_class_refs(expr, class_name, file_path, &mut results);
         });
@@ -109,7 +109,7 @@ pub fn find_class_references<'a>(
 }
 
 /// Emit class-definition references (definition name, superclass, type-parameter
-/// bounds, state/class-variable type annotations, method signature type annotations).
+/// bounds, state type annotations, method signature type annotations).
 ///
 /// Walks every site at which a class or protocol name can appear *textually* as
 /// part of a class declaration. Keeps parity with `find_identifier_in_class` in
@@ -131,7 +131,7 @@ fn collect_class_definition_refs(
     }
     collect_type_param_bound_refs(&class.type_params, name, file_path, results);
 
-    // State and class-variable type annotations — e.g. `state: x :: Printable = nil`.
+    // State type annotations — e.g. `state: x :: Printable = nil`.
     for state in &class.state {
         collect_state_type_annotation_refs(state, name, file_path, results);
     }
@@ -384,8 +384,8 @@ pub fn find_selector_send_sites<'a>(
 
     for (file_path, module) in files {
         // Every expression root, the same iterator rename and class
-        // references use: statements, method bodies, state and
-        // class-variable defaults, protocol provided-method bodies (BT-5132).
+        // references use: statements, method bodies, state
+        // defaults, protocol provided-method bodies (BT-5132).
         for_each_root_expr(module, |expr| {
             collect_selector_refs(expr, selector_name, file_path, &mut results);
         });
@@ -876,7 +876,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Parity with find_identifier_at_position — state / class-variable /
+    // Parity with find_identifier_at_position — state /
     // method-signature type annotations must be reported as references so that
     // goto-definition and find-references see the same set of sites.
     // -----------------------------------------------------------------------

@@ -56,7 +56,8 @@ use crate::ast::{
     TypeAnnotation,
 };
 use crate::source_analysis::{
-    Severity, TokenKind, binary_binding_power, lex_with_eof, line_ending, parse, parse_method,
+    BYTE_ORDER_MARK, Severity, TokenKind, binary_binding_power, lex_with_eof, line_ending, parse,
+    parse_method,
 };
 use crate::span::Span;
 use beamtalk_cerl_doc::docvec;
@@ -306,8 +307,9 @@ pub fn unparse_method_display_signature(method: &MethodDefinition) -> String {
 /// formatter has a bug, and the error says what would have been lost, so
 /// callers never write a lossy result to disk.
 ///
-/// The output is either empty or ends with a trailing newline. This function
-/// is idempotent: formatting an already-formatted string produces the same
+/// A leading UTF-8 byte order mark is kept, like CRLF line endings. After
+/// that mark, the output is either empty or ends with a trailing newline.
+/// This function is idempotent: formatting an already-formatted string produces the same
 /// output.
 ///
 /// # Errors
@@ -329,6 +331,14 @@ pub fn format_source(source: &str) -> Result<String, FormatError> {
         format!("{formatted}\n")
     };
     let formatted = apply_line_endings(&formatted, layout_line_ending(source));
+    // BT-5788: a UTF-8 byte order mark is kept, as CRLF is: the lexer skips
+    // it, so the printer never sees it, and dropping it would change the
+    // file's bytes without saying so.
+    let formatted = if source.starts_with(BYTE_ORDER_MARK) {
+        format!("{BYTE_ORDER_MARK}{formatted}")
+    } else {
+        formatted
+    };
 
     round_trip::verify_round_trip(source, &module, &formatted)?;
     Ok(formatted)

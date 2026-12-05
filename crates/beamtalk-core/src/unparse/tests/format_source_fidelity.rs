@@ -44,6 +44,7 @@ fn safety_net_rejects_a_lost_comment() {
         verify("x := 1 // keep me\n", "x := 1\n"),
         Err(FormatError::CommentsChanged {
             missing: vec!["// keep me".to_string()],
+            lines: vec![1],
             added: Vec::new(),
         })
     );
@@ -53,7 +54,7 @@ fn safety_net_rejects_a_lost_comment() {
 fn safety_net_rejects_an_added_comment() {
     assert!(matches!(
         verify("x := 1\n", "x := 1 // new\n"),
-        Err(FormatError::CommentsChanged { missing, added })
+        Err(FormatError::CommentsChanged { missing, added, .. })
             if missing.is_empty() && added == ["// new"]
     ));
 }
@@ -102,11 +103,12 @@ fn safety_net_accepts_layout_only_changes() {
 fn format_error_messages_say_the_file_was_left_unchanged() {
     let err = FormatError::CommentsChanged {
         missing: vec!["// a".to_string(), "// b".to_string()],
+        lines: vec![3],
         added: Vec::new(),
     };
     let text = err.to_string();
     assert!(text.contains("left unchanged"), "{text}");
-    assert!(text.contains("// a and 1 more"), "{text}");
+    assert!(text.contains("// a on line 3 and 1 more"), "{text}");
 }
 
 // --- Symbols ---
@@ -134,6 +136,87 @@ fn identifier_and_keyword_symbols_print_bare() {
     // The lexer reads `#a:b` back as the one symbol `a:b`.
     assert_eq!(fmt("x := #'a:b'\n").as_deref(), Some("x := #a:b\n"));
     assert_kept("x := #'+'\n");
+}
+
+#[test]
+fn binary_selector_symbols_keep_their_spelling() {
+    // BT-5781: a binary-selector symbol is written bare or quoted, and fmt
+    // keeps whichever the source used.
+    assert_kept("x := #+\n");
+    assert_kept("x := #<=\n");
+    assert_kept("x := #'<='\n");
+    assert_kept("x := #(#foo:bar:, #'a b', #+)\n");
+    assert_kept("x := #(#'+', #'-', #>=)\n");
+    assert_kept("x := {#'+', #-}\n");
+    assert_kept("x := #[#'*', #/]\n");
+    assert_kept("x := #{#a => #'+', #b => #-}\n");
+    assert_kept("x := y match: [\n  #+ -> 1;\n  #'-' -> 2;\n  _ -> 3\n]\n");
+    assert_kept("x match: [\n  #{?#op => o = #+} -> o;\n  _ -> 0\n]\n");
+    assert_kept("x := y foo: #+; bar: #-\n");
+    assert_kept("x := #+ + #-\ny := #*\n");
+}
+
+#[test]
+fn bare_binary_symbol_before_a_comma_is_quoted() {
+    // BT-5781: `#+,` lexes as the one symbol `+,`, so a bare binary
+    // symbol written before a `,` (necessarily with a space) prints quoted.
+    assert_eq!(
+        fmt("x := #(#+ , #- , #*)\n").as_deref(),
+        Some("x := #(#'+', #'-', #*)\n")
+    );
+    assert_eq!(fmt("x := {#+ , 1}\n").as_deref(), Some("x := {#'+', 1}\n"));
+    assert_eq!(
+        fmt("x := #[#+ , 1]\n").as_deref(),
+        Some("x := #[#'+', 1]\n")
+    );
+    assert_eq!(
+        fmt("x := #{#a => #+ , #b => #-}\n").as_deref(),
+        Some("x := #{#a => #'+', #b => #-}\n")
+    );
+    assert_eq!(
+        fmt("x := y match: [{#+ , z} -> 1; #(#+ , z) -> 2; #[#+ , ...r] -> 3; _ -> 4]\n")
+            .as_deref(),
+        Some(
+            "x := y match: [\n  {#'+', z} -> 1;\n  #(#'+', z) -> 2;\n  #[#'+', ...r] -> 3;\n  _ -> 4\n]\n"
+        )
+    );
+    assert_eq!(
+        fmt("x match: [#{#a => #+ , ?#b => q = #- , #c => r} -> 1; _ -> 0]\n").as_deref(),
+        Some("x match: [\n  #{#a => #'+', ?#b => q = #'-', #c => r} -> 1;\n  _ -> 0\n]\n")
+    );
+    // A bare symbol that ends a larger element is the token before the `,`.
+    assert_eq!(
+        fmt("x := #(#a -> #+ , #b -> #-)\n").as_deref(),
+        Some("x := #(#a -> #'+', #b -> #-)\n")
+    );
+    assert_eq!(
+        fmt("x := {y foo: #+ , 1}\n").as_deref(),
+        Some("x := {y foo: #'+', 1}\n")
+    );
+    assert_eq!(
+        fmt("x := #{#a => y -> #+ , #b => 1}\n").as_deref(),
+        Some("x := #{#a => y -> #'+', #b => 1}\n")
+    );
+    assert_eq!(
+        fmt("x match: [{Point x: #+ , z} -> 1; _ -> 0]\n").as_deref(),
+        Some("x match: [\n  {Point x: #'+', z} -> 1;\n  _ -> 0\n]\n")
+    );
+    // A bare name ending in `\` always prints quoted: in an interpolation
+    // `#\}` would read as the escape `\}`, at any depth.
+    assert_eq!(
+        fmt("x := \"a{#\\ }b\"\n").as_deref(),
+        Some("x := \"a{#'\\'}b\"\n")
+    );
+    assert_eq!(
+        fmt("x := \"a{y foo: {1, #\\ }}b\"\n").as_deref(),
+        Some("x := \"a{y foo: {1, #'\\'}}b\"\n")
+    );
+    assert_eq!(fmt("x := #\\\n").as_deref(), Some("x := #'\\'\n"));
+    assert_kept("x := \"a{#+}b\"\n");
+    assert_eq!(
+        fmt("x := #(#+ , // why\n  1)\n").as_deref(),
+        Some("x := #(\n  #'+', // why\n  1\n)\n")
+    );
 }
 
 #[test]
@@ -518,6 +601,31 @@ fn line_break_inside_a_quoted_symbol_is_part_of_its_value() {
 fn lf_file_keeps_lf_line_endings() {
     let out = fmt("x := 1  // c\ny := 2\n").expect("formats");
     assert!(!out.contains('\r'), "{out:?}");
+}
+
+// --- Byte order mark ---
+
+/// BT-5788: a UTF-8 BOM is kept, like CRLF line endings, so formatting
+/// never changes a file's leading bytes without saying so.
+#[test]
+fn bom_is_kept() {
+    assert_kept("\u{FEFF}x := 1\n");
+    assert_kept("\u{FEFF}// head\r\nObject subclass: Foo\r\n\r\n  bar => 1\r\n");
+    assert_eq!(
+        fmt("\u{FEFF}x:=1").as_deref(),
+        Some("\u{FEFF}x := 1\n"),
+        "the rest of the file is still formatted"
+    );
+    assert_eq!(
+        fmt("\u{FEFF}").as_deref(),
+        Some("\u{FEFF}"),
+        "a BOM-only file"
+    );
+}
+
+#[test]
+fn no_bom_is_added() {
+    assert!(!fmt("x := 1\n").expect("formats").starts_with('\u{FEFF}'));
 }
 
 // --- Per-method re-indent fallback ---

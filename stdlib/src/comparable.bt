@@ -37,9 +37,13 @@ Protocol define: Comparable
   /// True if the receiver sorts after or the same as `other`.
   >= other :: Self -> Boolean => (self < other) not
 
-  /// True if the receiver lies in the closed interval `[min, max]`.
+  /// True if the receiver lies in the closed interval `[min, max]`. Both
+  /// bounds are compared, so a bad bound raises even when the other one
+  /// already decides the answer.
   between: min :: Self and: max :: Self -> Boolean =>
-    (self >= min) and: [self <= max]
+    atLeastMin := self >= min
+    atMostMax := self <= max
+    atLeastMin and: [atMostMax]
 
   /// Return the smaller of the receiver and `other`.
   min: other :: Self -> Self => (self < other) ifTrue: [self] ifFalse: [other]
