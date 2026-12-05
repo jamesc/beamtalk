@@ -56,7 +56,13 @@ edit_ops_test_() ->
         {"reload-file refuses absolute, escaping and non-.bt paths", fun reload_file_bad_paths/0},
         {"reload-file of a missing file is a structured error", fun reload_file_missing/0},
         {"reload-file refuses a symlink out of the project",
-            fun reload_file_refuses_symlink_out_of_project/0}
+            fun reload_file_refuses_symlink_out_of_project/0},
+        {"an eval in a session started with an author records that author (BT-5805)",
+            {timeout, 60, fun eval_in_authored_session_records_its_author/0}},
+        {"an eval in a session started without an author records repl (BT-5805)",
+            {timeout, 60, fun eval_in_plain_session_records_repl/0}},
+        {"a session's author meta is bounded, and a non-String one dropped (BT-5805)",
+            fun session_author_meta_is_bounded/0}
     ]}.
 
 setup() ->
@@ -597,3 +603,60 @@ collect_changelog_warnings_returns_queued_and_cleans_up() ->
         beamtalk_refactor_support:collect_changelog_warnings(fun() -> erlang:error(boom) end)
     ),
     ?assertEqual(undefined, erlang:get('$beamtalk_changelog_eval')).
+
+%%% BT-5805: the author a session's evals record
+
+%% A session under the session supervisor, as LiveView starts one.
+with_session(Meta, Fun) ->
+    ok = beamtalk_session_table:new(),
+    {ok, Sup} =
+        case whereis(beamtalk_session_sup) of
+            undefined -> beamtalk_session_sup:start_link();
+            Pid -> {ok, Pid}
+        end,
+    unlink(Sup),
+    {ok, Session} = beamtalk_repl_ops:start_session(
+        iolist_to_binary(["edit-author-", beamtalk_test_unique:id()]), Meta
+    ),
+    try
+        Fun(Session)
+    after
+        beamtalk_test_proc:shutdown(Sup)
+    end.
+
+%% `Name >> v => 9` evaluated in `Session`, then the authors recorded on `Name`.
+patch_in_session(Name, Session) ->
+    define_class(Name),
+    Code = <<Name/binary, " >> v => 9">>,
+    ?assertMatch(
+        {ok, _, _, _}, beamtalk_repl_ops:request(<<"eval">>, #{<<"code">> => Code}, Session)
+    ),
+    ?assertEqual(9, current_v(Name)),
+    recorded_authors(Name).
+
+eval_in_authored_session_records_its_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+        ?assertEqual([Author], patch_in_session(<<"EditOpsSessionAuthor">>, Session))
+    end).
+
+eval_in_plain_session_records_repl() ->
+    with_session(#{kind => <<"repl">>}, fun(Session) ->
+        ?assertEqual([<<"repl">>], patch_in_session(<<"EditOpsSessionPlain">>, Session))
+    end).
+
+session_author_meta_is_bounded() ->
+    Long = binary:copy(<<"a">>, 1000),
+    with_session(#{author => Long}, fun(Session) ->
+        {ok, #{author := Bounded}} = session_meta(Session),
+        ?assertEqual(binary:part(Long, 0, 256), Bounded)
+    end),
+    with_session(#{author => 42}, fun(Session) ->
+        {ok, Meta} = session_meta(Session),
+        ?assertNot(maps:is_key(author, Meta))
+    end).
+
+session_meta(Session) ->
+    {ok, _Id, Meta} = beamtalk_repl_shell:get_session_meta(Session),
+    {ok, Meta}.
+

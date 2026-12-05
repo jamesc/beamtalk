@@ -1843,8 +1843,8 @@ defmodule BtAttach.Workspace do
         class,
         selector,
         source,
-        side \\ "instance",
-        author \\ BtAttach.AuditAuthor.anonymous()
+        side,
+        author
       )
       when is_binary(class) and is_binary(selector) and is_binary(source) and
              side in ["instance", "class"] and is_binary(author) do
@@ -1891,7 +1891,7 @@ defmodule BtAttach.Workspace do
       bad path / name clash / compile failure, or `{:unreachable, _}` if the
       workspace is gone
   """
-  def new_class(source, path, author \\ BtAttach.AuditAuthor.anonymous())
+  def new_class(source, path, author)
       when is_binary(source) and is_binary(path) and is_binary(author) do
     params = %{
       "source" => source,
@@ -1995,8 +1995,8 @@ defmodule BtAttach.Workspace do
   def remove_method(
         class,
         selector,
-        side \\ "instance",
-        author \\ BtAttach.AuditAuthor.anonymous()
+        side,
+        author
       )
       when is_binary(class) and is_binary(selector) and side in ["instance", "class"] and
              is_binary(author) do
@@ -2017,7 +2017,7 @@ defmodule BtAttach.Workspace do
   Returns as `remove_method/3` does.
   """
   @spec remove_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def remove_class(class, author \\ BtAttach.AuditAuthor.anonymous())
+  def remove_class(class, author)
       when is_binary(class) and is_binary(author) do
     refactor_result(
       dispatch_browse("remove-class", %{
@@ -2034,7 +2034,7 @@ defmodule BtAttach.Workspace do
   """
   @spec rename_class(String.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def rename_class(class, new_name, author \\ BtAttach.AuditAuthor.anonymous())
+  def rename_class(class, new_name, author)
       when is_binary(class) and is_binary(new_name) and is_binary(author) do
     refactor_result(
       dispatch_browse("rename-class", %{
@@ -2057,8 +2057,8 @@ defmodule BtAttach.Workspace do
         class,
         selector,
         new_selector,
-        side \\ "instance",
-        author \\ BtAttach.AuditAuthor.anonymous()
+        side,
+        author
       )
       when is_binary(class) and is_binary(selector) and is_binary(new_selector) and
              side in ["instance", "class"] and is_binary(author) do

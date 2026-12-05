@@ -95,8 +95,15 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   # `liveview` kind and Phoenix `node`, plus the authenticated `user` when one is
   # assigned (a plain binary, or extracted from a user struct's id/username).
   # Surfaced by `Workspace sessions` / `Session info` on the workspace side.
+  # `author` (BT-5805) is the ChangeLog author the session's evals record their
+  # entries under: the signed-in user, as the facade sets it for a save.
   defp session_meta(socket) do
-    base = %{kind: "liveview", node: node(), connected_at: System.system_time(:microsecond)}
+    base = %{
+      kind: "liveview",
+      node: node(),
+      connected_at: System.system_time(:microsecond),
+      author: BtAttach.AuditAuthor.for_user(socket.assigns[:current_user])
+    }
 
     case socket.assigns[:current_user] do
       user when is_binary(user) -> Map.put(base, :user, user)

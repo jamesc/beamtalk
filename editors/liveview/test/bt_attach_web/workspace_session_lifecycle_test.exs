@@ -79,6 +79,52 @@ defmodule BtAttachWeb.WorkspaceSessionLifecycleTest do
     view
   end
 
+  describe "the session's ChangeLog author (BT-5805)" do
+    test "with no signed-in user, the session records the anonymous liveview author",
+         %{conn: conn} do
+      _view = mount_cockpit(conn)
+      assert [%{meta: %{author: "liveview"}}] = SessionProbe.sessions()
+    end
+
+    test "a signed-in user's session records that user, as a save does", %{conn: conn} do
+      Application.put_env(:bt_attach, :oidc, %{
+        issuer: "https://idp",
+        client_id: "id",
+        redirect_uri: "https://ide/callback",
+        groups_claim: "groups",
+        client_secret: "x",
+        roles: %{"owner" => ["beamtalk-owners"]}
+      })
+
+      Application.put_env(:bt_attach, :session_ttl_secs, 3600)
+
+      on_exit(fn ->
+        Application.delete_env(:bt_attach, :oidc)
+        Application.delete_env(:bt_attach, :session_ttl_secs)
+      end)
+
+      user = %{
+        "sub" => "u-1",
+        "email" => "alice@example.com",
+        "email_verified" => true,
+        "groups" => ["beamtalk-owners"]
+      }
+
+      conn =
+        Plug.Test.init_test_session(conn, %{
+          "bt_user" => user,
+          "bt_logged_in_at" => System.system_time(:second),
+          "live_socket_id" => "bt_session:#{System.unique_integer([:positive])}"
+        })
+
+      _view = mount_cockpit(conn)
+
+      assert [%{meta: %{author: author}}] = SessionProbe.sessions()
+      assert author == "liveview:alice@example.com"
+      assert author == BtAttach.AuditAuthor.for_user(user)
+    end
+  end
+
   test "the LiveView attaches its own pid to the session on the workspace", %{conn: conn} do
     view = mount_cockpit(conn)
 
