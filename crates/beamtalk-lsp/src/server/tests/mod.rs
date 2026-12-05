@@ -184,6 +184,19 @@ pub(crate) fn references_params(
     }
 }
 
+/// A `didChangeWatchedFiles` notification reporting one change.
+pub(in crate::server) fn watched(
+    uri: &Url,
+    typ: tower_lsp::lsp_types::FileChangeType,
+) -> tower_lsp::lsp_types::DidChangeWatchedFilesParams {
+    tower_lsp::lsp_types::DidChangeWatchedFilesParams {
+        changes: vec![tower_lsp::lsp_types::FileEvent {
+            uri: uri.clone(),
+            typ,
+        }],
+    }
+}
+
 mod call_hierarchy;
 mod code_actions;
 mod command_builders;

@@ -73,7 +73,7 @@ impl Backend {
             #[cfg(test)]
             panic_next_preload: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
-            fail_next_watched_batch: std::sync::atomic::AtomicBool::new(false),
+            fail_watched_batches: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             type_cache_extractions: Mutex::new(Vec::new()),
             #[cfg(test)]
