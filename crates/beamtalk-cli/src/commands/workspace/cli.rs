@@ -451,11 +451,19 @@ fn run_list(
     let listing = list_workspaces()?;
     // A workspace whose metadata.json cannot be read is never skipped
     // silently (BT-5787): warn on stderr, naming the file, with the hint
-    // `workspace status` gives, and keep listing the rest.
-    for unreadable in &listing.unreadable {
-        eprintln!("{}", unreadable.warning());
+    // `workspace status` gives, and keep listing the rest. `--project`
+    // narrows the warnings as it narrows the rows; `--status` cannot (an
+    // unreadable workspace's status is not shown).
+    let filter = project_filter.map(super::lifecycle::ProjectFilter::parse);
+    let unreadable: Vec<_> = listing
+        .unreadable
+        .iter()
+        .filter(|ws| filter.as_ref().is_none_or(|f| ws.matches_project_filter(f)))
+        .collect();
+    for ws in &unreadable {
+        eprintln!("{}", ws.warning());
     }
-    let unreadable = listing.unreadable.len();
+    let unreadable = unreadable.len();
     let workspaces = listing.workspaces;
     let total = workspaces.len();
     let workspaces = apply_list_filters(workspaces, status_filter, project_filter);

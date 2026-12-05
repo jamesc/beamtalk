@@ -145,3 +145,21 @@ fn prune_outside_the_filter_keeps_a_corrupt_workspace_and_warns() {
     assert!(metadata_path(home.path(), "torn").exists(), "{context}");
     assert_warns_about(&stderr, home.path(), "torn", &context);
 }
+
+/// Whatever corrupted `metadata.json` may have made `node.info` unreadable
+/// too, and then nobody can tell whether the workspace's node is alive:
+/// prune must spare it rather than read the failure as "stopped".
+#[test]
+fn prune_spares_a_corrupt_workspace_whose_node_info_is_unreadable() {
+    let (home, project) = home_with(&["torn"], &["torn"]);
+    let dir = home.path().join("workspaces").join("torn");
+    // A directory where the file should be: every platform fails to read it.
+    std::fs::create_dir(dir.join("node.info")).expect("node.info dir");
+
+    let (ok, stdout, stderr) = run(home.path(), project.path(), &["workspace", "prune"]);
+    let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(ok, "{context}");
+    assert!(!stdout.contains("removed torn"), "{context}");
+    assert!(metadata_path(home.path(), "torn").exists(), "{context}");
+    assert_warns_about(&stderr, home.path(), "torn", &context);
+}

@@ -689,9 +689,9 @@ pub struct PruneReport {
     /// Workspaces in `removed` whose `metadata.json` was unreadable
     /// (BT-5787): stopped, so prune removed them like any other.
     pub removed_unreadable: Vec<String>,
-    /// Unreadable workspaces prune left in place: running, or outside the
-    /// `--project` filter (their project is unknown, so only the filter's
-    /// workspace ID can select one).
+    /// Unreadable workspaces prune left in place: not corrupt but unreadable
+    /// (a read error), running, of unknown liveness, or outside the
+    /// `--project` filter (see [`UnreadableWorkspace::matches_project_filter`]).
     pub kept_unreadable: Vec<UnreadableWorkspace>,
 }
 
@@ -795,32 +795,44 @@ impl UnreadableWorkspace {
 /// is deleted and `removed` names what would be. A per-workspace failure
 /// is recorded in [`PruneReport::failed`] and the loop carries on.
 ///
-/// A workspace whose `metadata.json` is unreadable (BT-5787) is pruned the
-/// same way when it is stopped and within the filter: deleting its
-/// directory is exactly what its corrupt-metadata hint asks for. Otherwise
-/// it lands in [`PruneReport::kept_unreadable`], never dropped silently.
+/// A workspace whose `metadata.json` is corrupt (BT-5787) is pruned too
+/// when it is within the filter and certainly stopped: deleting its
+/// directory is exactly what its corrupt-metadata hint asks for. See
+/// [`prune_unreadable_one`] for the stricter checks it gets. Any other
+/// unreadable workspace lands in [`PruneReport::kept_unreadable`], never
+/// dropped silently.
 pub fn prune_workspaces(dry_run: bool, project_filter: Option<&str>) -> Result<PruneReport> {
     let filter = project_filter.map(ProjectFilter::parse);
     let mut report = PruneReport::default();
     let listing = list_workspaces()?;
 
     for ws in listing.unreadable {
-        if filter
-            .as_ref()
-            .is_some_and(|filter| !ws.matches_project_filter(filter))
+        // Only a corrupt file (the error `corrupt_metadata` built, the one
+        // with the delete-the-directory hint) is grounds to delete. A plain
+        // read failure (EACCES, a Windows sharing violation) may be
+        // transient, and nothing told the user to delete anything.
+        let corrupt = ws.help.is_some();
+        if !corrupt
+            || filter
+                .as_ref()
+                .is_some_and(|filter| !ws.matches_project_filter(filter))
         {
             report.kept_unreadable.push(ws);
             continue;
         }
-        match prune_one(&ws.workspace_id, dry_run) {
-            Ok(true) => {
+        match prune_unreadable_one(&ws.workspace_id, dry_run) {
+            Ok(UnreadablePrune::Removed) => {
                 report.removed_unreadable.push(ws.workspace_id.clone());
                 report.removed.push(ws.workspace_id);
             }
-            Ok(false) => {
+            Ok(UnreadablePrune::Running) => {
                 report.skipped_running += 1;
                 report.kept_unreadable.push(ws);
             }
+            Ok(UnreadablePrune::NodeUnknown) => report.kept_unreadable.push(ws),
+            // Rewritten since it was listed: a readable workspace now, for
+            // the next prune to judge by the ordinary rules.
+            Ok(UnreadablePrune::Readable) => {}
             Err(err) => report.failed.push(PruneFailure {
                 workspace_id: ws.workspace_id,
                 error: err.to_string(),
@@ -874,6 +886,47 @@ fn prune_one(workspace_id: &str, dry_run: bool) -> Result<bool> {
         remove_workspace_dir_metadata_last(&workspace_dir(workspace_id)?)?;
     }
     Ok(true)
+}
+
+/// Outcome of [`prune_unreadable_one`].
+enum UnreadablePrune {
+    /// Removed (or, with `dry_run`, removable).
+    Removed,
+    /// Its node is running or unresponsive: spared.
+    Running,
+    /// Its `node.info` could not be read either, so whether its node is alive
+    /// is unknown: spared.
+    NodeUnknown,
+    /// Its `metadata.json` reads fine now (a concurrent start rewrote it).
+    Readable,
+}
+
+/// Prune one workspace listed with a corrupt `metadata.json`, under its lock.
+///
+/// Stricter than [`prune_one`], whose probe reads an unreadable `node.info`
+/// as stopped: whatever corrupted `metadata.json` (a torn disk, wrong
+/// ownership) may have made `node.info` unreadable too, and a live node's
+/// directory must never be deleted. So this removes the directory only when
+/// `node.info` is absent or names a dead node, and only while
+/// `metadata.json` is still unreadable under the lock.
+fn prune_unreadable_one(workspace_id: &str, dry_run: bool) -> Result<UnreadablePrune> {
+    let _lock = acquire_workspace_lock(workspace_id)?;
+    if get_workspace_metadata(workspace_id).is_ok() {
+        return Ok(UnreadablePrune::Readable);
+    }
+    match get_node_info(workspace_id) {
+        Err(_) => return Ok(UnreadablePrune::NodeUnknown),
+        Ok(Some(info))
+            if is_node_running(&info, Some(workspace_id)) || recorded_process_alive(&info) =>
+        {
+            return Ok(UnreadablePrune::Running);
+        }
+        Ok(_) => {}
+    }
+    if !dry_run {
+        remove_workspace_dir_metadata_last(&workspace_dir(workspace_id)?)?;
+    }
+    Ok(UnreadablePrune::Removed)
 }
 
 /// Remove a workspace directory, deleting `metadata.json` only after
