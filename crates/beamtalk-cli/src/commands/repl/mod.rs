@@ -752,13 +752,6 @@ fn say_goodbye() {
     let _ = writeln!(std::io::stdout(), "Goodbye!");
 }
 
-/// Shared REPL loop used by both `beamtalk repl` and `beamtalk workspace attach`.
-///
-/// Reads lines from a [`LineSource`] (rustyline with tab completion and
-/// history on a terminal, a plain line reader for piped stdin), registers the
-/// SIGINT handler, then enters the read-eval-print loop. Returns when the user
-/// types `:exit` / `:quit`, presses Ctrl-D (end of input), or a communication
-/// error occurs.
 /// The prompt for a new entry.
 pub(super) const PROMPT: &str = "> ";
 /// The prompt for the next line of an incomplete entry.
@@ -779,6 +772,13 @@ fn prompt_for(line_buffer: &[String]) -> &'static str {
     }
 }
 
+/// Shared REPL loop used by both `beamtalk repl` and `beamtalk workspace attach`.
+///
+/// Reads lines from a [`LineSource`] (rustyline with tab completion and
+/// history on a terminal, a plain line reader for piped stdin), registers the
+/// SIGINT handler, then enters the read-eval-print loop. Returns when the user
+/// types `:exit` / `:quit`, presses Ctrl-D (end of input), or a communication
+/// error occurs.
 pub(crate) fn repl_loop(
     client: &mut ReplClient,
     host: &str,
