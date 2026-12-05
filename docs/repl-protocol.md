@@ -167,6 +167,23 @@ If the expression produces no stdout, the response is a single message (unchange
  "status": ["done"]}
 ```
 
+**Trace mode (`trace: true`):**
+
+With `"trace": true` the reply carries one step per top-level statement, each
+with its source and value, in place of `value`. Output streams as `out` chunks
+exactly as for a plain eval; errors and `Program exit:` replies are unchanged.
+
+```json
+{"op": "eval", "id": "msg-002", "code": "x := 3. x + 1", "trace": true}
+{"id": "msg-002", "steps": [{"src": "x := 3", "value": 3},
+                            {"src": "x + 1", "value": 4}], "status": ["done"]}
+```
+
+The WebSocket handler serves `eval` through the same op handler
+(`beamtalk_repl_ops_eval`, via `beamtalk_repl_ops:dispatch_async/5`) and the
+same encoder as the term path dist-attached clients use, so `trace` and every
+other parameter mean the same on both (BT-5728).
+
 **Interactive input (stdin, BT-698):**
 
 When the evaluated expression calls `io:get_line` or similar input functions, the server sends a `need-input` status and the client can provide input via the `stdin` operation:
