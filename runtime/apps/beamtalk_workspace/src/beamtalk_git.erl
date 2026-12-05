@@ -97,7 +97,8 @@ never crashed.
     diff/2,
     whole_records/1,
     repo_prefix/2,
-    project_relative/2
+    project_relative/2,
+    reported_alone/4
 ]).
 -endif.
 
@@ -157,20 +158,38 @@ git_status() ->
 %% entry, which names no file inside the project, so status is asked again with
 %% every untracked file listed.
 -spec project_status(atom(), project()) -> {ok, map()} | {error, #beamtalk_error{}}.
-project_status(Selector, #{prefix := Prefix} = Project) ->
-    case status_in(Selector, Project, []) of
+project_status(Selector, Project) ->
+    {_Mode, Result} = project_listing(Selector, Project),
+    Result.
+
+%% `project_status/2` with the untracked mode the listing used: `normal` (git's
+%% default, an untracked directory listed as one `dir/` entry) or `all` (every
+%% untracked file listed).
+-spec project_listing(atom(), project()) ->
+    {untracked_mode(), {ok, map()} | {error, #beamtalk_error{}}}.
+project_listing(Selector, #{prefix := Prefix} = Project) ->
+    case status_in(Selector, Project, untracked_args(normal)) of
         {ok, #{files := Files} = Status} when Prefix =/= <<>> ->
             case lists:any(fun(#{path := P}) -> P =:= Prefix end, Files) of
                 true ->
-                    strip_status(
-                        status_in(Selector, Project, [<<"--untracked-files=all">>]), Prefix
-                    );
+                    {all,
+                        strip_status(
+                            status_in(Selector, Project, untracked_args(all)), Prefix
+                        )};
                 false ->
-                    {ok, strip_status(Status, Prefix)}
+                    {normal, {ok, strip_status(Status, Prefix)}}
             end;
         Other ->
-            Other
+            {normal, Other}
     end.
+
+-type untracked_mode() :: normal | all.
+
+%% The mode is always passed, so a user's `status.showUntrackedFiles` cannot
+%% make the listing and the per-path check below disagree (BT-5814).
+-spec untracked_args(untracked_mode()) -> [binary()].
+untracked_args(normal) -> [<<"--untracked-files=normal">>];
+untracked_args(all) -> [<<"--untracked-files=all">>].
 
 -spec status_in(atom(), project(), [binary()]) -> {ok, map()} | {error, #beamtalk_error{}}.
 status_in(Selector, #{prefix := Prefix} = Project, Extra) ->
@@ -550,7 +569,11 @@ mutate(Selector, Args, FailMsg, #{dir := Dir, deadline := Deadline}) ->
 %% `{truncated, _}` (`overflow => kill`, the default), or the rest of stdout is
 %% dropped and git runs to its exit (`overflow => drop`).
 -type limits() :: #{
-    deadline := integer(), max_bytes := pos_integer(), overflow => kill | drop
+    deadline := integer(),
+    max_bytes := pos_integer(),
+    overflow => kill | drop,
+    %% When `collect/4` started waiting (monotonic ms), for the timeout log.
+    started => integer()
 }.
 
 -spec with_project(atom(), fun((project()) -> {ok, T} | {error, #beamtalk_error{}})) ->
@@ -601,30 +624,66 @@ with_reported_path(Selector, Path, Fun) ->
 %% Whether `git_status/0` reports `Path`. When the project's status was cut at
 %% its byte cap (BT-5728), a path past the cut is asked about on its own.
 -spec is_reported(atom(), project(), binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
-is_reported(Selector, #{prefix := Prefix} = Project, Path) ->
-    case project_status(Selector, Project) of
-        {ok, #{files := Files} = Status} ->
+is_reported(Selector, Project, Path) ->
+    case project_listing(Selector, Project) of
+        {Mode, {ok, #{files := Files} = Status}} ->
             case lists:any(fun(#{path := P}) -> P =:= Path end, Files) of
                 true ->
                     {ok, true};
                 false when map_get(truncated, Status) ->
-                    case status_in(Selector, Project, [], [<<"--">>, Path]) of
-                        {ok, #{files := Own}} ->
-                            {ok,
-                                lists:any(
-                                    fun(#{path := P}) ->
-                                        project_relative(Prefix, P) =:= {ok, Path}
-                                    end,
-                                    Own
-                                )};
-                        {error, _} = Err ->
-                            Err
-                    end;
+                    reported_alone(Selector, Project, Path, Mode);
                 false ->
                     {ok, false}
             end;
+        {_Mode, {error, _} = Err} ->
+            Err
+    end.
+
+%% Whether the uncut listing, in untracked mode `Mode`, would report `Path`,
+%% asked about `Path` alone (BT-5814). A pathspec makes git descend into an
+%% untracked directory even in `normal` mode, where the whole listing names
+%% only the directory (`dir/`), so an untracked hit is also checked against
+%% what the listing would show.
+-spec reported_alone(atom(), project(), binary(), untracked_mode()) ->
+    {ok, boolean()} | {error, #beamtalk_error{}}.
+reported_alone(Selector, #{prefix := Prefix} = Project, Path, Mode) ->
+    case status_in(Selector, Project, untracked_args(Mode), [<<"--">>, Path]) of
+        {ok, #{files := Own}} ->
+            case [F || #{path := P} = F <- Own, project_relative(Prefix, P) =:= {ok, Path}] of
+                [] ->
+                    {ok, false};
+                [#{worktree := untracked} | _] when Mode =:= normal ->
+                    listed_alone(Selector, Project, Path);
+                [_ | _] ->
+                    {ok, true}
+            end;
         {error, _} = Err ->
             Err
+    end.
+
+%% In `normal` mode git lists an untracked file (or an untracked directory, as
+%% `dir/`) on its own only when its parent is the project root or holds a
+%% tracked file. Otherwise it is inside an untracked directory, which the
+%% listing names as one `dir/` entry, so the path itself is not reported.
+-spec listed_alone(atom(), project(), binary()) -> {ok, boolean()} | {error, #beamtalk_error{}}.
+listed_alone(Selector, Project, Path) ->
+    case filename:dirname(string:trim(Path, trailing, "/")) of
+        <<".">> ->
+            {ok, true};
+        Dir ->
+            %% One byte of output is enough to know the directory holds a
+            %% tracked file; past it git is stopped.
+            case run_git_at(Selector, [<<"ls-files">>, <<"-z">>, <<"--">>, Dir], Project, 1) of
+                {ok, Stdout, 0} ->
+                    {ok, Stdout =/= <<>>};
+                {truncated, _} ->
+                    {ok, true};
+                {ok, Stdout, Code} ->
+                    {error,
+                        exit_error(Selector, Code, with_stderr(<<"git ls-files failed">>, Stdout))};
+                {error, _} = Err ->
+                    Err
+            end
     end.
 
 -spec path_error(atom(), beamtalk_repl_paths:resolve_refusal() | not_reported) ->
@@ -818,12 +877,13 @@ spawn_git(Selector, Args, Dir, Limits) ->
 -spec collect(atom(), port(), non_neg_integer(), limits()) ->
     {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
 collect(Selector, Port, ChildId, Limits) ->
-    collect(Selector, Port, ChildId, Limits, <<>>, <<>>).
+    Started = erlang:monotonic_time(millisecond),
+    collect(Selector, Port, ChildId, Limits#{started => Started}, <<>>, <<>>).
 
 -spec collect(atom(), port(), non_neg_integer(), limits(), binary(), binary()) ->
     {ok, binary(), non_neg_integer()} | {truncated, binary()} | {error, #beamtalk_error{}}.
 collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
-    #{deadline := Deadline, max_bytes := MaxBytes} = Limits,
+    #{deadline := Deadline, max_bytes := MaxBytes, started := Started} = Limits,
     Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
     receive
         {Port, {data, Packet}} ->
@@ -860,9 +920,13 @@ collect(Selector, Port, ChildId, Limits, Stdout, Stderr) ->
                     runtime_error, 'Git', Selector, <<"git subprocess terminated unexpectedly">>
                 )}
     after Remaining ->
+        %% BT-5814: how long this git call waited in all, not the time left
+        %% at the last receive (each packet starts a new `after`). The
+        %% deadline is the operation's, so earlier calls may have used part
+        %% of it.
         ?LOG_WARNING("git subprocess timed out", #{
             selector => Selector,
-            waited_ms => Remaining,
+            elapsed_ms => erlang:monotonic_time(millisecond) - Started,
             domain => [beamtalk, runtime]
         }),
         {error, timeout_error(Selector)}

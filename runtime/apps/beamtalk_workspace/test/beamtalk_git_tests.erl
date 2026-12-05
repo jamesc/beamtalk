@@ -502,6 +502,91 @@ run_git_in_kills_endless_output_test_() ->
             []
     end.
 
+%% BT-5814: the timeout warning logs how long the call waited in all. Each
+%% packet starts a new receive, so the time left at the last one (the old
+%% `waited_ms`) says a child that prints after 1 s and then hangs waited ~1 s
+%% of a 2 s deadline.
+run_git_in_timeout_logs_the_elapsed_time_test_() ->
+    case os:type() of
+        {unix, _} ->
+            {timeout, 30, fun() ->
+                with_repo_root_project(fun(Top, _RelFile) ->
+                    beamtalk_test_log:with_capture(warning, fun() ->
+                        Start = erlang:monotonic_time(millisecond),
+                        Limits = #{deadline => Start + 2000, max_bytes => 65536},
+                        ?assertMatch(
+                            {error, #beamtalk_error{kind = timeout}},
+                            beamtalk_git:run_git_in(
+                                git_log,
+                                [
+                                    <<"-c">>,
+                                    <<"alias.stall=!sleep 1; echo hi; sleep 5">>,
+                                    <<"stall">>
+                                ],
+                                Top,
+                                Limits
+                            )
+                        ),
+                        {ok, #{meta := Meta}} = beamtalk_test_log:await(
+                            fun(#{meta := M}) -> maps:get(selector, M, undefined) =:= git_log end,
+                            5000
+                        ),
+                        ?assertNot(maps:is_key(waited_ms, Meta)),
+                        %% The old value was ~1000 ms (the time left after
+                        %% the packet at 1 s); spawning git comes before the
+                        %% wait starts, so the bound leaves room for it.
+                        ?assert(maps:get(elapsed_ms, Meta) > 1500)
+                    end)
+                end)
+            end};
+        _ ->
+            []
+    end.
+
+%% BT-5814: a path asked about on its own (the status listing was cut) is
+%% reported as the uncut listing would report it. In `normal` mode git lists
+%% an untracked directory as one `dir/` entry, so a file inside it is not
+%% reported, although a pathspec naming the file makes git list it.
+reported_alone_matches_the_listing_test() ->
+    with_repo_root_project(fun(Top, RelFile) ->
+        Write = fun(Rel) ->
+            Abs = filename:join(Top, Rel),
+            ok = filelib:ensure_dir(Abs),
+            ok = file:write_file(Abs, <<"new\n">>)
+        end,
+        lists:foreach(
+            Write, ["newdir/inner.bt", "outer/nested/deep.bt", "src/sibling.bt", "top.bt"]
+        ),
+        %% A user's own untracked mode does not change what is reported.
+        git_in(binary_to_list(Top), ["config", "status.showUntrackedFiles", "all"]),
+        Project = #{
+            dir => Top, prefix => <<>>, deadline => erlang:monotonic_time(millisecond) + 20000
+        },
+        Alone = fun(Path, Mode) -> beamtalk_git:reported_alone(git_diff, Project, Path, Mode) end,
+        %% The listing itself, for comparison: `dir/`, not the file.
+        {ok, Status, 0} = beamtalk_git:run_git_in(
+            git_status,
+            [<<"status">>, <<"--porcelain=v2">>, <<"-z">>, <<"--untracked-files=normal">>],
+            Top
+        ),
+        ?assertNotEqual(nomatch, binary:match(Status, <<"? newdir/", 0>>)),
+        ?assertEqual(nomatch, binary:match(Status, <<"newdir/inner.bt">>)),
+        ?assertEqual({ok, false}, Alone(<<"newdir/inner.bt">>, normal)),
+        %% The directory entry itself, as the listing prints it, is reported;
+        %% a directory inside an untracked one is not.
+        ?assertEqual({ok, true}, Alone(<<"newdir/">>, normal)),
+        ?assertEqual({ok, false}, Alone(<<"outer/nested/">>, normal)),
+        ?assertEqual({ok, false}, Alone(<<"outer/nested/deep.bt">>, normal)),
+        %% Under `--untracked-files=all` the listing names the file.
+        ?assertEqual({ok, true}, Alone(<<"newdir/inner.bt">>, all)),
+        %% Listed on their own: a changed tracked file, an untracked file in a
+        %% directory that holds a tracked file, and one at the project root.
+        ?assertEqual({ok, true}, Alone(RelFile, normal)),
+        ?assertEqual({ok, true}, Alone(<<"src/sibling.bt">>, normal)),
+        ?assertEqual({ok, true}, Alone(<<"top.bt">>, normal)),
+        ?assertEqual({ok, false}, Alone(<<"missing.bt">>, normal))
+    end).
+
 %% A call past its deadline fails at once; git is not started.
 run_git_in_past_deadline_is_timeout_test() ->
     with_repo_root_project(fun(Top, _RelFile) ->
