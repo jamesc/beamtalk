@@ -946,10 +946,11 @@ fn test_match_optional_map_key_nested_match_guard_is_kind_checked() {
 
 // --- BT-5355: ordering guards order only same-kind operands ---
 
-/// The guard `when: [<guard>]` on a `{a, b}` arm over `{x, y}`.
+/// The guard `when: [<guard>]` on a `#(a, b)` arm over `#(x, y)` (a list
+/// pattern: a tuple arm carries its own `is_record` guard, BT-5853).
 fn ordering_guard_code(guard: &str) -> String {
     let src = format!(
-        "Object subclass: Foo\n  test: x y: y =>\n    {{x, y}} match: [\n      {{a, b}} when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
+        "Object subclass: Foo\n  test: x y: y =>\n    #(x, y) match: [\n      #(a, b) when: [{guard}] -> #yes;\n      _ -> #no\n    ]\n"
     );
     let code = codegen_named(&src, "foo");
     assert_compiles_through_erlc("foo", &code);
