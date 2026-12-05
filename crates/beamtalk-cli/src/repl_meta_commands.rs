@@ -76,21 +76,24 @@ impl ReplRefactor {
             Self::RemoveMethod { class, selector } => {
                 format!("Removed {class}>>#{selector}")
             }
+            // The reply carries `flushable` only when the entry was recorded,
+            // so a flush is offered only for an entry that one can delete.
             Self::RemoveClass { class } => match value
                 .and_then(|v| v.get("flushable"))
                 .and_then(serde_json::Value::as_bool)
             {
+                Some(true) => format!(
+                    "Removed {class} from memory; `:flush-destructive #{class}` deletes its file"
+                ),
                 Some(false) => {
                     format!("Removed {class} from memory (not flushable: no source file to delete)")
                 }
-                _ => format!(
-                    "Removed {class} from memory; `:flush-destructive #{class}` deletes its file"
-                ),
+                None => format!("Removed {class} from memory"),
             },
             Self::RenameClass { class, new_name } => {
                 let old = field("old_class").unwrap_or(class);
                 let new = field("class").unwrap_or(new_name);
-                format!("Renamed {old} to {new} in memory; `:flush-destructive` writes it to disk")
+                format!("Renamed {old} to {new} in memory")
             }
             Self::RenameMethod {
                 class,
@@ -99,9 +102,7 @@ impl ReplRefactor {
             } => {
                 let old = field("old_selector").unwrap_or(selector);
                 let new = field("selector").unwrap_or(new_selector);
-                format!(
-                    "Renamed {class}>>#{old} to #{new} in memory; `:flush-destructive` writes it to disk"
-                )
+                format!("Renamed {class}>>#{old} to #{new} in memory")
             }
         }
     }
@@ -649,7 +650,8 @@ mod tests {
     }
 
     /// The REPL's success line names what changed, preferring the names the
-    /// reply echoes, and says how to reach disk for the destructive ones.
+    /// reply echoes, and offers `:flush-destructive` only for a recorded,
+    /// flushable `remove-class` entry (the rename replies carry no flag).
     #[test]
     fn summary_reads_the_reply() {
         let rm = remove_method_for("Counter #increment").unwrap();
@@ -666,19 +668,21 @@ mod tests {
             rc.summary(Some(&serde_json::json!({"flushable": false}))),
             "Removed Gone from memory (not flushable: no source file to delete)"
         );
+        // No `flushable` means no entry was recorded: no flush is offered.
+        assert_eq!(
+            rc.summary(Some(&serde_json::json!({"warnings": ["not recorded"]}))),
+            "Removed Gone from memory"
+        );
 
         let rn = rename_class_for("Old New").unwrap();
         assert_eq!(
             rn.summary(Some(
                 &serde_json::json!({"class": "New", "old_class": "Old"})
             )),
-            "Renamed Old to New in memory; `:flush-destructive` writes it to disk"
+            "Renamed Old to New in memory"
         );
 
         let rs = rename_method_for("Counter #a #b").unwrap();
-        assert_eq!(
-            rs.summary(None),
-            "Renamed Counter>>#a to #b in memory; `:flush-destructive` writes it to disk"
-        );
+        assert_eq!(rs.summary(None), "Renamed Counter>>#a to #b in memory");
     }
 }

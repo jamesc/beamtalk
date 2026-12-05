@@ -56,9 +56,9 @@ ReplRenameClassDemo new greet
 Object allSubclasses includes: ReplRenameClassDemo
 // => true
 
-// :rename-class renames the class in memory and says how to reach disk.
+// :rename-class renames the class in memory and says so.
 :rename-class ReplRenameClassDemo ReplRenameClassRenamed
-// => Renamed ReplRenameClassDemo to ReplRenameClassRenamed in memory; `:flush-destructive` writes it to disk
+// => Renamed ReplRenameClassDemo to ReplRenameClassRenamed in memory
 
 Object allSubclasses includes: ReplRenameClassRenamed
 // => true
@@ -100,7 +100,7 @@ ReplRenameMethodDemo new greet
 // => "hi"
 
 :rename-method ReplRenameMethodDemo greet sayHi
-// => Renamed ReplRenameMethodDemo>>#greet to #sayHi in memory; `:flush-destructive` writes it to disk
+// => Renamed ReplRenameMethodDemo>>#greet to #sayHi in memory
 
 ReplRenameMethodDemo new sayHi
 // => "hi"

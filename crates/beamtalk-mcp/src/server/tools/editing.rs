@@ -296,7 +296,10 @@ impl BeamtalkMcp {
         {
             let fallback = self
                 .client
-                .evaluate_with_options(if_absent, false)
+                .evaluate_with_options(
+                    beamtalk_repl_protocol::if_absent_expression(if_absent),
+                    false,
+                )
                 .await
                 .internal_err()?;
             check_response!(fallback, "Failed to evaluate if_absent");

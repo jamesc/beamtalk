@@ -123,12 +123,13 @@ encode_error(Err, Msg, Output, Warnings, Metadata) ->
 
 -doc """
 The `error_kind` field of an error reply: the kind of the `#beamtalk_error{}`
-the reason carries, as `format_error_message/1` reads it. A reason that cannot
-be reduced to one adds nothing; the reply keeps its `error` text.
+`beamtalk_repl_errors:ensure_structured_error/1` reduces the reason to (an
+unrecognised reason is its generic `internal_error`). A reason that cannot be
+reduced adds nothing; the reply keeps its `error` text.
 """.
 -spec error_kind_metadata(term()) -> map().
 error_kind_metadata(Reason) ->
-    try structured_error(Reason) of
+    try beamtalk_repl_errors:ensure_structured_error(Reason) of
         #beamtalk_error{kind = Kind} when is_atom(Kind), Kind =/= undefined ->
             #{<<"error_kind">> => atom_to_binary(Kind, utf8)};
         _ ->
@@ -136,14 +137,6 @@ error_kind_metadata(Reason) ->
     catch
         _:_ -> #{}
     end.
-
--spec structured_error(term()) -> term().
-structured_error(#{?BT_CLASS_TAG_KEY := _, error := Error}) ->
-    Error;
-structured_error({eval_error, _Class, #{?BT_CLASS_TAG_KEY := _, error := Error}}) ->
-    Error;
-structured_error(Reason) ->
-    beamtalk_repl_errors:ensure_structured_error(Reason).
 
 %%% Term-to-JSON Conversion
 

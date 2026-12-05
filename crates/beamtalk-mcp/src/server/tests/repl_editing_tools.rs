@@ -297,6 +297,33 @@ async fn remove_method_with_if_absent_sends_the_op_then_evaluates_the_fallback()
     );
 }
 
+/// A blank `if_absent` answers nil, as an empty `ifAbsent: []` block did,
+/// instead of sending an empty expression.
+#[tokio::test]
+async fn remove_method_with_blank_if_absent_answers_nil() {
+    let (_fake, mcp) = fake_mcp(Box::new(|req: &serde_json::Value| {
+        match (req["op"].as_str(), req.get("code").and_then(|v| v.as_str())) {
+            (Some("remove-method"), _) => serde_json::json!({
+                "status": ["done", "error"],
+                "error": "Counter does not define #bogus locally",
+                "error_kind": "selector_not_found"
+            }),
+            (Some("eval"), Some("nil")) => serde_json::json!({"value": "nil"}),
+            _ => serde_json::json!({"status": ["done", "error"], "error": format!("unexpected: {req}")}),
+        }
+    }))
+    .await;
+    let result = mcp
+        .remove_method(Parameters(RemoveMethodParams {
+            class: "Counter".to_string(),
+            selector: "bogus".to_string(),
+            if_absent: Some(String::new()),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+}
+
 /// A removal that succeeds never evaluates `if_absent`.
 #[tokio::test]
 async fn remove_method_with_if_absent_skips_the_fallback_when_removed() {

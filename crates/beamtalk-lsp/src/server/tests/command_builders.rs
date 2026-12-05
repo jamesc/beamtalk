@@ -382,6 +382,11 @@ fn remove_method_fallback_runs_only_on_selector_not_found() {
         None
     );
     assert_eq!(CommandCall::Eval("1".to_string()).fallback(&absent), None);
+    // A blank fallback answers nil, as an empty `ifAbsent: []` block did.
+    assert_eq!(
+        remove_method("Counter", "bogus", Some("  ")).fallback(&absent),
+        Some(CommandCall::Eval("nil".to_string()))
+    );
 }
 
 #[test]

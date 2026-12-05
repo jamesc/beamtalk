@@ -148,6 +148,18 @@ impl ReplClient {
         }
     }
 
+    /// Send a request that must not be resent (BT-5802): a structural refactor
+    /// (`remove-method`, `rename-class`, …) that may already have landed when
+    /// the connection dropped, so a retry would answer, say, `class_not_found`
+    /// for a rename that succeeded. A transport error is returned as is, as
+    /// MCP's `send_once` does; the next command reconnects.
+    pub(crate) fn send_request_once(
+        &mut self,
+        request: &serde_json::Value,
+    ) -> Result<ReplResponse> {
+        self.inner.send_request::<ReplResponse>(request)
+    }
+
     /// Returns the session ID assigned by the server, if known.
     pub(crate) fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()

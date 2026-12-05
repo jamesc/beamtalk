@@ -99,7 +99,9 @@ impl CommandCall {
             Self::RemoveMethod {
                 if_absent: Some(code),
                 ..
-            } if response.is_selector_not_found() => Some(Self::Eval(code.clone())),
+            } if response.is_selector_not_found() => Some(Self::Eval(
+                beamtalk_repl_protocol::if_absent_expression(code).to_string(),
+            )),
             _ => None,
         }
     }

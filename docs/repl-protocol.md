@@ -1331,7 +1331,9 @@ or `does_not_understand`. A client tells refusals apart by it rather than by
 matching `error`'s text; MCP's `remove_method` and the LSP's
 `beamtalk.removeMethod` run their `ifAbsent` fallback only on a
 `remove-method` reply whose kind is `selector_not_found`. A reason the server
-cannot reduce to a structured error carries no `error_kind`.
+does not recognise has the generic kind `internal_error`. A server older than
+this field sends none, so such a client sees an absent selector as a plain
+refusal.
 
 Error types include:
 - **Parse errors** — Invalid Beamtalk syntax with source location

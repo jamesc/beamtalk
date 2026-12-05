@@ -37,6 +37,16 @@ pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
         .unwrap_or_default()
 }
 
+/// The expression an `ifAbsent` fallback evaluates (BT-5802): MCP
+/// `remove_method`'s `if_absent` and the LSP `beamtalk.removeMethod`'s third
+/// argument, run on their own after a [`ReplResponse::is_selector_not_found`]
+/// reply. A blank fallback answers `nil`, as an empty `ifAbsent: []` block did:
+/// evaluated as is, it would be refused as an empty expression.
+#[must_use]
+pub fn if_absent_expression(code: &str) -> &str {
+    if code.trim().is_empty() { "nil" } else { code }
+}
+
 /// JSON response from the REPL backend.
 ///
 /// Supports both the legacy format (`type` field) and the current protocol
@@ -100,10 +110,9 @@ pub struct ReplResponse {
 
     /// The error's kind on an error reply (BT-5802): the `#beamtalk_error{}`
     /// kind, such as `selector_not_found` or `class_not_found`, so a client
-    /// can tell refusals apart without matching [`Self::error`]'s text.
-    /// Absent when the server could not reduce the error to a structured one,
-    /// and from servers that predate it. Read it through
-    /// [`Self::error_kind`].
+    /// can tell refusals apart without matching [`Self::error`]'s text. An
+    /// unrecognised reason is the generic `internal_error`. Absent from
+    /// servers that predate it. Read it through [`Self::error_kind`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<String>,
 
@@ -664,6 +673,21 @@ mod tests {
             };
             assert_eq!(frame.display_raw(), case["raw_line"].as_str().unwrap());
         }
+    }
+
+    #[test]
+    fn changelog_warnings_reads_value_warnings() {
+        let value = serde_json::json!({"path": "src/x.bt", "warnings": ["w1", "w2"]});
+        assert_eq!(changelog_warnings(Some(&value)), vec!["w1", "w2"]);
+        assert!(changelog_warnings(Some(&serde_json::json!({"path": "p"}))).is_empty());
+        assert!(changelog_warnings(None).is_empty());
+    }
+
+    #[test]
+    fn if_absent_expression_answers_nil_for_a_blank_fallback() {
+        assert_eq!(if_absent_expression(""), "nil");
+        assert_eq!(if_absent_expression(" \n\t"), "nil");
+        assert_eq!(if_absent_expression("\"gone\""), "\"gone\"");
     }
 
     /// The serialised top-level key set of `ReplResponse` is the `rust_keys`

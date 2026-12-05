@@ -2316,7 +2316,8 @@ mod tests {
     //
     // These exercise the `remove-class` operation the `remove_class` MCP
     // tool sends (BT-5728) and the destructive flush expressions
-    // (`flush_expr_with_confirm_destructive`) against a live
+    // (`Workspace flush: ... confirmDestructive: true` /
+    // `flushIncludingDestructive`, written out here) against a live
     // workspace — the underlying `removeFromSystem` ChangeLog-logging and
     // `flushIncludingDestructive`/`confirmDestructive:` staged-delete
     // mechanics have full E2E coverage in
@@ -2565,7 +2566,7 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "removeFromSystem should succeed");
 
-        // Mirrors `flush_expr_with_confirm_destructive(FlushFilter::Class("McpFlushDestructiveTarget"), true)`.
+        // The scoped destructive flush, as `Workspace flush:confirmDestructive:`.
         // Scoped by *Symbol* (`#McpFlushDestructiveTarget`), not the bare
         // class name: `removeFromSystem` above already unbound that name, so
         // a bare identifier here would fail to evaluate (unresolved class)
@@ -2589,8 +2590,7 @@ mod tests {
             resp.error
         );
 
-        // Mirrors `flush_expr_with_confirm_destructive(FlushFilter::None, true)` — the
-        // unscoped destructive tier reaches every pending entry, including
+        // `Workspace flushIncludingDestructive` — the unscoped destructive tier reaches every pending entry, including
         // any left over from other tests in this shared workspace, so it
         // must not error even when nothing new is pending for this class.
         let resp = client
