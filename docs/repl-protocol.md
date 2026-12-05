@@ -1067,7 +1067,7 @@ every value has the listed type.
 | `TestEntry` | `status` | `pass \| fail \| skip` | always; the wire sends it as a string |
 | `TestEntry` | `error` | `binary()` | when `status` is `fail`: the failure message |
 | `TestEntry` | `frames` | `[map()]` | when a failing test method's stack was captured; not on the wire |
-| `TestEntry` | `reason` | `binary() \| {beamtalk_string, binary()}` | when `status` is `skip`: the skip reason. A `skip:` sent from Beamtalk currently gives the tagged form, holding the reason's `printString` (quotes included), and the wire then carries that tuple's `~tp` text; this is a known bug, not the contract, so a client accepts both forms until it is fixed |
+| `TestEntry` | `reason` | `binary() \| {beamtalk_string, binary()}` | when `status` is `skip`: the skip reason. A `skip:` sent from Beamtalk currently gives the tagged form, holding the reason's `printString` (quotes included), and the wire then carries that tuple's `~tp` text; this is a known bug (BT-5806), not the contract, so a client accepts both forms until it is fixed |
 <!-- term-shapes:end -->
 
 ### Errors
