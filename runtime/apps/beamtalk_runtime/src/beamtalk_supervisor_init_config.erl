@@ -100,9 +100,13 @@ begin_init(Module, ClassName, Args) ->
     {beamtalk_supervisor, ClassName, Module, self()}.
 
 %% Join the `pg` group of top-level instances in the node-local scope (see
-%% `beamtalk_supervisor:instance_pids/0` for why that scope). The scope is
-%% started by `beamtalk_bootstrap`; without it (a bare test node) the instance
-%% is simply not listed.
+%% `beamtalk_supervisor:instance_pids/0` for why that scope).
+%% `beamtalk_local_pg:join/2` starts the scope itself when it is not running,
+%% so the instance is listed on a bare node too (no `beamtalk_bootstrap`).
+%% If the scope cannot be started, `join/2` raises `{scope_not_started, _}`:
+%% that is deliberately not caught, so it fails this supervisor's `init/1`.
+%% The catch below covers only a scope that dies between being started and
+%% the join.
 -spec join_instances_group() -> ok.
 
 join_instances_group() ->

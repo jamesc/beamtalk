@@ -210,7 +210,10 @@ start_link() ->
     pg:start_link(Scope).
 
 %% A scope that stopped without `stop/0` (it crashed or was killed) comes back
-%% empty: say so.
+%% empty: say so. When the owner still listed the dead scope, removing it
+%% (`start_child/0`) also leaves a `shutdown_error` supervisor report for
+%% `beamtalk_local_pg` just before this warning; both describe the same earlier
+%% death, and the scope running now is healthy.
 warn_restarted(Existing) ->
     ?LOG_WARNING(
         "Node-local pg scope ~p (re)started: class and supervisor-instance "
@@ -231,16 +234,36 @@ warn_restarted(Existing) ->
 %% which can arrive after another caller's `start_child/2`. Until then
 %% `start_child/2` answers `{already_started, DeadPid}`, and a caller told `ok`
 %% would get `noproc` from its `pg:join`. So a dead pid is removed with
-%% `terminate_child/2` (synchronous; for a temporary child whose process is
-%% gone it only deletes the spec) and the start is retried, a bounded number
-%% of times.
+%% `terminate_child/2` and the start is retried, a bounded number of times.
+%% `terminate_child/2` is synchronous; for a temporary child whose process is
+%% already gone it logs a `shutdown_error` supervisor report (the exit reason
+%% it collects, e.g. `killed`) and then deletes the spec. That report, like
+%% the `warn_restarted/1` warning that follows, describes the earlier death,
+%% not a new failure.
 %%
 %% The whole sequence runs under a node-local lock: with every starter
 %% serialised, the child `terminate_child/2` removes can only be the dead one,
-%% never a scope another caller has just started.
+%% never a scope another caller has just started. Its first step re-checks
+%% `whereis_scope/0`, so a caller that waited for the lock while another
+%% started the scope finds that scope instead of going to the supervisor.
+%%
+%% The lock is `global:trans/3` on this node only, not `beamtalk_fifo_lock`:
+%% that lock's ETS table is created by `beamtalk_runtime_app` and owned by the
+%% application master, but this module must work with the application stopped
+%% and on bare test nodes (classes and supervisor instances start the scope
+%% from there too). `global` is part of `kernel` and always running.
 -spec start_child() -> {ok, pid()} | {error, {already_started, pid()}}.
 start_child() ->
-    global:trans({{?MODULE, start}, self()}, fun() -> start_child(?START_ATTEMPTS) end, [node()]).
+    global:trans(
+        {{?MODULE, start}, self()},
+        fun() ->
+            case whereis_scope() of
+                undefined -> start_child(?START_ATTEMPTS);
+                Pid -> {error, {already_started, Pid}}
+            end
+        end,
+        [node()]
+    ).
 
 start_child(Attempts) ->
     case supervisor:start_child(?OWNER, child_spec()) of
