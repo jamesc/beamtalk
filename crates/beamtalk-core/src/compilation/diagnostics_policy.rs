@@ -819,7 +819,8 @@ pub fn apply_protocol_expect_directives(
             return true;
         };
         !directives.iter().any(|(cats, _, _, target_span, _)| {
-            target_span.contains(diag.span)
+            diag.is_expect_suppressible()
+                && target_span.contains(diag.span)
                 && cats.iter().any(|cat| category_matches(*cat, diag.category))
         })
     });
@@ -866,9 +867,11 @@ fn apply_expect_directives_impl(
 
     let mut suppressed_indices: Vec<usize> = Vec::new();
     let mut stale_directives: Vec<StaleExpectEntry> = Vec::new();
+    let mut error_targeting_directives: Vec<Span> = Vec::new();
 
     for (cats, reason, directive_span, target_span, contains_block) in &directives {
         let mut matched = false;
+        let mut matched_unsuppressible = false;
         for (i, diag) in diagnostics.iter().enumerate() {
             // A provision-tagged diagnostic's span is an offset into the
             // protocol's file, never this module's — see
@@ -877,9 +880,19 @@ fn apply_expect_directives_impl(
                 && target_span.contains(diag.span)
                 && cats.iter().any(|cat| category_matches(*cat, diag.category))
             {
-                suppressed_indices.push(i);
-                matched = true;
+                // BT-5725: an error is never removed, whatever the category.
+                if diag.is_expect_suppressible() {
+                    suppressed_indices.push(i);
+                    matched = true;
+                } else {
+                    matched_unsuppressible = true;
+                }
             }
+        }
+        if !matched && matched_unsuppressible {
+            // Say why the directive did nothing, instead of calling it stale.
+            error_targeting_directives.push(*directive_span);
+            continue;
         }
         // A compound `@expect a, b` is only reported stale when
         // *none* of its categories could be validated as matching — if any
@@ -898,6 +911,16 @@ fn apply_expect_directives_impl(
     suppressed_indices.dedup();
     for i in suppressed_indices.into_iter().rev() {
         diagnostics.remove(i);
+    }
+
+    for span in error_targeting_directives {
+        diagnostics.push(
+            Diagnostic::warning(
+                "@expect cannot suppress an error: errors stop compilation and must be fixed",
+                span,
+            )
+            .with_hint("Fix the error, then remove the `@expect` directive"),
+        );
     }
 
     // Emit warnings for stale directives: warning, not error, so
@@ -932,9 +955,6 @@ fn apply_expect_directives_impl(
 /// `Object`, so any method call on the result produces a DNU hint — but the
 /// suppression applies unconditionally whenever `@expect type` is written.
 fn category_matches(expect_cat: ExpectCategory, diag_cat: Option<DiagnosticCategory>) -> bool {
-    if diag_cat.is_some_and(|cat| !cat.is_expect_suppressible()) {
-        return false;
-    }
     expect_cat == ExpectCategory::All
         || matches!(
             (expect_cat, diag_cat),
@@ -1136,6 +1156,206 @@ pub fn is_live_recheck_failure(diag: &Diagnostic) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    // ── BT-5725: `@expect` never removes an error ──────────────────────────
+
+    /// Every `ExpectCategory`. The exhaustive match fails to compile when a
+    /// variant is added, so the list cannot drift.
+    fn all_expect_categories() -> Vec<ExpectCategory> {
+        use ExpectCategory as E;
+        let all = vec![
+            E::Dnu,
+            E::Type,
+            E::Unused,
+            E::DeadAssignment,
+            E::Lint,
+            E::ActorNew,
+            E::Visibility,
+            E::UnresolvedClass,
+            E::UnresolvedFfi,
+            E::ArityMismatch,
+            E::TypeAnnotation,
+            E::Inheritance,
+            E::Sendability,
+            E::MatchArmBlock,
+            E::ClassMethodProcessResource,
+            E::ClassVarReflectionShadowing,
+            E::ActorStateAbroad,
+            E::FfiNestedString,
+            E::BinaryStringCompare,
+            E::CascadeDropsUpdate,
+            E::DiscardedUpdate,
+            E::StoredClosure,
+            E::ClassStateAbroad,
+            E::ClassProcessFfi,
+            E::Deprecation,
+            E::ShadowedClass,
+            E::All,
+        ];
+        for c in &all {
+            match c {
+                E::Dnu
+                | E::Type
+                | E::Unused
+                | E::DeadAssignment
+                | E::Lint
+                | E::ActorNew
+                | E::Visibility
+                | E::UnresolvedClass
+                | E::UnresolvedFfi
+                | E::ArityMismatch
+                | E::TypeAnnotation
+                | E::Inheritance
+                | E::Sendability
+                | E::MatchArmBlock
+                | E::ClassMethodProcessResource
+                | E::ClassVarReflectionShadowing
+                | E::ActorStateAbroad
+                | E::FfiNestedString
+                | E::BinaryStringCompare
+                | E::CascadeDropsUpdate
+                | E::DiscardedUpdate
+                | E::StoredClosure
+                | E::ClassStateAbroad
+                | E::ClassProcessFfi
+                | E::Deprecation
+                | E::ShadowedClass
+                | E::All => {}
+            }
+        }
+        all
+    }
+
+    /// Every `DiagnosticCategory`, plus none. The exhaustive match fails to
+    /// compile when a variant is added, so the list cannot drift.
+    fn all_diagnostic_categories() -> Vec<Option<DiagnosticCategory>> {
+        use DiagnosticCategory as D;
+        let all = [
+            D::Dnu,
+            D::Type,
+            D::Unused,
+            D::EmptyBody,
+            D::Lint,
+            D::DeadAssignment,
+            D::ActorNew,
+            D::Visibility,
+            D::UnresolvedClass,
+            D::UnresolvedFfi,
+            D::ArityMismatch,
+            D::TypeAnnotation,
+            D::Inheritance,
+            D::Sendability,
+            D::NativeDeclarationLocation,
+            D::FileClassNameMismatch,
+            D::DefiniteAssignment,
+            D::UnguardedLateRead,
+            D::HandleInfoNoCatchAll,
+            D::NarrowingCast,
+            D::MatchArmBlock,
+            D::ClassMethodProcessResource,
+            D::ActorStateAbroad,
+            D::FfiNestedString,
+            D::BinaryStringCompare,
+            D::CascadeDropsUpdate,
+            D::DiscardedUpdate,
+            D::Tier2BlockNoReturnChannel,
+            D::UnthreadedLocalWrite,
+            D::InternalVerifier,
+            D::CodegenReport,
+            D::MisplacedExtension,
+        ];
+        for c in all {
+            match c {
+                D::Dnu
+                | D::Type
+                | D::Unused
+                | D::EmptyBody
+                | D::Lint
+                | D::DeadAssignment
+                | D::ActorNew
+                | D::Visibility
+                | D::UnresolvedClass
+                | D::UnresolvedFfi
+                | D::ArityMismatch
+                | D::TypeAnnotation
+                | D::Inheritance
+                | D::Sendability
+                | D::NativeDeclarationLocation
+                | D::FileClassNameMismatch
+                | D::DefiniteAssignment
+                | D::UnguardedLateRead
+                | D::HandleInfoNoCatchAll
+                | D::NarrowingCast
+                | D::MatchArmBlock
+                | D::ClassMethodProcessResource
+                | D::ActorStateAbroad
+                | D::FfiNestedString
+                | D::BinaryStringCompare
+                | D::CascadeDropsUpdate
+                | D::DiscardedUpdate
+                | D::Tier2BlockNoReturnChannel
+                | D::UnthreadedLocalWrite
+                | D::InternalVerifier
+                | D::CodegenReport
+                | D::MisplacedExtension => {}
+            }
+        }
+        all.into_iter().map(Some).chain([None]).collect()
+    }
+
+    /// The general rule (BT-5725): for every `@expect` category (including
+    /// `all`) and every diagnostic category, an `Error` inside the directive's
+    /// target survives, at statement level and at method level. Suppression
+    /// depends only on severity, category and span, so this covers every
+    /// error the analyser can emit.
+    #[test]
+    fn expect_never_removes_an_error() {
+        use crate::source_analysis::Severity;
+        let sources = [
+            // statement-level directive over `x foo`
+            "Object subclass: Foo\n  bar =>\n    @expect CAT\n    x foo\n",
+            // method-level directive
+            "Object subclass: Foo\n  @expect CAT\n  bar => x foo\n",
+        ];
+        for src_template in sources {
+            for expect_cat in all_expect_categories() {
+                let src = src_template.replace("CAT", expect_cat.as_str());
+                let module = crate::test_helpers::test_support::parse_ok(&src);
+                let target = Span::new(
+                    u32::try_from(src.rfind("x foo").unwrap()).unwrap(),
+                    u32::try_from(src.rfind("x foo").unwrap() + 5).unwrap(),
+                );
+                for diag_cat in all_diagnostic_categories() {
+                    let mut error = Diagnostic::error("boom", target);
+                    error.category = diag_cat;
+                    let mut diags = vec![error];
+                    apply_expect_directives(&module, &mut diags);
+                    assert!(
+                        diags
+                            .iter()
+                            .any(|d| d.severity == Severity::Error && d.message == "boom"),
+                        "`@expect {}` removed an error of category {diag_cat:?}: {diags:?}",
+                        expect_cat.as_str()
+                    );
+                }
+            }
+        }
+    }
+
+    /// The same directives still remove a warning of a matching category,
+    /// so the rule is about severity, not a broken matcher.
+    #[test]
+    fn expect_still_removes_a_matching_warning() {
+        let src = "Object subclass: Foo\n  bar =>\n    @expect type\n    x foo\n";
+        let module = crate::test_helpers::test_support::parse_ok(src);
+        let start = u32::try_from(src.rfind("x foo").unwrap()).unwrap();
+        let mut diags = vec![
+            Diagnostic::warning("soft", Span::new(start, start + 5))
+                .with_category(DiagnosticCategory::Type),
+        ];
+        apply_expect_directives(&module, &mut diags);
+        assert!(diags.is_empty(), "{diags:?}");
+    }
     use super::*;
     use crate::source_analysis::{Span, lex_with_eof, parse};
 

@@ -715,22 +715,25 @@ pub enum DiagnosticCategory {
     /// (cross-file extension methods were removed), it names another
     /// package's class (`pkg@Foo >> m`), it targets a protocol, or it is an
     /// instance-side method on a same-file `native:` actor. An error.
-    /// No `@expect` directive suppresses it, not even `@expect all` (see
-    /// [`Self::is_expect_suppressible`]), and it is not a `[diagnostics]` key:
-    /// the method would otherwise silently not exist.
+    /// No `@expect` directive suppresses it, not even `@expect all` (it is
+    /// an error, see [`Diagnostic::is_expect_suppressible`]), and it is not a
+    /// `[diagnostics]` key: the method would otherwise silently not exist.
     MisplacedExtension,
 }
 
 impl DiagnosticCategory {
     /// Whether an `@expect` directive (including `@expect all`) may suppress
-    /// a diagnostic of this category. The one place that rule lives: every
-    /// `@expect` pass consults it.
+    /// a non-error diagnostic of this category. Errors are never suppressible
+    /// whatever their category; [`Diagnostic::is_expect_suppressible`] is the
+    /// rule every `@expect` pass consults.
     #[must_use]
     pub fn is_expect_suppressible(self) -> bool {
         // `InternalVerifier` is emitted by codegen, after the `@expect` pass,
         // so it never meets a directive today; listing it keeps its own
         // "not suppressible by `@expect`" promise true if that ever changes.
-        !matches!(self, Self::MisplacedExtension | Self::InternalVerifier)
+        // (`MisplacedExtension`, BT-5184, needs no entry: it is always an
+        // error, which the severity rule already covers, BT-5725.)
+        !matches!(self, Self::InternalVerifier)
     }
 }
 
@@ -912,6 +915,23 @@ impl Diagnostic {
     pub fn with_hint(mut self, hint: impl Into<EcoString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// Whether an `@expect` directive (including `@expect all`) may remove
+    /// this diagnostic. The one place that rule lives: every `@expect` pass
+    /// consults it.
+    ///
+    /// `@expect` removes warnings, hints and lints, never an error: an error
+    /// stops compilation, and suppressing it would only move the failure to a
+    /// codegen backstop (with a different message, on fewer surfaces) or let
+    /// broken code through (BT-5725). A category can opt out further via
+    /// [`DiagnosticCategory::is_expect_suppressible`].
+    #[must_use]
+    pub fn is_expect_suppressible(&self) -> bool {
+        self.severity != Severity::Error
+            && self
+                .category
+                .is_none_or(DiagnosticCategory::is_expect_suppressible)
     }
 
     /// Attaches a semantic category for `@expect` suppression.
