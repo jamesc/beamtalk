@@ -143,8 +143,18 @@ The encoding helpers LiveView used to call remotely to build a request and rende
 a result (`beamtalk_repl_protocol:decode`, `get_params`,
 `beamtalk_repl_json:term_to_json`, `format_error_message`,
 `beamtalk_repl_errors:ensure_structured_error`) are gone: building a request is
-one `beamtalk_repl_ops:request/3` call, and rendering is the one function
-`beamtalk_repl_ops:render/2`.
+one `beamtalk_repl_ops:request/3` call, and rendering a value is the one function
+`beamtalk_repl_ops:render/2`. LiveView renders an *error* locally, with no remote
+call (BT-5728): an op's `{error, #beamtalk_error{}}` already carries the
+workspace's text in `message` and `hint`, and `BtAttach.ErrorMessage` joins
+them as `beamtalk_error:format/1` does (checked against it by the
+`:workspace`-tagged `BtAttach.ErrorMessageConformanceTest`). It differs from the
+REPL and MCP text in two `surface-specific` ways, because each needs the
+workspace: a `does_not_understand` has no class-side hint
+(`'new' is a class-side message; …`), and an error raised with
+`signal:reason:` has no `Reason:` line. Reasons the front makes itself (an
+unreachable workspace, an RBAC denial, a failed attach) get LiveView's own
+wording.
 
 Code editing (BT-5203) goes through four operations (`save-method`, `save-class`,
 `revert-method`, `reload-file`) that LiveView and MCP both dispatch, and the
@@ -182,7 +192,8 @@ against the runtime op table's `access` column
 **Close-out (BT-5206).** MCP `save_method` and `save_class` are recorded in the
 ChangeLog as `agent` (`author` `mcp:save_method` / `mcp:save_class`, ADR 0082)
 through the `save-method` / `save-class` `author` and `author_kind` params; a
-request that names none is `repl`/`human`. `save-method` returns the same
+request that names none is `repl`/`human`. The LSP `beamtalk.saveClass`
+command stamps `lsp` / `human`, as LiveView stamps `liveview` (BT-5774). `save-method` returns the same
 ChangeLog `warnings` as `save-class`, and MCP and LiveView show them. `flush`
 refuses an empty `class`/`file`/`kind`, and the CLI REPL's `:flush` and
 `:flush-destructive` send the `flush` op, as MCP and LiveView do, and show
