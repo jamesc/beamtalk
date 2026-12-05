@@ -834,3 +834,104 @@ rename_selector_refuses_resolver_miss(_Fixture) ->
         ?_test(Refused(class_not_found)),
         ?_test(Refused(selector_not_found))
     ].
+
+%%====================================================================
+%% BT-5819: the send side refuses as the definition side does. A confirmed
+%% self/super send whose spans cannot be resolved (the compiler times out,
+%% its server is down or absent, or the sending method is not found in its
+%% source) refuses the rename before anything is rewritten. Renaming the
+%% definition without the send would leave the send on the old selector,
+%% which then raises `does_not_understand`.
+%%====================================================================
+
+send_miss_source() ->
+    <<
+        "Value subclass: Bt5819SendMissClass\n"
+        "  ping -> String => \"pong\"\n"
+        "  callPing -> String => self ping"
+    >>.
+
+rename_selector_refuses_send_miss_test_() ->
+    {setup, fun setup_send_miss/0, fun teardown_send_miss/1,
+        fun rename_selector_refuses_send_miss/1}.
+
+setup_send_miss() ->
+    Fixture = start_fixture("bt5819-send-miss", [
+        {"bt5819_send_miss_class.bt", send_miss_source()}
+    ]),
+    meck:new(beamtalk_compiler, [passthrough]),
+    meck:new(beamtalk_class_refactor, [passthrough]),
+    Fixture.
+
+teardown_send_miss(_Fixture) ->
+    meck:unload(beamtalk_class_refactor),
+    meck:unload(beamtalk_compiler),
+    stop_classes(['Bt5819SendMissClass']),
+    stop_meta().
+
+rename_selector_refuses_send_miss(_Fixture) ->
+    Class = class_object('Bt5819SendMissClass'),
+    Before = tracked_source(<<"Bt5819SendMissClass">>),
+    Unchanged = fun() ->
+        ?assertMatch(
+            {ok, {beamtalk_string, <<"pong">>}, _, _, _},
+            beamtalk_repl_eval:do_eval(
+                "Bt5819SendMissClass new callPing", beamtalk_repl_state:new(undefined, 0)
+            )
+        ),
+        ?assertEqual(Before, tracked_source(<<"Bt5819SendMissClass">>))
+    end,
+    StubSends = fun(Fun) ->
+        meck:expect(beamtalk_compiler, find_selector_send_spans, Fun)
+    end,
+    Refused = fun(Kind, Stub) ->
+        StubSends(Stub),
+        ?assertBtError(Kind, beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)),
+        Unchanged(),
+        meck:delete(beamtalk_compiler, find_selector_send_spans, 3)
+    end,
+    [
+        ?_test(
+            Refused(runtime_error, fun(_, _, _) -> {error, timeout, <<"stubbed timeout">>} end)
+        ),
+        ?_test(
+            Refused(runtime_error, fun(_, _, _) -> {error, port_error, <<"stubbed port">>} end)
+        ),
+        %% No compiler server and no compiler module are the same
+        %% `no_workspace` refusal the definition side gives.
+        ?_test(Refused(no_workspace, fun(_, _, _) -> {error, noproc, <<"stubbed noproc">>} end)),
+        ?_test(Refused(no_workspace, fun(_, _, _) -> erlang:error(undef) end)),
+        ?_test(begin
+            meck:expect(beamtalk_class_refactor, method_token_span, fun
+                (_Source, <<"Bt5819SendMissClass">>, <<"callPing">>, instance) -> not_found;
+                (Source, ClassBin, MethodBin, Side) -> meck:passthrough([Source, ClassBin, MethodBin, Side])
+            end),
+            ?assertBtError(
+                runtime_error, beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
+            ),
+            Unchanged(),
+            meck:delete(beamtalk_class_refactor, method_token_span, 4)
+        end)
+    ].
+
+%% BT-5819: no compiler server (`noproc`) on the definition side is the same
+%% `no_workspace` refusal as no compiler module (`undef`), not a generic
+%% `runtime_error`.
+rename_selector_definition_noproc_is_no_workspace_test_() ->
+    {setup, fun setup_resolver_miss/0, fun teardown_resolver_miss/1, fun(_Fixture) ->
+        [
+            ?_test(begin
+                meck:expect(
+                    beamtalk_compiler,
+                    find_definition_selector_spans,
+                    fun(_, _, _, _, _) -> {error, noproc, <<"stubbed noproc">>} end
+                ),
+                ?assertBtError(
+                    no_workspace,
+                    beamtalk_selector_refactor:classRenameSelector(
+                        class_object('Bt5728ResolverMissClass'), ping, pong2
+                    )
+                )
+            end)
+        ]
+    end}.
