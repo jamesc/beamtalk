@@ -13,7 +13,7 @@
 use super::display::{format_value, output_mode, print_help};
 use super::{
     ReplResponse, client::ReplClient, color, commands, display, display_eval_response,
-    eval_and_display, flush_and_display,
+    eval_and_display, flush_and_display, refactor_and_display,
 };
 /// Result of handling a single REPL command line.
 ///
@@ -243,7 +243,7 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
             flush_and_display(client, beamtalk_repl_protocol::FlushScope::All, false);
         }
         CommandAction::FlushArg(selector) => {
-            match beamtalk_cli::repl_meta_exprs::flush_scope_for(selector) {
+            match beamtalk_cli::repl_meta_commands::flush_scope_for(selector) {
                 Some(scope) => flush_and_display(client, scope.as_scope(), false),
                 None => eprintln!("{FLUSH_USAGE}"),
             }
@@ -258,24 +258,21 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         // Phase 3); bare `:recheck` shows the usage hint.
         CommandAction::RecheckImage => eval_and_display(client, "Workspace recheckImage"),
         CommandAction::RecheckUsage => eprintln!("Usage: :recheck image"),
-        // ADR 0112 Phase 4: REPL alias for `Behaviour>>removeSelector:`
-        // — `:remove-method <Class> <selector>` desugars to
-        // `<Class> removeSelector: #<selector>`, matching `:flush`/`:changes`'s
-        // existing CLI-side-shortcut pattern (no new workspace-side op).
+        // ADR 0112 Phase 4: `:remove-method <Class> <selector>` sends the
+        // `remove-method` op (BT-5802), the names as params.
         CommandAction::RemoveMethodUsage => {
             eprintln!("Usage: :remove-method <Class> <selector>");
         }
         CommandAction::RemoveMethodArg(arg) => {
-            match beamtalk_cli::repl_meta_exprs::remove_method_expr_for(arg) {
-                Some(expr) => eval_and_display(client, &expr),
+            match beamtalk_cli::repl_meta_commands::remove_method_for(arg) {
+                Some(refactor) => refactor_and_display(client, &refactor),
                 None => eprintln!("Usage: :remove-method <Class> <selector>"),
             }
         }
-        // ADR 0113 Phase 4: REPL alias for `Behaviour>>removeFromSystem`
-        // — `:remove-class <Class>` desugars to `<Class> removeFromSystem`,
-        // gated behind a `y/N` terminal confirmation. Memory-only: reaching
-        // disk still requires a later, separately-confirmed
-        // `:flush-destructive` — two prompts for two genuinely separate
+        // ADR 0113 Phase 4: `:remove-class <Class>` sends the `remove-class`
+        // op (BT-5802; `removeFromSystem`), gated behind a `y/N` terminal
+        // confirmation. Memory-only: reaching disk still requires a later,
+        // separately-confirmed `:flush-destructive` — two prompts for two genuinely separate
         // decisions, matching the ADR's Surface table. See
         // `handle_remove_class` for the confirmation prompt.
         CommandAction::RemoveClassUsage => {
@@ -295,9 +292,9 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         CommandAction::FlushDestructiveArg(selector) => {
             handle_flush_destructive_arg(selector, client);
         }
-        // ADR 0114 Phase 5: REPL alias for `Behaviour>>renameTo:`
-        // — `:rename-class <Class> <NewName>` desugars to `<Class> renameTo:
-        // #<NewName>`, gated behind a `y/N` terminal confirmation, matching
+        // ADR 0114 Phase 5: `:rename-class <Class> <NewName>` sends the
+        // `rename-class` op (BT-5802; `renameTo:`), gated behind a `y/N`
+        // terminal confirmation, matching
         // `:remove-class`'s two-prompt shape: this prompt confirms the
         // in-memory rename; a later, separately-confirmed
         // `:flush-destructive` reaches disk (`rename-class` joins
@@ -307,12 +304,11 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
             eprintln!("Usage: :rename-class <Class> <NewName>");
         }
         CommandAction::RenameClassArg(arg) => handle_rename_class(arg, client),
-        // ADR 0114 Phase 5: REPL alias for
-        // `Behaviour>>renameSelector:to:` — `:rename-method <Class>
-        // <selector> <newSelector>` desugars to `<Class> renameSelector:
-        // #<selector> to: #<newSelector>`, gated behind a `y/N` terminal
-        // confirmation, matching `:rename-class`'s shape. Instance-side
-        // only — see `beamtalk_cli::repl_meta_exprs::rename_method_expr_for`.
+        // ADR 0114 Phase 5: `:rename-method <Class> <selector> <newSelector>`
+        // sends the `rename-method` op (BT-5802; `renameSelector:to:`), gated
+        // behind a `y/N` terminal confirmation, matching `:rename-class`'s
+        // shape. Instance-side only — see
+        // `beamtalk_cli::repl_meta_commands::rename_method_for`.
         CommandAction::RenameMethodUsage => {
             eprintln!("Usage: :rename-method <Class> <selector> <newSelector>");
         }
@@ -324,22 +320,21 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
 
 /// `:remove-class <Class>` (ADR 0113 Phase 4): prompts `y/N` at the
 /// terminal (ADR 0113 Surface — the REPL's confirmation gesture for the
-/// memory-mutating half of a destructive removal) before evaluating
-/// `<Class> removeFromSystem`. The file on disk is untouched until a later,
+/// memory-mutating half of a destructive removal) before sending the
+/// `remove-class` op. The file on disk is untouched until a later,
 /// separately-confirmed `:flush-destructive`.
 fn handle_remove_class(arg: &str, client: &mut ReplClient) {
-    match beamtalk_cli::repl_meta_exprs::remove_class_expr_for(arg) {
-        Some(expr) => {
-            let class = arg.trim();
-            if confirm_destructive_action(&format!(
-                "Remove class {class} from the running workspace? This takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
-            )) {
-                eval_and_display(client, &expr);
-            } else {
-                println!("Aborted: {class} was not removed.");
-            }
-        }
-        None => eprintln!("Usage: :remove-class <Class>"),
+    let Some(refactor) = beamtalk_cli::repl_meta_commands::remove_class_for(arg) else {
+        eprintln!("Usage: :remove-class <Class>");
+        return;
+    };
+    let class = arg.trim();
+    if confirm_destructive_action(&format!(
+        "Remove class {class} from the running workspace? This takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
+    )) {
+        refactor_and_display(client, &refactor);
+    } else {
+        println!("Aborted: {class} was not removed.");
     }
 }
 
@@ -366,7 +361,7 @@ fn handle_flush_destructive(client: &mut ReplClient) {
 /// `:remove-class Gone` scope it by `#Gone`: the name no longer resolves, and
 /// the `ChangeLog` matches the class by name.
 fn handle_flush_destructive_arg(selector: &str, client: &mut ReplClient) {
-    match beamtalk_cli::repl_meta_exprs::flush_scope_for(selector) {
+    match beamtalk_cli::repl_meta_commands::flush_scope_for(selector) {
         Some(scope) => {
             if confirm_destructive_action(&format!(
                 "This applies the pending destructive changes matching `{selector}` (deleting or moving source files). Continue?"
@@ -382,61 +377,55 @@ fn handle_flush_destructive_arg(selector: &str, client: &mut ReplClient) {
 
 /// `:rename-class <Class> <NewName>` (ADR 0114 Phase 5): prompts
 /// `y/N` at the terminal (mirroring `:remove-class`'s confirmation gesture
-/// for the memory-mutating half of a destructive operation) before
-/// evaluating `<Class> renameTo: #<NewName>`. Auto-rewrites every in-project
-/// cross-file reference the xref index can find and re-registers the class
-/// under the new name immediately; the file on disk (the rename/move plus
-/// rewritten references) is untouched until a later, separately-confirmed
-/// `:flush-destructive`.
+/// for the memory-mutating half of a destructive operation) before sending
+/// the `rename-class` op. Auto-rewrites every in-project cross-file reference
+/// the xref index can find and re-registers the class under the new name
+/// immediately; the file on disk (the rename/move plus rewritten references)
+/// is untouched until a later, separately-confirmed `:flush-destructive`.
 fn handle_rename_class(arg: &str, client: &mut ReplClient) {
-    match beamtalk_cli::repl_meta_exprs::rename_class_expr_for(arg) {
-        Some(expr) => {
-            let mut tokens = arg.split_whitespace();
-            let old_name = tokens.next().unwrap_or(arg.trim());
-            let new_name = tokens.next().unwrap_or("");
-            if confirm_destructive_action(&format!(
-                "Rename class {old_name} to {new_name}? This rewrites in-project cross-file references and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
-            )) {
-                eval_and_display(client, &expr);
-            } else {
-                println!("Aborted: {old_name} was not renamed.");
-            }
-        }
-        None => eprintln!("Usage: :rename-class <Class> <NewName>"),
+    let Some(refactor) = beamtalk_cli::repl_meta_commands::rename_class_for(arg) else {
+        eprintln!("Usage: :rename-class <Class> <NewName>");
+        return;
+    };
+    let beamtalk_cli::repl_meta_commands::ReplRefactor::RenameClass { class, new_name } = &refactor
+    else {
+        unreachable!("rename_class_for builds a RenameClass");
+    };
+    if confirm_destructive_action(&format!(
+        "Rename class {class} to {new_name}? This rewrites in-project cross-file references and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
+    )) {
+        refactor_and_display(client, &refactor);
+    } else {
+        println!("Aborted: {class} was not renamed.");
     }
 }
 
 /// `:rename-method <Class> <selector> <newSelector>` (ADR 0114 Phase 5):
-/// prompts `y/N` at the terminal before evaluating `<Class>
-/// renameSelector: #<selector> to: #<newSelector>`. Auto-rewrites only the
-/// self/super sends the cross-reference index can prove are structurally
-/// safe; everything else is reported as a candidate for manual review,
-/// never rewritten automatically. Instance-side only. The file on disk is
-/// untouched until a later, separately-confirmed `:flush-destructive`.
+/// prompts `y/N` at the terminal before sending the `rename-method` op.
+/// Auto-rewrites only the self/super sends the cross-reference index can
+/// prove are structurally safe; everything else is reported as a candidate for
+/// manual review, never rewritten automatically. Instance-side only. The file
+/// on disk is untouched until a later, separately-confirmed
+/// `:flush-destructive`.
 fn handle_rename_method(arg: &str, client: &mut ReplClient) {
-    match beamtalk_cli::repl_meta_exprs::rename_method_expr_for(arg) {
-        Some(expr) => {
-            let mut tokens = arg.split_whitespace();
-            let class = tokens.next().unwrap_or(arg.trim());
-            // Strip an optional leading `#` from each raw token before
-            // display — `rename_method_expr_for` does the same stripping
-            // internally when building `expr`, so a selector typed as
-            // `#increment` must not double up into `##increment` here.
-            let old_selector = tokens
-                .next()
-                .map_or("", |s| s.strip_prefix('#').unwrap_or(s));
-            let new_selector = tokens
-                .next()
-                .map_or("", |s| s.strip_prefix('#').unwrap_or(s));
-            if confirm_destructive_action(&format!(
-                "Rename {class}>>#{old_selector} to #{new_selector}? This auto-rewrites only structurally-safe self/super sends and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
-            )) {
-                eval_and_display(client, &expr);
-            } else {
-                println!("Aborted: {class}>>#{old_selector} was not renamed.");
-            }
-        }
-        None => eprintln!("Usage: :rename-method <Class> <selector> <newSelector>"),
+    let Some(refactor) = beamtalk_cli::repl_meta_commands::rename_method_for(arg) else {
+        eprintln!("Usage: :rename-method <Class> <selector> <newSelector>");
+        return;
+    };
+    let beamtalk_cli::repl_meta_commands::ReplRefactor::RenameMethod {
+        class,
+        selector,
+        new_selector,
+    } = &refactor
+    else {
+        unreachable!("rename_method_for builds a RenameMethod");
+    };
+    if confirm_destructive_action(&format!(
+        "Rename {class}>>#{selector} to #{new_selector}? This auto-rewrites only structurally-safe self/super sends and takes effect in memory immediately; the file on disk is untouched until a later `:flush-destructive` (or `Workspace flushIncludingDestructive`)."
+    )) {
+        refactor_and_display(client, &refactor);
+    } else {
+        println!("Aborted: {class}>>#{selector} was not renamed.");
     }
 }
 
@@ -852,7 +841,7 @@ mod tests {
     // handler end-to-end would need threading a fake reader through every
     // `handle_*` call site (and the `CommandAction` dispatch that reaches
     // them) for logic that's otherwise a thin wrapper over the already
-    // fully-tested `repl_meta_exprs` expr builders plus the confirm/decline
+    // fully-tested `repl_meta_commands` expr builders plus the confirm/decline
     // branch. Not worth the seam for what's left uncovered; these stay
     // e2e-only, consistent with the rest of this dispatch suite.
     mod handle_repl_command_dispatch {
@@ -1381,20 +1370,20 @@ mod tests {
     // ADR 0082 Phase 3 — `:flush`, `:flush <scope>`, `:changes`, `:dirty`
     // meta-command dispatch. `:changes`/`:dirty` compile to Beamtalk
     // expressions; `:flush` sends the `flush` operation (BT-5206), so its scope
-    // parser (`repl_meta_exprs::flush_scope_for`) is tested there and the
+    // parser (`repl_meta_commands::flush_scope_for`) is tested there and the
     // dispatch in `flush_lines_send_the_flush_operation` above.
     // -----------------------------------------------------------------------
 
     /// `commands::FLUSH.arg` extracts the scope exactly as `classify_command`
     /// does, and `flush_scope_for` — the function the real dispatch calls —
     /// parses it.
-    fn flush_scope_for(line: &str) -> Option<beamtalk_cli::repl_meta_exprs::ReplFlushScope> {
-        beamtalk_cli::repl_meta_exprs::flush_scope_for(commands::FLUSH.arg(line).unwrap_or(""))
+    fn flush_scope_for(line: &str) -> Option<beamtalk_cli::repl_meta_commands::ReplFlushScope> {
+        beamtalk_cli::repl_meta_commands::flush_scope_for(commands::FLUSH.arg(line).unwrap_or(""))
     }
 
     #[test]
     fn flush_lines_parse_to_their_scope() {
-        use beamtalk_cli::repl_meta_exprs::ReplFlushScope as S;
+        use beamtalk_cli::repl_meta_commands::ReplFlushScope as S;
         assert_eq!(
             flush_scope_for(":flush Counter"),
             Some(S::Class("Counter".into()))
@@ -1466,9 +1455,9 @@ mod tests {
 
     // -----------------------------------------------------------------------
     // ADR 0112 Phase 4 — `:remove-method <Class> <selector>`
-    // meta-command dispatch, matching the `:flush`/`:changes` alias pattern.
-    // The expression-building logic itself (`remove_method_expr_for`) lives
-    // in `beamtalk_cli::repl_meta_exprs` — shared with, and tested by,
+    // meta-command dispatch. The argument parsing and the `remove-method`
+    // request (`remove_method_for`) live in
+    // `beamtalk_cli::repl_meta_commands` — shared with, and tested by,
     // `tests/repl_protocol.rs` — so only dispatch classification is tested
     // here.
     // -----------------------------------------------------------------------
@@ -1492,9 +1481,9 @@ mod tests {
     // -----------------------------------------------------------------------
     // ADR 0113 Phase 4 — `:remove-class <Class>` and
     // `:flush-destructive [<selector>]` meta-command dispatch, matching the
-    // `:remove-method`/`:flush` alias pattern. The expression-building logic
-    // (`remove_class_expr_for`; `flush_scope_for` for the flush scope) lives in
-    // `beamtalk_cli::repl_meta_exprs` — shared with, and tested by,
+    // `:remove-method`/`:flush` pattern. The argument parsing
+    // (`remove_class_for`; `flush_scope_for` for the flush scope) lives in
+    // `beamtalk_cli::repl_meta_commands` — shared with, and tested by,
     // `tests/repl_protocol.rs` — so only dispatch classification is tested
     // here; the terminal `y/N` confirmation gate is interactive and not unit
     // tested (matches how no other REPL command's terminal I/O is unit
@@ -1536,9 +1525,8 @@ mod tests {
     // -----------------------------------------------------------------------
     // ADR 0114 Phase 5 — `:rename-class <Class> <NewName>` and
     // `:rename-method <Class> <selector> <newSelector>` meta-command
-    // dispatch, matching `:remove-class`'s alias pattern. The
-    // expression-building logic (`rename_class_expr_for`,
-    // `rename_method_expr_for`) lives in `beamtalk_cli::repl_meta_exprs` —
+    // dispatch, matching `:remove-class`'s pattern. The argument parsing
+    // (`rename_class_for`, `rename_method_for`) lives in `beamtalk_cli::repl_meta_commands` —
     // shared with, and tested by, `tests/repl_protocol.rs` — so only
     // dispatch classification is tested here; the terminal `y/N`
     // confirmation gate is interactive and not unit tested (matches

@@ -24,6 +24,19 @@ where
     Option::<Vec<T>>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
+/// The `ChangeLog` warnings an editing op's `{value, Map}` reply carries in
+/// `value.warnings` (`save-method`, `save-class`, `remove-method`,
+/// `remove-class`, `rename-class`, `rename-method`): an entry that could not be
+/// recorded, so a later `flush` will not write it. Empty when there are none.
+#[must_use]
+pub fn changelog_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
+    value
+        .and_then(|v| v.get("warnings"))
+        .and_then(serde_json::Value::as_array)
+        .map(|ws| ws.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default()
+}
+
 /// JSON response from the REPL backend.
 ///
 /// Supports both the legacy format (`type` field) and the current protocol
@@ -84,6 +97,15 @@ pub struct ReplResponse {
     /// Error message (current protocol).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+
+    /// The error's kind on an error reply (BT-5802): the `#beamtalk_error{}`
+    /// kind, such as `selector_not_found` or `class_not_found`, so a client
+    /// can tell refusals apart without matching [`Self::error`]'s text.
+    /// Absent when the server could not reduce the error to a structured one,
+    /// and from servers that predate it. Read it through
+    /// [`Self::error_kind`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_kind: Option<String>,
 
     /// The raised exception's complete stack, innermost first (error
     /// responses, ADR 0139 decision 4). Every frame carries both forms and a
@@ -242,6 +264,26 @@ impl ReplResponse {
         self.errors
             .iter()
             .find_map(|e| e.get("message").and_then(serde_json::Value::as_str))
+    }
+
+    /// The kind of the error this reply carries (BT-5802), e.g.
+    /// `selector_not_found`: `None` on a success and on an error the server
+    /// sent no kind for.
+    #[must_use]
+    pub fn error_kind(&self) -> Option<&str> {
+        if self.is_error() {
+            self.error_kind.as_deref()
+        } else {
+            None
+        }
+    }
+
+    /// Whether this is a `selector_not_found` refusal (BT-5802): the
+    /// `remove-method` reply an `ifAbsent:` fallback answers, which MCP's
+    /// `remove_method` and the LSP's `beamtalk.removeMethod` both run on it.
+    #[must_use]
+    pub fn is_selector_not_found(&self) -> bool {
+        self.error_kind() == Some("selector_not_found")
     }
 
     /// Get the result value as a formatted string.
@@ -643,6 +685,7 @@ mod tests {
             output: Some(String::new()),
             message: Some(String::new()),
             error: Some(String::new()),
+            error_kind: Some(String::new()),
             frames: Some(vec![]),
             classes: Some(vec![]),
             class_list: Some(vec![]),

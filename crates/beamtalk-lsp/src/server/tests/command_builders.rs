@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0082 Phase 3: executeCommand expression-builder tests for flush, `save_class`, `precheck_method`, `recheck_image`, `remove_method`, plus class-name/selector validation and the beamtalk.* command-list constant check.
+//! ADR 0082 Phase 3: executeCommand call-builder tests for flush, `save_class`, `precheck_method`, `recheck_image`, `remove_method` (the `remove-method` op and its `ifAbsent` fallback, BT-5802), plus class-name/selector validation and the beamtalk.* command-list constant check.
 
 use super::*;
 
@@ -180,14 +180,6 @@ fn build_save_class_accepts_object_wrapped_arguments() {
 }
 
 #[test]
-fn save_class_warnings_lists_changelog_warning_texts() {
-    let value = serde_json::json!({"path": "src/x.bt", "warnings": ["w1", "w2"]});
-    assert_eq!(save_class_warnings(Some(&value)), vec!["w1", "w2"]);
-    assert!(save_class_warnings(Some(&serde_json::json!({"path": "p"}))).is_empty());
-    assert!(save_class_warnings(None).is_empty());
-}
-
-#[test]
 fn build_precheck_method_emits_precheck_compile_source_expression() {
     let expr = build_command_expression(
         CMD_PRECHECK_METHOD,
@@ -280,21 +272,44 @@ fn build_recheck_image_rejects_arguments() {
 
 // --- ADR 0112 Phase 4: beamtalk.removeMethod command wiring ---
 
+fn remove_method(class: &str, selector: &str, if_absent: Option<&str>) -> CommandCall {
+    CommandCall::RemoveMethod {
+        class: class.to_string(),
+        selector: selector.to_string(),
+        if_absent: if_absent.map(str::to_string),
+    }
+}
+
+/// BT-5802: the command is the `remove-method` op with the names as params,
+/// recorded as the LSP's; nothing is evaluated.
 #[test]
-fn build_remove_method_emits_remove_selector_expression() {
-    let expr = build_command_expression(
+fn build_remove_method_sends_the_remove_method_op() {
+    let call = build_command_call(
         CMD_REMOVE_METHOD,
         &[serde_json::json!("Counter"), serde_json::json!("increment")],
     )
     .expect("ok");
-    assert_eq!(expr, "Counter removeSelector: #increment");
+    assert_eq!(call, remove_method("Counter", "increment", None));
+    let mut request = call.request();
+    request.as_object_mut().unwrap().remove("id");
+    assert_eq!(
+        request,
+        serde_json::json!({
+            "op": "remove-method",
+            "class": "Counter",
+            "selector": "increment",
+            "author": "lsp",
+            "author_kind": "human"
+        })
+    );
+    assert_eq!(call.op(), "remove-method");
 }
 
 #[test]
 fn build_remove_method_accepts_leading_hash_selector() {
     // Mirrors MCP's `remove_method`: selectors are accepted with or
     // without a leading '#'.
-    let expr = build_command_expression(
+    let call = build_command_call(
         CMD_REMOVE_METHOD,
         &[
             serde_json::json!("Counter"),
@@ -302,25 +317,24 @@ fn build_remove_method_accepts_leading_hash_selector() {
         ],
     )
     .expect("ok");
-    assert_eq!(expr, "Counter removeSelector: #increment");
+    assert_eq!(call, remove_method("Counter", "increment", None));
 }
 
 #[test]
 fn build_remove_method_preserves_keyword_selectors() {
-    let expr = build_command_expression(
+    let call = build_command_call(
         CMD_REMOVE_METHOD,
         &[serde_json::json!("Dict"), serde_json::json!("at:put:")],
     )
     .expect("ok");
-    assert_eq!(expr, "Dict removeSelector: #at:put:");
+    assert_eq!(call, remove_method("Dict", "at:put:", None));
 }
 
+/// The third argument is Beamtalk code, kept for the fallback: the request
+/// itself is still the op, never a `removeSelector:ifAbsent:` expression.
 #[test]
-fn build_remove_method_with_if_absent_emits_fallback_block() {
-    // The third argument is raw Beamtalk code embedded as the fallback
-    // block's body verbatim — not an escaped String value (built via
-    // `beamtalk_core::tool_expr::remove_method_if_absent_expr`).
-    let expr = build_command_expression(
+fn build_remove_method_with_if_absent_keeps_the_fallback_code() {
+    let call = build_command_call(
         CMD_REMOVE_METHOD,
         &[
             serde_json::json!("Counter"),
@@ -330,16 +344,51 @@ fn build_remove_method_with_if_absent_emits_fallback_block() {
     )
     .expect("ok");
     assert_eq!(
-        expr,
-        "Counter removeSelector: #bogus ifAbsent: [\"not found\"]"
+        call,
+        remove_method("Counter", "bogus", Some("\"not found\""))
     );
+    assert_eq!(call.request()["op"], "remove-method");
+}
+
+fn reply(json: serde_json::Value) -> beamtalk_repl_protocol::ReplResponse {
+    serde_json::from_value(json).unwrap()
+}
+
+/// The fallback runs on `selector_not_found` only: not on a success, not on
+/// another refusal, and never without `ifAbsent`.
+#[test]
+fn remove_method_fallback_runs_only_on_selector_not_found() {
+    let absent = reply(serde_json::json!({
+        "status": ["done", "error"],
+        "error": "Counter does not define #bogus locally",
+        "error_kind": "selector_not_found"
+    }));
+    let other = reply(serde_json::json!({
+        "status": ["done", "error"],
+        "error": "Class not found: Nope",
+        "error_kind": "class_not_found"
+    }));
+    let removed = reply(serde_json::json!({"status": ["done"], "value": {"class": "Counter"}}));
+
+    let with = remove_method("Counter", "bogus", Some("nil"));
+    assert_eq!(
+        with.fallback(&absent),
+        Some(CommandCall::Eval("nil".to_string()))
+    );
+    assert_eq!(with.fallback(&other), None);
+    assert_eq!(with.fallback(&removed), None);
+    assert_eq!(
+        remove_method("Counter", "bogus", None).fallback(&absent),
+        None
+    );
+    assert_eq!(CommandCall::Eval("1".to_string()).fallback(&absent), None);
 }
 
 #[test]
 fn build_remove_method_treats_explicit_null_third_argument_as_no_fallback() {
     // Some JSON-RPC clients pad positional arguments with `null` rather
     // than omitting the trailing slot entirely.
-    let expr = build_command_expression(
+    let call = build_command_call(
         CMD_REMOVE_METHOD,
         &[
             serde_json::json!("Counter"),
@@ -348,12 +397,12 @@ fn build_remove_method_treats_explicit_null_third_argument_as_no_fallback() {
         ],
     )
     .expect("ok");
-    assert_eq!(expr, "Counter removeSelector: #increment");
+    assert_eq!(call, remove_method("Counter", "increment", None));
 }
 
 #[test]
 fn build_remove_method_rejects_bad_class_name() {
-    let err = build_command_expression(
+    let err = build_command_call(
         CMD_REMOVE_METHOD,
         &[
             serde_json::json!("not a class"),
@@ -366,7 +415,7 @@ fn build_remove_method_rejects_bad_class_name() {
 
 #[test]
 fn build_remove_method_rejects_bad_selector() {
-    let err = build_command_expression(
+    let err = build_command_call(
         CMD_REMOVE_METHOD,
         &[
             serde_json::json!("Counter"),
@@ -379,7 +428,7 @@ fn build_remove_method_rejects_bad_selector() {
 
 #[test]
 fn build_remove_method_accepts_object_wrapped_arguments() {
-    let expr = build_command_expression(
+    let call = build_command_call(
         CMD_REMOVE_METHOD,
         &[
             serde_json::json!({"class": "Counter"}),
@@ -387,7 +436,7 @@ fn build_remove_method_accepts_object_wrapped_arguments() {
         ],
     )
     .expect("ok");
-    assert_eq!(expr, "Counter removeSelector: #increment");
+    assert_eq!(call, remove_method("Counter", "increment", None));
 }
 
 #[test]

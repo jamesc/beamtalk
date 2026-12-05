@@ -36,6 +36,6 @@ pub mod ws_client;
 
 pub use request::{Author, AuthorKind, FLUSH_KINDS, FlushScope, RequestBuilder, next_msg_id};
 pub use response::{
-    ActorInfo, ClassInfo, ReplResponse, SessionInfo, StackFrameInfo, Warning, render_raw_frames,
-    render_repl_error_frames, render_run_error_frames,
+    ActorInfo, ClassInfo, ReplResponse, SessionInfo, StackFrameInfo, Warning, changelog_warnings,
+    render_raw_frames, render_repl_error_frames, render_run_error_frames,
 };

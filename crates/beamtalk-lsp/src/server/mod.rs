@@ -869,7 +869,21 @@ impl LanguageServer for Backend {
                 }
             };
 
-            match runtime.send_call(&call).await {
+            // `beamtalk.removeMethod`'s `ifAbsent` fallback is a second call,
+            // sent only when the first reply says the selector was absent.
+            // `answered` is the call whose reply this is, so a fallback's eval
+            // value is never read for `ChangeLog` warnings.
+            let (answered, sent) = match runtime.send_call(&call).await {
+                Ok(response) => match call.fallback(&response) {
+                    Some(next) => {
+                        let reply = runtime.send_call(&next).await;
+                        (next, reply)
+                    }
+                    None => (call, Ok(response)),
+                },
+                Err(e) => (call, Err(e)),
+            };
+            match sent {
                 Ok(response) => {
                     if response.is_error() {
                         let msg = response
@@ -896,8 +910,10 @@ impl LanguageServer for Backend {
                     // A ChangeLog entry that could not be recorded means `flush`
                     // will not write the file; log each warning, as MCP and
                     // LiveView surface theirs. The value keeps `warnings` too.
-                    if let CommandCall::SaveClass { .. } = call {
-                        for warning in save_class_warnings(response.value.as_ref()) {
+                    if answered.records_change() {
+                        for warning in
+                            beamtalk_repl_protocol::changelog_warnings(response.value.as_ref())
+                        {
                             self.client
                                 .log_message(
                                     MessageType::WARNING,
@@ -909,8 +925,8 @@ impl LanguageServer for Backend {
                     let pretty = response.value_string();
                     let value = response.value.unwrap_or(serde_json::Value::Null);
                     // The INFO line would repeat warnings already logged above.
-                    let has_warnings = matches!(call, CommandCall::SaveClass { .. })
-                        && !save_class_warnings(Some(&value)).is_empty();
+                    let has_warnings = answered.records_change()
+                        && !beamtalk_repl_protocol::changelog_warnings(Some(&value)).is_empty();
                     if !pretty.is_empty() && !has_warnings {
                         self.client
                             .log_message(
@@ -932,15 +948,6 @@ impl LanguageServer for Backend {
         })
         .await
     }
-}
-
-/// The `warnings` texts of a `save-class` reply value.
-fn save_class_warnings(value: Option<&serde_json::Value>) -> Vec<&str> {
-    value
-        .and_then(|v| v.get("warnings"))
-        .and_then(serde_json::Value::as_array)
-        .map(|ws| ws.iter().filter_map(serde_json::Value::as_str).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

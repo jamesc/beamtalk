@@ -2277,7 +2277,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "integration test"]
-    async fn test_remove_method_if_absent_returns_fallback()
+    async fn test_remove_method_absent_selector_names_its_kind()
     -> Result<(), Box<dyn std::error::Error>> {
         let (port, cookie) = test_port_and_cookie()?;
         let client = ReplClient::connect(port, &cookie, None).await?;
@@ -2287,27 +2287,25 @@ mod tests {
             .await?;
         assert!(!resp.is_error(), "class definition should succeed");
 
-        // Mirrors `remove_method_if_absent_expr("McpRemoveMethodIfAbsentTarget", "bogus", "\"not found\"")`.
+        // BT-5802: the `remove_method` tool's `if_absent` runs its fallback
+        // when the `remove-method` reply names `selector_not_found`; the reply
+        // must carry that kind on the wire.
         let resp = client
-            .evaluate_with_options(
-                "McpRemoveMethodIfAbsentTarget removeSelector: #bogus ifAbsent: [\"not found\"]",
-                false,
-            )
+            .remove_method("McpRemoveMethodIfAbsentTarget", "bogus")
             .await?;
-        assert!(!resp.is_error(), "ifAbsent: fallback should not error");
-        // BT-4167: Strings display quoted.
-        assert_eq!(resp.value_string(), "\"not found\"");
+        assert!(resp.is_error(), "removing an absent selector should error");
+        assert!(
+            resp.is_selector_not_found(),
+            "the reply names its kind: {:?}",
+            resp.error_kind()
+        );
 
-        // The defined selector still round-trips through the same shape,
-        // returning the receiver on success rather than running the fallback.
+        // A defined selector is removed, so no fallback runs.
         let resp = client
-            .evaluate_with_options(
-                "McpRemoveMethodIfAbsentTarget removeSelector: #greet ifAbsent: [\"not found\"]",
-                false,
-            )
+            .remove_method("McpRemoveMethodIfAbsentTarget", "greet")
             .await?;
         assert!(!resp.is_error());
-        assert_eq!(resp.value_string(), "McpRemoveMethodIfAbsentTarget");
+        assert!(!resp.is_selector_not_found());
 
         client.close().await;
         Ok(())

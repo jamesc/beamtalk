@@ -4,10 +4,10 @@
 // E2E test for the `:remove-class <Class>` and `:flush-destructive
 // [<selector>]` REPL meta-commands (ADR 0113 Phase 4, BT-3210).
 //
-// These CLI-side aliases desugar to the Beamtalk expressions:
-//   :remove-class <Class>          → <Class> removeFromSystem
-//   :flush-destructive             → Workspace flushIncludingDestructive
-//   :flush-destructive <selector>  → Workspace flush: <selector> confirmDestructive: true
+// The commands send operations, their arguments as params (BT-5802, BT-5206):
+//   :remove-class <Class>          → remove-class {class} (`removeFromSystem`)
+//   :flush-destructive             → flush {confirm_destructive: true}
+//   :flush-destructive <scope>     → flush {<scope>, confirm_destructive: true}
 //
 // IMPORTANT: once `:remove-class <Class>` has run, scope a following
 // `:flush-destructive` by `#Class` (a Symbol), not the bare class name —
@@ -53,14 +53,13 @@ replRemoveClassDemoRef := ReplRemoveClassDemo
 // => ReplRemoveClassDemo
 
 // ===========================================================================
-// :remove-class — alias for `<Class> removeFromSystem`
+// :remove-class — the `remove-class` op (`removeFromSystem`)
 // ===========================================================================
 
-// :remove-class removes the class from memory (wildcard: meta-commands
-// aren't composable, so the harness can only verify the call doesn't raise
-// an error — same pattern as :remove-method/:flush).
+// :remove-class removes the class from memory; its entry is not flushable
+// (no on-disk source), which the summary says.
 :remove-class ReplRemoveClassDemo
-// => _
+// => Removed ReplRemoveClassDemo from memory (not flushable: no source file to delete)
 
 Object allSubclasses includes: replRemoveClassDemoRef
 // => false

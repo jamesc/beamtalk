@@ -83,17 +83,22 @@ format_error(Reason) ->
             )
     end.
 
--doc "Encode an error response using the REPL error formatter.".
+-doc """
+Encode an error response using the REPL error formatter. The reply carries
+`error_kind` (the `#beamtalk_error{}` kind, e.g. `selector_not_found`) beside
+the formatted `error` text, so a client can tell refusals apart without
+matching the message (BT-5802).
+""".
 -spec encode_error(term(), beamtalk_repl_protocol:protocol_msg()) -> binary().
 encode_error(Err, Msg) ->
-    beamtalk_repl_protocol:encode_error(Err, Msg, fun format_error_message/1).
+    encode_error(Err, Msg, <<>>, [], #{}).
 
 -doc "Encode an error response with captured stdout and warnings using the REPL error formatter.".
 -spec encode_error(
     term(), beamtalk_repl_protocol:protocol_msg(), binary(), [beamtalk_repl_protocol:warning()]
 ) -> binary().
 encode_error(Err, Msg, Output, Warnings) ->
-    beamtalk_repl_protocol:encode_error(Err, Msg, fun format_error_message/1, Output, Warnings).
+    encode_error(Err, Msg, Output, Warnings, #{}).
 
 -doc """
 Encode an error response with captured stdout, warnings, and extra metadata fields
@@ -108,8 +113,37 @@ using the REPL error formatter.
 ) -> binary().
 encode_error(Err, Msg, Output, Warnings, Metadata) ->
     beamtalk_repl_protocol:encode_error(
-        Err, Msg, fun format_error_message/1, Output, Warnings, Metadata
+        Err,
+        Msg,
+        fun format_error_message/1,
+        Output,
+        Warnings,
+        maps:merge(error_kind_metadata(Err), Metadata)
     ).
+
+-doc """
+The `error_kind` field of an error reply: the kind of the `#beamtalk_error{}`
+the reason carries, as `format_error_message/1` reads it. A reason that cannot
+be reduced to one adds nothing; the reply keeps its `error` text.
+""".
+-spec error_kind_metadata(term()) -> map().
+error_kind_metadata(Reason) ->
+    try structured_error(Reason) of
+        #beamtalk_error{kind = Kind} when is_atom(Kind), Kind =/= undefined ->
+            #{<<"error_kind">> => atom_to_binary(Kind, utf8)};
+        _ ->
+            #{}
+    catch
+        _:_ -> #{}
+    end.
+
+-spec structured_error(term()) -> term().
+structured_error(#{?BT_CLASS_TAG_KEY := _, error := Error}) ->
+    Error;
+structured_error({eval_error, _Class, #{?BT_CLASS_TAG_KEY := _, error := Error}}) ->
+    Error;
+structured_error(Reason) ->
+    beamtalk_repl_errors:ensure_structured_error(Reason).
 
 %%% Term-to-JSON Conversion
 

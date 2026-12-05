@@ -11,14 +11,14 @@
 //! `remove-method` / `remove-class` / `rename-class` / `rename-method`
 //! operations (BT-5728): the same operations the LiveView editor dispatches,
 //! with the names as params, never spliced into Beamtalk source. `precheck_method`
-//! and `remove_method`'s `if_absent` form (whose fallback is Beamtalk code by
-//! design) compile to a plain Beamtalk expression and run it through the
-//! `evaluate` pathway.
+//! compiles to a plain Beamtalk expression run through the `evaluate` pathway;
+//! `remove_method`'s `if_absent` fallback is Beamtalk code by design, evaluated
+//! on its own only when the `remove-method` reply is `selector_not_found`.
 //! Most of these tools mutate memory only
 //! and log a `ChangeLog` entry; writing to disk is a separate, explicit
 //! `server::tools::flush` call.
 
-use beamtalk_core::tool_expr::{precheck_method_expr, remove_method_if_absent_expr};
+use beamtalk_core::tool_expr::precheck_method_expr;
 use beamtalk_core::unparse::escape_string_literal;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
@@ -45,14 +45,9 @@ pub(crate) fn try_method_expr(class: &str, selector: &str, body: &str) -> String
 /// whose entry could not be recorded is live but `flush` will not write it, so
 /// say so rather than reporting a clean save.
 fn append_changelog_warnings(text: &mut String, value: Option<&serde_json::Value>) {
-    if let Some(warnings) = value
-        .and_then(|v| v.get("warnings"))
-        .and_then(serde_json::Value::as_array)
-    {
-        for warning in warnings.iter().filter_map(serde_json::Value::as_str) {
-            text.push_str("\nWarning: ");
-            text.push_str(warning);
-        }
+    for warning in beamtalk_repl_protocol::changelog_warnings(value) {
+        text.push_str("\nWarning: ");
+        text.push_str(warning);
     }
 }
 
@@ -256,9 +251,10 @@ impl BeamtalkMcp {
 
     /// Remove a method from a Beamtalk class (ADR 0112 Phase 4).
     ///
-    /// Sends the `remove-method` operation (BT-5728); with `if_absent`, which
-    /// is Beamtalk code, it evaluates `aClass removeSelector: #selector
-    /// ifAbsent: [...]` instead. Removal re-exposes
+    /// Sends the `remove-method` operation (BT-5728). With `if_absent`, which
+    /// is Beamtalk code, a `selector_not_found` reply evaluates that code and
+    /// answers its value, as `removeSelector:ifAbsent:` would (BT-5802).
+    /// Removal re-exposes
     /// any inherited implementation (or an extension-shadowed local method)
     /// immediately, no restart needed, and installs unconditionally including
     /// on stdlib classes — flushability, not refusal, same as `save_method`.
@@ -285,24 +281,27 @@ impl BeamtalkMcp {
             "tool invoked"
         );
 
-        // The fallback is Beamtalk code, so that form is an expression; the
-        // plain removal is the `remove-method` operation, names as params.
-        if let Some(if_absent) = params.if_absent.as_deref() {
-            let expr = remove_method_if_absent_expr(&params.class, selector, if_absent);
-            let response = self
-                .client
-                .evaluate_with_options(&expr, false)
-                .await
-                .internal_err()?;
-            check_response!(response, "Failed to remove method");
-            return timer.ok_text(response.value_string());
-        }
-
+        // The removal is always the `remove-method` operation, names as
+        // params (BT-5802). `if_absent` is Beamtalk code, evaluated only when
+        // the reply says the selector was absent, as `removeSelector:ifAbsent:`
+        // runs its block; any other refusal is the error.
         let response = self
             .client
             .remove_method(&params.class, selector)
             .await
             .internal_err()?;
+
+        if let Some(if_absent) = params.if_absent.as_deref()
+            && response.is_selector_not_found()
+        {
+            let fallback = self
+                .client
+                .evaluate_with_options(if_absent, false)
+                .await
+                .internal_err()?;
+            check_response!(fallback, "Failed to evaluate if_absent");
+            return timer.ok_text(fallback.value_string());
+        }
 
         check_response!(response, "Failed to remove method");
 

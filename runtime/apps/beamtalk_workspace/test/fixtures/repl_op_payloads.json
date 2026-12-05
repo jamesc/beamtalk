@@ -139,6 +139,7 @@
       "op": "close",
       "response": {
         "error": "Session not found\nHint: No live session has that id; `sessions` lists the ids `close` accepts.",
+        "error_kind": "session_not_found",
         "id": "msg-1",
         "session": "sess-1",
         "status": [
@@ -332,6 +333,7 @@
       "op": "get-traces",
       "response": {
         "error": "Class not found: Missing",
+        "error_kind": "class_not_found",
         "id": "msg-1",
         "session": "sess-1",
         "status": [
@@ -637,6 +639,34 @@
             }
           ]
         }
+      }
+    },
+    "remove-method": {
+      "op": "remove-method",
+      "response": {
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done"
+        ],
+        "value": {
+          "class": "Counter",
+          "selector": "increment",
+          "side": "instance"
+        }
+      }
+    },
+    "remove-method/selector-not-found-error": {
+      "op": "remove-method",
+      "response": {
+        "error": "Counter does not define #bogus locally",
+        "error_kind": "selector_not_found",
+        "id": "msg-1",
+        "session": "sess-1",
+        "status": [
+          "done",
+          "error"
+        ]
       }
     },
     "revert-method": {
@@ -996,7 +1026,6 @@
     "process-tree": "`{value, [Row]}`: `SupervisionTree>>asDictionaries` rows rendered by `term_to_json`, the value an `eval` of that expression renders; no client decodes the rows.",
     "process-tree-system": "Same reply as `process-tree`.",
     "remove-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it; `flushable` is a boolean.",
-    "remove-method": "Same `{value, Map}` of scalars as `revert-method`, which pins it; adds `side`, and on a failed ChangeLog append the `warnings` list `save-method` pins.",
     "rename-class": "Same `{value, Map}` of scalars as `revert-method`, which pins it.",
     "rename-method": "Same `{value, Map}` of scalars as `revert-method`, which pins it.",
     "run-entry": "WebSocket transport op: streams `out` chunks and ends with the same `done` reply as an async `eval` (`eval`, `eval/script_exit`); `beamtalk_ws_handler` writes it, not `beamtalk_repl_ops:encode/2`.",
