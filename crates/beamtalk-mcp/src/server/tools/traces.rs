@@ -16,10 +16,6 @@ use crate::server::{
     BeamtalkMcp, InternalErr, MCP_OUTPUT_MODE, ToolTimer, check_response, error_result, pretty_json,
 };
 
-/// Beamtalk expression behind the `nodes` tool: one `#{#name, #skewCount}` row
-/// per visible connected node.
-const NODES_EXPR: &str = "Node connected collect: [:n | #{#name => n name, #skewCount => (n shapeSkew ifOk: [:c | c] ifError: [:e | 0])}]";
-
 #[tool_router(router = traces_tool_router, vis = "pub(crate)")]
 impl BeamtalkMcp {
     /// List all running actors in the workspace.
@@ -51,18 +47,13 @@ impl BeamtalkMcp {
         let mut timer = ToolTimer::start_quiet("supervision_tree");
         let scope = params.scope.as_deref().unwrap_or("default");
         tracing::debug!(tool = "supervision_tree", scope, "tool invoked");
-        // Surface the snapshot through the same term-returning eval seam every
-        // surface shares (so the structured node data is identical across
-        // surfaces). `system` is the privileged whole-node view; `default` is
-        // the runtime-plumbing-filtered Read view (ADR 0091).
-        let code = if scope == "system" {
-            "ProcessNavigation system tree asDictionaries"
-        } else {
-            "ProcessNavigation default tree asDictionaries"
-        };
+        // The `process-tree` / `process-tree-system` operations (BT-5728), the
+        // ones LiveView sends, so the structured node data is identical across
+        // surfaces. `system` is the privileged whole-node view (an `execute`
+        // op); `default` is the runtime-plumbing-filtered Read view (ADR 0091).
         let response = self
             .client
-            .evaluate_with_options(code, false)
+            .process_tree(scope == "system")
             .await
             .internal_err()?;
 
@@ -74,12 +65,11 @@ impl BeamtalkMcp {
             )));
         }
 
-        // The serialised tree (`asDictionaries`) renders as a Beamtalk list of
-        // node records, e.g. `#(#{#pid => "<0.200.0>", #kind => ...}, ...)`, or
-        // `#()` for an empty snapshot.
-        let value = response.value_string();
+        // The serialised tree (`asDictionaries`) as a JSON list of node
+        // records, e.g. `[{"pid": "<0.200.0>", "kind": ...}, ...]`.
+        let value = response.value.unwrap_or(serde_json::Value::Null);
 
-        timer.ok_text(value)
+        timer.ok_text(pretty_json(&value))
     }
 
     /// List connected cluster nodes with shape-skew counts (ADR 0126 §8/§10).
@@ -89,16 +79,11 @@ impl BeamtalkMcp {
     )]
     pub(crate) async fn nodes(&self) -> Result<CallToolResult, rmcp::ErrorData> {
         let mut timer = ToolTimer::start("nodes");
-        // Surfaced through the same term-returning eval seam every surface
-        // shares. The per-node facts live on `Node` (`stdlib/src/node.bt`):
-        // `Node connected` lists the peers and `Node>>shapeSkew` is backed by
+        // The `nodes` operation (BT-5728), the one LiveView sends: `Node
+        // connected` with each peer's `Node>>shapeSkew`, backed by
         // `beamtalk_node_monitor:skew_count/1` (ADR 0129 amendment, BT-3633).
-        // A peer that drops between the two calls counts as 0 skew.
-        let response = self
-            .client
-            .evaluate_with_options(NODES_EXPR, false)
-            .await
-            .internal_err()?;
+        // A peer that drops between the two reads counts as 0 skew.
+        let response = self.client.nodes().await.internal_err()?;
 
         if response.is_error() {
             let msg = response.error_message().unwrap_or("Unknown error");
@@ -108,12 +93,11 @@ impl BeamtalkMcp {
             )));
         }
 
-        // Renders as a Beamtalk list of Dictionaries, e.g.
-        // `#(#{#name => #'worker@host', #skewCount => 0}, ...)`, or `#()`
-        // for a node with no connected peers.
-        let value = response.value_string();
+        // A JSON list of rows, e.g. `[{"name": "worker@host", "skewCount": 0}]`,
+        // or `[]` for a node with no connected peers.
+        let value = response.value.unwrap_or(serde_json::Value::Null);
 
-        timer.ok_text(value)
+        timer.ok_text(pretty_json(&value))
     }
 
     /// Enable actor trace event capture (ADR 0069).

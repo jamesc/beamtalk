@@ -354,15 +354,102 @@ defmodule BtAttach.WorkspaceRpcTest do
     end
   end
 
-  describe "supervision_tree/2" do
-    test "success returns the ProcessNavigation tree value" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:ok, [%{name: "root"}], ~c"", []}))
-      assert Workspace.supervision_tree(self(), "default") == {:ok, [%{name: "root"}]}
+  # BT-5728: the supervision tree, the node list and the editor's removals and
+  # renames are operations of their own: each sends its op with structured
+  # params, never an `eval` of Beamtalk source built from them.
+  describe "supervision_tree/1 and nodes/0" do
+    test "the default scope sends process-tree" do
+      mock_rpc(
+        decode_asserting(
+          fn decoded -> assert decoded == %{"op" => "process-tree"} end,
+          {:value, [%{"pid" => "<0.1.0>"}]}
+        )
+      )
+
+      assert Workspace.supervision_tree("default") == {:ok, [%{"pid" => "<0.1.0>"}]}
     end
 
-    test "an eval error propagates as the tree error" do
-      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :boom, ~c"", []}))
-      assert Workspace.supervision_tree(self(), "system") == {:error, :boom}
+    test "the system scope sends process-tree-system" do
+      mock_rpc(
+        decode_asserting(
+          fn decoded -> assert decoded == %{"op" => "process-tree-system"} end,
+          {:value, []}
+        )
+      )
+
+      assert Workspace.supervision_tree("system") == {:ok, []}
+    end
+
+    test "nodes sends the nodes op" do
+      mock_rpc(
+        decode_asserting(
+          fn decoded -> assert decoded == %{"op" => "nodes"} end,
+          {:value, [%{"name" => "peer@host", "skewCount" => 0}]}
+        )
+      )
+
+      assert Workspace.nodes() == {:ok, [%{"name" => "peer@host", "skewCount" => 0}]}
+    end
+
+    test "an op error propagates" do
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :boom}))
+      assert Workspace.supervision_tree("system") == {:error, :boom}
+    end
+  end
+
+  describe "structural refactors (BT-5728)" do
+    test "remove_method sends remove-method with the names and side as params" do
+      mock_rpc(
+        decode_asserting(
+          fn decoded ->
+            assert decoded == %{
+                     "op" => "remove-method",
+                     "class" => "Counter",
+                     "selector" => "at:put:",
+                     "side" => "class",
+                     "author" => "liveview",
+                     "author_kind" => "human"
+                   }
+          end,
+          {:value, %{"class" => "Counter"}}
+        )
+      )
+
+      assert Workspace.remove_method("Counter", "at:put:", "class") == {:ok, []}
+    end
+
+    test "remove_class, rename_class and rename_method send their ops" do
+      mock_rpc(%{
+        {:beamtalk_repl_ops, :request} => fn [op, params, _session_pid] ->
+          case op do
+            "remove-class" ->
+              assert %{"class" => "Counter"} = params
+
+            "rename-class" ->
+              assert %{"class" => "Counter", "new_name" => "Acc"} = params
+
+            "rename-method" ->
+              assert %{
+                       "class" => "Counter",
+                       "selector" => "a",
+                       "new_selector" => "b",
+                       "side" => "instance"
+                     } = params
+          end
+
+          {:value, %{"warnings" => ["not recorded"]}}
+        end
+      })
+
+      assert Workspace.remove_class("Counter") == {:ok, ["not recorded"]}
+      assert Workspace.rename_class("Counter", "Acc") == {:ok, ["not recorded"]}
+      assert Workspace.rename_method("Counter", "a", "b") == {:ok, ["not recorded"]}
+    end
+
+    test "a structured refusal is the error" do
+      err = {:beamtalk_error, :selector_not_found}
+      mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, err}))
+      assert Workspace.remove_method("Counter", "nope") == {:error, err}
     end
   end
 

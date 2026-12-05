@@ -1865,8 +1865,8 @@
                          not-yet-compiled method has no live method to
                          remove. Wired the same way "Save" is: type="button"
                          so it never submits this form, phx-click drives
-                         `remove_method` (→ `Class removeSelector: #sel`
-                         via the existing `evaluate` op), and `data-confirm`
+                         `remove_method` (→ the `remove-method` op,
+                         `removeSelector:`), and `data-confirm`
                          gates the destructive action the same way
                          `git_revert`'s discard button does. --%>
                           <button
@@ -1915,8 +1915,8 @@
                          below), so there is no `[:new]` guard to mirror
                          Remove Method's. Wired the same way: type="button"
                          so it never submits this form, phx-click drives
-                         `remove_class` (→ `Class removeFromSystem` via the
-                         existing `evaluate` op), and `data-confirm` gates
+                         `remove_class` (→ the `remove-class` op,
+                         `removeFromSystem`), and `data-confirm` gates
                          the destructive action — the browser's required
                          confirmation gesture per ADR 0113's Surface table.
                          This click removes the class from memory only; the

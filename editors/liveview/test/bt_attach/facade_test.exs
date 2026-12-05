@@ -33,6 +33,16 @@ defmodule BtAttach.FacadeTest do
     # `side` (ADR 0112, BT-3187): the entry's disambiguating side, or nil.
     def new_class(src, path, author), do: record({:new_class, src, path, author}) && {:ok, path}
     def revert(c, s, side), do: record({:revert, c, s, side}) && {:ok, c}
+    # BT-5728: the structural refactors and the supervision-tree / node reads.
+    def remove_method(c, s, side), do: record({:remove_method, c, s, side}) && {:ok, []}
+    def remove_class(c), do: record({:remove_class, c}) && {:ok, []}
+    def rename_class(c, n), do: record({:rename_class, c, n}) && {:ok, []}
+
+    def rename_method(c, s, n, side),
+      do: record({:rename_method, c, s, n, side}) && {:ok, []}
+
+    def supervision_tree(scope), do: record({:supervision_tree, scope}) && {:ok, []}
+    def nodes, do: record({:nodes}) && {:ok, []}
 
     def subscribe_transcript(pid), do: record({:sub_t, pid}) && :ok
     def subscribe_bindings(pid), do: record({:sub_b, pid}) && :ok
@@ -875,6 +885,78 @@ defmodule BtAttach.FacadeTest do
         Facade.dispatch(op, save_params(op))
         assert recorded_author() == "liveview", "op #{op}"
       end
+    end
+  end
+
+  describe "structural refactors and process/node reads (BT-5728)" do
+    test "remove/rename route to their own client call with the names as values" do
+      assert Facade.dispatch(:remove_method, %{class: "Counter", selector: "inc"}) == {:ok, []}
+
+      assert Facade.dispatch(:remove_method, %{class: "Counter", selector: "make", side: "class"}) ==
+               {:ok, []}
+
+      assert Facade.dispatch(:remove_class, %{class: "Counter"}) == {:ok, []}
+      assert Facade.dispatch(:rename_class, %{class: "Counter", new_name: "Acc"}) == {:ok, []}
+
+      assert Facade.dispatch(:rename_method, %{class: "C", selector: "a", new_selector: "b c"}) ==
+               {:ok, []}
+
+      assert RecordingClient.calls() |> Enum.reverse() == [
+               {:remove_method, "Counter", "inc", "instance"},
+               {:remove_method, "Counter", "make", "class"},
+               {:remove_class, "Counter"},
+               {:rename_class, "Counter", "Acc"},
+               {:rename_method, "C", "a", "b c", "instance"}
+             ]
+    end
+
+    test "processes, processes_system and nodes reach their ops, never eval" do
+      assert Facade.dispatch(:processes, %{session_pid: self()}) == {:ok, []}
+      assert Facade.dispatch(:processes_system, %{session_pid: self()}) == {:ok, []}
+      assert Facade.dispatch(:nodes, %{session_pid: self()}) == {:ok, []}
+
+      assert RecordingClient.calls() |> Enum.reverse() == [
+               {:supervision_tree, "default"},
+               {:supervision_tree, "system"},
+               {:nodes}
+             ]
+    end
+
+    test "a bad side or a non-binary name is invalid params, with no dist call" do
+      assert Facade.dispatch(:remove_method, %{class: "C", selector: "a", side: "meta"}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:rename_class, %{class: "C", new_name: :D}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:rename_method, %{class: "C", selector: "a", new_selector: 1}) ==
+               {:error, :invalid_params}
+
+      # A missing name is a bad request, not an unsupported op.
+      assert Facade.dispatch(:remove_method, %{class: "C"}) == {:error, :invalid_params}
+      assert Facade.dispatch(:rename_class, %{class: "C"}) == {:error, :invalid_params}
+
+      assert RecordingClient.calls() == []
+    end
+
+    test "the observer role is denied every refactor (execute), with no dist call" do
+      observer = %{role: :observer}
+
+      assert Facade.dispatch(:remove_method, %{class: "C", selector: "a"}, observer) ==
+               {:error, :unauthorized}
+
+      assert Facade.dispatch(:remove_class, %{class: "C"}, observer) == {:error, :unauthorized}
+
+      assert Facade.dispatch(:rename_class, %{class: "C", new_name: "D"}, observer) ==
+               {:error, :unauthorized}
+
+      assert Facade.dispatch(
+               :rename_method,
+               %{class: "C", selector: "a", new_selector: "b"},
+               observer
+             ) == {:error, :unauthorized}
+
+      assert RecordingClient.calls() == []
     end
   end
 

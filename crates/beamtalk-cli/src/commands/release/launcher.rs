@@ -170,6 +170,19 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// A `sh`/`bash` command for running a launcher, with its working directory
+    /// pinned to this crate. `cargo test` runs every test in one process, and a
+    /// `#[serial(cwd)]` test (`with_cwd`) can hold the process cwd in a temp
+    /// directory it is about to delete; a shell spawned then inherits it and
+    /// reports `getcwd() failed` on stderr (BT-5780, seen in
+    /// `test-hermetic-home`).
+    #[cfg(unix)]
+    fn shell(program: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new(program);
+        cmd.current_dir(env!("CARGO_MANIFEST_DIR"));
+        cmd
+    }
+
     fn write_scripts(include_erts: bool) -> (Utf8PathBuf, TempDir) {
         let temp = TempDir::new().unwrap();
         let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
@@ -435,7 +448,7 @@ mod tests {
         let marker_dir = TempDir::new().unwrap();
         let marker_path = marker_dir.path().join("beamtalk_launcher_test_pwned");
 
-        let output = std::process::Command::new("sh")
+        let output = shell("sh")
             .arg(sh_path.as_std_path())
             .arg("foreground")
             .env(
@@ -580,7 +593,7 @@ mod tests {
         std::fs::create_dir_all(&tmpdir).unwrap();
 
         for verb in ["ping", "stop"] {
-            let out = std::process::Command::new("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg(verb)
                 .env("PATH", &path)
@@ -705,7 +718,7 @@ mod tests {
         let path = format!("{}:{}", fake.display(), std::env::var("PATH").unwrap());
 
         for bad in ["-sname", "+x"] {
-            let out = std::process::Command::new("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg("ping")
                 .env("PATH", &path)
@@ -720,7 +733,7 @@ mod tests {
         std::fs::create_dir_all(&links).unwrap();
         let link = links.join("orders");
         std::os::unix::fs::symlink(base.join("bin/orders").as_std_path(), &link).unwrap();
-        let out = std::process::Command::new("sh")
+        let out = shell("sh")
             .arg(&link)
             .arg("ping")
             .env("PATH", &path)
@@ -747,7 +760,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
         let run = |cookie: &str| {
-            std::process::Command::new("sh")
+            shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg("ping")
                 .env("PATH", &path)
@@ -938,7 +951,7 @@ mod tests {
         ];
         for verb in verbs {
             for (cookie, message) in bad {
-                let out = std::process::Command::new("sh")
+                let out = shell("sh")
                     .arg(base.join("bin/orders").as_std_path())
                     .args(verb)
                     .env("PATH", &path)
@@ -970,7 +983,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let (base, path, tmpdir) = sh_release_with_echo_erl(&temp);
         let run = |cookie: &OsStr, locale: &str| {
-            std::process::Command::new("sh")
+            shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .arg("ping")
                 .env("PATH", &path)
@@ -1116,7 +1129,7 @@ mod tests {
                 let hook_pid = temp
                     .path()
                     .join(format!("hook-{signal}-{}.pid", cookie.is_some()));
-                let mut cmd = std::process::Command::new("bash");
+                let mut cmd = shell("bash");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
@@ -1178,7 +1191,7 @@ mod tests {
              if [ -e \"$f\" ]; then hook_fired=1; kill -TERM $$; fi; break; done; fi' DEBUG\n",
         )
         .unwrap();
-        let out = std::process::Command::new("bash")
+        let out = shell("bash")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("BASH_ENV", &hook)
@@ -1284,7 +1297,7 @@ mod tests {
                 let stderr_file = temp
                     .path()
                     .join(format!("stderr-{signal}-{}.txt", cookie.is_some()));
-                let mut cmd = std::process::Command::new("sh");
+                let mut cmd = shell("sh");
                 cmd.arg(base.join("bin/orders").as_std_path())
                     .arg("rpc")
                     .arg("Foo bar")
@@ -1399,7 +1412,7 @@ mod tests {
         let preflight = "tls-proto=inet_tls\ntls-interface={10,0,0,5}\ntls-epmd=10.0.0.5\n\
                          tls-host=node1.example.com\ntls-optfile=/etc/my app/ssl_dist.conf\n";
         let run = |verb: &str| {
-            let out = std::process::Command::new("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .args([verb, "Smoke run"])
                 .env("PATH", &path)
@@ -1479,7 +1492,7 @@ mod tests {
         write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
         let path = fake_tls_erl(temp.path());
         let run = |verb: &str, epmd_rc: &str| {
-            let out = std::process::Command::new("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .args([verb, "Smoke run"])
                 .env("PATH", &path)
@@ -1605,7 +1618,7 @@ mod tests {
         let path = fake_tls_erl(temp.path());
         let preflight = "tls-proto=inet_tls\ntls-interface={0,0,0,0}\ntls-epmd=all\n\
                          tls-host=node1.example.com\ntls-optfile=/etc/ssl_dist.conf\n";
-        let out = std::process::Command::new("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("PATH", &path)
@@ -1632,7 +1645,7 @@ mod tests {
         write_launcher_scripts(&base, "orders", "1.0.0", "14.0", false).unwrap();
         let path = fake_tls_erl(temp.path());
         for verb in ["foreground", "stop", "ping", "remote_console", "rpc"] {
-            let out = std::process::Command::new("sh")
+            let out = shell("sh")
                 .arg(base.join("bin/orders").as_std_path())
                 .args([verb, "Smoke run"])
                 .env("PATH", &path)
@@ -1649,7 +1662,7 @@ mod tests {
             assert!(String::from_utf8_lossy(&out.stderr).contains("refused: details"));
         }
 
-        let out = std::process::Command::new("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("PATH", &path)
@@ -1660,7 +1673,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&out.stderr).contains("plain TCP off-host is not offered"));
         assert!(!String::from_utf8_lossy(&out.stdout).contains("ARG["));
         // `version` starts no distribution, so it does not care.
-        let out = std::process::Command::new("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("version")
             .env("PATH", &path)
@@ -1674,7 +1687,7 @@ mod tests {
         );
 
         // No opt-in: loopback, as before, and the check never runs.
-        let out = std::process::Command::new("sh")
+        let out = shell("sh")
             .arg(base.join("bin/orders").as_std_path())
             .arg("ping")
             .env("PATH", &path)
@@ -1704,7 +1717,7 @@ mod tests {
         let b = temp.path().join("b");
         std::os::unix::fs::symlink(&b, &a).unwrap();
         std::os::unix::fs::symlink(&a, &b).unwrap();
-        let mut child = std::process::Command::new("sh")
+        let mut child = shell("sh")
             .arg("-c")
             .arg(format!(". '{}'", base.join("bin/orders")))
             .arg(&a)

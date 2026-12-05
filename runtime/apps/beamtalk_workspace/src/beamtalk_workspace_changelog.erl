@@ -132,6 +132,8 @@ release nodes do not start a workspace, so this code is a no-op there.
     entry_author_kind/1,
     entry_source_file/1,
     entry_span/1,
+    %% The `remove-class` op reports whether its entry can be flushed (BT-5728).
+    entry_flushable/1,
     read_source_body/1,
     read_prev_source_body/1,
     %% ADR 0114: reads a `site()`'s own ref directly, for
@@ -173,7 +175,6 @@ release nodes do not start a workspace, so this code is a no-op there.
     epoch/0,
     entry_intent/1,
     entry_author/1,
-    entry_flushable/1,
     entry_not_flushable_reason/1,
     entry_flushed/1,
     entry_is_orphan/1,
@@ -942,10 +943,8 @@ entry_side(#entry{}) -> undefined.
 entry_intent(#entry{intent = V}) -> V.
 -endif.
 
--ifdef(TEST).
 -spec entry_flushable(entry()) -> boolean().
 entry_flushable(#entry{flushable = V}) -> V.
--endif.
 
 -ifdef(TEST).
 -spec entry_not_flushable_reason(entry()) -> binary() | undefined.

@@ -81,12 +81,11 @@ defmodule BtAttach.FacadeParityTest do
       missing = Enum.reject(Facade.ops(), &Facade.wire_ops/1)
 
       assert missing == [],
-             "ops with no @wire_ops entry (add the wire op, :local or :fixed_eval): #{inspect(missing)}"
+             "ops with no @wire_ops entry (add the wire op or :local): #{inspect(missing)}"
 
       for op <- Facade.ops() do
-        assert match?([_ | _], Facade.wire_ops(op)) or
-                 Facade.wire_ops(op) in [:local, :fixed_eval],
-               "#{op}: @wire_ops must be a non-empty list, :local or :fixed_eval"
+        assert match?([_ | _], Facade.wire_ops(op)) or Facade.wire_ops(op) == :local,
+               "#{op}: @wire_ops must be a non-empty list or :local"
       end
     end
 
@@ -105,23 +104,42 @@ defmodule BtAttach.FacadeParityTest do
       end
     end
 
-    test "the only ops that skip the check are subscriptions, session bindings and fixed-expression reads" do
+    test "the only ops that skip the check are subscriptions and session bindings" do
       unchecked =
         for op <- Facade.ops(), not is_list(Facade.wire_ops(op)), do: op
 
       # `subscribe_*` and `unsubscribe_*` ride the subscription facade, not an op.
       subscriptions = for op <- unchecked, String.contains?(to_string(op), "subscribe"), do: op
 
-      assert Enum.sort(unchecked -- subscriptions) ==
-               Enum.sort(~w(bindings nodes processes processes_system)a),
+      assert unchecked -- subscriptions == [:bindings],
              "a new op skips the table check; give it a wire operation if it has one"
     end
 
-    test "a fixed-expression op is never more privileged than eval allows, and stays what it was" do
+    # BT-5728: these used to evaluate Beamtalk source this module built (the
+    # supervision tree, the node list) or that the editor built from the names
+    # (remove / rename), through `eval` — an `execute` op the reads were exempt
+    # from. Each is now a wire op of its own, checked against the table.
+    test "only eval dispatches eval: reads and refactors have wire ops of their own" do
+      assert for(op <- Facade.ops(), Facade.wire_ops(op) == ["eval"], do: op) == [:eval]
+
+      assert Facade.wire_ops(:processes) == ["process-tree"]
+      assert Facade.wire_ops(:processes_system) == ["process-tree-system"]
+      assert Facade.wire_ops(:nodes) == ["nodes"]
+      assert Facade.wire_ops(:remove_method) == ["remove-method"]
+      assert Facade.wire_ops(:remove_class) == ["remove-class"]
+      assert Facade.wire_ops(:rename_class) == ["rename-class"]
+      assert Facade.wire_ops(:rename_method) == ["rename-method"]
+    end
+
+    test "the supervision tree and node list are reads; the whole-node view and refactors are not" do
       # `processes_system` exposes the whole-node process map (ADR 0092): execute.
       assert Facade.capability(:processes_system) == :execute
       assert Facade.capability(:processes) == :read
       assert Facade.capability(:nodes) == :read
+
+      for op <- ~w(remove_method remove_class rename_class rename_method)a do
+        assert Facade.capability(op) == :execute
+      end
     end
 
     test "every runtime operation has an access class" do

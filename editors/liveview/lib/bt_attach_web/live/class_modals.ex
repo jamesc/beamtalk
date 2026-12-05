@@ -27,24 +27,22 @@ defmodule BtAttachWeb.Live.ClassModals do
     * **Remove Method / Remove Class** (ADR 0112 Phase 4 BT-3189, ADR 0113
       Phase 4 BT-3210) — `"remove_method"` / `"remove_class"` read the
       target from the active method-editor tab (never client-supplied
-      params) and submit `Class removeSelector: #sel` /
-      `Class removeFromSystem` through the existing `evaluate` op, exactly
-      like the REPL meta-commands and MCP tools.
+      params) and dispatch the `remove_method` / `remove_class` facade ops
+      (the `remove-method` / `remove-class` wire ops, BT-5728), the ones the
+      MCP tools send.
     * **Rename modal** (ADR 0114 Phase 5, BT-3277) — `"open_rename"` reads
       the active tab (a `:def` tab renames its class via `renameTo:`, a
       `:method` tab renames its selector via `renameSelector:to:`) and
       captures the target at open time; `"rename_submit"` dispatches the
-      typed name through the matching primitive, and `"close_rename"`
-      dismisses the modal without renaming anything.
+      typed name through the `rename_class` / `rename_method` facade op, and
+      `"close_rename"` dismisses the modal without renaming anything.
 
   Every workspace read/write goes through `BtAttach.Facade.dispatch/3` (ADR
   0091 Decision 3) with `BtAttachWeb.Live.RequestContext` — never a raw
   `BtAttach.Workspace`/`:rpc` call — so this module never reimplements the
-  `new_class`/`evaluate` ops or the RBAC gates they ride (AGENTS.md
-  no-duplicate-implementations). Every mutation is submitted through the same
-  generic `evaluate`/`new_class` ops the REPL meta-commands and MCP tools
-  use — there is no dedicated workspace-side "remove"/"rename" op to
-  duplicate (ADR 0112's/ADR 0113's/ADR 0114's "Surface" tables).
+  ops or the RBAC gates they ride (AGENTS.md no-duplicate-implementations).
+  Removals and renames are structured ops (BT-5728): the class and selector
+  names travel as params, so no Beamtalk source is assembled from them here.
 
   State (`:new_class_open`, `:new_class_error`, `:new_class_name`,
   `:new_class_super`, `:rename_open`, `:rename_kind`, `:rename_class`,
@@ -65,10 +63,8 @@ defmodule BtAttachWeb.Live.ClassModals do
 
   `valid_class_name?/1` is public: `BtAttachWeb.Live.Dock`'s
   `flush_destructive/3` (BT-3295) validates a client-controlled `class`
-  value against this same bare-PascalCase-identifier rule before
-  interpolating it into a raw `evaluate` expression, so a crafted event
-  can't inject arbitrary source — reusing this module's rule rather than
-  duplicating it.
+  value against this same bare-PascalCase-identifier rule before sending it
+  as a `flush` param — reusing this module's rule rather than duplicating it.
   """
 
   use BtAttachWeb, :html
@@ -95,7 +91,7 @@ defmodule BtAttachWeb.Live.ClassModals do
   @doc false
   def __class_modals_events__, do: @class_modals_events
 
-  # BT-5189: the `Dock.eval_async/6` pending key of the (single) Rename
+  # BT-5189: the `Dock.dispatch_async/7` pending key of the (single) Rename
   # modal's in-flight rename — its submit stays disabled while it is set.
   @rename_key :rename
 
@@ -113,13 +109,9 @@ defmodule BtAttachWeb.Live.ClassModals do
 
   # Remove the active method tab's method from its class (ADR 0112 Phase 4,
   # BT-3189). Wired the same way Save is: an owner-only editor action that
-  # drives a write-surface primitive and refreshes the Changes pane. Unlike
-  # `save_method`, there is no dedicated workspace-side op — this just builds
-  # `Class removeSelector: #selector` (or `Class class removeSelector:
-  # #selector` for a class-side tab) and submits it through the existing
-  # `evaluate` op, exactly like the REPL `:remove-method` meta-command, the
-  # MCP `remove_method` tool, and the LSP `beamtalk.removeMethod` command
-  # (ADR 0112's "Beamtalk-level surface to add" — no new dispatcher op).
+  # drives a write-surface op and refreshes the Changes pane. It dispatches the
+  # `remove_method` facade op (the `remove-method` wire op, BT-5728) with the
+  # tab's class, selector and side, as the MCP `remove_method` tool does.
   def handle_event("remove_method", _params, %{assigns: %{role: :owner}} = socket) do
     {:noreply, remove_active_method(socket)}
   end
@@ -132,10 +124,8 @@ defmodule BtAttachWeb.Live.ClassModals do
   # (ADR 0113 Phase 4, BT-3210). Wired the same way "Remove Method" is above
   # (ADR 0112 Phase 4, BT-3189): an owner-only editor action, `data-confirm`
   # -gated in the template, that drives a write-surface primitive and
-  # refreshes the Changes pane. There is no dedicated workspace-side op —
-  # this just builds `Class removeFromSystem` and submits it through the
-  # existing `evaluate` op, exactly like the REPL `:remove-class` meta-
-  # command and the MCP `remove_class` tool (ADR 0113's "Surface" table).
+  # refreshes the Changes pane. It dispatches the `remove_class` facade op
+  # (the `remove-class` wire op, BT-5728), as the MCP `remove_class` tool does.
   #
   # This is the memory-mutating gesture only, matching `autoflush: true`'s
   # existing "the memory step is not gated" behaviour for ordinary patches
@@ -280,62 +270,62 @@ defmodule BtAttachWeb.Live.ClassModals do
     end
   end
 
-  # `Class removeSelector: #selector` (or `Class class removeSelector:
-  # #selector` for a class-side tab), submitted through the same generic
-  # `evaluate` op the REPL `:remove-method` meta-command, the MCP
-  # `remove_method` tool, and the LSP `beamtalk.removeMethod` command all use —
-  # no dedicated workspace-side op (ADR 0112's "Beamtalk-level surface to
-  # add"). On success the tab is closed (its method no longer exists) and the
-  # Changes pane refreshes, mirroring `save_method_body/5`'s success path; a
-  # raised `selector_not_found` (or any other structured error) renders inline
-  # via the shared status area.
+  # The `remove_method` op with the tab's class, selector and side: the names
+  # are op params, never Beamtalk source. On success the tab is closed (its
+  # method no longer exists) and the Changes pane refreshes, mirroring
+  # `save_method_body/5`'s success path; a `selector_not_found` (or any other
+  # structured error) renders inline via the shared status area.
   defp remove_method(socket, tab, class, side, selector) do
     receiver = if side == "class", do: "#{class} class", else: class
-    expr = "#{receiver} removeSelector: ##{selector}"
     pid = socket.assigns[:session_pid]
 
     if not is_pid(pid) do
       WorkspaceLive.status_error(socket, "not attached to workspace")
     else
-      remove_method_eval(socket, tab, receiver, selector, expr, pid)
+      Dock.dispatch_async(
+        socket,
+        pid,
+        :remove_method,
+        %{class: class, selector: selector, side: side_param(side)},
+        fn socket, result ->
+          case result do
+            {:ok, warnings} ->
+              # `close_tab/2` wipes `save_result`/`save_error` whenever the
+              # closed tab was the active one — via `clear_active/1` if it was
+              # the last open tab, or via `sync_active/2` when focus moves to the
+              # next remaining tab — so the success message must be assigned
+              # AFTER closing the tab, not before, or closing the active tab
+              # would silently swallow it.
+              socket
+              |> MethodEditor.close_tab(tab.id)
+              |> assign(
+                save_result: with_warnings("Removed #{selector} from #{receiver}", warnings),
+                save_error: nil,
+                flush_result: nil,
+                flush_error: nil
+              )
+              |> WorkspaceLive.assign_changes()
+
+            {:error, reason} ->
+              WorkspaceLive.status_error(socket, FacadeError.render(reason))
+          end
+        end,
+        &remove_failed(&1, "Remove #{selector} from #{receiver}", &2),
+        key: remove_key(tab)
+      )
     end
   end
 
-  defp remove_method_eval(socket, tab, receiver, selector, expr, pid) do
-    Dock.eval_async(
-      socket,
-      pid,
-      expr,
-      fn socket, result ->
-        case result do
-          {:ok, _term, _output, _warnings} ->
-            # `close_tab/2` wipes `save_result`/`save_error` whenever the closed
-            # tab was the active one — via `clear_active/1` if it was the last
-            # open tab, or via `sync_active/2` when focus moves to the next
-            # remaining tab — so the success message must be assigned AFTER
-            # closing the tab, not before, or closing the active tab would
-            # silently swallow it.
-            socket
-            |> MethodEditor.close_tab(tab.id)
-            |> assign(
-              save_result: "Removed #{selector} from #{receiver}",
-              save_error: nil,
-              flush_result: nil,
-              flush_error: nil
-            )
-            |> WorkspaceLive.assign_changes()
+  # A method tab's side as the op's `side` param: `"class"` for a class-side
+  # tab, otherwise the instance side.
+  defp side_param("class"), do: "class"
+  defp side_param(_side), do: "instance"
 
-          {:error, _, _, _} = err ->
-            WorkspaceLive.status_error(socket, FacadeError.render_eval_error(err))
-
-          {:error, _} = err ->
-            WorkspaceLive.status_error(socket, FacadeError.render_eval_error(err))
-        end
-      end,
-      &remove_failed(&1, "Remove #{selector} from #{receiver}", &2),
-      key: remove_key(tab)
-    )
-  end
+  # A success status, with any ChangeLog warnings (the change is live but its
+  # entry was not recorded, so `flush` will not write it) after it, as a save
+  # shows them (BT-5206).
+  defp with_warnings(message, []), do: message
+  defp with_warnings(message, warnings), do: message <> " — " <> Enum.join(warnings, "; ")
 
   # BT-5189: the pending key of a Remove Method/Remove Class on `tab` — its
   # editor button stays disabled while the removal is queued or running.
@@ -356,7 +346,7 @@ defmodule BtAttachWeb.Live.ClassModals do
   # comment in the template below), so there is no `new: true` guard to
   # mirror `remove_active_method/1`'s; a crafted event against a non-`:def`
   # tab is still a graceful no-op, surfaced as a local validation error
-  # rather than evaluating a malformed expression.
+  # rather than a round-trip.
   defp remove_active_class(socket) do
     case MethodEditor.active_tab(socket.assigns) do
       %{kind: :def, class: class} = tab when is_binary(class) and class != "" ->
@@ -367,79 +357,53 @@ defmodule BtAttachWeb.Live.ClassModals do
     end
   end
 
-  # `Class removeFromSystem`, submitted through the same generic `evaluate`
-  # op the REPL `:remove-class` meta-command and the MCP `remove_class` tool
-  # use — no dedicated workspace-side op (ADR 0113's "Surface" table: "every
-  # surface constructs one of the Beamtalk expressions above and submits via
-  # the existing `evaluate` op"). Memory-mutating only: this never flushes.
+  # The `remove_class` op with the tab's class. Memory-mutating only: this
+  # never flushes.
   defp remove_class(socket, tab, class) do
-    expr = "#{class} removeFromSystem"
     pid = socket.assigns[:session_pid]
 
     if not is_pid(pid) do
       WorkspaceLive.status_error(socket, "not attached to workspace")
     else
-      remove_class_eval(socket, tab, class, expr, pid)
+      Dock.dispatch_async(
+        socket,
+        pid,
+        :remove_class,
+        %{class: class},
+        fn socket, result ->
+          case result do
+            {:ok, warnings} ->
+              # `close_tab/2` wipes `save_result`/`save_error` whenever the
+              # closed tab was the active one — mirrors `remove_method/5`'s
+              # success path, so the confirmation message must be assigned
+              # AFTER closing the tab. The message names the still-open second
+              # step (ADR 0113's two-gesture flow) so the owner isn't surprised
+              # the file survives this click.
+              socket
+              |> MethodEditor.close_tab(tab.id)
+              |> assign(
+                save_result:
+                  with_warnings(
+                    "Removed #{class} from memory — not yet flushed to disk. Delete its file from the Changes pane to finish.",
+                    warnings
+                  ),
+                save_error: nil,
+                flush_result: nil,
+                flush_error: nil
+              )
+              |> WorkspaceLive.assign_changes()
+
+            {:error, reason} ->
+              WorkspaceLive.status_error(socket, FacadeError.render(reason))
+          end
+        end,
+        &remove_failed(&1, "Remove #{class}", &2),
+        key: remove_key(tab)
+      )
     end
   end
 
-  defp remove_class_eval(socket, tab, class, expr, pid) do
-    Dock.eval_async(
-      socket,
-      pid,
-      expr,
-      fn socket, result ->
-        case result do
-          {:ok, _term, _output, _warnings} ->
-            # `close_tab/2` wipes `save_result`/`save_error` whenever the closed
-            # tab was the active one — mirrors `remove_method_eval/6`'s success
-            # path, so the confirmation message must be assigned AFTER closing
-            # the tab. The message names the still-open second step (ADR 0113's
-            # two-gesture flow) so the owner isn't surprised the file survives
-            # this click.
-            socket
-            |> MethodEditor.close_tab(tab.id)
-            |> assign(
-              save_result:
-                "Removed #{class} from memory — not yet flushed to disk. Delete its file from the Changes pane to finish.",
-              save_error: nil,
-              flush_result: nil,
-              flush_error: nil
-            )
-            |> WorkspaceLive.assign_changes()
-
-          {:error, _, _, _} = err ->
-            WorkspaceLive.status_error(socket, FacadeError.render_eval_error(err))
-
-          {:error, _} = err ->
-            WorkspaceLive.status_error(socket, FacadeError.render_eval_error(err))
-        end
-      end,
-      &remove_failed(&1, "Remove #{class}", &2),
-      key: remove_key(tab)
-    )
-  end
-
   # ── Rename modal (ADR 0114 Phase 5, BT-3277) ────────────────────────────────
-
-  # Deliberately NOT a selector grammar (unary/keyword/binary, whitespace
-  # rules, the lexer's exact binary-operator character set) — duplicating
-  # that here would be exactly the un-enforced "keep in sync" copy
-  # `docs/development/architecture-principles.md`'s Duplication section
-  # warns against, since nothing would catch this regex drifting from
-  # `crates/beamtalk-core/src/source_analysis/lexer.rs`'s
-  # `is_binary_selector_char/1` if the language ever adds an operator
-  # character. Instead this only guards the one property that actually
-  # matters here: the value is embedded as `##{new_name}` inside a
-  # textually-interpolated `evaluate` expression, so it must contain no
-  # character that could end the symbol literal early or splice in a second
-  # expression (whitespace, `#`, quotes, backslash). Anything that passes
-  # this narrow check but isn't actually a well-formed selector fails the
-  # same way any other malformed `evaluate` expression does — a normal
-  # compiler error surfaced via `rename_method_eval/6`'s `{:error, ...}`
-  # branch — so the compiler stays the sole source of truth for "is this a
-  # valid selector", never re-implemented here.
-  @selector_injection_re ~r/^[^[:space:]#"'\\]+$/
 
   # Open the Rename modal against the active tab (ADR 0114 Phase 5, BT-3277):
   # a `:def` tab renames its class, an existing (already-saved) `:method` tab
@@ -537,21 +501,16 @@ defmodule BtAttachWeb.Live.ClassModals do
   end
 
   # `OldClass renameTo: #NewName` (ADR 0114 Phase 2, `Behaviour>>renameTo:`,
-  # BT-3278), submitted through the same generic `evaluate` op the REPL
-  # `:rename-class` meta-command and the MCP `rename_class` tool use — no
-  # dedicated workspace-side op (ADR 0114's "Surface" table, reusing ADR
-  # 0113's "every surface constructs one of the Beamtalk expressions above
-  # and submits via the existing `evaluate` op"). Memory-mutating only: this
-  # never flushes — the resulting `rename-class` entry needs its own
-  # confirmed "apply rename" click in the Changes pane to reach disk (ADR
-  # 0114's two-gesture flow, reusing ADR 0113's `confirmDestructive` tier).
+  # BT-3278), as the `rename_class` facade op (the `rename-class` wire op,
+  # BT-5728) the MCP `rename_class` tool also sends: the names are op params.
+  # Memory-mutating only: this never flushes — the resulting `rename-class`
+  # entry needs its own confirmed "apply rename" click in the Changes pane to
+  # reach disk (ADR 0114's two-gesture flow, reusing ADR 0113's
+  # `confirmDestructive` tier).
   #
-  # `new_name` is validated locally against the same bare-PascalCase-identifier
-  # shape the New Class modal enforces (`@new_class_name_re`) before it is
-  # textually interpolated into the `evaluate` expression — this field is
-  # owner-typed but still raw client input reaching a raw Beamtalk expression,
-  # exactly the injection concern `flush_destructive/2`'s class-name check
-  # guards against.
+  # `new_name` is checked locally against the bare-PascalCase-identifier shape
+  # the New Class modal enforces (`@new_class_name_re`) so a typo gets an
+  # in-modal message before any round-trip.
   defp rename_class(socket, old_name, new_name) do
     cond do
       new_name == "" ->
@@ -577,7 +536,6 @@ defmodule BtAttachWeb.Live.ClassModals do
         )
 
       true ->
-        expr = "#{old_name} renameTo: ##{new_name}"
         pid = socket.assigns[:session_pid]
 
         if not is_pid(pid) do
@@ -587,29 +545,30 @@ defmodule BtAttachWeb.Live.ClassModals do
             rename_error: "not attached to workspace"
           )
         else
-          rename_class_eval(socket, old_name, new_name, expr, pid)
+          dispatch_rename_class(socket, old_name, new_name, pid)
         end
     end
   end
 
-  defp rename_class_eval(socket, old_name, new_name, expr, pid) do
+  defp dispatch_rename_class(socket, old_name, new_name, pid) do
     # BT-5189: the tab the user was on when they submitted. The success fold
     # only moves focus to the renamed class's definition when the user is
     # still there (or on a tab the rename closes) — never after they moved on.
     submitted_on = active_tab_id(socket)
 
-    Dock.eval_async(
+    Dock.dispatch_async(
       socket,
       pid,
-      expr,
+      :rename_class,
+      %{class: old_name, new_name: new_name},
       fn socket, result ->
         case result do
-          {:ok, _term, _output, _warnings} ->
+          {:ok, warnings} ->
             follow? = rename_follow?(socket, submitted_on, old_name)
 
             # The class's identity changed, so every tab keyed on the old name
             # (its own `:def` tab plus any open `:method` tabs) is stale — close
-            # them all, mirroring `remove_class_eval/4`'s tab-closing success
+            # them all, mirroring `remove_class/3`'s tab-closing success
             # path, then refresh the class tree (a new name to browse) and the
             # Changes pane (the new `rename-class` entry). `open_definition/2`
             # re-syncs the active-tab editor assigns (clearing `save_result`,
@@ -625,24 +584,20 @@ defmodule BtAttachWeb.Live.ClassModals do
               rename_open: false,
               rename_error: nil,
               save_result:
-                "Renamed #{old_name} to #{new_name} — not yet flushed to disk. Apply the rename from the Changes pane to finish.",
+                with_warnings(
+                  "Renamed #{old_name} to #{new_name} — not yet flushed to disk. Apply the rename from the Changes pane to finish.",
+                  warnings
+                ),
               save_error: nil,
               flush_result: nil,
               flush_error: nil
             )
 
-          {:error, _, _, _} = err ->
+          {:error, reason} ->
             assign(socket,
               rename_open: true,
               rename_new_name: new_name,
-              rename_error: FacadeError.render_eval_error(err)
-            )
-
-          {:error, _} = err ->
-            assign(socket,
-              rename_open: true,
-              rename_new_name: new_name,
-              rename_error: FacadeError.render_eval_error(err)
+              rename_error: FacadeError.render(reason)
             )
         end
       end,
@@ -702,19 +657,18 @@ defmodule BtAttachWeb.Live.ClassModals do
 
   # `Class renameSelector: #old to: #new` (or `Class class renameSelector: #old
   # to: #new` for a class-side tab) — `Behaviour>>renameSelector:to:` (ADR
-  # 0114 Phase 3, BT-3279), submitted through the same generic `evaluate` op
-  # the REPL `:rename-method` meta-command and the MCP `rename_method` tool
-  # use. Memory-mutating only, same two-gesture flow as `rename_class/3`
-  # above: reaching disk needs the Changes pane's "apply rename" click.
+  # 0114 Phase 3, BT-3279), as the `rename_method` facade op (the
+  # `rename-method` wire op, BT-5728) the MCP `rename_method` tool also sends.
+  # Memory-mutating only, same two-gesture flow as `rename_class/3` above:
+  # reaching disk needs the Changes pane's "apply rename" click.
   #
-  # `new_name` is only checked against `@selector_injection_re` (no
-  # whitespace/`#`/quotes/backslash) before interpolation — see that
-  # attribute's own comment for why this stops short of validating full
-  # selector syntax. A value that passes this check but isn't actually a
-  # well-formed selector, or collides with an already-defined local
-  # selector, is refused server-side by `renameSelector:to:` itself
-  # (mirroring `removeSelector:`'s existing error surface) and surfaces
-  # through `rename_method_eval/6`'s ordinary error branch.
+  # The new selector travels as an op param, so nothing here builds an
+  # expression from it or screens its characters. The rename itself does
+  # splice it into the class's source as the replacement selector text, so
+  # `renameSelector:to:` refuses (`invalid_argument`) anything the compiler's
+  # selector rule rejects before changing anything (BT-5728); that refusal,
+  # like a collision or a shape mismatch, is surfaced in the modal like any
+  # other error. The compiler stays the one judge of selector syntax.
   defp rename_method(socket, class, side, old_selector, new_name) do
     cond do
       new_name == "" ->
@@ -724,16 +678,8 @@ defmodule BtAttachWeb.Live.ClassModals do
           rename_error: "Enter a new selector."
         )
 
-      not Regex.match?(@selector_injection_re, new_name) ->
-        assign(socket,
-          rename_open: true,
-          rename_new_name: new_name,
-          rename_error: "Selector cannot contain spaces, #, quotes, or backslashes."
-        )
-
       true ->
         receiver = if side == "class", do: "#{class} class", else: class
-        expr = "#{receiver} renameSelector: ##{old_selector} to: ##{new_name}"
         pid = socket.assigns[:session_pid]
 
         if not is_pid(pid) do
@@ -743,21 +689,27 @@ defmodule BtAttachWeb.Live.ClassModals do
             rename_error: "not attached to workspace"
           )
         else
-          rename_method_eval(socket, class, side, receiver, old_selector, new_name, expr, pid)
+          dispatch_rename_method(socket, class, side, receiver, old_selector, new_name, pid)
         end
     end
   end
 
-  defp rename_method_eval(socket, class, side, receiver, old_selector, new_selector, expr, pid) do
-    Dock.eval_async(
+  defp dispatch_rename_method(socket, class, side, receiver, old_selector, new_selector, pid) do
+    Dock.dispatch_async(
       socket,
       pid,
-      expr,
+      :rename_method,
+      %{
+        class: class,
+        selector: old_selector,
+        new_selector: new_selector,
+        side: side_param(side)
+      },
       fn socket, result ->
         case result do
-          {:ok, _term, _output, _warnings} ->
+          {:ok, warnings} ->
             # The selector changed, so every tab keyed on the old selector is
-            # stale — close it, mirroring `remove_method_eval/6`'s tab-closing
+            # stale — close it, mirroring `remove_method/5`'s tab-closing
             # success path. BT-5189: matched by the method's identity, not by
             # "whichever tab is active when the result lands" — the user may
             # have moved to another tab while the rename was queued.
@@ -769,25 +721,21 @@ defmodule BtAttachWeb.Live.ClassModals do
               rename_open: false,
               rename_error: nil,
               save_result:
-                "Renamed #{receiver} #{old_selector} to #{new_selector} — not yet flushed to disk. Apply the rename from the Changes pane to finish.",
+                with_warnings(
+                  "Renamed #{receiver} #{old_selector} to #{new_selector} — not yet flushed to disk. Apply the rename from the Changes pane to finish.",
+                  warnings
+                ),
               save_error: nil,
               flush_result: nil,
               flush_error: nil
             )
             |> WorkspaceLive.assign_changes()
 
-          {:error, _, _, _} = err ->
+          {:error, reason} ->
             assign(socket,
               rename_open: true,
               rename_new_name: new_selector,
-              rename_error: FacadeError.render_eval_error(err)
-            )
-
-          {:error, _} = err ->
-            assign(socket,
-              rename_open: true,
-              rename_new_name: new_selector,
-              rename_error: FacadeError.render_eval_error(err)
+              rename_error: FacadeError.render(reason)
             )
         end
       end,
@@ -876,9 +824,8 @@ defmodule BtAttachWeb.Live.ClassModals do
   # Whether `name` is a bare PascalCase class-name identifier
   # (`^[A-Z][A-Za-z0-9_]*$`) — the shape the New Class modal enforces. Public:
   # `BtAttachWeb.Live.Dock`'s `flush_destructive/3` (BT-3295) validates a
-  # client-controlled `class` value against this same rule before
-  # interpolating it into a raw `evaluate` expression, so a crafted event
-  # can't inject arbitrary source.
+  # client-controlled `class` value against this same rule before sending it
+  # as a `flush` param.
   def valid_class_name?(name), do: Regex.match?(@new_class_name_re, name)
 
   defp validate_new_class_name(socket, name) do

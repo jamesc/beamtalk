@@ -65,6 +65,23 @@ defmodule BtAttach.Workspace do
   processes attached to the **same** workspace can never collide on epmd —
   an id-only seed would collide deterministically in exactly that scenario.
 
+  ## Short names over plain TCP only (BT-5729)
+
+  This front starts its own distribution with short names over plain TCP on
+  this host (`dist_start_options/0`), so it can only reach a node whose name
+  is `name@host` with a short host part. A node started with a long name
+  (`-name name@host.example.com` or `name@10.0.0.5`) cannot be reached that
+  way, and every `RELEASE_DISTRIBUTION=tls` release is such a node: its
+  `RELEASE_HOST` must be fully qualified or an IP address (ADR 0126 §9 item 2).
+  `connect/0` refuses such a target before starting distribution, with
+  `{:error, {:long_name_target, node}}` (`describe_connect_error/1` words it,
+  `readiness/0` reports it too), rather than failing the handshake later as a
+  misleading bad cookie. Attaching to a TLS node is not supported; use the
+  release's own `remote_console` there. The refusal applies only while this
+  front is not distributed yet or runs with short names: a front an operator
+  started with long names (`RELEASE_DISTRIBUTION=name`) can still reach a
+  long-named plain-TCP workspace, so it is not refused.
+
   ## Readiness handshake (ADR 0097 Implementation §1c)
 
   `readiness/0` is the RPC target behind the desktop-attach `GET /readiness`
@@ -114,6 +131,9 @@ defmodule BtAttach.Workspace do
   # unbounded call became a 60 s cut-off. Runs are off-process (`tests_running`).
   @rpc_test_run_timeout 600_000
 
+  # The ChangeLog author of the editor's saves, removals and renames.
+  @editor_author "liveview"
+
   @doc "The timeout (ms) an eval's workspace call waits."
   def rpc_eval_timeout, do: @rpc_eval_timeout
 
@@ -142,7 +162,10 @@ defmodule BtAttach.Workspace do
   Ensure this Phoenix node is distributed, shares the workspace cookie, and is
   connected to the workspace node. Idempotent — safe to call on every mount.
 
-  Returns `:ok`, or `{:error, :epmd_absent}` if this node could not even
+  Returns `:ok`, or `{:error, {:long_name_target, node}}` if the target node
+  has a long name and this front is not distributed yet or uses short names,
+  so cannot reach it, such as a `RELEASE_DISTRIBUTION=tls` release (BT-5729;
+  checked first, so nothing is started or sent), `{:error, :epmd_absent}` if this node could not even
   publish itself to the local epmd (ADR 0097 Implementation §1c),
   `{:error, {:cookie_unreadable, path, reason}}` if `BT_WORKSPACE_COOKIE_FILE`
   names a file that cannot be read or is empty (BT-5730), or
@@ -150,14 +173,55 @@ defmodule BtAttach.Workspace do
   the target workspace node didn't accept the connection.
   """
   def connect do
-    with :ok <- ensure_distributed(),
-         :ok <- set_cookie() do
-      case Node.connect(node_name()) do
-        true -> :ok
-        reason -> {:error, {:connect_failed, node_name(), reason}}
+    target = node_name()
+
+    if long_name_node?(target) and not long_names_self?() do
+      {:error, {:long_name_target, target}}
+    else
+      with :ok <- ensure_distributed(),
+           :ok <- set_cookie() do
+        case Node.connect(target) do
+          true -> :ok
+          reason -> {:error, {:connect_failed, target, reason}}
+        end
       end
     end
   end
+
+  @doc """
+  Whether `node`'s host part is a long name: fully qualified (it has a `.`,
+  which an IPv4 address also has) or an IPv6 address (it has a `:`). This
+  front, a short-names node, cannot connect to such a node, and every
+  `RELEASE_DISTRIBUTION=tls` release node is one (BT-5729).
+  """
+  @spec long_name_node?(node()) :: boolean()
+  def long_name_node?(node) when is_atom(node) do
+    case String.split(Atom.to_string(node), "@", parts: 2) do
+      [_name, host] -> String.contains?(host, [".", ":"])
+      _ -> false
+    end
+  end
+
+  # Whether this node already runs distribution with long names
+  # (`:net_kernel.longnames/0` is `true`; it is `false` for short names and
+  # `:ignored` when distribution is off, in which case `ensure_distributed/0`
+  # would start short names).
+  defp long_names_self?, do: Node.alive?() and :net_kernel.longnames() == true
+
+  @doc """
+  A sentence for the user explaining a `connect/0` error. The long-name case
+  says why the front cannot attach and what to do instead; others fall back
+  to `inspect/1` of the reason.
+  """
+  @spec describe_connect_error(term()) :: String.t()
+  def describe_connect_error({:long_name_target, node}) do
+    "#{node} uses a long node name (as every RELEASE_DISTRIBUTION=tls release does). " <>
+      "This attach front connects only with short names over plain TCP distribution " <>
+      "on this host, so it cannot attach to that node. Attach to a workspace on this " <>
+      "host, or use the release's own `remote_console` for a TLS-distributed node."
+  end
+
+  def describe_connect_error(reason), do: inspect(reason)
 
   @doc """
   Full connectivity check for the desktop-attach `/readiness` endpoint (ADR
@@ -172,6 +236,11 @@ defmodule BtAttach.Workspace do
     * `{:error, :cookie_unreadable}` — `BT_WORKSPACE_COOKIE_FILE` names a file
                                    this front cannot read, or an empty one
                                    (BT-5730); nothing was sent to the workspace.
+    * `{:error, {:long_name_target, node}}` — `BT_WORKSPACE_NODE` (`node`) has
+                                   a long name, such as a `RELEASE_DISTRIBUTION=tls`
+                                   release, which this short-names, plain-TCP
+                                   front cannot reach (BT-5729); nothing was
+                                   started or sent.
     * `{:error, :workspace_too_old}` — the workspace is running but predates the
                                     operation layer this front calls
                                     (`beamtalk_repl_ops:request/3` is `undef`, or
@@ -199,6 +268,9 @@ defmodule BtAttach.Workspace do
 
       {:error, {:cookie_unreadable, _path, _reason}} ->
         {:error, :cookie_unreadable}
+
+      {:error, {:long_name_target, _node}} = err ->
+        err
 
       {:error, {:connect_failed, node, false}} ->
         {:error, classify_unreachable(node)}
@@ -444,45 +516,34 @@ defmodule BtAttach.Workspace do
   Snapshot the live supervision tree (ADR 0092) as a list of node maps.
 
   `scope` is `"default"` (the workspace tree with runtime plumbing filtered — the
-  safe Read view) or `"system"` (everything, including runtime internals — the
-  privileged whole-node view; RBAC gates the `processes_system` op to Owners).
-  Surfaced through the shared eval seam so the structured node data is identical
-  to every other surface. Returns `{:ok, nodes}` (a list of node maps) or
-  `{:error, reason}`.
+  safe Read view, the `process-tree` operation) or `"system"` (everything,
+  including runtime internals — the privileged whole-node view, the
+  `process-tree-system` operation; RBAC gates the `processes_system` op to
+  Owners). The operations send `ProcessNavigation <scope> tree asDictionaries`
+  workspace-side (BT-5728), so the rows are the ones MCP's `supervision_tree`
+  shows; nothing is evaluated here. Returns `{:ok, rows}` (a list of
+  binary-keyed node maps) or `{:error, reason}`.
   """
-  @spec supervision_tree(pid(), String.t()) :: {:ok, term()} | {:error, term()}
-  def supervision_tree(session_pid, scope)
-      when is_pid(session_pid) and scope in ["default", "system"] do
-    expression = "ProcessNavigation #{scope} tree asDictionaries"
-
-    case eval(session_pid, expression) do
-      {:ok, value, _output, _warnings} -> {:ok, value}
-      {:error, reason, _output, _warnings} -> {:error, reason}
-    end
-  end
+  @spec supervision_tree(String.t()) :: {:ok, [map()]} | {:error, term()}
+  def supervision_tree("default"), do: rows_result(dispatch_browse("process-tree", %{}))
+  def supervision_tree("system"), do: rows_result(dispatch_browse("process-tree-system", %{}))
 
   @doc """
   Connected visible cluster nodes with shape-skew counts (ADR 0126 §8/§10,
-  BT-3605). Built from `Node connected` and `Node>>shapeSkew` (backed by
-  `beamtalk_node_monitor:skew_count/1`, BT-3633), reached through the
-  same eval seam as `supervision_tree/2` above, so the structured node/skew
-  data is identical to the REPL and MCP surfaces. Returns `{:ok, rows}` (a
-  list of `%{"name" => ..., "skewCount" => ...}` maps) or `{:error, reason}`.
+  BT-3605), through the `nodes` operation (BT-5728): `Node connected` with each
+  peer's `Node>>shapeSkew` (backed by `beamtalk_node_monitor:skew_count/1`,
+  BT-3633), the rows MCP's `nodes` tool shows. Returns `{:ok, rows}` (a list of
+  `%{"name" => ..., "skewCount" => ...}` maps) or `{:error, reason}`.
 
   Deliberately distinct from `actors/1` (not defined here — `Node current
   actors` stays local-node-only by design, see
   docs/development/surface-parity.md).
   """
-  @spec nodes(pid()) :: {:ok, term()} | {:error, term()}
-  def nodes(session_pid) when is_pid(session_pid) do
-    case eval(
-           session_pid,
-           "Node connected collect: [:n | \#{#name => n name, #skewCount => (n shapeSkew ifOk: [:c | c] ifError: [:e | 0])}]"
-         ) do
-      {:ok, value, _output, _warnings} -> {:ok, value}
-      {:error, reason, _output, _warnings} -> {:error, reason}
-    end
-  end
+  @spec nodes() :: {:ok, [map()]} | {:error, term()}
+  def nodes, do: rows_result(dispatch_browse("nodes", %{}))
+
+  defp rows_result({:value, rows}) when is_list(rows), do: {:ok, rows}
+  defp rows_result(other), do: edit_error(other)
 
   # ── browse-surface: the System Browser data source (ADR 0096, BT-2488) ──────
 
@@ -1995,6 +2056,92 @@ defmodule BtAttach.Workspace do
         {:error, {:unexpected_reply, other}}
     end
   end
+
+  # ── Structural refactors (BT-5728) ───────────────────────────────────────
+
+  @doc """
+  Remove a method from a class (`removeSelector:`, ADR 0112) through the
+  `remove-method` operation: `side` `"class"` removes the class-side method. The
+  names are params, never spliced into Beamtalk source; the workspace looks the
+  class up and runs the primitive `removeSelector:` runs, so the refusal
+  (`selector_not_found`, …) and the ChangeLog entry are the message's.
+
+  Returns `{:ok, warnings}` — `warnings` lists why the removal's ChangeLog entry
+  could not be recorded (empty when it was) — or `{:error, reason_term}`.
+  """
+  @spec remove_method(String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def remove_method(class, selector, side \\ "instance")
+      when is_binary(class) and is_binary(selector) and side in ["instance", "class"] do
+    refactor_result(
+      dispatch_browse("remove-method", %{
+        "class" => class,
+        "selector" => selector,
+        "side" => side,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Remove a class from memory (`removeFromSystem`, ADR 0113) through the
+  `remove-class` operation; its file is deleted by a later confirmed flush.
+  Returns as `remove_method/3` does.
+  """
+  @spec remove_class(String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def remove_class(class) when is_binary(class) do
+    refactor_result(
+      dispatch_browse("remove-class", %{
+        "class" => class,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Rename a class (`renameTo:`, ADR 0114) through the `rename-class` operation.
+  Returns as `remove_method/3` does.
+  """
+  @spec rename_class(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def rename_class(class, new_name) when is_binary(class) and is_binary(new_name) do
+    refactor_result(
+      dispatch_browse("rename-class", %{
+        "class" => class,
+        "new_name" => new_name,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  @doc """
+  Rename a method (`renameSelector:to:`, ADR 0114) through the `rename-method`
+  operation: `side` `"class"` renames the class-side method. Returns as
+  `remove_method/3` does.
+  """
+  @spec rename_method(String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def rename_method(class, selector, new_selector, side \\ "instance")
+      when is_binary(class) and is_binary(selector) and is_binary(new_selector) and
+             side in ["instance", "class"] do
+    refactor_result(
+      dispatch_browse("rename-method", %{
+        "class" => class,
+        "selector" => selector,
+        "new_selector" => new_selector,
+        "side" => side,
+        "author" => @editor_author,
+        "author_kind" => "human"
+      })
+    )
+  end
+
+  defp refactor_result({:value, %{} = value}),
+    do: {:ok, value |> Map.get("warnings", []) |> Enum.map(&to_string/1)}
+
+  defp refactor_result(other), do: edit_error(other)
 
   # The runtime accepts `:instance` / `:class` as well as the wire binaries.
   defp side_param(side) when is_nil(side), do: nil

@@ -28,27 +28,39 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
   # whole stub surface (AGENTS.md no-duplicate-implementations) — the same
   # pattern `MethodEditorTest`/`WorkspaceLivePanesTest` use.
 
-  # `eval` fails with the structured 4-tuple shape (`{:error, reason, output,
-  # warnings}`), distinct from a plain 2-tuple `{:error, reason}` —
-  # `remove_method_eval/6`/`remove_class_eval/4`/`rename_class_eval/4`/
-  # `rename_method_eval/6` render each through a different helper
-  # (`Workspace.render_error/1` vs `facade_error/1`).
-  defmodule Eval4TupleErrorClient do
+  # Every refactor op refuses (BT-5728): the workspace's structured error comes
+  # back as `{:error, reason}` and renders in the action's own status line.
+  defmodule RefactorErrorClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
 
-    def eval(_pid, _code),
-      do: {:error, :compile_failed, "output", [%{message: "a warning", hint: nil}]}
+    def remove_method(_class, _selector, _side), do: {:error, :selector_not_found}
+    def remove_class(_class), do: {:error, :selector_not_found}
+    def rename_class(_class, _new_name), do: {:error, :selector_not_found}
+    def rename_method(_class, _selector, _new_selector, _side), do: {:error, :selector_not_found}
   end
 
-  # `eval` fails with a plain 2-tuple (a down workspace, a malformed reply) —
-  # distinct from the 4-tuple structured-error shape above.
-  defmodule Eval2TupleErrorClient do
+  # A refactor op that went live but could not record its ChangeLog entry.
+  defmodule RefactorWarningClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
 
-    def eval(_pid, _code), do: {:error, :unreachable}
+    def remove_method(_class, _selector, _side), do: {:ok, ["not recorded"]}
   end
+
+  # The calls the stub recorded, oldest first.
+  defp calls, do: Enum.reverse(StubWorkspaceClient.calls())
+
+  # BT-5728: a removal or rename must not evaluate anything. Any `eval` fails
+  # the test; every other call is the stub's (which records it).
+  defmodule NoEvalClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def eval(_pid, code), do: raise("a removal or rename sent an eval: #{code}")
+  end
+
+  defp forbid_eval, do: Application.put_env(:bt_attach, :workspace_client, NoEvalClient)
 
   # `new_class/3` fails — `dispatch_new_class/5`'s error branch, kept
   # in-modal (never the method-editor's shared `save_error`).
@@ -373,6 +385,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
   describe "Remove Method (ADR 0112 Phase 4, BT-3189)" do
     test "removes the active method's selector and closes its tab" do
+      forbid_eval()
       tabs = [method_tab("method:Counter:instance:increment", "Counter", "increment")]
       socket = base_socket(%{tabs: tabs, active_tab: "method:Counter:instance:increment"})
 
@@ -380,6 +393,29 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
       assert socket.assigns.tabs == []
       assert socket.assigns.save_result =~ "Removed increment from Counter"
+      # BT-5728: the `remove-method` op with the names as params, not `eval`.
+      assert {:remove_method, "Counter", "increment", "instance"} in calls()
+    end
+
+    test "a class-side method tab removes the class-side method" do
+      forbid_eval()
+      tabs = [method_tab("method:Counter:class:make", "Counter", "make", side: "class")]
+      socket = base_socket(%{tabs: tabs, active_tab: "method:Counter:class:make"})
+
+      {:noreply, socket} = ClassModals.handle_event("remove_method", %{}, socket)
+
+      assert socket.assigns.save_result =~ "Removed make from Counter class"
+      assert {:remove_method, "Counter", "make", "class"} in calls()
+    end
+
+    test "a ChangeLog warning is shown beside the success" do
+      Application.put_env(:bt_attach, :workspace_client, RefactorWarningClient)
+      tabs = [method_tab("method:Counter:instance:increment", "Counter", "increment")]
+      socket = base_socket(%{tabs: tabs, active_tab: "method:Counter:instance:increment"})
+
+      {:noreply, socket} = ClassModals.handle_event("remove_method", %{}, socket)
+
+      assert socket.assigns.save_result =~ "Removed increment from Counter — not recorded"
     end
 
     test "a brand-new (unsaved) method tab has nothing to remove" do
@@ -409,6 +445,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
   describe "Remove Class (ADR 0113 Phase 4, BT-3210)" do
     test "removes the active class-definition tab's class and closes it" do
+      forbid_eval()
       tabs = [def_tab("def:Counter", "Counter")]
       socket = base_socket(%{tabs: tabs, active_tab: "def:Counter"})
 
@@ -416,6 +453,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
       assert socket.assigns.tabs == []
       assert socket.assigns.save_result =~ "Removed Counter from memory"
+      assert {:remove_class, "Counter"} in calls()
     end
 
     test "a crafted event against a non-def tab is a graceful no-op" do
@@ -529,6 +567,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
     end
 
     test "a valid class rename closes the modal and reports success" do
+      forbid_eval()
       tabs = [def_tab("def:Counter", "Counter")]
 
       socket =
@@ -551,6 +590,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       # tab opened in its place.
       assert socket.assigns.active_tab == "def:Accumulator"
       assert socket.assigns.selected_class == "Accumulator"
+      assert {:rename_class, "Counter", "Accumulator"} in calls()
     end
 
     test "an empty new selector is rejected for a method rename" do
@@ -569,27 +609,52 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       assert socket.assigns.rename_error == "Enter a new selector."
     end
 
-    test "a new selector containing an injection-shaped character is rejected" do
+    # BT-5728: the new selector is an op param, not text spliced after `#` in an
+    # `eval` expression, so it is not screened by a character denylist. `\\` is
+    # a binary selector character the old denylist refused outright; and text
+    # that would have been a second statement is only ever a name.
+    test "a new selector reaches the rename op as a value, unscreened" do
+      forbid_eval()
+
+      for new_name <- ["\\", "increment to: #evil"] do
+        socket =
+          base_socket(%{
+            rename_open: true,
+            rename_kind: :method,
+            rename_class: "Counter",
+            rename_side: "instance",
+            rename_old_selector: "-"
+          })
+
+        {:noreply, socket} =
+          ClassModals.handle_event("rename_submit", %{"new_name" => new_name}, socket)
+
+        assert socket.assigns.rename_error == nil
+        assert {:rename_method, "Counter", "-", new_name, "instance"} in calls()
+      end
+    end
+
+    test "a class-side method rename sends side class" do
+      forbid_eval()
+
       socket =
         base_socket(%{
           rename_open: true,
           rename_kind: :method,
           rename_class: "Counter",
-          rename_side: "instance",
-          rename_old_selector: "increment"
+          rename_side: "class",
+          rename_old_selector: "make"
         })
 
       {:noreply, socket} =
-        ClassModals.handle_event(
-          "rename_submit",
-          %{"new_name" => "increment to: #evil"},
-          socket
-        )
+        ClassModals.handle_event("rename_submit", %{"new_name" => "build"}, socket)
 
-      assert socket.assigns.rename_error =~ "cannot contain spaces"
+      assert socket.assigns.save_result =~ "Renamed Counter class make to build"
+      assert {:rename_method, "Counter", "make", "build", "class"} in calls()
     end
 
     test "a valid method rename closes the modal, closes the stale tab, and reports success" do
+      forbid_eval()
       tabs = [method_tab("method:Counter:instance:increment", "Counter", "increment")]
 
       socket =
@@ -660,8 +725,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
   # e.g. `MethodEditor`'s `save_method`), so a non-owner role never reaches
   # `Facade.dispatch/3` here at all — an RBAC-denial trick can't reach these
   # branches. Instead each one is driven by a genuine dispatch failure: no
-  # session pid, or a one-off workspace client answering a structured 4-tuple
-  # or plain 2-tuple eval error.
+  # session pid, or a one-off workspace client whose op refuses (BT-5728).
   describe "Remove Method dispatch error branches" do
     test "reports 'not attached to workspace' when there is no session pid" do
       tabs = [method_tab("method:Counter:instance:increment", "Counter", "increment")]
@@ -678,24 +742,14 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       assert socket.assigns.save_error == "not attached to workspace"
     end
 
-    test "renders Workspace.render_error/1 on a structured 4-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval4TupleErrorClient)
+    test "renders the op's structured error" do
+      Application.put_env(:bt_attach, :workspace_client, RefactorErrorClient)
       tabs = [method_tab("method:Counter:instance:increment", "Counter", "increment")]
       socket = base_socket(%{tabs: tabs, active_tab: "method:Counter:instance:increment"})
 
       {:noreply, socket} = ClassModals.handle_event("remove_method", %{}, socket)
 
-      assert socket.assigns.save_error == StubWorkspaceClient.render_error(:compile_failed)
-    end
-
-    test "renders the facade error on a plain 2-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval2TupleErrorClient)
-      tabs = [method_tab("method:Counter:instance:increment", "Counter", "increment")]
-      socket = base_socket(%{tabs: tabs, active_tab: "method:Counter:instance:increment"})
-
-      {:noreply, socket} = ClassModals.handle_event("remove_method", %{}, socket)
-
-      assert socket.assigns.save_error == BtAttach.Workspace.render_error(:unreachable)
+      assert socket.assigns.save_error == BtAttach.Workspace.render_error(:selector_not_found)
     end
   end
 
@@ -709,24 +763,14 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       assert socket.assigns.save_error == "not attached to workspace"
     end
 
-    test "renders Workspace.render_error/1 on a structured 4-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval4TupleErrorClient)
+    test "renders the op's structured error" do
+      Application.put_env(:bt_attach, :workspace_client, RefactorErrorClient)
       tabs = [def_tab("def:Counter", "Counter")]
       socket = base_socket(%{tabs: tabs, active_tab: "def:Counter"})
 
       {:noreply, socket} = ClassModals.handle_event("remove_class", %{}, socket)
 
-      assert socket.assigns.save_error == StubWorkspaceClient.render_error(:compile_failed)
-    end
-
-    test "renders the facade error on a plain 2-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval2TupleErrorClient)
-      tabs = [def_tab("def:Counter", "Counter")]
-      socket = base_socket(%{tabs: tabs, active_tab: "def:Counter"})
-
-      {:noreply, socket} = ClassModals.handle_event("remove_class", %{}, socket)
-
-      assert socket.assigns.save_error == BtAttach.Workspace.render_error(:unreachable)
+      assert socket.assigns.save_error == BtAttach.Workspace.render_error(:selector_not_found)
     end
   end
 
@@ -770,8 +814,8 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       assert socket.assigns.selected_class == "SomethingElse"
     end
 
-    test "renders Workspace.render_error/1 on a structured 4-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval4TupleErrorClient)
+    test "renders the op's structured error" do
+      Application.put_env(:bt_attach, :workspace_client, RefactorErrorClient)
 
       socket =
         base_socket(%{rename_open: true, rename_kind: :class, rename_class: "Counter"})
@@ -780,20 +824,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
         ClassModals.handle_event("rename_submit", %{"new_name" => "Accumulator"}, socket)
 
       assert socket.assigns.rename_open == true
-      assert socket.assigns.rename_error == StubWorkspaceClient.render_error(:compile_failed)
-    end
-
-    test "renders the facade error on a plain 2-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval2TupleErrorClient)
-
-      socket =
-        base_socket(%{rename_open: true, rename_kind: :class, rename_class: "Counter"})
-
-      {:noreply, socket} =
-        ClassModals.handle_event("rename_submit", %{"new_name" => "Accumulator"}, socket)
-
-      assert socket.assigns.rename_open == true
-      assert socket.assigns.rename_error == BtAttach.Workspace.render_error(:unreachable)
+      assert socket.assigns.rename_error == BtAttach.Workspace.render_error(:selector_not_found)
     end
   end
 
@@ -816,8 +847,8 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
       assert socket.assigns.rename_error == "not attached to workspace"
     end
 
-    test "renders Workspace.render_error/1 on a structured 4-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval4TupleErrorClient)
+    test "renders the op's structured error" do
+      Application.put_env(:bt_attach, :workspace_client, RefactorErrorClient)
 
       socket =
         base_socket(%{
@@ -832,26 +863,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
         ClassModals.handle_event("rename_submit", %{"new_name" => "incrementBy"}, socket)
 
       assert socket.assigns.rename_open == true
-      assert socket.assigns.rename_error == StubWorkspaceClient.render_error(:compile_failed)
-    end
-
-    test "renders the facade error on a plain 2-tuple eval error" do
-      Application.put_env(:bt_attach, :workspace_client, Eval2TupleErrorClient)
-
-      socket =
-        base_socket(%{
-          rename_open: true,
-          rename_kind: :method,
-          rename_class: "Counter",
-          rename_side: "instance",
-          rename_old_selector: "increment"
-        })
-
-      {:noreply, socket} =
-        ClassModals.handle_event("rename_submit", %{"new_name" => "incrementBy"}, socket)
-
-      assert socket.assigns.rename_open == true
-      assert socket.assigns.rename_error == BtAttach.Workspace.render_error(:unreachable)
+      assert socket.assigns.rename_error == BtAttach.Workspace.render_error(:selector_not_found)
     end
 
     test "a successful rename with no active tab leaves the (empty) tab strip untouched" do
@@ -987,7 +999,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
       job = queued_job(socket)
       socket = assign_assigns(socket, active_tab: other.id)
-      socket = job.fold.(socket, {:ok, nil, "", []})
+      socket = job.fold.(socket, {:ok, []})
 
       assert socket.assigns.active_tab == other.id
       refute Enum.any?(socket.assigns.tabs, &(&1.id == "def:Counter"))
@@ -1013,7 +1025,7 @@ defmodule BtAttachWeb.Live.ClassModalsTest do
 
       job = queued_job(socket)
       socket = assign_assigns(socket, active_tab: other.id)
-      socket = job.fold.(socket, {:ok, nil, "", []})
+      socket = job.fold.(socket, {:ok, []})
 
       assert Enum.map(socket.assigns.tabs, & &1.id) == [other.id]
     end

@@ -38,6 +38,7 @@ xref/registry state.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %%====================================================================
 %% Shared harness (mirrors beamtalk_behaviour_intrinsics_rename_to_tests.erl)
@@ -769,3 +770,67 @@ start_changelog(Fixture) ->
 
 stop_changelog(#{changelog_ws := Ws}) ->
     beamtalk_test_fs:stop_changelog_workspace(Ws).
+
+%%====================================================================
+%% Resolver miss on the definition (BT-5728 review): when the compiler's
+%% definition resolver answers `ambiguous`, `class_not_found` or
+%% `selector_not_found`, the rename
+%% must be refused before anything changes. Continuing without the
+%% definition site would rewrite the self/super sends to the new selector
+%% while the definition keeps the old one, so every rewritten send would
+%% raise `does_not_understand`.
+%%====================================================================
+
+resolver_miss_source() ->
+    <<
+        "Value subclass: Bt5728ResolverMissClass\n"
+        "  ping -> String => \"pong\"\n"
+        "  callPing -> String => self ping"
+    >>.
+
+rename_selector_refuses_resolver_miss_test_() ->
+    {setup, fun setup_resolver_miss/0, fun teardown_resolver_miss/1,
+        fun rename_selector_refuses_resolver_miss/1}.
+
+setup_resolver_miss() ->
+    Fixture = start_fixture("bt5728-resolver-miss", [
+        {"bt5728_resolver_miss_class.bt", resolver_miss_source()}
+    ]),
+    meck:new(beamtalk_compiler, [passthrough]),
+    Fixture.
+
+teardown_resolver_miss(_Fixture) ->
+    meck:unload(beamtalk_compiler),
+    stop_classes(['Bt5728ResolverMissClass']),
+    stop_meta().
+
+rename_selector_refuses_resolver_miss(_Fixture) ->
+    Class = class_object('Bt5728ResolverMissClass'),
+    Before = tracked_source(<<"Bt5728ResolverMissClass">>),
+    Refused = fun(Reason) ->
+        meck:expect(
+            beamtalk_compiler,
+            find_definition_selector_spans,
+            fun(_Source, _Class, _Old, _New, _Side) ->
+                {error, Reason, <<"stubbed resolver miss">>}
+            end
+        ),
+        ?assertBtError(
+            runtime_error,
+            beamtalk_selector_refactor:classRenameSelector(Class, ping, pong2)
+        ),
+        %% Nothing changed: the old selector still answers, the new one is
+        %% not defined, and the tracked source is untouched.
+        ?assertMatch(
+            {ok, {beamtalk_string, <<"pong">>}, _, _, _},
+            beamtalk_repl_eval:do_eval(
+                "Bt5728ResolverMissClass new callPing", beamtalk_repl_state:new(undefined, 0)
+            )
+        ),
+        ?assertEqual(Before, tracked_source(<<"Bt5728ResolverMissClass">>))
+    end,
+    [
+        ?_test(Refused(ambiguous)),
+        ?_test(Refused(class_not_found)),
+        ?_test(Refused(selector_not_found))
+    ].

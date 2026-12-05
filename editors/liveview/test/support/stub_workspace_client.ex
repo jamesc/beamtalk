@@ -1544,11 +1544,29 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Supervision tree ─────────────────────────────────────────────────────
 
-  def supervision_tree(_pid, _scope), do: {:ok, []}
+  # BT-5728: recorded, so a test can prove the facade reached the operation.
+  def supervision_tree(scope), do: record({:supervision_tree, scope}) && {:ok, []}
 
   # ── Cluster nodes (ADR 0126 §8/§10, BT-3605) ────────────────────────────
 
-  def nodes(_pid), do: {:ok, []}
+  def nodes, do: record({:nodes}) && {:ok, []}
+
+  # ── Structural refactors (BT-5728) ───────────────────────────────────────
+  #
+  # Each records its structured params (so a test can prove a removal or rename
+  # reached its op with the names as values, never an `eval`) and answers a
+  # clean success (no ChangeLog warnings).
+
+  def remove_method(class, selector, side),
+    do: record({:remove_method, class, selector, side}) && {:ok, []}
+
+  def remove_class(class), do: record({:remove_class, class}) && {:ok, []}
+
+  def rename_class(class, new_name),
+    do: record({:rename_class, class, new_name}) && {:ok, []}
+
+  def rename_method(class, selector, new_selector, side),
+    do: record({:rename_method, class, selector, new_selector, side}) && {:ok, []}
 
   # BT-3303: a live actor's pid-stats snapshot, keyed by class (mirroring
   # `inspect_value/1` above) so a test can seed real chip values instead of the

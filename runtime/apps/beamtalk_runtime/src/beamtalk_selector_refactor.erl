@@ -30,9 +30,13 @@ workspace layer dynamically (see that module's moduledoc).
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+-define(SELECTOR_HINT, <<"Pass a unary (name), keyword (at:put:) or binary (+) selector.">>).
+
 -export([
     classRenameSelector/3,
-    classRenameSelectorIfAbsent/4
+    classRenameSelectorIfAbsent/4,
+    %% Shared with the workspace `rename-method` op (BT-5728).
+    ensure_valid_new_selector/2
 ]).
 
 -doc """
@@ -396,12 +400,13 @@ was just confirmed to exist locally is a reliable, cheap signal that
 `NewSelector` has a different shape/arity than `OldSelector` (see that
 function's own "skip, don't panic" contract) — this is surfaced as a hard
 `selector_shape_mismatch` refusal rather than silently proceeding with a
-half-renamed definition. A genuine resolution FAILURE (`class_not_found` /
+half-renamed definition. A resolution FAILURE (`class_not_found` /
 `selector_not_found` / `ambiguous` against the tracked source — e.g. stale
-source after an unsynced live patch) is instead treated as the same
-accepted completeness gap `classRenameTo/2`'s own `definition_rewrite_site/3`
-already documents: degrade to "no definition site" rather than blocking
-the whole rename.
+source after an unsynced live patch), a compiler that cannot answer, or no
+compiler at all is refused the same way (BT-5728): continuing without the
+definition site would rewrite the self/super sends to `NewSelector` while
+the definition keeps `OldSelector`, so every rewritten send would raise
+`does_not_understand`. Nothing has changed when it refuses.
 """.
 -spec discover_rename_selector_sites(
     atom(), binary(), instance | class, atom(), binary(), atom(), binary()
@@ -587,6 +592,14 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
             of
                 {ok, []} ->
                     {error, selector_shape_mismatch};
+                {error, invalid_selector, Message} ->
+                    %% BT-5728: the new selector is spliced into source as the
+                    %% replacement text, so one that is not a selector (by the
+                    %% compiler's one rule) is refused, never degraded to "no
+                    %% definition site". Nothing has changed yet.
+                    beamtalk_error:raise(
+                        invalid_selector_error(binary_to_existing_atom(ClassNameBin, utf8), Message)
+                    );
                 {ok, Spans} ->
                     SourceFile = beamtalk_class_refactor:class_source_file_for(ClassNameBin),
                     {ok, [
@@ -598,18 +611,82 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                         }
                      || #{start := S, 'end' := E, new_text := NewText} <- Spans
                     ]};
-                {error, _Reason} ->
-                    %% Resolver couldn't locate the definition against
-                    %% currently-tracked source (e.g. stale/unsynced live
-                    %% patch) — accepted completeness gap, same category
-                    %% `classRenameTo/2`'s `definition_rewrite_site/3`
-                    %% already documents; degrade rather than block.
-                    {ok, []}
+                {error, workspace_unavailable} ->
+                    %% No compiler at all: the definition cannot be resolved,
+                    %% so refuse as the no-workspace case. Degrading would
+                    %% rename the sends but not the definition.
+                    beamtalk_capability:raise_no_workspace(
+                        'renameSelector:to:', binary_to_existing_atom(ClassNameBin, utf8)
+                    );
+                {error, Reason, Message} ->
+                    %% The resolver missed the definition (`class_not_found`,
+                    %% `selector_not_found`, `ambiguous`) or the compiler could
+                    %% not answer (timeout, port down, a bad argument).
+                    %% Degrading would rename the self/super sends but not the
+                    %% definition, so every rewritten send would raise
+                    %% `does_not_understand`: refuse; nothing has changed.
+                    beamtalk_error:raise(
+                        beamtalk_error:with_message(
+                            beamtalk_error:new(
+                                runtime_error,
+                                binary_to_existing_atom(ClassNameBin, utf8),
+                                'renameSelector:to:'
+                            ),
+                            iolist_to_binary([
+                                <<"Cannot rename: the method definition could not be resolved (">>,
+                                atom_to_binary(Reason, utf8),
+                                <<"): ">>,
+                                Message
+                            ])
+                        )
+                    )
             end
     end.
 
+-doc """
+Refuse `NewSelector` unless it is a rename's new selector, by the compiler's
+one rule (`beamtalk_compiler:validate_selector/1`, the rule the selector
+resolvers refuse by) — BT-5728. The workspace `rename-method` op calls this
+with the selector as a binary, before making its atom, so a selector that
+fails this check creates no atom; `renameSelector:to:` itself is still checked by the
+resolvers. If the compiler cannot answer, the rename is refused; with no
+compiler at all, that is the no-workspace refusal. Unlike the class-name
+check (`beamtalk_class_refactor:is_valid_class_name/1`), this one stays on the
+port: the rule needs the lexer, and the rename it guards needs the compiler
+for its source rewrite anyway.
+""".
+-spec ensure_valid_new_selector(atom(), atom() | binary()) -> ok.
+ensure_valid_new_selector(ClassName, NewSelector) ->
+    Result =
+        try
+            erlang:apply(beamtalk_compiler, validate_selector, [NewSelector])
+        catch
+            error:undef -> beamtalk_capability:raise_no_workspace('renameSelector:to:', ClassName)
+        end,
+    case Result of
+        ok ->
+            ok;
+        {error, invalid_selector, Message} ->
+            beamtalk_error:raise(invalid_selector_error(ClassName, Message));
+        {error, _Reason, Message} ->
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    beamtalk_error:new(runtime_error, ClassName, 'renameSelector:to:'),
+                    iolist_to_binary([
+                        <<"Cannot rename: the new selector could not be checked: ">>, Message
+                    ])
+                )
+            )
+    end.
+
+-spec invalid_selector_error(atom(), binary()) -> #beamtalk_error{}.
+invalid_selector_error(ClassName, Message) ->
+    beamtalk_refactor_support:invalid_new_name_error(
+        ClassName, 'renameSelector:to:', Message, ?SELECTOR_HINT
+    ).
+
 -spec definition_selector_span_call(binary(), binary(), binary(), binary(), instance | class) ->
-    {ok, [map()]} | {error, term()}.
+    {ok, [map()]} | {error, term()} | {error, atom(), binary()}.
 definition_selector_span_call(Source, ClassNameBin, OldSelectorBin, NewSelectorBin, Side) ->
     try
         erlang:apply(beamtalk_compiler, find_definition_selector_spans, [

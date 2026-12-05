@@ -24,6 +24,51 @@ async fn evaluate_returns_value_and_output() {
     assert!(text.contains("Output: hi"), "expected output in {text:?}");
 }
 
+/// BT-5780: code over the workspace's frame limit is refused before it is
+/// sent, with an error that names the limit; the connection stays usable.
+#[tokio::test]
+async fn evaluate_over_the_frame_limit_is_refused_with_the_limit() {
+    use beamtalk_repl_protocol::frame_limit::MAX_REQUEST_FRAME_BYTES;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let largest_eval = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&largest_eval);
+    let (_fake, mcp) = fake_mcp(Box::new(move |req| {
+        let code = req.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        seen.fetch_max(code.len(), Ordering::SeqCst);
+        serde_json::json!({"value": "2"})
+    }))
+    .await;
+    let err = mcp
+        .evaluate(Parameters(EvaluateParams {
+            code: "x".repeat(MAX_REQUEST_FRAME_BYTES + 1),
+            trace: None,
+            timeout_secs: None,
+        }))
+        .await
+        .expect_err("an over-limit request is an error");
+    assert!(err.message.contains("too large"), "{err:?}");
+    assert!(
+        err.message.contains(&MAX_REQUEST_FRAME_BYTES.to_string()),
+        "the error names the limit: {err:?}"
+    );
+    assert!(!err.message.contains("connection closed"), "{err:?}");
+    assert!(
+        largest_eval.load(Ordering::SeqCst) < MAX_REQUEST_FRAME_BYTES,
+        "nothing over the limit reached the workspace"
+    );
+
+    let result = mcp
+        .evaluate(Parameters(EvaluateParams {
+            code: "1 + 1".to_string(),
+            trace: None,
+            timeout_secs: None,
+        }))
+        .await
+        .expect("the connection is still usable");
+    assert!(call_text(&result).contains('2'));
+}
+
 #[tokio::test]
 async fn evaluate_renders_warning_with_its_hint() {
     // BT-4449: `warnings` stays message strings; the hint arrives in
@@ -426,26 +471,50 @@ async fn list_actors_error() {
 
 // --- supervision_tree ---
 
+/// BT-5728: the snapshot is the `process-tree` operation, answered as JSON
+/// rows; nothing is evaluated.
 #[tokio::test]
 async fn supervision_tree_default_scope() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("#()"))).await;
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "process-tree"}),
+        serde_json::json!({"value": [{"pid": "<0.1.0>", "kind": "beamtalkSupervisor"}]}),
+    ))
+    .await;
     let result = mcp
         .supervision_tree(Parameters(SupervisionTreeParams { scope: None }))
         .await
         .unwrap();
-    assert_eq!(result.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("\"pid\": \"<0.1.0>\""));
 }
 
 #[tokio::test]
 async fn supervision_tree_system_scope() {
-    let (_fake, mcp) = fake_mcp(respond_value(serde_json::json!("#()"))).await;
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "process-tree-system"}),
+        serde_json::json!({"value": []}),
+    ))
+    .await;
     let result = mcp
         .supervision_tree(Parameters(SupervisionTreeParams {
             scope: Some("system".to_string()),
         }))
         .await
         .unwrap();
-    assert_eq!(result.is_error, Some(false));
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+}
+
+/// BT-5728: the node list is the `nodes` operation; nothing is evaluated.
+#[tokio::test]
+async fn nodes_dispatches_the_nodes_op() {
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({"op": "nodes"}),
+        serde_json::json!({"value": [{"name": "peer@host", "skewCount": 2}]}),
+    ))
+    .await;
+    let result = mcp.nodes().await.unwrap();
+    assert_eq!(result.is_error, Some(false), "{}", call_text(&result));
+    assert!(call_text(&result).contains("peer@host"));
 }
 
 #[tokio::test]
