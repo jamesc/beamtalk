@@ -1044,38 +1044,43 @@ mod tests {
             );
         }
 
+        /// BT-5802: `:remove-method` sends the `remove-method` op with the
+        /// names as params, not an `eval` of spliced source. The fake answers
+        /// every request (an error for anything else) so a wrong op fails
+        /// the assertion instead of leaving the client waiting.
         #[test]
-        fn remove_method_command_evaluates_remove_selector_send() {
+        fn remove_method_command_sends_the_remove_method_op() {
             // Content checks must happen on the main test thread: the handler
             // below runs on a background thread that `spawn_auth_ok_server`
             // never joins, so an `assert!` inside it would be silently
             // swallowed on failure instead of failing the test.
-            let received_code = Arc::new(Mutex::new(None));
-            let received_code_writer = Arc::clone(&received_code);
+            let received = Arc::new(Mutex::new(Vec::new()));
+            let received_writer = Arc::clone(&received);
             let port = spawn_auth_ok_server(move |req, ws| {
-                if req.get("op").and_then(|v| v.as_str()) == Some("eval") {
-                    let code = req
-                        .get("code")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_string();
-                    *received_code_writer.lock().unwrap() = Some(code);
-                    let _ = ws.send(Message::Text(
-                        serde_json::json!({"status": ["done"]}).to_string().into(),
-                    ));
-                }
+                let reply = if req.get("op").and_then(|v| v.as_str()) == Some("remove-method") {
+                    serde_json::json!({
+                        "status": ["done"],
+                        "value": {"class": "Counter", "selector": "increment", "side": "instance"}
+                    })
+                } else {
+                    serde_json::json!({"status": ["done", "error"], "error": "unexpected op"})
+                };
+                received_writer.lock().unwrap().push(req);
+                let _ = ws.send(Message::Text(reply.to_string().into()));
             });
             let mut client = connect_to(port);
             assert_eq!(
-                handle_repl_command(":remove-method Counter increment", &mut client),
+                handle_repl_command(":remove-method Counter #increment", &mut client),
                 CommandResult::Handled
             );
-            let code = received_code.lock().unwrap().clone();
-            let code = code.expect("eval op should have been sent to the server");
-            assert!(
-                code.contains("Counter") && code.contains("increment"),
-                "unexpected eval code: {code}"
-            );
+            let received = received.lock().unwrap().clone();
+            assert_eq!(received.len(), 1, "one request: {received:?}");
+            let req = &received[0];
+            assert_eq!(req["op"], "remove-method");
+            assert_eq!(req["class"], "Counter");
+            assert_eq!(req["selector"], "increment");
+            assert!(req.get("code").is_none(), "no eval source: {req}");
+            assert!(req.get("author").is_none(), "the REPL's own author: {req}");
         }
 
         #[test]
