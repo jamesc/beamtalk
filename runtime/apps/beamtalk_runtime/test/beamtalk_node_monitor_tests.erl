@@ -690,6 +690,23 @@ exhausted_ask_does_not_postpone_a_waiting_retry_test() ->
     ?assertEqual(#{'Bt5818X' => {Due, {1, removed}}}, entry_field(?GHOST, retry, S3)),
     cancel_timers(S3).
 
+%% BT-5823: a class change folds the class's waiting retry into the pending
+%% ask (keeping its `removed` mark) and takes it out of `retry`, so the retry
+%% timer does not start one more round for a class the next round re-reads.
+class_change_takes_folded_retry_out_of_retry_test() ->
+    S1 = connected(?GHOST),
+    S2 = with_entry(
+        ?GHOST,
+        fun(E) ->
+            E#{retry := #{'Bt5823X' => {past(), {1, removed}}, 'Bt5823Other' => {past(), {1, loaded}}}}
+        end,
+        S1
+    ),
+    S3 = beamtalk_node_monitor:note_class_change('Bt5823X', loaded, [?GHOST], S2),
+    ?assertMatch(#{'Bt5823X' := {_Fresh, removed}}, entry_field(?GHOST, pending, S3)),
+    ?assertEqual(['Bt5823Other'], maps:keys(entry_field(?GHOST, retry, S3))),
+    cancel_timers(S3).
+
 %% The retry timer `TRef`'s message, once it fires on this (test) process.
 receive_retry_timer(TRef) ->
     receive

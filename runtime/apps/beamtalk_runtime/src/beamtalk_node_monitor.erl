@@ -215,7 +215,8 @@ is never refused.
     peer_entry/2,
     should_announce/3,
     initial_state/0,
-    new_stamp/0
+    new_stamp/0,
+    note_class_change/4
 ]).
 -endif.
 %% gen_server callbacks
@@ -1014,11 +1015,18 @@ that the class is to be re-checked, with a fresh retry budget; the round
 re-reads every class, so events that arrive out of order cannot leave a
 stale verdict. `Origin` only marks that a removal was seen (see
 `reload_ask()`), and a `removed` mark, whether pending or waiting for a
-retry, is kept (`merge_ask/2`).
+retry, is kept (`merge_ask/2`). A waiting retry folded into the pending
+ask leaves `retry` (BT-5823): the next round re-reads the class, so the
+retry would only start one more, unneeded round.
 """.
 -spec note_class_change(atom(), loaded | removed, #state{}) -> #state{}.
-note_class_change(ClassName, Origin, #state{skew = Skew} = State) ->
-    Connected = nodes(),
+note_class_change(ClassName, Origin, State) ->
+    note_class_change(ClassName, Origin, nodes(), State).
+
+%% `note_class_change/3` with the connected peers given, so a test can note
+%% a change for a peer without connecting one (BT-5823).
+-spec note_class_change(atom(), loaded | removed, [node()], #state{}) -> #state{}.
+note_class_change(ClassName, Origin, Connected, #state{skew = Skew} = State) ->
     case [Peer || Peer := _ <- Skew, lists:member(Peer, Connected)] of
         [] ->
             State;
@@ -1034,7 +1042,12 @@ note_class_change(ClassName, Origin, #state{skew = Skew} = State) ->
                         [A || #{ClassName := A} <- [Pending]] ++
                             [A || #{ClassName := {_Due, A}} <- [Retry]]
                     ),
-                    Acc#{Peer := Entry#{pending := Pending#{ClassName => Ask}}}
+                    Acc#{
+                        Peer := Entry#{
+                            pending := Pending#{ClassName => Ask},
+                            retry := maps:remove(ClassName, Retry)
+                        }
+                    }
                 end,
                 Skew,
                 Peers
