@@ -178,11 +178,12 @@ with_module_classes_locked(ClassNames, Fun, OnBusy) ->
 `with_module_classes_locked/3` for an edit whose classes depend on state the
 locks protect (BT-5798): `Discover()` answers `{ClassNames, Payload}`, and is
 read before the locks and again under them
-(`beamtalk_workspace_class_lock:with_discovered/2`), so the edit runs as
+(`beamtalk_workspace_class_lock:with_discovered_payload/2`), so the edit runs as
 `Fun(Payload)` on what it found while holding the locks, never on a stale
-first read. A dynamic class's rename finds its reference sites so: a class
-that gains a reference to it while the rename waits for its locks is locked
-and rewritten too.
+first read. Every class and selector rename, and the revert of each, finds
+its rewrite sites so (BT-5798, BT-5824): a class that gains a reference while
+a rename waits for its locks is locked and rewritten too, and an edit that
+lands while a revert waits is seen by its drift check.
 
 A class named by the last `Discover()`, or another class of its module, whose
 lock is not held (it appeared after the lock set settled, or the caller
@@ -196,20 +197,14 @@ taken in order, with `OnBusy(class_busy_error(Key))`, before `Fun` runs.
 with_discovered_module_classes_locked(Discover, Fun, OnBusy) ->
     answer_lock_refusal(
         fun(Locked) ->
-            beamtalk_workspace_class_lock:with_discovered(
+            beamtalk_workspace_class_lock:with_discovered_payload(
                 fun() ->
-                    {ClassNames, _Payload} = Discover(),
-                    lists:flatmap(fun module_class_keys/1, ClassNames)
-                end,
-                fun(Held) ->
                     {ClassNames, Payload} = Discover(),
-                    case
-                        [
-                            Key
-                         || Key <- lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
-                            not lists:member(Key, Held)
-                        ]
-                    of
+                    Keys = lists:usort(lists:flatmap(fun module_class_keys/1, ClassNames)),
+                    {Keys, {Keys, Payload}}
+                end,
+                fun(Held, {Keys, Payload}) ->
+                    case [Key || Key <- Keys, not lists:member(Key, Held)] of
                         [] -> Locked(Payload);
                         [Key | _] -> erlang:error({class_lock_busy, Key})
                     end
