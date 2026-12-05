@@ -659,4 +659,3 @@ session_author_meta_is_bounded() ->
 session_meta(Session) ->
     {ok, _Id, Meta} = beamtalk_repl_shell:get_session_meta(Session),
     {ok, Meta}.
-
