@@ -684,8 +684,10 @@ pub(crate) fn record_native_outputs(sidecar_dir: &Utf8Path, apps: &[NativeApp]) 
 /// produced the last time it was actually compiled.
 const DIAGNOSTICS_CACHE_FILENAME: &str = ".beamtalk-diagnostics-cache.json";
 
-/// Format version for the diagnostics sidecar. Bump when the layout changes.
-const DIAGNOSTICS_CACHE_VERSION: u32 = 1;
+/// Format version for the diagnostics sidecar. Bump when the layout changes
+/// (2: entries record the compiler that produced them, BT-5788). A compiler
+/// change that changes diagnostics needs no bump: `compiler` covers it.
+const DIAGNOSTICS_CACHE_VERSION: u32 = 2;
 
 /// On-disk representation of the diagnostics sidecar.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -695,6 +697,13 @@ struct DiagnosticsCache {
     /// entry, which `build.rs`'s incremental-skip path treats as a signal to
     /// recompile it this build — see `load_diagnostics_cache`'s doc).
     version: u32,
+    /// The compiler that produced the diagnostics
+    /// ([`build_stamp::compiler_identity`](crate::commands::build_stamp::compiler_identity)).
+    /// A cache another compiler wrote is a miss (BT-5788): its diagnostics
+    /// can predate a lexer, parser or checker change. A package build already
+    /// recompiles everything on a provenance miss, but a manifest-less build
+    /// has no provenance stamp, so this check is what stops it replaying them.
+    compiler: String,
     /// Source path (as string) → the diagnostics produced compiling it, as of
     /// the content hash recorded for it in the beam-hash sidecar. Kept as a
     /// separate file (rather than folded into `BeamHashCache`) so a build
@@ -705,8 +714,8 @@ struct DiagnosticsCache {
 
 /// Load the diagnostics sidecar for `build_dir`.
 ///
-/// Returns an empty map on any miss — no file, corrupt JSON, or a version
-/// mismatch. Unlike the beam-hash sidecar (where a miss means "assume
+/// Returns an empty map on any miss — no file, corrupt JSON, a version
+/// mismatch, or a cache another compiler wrote. Unlike the beam-hash sidecar (where a miss means "assume
 /// changed"), a missing diagnostics entry for an otherwise-unchanged file is
 /// not silently treated as "no diagnostics": `build.rs`'s incremental-skip
 /// path looks the file up in this map, and on a miss falls back to actually
@@ -720,7 +729,19 @@ struct DiagnosticsCache {
 pub(crate) fn load_diagnostics_cache(
     build_dir: &Utf8Path,
 ) -> HashMap<String, Vec<beamtalk_core::source_analysis::Diagnostic>> {
-    load_sidecar::<DiagnosticsCache>(build_dir).map_or_else(HashMap::new, |cache| cache.diagnostics)
+    let current = crate::commands::build_stamp::compiler_identity();
+    match load_sidecar::<DiagnosticsCache>(build_dir) {
+        Some(cache) if cache.compiler == current => cache.diagnostics,
+        Some(cache) => {
+            info!(
+                cached = %cache.compiler,
+                current = %current,
+                "diagnostics cache written by another compiler — treating all files as having none"
+            );
+            HashMap::new()
+        }
+        None => HashMap::new(),
+    }
 }
 
 /// Save the diagnostics sidecar to `build_dir`.
@@ -736,6 +757,7 @@ pub(crate) fn save_diagnostics_cache(
 ) {
     let cache = DiagnosticsCache {
         version: DIAGNOSTICS_CACHE_VERSION,
+        compiler: crate::commands::build_stamp::compiler_identity(),
         diagnostics: diagnostics.clone(),
     };
 
@@ -1028,6 +1050,61 @@ mod tests {
         let loaded = load_diagnostics_cache(&respelled);
         let keys: Vec<&String> = loaded.keys().collect();
         assert_eq!(keys, [&root.join("src/../src/a.bt").into_string()]);
+    }
+
+    /// A diagnostic for the stale-cache fixtures below.
+    fn sample_diagnostic() -> beamtalk_core::source_analysis::Diagnostic {
+        beamtalk_core::source_analysis::Diagnostic::warning(
+            "stale",
+            beamtalk_core::source_analysis::Span::new(0, 1),
+        )
+    }
+
+    /// Writes a diagnostics sidecar as `version` / `compiler` (when `Some`)
+    /// with one entry for `a.bt`, bypassing `save_diagnostics_cache`.
+    fn write_raw_diagnostics_cache(build_dir: &Utf8Path, version: u32, compiler: Option<&str>) {
+        let mut cache = serde_json::json!({
+            "version": version,
+            "diagnostics": { "a.bt": [sample_diagnostic()] },
+        });
+        if let Some(compiler) = compiler {
+            cache["compiler"] = serde_json::Value::from(compiler);
+        }
+        fs::write(
+            build_dir.join(DIAGNOSTICS_CACHE_FILENAME),
+            serde_json::to_string(&cache).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// BT-5788: a sidecar from before entries recorded their compiler can
+    /// hold diagnostics an older lexer produced; it is a miss.
+    #[test]
+    fn diagnostics_cache_from_before_compiler_identity_is_a_miss() {
+        let temp = TempDir::new().unwrap();
+        let build_dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        write_raw_diagnostics_cache(&build_dir, 1, None);
+        assert!(load_diagnostics_cache(&build_dir).is_empty());
+    }
+
+    /// BT-5788: a sidecar another compiler wrote is a miss, so a
+    /// manifest-less build (no provenance stamp) recompiles instead of
+    /// replaying its diagnostics.
+    #[test]
+    fn diagnostics_cache_from_another_compiler_is_a_miss() {
+        let temp = TempDir::new().unwrap();
+        let build_dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        write_raw_diagnostics_cache(&build_dir, DIAGNOSTICS_CACHE_VERSION, Some("0.0.1 "));
+        assert!(load_diagnostics_cache(&build_dir).is_empty());
+
+        let current = crate::commands::build_stamp::compiler_identity();
+        write_raw_diagnostics_cache(&build_dir, DIAGNOSTICS_CACHE_VERSION, Some(&current));
+        let loaded = load_diagnostics_cache(&build_dir);
+        assert_eq!(
+            loaded.get("a.bt").map(Vec::len),
+            Some(1),
+            "own cache is a hit"
+        );
     }
 
     #[test]

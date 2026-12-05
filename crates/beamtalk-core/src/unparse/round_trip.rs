@@ -35,8 +35,13 @@ pub enum FormatError {
     /// The formatted text lost, gained or changed comments. This is a
     /// formatter bug.
     CommentsChanged {
-        /// Comments in the input that are missing from the output.
+        /// Comments in the input that are missing from the output, in source
+        /// order.
         missing: Vec<String>,
+        /// The input line (1-based) of the first comment in `missing`, so the
+        /// refusal names where the comment is (BT-5788). `None` when nothing
+        /// is missing.
+        line: Option<usize>,
         /// Comments in the output that are not in the input.
         added: Vec<String>,
     },
@@ -65,13 +70,20 @@ impl std::fmt::Display for FormatError {
                 f,
                 "formatter bug: the formatted output does not parse; the file was left unchanged"
             ),
-            Self::CommentsChanged { missing, added } => {
+            Self::CommentsChanged {
+                missing,
+                line,
+                added,
+            } => {
                 write!(
                     f,
                     "formatter bug: formatting would change the file's comments; the file was left unchanged"
                 )?;
                 if let Some(first) = missing.first() {
                     write!(f, " (lost: {first}")?;
+                    if let Some(line) = line {
+                        write!(f, " on line {line}")?;
+                    }
                     if missing.len() > 1 {
                         write!(f, " and {} more", missing.len() - 1)?;
                     }
@@ -120,8 +132,10 @@ pub(super) fn verify_round_trip(
     let before = comment_multiset(source);
     let after = comment_multiset(formatted);
     if before != after {
+        let missing = comments_missing_from(source, &after);
         return Err(FormatError::CommentsChanged {
-            missing: multiset_difference(&before, &after),
+            line: missing.first().map(|(line, _)| *line),
+            missing: missing.into_iter().map(|(_, text)| text).collect(),
             added: multiset_difference(&after, &before),
         });
     }
@@ -176,19 +190,80 @@ fn first_difference(before: &str, after: &str) -> String {
 /// survive. Line endings are stripped for the same reason (a CRLF file's
 /// comments carry a trailing `\r` in the trivia).
 pub(crate) fn comment_multiset(source: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for token in lex_with_eof(source) {
-        for trivia in token.leading_trivia().iter().chain(token.trailing_trivia()) {
-            let (marker, text) = match trivia {
-                Trivia::Whitespace(_) => continue,
-                Trivia::LineComment(s) => ("//", s.as_str()),
-                Trivia::DocComment(s) => ("///", s.as_str()),
-            };
-            out.push(normalise_comment(marker, text));
-        }
-    }
+    let mut out: Vec<String> = located_comments(source)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
     out.sort();
     out
+}
+
+/// Every comment in `source` in source order, as the 1-based line it starts
+/// on and its [`normalise_comment`] form (the same form
+/// [`comment_multiset`] counts).
+///
+/// The lexer's trivia carry no spans, so each comment is found by its text in
+/// the layout around its token: leading trivia lie between the previous
+/// token's end and this token's start, trailing trivia after this token's
+/// end. Searching only there means a string literal that happens to hold
+/// the same text is never mistaken for the comment.
+fn located_comments(source: &str) -> Vec<(usize, String)> {
+    let tokens = lex_with_eof(source);
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    let mut locate = |cursor: &mut usize, limit: usize, trivia: &Trivia| {
+        let (marker, text) = match trivia {
+            Trivia::Whitespace(_) => return,
+            Trivia::LineComment(s) => ("//", s.as_str()),
+            Trivia::DocComment(s) => ("///", s.as_str()),
+        };
+        let limit = limit.max(*cursor).min(source.len());
+        let at = source
+            .get(*cursor..limit)
+            .and_then(|layout| layout.find(text))
+            .map_or(*cursor, |offset| *cursor + offset);
+        *cursor = (at + text.len()).min(source.len());
+        let line = source
+            .get(..at)
+            .map_or(0, |before| before.matches('\n').count())
+            + 1;
+        out.push((line, normalise_comment(marker, text)));
+    };
+    for (i, token) in tokens.iter().enumerate() {
+        let span = token.span();
+        for trivia in token.leading_trivia() {
+            locate(&mut cursor, span.start() as usize, trivia);
+        }
+        cursor = cursor.max(span.end() as usize);
+        let next_start = tokens
+            .get(i + 1)
+            .map_or(source.len(), |next| next.span().start() as usize);
+        for trivia in token.trailing_trivia() {
+            locate(&mut cursor, next_start, trivia);
+        }
+    }
+    out
+}
+
+/// The comments of `source` that `after` (a sorted [`comment_multiset`])
+/// does not account for, in source order, each with its line. Where a
+/// comment's text occurs more than once, the earliest occurrences are the
+/// ones taken as kept.
+fn comments_missing_from(source: &str, after: &[String]) -> Vec<(usize, String)> {
+    let mut remaining: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for text in after {
+        *remaining.entry(text.as_str()).or_default() += 1;
+    }
+    located_comments(source)
+        .into_iter()
+        .filter(|(_, text)| match remaining.get_mut(text.as_str()) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect()
 }
 
 /// The spelling of every number literal token in `source`, without a
