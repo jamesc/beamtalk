@@ -535,7 +535,7 @@ do_rename_and_rewrite(
 %% (the compiler's rule, pinned by a shared fixture), with no compiler needed,
 %% after the workspace classification and before any side effect. The
 %% workspace `rename-class` op calls this with the new name as a binary, before
-%% making its atom, so a refused name creates no atom.
+%% making its atom, so a name that fails this check creates no atom.
 -spec ensure_valid_class_name(atom(), atom() | binary()) -> ok.
 ensure_valid_class_name(OldName, NewName) ->
     case is_valid_class_name(NewName) of

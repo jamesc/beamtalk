@@ -617,17 +617,13 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
                     %% `classRenameTo/2`'s `definition_rewrite_site/3`
                     %% already documents; degrade rather than block.
                     {ok, []};
-                {error, Reason, _Message} when
-                    Reason =:= class_not_found;
-                    Reason =:= selector_not_found;
-                    Reason =:= ambiguous
-                ->
-                    %% The resolver's own misses: the same gap.
-                    {ok, []};
                 {error, Reason, Message} ->
-                    %% The compiler could not answer (timeout, port down, a bad
-                    %% argument). Degrading would rename the self/super sends
-                    %% but not the definition, so refuse; nothing has changed.
+                    %% The resolver missed the definition (`class_not_found`,
+                    %% `selector_not_found`, `ambiguous`) or the compiler could
+                    %% not answer (timeout, port down, a bad argument).
+                    %% Degrading would rename the self/super sends but not the
+                    %% definition, so every rewritten send would raise
+                    %% `does_not_understand`: refuse; nothing has changed.
                     beamtalk_error:raise(
                         beamtalk_error:with_message(
                             beamtalk_error:new(
@@ -650,8 +646,8 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
 Refuse `NewSelector` unless it is a rename's new selector, by the compiler's
 one rule (`beamtalk_compiler:validate_selector/1`, the rule the selector
 resolvers refuse by) — BT-5728. The workspace `rename-method` op calls this
-with the selector as a binary, before making its atom, so a refused selector
-creates no atom; `renameSelector:to:` itself is still checked by the
+with the selector as a binary, before making its atom, so a selector that
+fails this check creates no atom; `renameSelector:to:` itself is still checked by the
 resolvers. If the compiler cannot answer, the rename is refused; with no
 compiler at all, that is the no-workspace refusal. Unlike the class-name
 check (`beamtalk_class_refactor:is_valid_class_name/1`), this one stays on the

@@ -211,8 +211,8 @@ handle_term(<<"rename-class">>, Params, _Msg, _SessionPid) ->
         fun([Class, NewName]) ->
             refactor(Op, Params, Class, fun(ClassObject) ->
                 %% The new name is checked before it becomes an atom, so a
-                %% refused name leaves none behind; the primitive checks it
-                %% again (that covers eval).
+                %% name that fails the check leaves none behind; the
+                %% primitive checks it again (that covers eval).
                 ok = beamtalk_class_refactor:ensure_valid_class_name(
                     class_atom(Class), NewName
                 ),
@@ -238,8 +238,8 @@ handle_term(<<"rename-method">>, Params, _Msg, _SessionPid) ->
                     Receiver = side_receiver(ClassObject, Side),
                     %% The existing selector first: an absent one creates no
                     %% atom for either name. Then the new selector is checked
-                    %% before it becomes an atom, so a refused one leaves none
-                    %% behind; the primitive's resolvers check it again (that
+                    %% before it becomes an atom, so one that fails the check
+                    %% leaves none behind; the primitive's resolvers check it again (that
                     %% covers eval).
                     OldAtom = existing_selector(Receiver, Selector),
                     ok = beamtalk_selector_refactor:ensure_valid_new_selector(
@@ -307,8 +307,10 @@ existing_selector(Receiver, Selector) ->
 %% existing selector) is resolved and the name has passed its check (a class
 %% name by `beamtalk_class_refactor:ensure_valid_class_name/2`, pinned to the
 %% compiler's rule by a shared fixture; a selector by the compiler port, through
-%% `beamtalk_selector_refactor:ensure_valid_new_selector/2`), so a refused
-%% request creates no atom. A value no atom can hold (over 255
+%% `beamtalk_selector_refactor:ensure_valid_new_selector/2`), so a name that
+%% fails its name check creates no atom. A name that passes the check but is
+%% then refused by the primitive (a stdlib class, a collision) has already
+%% been made an atom, as `#name` through eval would. A value no atom can hold (over 255
 %% characters) raises a structured `invalid_argument`, which `run_refactor/4`
 %% answers.
 -spec name_atom(binary(), binary(), binary()) -> atom().
