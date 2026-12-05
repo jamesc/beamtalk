@@ -23,6 +23,17 @@ pub const PROFILE_DIR_NAME: &str = "dev";
 pub const DEPS_DIR_NAME: &str = "deps";
 /// `type_cache` — the FFI type-cache directory name under `_build/`.
 pub const TYPE_CACHE_DIR_NAME: &str = "type_cache";
+/// `.beamtalk-stamp.json` — the build provenance stamp's file name (ADR 0098).
+pub const STAMP_FILE_NAME: &str = ".beamtalk-stamp.json";
+
+/// The provenance stamp (ADR 0098) of the build scope rooted at `dir`.
+/// [`BuildLayout::stamp_path`] and [`BuildLayout::dep_stamp_path`] place it
+/// for a package and a dependency; a manifest-less build, whose scope is its
+/// `build/` output directory, keeps it there (BT-5794).
+#[must_use]
+pub fn stamp_path_in(dir: &Utf8Path) -> Utf8PathBuf {
+    dir.join(STAMP_FILE_NAME)
+}
 
 /// `Some(<project>)` when `dir` is a fetched dependency checkout
 /// `<project>/_build/deps/<name>` — the inverse of
@@ -98,7 +109,7 @@ impl BuildLayout {
     /// (ADR 0098). Records the toolchain that produced this scope so stale
     /// artifacts from a different toolchain are rebuilt rather than reused.
     pub fn stamp_path(&self) -> Utf8PathBuf {
-        self.profile_dir().join(".beamtalk-stamp.json")
+        stamp_path_in(&self.profile_dir())
     }
 
     // ── Native Erlang ────────────────────────────────────────────────
@@ -192,7 +203,7 @@ impl BuildLayout {
     /// a dep compiled by a different toolchain is rebuilt rather than reused
     /// (the beamtalk-http stale-`_build` fix).
     pub fn dep_stamp_path(&self, name: &str) -> Utf8PathBuf {
-        self.dep_checkout_dir(name).join(".beamtalk-stamp.json")
+        stamp_path_in(&self.dep_checkout_dir(name))
     }
 
     // ── Registry ─────────────────────────────────────────────────────
