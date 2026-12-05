@@ -908,6 +908,99 @@ fn release_launcher_eval_adopts_program_exit_code_test() {
     );
 }
 
+/// BT-5783: the tarball is the same release as the directory. An operator
+/// copies `<name>-<vsn>.tar.gz` to a server and unpacks it; before the fix it
+/// held only `erts-*/`, `lib/` and `releases/` (what `systools:make_tar/2`
+/// archives) — no `bin/<name>` launcher, no `vm.args` — so the unpacked
+/// release could not be started.
+#[test]
+fn release_tarball_unpacks_to_the_whole_startable_release_test() {
+    let project = cli_common::fixture_project();
+    let output_dir = project.path().join("dist");
+    make_releasable(project.path());
+    add_exiter_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["release", "--output"])
+        .arg(&output_dir)
+        .timeout(std::time::Duration::from_mins(3))
+        .assert()
+        .success();
+
+    // A fresh directory well away from the build, as on a server.
+    let server = tempfile::tempdir().expect("tempdir");
+    let unpacked = server.path().join("app");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    let tarball = project.path().join("cli_subprocess_fixture-0.1.0.tar.gz");
+    tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(&tarball).expect("release tarball"),
+    ))
+    .unpack(&unpacked)
+    .expect("unpack the release tarball");
+
+    for wanted in [
+        "bin/cli_subprocess_fixture",
+        "bin/cli_subprocess_fixture.cmd",
+        "releases/0.1.0/vm.args",
+    ] {
+        assert!(
+            unpacked.join(wanted).is_file(),
+            "the unpacked tarball has no {wanted}"
+        );
+    }
+    // Every file of the release directory is in the tarball, except the two
+    // that describe the build host's directory: `RELEASES` (absolute lib
+    // paths under it) and the output marker.
+    let host_only = [
+        std::path::Path::new("releases").join("RELEASES"),
+        std::path::PathBuf::from(".beamtalk-release"),
+    ];
+    for f in &host_only {
+        assert!(
+            !unpacked.join(f).exists(),
+            "{f:?} must not be in the tarball"
+        );
+    }
+    let missing: Vec<std::path::PathBuf> = walk_files(&output_dir)
+        .into_iter()
+        .filter(|rel| !host_only.contains(rel) && !unpacked.join(rel).is_file())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "files of {output_dir:?} not in the tarball: {missing:#?}"
+    );
+
+    // And the unpacked launcher boots the release.
+    let out = isolated_launcher(&unpacked, "cli_subprocess_fixture", "t5783")
+        .args(["eval", "Exiter run"])
+        .output()
+        .expect("spawn the unpacked bin/<name> eval");
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "eval from the unpacked tarball: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Every regular file under `root`, relative to it.
+fn walk_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().filter_map(Result::ok) {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path.strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+    }
+    files
+}
+
 /// Add a `Quitter` actor and a `Trigger` entry class (BT-3634): `Trigger
 /// exitFromActor` makes the actor call `Program exit: 3`; `Trigger haltNode`
 /// makes it call `System halt: 4`.

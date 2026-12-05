@@ -350,19 +350,14 @@ fn assemble_release(
         include_erts,
         &erts_root,
     )?;
-    // ADR 0125 §2.3, BT-3574: `systools:make_tar/2` does not archive
-    // shapes.json/beamtalk-provenance.json (see
-    // `append_shape_manifests_to_tarball`'s doc) — append them so a
-    // tarball this command produces is itself a valid `--upgrade-from`
-    // input, with no on-the-fly-extraction fallback needed. Re-stat
-    // afterward — the append step recompresses the tarball in place, so
-    // `make_tarball`'s own returned size is stale for the printed summary.
-    assembly::append_shape_manifests_to_tarball(
-        &scratch_tar,
-        &release_dir,
-        &release_vsn,
-        &emit_dirs,
-    )?;
+    // `systools:make_tar/2` leaves out the launcher, `vm.args`, the
+    // shape/provenance manifests and the native beams no `.app` lists:
+    // complete the tarball from the release directory, so an unpacked
+    // tarball is the same, startable release (BT-5783, BT-5134, BT-3574)
+    // and is itself a valid `--upgrade-from` input. The append step
+    // recompresses the tarball in place, so `make_tarball`'s own returned
+    // size is stale for the printed summary: re-stat it below.
+    assembly::append_release_files_to_tarball(&scratch_tar, &release_dir, &release_vsn)?;
     // `ReleaseSwap` parked anything already at the final path, so this never
     // replaces an unrelated file.
     if final_tarball.symlink_metadata().is_ok() {
@@ -377,7 +372,7 @@ fn assemble_release(
     drop(tar_scratch);
     let tar_size = std::fs::metadata(tar_path.as_std_path())
         .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to stat '{tar_path}' after appending manifests"))?
+        .wrap_err_with(|| format!("Failed to stat '{tar_path}' after completing it"))?
         .len();
 
     // ADR 0125 §2.3, BT-3574: only after the new release is fully built (its
