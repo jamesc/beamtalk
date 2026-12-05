@@ -1674,6 +1674,8 @@ eval_success_test_() ->
         {"trace parity: :help <Alias> answers one step", fun trace_parity_help_for_alias/0},
         {"trace parity: assignments announce BindingChanged like plain eval",
             fun trace_parity_binding_changed/0},
+        {"Character tagging makes no per-value type query (BT-5834)",
+            fun tagging_makes_no_type_queries/0},
         {"compile_method on unrecorded class returns error", fun compile_method_unrecorded/0},
         {"compile_method: bare body, full and commented definitions install (BT-4911)",
             fun compile_method_bare_and_full_definitions/0},
@@ -1934,6 +1936,7 @@ trace_parity_steps_match_plain_prefixes() ->
         ["c := $A", "c"],
         ["a := 1", "a + 1", "b := 2"],
         ["s := \"hi\"", "s size", "s"],
+        ["x := $A", "x", "x := 1", "x"],
         ["#(1, 2, 3) inject: 0 into: [:acc :x | acc + x]"]
     ],
     lists:foreach(
@@ -2027,23 +2030,60 @@ trace_parity_help_for_alias() ->
         beamtalk_repl_eval:do_eval_trace(Source, State1)
     ).
 
-%% A traced assignment announces BindingChanged as a plain one does; a traced
-%% eval announces every assigning step.
+%% Plain and traced eval of the same source announce the same BindingChanged
+%% events: once per assigned variable, in first-assignment order, with its
+%% final value (BT-5833: plain multi-statement eval used to announce none).
 trace_parity_binding_changed() ->
     ok = beamtalk_announcements:ensure_started(),
     Collector = self(),
     {ok, SubRef} = beamtalk_announcements:subscribe(
         'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
     ),
+    Cases = [
+        {"tp := 7", [{tp, 7}]},
+        {"tq := 1. tq + 1. tr := 2", [{tq, 1}, {tr, 2}]},
+        {"ts := 1. ts := ts + 1. tu := ts", [{ts, 2}, {tu, 2}]},
+        {"1 + 2", []}
+    ],
     try
-        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval("tp := 7", state0()),
-        ?assertEqual([{tp, 7}], collect_binding_events()),
-        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval_trace("tp := 7", state0()),
-        ?assertEqual([{tp, 7}], collect_binding_events()),
-        {ok, _, _, _, _} = beamtalk_repl_eval:do_eval_trace("tq := 1. tq + 1. tr := 2", state0()),
-        ?assertEqual([{tq, 1}, {tr, 2}], collect_binding_events())
+        lists:foreach(
+            fun({Source, Expected}) ->
+                {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(Source, state0()),
+                ?assertEqual({plain, Source, Expected}, {plain, Source, collect_binding_events()}),
+                {ok, _, _, _, _} = beamtalk_repl_eval:do_eval_trace(Source, state0()),
+                ?assertEqual({trace, Source, Expected}, {trace, Source, collect_binding_events()})
+            end,
+            Cases
+        )
     after
         beamtalk_announcements:unsubscribe(SubRef)
+    end.
+
+%% BT-5834: Character tagging takes each statement's class from the compile
+%% itself, so neither a plain nor a traced eval makes a separate
+%% `resolve_completion_type` call per value. Counted with call tracing on this
+%% process, which runs the eval.
+tagging_makes_no_type_queries() ->
+    erlang:trace_pattern({beamtalk_compiler, resolve_completion_type, 1}, true, [local]),
+    erlang:trace(self(), true, [call]),
+    try
+        {ok, Steps, _, _, _} =
+            beamtalk_repl_eval:do_eval_trace("1. 2. 3. $D. 5", state0()),
+        ?assertMatch(
+            [{_, 1}, {_, 2}, {_, 3}, {_, {beamtalk_character, $D}}, {_, 5}], Steps
+        ),
+        ?assertEqual({beamtalk_character, $E}, plain_value("$E"))
+    after
+        erlang:trace(self(), false, [call]),
+        erlang:trace_pattern({beamtalk_compiler, resolve_completion_type, 1}, false, [local])
+    end,
+    ?assertEqual(0, count_type_query_traces()).
+
+count_type_query_traces() ->
+    receive
+        {trace, _, call, {beamtalk_compiler, resolve_completion_type, _}} ->
+            1 + count_type_query_traces()
+    after 0 -> 0
     end.
 
 %% The BindingChanged events delivered so far, oldest first. Delivery is async:

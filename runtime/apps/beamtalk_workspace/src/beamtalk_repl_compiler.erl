@@ -13,9 +13,11 @@ including expression compilation, file compilation, and codegen display.
 Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
 """.
 
--type expression_info() ::
-    #{assigned_var := atom() | none}
-    | #{step_assignments := [atom() | none], step_ends := [non_neg_integer()]}.
+-type expression_info() :: #{
+    assigned_var := atom() | none,
+    step_assignments := [atom() | none],
+    step_classes := [binary() | none]
+}.
 -export_type([expression_info/0]).
 
 -export([
@@ -706,10 +708,14 @@ compile_standard_expression(CoreErlang, Warnings, ExprInfo) ->
 
 %% The compiler names variables as binaries; the workspace binds them by atom.
 -spec decode_expression_info(beamtalk_compiler_port:expression_info()) -> expression_info().
-decode_expression_info(#{assigned_var := Name}) ->
-    #{assigned_var => binding_name(Name)};
-decode_expression_info(#{step_assignments := Names, step_ends := Ends}) ->
-    #{step_assignments => [binding_name(Name) || Name <- Names], step_ends => Ends}.
+decode_expression_info(#{
+    assigned_var := Name, step_assignments := Names, step_classes := Classes
+}) ->
+    #{
+        assigned_var => binding_name(Name),
+        step_assignments => [binding_name(N) || N <- Names],
+        step_classes => Classes
+    }.
 
 -spec binding_name(binary() | none) -> atom() | none.
 binding_name(none) ->

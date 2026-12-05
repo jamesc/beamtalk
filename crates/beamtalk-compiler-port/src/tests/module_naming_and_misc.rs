@@ -94,12 +94,10 @@ fn compile_expression_trace_single_expression() {
         core_erlang.contains("[{"),
         "Trace return must be a list of step tuples: {core_erlang}"
     );
-    // BT-5790: each step's end as a byte offset into the source ("1 + 1").
+    // BT-5834: each statement's static class rides along with its assignment.
     assert_eq!(
-        map_get(m, "step_ends"),
-        Some(&Term::from(List::from(vec![Term::from(
-            eetf::FixInteger::from(5)
-        )]))),
+        map_get(m, "step_classes"),
+        Some(&Term::from(List::from(vec![binary("Integer")]))),
         "{response:?}"
     );
 }

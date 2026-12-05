@@ -57,34 +57,47 @@ expression_info_assigned_var_test() ->
     with_port(fun(Port) ->
         {ok, _, [], Assigned} =
             beamtalk_compiler_port:compile_expression(Port, <<"x := 1 + 2">>, <<"t">>, []),
-        ?assertEqual(#{assigned_var => <<"x">>}, Assigned),
+        ?assertEqual(
+            #{
+                assigned_var => <<"x">>,
+                step_assignments => [<<"x">>],
+                step_classes => [<<"Integer">>]
+            },
+            Assigned
+        ),
         {ok, _, [], Plain} =
             beamtalk_compiler_port:compile_expression(Port, <<"1 + 2">>, <<"t">>, []),
-        ?assertEqual(#{assigned_var => none}, Plain),
+        ?assertMatch(#{assigned_var := none, step_assignments := [none]}, Plain),
+        %% BT-5833: a multi-statement source rebinds no single result, but
+        %% reports every statement's assignment.
         {ok, _, [], Multi} =
             beamtalk_compiler_port:compile_expression(
                 Port, <<"a := 1. b := 2">>, <<"t">>, []
             ),
-        ?assertEqual(#{assigned_var => none}, Multi)
+        ?assertMatch(#{assigned_var := none, step_assignments := [<<"a">>, <<"b">>]}, Multi)
     end).
 
 expression_info_trace_steps_test() ->
     with_port(fun(Port) ->
-        %% (`a + 1' draws a "no effect" warning; only the info is under test.)
         {ok, _, _Warnings, Info} =
             beamtalk_compiler_port:compile_expression_trace(
-                Port, <<"a := 1. a + 1. b := 2">>, <<"t">>, []
+                Port, <<"a := $A. a. b := 2">>, <<"t">>, []
             ),
-        %% BT-5790: step_ends is each step's byte end in the source.
+        %% BT-5834: each statement's static class, typed after the ones before it.
         ?assertEqual(
-            #{step_assignments => [<<"a">>, none, <<"b">>], step_ends => [6, 13, 21]}, Info
+            #{
+                assigned_var => none,
+                step_assignments => [<<"a">>, none, <<"b">>],
+                step_classes => [<<"Character">>, <<"Character">>, <<"Integer">>]
+            },
+            Info
         )
     end).
 
 %% An older port binary that omits the new keys decodes as "no assignment".
 expression_info_defaults_when_absent_test() ->
     ?assertMatch(
-        {ok, _, [], #{assigned_var := none}},
+        {ok, _, [], #{assigned_var := none, step_assignments := [], step_classes := []}},
         beamtalk_compiler_port:handle_response(#{
             status => ok, core_erlang => <<"module 't' []">>, warnings => []
         })

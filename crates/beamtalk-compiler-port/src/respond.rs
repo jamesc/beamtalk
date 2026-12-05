@@ -87,41 +87,44 @@ pub(crate) fn build_referenced_alias_terms(referenced_aliases: &[ecow::EcoString
 /// assigns (BT-4911): `assigned_var` is the binary name when the source is a
 /// single top-level `name := …` statement, else the atom `none`. The workspace
 /// uses it to rebind the session variable to the evaluated result without
-/// re-parsing the source itself.
+/// re-parsing the source itself. Also carries the per-statement facts
+/// [`trace_expression_ok_response`] does.
 pub(crate) fn expression_ok_response(
     core_erlang: &str,
     warnings: &[Warning],
     assigned_var: Option<&str>,
+    step_assignments: &[Option<&str>],
+    step_classes: &[Option<String>],
 ) -> Term {
     let mut map = ok_response_map(core_erlang, warnings);
     map.insert(atom("assigned_var"), assigned_name_term(assigned_var));
+    insert_statement_facts(&mut map, step_assignments, step_classes);
     Term::from(Map::from(map))
 }
 
-/// `compile_expression_trace` success response: `step_assignments` holds one
-/// entry per top-level statement (the same order as the trace steps) — the
-/// assigned variable's name, or the atom `none` — and `step_ends` each
-/// statement's end as a byte offset into the source (BT-5790).
+/// `compile_expression_trace` success response, with the per-statement facts
+/// a plain `compile_expression` response also carries.
 pub(crate) fn trace_expression_ok_response(
     core_erlang: &str,
     warnings: &[Warning],
     step_assignments: &[Option<&str>],
-    step_ends: &[u32],
+    step_classes: &[Option<String>],
 ) -> Term {
     let mut map = ok_response_map(core_erlang, warnings);
-    map.insert(
-        atom("step_ends"),
-        Term::from(List::from(
-            step_ends
-                .iter()
-                .map(|&end| {
-                    Term::from(eetf::FixInteger::from(
-                        i32::try_from(end).unwrap_or(i32::MAX),
-                    ))
-                })
-                .collect::<Vec<_>>(),
-        )),
-    );
+    insert_statement_facts(&mut map, step_assignments, step_classes);
+    Term::from(Map::from(map))
+}
+
+/// One entry per top-level statement, in order (the trace steps' order), in
+/// both expression responses: `step_assignments` is the variable the
+/// statement assigns, or the atom `none` (BT-4911, BT-5833); `step_classes`
+/// the static class name of its value, or `none` when not statically known
+/// (BT-5834).
+fn insert_statement_facts(
+    map: &mut std::collections::HashMap<Term, Term>,
+    step_assignments: &[Option<&str>],
+    step_classes: &[Option<String>],
+) {
     map.insert(
         atom("step_assignments"),
         Term::from(List::from(
@@ -132,7 +135,15 @@ pub(crate) fn trace_expression_ok_response(
                 .collect::<Vec<_>>(),
         )),
     );
-    Term::from(Map::from(map))
+    map.insert(
+        atom("step_classes"),
+        Term::from(List::from(
+            step_classes
+                .iter()
+                .map(|class| assigned_name_term(class.as_deref()))
+                .collect::<Vec<_>>(),
+        )),
+    );
 }
 
 fn assigned_name_term(name: Option<&str>) -> Term {

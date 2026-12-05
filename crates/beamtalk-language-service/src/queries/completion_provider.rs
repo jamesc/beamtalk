@@ -1529,15 +1529,39 @@ pub fn resolve_expression_type(
     hierarchy: &ClassHierarchy,
     native_type_registry: Option<&NativeTypeRegistry>,
 ) -> Option<String> {
+    resolve_statement_types(source, hierarchy, native_type_registry)
+        .pop()
+        .flatten()
+}
+
+/// The inferred class of each top-level statement's value in `source`, in
+/// order: one parse and one inference pass for the whole source, so
+/// statement `i` is typed in the context of the statements before it.
+/// [`resolve_expression_type`] is the last entry, so a REPL eval's result and
+/// each step of a traced eval are typed by one rule (BT-5834).
+///
+/// An entry is `None` when that statement's type cannot be statically
+/// determined (`Dynamic`).
+#[must_use]
+pub fn resolve_statement_types(
+    source: &str,
+    hierarchy: &ClassHierarchy,
+    native_type_registry: Option<&NativeTypeRegistry>,
+) -> Vec<Option<String>> {
     let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
     let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-    let last_expr = module.expressions.last()?;
     let type_map =
         beamtalk_core::semantic_analysis::infer_types(&module, hierarchy, native_type_registry);
-    // A map shape (`#{#a => 1}`, ADR 0147) resolves as its `Dictionary`.
-    type_of_parsed(&type_map, &last_expr.expression)
-        .and_then(InferredType::instance_class)
-        .map(|(class_name, _)| class_name.to_string())
+    module
+        .expressions
+        .iter()
+        .map(|statement| {
+            // A map shape (`#{#a => 1}`, ADR 0147) resolves as its `Dictionary`.
+            type_of_parsed(&type_map, &statement.expression)
+                .and_then(InferredType::instance_class)
+                .map(|(class_name, _)| class_name.to_string())
+        })
+        .collect()
 }
 #[cfg(test)]
 mod tests {
@@ -1555,6 +1579,28 @@ mod tests {
     /// Parse source and compute completions with a fresh hierarchy.
     fn completions_at(source: &str, position: Position) -> Vec<Completion> {
         completions_at_with_package(source, position, None)
+    }
+    #[test]
+    fn resolve_statement_types_types_each_statement_in_context() {
+        // BT-5834: each statement is typed after the ones before it, and the
+        // last entry is what `resolve_expression_type` answers.
+        let hierarchy = ClassHierarchy::with_builtins();
+        let source = "c := $A. c. c := 1. c. \"x\"";
+        let types = resolve_statement_types(source, &hierarchy, None);
+        assert_eq!(
+            types.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            vec![
+                Some("Character"),
+                Some("Character"),
+                Some("Integer"),
+                Some("Integer"),
+                Some("String"),
+            ]
+        );
+        assert_eq!(
+            resolve_expression_type(source, &hierarchy, None).as_deref(),
+            Some("String")
+        );
     }
     #[test]
     fn resolve_expression_type_answers_dictionary_for_a_map_literal() {

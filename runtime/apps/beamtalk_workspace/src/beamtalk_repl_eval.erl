@@ -102,8 +102,11 @@ terminate the session; `ok`/`error` are the ordinary value/failure shapes.
 %% `plain` answers the last statement's value; `trace` one step per statement.
 -type eval_mode() :: plain | trace.
 %% What a loaded eval module answers, and which variables it assigns.
+%% Per statement, in order: the variable it assigns and its value's static
+%% class (BT-5833, BT-5834).
 -type statements() ::
-    {result, atom() | none} | {steps, [atom() | none], [non_neg_integer()]}.
+    {result, atom() | none, [atom() | none], [binary() | none]}
+    | {steps, [atom() | none], [binary() | none]}.
 
 %%% Public API
 
@@ -126,8 +129,9 @@ answered: `plain` answers the last statement's value, `trace` one
 so the two cannot drift: `:help <Alias>`, the bindings and type aliases the
 compile sees, class/method/protocol/type alias definitions (a traced
 definition answers one step, its whole source with the plain value), the
-`BindingChanged` announcement and Character tagging of each value
-(`settle_value/3`), errors, `Program exit:`, and the output limit.
+`BindingChanged` announcements (`announce_assignments/2`), Character tagging
+of each value (`maybe_tag_character/2`), errors, `Program exit:`, and the
+output limit.
 """.
 -spec eval(eval_mode(), string(), beamtalk_repl_state:state(), pid() | undefined) ->
     eval_result().
@@ -214,7 +218,6 @@ do_eval_expression(Mode, Expression, State, Subscriber) ->
                 {module, ModuleName} ->
                     eval_loaded_module(
                         ModuleName,
-                        Expression,
                         statements(Mode, ExprInfo),
                         Bindings,
                         Subscriber,
@@ -239,10 +242,12 @@ compile_expression(trace, Expression, ModuleName, Bindings, KnownTypeAliasSource
 
 %% What the loaded module's `eval/1` answers, from the compiler's answer about
 %% which variable each statement assigns (BT-4911).
-statements(plain, #{assigned_var := AssignedVar}) ->
-    {result, AssignedVar};
-statements(trace, #{step_assignments := StepAssignments, step_ends := StepEnds}) ->
-    {steps, StepAssignments, StepEnds}.
+statements(plain, #{
+    assigned_var := AssignedVar, step_assignments := StepAssignments, step_classes := StepClasses
+}) ->
+    {result, AssignedVar, StepAssignments, StepClasses};
+statements(trace, #{step_assignments := StepAssignments, step_classes := StepClasses}) ->
+    {steps, StepAssignments, StepClasses}.
 
 -doc """
 Intercept `:help <Alias>` before compilation (ADR 0108 Phase 8).
@@ -1220,8 +1225,7 @@ handle_class_definition(
                     %% there is no variable to rebind to the call's result.
                     eval_loaded_module(
                         TrailingModName,
-                        Expression,
-                        {result, none},
+                        {result, none, [], []},
                         MergedBindings,
                         Subscriber,
                         Warnings,
@@ -1283,7 +1287,6 @@ handle_protocol_definition(ProtocolInfo, Warnings, State) ->
 -doc "Evaluate a loaded module: capture IO, execute, process result, cleanup.".
 -spec eval_loaded_module(
     atom(),
-    string(),
     statements(),
     map(),
     pid() | undefined,
@@ -1292,12 +1295,12 @@ handle_protocol_definition(ProtocolInfo, Warnings, State) ->
 ) ->
     eval_result().
 eval_loaded_module(
-    ModuleName, Expression, Statements, Bindings, Subscriber, Warnings, State
+    ModuleName, Statements, Bindings, Subscriber, Warnings, State
 ) ->
     CaptureRef = beamtalk_io_capture:start(Subscriber),
     EvalResult =
         try
-            execute_and_process(ModuleName, Expression, Statements, Bindings, State)
+            execute_and_process(ModuleName, Statements, Bindings, State)
         catch
             throw:{beamtalk_script_exit, Code} ->
                 %% `Program exit: Code` evaluated in a connected session
@@ -1322,21 +1325,20 @@ Execute module and process the result (assignment/future handling).
 
 A plain module answers one value; a trace module answers one
 `{SourceBin, Value}` step per statement. Either way each value is awaited, a
-rejected future fails the eval, and each value goes through `settle_value/3`
-with the source a plain eval of it would have seen.
+rejected future fails the eval, every variable a statement assigned is
+announced (`announce_assignments/2`), and each answered value is
+Character-tagged by its statement's static class (`maybe_tag_character/2`).
 """.
--spec execute_and_process(
-    atom(), string(), statements(), map(), beamtalk_repl_state:state()
-) ->
+-spec execute_and_process(atom(), statements(), map(), beamtalk_repl_state:state()) ->
     {ok, term(), beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-execute_and_process(ModuleName, Expression, {result, AssignedVar}, Bindings, State) ->
+execute_and_process(
+    ModuleName, {result, AssignedVar, StepAssignments, StepClasses}, Bindings, State
+) ->
     {RawResult, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
     CleanBindings = strip_internal_bindings(UpdatedBindings),
     Result = maybe_await_future(RawResult),
-    process_eval_result(Result, Expression, AssignedVar, CleanBindings, State);
-execute_and_process(
-    ModuleName, Expression, {steps, StepAssignments, StepEnds}, Bindings, State
-) ->
+    process_eval_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, State);
+execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings, State) ->
     {RawSteps, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
     CleanBindings = strip_internal_bindings(UpdatedBindings),
     AwaitedSteps = [{Src, maybe_await_future(Val)} || {Src, Val} <- RawSteps],
@@ -1350,24 +1352,36 @@ execute_and_process(
             FinalBindings = rebuild_bindings_from_steps(
                 AwaitedSteps, StepAssignments, CleanBindings
             ),
-            Prefixes = step_source_prefixes(Expression, AwaitedSteps, StepEnds),
-            Settled = [
-                {Src, settle_value(VarName, Val, Prefix)}
-             || {{{Src, Val}, VarName}, Prefix} <- lists:zip(
-                    lists:zip(AwaitedSteps, StepAssignments), Prefixes
+            announce_assignments(StepAssignments, FinalBindings),
+            Tagged = [
+                {Src, maybe_tag_character(Val, Class)}
+             || {{Src, Val}, Class} <- lists:zip(
+                    AwaitedSteps, pad_classes(StepClasses, length(AwaitedSteps))
                 )
             ],
-            {ok, Settled, beamtalk_repl_state:set_bindings(FinalBindings, State)}
+            {ok, Tagged, beamtalk_repl_state:set_bindings(FinalBindings, State)}
     end.
 
 -doc "Process evaluation result: handle rejected futures and assignments.".
--spec process_eval_result(term(), string(), atom() | none, map(), beamtalk_repl_state:state()) ->
+-spec process_eval_result(
+    term(),
+    atom() | none,
+    [atom() | none],
+    [binary() | none],
+    map(),
+    beamtalk_repl_state:state()
+) ->
     {ok, term(), beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 process_eval_result(
-    {future_rejected, _} = Rejected, _Expression, _AssignedVar, CleanBindings, State
+    {future_rejected, _} = Rejected,
+    _AssignedVar,
+    _StepAssignments,
+    _StepClasses,
+    CleanBindings,
+    State
 ) ->
     reject_future(Rejected, CleanBindings, State);
-process_eval_result(Result, Expression, AssignedVar, CleanBindings, State) ->
+process_eval_result(Result, AssignedVar, StepAssignments, StepClasses, CleanBindings, State) ->
     %% `AssignedVar' comes from the compiler (the source is one `name := ...'
     %% statement) — the workspace does not re-parse the source to find it.
     %% Bindings keep the RAW value (Character-ness is display-only;
@@ -1378,8 +1392,14 @@ process_eval_result(Result, Expression, AssignedVar, CleanBindings, State) ->
             none -> CleanBindings;
             VarName -> CleanBindings#{VarName => Result}
         end,
-    Tagged = settle_value(AssignedVar, Result, Expression),
-    {ok, Tagged, beamtalk_repl_state:set_bindings(NewBindings, State)}.
+    announce_assignments(StepAssignments, NewBindings),
+    ResultClass =
+        case StepClasses of
+            [] -> none;
+            _ -> lists:last(StepClasses)
+        end,
+    {ok, maybe_tag_character(Result, ResultClass),
+        beamtalk_repl_state:set_bindings(NewBindings, State)}.
 
 %% A rejected future fails the eval: the error is stored in `_error'.
 reject_future({future_rejected, ErrorReason}, CleanBindings, State) ->
@@ -1388,88 +1408,78 @@ reject_future({future_rejected, ErrorReason}, CleanBindings, State) ->
     {error, FutExObj, beamtalk_repl_state:set_bindings(FutBindings, State)}.
 
 -doc """
-Settle one statement's value — the last statement of a plain eval, or each
-step of a traced one (BT-5790): announce the `BindingChanged` its assignment
-made, if any, and answer its display value, Character-tagged as `Source`'s
-last expression types it.
+Announce `BindingChanged` once for each variable the eval's statements
+assigned, in the order first assigned, with the value it ends up bound to
+(BT-5833). Plain and traced eval share this rule, so `a := 1. b := 2`
+announces `a` and `b` either way.
 
 ADR 0093 §2: a workspace assignment (`x := ...`) is a BindingChanged system
 event, announced best-effort and fault-isolated (see
 `announce_binding_changed/2`).
 """.
--spec settle_value(atom() | none, term(), string()) -> term().
-settle_value(none, Value, Source) ->
-    maybe_tag_character(Value, Source);
-settle_value(VarName, Value, Source) ->
-    announce_binding_changed(VarName, Value),
-    maybe_tag_character(Value, Source).
+-spec announce_assignments([atom() | none], map()) -> ok.
+announce_assignments(StepAssignments, Bindings) ->
+    lists:foreach(
+        fun(VarName) ->
+            case Bindings of
+                #{VarName := Value} -> announce_binding_changed(VarName, Value);
+                #{} -> ok
+            end
+        end,
+        dedup([V || V <- StepAssignments, V =/= none])
+    ).
 
--doc """
-For each trace step, the expression's source up to and including that step:
-the text a plain eval of the statements so far would see, so a step's value is
-typed in the context of the statements before it (`c := $A. c` tags `c`).
+%% `List' without repeats, first occurrence kept, order otherwise unchanged.
+dedup(List) ->
+    {Unique, _Seen} = lists:foldl(
+        fun(X, {Acc, Seen}) ->
+            case sets:is_element(X, Seen) of
+                true -> {Acc, Seen};
+                false -> {[X | Acc], sets:add_element(X, Seen)}
+            end
+        end,
+        {[], sets:new([{version, 2}])},
+        List
+    ),
+    lists:reverse(Unique).
 
-Cut at each step's end, a byte offset the compiler reports (`step_ends`), from
-the same UTF-8 bytes the compiler was sent, so neither a comment nor non-ASCII
-text can move it. A port binary that reports no ends gives each step just its
-own source.
-""".
--spec step_source_prefixes(string(), [{binary(), term()}], [non_neg_integer()]) -> [string()].
-step_source_prefixes(Expression, Steps, StepEnds) when length(Steps) =:= length(StepEnds) ->
-    Source = list_to_binary(Expression),
-    [binary_to_list(binary:part(Source, 0, min(End, byte_size(Source)))) || End <- StepEnds];
-step_source_prefixes(_Expression, Steps, _StepEnds) ->
-    [binary_to_list(Src) || {Src, _} <- Steps].
+%% One static class per step: an older port binary that reports none leaves
+%% every step untagged.
+pad_classes(Classes, N) when length(Classes) =:= N -> Classes;
+pad_classes(_Classes, N) -> lists:duplicate(N, none).
 
 -doc """
 Tag a Character-typed integer result for distinct REPL display (BT-4167).
 
-When `Result` is an integer in the Unicode scalar range, queries the compiler's
-static type inference (`resolve_completion_type`, same API as the completion
-fallback in `beamtalk_repl_ops_dev`) for `Expression`'s last expression. A
-`Character` answer tags the value as `{beamtalk_character, CP}` so
+`Class` is the statement's static class, which the compiler reports with every
+expression compile (`step_classes`, BT-5834), typed by the same rule as the
+completion fallback (`resolve_completion_type`). A `<<"Character">>` class
+tags an integer in the Unicode scalar range as `{beamtalk_character, CP}`, so
 `beamtalk_repl_json:term_to_json/1` renders `$X` instead of the codepoint
-decimal — distinct from Integers. Any other type, unknown type, missing
-compiler (release node), or query failure falls back to the raw integer
-(today's display). Non-integers and out-of-range integers skip the query
-entirely.
+decimal — distinct from Integers. Any other class, `none`, or a value that is
+not such an integer is returned as it is.
 
 Lives here (not in `beamtalk_repl_ops_eval`) so the sync `handle_term` path
-and the streaming `handle_async` path (`beamtalk_repl_shell:eval_async/4`, which
-returns no value to the op handler) share one tagging site. Bindings are unaffected: callers store the raw value and tag
-only the returned display value.
-
-Trace-mode steps are tagged too (BT-5790): `settle_value/3` passes each step
-the source up to that step (`step_source_prefixes/2`).
+and the streaming `handle_async` path (`beamtalk_repl_shell:eval_async/4`,
+which returns no value to the op handler) share one tagging site, for plain
+results and trace steps alike. Bindings are unaffected: callers store the raw
+value and tag only the returned display value.
 
 Known scope boundaries (matching `class` dispatch, which also uses static
 Character-ness): cross-turn variables (`x := $A` then `x` next turn),
-`run-entry` results, and Inspector `evaluate:` show the raw codepoint — only
-the statically Character-typed eval result itself is tagged.
+`run-entry` results, the trailing expressions after an inline class
+definition, and Inspector `evaluate:` show the raw codepoint — only a
+statically Character-typed eval result or step is tagged.
 """.
--spec maybe_tag_character(term(), string()) -> term().
-maybe_tag_character(Result, Expression) when is_integer(Result), is_list(Expression) ->
-    case
-        Result >= 0 andalso Result =< 16#10FFFF andalso
-            not (Result >= 16#D800 andalso Result =< 16#DFFF)
-    of
-        false ->
-            Result;
-        true ->
-            case beamtalk_capability:available(completion_type_inference) of
-                false ->
-                    Result;
-                true ->
-                    CodeBin = unicode:characters_to_binary(Expression),
-                    try beamtalk_compiler:resolve_completion_type(CodeBin) of
-                        {ok, 'Character'} -> {beamtalk_character, Result};
-                        _ -> Result
-                    catch
-                        _:_ -> Result
-                    end
-            end
-    end;
-maybe_tag_character(Result, _Expression) ->
+-spec maybe_tag_character(term(), binary() | none) -> term().
+maybe_tag_character(Result, <<"Character">>) when
+    is_integer(Result),
+    Result >= 0,
+    Result =< 16#10FFFF,
+    not (Result >= 16#D800 andalso Result =< 16#DFFF)
+->
+    {beamtalk_character, Result};
+maybe_tag_character(Result, _Class) ->
     Result.
 
 -doc """
