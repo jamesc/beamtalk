@@ -164,13 +164,6 @@ fn ok_response_map(
     ])
 }
 
-/// Build a response map for a successful inline class definition in REPL.
-/// `trailing_core_erlang` is Some when trailing expressions follow the class body.
-/// `referenced_aliases` (the ADR 0108 hot-reload re-check trigger)
-/// mirrors `compile_ok_response`'s field of the same
-/// name — every alias name this class's own method-signature annotations
-/// transitively depended on, so the Erlang side can register the same
-/// `beamtalk_alias_xref` dependency edges a file-defining compile gets.
 /// The trailing expressions after an inline class definition: their Core
 /// Erlang and the same per-statement facts a plain expression response
 /// carries (BT-5833, BT-5834). `classes` is `None` when the analysis was stale.
@@ -180,6 +173,13 @@ pub(crate) struct TrailingStatements<'a> {
     pub(crate) classes: Option<&'a [Option<String>]>,
 }
 
+/// Build a response map for a successful inline class definition in REPL.
+/// `trailing` is Some when trailing expressions follow the class body.
+/// `referenced_aliases` (the ADR 0108 hot-reload re-check trigger)
+/// mirrors `compile_ok_response`'s field of the same
+/// name — every alias name this class's own method-signature annotations
+/// transitively depended on, so the Erlang side can register the same
+/// `beamtalk_alias_xref` dependency edges a file-defining compile gets.
 pub(crate) fn class_definition_ok_response(
     core_erlang: &str,
     module_name: &str,
