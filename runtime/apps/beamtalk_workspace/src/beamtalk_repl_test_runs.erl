@@ -23,19 +23,28 @@ found among its task's monitors).
 
 `cancel-tests` can reach the node before the run it names has registered (the
 two requests travel separately). So the stop is recorded first: `cancel-tests`
-joins a short-lived marker process to the run's stop group, then kills the
-run's members; a run joins its group, then checks the stop group and does not
-start when the marker is there. `pg` applies joins one at a time, so either the
-stop sees the run or the run sees the stop. The marker lives for
-`?STOP_MARK_TTL_MS`, far longer than the gap it covers. The run the stop
-ended (or kept from starting) consumes the marker. A stop for a run that had
-already finished leaves its marker for that period, so a `run` id is for one run:
-reuse it within a minute of such a stop and the new run is refused.
+records it with `beamtalk_repl_test_stops` (one supervised process holding
+every stop, BT-5826), then kills the run's members; a run joins its group,
+then asks whether a stop is recorded and does not start when one is. Each of
+the two writes before it reads, and both writes are complete when their calls
+return, so either the stop sees the run or the run sees the stop. A stop is
+remembered for a minute, far longer than the gap it covers. The run the stop
+ended (or kept from starting) consumes it. A stop for a run that had already
+finished stays recorded for that period, so a `run` id is for one run: reuse it
+within a minute of such a stop and the new run is refused.
 
 ## Not orphaned
 
 The run is killed if the process serving its request goes away, as it was when
-the work ran in that process.
+the work ran in that process. The run itself starts the watcher that does this,
+and waits until the watcher is in place before it does anything else: started
+by the request process after the run, it left a gap in which the request could
+die with nothing yet watching it (BT-5828). Linking the run to the request
+process would not do: `cancel-tests` kills the run, and the link would take
+the request down with it.
+
+The run and its watcher are deliberately not supervised: each lives only as
+long as the request that started it.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -43,8 +52,6 @@ the work ran in that process.
 
 -export([run/2, cancel/1]).
 
-%% How long a stop is remembered for a run that has not registered yet.
--define(STOP_MARK_TTL_MS, 60000).
 %% A run id is a client token, not data: bound it.
 -define(MAX_RUN_ID_BYTES, 256).
 
@@ -72,10 +79,23 @@ not yet started). `run` is required.
 cancel(Run) ->
     case run_id(Run) of
         {ok, RunId} ->
-            ok = mark_stopped(RunId),
+            Marked = beamtalk_repl_test_stops:mark(RunId),
             Running = beamtalk_local_pg:local_members(run_group(RunId)),
             lists:foreach(fun(Pid) -> exit(Pid, kill) end, Running),
-            {value, #{<<"stopped">> => length(Running)}};
+            case Marked of
+                ok ->
+                    {value, #{<<"stopped">> => length(Running)}};
+                {error, not_running} ->
+                    %% A registered run is killed all the same, but with no
+                    %% stop recorded one not yet registered would still start:
+                    %% say so rather than answer a stop that may not hold.
+                    {error,
+                        beamtalk_repl_errors:make(
+                            runtime_error,
+                            'TestRunner',
+                            <<"The test run's stop could not be recorded on this node">>
+                        )}
+            end;
         none ->
             {error, invalid_run_error(<<"'run' is required">>)};
         {error, _} = Invalid ->
@@ -98,13 +118,14 @@ run_stoppable(RunId, Work) ->
     Parent = self(),
     Tag = make_ref(),
     {Pid, MRef} = spawn_monitor(fun() ->
+        %% Watched before anything else (see the moduledoc).
+        ok = watch_requester(Parent),
         ok = beamtalk_local_pg:join(run_group(RunId), self()),
-        case beamtalk_local_pg:local_members(stop_group(RunId)) of
-            [] -> Parent ! {Tag, Work()};
-            [_ | _] -> exit(stopped)
+        case beamtalk_repl_test_stops:is_stopped(RunId) of
+            false -> Parent ! {Tag, Work()};
+            true -> exit(stopped)
         end
     end),
-    ok = stop_with(Parent, Pid),
     receive
         {Tag, Result} ->
             erlang:demonitor(MRef, [flush]),
@@ -112,94 +133,34 @@ run_stoppable(RunId, Work) ->
         {'DOWN', MRef, process, Pid, Reason} ->
             %% Only a recorded stop makes this a Stop; anything else that ended
             %% the run is a failure. The stop is consumed, so the id is free again.
-            case consume_stop(RunId) of
+            case beamtalk_repl_test_stops:consume(RunId) of
                 true -> {error, stopped_error()};
                 false -> {error, failed_error(RunId, Reason)}
             end
     end.
 
-%% The run must not outlive the request that started it (before BT-5728 the
-%% work ran in that process and died with it). A watcher kills the run when the
-%% request process goes, and ends when the run does.
--spec stop_with(pid(), pid()) -> ok.
-stop_with(Parent, Run) ->
-    _ = spawn(fun() ->
-        PRef = monitor(process, Parent),
-        RRef = monitor(process, Run),
+%% Called by the run, first: start a watcher that kills the run when the
+%% request process `Requester` goes, and ends when the run does, and wait
+%% until it monitors both. A requester already gone is still seen: monitoring
+%% a dead process delivers its `'DOWN'` at once.
+-spec watch_requester(pid()) -> ok.
+watch_requester(Requester) ->
+    Run = self(),
+    {Watcher, WRef} = spawn_monitor(fun() ->
+        RqRef = monitor(process, Requester),
+        RunRef = monitor(process, Run),
+        Run ! {watching, self()},
         receive
-            {'DOWN', PRef, process, _, _} -> exit(Run, kill);
-            {'DOWN', RRef, process, _, _} -> ok
+            {'DOWN', RqRef, process, _, _} -> exit(Run, kill);
+            {'DOWN', RunRef, process, _, _} -> ok
         end
     end),
-    ok.
-
-%% Record the stop for a run that has not registered yet (see the moduledoc).
-%% One marker per id: a later stop of the same id restarts the marker's period
-%% rather than adding a process, so stops one after another never pile up
-%% markers (two at once may each add one; `consume_stop/1` clears them all).
--spec mark_stopped(binary()) -> ok.
-mark_stopped(RunId) ->
-    Group = stop_group(RunId),
-    case lists:any(fun refresh_mark/1, beamtalk_local_pg:local_members(Group)) of
-        true -> ok;
-        false -> beamtalk_local_pg:join(Group, spawn(fun() -> stop_mark(Group) end))
-    end.
-
-%% Restart a marker's period; false if it has ended or been consumed, so the
-%% caller records the stop with a new one. Refresh and consume both go through
-%% the marker's mailbox, so a refresh it acknowledges came before any consume.
--spec refresh_mark(pid()) -> boolean().
-refresh_mark(Mark) ->
-    ask_mark(Mark, refresh).
-
-%% Send `Request` to `Mark` and wait for its answer: true if it answered, false
-%% if it had ended first.
--spec ask_mark(pid(), refresh | consume) -> boolean().
-ask_mark(Mark, Request) ->
-    MRef = monitor(process, Mark),
-    Mark ! {Request, self(), MRef},
     receive
-        {done, MRef} ->
-            demonitor(MRef, [flush]),
-            true;
-        {'DOWN', MRef, process, Mark, _} ->
-            false
-    end.
-
-%% A stop marker: lives `?STOP_MARK_TTL_MS` after its last stop. When consumed
-%% it leaves `Group` itself before it answers, so the stop is gone by the time
-%% `consume_stop/1` returns: `pg` would otherwise drop it only when the scope
-%% handles the marker's `'DOWN'`, so a run started with the same id straight
-%% after could still see it and be refused.
--spec stop_mark(term()) -> ok.
-stop_mark(Group) ->
-    receive
-        {refresh, From, Ref} ->
-            From ! {done, Ref},
-            stop_mark(Group);
-        {consume, From, Ref} ->
-            _ = beamtalk_local_pg:leave(Group, self()),
-            From ! {done, Ref},
-            ok
-    after ?STOP_MARK_TTL_MS -> ok
-    end.
-
-%% Whether a stop was recorded for `RunId`; clears it if so.
--spec consume_stop(binary()) -> boolean().
-consume_stop(RunId) ->
-    Group = stop_group(RunId),
-    case beamtalk_local_pg:local_members(Group) of
-        [] ->
-            false;
-        Marks ->
-            lists:foreach(
-                fun(M) ->
-                    %% One that ended on its own may still be listed: drop it.
-                    _ = ask_mark(M, consume) orelse beamtalk_local_pg:leave(Group, M)
-                end,
-                Marks
-            ),
-            true
+        {watching, Watcher} ->
+            demonitor(WRef, [flush]),
+            ok;
+        {'DOWN', WRef, process, Watcher, Reason} ->
+            exit({no_watcher, Reason})
     end.
 
 -spec failed_error(binary(), term()) -> #beamtalk_error{}.
@@ -213,9 +174,6 @@ failed_error(RunId, Reason) ->
 
 -spec run_group(binary()) -> {?MODULE, run, binary()}.
 run_group(RunId) -> {?MODULE, run, RunId}.
-
--spec stop_group(binary()) -> {?MODULE, stop, binary()}.
-stop_group(RunId) -> {?MODULE, stop, RunId}.
 
 -spec stopped_error() -> #beamtalk_error{}.
 stopped_error() ->

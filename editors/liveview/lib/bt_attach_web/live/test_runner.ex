@@ -71,6 +71,11 @@ defmodule BtAttachWeb.Live.TestRunner do
 
   import Phoenix.LiveView, only: [start_async: 3, cancel_async: 3]
 
+  # BT-5827: shown when a run is held back because an earlier one could not be
+  # confirmed stopped.
+  @unstopped_error "The previous test run could not be stopped: the workspace did not " <>
+                     "answer, so it may still be running. Run again to retry."
+
   require Logger
 
   alias BtAttach.Facade
@@ -209,6 +214,11 @@ defmodule BtAttachWeb.Live.TestRunner do
   # `WorkspaceLive.handle_async/3` forwards `:test_discover`/`:test_op` results
   # here unchanged, mirroring `handle_event/3`'s delegation above.
 
+  @doc false
+  # A cancel task gave up on `runs` (BT-5827); see `cancel_runs/4`.
+  def handle_info({:test_runs_unstopped, runs}, socket) when is_list(runs),
+    do: {:noreply, note_unstopped(socket, runs)}
+
   # BT-2599: the off-socket test-catalogue discovery (`discover_test_classes/1` →
   # `list_tests`, `:read`) completed. We fold the raw dispatch outcome onto the
   # socket through the pure `apply_test_classes/3` helper — the same path the
@@ -259,6 +269,22 @@ defmodule BtAttachWeb.Live.TestRunner do
   # completed. The task tags its dispatch result `{:run, _}` or `{:load, _}` so
   # the right result-application path runs; either way the op is no longer in
   # flight, so the controls re-enable.
+  # BT-5827: the cancel before this run could not confirm an earlier run
+  # stopped, so this one was not sent. Say so; the next run or Stop cancels
+  # those runs again first.
+  def handle_async(:test_op, {:ok, {:unstopped, runs}}, socket) do
+    {:noreply,
+     socket
+     |> note_unstopped(runs)
+     |> assign(
+       tests_running: false,
+       test_op_run: nil,
+       test_results: nil,
+       tests_error: @unstopped_error,
+       tests_error_owner: :run_load
+     )}
+  end
+
   def handle_async(:test_op, {:ok, {:run, dispatch_result}}, socket) do
     {:noreply,
      socket
@@ -419,12 +445,14 @@ defmodule BtAttachWeb.Live.TestRunner do
   defp start_test_op(socket, op) do
     run = new_run_id()
     # A run still going is stopped first. The cancel is started here, in its
-    # own unlinked task, so a later replace or Stop that kills the new run's
-    # task cannot lose it. Each cancel task ends only after the one before it
-    # (`test_cancel`), so waiting for the latest waits for them all: the new
-    # run's task waits for it before sending, so every earlier run, however
-    # many replaces back, has been stopped by then. (A cancel that times out
-    # counts as done; see BT-5827.) Nothing here blocks the socket.
+    # own supervised task that this process does not link to, so a later
+    # replace or Stop that kills the new run's task cannot lose it. Each cancel
+    # task ends only after the one before it (`test_cancel`), so waiting for
+    # the latest waits for them all: the new run's task waits for it before
+    # sending, so every earlier run, however many replaces back, has been
+    # stopped by then. A cancel ends only once the workspace has answered it
+    # (BT-5827: one that timed out is sent again). Nothing here blocks the
+    # socket.
     socket = cancel_previous_run(socket)
     cancel = socket.assigns[:test_cancel]
 
@@ -439,40 +467,77 @@ defmodule BtAttachWeb.Live.TestRunner do
     |> start_async(:test_op, fn -> run_op(op, run, cancel) end)
   end
 
-  # Start the cancel of the run still going, if any, and keep its task pid in
-  # `test_cancel`.
+  # Start the cancel of the run still going, if any, and of every run an
+  # earlier cancel could not confirm stopped (`test_unstopped`), and keep its
+  # task pid in `test_cancel`. The task runs under `BtAttach.TaskSupervisor`
+  # (BT-5826).
   defp cancel_previous_run(socket) do
-    case socket.assigns[:test_op_run] do
-      prev when is_binary(prev) ->
-        ctx = RequestContext.build(socket)
-        pending = socket.assigns[:test_cancel]
-        {:ok, pid} = Task.start(fn -> cancel_run(prev, ctx, pending) end)
-        assign(socket, test_cancel: pid)
+    runs = Enum.uniq(List.wrap(socket.assigns[:test_op_run]) ++ unstopped(socket))
+
+    case runs do
+      [] ->
+        socket
 
       _ ->
-        socket
+        ctx = RequestContext.build(socket)
+        pending = socket.assigns[:test_cancel]
+        owner = self()
+
+        {:ok, pid} =
+          Task.Supervisor.start_child(BtAttach.TaskSupervisor, fn ->
+            cancel_runs(runs, ctx, pending, owner)
+          end)
+
+        assign(socket, test_cancel: pid, test_unstopped: [])
     end
+  end
+
+  defp unstopped(socket), do: socket.assigns[:test_unstopped] || []
+
+  @doc false
+  # The session is being bound again (Reconnect, BT-5827): stop the run still
+  # going, as a new run would, and drop its task. `test_cancel` and
+  # `test_unstopped` are kept, so the first run after the re-bind still waits
+  # for every cancel before it.
+  def stop_for_rebind(socket) do
+    socket
+    |> cancel_previous_run()
+    |> cancel_async(:test_op, :cancelled)
+    |> assign(tests_running: false, test_op_run: nil)
+  end
+
+  @doc false
+  # A cancel task gave up on `runs`: the workspace never answered, so they may
+  # still be running (BT-5827). The next run or Stop cancels them again
+  # before anything else is sent.
+  def note_unstopped(socket, runs) do
+    assign(socket, test_unstopped: Enum.uniq(unstopped(socket) ++ runs))
   end
 
   @doc false
   # The body of a `:test_op` task: wait for the previous run's cancel task
-  # (`cancel`, or nil) to finish, then send the new run. Public only so a test
-  # can check the order.
+  # (`cancel`, or nil) to finish, then send the new run. If that cancel could
+  # not confirm every earlier run stopped, the new run is not sent: the task
+  # answers `{:unstopped, runs}` instead. Public only so a test can check the
+  # order.
   def run_op(op, run, cancel) do
-    await_down(cancel)
-    op.(run)
-  end
-
-  # Wait for `pid` (or nil) to end.
-  defp await_down(pid) when is_pid(pid) do
-    ref = Process.monitor(pid)
-
-    receive do
-      {:DOWN, ^ref, :process, ^pid, _} -> :ok
+    case await_cancel(cancel) do
+      [] -> op.(run)
+      runs -> {:unstopped, runs}
     end
   end
 
-  defp await_down(nil), do: :ok
+  # Wait for the cancel task `pid` (or nil) to end; answer the runs it could
+  # not confirm stopped.
+  defp await_cancel(pid) when is_pid(pid), do: await_cancel(pid, Process.monitor(pid))
+  defp await_cancel(nil), do: []
+
+  defp await_cancel(pid, ref) do
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:shutdown, {:unstopped, runs}}} -> runs
+      {:DOWN, ^ref, :process, ^pid, _} -> []
+    end
+  end
 
   # Stop: stop the run on the workspace, drop the task, and say so. A no-op
   # when nothing is running.
@@ -491,31 +556,101 @@ defmodule BtAttachWeb.Live.TestRunner do
 
   defp stop_test_op(socket), do: socket
 
+  # How long to wait before each resend of a `cancel_tests` the workspace did
+  # not answer; the last is repeated for as long as the resends go on.
+  @cancel_retry_ms [250, 500, 1_000, 2_000, 5_000]
+  # How long a cancel keeps resending while its LiveView is open, before it
+  # gives up and reports the run as not confirmed stopped. Configurable
+  # (`:test_cancel_give_up_ms`) so a test need not wait a minute.
+  @cancel_give_up_ms 60_000
+  # Resends once the LiveView that started the cancel has gone: no later run
+  # of its waits for it any more.
+  @orphan_cancel_attempts 3
+
   # The body of a cancel task. The run/load is a workspace call that outlives
   # its task: cancelling the task alone would leave it running for up to 10
   # minutes. The `cancel_tests` op stops it on the workspace, or keeps it from
   # starting if the request has not got there yet (BT-5728). It goes off the
   # socket process, since a slow or wedged workspace is when Stop is used and
-  # nothing here needs its answer. A failure is logged, never raised. The task
-  # then waits for the cancel before it (`pending`, or nil), even if sending
-  # its own raised, so it ends only once every earlier cancel has.
-  defp cancel_run(run, ctx, pending) do
-    cancel_run(run, ctx)
-  after
-    await_down(pending)
+  # nothing here needs its answer. The task then waits for the cancel before
+  # it (`pending`, or nil), so it ends only once every earlier cancel has.
+  #
+  # A run the workspace never answered for (BT-5827) is not counted as
+  # stopped: the task tells the LiveView (`{:test_runs_unstopped, runs}`, so
+  # its next run or Stop cancels them again) and ends with
+  # `{:shutdown, {:unstopped, runs}}`, so a run waiting for it is not sent
+  # (`run_op/3`) and a later cancel carries them on. `pending` is monitored
+  # before anything else, so its outcome is not lost if it ends meanwhile.
+  defp cancel_runs(runs, ctx, pending, owner) do
+    pending_ref = if is_pid(pending), do: Process.monitor(pending)
+    own = Enum.reject(runs, &(stop_run(&1, ctx, owner) == :ok))
+    earlier = if is_pid(pending), do: await_cancel(pending, pending_ref), else: []
+
+    case Enum.uniq(own ++ earlier) do
+      [] ->
+        :ok
+
+      unstopped ->
+        send(owner, {:test_runs_unstopped, unstopped})
+        exit({:shutdown, {:unstopped, unstopped}})
+    end
   end
 
-  # Send `cancel_tests` for `run`; a failure is logged, never raised.
-  defp cancel_run(run, ctx) do
-    case Facade.dispatch(:cancel_tests, %{run: run}, ctx) do
+  # Send `cancel_tests` for `run` until the workspace answers it: `:ok`, or
+  # `:unstopped` if it never did. An unreachable workspace (a timeout above
+  # all: the request may still be queued there, so the run may still start)
+  # does not count as an answer (BT-5827): the op is sent again after a pause,
+  # for up to `give_up_ms/0` while the LiveView is open and
+  # `@orphan_cancel_attempts` times once it has gone. Any other error is a
+  # definite answer (an RBAC denial, say) that resending cannot change. A
+  # failure is logged, never raised.
+  defp stop_run(run, ctx, owner) do
+    deadline = System.monotonic_time(:millisecond) + give_up_ms()
+    stop_run(run, ctx, owner, deadline, @cancel_retry_ms, @orphan_cancel_attempts)
+  end
+
+  defp stop_run(run, ctx, owner, deadline, [delay | rest] = delays, orphan_left) do
+    case send_cancel(run, ctx) do
+      {:error, {:unreachable, _} = reason} ->
+        orphan_left = if Process.alive?(owner), do: orphan_left, else: orphan_left - 1
+
+        if orphan_left > 0 and System.monotonic_time(:millisecond) + delay < deadline do
+          Logger.warning(
+            "stopping test run #{run} got no answer (#{inspect(reason)}); sending it again",
+            domain: [:beamtalk, :liveview]
+          )
+
+          Process.sleep(delay)
+          next = if rest == [], do: delays, else: rest
+          stop_run(run, ctx, owner, deadline, next, orphan_left)
+        else
+          log_cancel_failure(run, reason)
+          :unstopped
+        end
+
       {:error, reason} ->
-        Logger.warning("stopping test run #{run} failed: #{inspect(reason)}",
-          domain: [:beamtalk, :liveview]
-        )
+        log_cancel_failure(run, reason)
+        :ok
 
       _ ->
         :ok
     end
+  end
+
+  # The op itself; a raise (a broken client) is a definite answer too.
+  defp send_cancel(run, ctx) do
+    Facade.dispatch(:cancel_tests, %{run: run}, ctx)
+  rescue
+    e -> {:error, {:raised, e}}
+  end
+
+  defp give_up_ms,
+    do: Application.get_env(:bt_attach, :test_cancel_give_up_ms, @cancel_give_up_ms)
+
+  defp log_cancel_failure(run, reason) do
+    Logger.warning("stopping test run #{run} failed: #{inspect(reason)}",
+      domain: [:beamtalk, :liveview]
+    )
   end
 
   defp new_run_id, do: 18 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
