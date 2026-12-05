@@ -14,6 +14,7 @@ typed Object subclass: JsonMappedTypedCaller
 
   class encode: usage :: JsonMappedTokenUsage -> Dictionary => usage asJson
 
-  class keyCount: usage :: JsonMappedTokenUsage -> Integer => self sizeOf: usage asJson
+  class keyCount: usage :: JsonMappedTokenUsage -> Integer =>
+    self sizeOf: usage asJson
 
   class sizeOf: json :: Dictionary -> Integer => json size
