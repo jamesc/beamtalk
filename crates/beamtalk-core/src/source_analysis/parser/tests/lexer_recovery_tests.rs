@@ -826,6 +826,22 @@ fn entry_line_keeps_whitespace_inside_an_open_string() {
 }
 
 #[test]
+fn entry_line_keeps_a_trailing_space_character_literal() {
+    use crate::source_analysis::entry_line;
+    // `$ ` is the space character: its space is kept, and only the
+    // whitespace after it is trimmed (BT-5846).
+    assert_eq!(entry_line("", "c := $ "), "c := $ ");
+    assert_eq!(entry_line("", "c := $   "), "c := $ ");
+    assert_eq!(entry_line("", "c := $\t "), "c := $\t");
+    assert_eq!(entry_line("x := (1 +", "  $   "), "$ ");
+    assert!(is_input_complete(entry_line("", "c := $ ")));
+    // `$$` is the `$` character, already complete: trailing space trimmed.
+    assert_eq!(entry_line("", "c := $$  "), "c := $$");
+    // A `$` inside a comment is not a literal.
+    assert_eq!(entry_line("", "x := 1 // costs $  "), "x := 1 // costs $");
+}
+
+#[test]
 fn number_errors_are_complete_but_invalid_input() {
     assert!(is_input_complete("x := 1e"));
     assert!(is_input_complete("x := 16r"));
