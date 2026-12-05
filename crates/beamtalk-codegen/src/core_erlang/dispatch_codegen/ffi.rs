@@ -534,8 +534,9 @@ impl CoreErlangGenerator {
         ];
         // `/8` without a context; `/10` adds the `{Class, Selector}` context of
         // a delegate (BT-4765) after a `'none'` in the former class-variable
-        // snapshot slot, which the runtime ignores (ADR 0153; the arity stays
-        // for modules built by an older compiler).
+        // snapshot slot (ADR 0153). The runtime accepts only `'none'` there;
+        // dropping the slot changes the call shape, so it waits for the next
+        // `MODULE_ABI` bump (BT-5770).
         if let Some(context) = context {
             raised_args.push(leaf::atom("none"));
             raised_args.push(context.clone());

@@ -9,7 +9,7 @@
 //! - Literals (integers, floats, strings, symbols) and string interpolation
 //! - Identifiers and variable references
 //! - Map/list/array literals
-//! - Field access (`self.field`) and field/class-var assignment
+//! - Field access (`self.field`) and field assignment
 //! - Await expressions
 //! - Cascades
 //!
@@ -939,8 +939,8 @@ impl CoreErlangGenerator {
     /// just-emitted `Self{N}`/`State{N}` `Bind`'s `ThreadedIr` shape via the
     /// shared [`super::threaded_ir::verify_simple_bind`] helper — for the two
     /// `generate_field_assignment` sibling branches (value-type `Self` and
-    /// instance-actor `State`) that, unlike the class-var branch above,
-    /// otherwise construct no `ThreadedIr` fixture at all.
+    /// instance-actor `State`) that otherwise construct no `ThreadedIr`
+    /// fixture at all.
     ///
     /// `source_version`/`target_version` are the real `self_version()`/
     /// `state_version()` counter reads taken immediately before and after

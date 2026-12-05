@@ -60,8 +60,8 @@ impl CoreErlangGenerator {
         // that sends `super` cannot recurse into itself); at each ancestor it
         // checks that ancestor's class-side extensions, then its class methods.
         // The live receiver (`ClassSelf`) is passed as is (BT-4301), so a
-        // subclass receiver runs the superclass method under its own
-        // class-variable key with its real reference. A class method binds no instance `Self`/`State`,
+        // subclass receiver runs the superclass method with its real
+        // reference. A class method binds no instance `Self`/`State`,
         // so it must never reach the `beamtalk_dispatch:super_reply/5` instance path
         // below.
         let class_side_super_class = (self.builder_class_method_class().is_some()

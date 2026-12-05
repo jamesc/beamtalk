@@ -104,8 +104,8 @@ fn escaping_block_messages_name_the_shape() {
              compiler threads it through",
         ),
         (
-            // ADR 0142 §1: `CvA` has no class variables, so its class methods
-            // run in the caller, `class sealed` or not.
+            // ADR 0142 §1 / ADR 0153: `CvA`'s class methods run in the
+            // caller, `class sealed` or not.
             in_value("CvA onEvent: [:e | t := t + 1]\nt"),
             "`t` is assigned in a block passed to `onEvent:`, which is not a construct the \
              compiler threads it through",
@@ -2341,8 +2341,8 @@ fn keyed_iterations_on_a_statically_non_dictionary_receiver_keep_the_section6_er
         for src in [in_class(&selfsend), in_value(&selfsend)] {
             assert!(adr0131_diagnostics(&src).is_empty(), "{src}");
         }
-        // A class-variable write in the block is written in place (ADR 0130),
-        // not threaded, so a class method accepts it too.
+        // A `self.n :=` write in the block (a class-variable write before
+        // ADR 0153) is no Tier 2 return-channel error in a class method.
         let cvar = format!("t := 0\ne := 3\ne {sel} [:k :v | self.n := self.n + v]\nt");
         let diags = adr0131_diagnostics(&in_class(&cvar));
         assert!(
@@ -2521,7 +2521,7 @@ fn producer_sites_stop_at_sends_that_do_not_sequence_their_operands() {
 
 /// The shapes in which a block that writes the method local `t` leaves the
 /// method with no send: returned (explicitly, as the last statement, or via a
-/// local), stored through a field or class variable, or placed in a collection
+/// local), stored through a field, or placed in a collection
 /// literal. Probed on a real build before the fix: each compiled, then raised
 /// `Cannot call 'value' on Block ... captures mutable state` on the first
 /// later `value`, in class, value-type and actor methods, except the actor
@@ -2758,7 +2758,7 @@ fn section6_escape_points_at_the_assignment_with_a_note_at_the_block() {
 }
 
 /// A block literal assigned straight to a field is reported once per method
-/// kind: by §6 for a class variable (`self.h := [...]` in a class method), by
+/// kind: by §6 in a class method (`self.h := [...]`), by
 /// the block analyzer's BT-2809 error for an instance (so the
 /// `bt2809_mixed_...produces_one_error` test keeps its single diagnostic).
 /// This pins that no context lets it through.
@@ -2796,7 +2796,8 @@ fn section6_escaping_blocks_that_write_no_outer_local_are_accepted() {
 }
 
 /// BT-3922 (ADR 0133) rejected an escaping block that assigns `self.field`; ADR
-/// 0137 lifts it for an actor field and a class variable: the block writes the
+/// 0137 lifts it for an actor field (and lifted it for a class variable, before
+/// ADR 0153 removed them): the block writes the
 /// actor's state through the cell when it runs inside the actor, and a write
 /// from another process raises `actor_state_unreachable` at run time. A
 /// value-type method cannot assign a slot, so the error there is not this one.
@@ -3030,8 +3031,8 @@ fn section6_actor_block_that_reads_a_field_in_place_is_not_an_error() {
             adr0131_diagnostics(&src)
         );
     }
-    // Class methods read class variables live at home (ADR 0130 §3), and a
-    // value type's fields never change: neither can go stale.
+    // A class method has no slots (ADR 0153), and a value type's fields
+    // never change: neither can go stale.
     for body in [
         "self foo: [self.n]\nnil",
         "^[self.n]",
@@ -3116,7 +3117,7 @@ fn section6_in_place_field_writes_are_not_escapes() {
     }
     // A returned block that only READS a field is no write and no error
     // anywhere (ADR 0137: an actor block reads the live fields inside the
-    // actor, a class method reads live class variables, ADR 0130 §3).
+    // actor; a class method has no slots, ADR 0153).
     let body = "^[:x | x + self.n]";
     assert_eq!(section6_errors(&in_class(body)), 0);
     assert_eq!(section6_errors(&in_value(body)), 0);

@@ -11,7 +11,7 @@
 //! The analyses live in sibling modules and are re-exported here, so the public
 //! path of every item is `semantic_analysis::block_facts::<name>`:
 //!
-//! - `mutation`: [`BlockMutationAnalysis`], class-variable accesses and the
+//! - `mutation`: [`BlockMutationAnalysis`], `self` slot accesses and the
 //!   `while` condition predicates.
 //! - `escape`: how a block literal leaves a class-method invocation.
 //! - `outer_writes`: outer-local writes of a block or statement.

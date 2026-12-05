@@ -151,9 +151,9 @@ impl FrameId {
 /// discipline (state: reset+restore per branch; self: reset+restore, closing
 /// the prior "neither" landmine — see `with_branch_context`'s doc comment in
 /// `mod.rs`) remains explicit per-prefix policy, enforced by the generator's
-/// `BranchContextGuard`; this type only unifies the *shape*. Class variables
-/// have no prefix: they live in the class process (ADR 0130), so no class
-/// method threads them.
+/// `BranchContextGuard`; this type only unifies the *shape*. A class method
+/// has no prefix: a class has no state of its own (ADR 0153), so it threads
+/// none.
 ///
 /// [`VersionCounter`] is the single implementation behind
 /// `CoreErlangGenerator`'s two (formerly independently implemented)

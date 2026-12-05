@@ -5,8 +5,8 @@
 //! [`ThreadedFamilies`] slots to a construct's own result tuple and
 //! extracting them back out afterwards. The families are `State` (an Actor
 //! instance method's scratch map) and `SelfVt` (a value-type instance
-//! method's `Self`); class variables are not a family (ADR 0130 §3 — they
-//! live in the class process and are written in place). Sites that route
+//! method's `Self`); a class method threads no family (a class has no
+//! state of its own, ADR 0153). Sites that route
 //! through it:
 //! - `exception_handling.rs`'s `on:do:`/`ensure:` result tuple closes through
 //!   [`append_family_slots`] via `close_exception_result_tuple`.

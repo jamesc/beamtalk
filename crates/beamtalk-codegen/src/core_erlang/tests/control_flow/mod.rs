@@ -32,7 +32,8 @@ use super::*;
 /// Both halves of every parity pair below assert through this one helper, so a
 /// test can only pass by producing the SAME error variant — the whole point of
 /// the parity claim (a `ClassVar` and a `ValueType` write of the identical
-/// shape get the identical diagnostic), rather than each half asserting its own
+/// shape got the identical diagnostic, until ADR 0153 removed class
+/// variables), rather than each half asserting its own
 /// error in its own way.
 ///
 /// Also asserts the RENDERED message opens with the exact wording the

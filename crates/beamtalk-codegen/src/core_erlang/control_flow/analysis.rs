@@ -128,8 +128,8 @@ impl CoreErlangGenerator {
     /// * `SelfVt` — a `ValueType` INSTANCE method only (`ValueType` context,
     ///   not [`Self::in_class_method`]).
     ///
-    /// Class methods thread no family at all: class variables live in the
-    /// class process (ADR 0130 §3).
+    /// Class methods thread no family at all: a class has no state of its
+    /// own (ADR 0153).
     ///
     /// Mutually exclusive by construction: `context` alone decides `State`
     /// vs. `SelfVt`, so at most one family is ever eligible (none in `Repl`
@@ -298,8 +298,8 @@ impl CoreErlangGenerator {
     /// nested `let`.
     ///
     /// Excludes class methods: inside a class method `self.x :=` is a
-    /// CLASS-var write, which lives in the class process (ADR 0130) and is
-    /// never threaded.
+    /// compile error (a class has no slots, ADR 0153), so there is nothing
+    /// to thread.
     ///
     /// Shared by [`ThreadingPlan::new_impl`] (which turns it into
     /// `ThreadingPlan::threads_value_self`) and the value-type loop-open
@@ -482,7 +482,8 @@ impl CoreErlangGenerator {
     /// statement `expr` that the enclosing loop **cannot** thread out, with
     /// the SAME
     /// [`CodeGenError::FieldAssignmentInUnsupportedBlock`](super::super::CodeGenError::FieldAssignmentInUnsupportedBlock)
-    /// the identical class-var shape already produces.
+    /// the identical class-var shape produced before ADR 0153 removed class
+    /// variables.
     ///
     /// A value-type field write mints its own `Self{N}` version chain
     /// (`VersionPrefix::SelfVt`). A `Letrec` loop carries that chain

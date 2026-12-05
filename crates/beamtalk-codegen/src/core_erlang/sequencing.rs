@@ -224,7 +224,7 @@ impl CoreErlangGenerator {
 
     /// Whether the expression just produced may be wrapped in a
     /// source-line annotation — only a CLOSED expression can be; an open
-    /// let-chain (a class-method send, a class-var assignment, a
+    /// let-chain (a class-method send, a
     /// direct-params list op) ends in a dangling `in ` that `( expr -|
     /// [annotation] )` would break. The single predicate behind
     /// `generate_expression`'s `MessageSend` arm and

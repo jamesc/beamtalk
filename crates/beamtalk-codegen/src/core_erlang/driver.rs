@@ -197,9 +197,9 @@ pub fn generate_module_with_warnings(
     // Stashed first: the direct-call table is answered lazily per class from it
     // (BT-4690).
     // Pre-compute direct-call eligible class methods from the hierarchy.
-    // For sealed classes with no class variables, their class methods can be called
-    // directly (bypassing gen_server dispatch). This is safe because the methods
-    // are pure functions that don't mutate class state.
+    // A class method that its class defines and that runs in the caller
+    // (ADR 0142 §2) can be called directly (bypassing gen_server dispatch):
+    // a class has no state of its own (ADR 0153).
     generator.set_direct_call_eligible(&hierarchy, module);
 
     // BT-4486/BT-4630: protocol conformers are computed lazily per protocol
@@ -862,8 +862,8 @@ impl CoreErlangGenerator {
     /// The per-class eligibility rule behind [`Self::direct_call_info`].
     ///
     /// Eligibility is `ClassHierarchy::is_direct_call_eligible` in
-    /// `beamtalk-core` (the class defines the method, no class variables in
-    /// its chain, not a process-bound selector); the class must also have
+    /// `beamtalk-core` (the class defines the method, not a process-bound
+    /// selector); the class must also have
     /// class methods or a direct constructor.
     fn direct_call_info_for(
         hierarchy: &beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy,
@@ -885,8 +885,8 @@ impl CoreErlangGenerator {
         // Skip the method scan (but not the constructor rule below) for
         // method-less classes: a method-less Value still gets a direct `new/0`.
         for method in &class_info.class_methods {
-            // ADR 0142 §1: own method, no class variables in the chain, not
-            // process-bound. The single rule shared with REPL codegen and the lints.
+            // ADR 0142 §1: own method, not process-bound. The single rule
+            // shared with REPL codegen and the lints.
             if hierarchy.is_direct_call_eligible(class_name, &method.selector) {
                 selectors.insert(method.selector.to_string());
             }

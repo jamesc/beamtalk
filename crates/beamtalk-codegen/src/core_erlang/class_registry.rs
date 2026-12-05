@@ -8,7 +8,7 @@
 //!
 //! Builds the on-load `register_class/0` function that hands a `ClassBuilder`
 //! state map to `beamtalk_class_builder:register/1` — method/doc/signature
-//! selector maps, class-variable initial values, the `method_xref`/
+//! selector maps, the `method_xref`/
 //! `state_var_xref` indexes ([`super::xref`]), the static `__beamtalk_meta`
 //! map ([`super::class_meta`]), and (ADR 0068 Phase 2c) protocol
 //! registration.

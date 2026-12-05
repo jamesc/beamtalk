@@ -93,7 +93,7 @@ impl Analyser {
     fn analyse_class(&mut self, class: &crate::ast::ClassDefinition) {
         self.scope.push(); // Enter class scope (depth 1)
 
-        // BT-5026: state / class-variable defaults, before the state names are
+        // BT-5026: state defaults, before the state names are
         // defined (same order as `NameResolver::resolve_class`).
         for default in class.state_default_exprs() {
             self.analyse_expression(default, None);
