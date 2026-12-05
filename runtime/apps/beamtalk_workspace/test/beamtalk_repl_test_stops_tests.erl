@@ -9,6 +9,7 @@ holds the stops recorded for stoppable test runs.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 run_id() ->
     list_to_binary("bt5826-run-" ++ beamtalk_test_unique:id()).
@@ -122,3 +123,107 @@ register_ending_server(Reason) ->
         end
     end),
     true = register(beamtalk_repl_test_stops, Ending).
+
+%% BT-5830: a server with a small cap, so the cap is reached in a test.
+capped_test_() ->
+    {foreach, fun setup_capped/0, fun cleanup/1, [
+        fun past_the_cap_a_new_stop_is_refused/0,
+        fun at_the_cap_a_recorded_stop_can_still_be_renewed/0,
+        fun expired_stops_do_not_count_towards_the_cap/0,
+        fun past_the_cap_cancel_tests_still_stops_a_registered_run/0,
+        fun past_the_cap_a_stop_before_the_run_is_a_stop_not_recorded_error/0
+    ]}.
+
+-define(MAX_STOPS, 3).
+
+setup_capped() ->
+    ok = beamtalk_test_proc:stop_registered(beamtalk_repl_test_stops),
+    {ok, _} = beamtalk_repl_test_stops:start_link(#{
+        ttl_ms => ?TTL_MS, sweep_ms => 60000, max_stops => ?MAX_STOPS
+    }),
+    ok.
+
+fill_to_the_cap() ->
+    [
+        begin
+            RunId = run_id(),
+            ok = beamtalk_repl_test_stops:mark(RunId),
+            RunId
+        end
+     || _ <- lists:seq(1, ?MAX_STOPS)
+    ].
+
+past_the_cap_a_new_stop_is_refused() ->
+    _ = fill_to_the_cap(),
+    Over = run_id(),
+    ?assertEqual({error, full}, beamtalk_repl_test_stops:mark(Over)),
+    ?assertNot(beamtalk_repl_test_stops:is_stopped(Over)),
+    ?assertEqual(?MAX_STOPS, stop_count()).
+
+at_the_cap_a_recorded_stop_can_still_be_renewed() ->
+    [First | _] = fill_to_the_cap(),
+    ?assertEqual(ok, beamtalk_repl_test_stops:mark(First)),
+    %% A consumed stop frees its place.
+    ?assert(beamtalk_repl_test_stops:consume(First)),
+    ?assertEqual(ok, beamtalk_repl_test_stops:mark(run_id())).
+
+expired_stops_do_not_count_towards_the_cap() ->
+    _ = fill_to_the_cap(),
+    %% sleep: let every recorded stop's period (?TTL_MS) run out; the sweep
+    %% (every 60 s here) has not dropped them yet
+    timer:sleep(?TTL_MS + 50),
+    ?assertEqual(ok, beamtalk_repl_test_stops:mark(run_id())),
+    ?assertEqual(1, stop_count()).
+
+%% Past the cap, a run already registered still has its stop recorded: it is
+%% killed and answers a Stop, not a failure.
+past_the_cap_cancel_tests_still_stops_a_registered_run() ->
+    Test = self(),
+    RunId = run_id(),
+    {Worker, Result} = start_blocking_run(Test, RunId),
+    WRef = monitor(process, Worker),
+    _ = fill_to_the_cap(),
+    ?assertEqual({value, #{<<"stopped">> => 1}}, beamtalk_repl_test_runs:cancel(RunId)),
+    receive
+        {'DOWN', WRef, process, Worker, killed} -> ok
+    after 5000 -> error(run_not_killed)
+    end,
+    ?assertMatch(
+        {error, #beamtalk_error{kind = interrupted, class = 'TestRunner'}}, Result()
+    ).
+
+%% Past the cap, a stop for a run not registered yet cannot be recorded:
+%% `cancel-tests` says so with a kind of its own, so the client sends it again.
+past_the_cap_a_stop_before_the_run_is_a_stop_not_recorded_error() ->
+    _ = fill_to_the_cap(),
+    ?assertMatch(
+        {error, #beamtalk_error{kind = stop_not_recorded, class = 'TestRunner'}},
+        beamtalk_repl_test_runs:cancel(run_id())
+    ).
+
+%% Start a run that blocks; answer its worker pid and a fun that waits for the
+%% run's result.
+start_blocking_run(Test, RunId) ->
+    Tag = make_ref(),
+    spawn(fun() ->
+        Test !
+            {Tag,
+                beamtalk_repl_test_runs:run(RunId, fun() ->
+                    Test ! {Tag, started, self()},
+                    receive
+                        release -> {value, done}
+                    end
+                end)}
+    end),
+    Worker =
+        receive
+            {Tag, started, W} -> W
+        after 5000 -> error(work_never_started)
+        end,
+    Result = fun() ->
+        receive
+            {Tag, R} -> R
+        after 5000 -> error(no_result)
+        end
+    end,
+    {Worker, Result}.
