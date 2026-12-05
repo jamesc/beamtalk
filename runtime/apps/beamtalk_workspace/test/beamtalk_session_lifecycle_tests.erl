@@ -234,16 +234,19 @@ close_with_session_stops_that_session(_) ->
     end}.
 
 close_with_unknown_session_stops_nothing(_) ->
-    {"close naming an unknown session is refused, never falls back to the caller (BT-5199, BT-5807)", fun() ->
-        Caller = new_session(<<"lc-7-alone">>),
-        Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-3">>, <<"lc-no-such">>),
-        ?assertMatch(
-            {error, #beamtalk_error{kind = session_not_found, details = #{session := <<"lc-no-such">>}}},
-            beamtalk_repl_ops:dispatch(<<"close">>, #{}, Msg, Caller)
-        ),
-        ok = beamtalk_test_wait:sync(Caller),
-        ?assert(is_process_alive(Caller))
-    end}.
+    {"close naming an unknown session is refused, never falls back to the caller (BT-5199, BT-5807)",
+        fun() ->
+            Caller = new_session(<<"lc-7-alone">>),
+            Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-3">>, <<"lc-no-such">>),
+            ?assertMatch(
+                {error, #beamtalk_error{
+                    kind = session_not_found, details = #{session := <<"lc-no-such">>}
+                }},
+                beamtalk_repl_ops:dispatch(<<"close">>, #{}, Msg, Caller)
+            ),
+            ok = beamtalk_test_wait:sync(Caller),
+            ?assert(is_process_alive(Caller))
+        end}.
 
 close_aborts_running_eval(_) ->
     {"close mid-eval kills the eval worker instead of orphaning it (BT-5084)", fun() ->
@@ -347,7 +350,9 @@ sessions_op_omits_unregistered_session(_) ->
             ?assertEqual([#{id => <<"lc-9-ws">>}], List),
             %% Every listed id is one `close` with a `session` field accepts.
             CloseMsg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-9">>, <<"lc-9-ws">>),
-            ?assertEqual({status, ok}, beamtalk_repl_ops:dispatch(<<"close">>, #{}, CloseMsg, self())),
+            ?assertEqual(
+                {status, ok}, beamtalk_repl_ops:dispatch(<<"close">>, #{}, CloseMsg, self())
+            ),
             beamtalk_test_wait:dead(Registered),
             %% And the unlisted one is refused, not silently "closed".
             LvMsg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-10">>, <<"lc-9-lv">>),

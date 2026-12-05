@@ -17,7 +17,16 @@ delete, and lookup operations go through this module so that:
   * The common "resolve session ID → live PID" pattern lives in one place.
 """.
 
--export([new/0, insert/2, delete/1, delete/2, delete_pid/1, lookup/1, lookup_alive/1, resolve_pid/2, list_alive/0]).
+-export([
+    new/0,
+    insert/2,
+    delete/1, delete/2,
+    delete_pid/1,
+    lookup/1,
+    lookup_alive/1,
+    resolve_pid/2,
+    list_alive/0
+]).
 
 -doc """
 Create the session ETS table if it does not already exist.
