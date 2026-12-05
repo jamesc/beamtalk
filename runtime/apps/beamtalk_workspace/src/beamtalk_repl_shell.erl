@@ -410,18 +410,22 @@ worker because the shell is in `noreply` while the worker runs.
 enqueue_mutation(SessionPid, Mutation) ->
     gen_server:call(SessionPid, {enqueue_mutation, Mutation}).
 
--doc "Load a Beamtalk source file in this session.".
--spec load_file(pid(), string()) -> {ok, [map()]} | {error, term()}.
+-doc """
+Load a Beamtalk source file in this session. `Warnings` are the load's
+user-visible warnings, such as a protocol recheck that left its classes on the
+old provisions (BT-5776).
+""".
+-spec load_file(pid(), string()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_file(SessionPid, Path) ->
     gen_server:call(SessionPid, {load_file, Path}, 30000).
 
--doc "Load a Beamtalk source file with pre-built class indexes.".
--spec load_file(pid(), string(), map()) -> {ok, [map()]} | {error, term()}.
+-doc "Load a Beamtalk source file with pre-built class indexes; replies as `load_file/2`.".
+-spec load_file(pid(), string(), map()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_file(SessionPid, Path, PrebuiltIndexes) ->
     gen_server:call(SessionPid, {load_file, Path, PrebuiltIndexes}, 30000).
 
--doc "Load Beamtalk source from an inline binary string.".
--spec load_source(pid(), binary()) -> {ok, [map()]} | {error, term()}.
+-doc "Load Beamtalk source from an inline binary string; replies as `load_file/2`.".
+-spec load_source(pid(), binary()) -> {ok, [map()], [binary()]} | {error, term()}.
 load_source(SessionPid, Source) ->
     gen_server:call(SessionPid, {load_source, Source}, 30000).
 
@@ -590,26 +594,19 @@ handle_call(clear_bindings, _From, {SessionId, State, Worker}) ->
     announce_bindings_cleared(SessionId, ClearedKeys),
     {reply, ok, {SessionId, NewState, Worker}};
 handle_call({load_file, Path}, _From, {SessionId, State, Worker}) ->
-    case beamtalk_repl_loader:handle_load(Path, State) of
-        {ok, LoadedModules, NewState} ->
-            {reply, {ok, LoadedModules}, {SessionId, NewState, Worker}};
-        {error, Reason, NewState} ->
-            {reply, {error, Reason}, {SessionId, NewState, Worker}}
-    end;
+    load_reply(fun() -> beamtalk_repl_loader:handle_load(Path, State) end, SessionId, Worker);
 handle_call({load_file, Path, PrebuiltIndexes}, _From, {SessionId, State, Worker}) ->
-    case beamtalk_repl_loader:handle_load(Path, State, PrebuiltIndexes) of
-        {ok, LoadedModules, NewState} ->
-            {reply, {ok, LoadedModules}, {SessionId, NewState, Worker}};
-        {error, Reason, NewState} ->
-            {reply, {error, Reason}, {SessionId, NewState, Worker}}
-    end;
+    load_reply(
+        fun() -> beamtalk_repl_loader:handle_load(Path, State, PrebuiltIndexes) end,
+        SessionId,
+        Worker
+    );
 handle_call({load_source, Source}, _From, {SessionId, State, Worker}) ->
-    case beamtalk_repl_loader:handle_load_source(Source, "<editor>", State) of
-        {ok, LoadedModules, NewState} ->
-            {reply, {ok, LoadedModules}, {SessionId, NewState, Worker}};
-        {error, Reason, NewState} ->
-            {reply, {error, Reason}, {SessionId, NewState, Worker}}
-    end;
+    load_reply(
+        fun() -> beamtalk_repl_loader:handle_load_source(Source, "<editor>", State) end,
+        SessionId,
+        Worker
+    );
 handle_call(get_module_tracker, _From, {SessionId, State, Worker}) ->
     Tracker = beamtalk_repl_state:get_module_tracker(State),
     {reply, {ok, Tracker}, {SessionId, State, Worker}};
@@ -864,6 +861,23 @@ code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
 
 %%% Internal functions
+
+%% Run a `beamtalk_repl_loader` load in this shell and build the
+%% `load_file`/`load_source` reply, with the warnings the load queued in this
+%% process (`beamtalk_refactor_support:note_changelog_result/1`): a protocol
+%% recheck that kept the old provisions reports itself this way (BT-5776).
+-spec load_reply(fun(() -> Result), binary(), term()) ->
+    {reply, {ok, [map()], [binary()]} | {error, term()}, {binary(), term(), term()}}
+when
+    Result ::
+        {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
+load_reply(Load, SessionId, Worker) ->
+    case beamtalk_refactor_support:collect_changelog_warnings(Load) of
+        {{ok, LoadedModules, NewState}, Warnings} ->
+            {reply, {ok, LoadedModules, Warnings}, {SessionId, NewState, Worker}};
+        {{error, Reason, NewState}, _Warnings} ->
+            {reply, {error, Reason}, {SessionId, NewState, Worker}}
+    end.
 
 -doc """
 Remove this shell's `beamtalk_session_table` row on any exit (idle timeout, `close`,

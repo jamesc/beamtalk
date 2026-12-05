@@ -1510,15 +1510,85 @@ t_recheck_partial_install_rolls_back(Proj) ->
     Classes = AClasses ++ BClasses,
     Result = {ok, Classes, State2},
     try
-        ?assertEqual(
-            Result, beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
-        ),
+        {Rechecked, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_protocol:recheck_users(Result, Classes, Snapshot)
+        end),
+        ?assertEqual(Result, Rechecked),
+        %% BT-5776: the load reports that both kept P's old provisions, and why.
+        ?assertMatch([_], Warnings),
+        [Warning] = Warnings,
+        assert_contains(Warning, [
+            <<"kept the old provisions of ">>,
+            list_to_binary(AName),
+            list_to_binary(BName),
+            list_to_binary(PName),
+            <<"installing ", (list_to_binary(BName))/binary,
+                " against the reloaded protocol failed">>
+        ]),
         %% A was installed against v1 before B failed, and rolled back.
         ?assertNotEqual(nomatch, binary:match(stored_method_source(AAtom, greet), <<"v0">>)),
         ?assertNotEqual(nomatch, binary:match(stored_method_source(BAtom, greet), <<"v0">>))
     after
         meck:unload(beamtalk_repl_loader_reload)
     end.
+
+%% BT-5776: a `load-source` whose recheck cannot move the new class to the
+%% reloaded protocol says so in its reply, not only in the log. P is at v1,
+%% which provides `greet` as Q does; the load compiles against a snapshot that
+%% still holds P v0 (as when P is reloaded while the load compiles), so U
+%% compiles, installs, and its recheck against v1 clashes. The reply names U,
+%% the protocol it kept the old provisions of, and the clash.
+t_recheck_clash_warns_on_load_source(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt5776P" ++ N,
+    QName = "Bt5776Q" ++ N,
+    UName = "Bt5776User" ++ N,
+    Protocol = fun(Name, Body) -> "Protocol define: " ++ Name ++ "\n" ++ Body end,
+    PV0 = Protocol(PName, "  hello -> String => \"v0\"\n"),
+    PV1 = Protocol(PName, "  hello -> String => \"v1\"\n  greet -> String => \"p\"\n"),
+    PPath = write_bt(Proj, PName ++ ".bt", list_to_binary(PV1)),
+    QPath = write_bt(
+        Proj, QName ++ ".bt", list_to_binary(Protocol(QName, "  greet -> String => \"q\"\n"))
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(PPath, State0),
+    {ok, _, _State2} = beamtalk_repl_loader:handle_load(QPath, State1),
+    Stale = maps:put(
+        list_to_binary(PName), PV0, beamtalk_repl_loader_protocol:protocol_snapshot()
+    ),
+    {ok, SessionPid} = beamtalk_repl_shell:start_link(list_to_binary("bt5776-" ++ N)),
+    meck:new(beamtalk_repl_loader_protocol, [passthrough]),
+    meck:expect(beamtalk_repl_loader_protocol, protocol_snapshot, fun() -> Stale end),
+    try
+        Source = list_to_binary(
+            "Value subclass: " ++ UName ++ "\n  uses: " ++ PName ++ "\n  uses: " ++ QName ++ "\n"
+        ),
+        Reply = beamtalk_repl_ops_load:handle_term(
+            <<"load-source">>, #{<<"source">> => Source}, undefined, SessionPid
+        ),
+        ?assertMatch({loaded, [#{name := _}], _}, Reply),
+        {loaded, _Classes, Warnings} = Reply,
+        ?assertMatch([_], Warnings),
+        [Warning] = Warnings,
+        assert_contains(Warning, [
+            <<"Loaded, but ">>,
+            list_to_binary(UName),
+            <<" kept the old provisions of ", (list_to_binary(PName))/binary>>,
+            <<"do not compile against the reloaded protocol">>
+        ]),
+        %% The load committed with the provisions it compiled against.
+        UAtom = list_to_atom(UName),
+        ?assert(is_pid(beamtalk_class_registry:whereis_class(UAtom))),
+        ?assertNotEqual(nomatch, binary:match(stored_method_source(UAtom, hello), <<"v0">>))
+    after
+        meck:unload(beamtalk_repl_loader_protocol),
+        beamtalk_test_proc:stop(SessionPid)
+    end.
+
+%% Assert `Text` contains each of `Parts`.
+assert_contains(Text, Parts) ->
+    [?assertNotEqual({Part, nomatch}, {Part, binary:match(Text, Part)}) || Part <- Parts],
+    ok.
 
 %% BT-5749: the edit entry points that lock a class's module through
 %% `with_module_classes_locked/2`, called from a process that already holds a
@@ -2092,6 +2162,8 @@ loader_integration_test_() ->
                 {timeout, 60, fun() -> t_remove_from_system_busy_is_structured() end}},
             {"a recheck whose second install fails rolls the first back (BT-5749)",
                 {timeout, 180, fun() -> t_recheck_partial_install_rolls_back(Proj) end}},
+            {"a load-source whose recheck clashes reports a warning (BT-5776)",
+                {timeout, 180, fun() -> t_recheck_clash_warns_on_load_source(Proj) end}},
             {"edit entry points that cannot take a busy lock in order answer a structured error (BT-5749)",
                 {timeout, 60, fun() -> t_edit_entry_points_busy_are_structured() end}},
             {"protocol edit entry points that cannot take a busy lock in order answer a structured error (BT-5775)",

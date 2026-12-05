@@ -164,6 +164,20 @@ defmodule BtAttachWeb.WorkspaceGitRevertRefreshTest do
     end
   end
 
+  describe "BT-5776: reload warnings" do
+    test "a revert whose reload warns surfaces the warning", %{conn: conn} do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+
+      StubWorkspaceClient.set_reload_file(
+        {:ok, ["Counter"], ["Loaded, but Counter kept the old provisions of Greeting."]}
+      )
+
+      render_hook(view, "git_revert", %{"path" => "src/counter.bt"})
+
+      assert eventually(fn -> render(view) =~ "kept the old provisions of Greeting" end)
+    end
+  end
+
   describe "AC4: pending-edit guard" do
     test "a revert is blocked when the file has unflushed in-memory edits", %{conn: conn} do
       {:ok, view, _html} = live(owner_conn(conn), "/")

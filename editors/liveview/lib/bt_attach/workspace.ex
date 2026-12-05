@@ -1962,14 +1962,17 @@ defmodule BtAttach.Workspace do
   workspace_meta class-source cache. `path` is the project-relative `.bt` path
   git just restored.
 
-  Returns `{:ok, [class_name]}` (the reloaded class-name binaries) or
-  `{:error, reason_term}` (a structured `#beamtalk_error{}` for a compile failure
-  / missing file, or `{:unreachable, _}` if the workspace is gone).
+  Returns `{:ok, [class_name], [warning]}` (the reloaded class-name binaries
+  and the reload's warning texts, such as a protocol recheck that kept the
+  classes on the old provisions, BT-5776) or `{:error, reason_term}` (a
+  structured `#beamtalk_error{}` for a compile failure / missing file, or
+  `{:unreachable, _}` if the workspace is gone).
   """
   def reload_file(path) when is_binary(path) do
     case dispatch_browse("reload-file", %{"path" => path}) do
-      {:value, %{"classes" => class_names}} when is_list(class_names) ->
-        {:ok, Enum.map(class_names, &to_string/1)}
+      {:value, %{"classes" => class_names} = value} when is_list(class_names) ->
+        warnings = Map.get(value, "warnings", [])
+        {:ok, Enum.map(class_names, &to_string/1), Enum.map(warnings, &to_string/1)}
 
       other ->
         edit_error(other)

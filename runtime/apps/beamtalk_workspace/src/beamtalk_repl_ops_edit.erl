@@ -158,9 +158,16 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
         {ok, [Path]} ->
             case project_bt_path(Path) of
                 {ok, AbsPath} ->
-                    case beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath)) of
+                    %% BT-5776: a protocol recheck that kept the reloaded
+                    %% classes on the old provisions queues a warning.
+                    {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(
+                        fun() ->
+                            beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath))
+                        end
+                    ),
+                    case Result of
                         {ok, ClassNames} ->
-                            {value, #{<<"classes">> => ClassNames}};
+                            {value, with_warnings(#{<<"classes">> => ClassNames}, Warnings)};
                         {error, Reason} ->
                             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
                     end;
@@ -381,14 +388,15 @@ run_refactor(Op, Class, ClassObject, Fun) ->
     end),
     case Result of
         {ok, Value} ->
-            {value,
-                case Warnings of
-                    [] -> Value;
-                    _ -> Value#{<<"warnings">> => Warnings}
-                end};
+            {value, with_warnings(Value, Warnings)};
         {error, _} = Err ->
             Err
     end.
+
+%% A reply value with its `warnings` texts, when there are any.
+-spec with_warnings(map(), [binary()]) -> map().
+with_warnings(Value, []) -> Value;
+with_warnings(Value, Warnings) -> Value#{<<"warnings">> => Warnings}.
 
 %% The class object for a loaded class's name. A name with no atom names no
 %% class, so it is `class_not_found` without creating one.
@@ -535,12 +543,10 @@ save_method(Class, Selector, Source, Side, Params) ->
             end),
             case Result of
                 {ok, ClassName} ->
-                    Value = #{<<"class">> => ClassName, <<"selector">> => Selector},
                     {value,
-                        case Warnings of
-                            [] -> Value;
-                            _ -> Value#{<<"warnings">> => Warnings}
-                        end};
+                        with_warnings(
+                            #{<<"class">> => ClassName, <<"selector">> => Selector}, Warnings
+                        )};
                 {error, Reason} ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
             end;
@@ -563,12 +569,7 @@ save_class(Source, Path, Author) ->
     end),
     case Collected of
         {{ok, _ClassObjects}, Warnings} ->
-            Value = #{<<"path">> => Path},
-            {value,
-                case Warnings of
-                    [] -> Value;
-                    _ -> Value#{<<"warnings">> => Warnings}
-                end};
+            {value, with_warnings(#{<<"path">> => Path}, Warnings)};
         {{error, Reason}, _Warnings} ->
             {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
     end.

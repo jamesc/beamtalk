@@ -188,6 +188,30 @@ fn save_class_warnings_lists_changelog_warning_texts() {
 }
 
 #[test]
+fn command_warnings_lists_an_eval_replys_warnings() {
+    // BT-5776: an eval command that loads a class (`beamtalk.flush` reloading
+    // a moved class) reports a protocol recheck's warning in the eval reply.
+    let response: beamtalk_repl_protocol::ReplResponse = serde_json::from_value(
+        serde_json::json!({"value": "ok", "warnings": ["Loaded, but C kept the old provisions of P."], "status": ["done"]}),
+    )
+    .expect("response");
+    let call = CommandCall::Eval("Workspace flush".to_string());
+    assert_eq!(
+        command_warnings(&call, &response),
+        vec!["Warning: Loaded, but C kept the old provisions of P.".to_string()]
+    );
+    let save = CommandCall::SaveClass {
+        source: "Object subclass: X".to_string(),
+        path: "src/x.bt".to_string(),
+    };
+    let saved: beamtalk_repl_protocol::ReplResponse = serde_json::from_value(
+        serde_json::json!({"value": {"path": "src/x.bt", "warnings": ["w1"]}, "status": ["done"]}),
+    )
+    .expect("response");
+    assert_eq!(command_warnings(&save, &saved), vec!["w1".to_string()]);
+}
+
+#[test]
 fn build_precheck_method_emits_precheck_compile_source_expression() {
     let expr = build_command_expression(
         CMD_PRECHECK_METHOD,

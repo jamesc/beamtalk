@@ -38,6 +38,10 @@ single-site class paths share; the loader modules call into this module from
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
 
+%% Why `recompile_users/4` could not move a load's classes to the reloaded
+%% protocol: a user did not compile, or a user's install failed.
+-type recheck_failure() :: {compile, [{atom(), term()}]} | {install, atom(), term()}.
+
 %%% ----------------------------------------------------------------------------
 %%% ADR 0127 §11 / BT-3593: atomic protocol reload fan-out
 %%% ----------------------------------------------------------------------------
@@ -198,9 +202,12 @@ Always answers `Result`, the load's own result and REPL state: the load has
 committed by now (its classes are installed and registered, their sources
 stored), so a failure here cannot turn it into an error. If the recompile
 fails (the reloaded protocol clashes with the class, say), the classes keep
-the provisions they loaded with and the failure is logged as a warning, as a
-protocol reload's fan-out does for a user it leaves on its old code
-(`warn_skipped_fanout_users/2`). That holds for an install that fails part
+the provisions they loaded with, and the failure is logged and reported as a
+warning naming those classes and the reason (BT-5776). The warning goes to the
+load's reply through the reply-warning queue of the process running the load
+(`beamtalk_refactor_support:note_changelog_result/1`): an eval collects it into
+its reply's warnings, and the session shell into its `load_file`/`load_source`
+reply, so every surface that reports the load shows it. That holds for an install that fails part
 way too: the classes already installed against the reloaded protocol, and
 the one whose install failed, are recompiled against `Snapshot` and installed
 again (BT-5749), so the classes are never split between the two versions. A
@@ -255,18 +262,24 @@ recheck_users_locked(Result, Classes, ClassAtoms, Snapshot) ->
                     case recompile_users(Users, Changed, Current, Snapshot) of
                         ok ->
                             ok;
-                        {error, Error} ->
+                        {error, Failure} ->
+                            Warning = recheck_failure_warning(Users, Changed, Failure),
                             ?LOG_WARNING(
-                                "Class load: ~p kept the provisions of ~p it loaded with; "
-                                "recompiling against the reloaded protocol failed",
-                                [Users, Changed],
+                                "Class load: ~ts",
+                                [Warning],
                                 #{
                                     domain => [beamtalk, runtime],
                                     users => Users,
                                     protocols => Changed,
-                                    error => Error
+                                    error => Failure
                                 }
-                            )
+                            ),
+                            %% BT-5776: on the load's reply too, not only in the
+                            %% log. The load answers its own result, so the
+                            %% warning rides the reply-warning queue of the
+                            %% process that ran it: an eval's reply, or the
+                            %% session's `load-source`/`load-project` reply.
+                            beamtalk_refactor_support:note_changelog_result({warning, Warning})
                     end,
                     Result
             end
@@ -289,7 +302,7 @@ used_protocols(ClassAtoms) ->
 %% every user keeps the provisions it loaded with, rather than some moving to
 %% the reloaded protocol and the rest not.
 -spec recompile_users([atom()], [atom()], #{binary() => string()}, #{binary() => string()}) ->
-    ok | {error, #beamtalk_error{}}.
+    ok | {error, recheck_failure()}.
 recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
     {Targets, Skipped} = partition_by_stored_source(Users),
     warn_skipped_fanout_users(ProtocolAtoms, Skipped),
@@ -305,11 +318,50 @@ recompile_users(Users, ProtocolAtoms, ProtocolSources, Snapshot) ->
                         loaded_protocol_sources(ProtocolAtoms, Snapshot),
                         class_load_recheck
                     ),
-                    {error, protocol_reload_install_failed_error(Who, Reason)}
+                    {error, {install, Who, Reason}}
             end;
         {error, Failures} ->
-            {error, protocol_reload_rejected_error(ProtocolAtoms, Failures)}
+            {error, {compile, Failures}}
     end.
+
+%% The user-visible warning for a recheck whose recompile failed (BT-5776):
+%% which classes kept which protocols' old provisions, and why. The load itself
+%% succeeded, so this says so rather than reusing the protocol reload's
+%% "nothing was loaded" error text.
+-spec recheck_failure_warning([atom()], [atom()], recheck_failure()) -> binary().
+recheck_failure_warning(Users, ProtocolAtoms, Failure) ->
+    Names = fun(Atoms) ->
+        lists:join(<<", ">>, [atom_to_binary(A, utf8) || A <- Atoms])
+    end,
+    Why =
+        case Failure of
+            {compile, Failures} ->
+                [
+                    <<"they do not compile against the reloaded protocol:\n">>,
+                    lists:join(
+                        <<"\n">>,
+                        [format_fanout_failure(C, R) || {C, R} <- Failures]
+                    )
+                ];
+            {install, Who, Reason} ->
+                #beamtalk_error{message = Msg} =
+                    beamtalk_repl_errors:ensure_structured_error(Reason),
+                [
+                    <<"installing ">>,
+                    atom_to_binary(Who, utf8),
+                    <<" against the reloaded protocol failed: ">>,
+                    beamtalk_text:to_binary(Msg)
+                ]
+        end,
+    iolist_to_binary([
+        <<"Loaded, but ">>,
+        Names(Users),
+        <<" kept the old provisions of ">>,
+        Names(ProtocolAtoms),
+        <<". The protocol was reloaded while the load compiled, and ">>,
+        Why,
+        <<"\nResolve the clash, then reload the classes or the protocol.">>
+    ]).
 
 %% The sources `Snapshot` held for `ProtocolAtoms`, in the form
 %% `rollback_fanout_installs/3` takes. A protocol `Snapshot` did not hold has

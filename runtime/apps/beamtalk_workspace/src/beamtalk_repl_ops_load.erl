@@ -82,8 +82,10 @@ handle_term(<<"load-source">>, Params, _Msg, SessionPid) ->
                 beamtalk_repl_errors:empty_expression(<<"Enter Beamtalk source code to compile.">>)};
         _ ->
             case beamtalk_repl_shell:load_source(SessionPid, Source) of
-                {ok, Classes} ->
-                    Warnings = beamtalk_workspace_project_sync:collect_load_warnings(Classes),
+                {ok, Classes, LoadWarnings} ->
+                    Warnings =
+                        beamtalk_workspace_project_sync:collect_load_warnings(Classes) ++
+                            LoadWarnings,
                     {loaded, Classes, Warnings};
                 {error, Reason} ->
                     {error, beamtalk_repl_errors:ensure_structured_error(Reason)}
