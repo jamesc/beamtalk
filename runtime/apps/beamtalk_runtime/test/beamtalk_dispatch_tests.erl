@@ -1400,6 +1400,14 @@ test_kill_budget_exhausted_flushes_cache() ->
         P1 = defmethod_kill_wait_new('Counter', P0),
         P2 = defmethod_kill_wait_new('Counter', P1),
         P3 = defmethod_kill_wait_new('Counter', P2),
+        %% Each restart re-registers Counter, which flushes the cache; warm
+        %% the row again so only the give-up branch can be what empties it.
+        ?assertMatch(
+            {reply, _, _}, beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
+        ),
+        [{_, _, {owner, 'Counter', _}}] = ets:lookup(
+            beamtalk_class_derived_cache, {defining_method, 'Counter', increment}
+        ),
         exit(P3, kill),
         %% Budget is 3 restarts per window: the fourth DOWN gives up.
         %% Restarts land in milliseconds, so 300ms of continued absence
@@ -1586,14 +1594,23 @@ defmethod_kill_wait_new(ClassName, OldPid) ->
             _ -> false
         end
     end),
-    beamtalk_class_registry:whereis_class(ClassName).
+    NewPid = beamtalk_class_registry:whereis_class(ClassName),
+    %% The monitor watches a restarted pid through a cast to itself: wait
+    %% until the monitor is in place, or the next kill can overtake it.
+    ok = beamtalk_test_wait:monitored_by(NewPid, beamtalk_class_monitor),
+    NewPid.
 
 %% Drop ClassName's crash history in the class monitor and keep watching
 %% Pid. `unwatch/1` is the only API that clears history, and it also
-%% demonitors, so the live pid is watched again straight away.
+%% demonitors, so the live pid is watched again straight away; the wait
+%% makes sure the monitor is in place (and Pid still alive) before a kill.
+%% With no live pid (a failed test's clean-up) only the history is dropped.
 reset_restart_budget(ClassName, Pid) when is_pid(Pid) ->
     ok = beamtalk_class_monitor:unwatch(ClassName),
-    ok = beamtalk_class_monitor:watch(ClassName, Pid).
+    ok = beamtalk_class_monitor:watch(ClassName, Pid),
+    ok = beamtalk_test_wait:monitored_by(Pid, beamtalk_class_monitor);
+reset_restart_budget(ClassName, undefined) ->
+    ok = beamtalk_class_monitor:unwatch(ClassName).
 
 defmethod_await_gone(ClassName) ->
     beamtalk_test_wait:until(fun() ->
