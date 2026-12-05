@@ -1031,6 +1031,7 @@ lint-repo: \
     test-setup-cloud \
     test-sign-macos-nested-binaries \
     test-uat-dispatch-payload \
+    test-version-ahead \
     test-vs-elixir-nightly \
     test-vscode-marketplace \
     test-workflow-paths
@@ -1150,6 +1151,13 @@ test-vscode-marketplace:
 # success, against a fake GitHub.
 test-promote-verify:
     @cd scripts/ci && python3 -m unittest -q test_promote_verify
+
+# Test (BT-5767): check_version_ahead.py fails when VERSION is not strictly
+# greater than the latest published release (the missed post-release bump,
+# releasing.md step 6) and passes for the next minor, a release-prep VERSION and
+# a patch for an older minor. nightly.yml runs the check before it publishes.
+test-version-ahead:
+    @cd scripts/ci && python3 -m unittest -q test_check_version_ahead
 
 # Test (BT-5306): uat-dispatch-payload.sh builds the beamtalk-artifact payload.
 [unix]

@@ -5,13 +5,33 @@ defmodule BtAttach.MixProject do
   # Releases"). The LiveView IDE ships on its own release lane (BT-2512) but
   # tracks the same version as the eval/Transcript surface it attaches to
   # (BT-2394 spike, BT-2514), so it is read here at compile time rather than
-  # hand-edited. Artifact-level dev suffixing (`-dev+<sha>` off a release tag)
-  # is applied by the packaging lane (BT-2515/BT-2516), matching how the Erlang
-  # apps derive theirs via scripts/version.escript. The fallback keeps `mix`
-  # usable when the app is built outside the monorepo tree.
-  @version (case File.read(Path.expand("../../VERSION", __DIR__)) do
-              {:ok, contents} -> String.trim(contents)
-              {:error, _} -> "0.0.0"
+  # hand-edited. The fallback keeps `mix` usable when the app is built outside
+  # the monorepo tree.
+  #
+  # A channel build (`BEAMTALK_BUILD_CHANNEL=nightly`, set by nightly.yml's IDE
+  # lane through liveview-release.yml's `channel` input) embeds the same
+  # `<VERSION>-<channel>+<sha>` the core toolchain reports, so a nightly IDE
+  # does not claim to be the unreleased VERSION (BT-5767). The rule lives in
+  # scripts/version.escript (the Erlang apps' vsn, held to the CLI's
+  # `beamtalk_build::compose_version` by a Rust test); this only calls it.
+  # Without a channel the plain VERSION is kept, as before: release builds and
+  # local builds embed it unchanged.
+  # scripts/ci/test-liveview-version.sh pins both cases.
+  version_file = Path.expand("../../VERSION", __DIR__)
+  version_script = Path.expand("../../scripts/version.escript", __DIR__)
+
+  @version (case String.trim(System.get_env("BEAMTALK_BUILD_CHANNEL", "")) do
+              "" ->
+                case File.read(version_file) do
+                  {:ok, contents} -> String.trim(contents)
+                  {:error, _} -> "0.0.0"
+                end
+
+              _channel ->
+                case System.cmd("escript", [version_script], stderr_to_stdout: true) do
+                  {out, 0} -> String.trim(out)
+                  {out, status} -> Mix.raise("#{version_script} failed (#{status}): #{out}")
+                end
             end)
 
   def project do
