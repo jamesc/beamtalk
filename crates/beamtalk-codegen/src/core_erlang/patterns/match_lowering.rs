@@ -273,13 +273,9 @@ impl CoreErlangGenerator {
                     Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
                         self.bind_var(name, core_var);
                     });
-                    if let Some(guard) = &arm.guard {
-                        parts.push(Document::Str(" when "));
-                        let guard_doc = self.generate_guard_expression(guard)?;
-                        parts.push(guard_doc);
-                    } else {
-                        parts.push(Document::Str(" when 'true'"));
-                    }
+                    let guard_doc = self.native_arm_guard(&match_var, arm)?;
+                    parts.push(Document::Str(" when "));
+                    parts.push(guard_doc);
                     parts.push(Document::Str(" -> "));
                     let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
                     parts.push(body_doc);
@@ -853,12 +849,7 @@ impl CoreErlangGenerator {
         Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
             self.bind_var(name, core_var);
         });
-        let guard_part = if let Some(guard) = &arm.guard {
-            let gd = self.generate_guard_expression(guard)?;
-            docvec![" when ", gd]
-        } else {
-            Document::Str(" when 'true'")
-        };
+        let guard_part = docvec![" when ", self.native_arm_guard(match_var, arm)?];
         let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
         self.pop_scope();
 
@@ -882,6 +873,27 @@ impl CoreErlangGenerator {
             rest_doc,
             " end"
         ])
+    }
+
+    /// The `when` guard of a native arm over `match_var`: the arm's own
+    /// `when:` guard, `and`ed with the unreserved-tuple guard when its whole
+    /// pattern is a tuple (BT-5853: a tuple pattern must not match an actor
+    /// reference, `String`, future or supervisor handle of its size). Call
+    /// with the arm's pattern variables in scope.
+    pub(super) fn native_arm_guard(
+        &mut self,
+        match_var: &str,
+        arm: &MatchArm,
+    ) -> Result<Document<'static>> {
+        let tuple_guard = super::type_tests::top_level_tuple_arm_guard(match_var, &arm.pattern);
+        let user_guard = match &arm.guard {
+            Some(guard) => Some(self.generate_guard_expression(guard)?),
+            None => None,
+        };
+        Ok(super::type_tests::native_arm_guard_doc(
+            tuple_guard,
+            user_guard,
+        ))
     }
 
     /// Compiles the later arms of a match chain once and binds them to a

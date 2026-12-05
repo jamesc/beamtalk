@@ -285,16 +285,28 @@ impl CoreErlangGenerator {
                 // Arity check: the value must be a tuple of exactly this size.
                 // `tuple_size/1` sits in the guard, so a value that is not a
                 // tuple fails the clause and raises `#pattern_mismatch` too,
-                // like a `match:` arm, never a raw `badarg` (BT-5831).
+                // like a `match:` arm, never a raw `badarg` (BT-5831). A
+                // reserved tagged tuple of this size (an actor reference,
+                // `String`, future or supervisor handle) is rejected too,
+                // as a `match:` tuple arm rejects it (BT-5853).
                 let tuple_var = self.fresh_temp_var("Tuple");
                 let accept = form::clause(
                     [leaf::var(tuple_var.clone())],
                     Some(form::call(
                         "erlang",
-                        "=:=",
+                        "and",
                         [
-                            form::call("erlang", "tuple_size", [leaf::var(tuple_var)]),
-                            index_lit(elements.len()),
+                            super::type_tests::unreserved_tuple_guard(&leaf::var(
+                                tuple_var.clone(),
+                            )),
+                            form::call(
+                                "erlang",
+                                "=:=",
+                                [
+                                    form::call("erlang", "tuple_size", [leaf::var(tuple_var)]),
+                                    index_lit(elements.len()),
+                                ],
+                            ),
                         ],
                     )),
                     leaf::atom("ok"),
