@@ -661,6 +661,11 @@ pub fn find_selector_send_spans(
 /// `a:b`, `1abc` or `:run`, which lexes as something else: spliced as a
 /// method's selector, `a:b` would turn `greet => 1` into a keyword method with
 /// a new parameter `b` (BT-5728).
+///
+/// A binary selector is any token the parser takes as a binary method's
+/// selector (`declarations.rs`' method-start check): a `BinarySelector`, `->`
+/// (`Arrow`, ADR 0047) or `>>` (`GtGt`), so `>>` and `->` methods can be
+/// renamed to and from.
 fn lexes_as_one_selector(new_selector: &str) -> bool {
     let tokens: Vec<_> = lex_with_eof(new_selector)
         .into_iter()
@@ -680,7 +685,10 @@ fn lexes_as_one_selector(new_selector: &str) -> bool {
         [] => false,
         [t] if matches!(
             t.kind(),
-            TokenKind::Identifier(_) | TokenKind::BinarySelector(_)
+            TokenKind::Identifier(_)
+                | TokenKind::BinarySelector(_)
+                | TokenKind::Arrow
+                | TokenKind::GtGt
         ) =>
         {
             true
@@ -1631,7 +1639,7 @@ mod tests {
 
     #[test]
     fn validate_rename_selector_is_the_resolvers_rule() {
-        for good in ["greet", "at:put:", "+", "=:=", "value:"] {
+        for good in ["greet", "at:put:", "+", "=:=", "value:", ">>", "->"] {
             assert!(validate_rename_selector(good).is_ok(), "{good}");
         }
         for bad in [
@@ -1643,6 +1651,9 @@ mod tests {
             "1abc",
             ":run",
             "+a",
+            "=>",
+            "<<",
+            "|>",
         ] {
             assert!(validate_rename_selector(bad).is_err(), "{bad:?}");
         }

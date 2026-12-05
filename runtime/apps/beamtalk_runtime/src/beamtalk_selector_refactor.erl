@@ -653,7 +653,10 @@ resolvers refuse by) — BT-5728. The workspace `rename-method` op calls this
 with the selector as a binary, before making its atom, so a refused selector
 creates no atom; `renameSelector:to:` itself is still checked by the
 resolvers. If the compiler cannot answer, the rename is refused; with no
-compiler at all, that is the no-workspace refusal.
+compiler at all, that is the no-workspace refusal. Unlike the class-name
+check (`beamtalk_class_refactor:is_valid_class_name/1`), this one stays on the
+port: the rule needs the lexer, and the rename it guards needs the compiler
+for its source rewrite anyway.
 """.
 -spec ensure_valid_new_selector(atom(), atom() | binary()) -> ok.
 ensure_valid_new_selector(ClassName, NewSelector) ->

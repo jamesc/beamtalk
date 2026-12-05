@@ -280,7 +280,7 @@ rename_class_refuses_bad_name() ->
     ?assertNotEqual(undefined, beamtalk_class_registry:whereis_class('Bt5728Gadget')),
     ?assertEqual(Before, beamtalk_workspace_meta:get_class_source(<<"Bt5728Gadget">>)).
 
-%% BT-5728: a new name is checked by the compiler's rule before it becomes an
+%% BT-5728: a new name is checked by its rule before it becomes an
 %% atom, so a refused rename leaves no atom behind. Each name is fresh: one is
 %% not a selector at all, one is not one selector, one is not a class name.
 refused_new_name_creates_no_atom() ->

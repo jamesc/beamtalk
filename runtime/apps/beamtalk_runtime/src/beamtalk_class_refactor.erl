@@ -84,7 +84,9 @@ which checks the new name before it turns it into an atom (BT-5728).
     rewrite_class_sites/5,
     selector_not_found_error/2,
     %% Shared with the workspace `rename-class` op (BT-5728).
-    ensure_valid_class_name/2
+    ensure_valid_class_name/2,
+    %% The class-name rule, pinned to the compiler's by a shared fixture.
+    is_valid_class_name/1
 ]).
 
 -ifdef(TEST).
@@ -529,14 +531,14 @@ do_rename_and_rewrite(
 
 %% BT-5728: the new name is spliced into source (the declaration header, every
 %% subclass header and reference site), so a name that is not a class name
-%% could add code. `beamtalk_refactor_support:is_valid_class_name/1` decides
+%% could add code. `is_valid_class_name/1` decides
 %% (the compiler's rule, pinned by a shared fixture), with no compiler needed,
 %% after the workspace classification and before any side effect. The
 %% workspace `rename-class` op calls this with the new name as a binary, before
 %% making its atom, so a refused name creates no atom.
 -spec ensure_valid_class_name(atom(), atom() | binary()) -> ok.
 ensure_valid_class_name(OldName, NewName) ->
-    case beamtalk_refactor_support:is_valid_class_name(NewName) of
+    case is_valid_class_name(NewName) of
         true ->
             ok;
         false ->
@@ -554,6 +556,28 @@ ensure_valid_class_name(OldName, NewName) ->
                 )
             )
     end.
+
+%% BT-5728: whether `Name` is a class name: an ASCII uppercase letter, then
+%% ASCII letters, digits or underscores. This is the compiler's
+%% `beamtalk_core::source_analysis::is_valid_class_name` (which MCP and LSP
+%% use); `class_name_conformance.json` pins the two together, read by
+%% `beamtalk_class_refactor_tests` and by that Rust function's tests. It is
+%% checked here rather than through the compiler port so `renameTo:` works
+%% where no compiler server runs (`beamtalk test`, a dynamic class).
+-spec is_valid_class_name(atom() | binary()) -> boolean().
+is_valid_class_name(Name) when is_atom(Name) ->
+    is_valid_class_name(atom_to_binary(Name, utf8));
+is_valid_class_name(<<First, Rest/binary>>) when First >= $A, First =< $Z ->
+    lists:all(fun is_class_name_char/1, binary_to_list(Rest));
+is_valid_class_name(_) ->
+    false.
+
+-spec is_class_name_char(byte()) -> boolean().
+is_class_name_char(C) when C >= $a, C =< $z -> true;
+is_class_name_char(C) when C >= $A, C =< $Z -> true;
+is_class_name_char(C) when C >= $0, C =< $9 -> true;
+is_class_name_char($_) -> true;
+is_class_name_char(_) -> false.
 
 %% Collision refusal (ADR 0114 § Decision): `renameTo: #Existing` when
 %% `Existing` already names a loaded class raises rather than silently

@@ -2,10 +2,10 @@
 %% SPDX-License-Identifier: Apache-2.0
 %%% **DDD Context:** Object System Context
 
--module(beamtalk_refactor_support_tests).
+-module(beamtalk_class_refactor_tests).
 
 -moduledoc """
-EUnit tests for beamtalk_refactor_support's class-name rule (BT-5728).
+EUnit tests for beamtalk_class_refactor's class-name rule (BT-5728).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -26,12 +26,12 @@ class_name_conformance_test_() ->
     ?assert(length(Cases) > 10),
     [
         {unicode:characters_to_list(Name), fun() ->
-            ?assertEqual(Valid, beamtalk_refactor_support:is_valid_class_name(Name))
+            ?assertEqual(Valid, beamtalk_class_refactor:is_valid_class_name(Name))
         end}
      || #{<<"name">> := Name, <<"valid">> := Valid} <- Cases
     ].
 
 %% An atom is checked by its text.
 class_name_atom_test() ->
-    ?assert(beamtalk_refactor_support:is_valid_class_name('Point')),
-    ?assertNot(beamtalk_refactor_support:is_valid_class_name('Point Bad')).
+    ?assert(beamtalk_class_refactor:is_valid_class_name('Point')),
+    ?assertNot(beamtalk_class_refactor:is_valid_class_name('Point Bad')).

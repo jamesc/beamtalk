@@ -304,9 +304,11 @@ existing_selector(Receiver, Selector) ->
 
 %% A NEW selector or class name as the Symbol the Beamtalk message receives
 %% (its `#name` literal creates the atom too). Called once the class (and any
-%% existing selector) is resolved and the name has passed the compiler's one
-%% rule (`ensure_valid_class_name/2` / `ensure_valid_new_selector/2`), so a
-%% refused request creates no atom. A value no atom can hold (over 255
+%% existing selector) is resolved and the name has passed its check (a class
+%% name by `beamtalk_class_refactor:ensure_valid_class_name/2`, pinned to the
+%% compiler's rule by a shared fixture; a selector by the compiler port, through
+%% `beamtalk_selector_refactor:ensure_valid_new_selector/2`), so a refused
+%% request creates no atom. A value no atom can hold (over 255
 %% characters) raises a structured `invalid_argument`, which `run_refactor/4`
 %% answers.
 -spec name_atom(binary(), binary(), binary()) -> atom().

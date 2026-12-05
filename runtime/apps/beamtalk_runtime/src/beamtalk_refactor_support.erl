@@ -22,7 +22,9 @@ into it. It holds only what two or more of those modules need:
 * the rename pipeline shared by class rename (`beamtalk_class_refactor`) and
   method rename (`beamtalk_selector_refactor`): `raise_if_colliding/2`,
   `rename_collision_error/3`, `rename_rewrite_failed_error/5` and
-  `log_rename_change/2`, each parameterised by class-or-selector.
+  `log_rename_change/2`, each parameterised by class-or-selector, and
+  `invalid_new_name_error/4`, the refusal of a new name that is not a name
+  (BT-5728).
 
 Extracted from `beamtalk_behaviour_intrinsics` (BT-4703); the code moved
 verbatim.
@@ -52,7 +54,6 @@ verbatim.
     rename_rewrite_failed_error/5,
     log_rename_change/2,
     %% The new-name check of `renameTo:` and `renameSelector:to:` (BT-5728).
-    is_valid_class_name/1,
     invalid_new_name_error/4
 ]).
 
@@ -432,28 +433,6 @@ rename_collision_error(selector, ClassName, NewSelector) ->
             <<" first, or choose a different target name">>
         ])
     ).
-
-%% BT-5728: whether `Name` is a class name: an ASCII uppercase letter, then
-%% ASCII letters, digits or underscores. This is the compiler's
-%% `beamtalk_core::source_analysis::is_valid_class_name` (which MCP and LSP
-%% use); `class_name_conformance.json` pins the two together, read by
-%% `beamtalk_refactor_support_tests` and by that Rust function's tests. It is
-%% checked here rather than through the compiler port so `renameTo:` works
-%% where no compiler server runs (`beamtalk test`, a dynamic class).
--spec is_valid_class_name(atom() | binary()) -> boolean().
-is_valid_class_name(Name) when is_atom(Name) ->
-    is_valid_class_name(atom_to_binary(Name, utf8));
-is_valid_class_name(<<First, Rest/binary>>) when First >= $A, First =< $Z ->
-    lists:all(fun is_class_name_char/1, binary_to_list(Rest));
-is_valid_class_name(_) ->
-    false.
-
--spec is_class_name_char(byte()) -> boolean().
-is_class_name_char(C) when C >= $a, C =< $z -> true;
-is_class_name_char(C) when C >= $A, C =< $Z -> true;
-is_class_name_char(C) when C >= $0, C =< $9 -> true;
-is_class_name_char($_) -> true;
-is_class_name_char(_) -> false.
 
 %% The `invalid_argument` a rename raises for a new name that is not a name.
 -spec invalid_new_name_error(atom(), atom(), binary(), binary()) -> #beamtalk_error{}.
