@@ -85,7 +85,7 @@ mod watchdog;
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -235,6 +235,8 @@ struct EventGate {
     stdin: Mutex<StdinState>,
     /// Signalled whenever the writer thread has reported a write.
     stdin_settled: std::sync::Condvar,
+    /// Output chunks being forwarded right now (see [`Forwarding`]).
+    forwarding: AtomicUsize,
 }
 
 impl EventGate {
@@ -637,11 +639,25 @@ fn reap(
     // still holds the pipes.
     let mut open_pipes = 2;
     #[cfg(unix)]
-    drain_readers(&reader_rx, &mut open_pipes, port.drain, DRAIN_MAX, || {
-        group_gone();
-    });
+    drain_readers(
+        &reader_rx,
+        &gate.forwarding,
+        &mut open_pipes,
+        port.drain,
+        DRAIN_MAX,
+        || {
+            group_gone();
+        },
+    );
     #[cfg(not(unix))]
-    drain_readers(&reader_rx, &mut open_pipes, port.drain, DRAIN_MAX, || {});
+    drain_readers(
+        &reader_rx,
+        &gate.forwarding,
+        &mut open_pipes,
+        port.drain,
+        DRAIN_MAX,
+        || {},
+    );
     gate.await_stdin_reports(port.drain);
     gate.send_exit(&port.writer, child_id, exit_code);
     // Keep the entry, so whatever the child left behind stays killable
@@ -658,6 +674,7 @@ fn reap(
     #[cfg(not(unix))]
     drain_readers(
         &reader_rx,
+        &gate.forwarding,
         &mut open_pipes,
         Duration::MAX,
         Duration::MAX,
@@ -674,14 +691,46 @@ enum ReaderEvent {
     Eof,
 }
 
+/// A chunk being forwarded (BT-5774): counted in the gate's `forwarding`
+/// while the send lasts, which can be as long as the BEAM applies
+/// backpressure, then reported as `Progress`. A drop guard, so a send that
+/// panics still ends the count.
+struct Forwarding<'a> {
+    gate: &'a EventGate,
+    to_reaper: &'a mpsc::Sender<ReaderEvent>,
+}
+
+impl<'a> Forwarding<'a> {
+    fn start(gate: &'a EventGate, to_reaper: &'a mpsc::Sender<ReaderEvent>) -> Self {
+        gate.forwarding.fetch_add(1, Ordering::AcqRel);
+        Self { gate, to_reaper }
+    }
+}
+
+impl Drop for Forwarding<'_> {
+    fn drop(&mut self) {
+        // `Progress` first: the reaper restarts its idle clock from it, so
+        // the count must not reach zero before it is queued.
+        let _ = self.to_reaper.send(ReaderEvent::Progress);
+        self.gate.forwarding.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Wait for the reader threads to reach EOF, for at most `max`, and giving up
 /// once no output has been forwarded for `idle`.
+///
+/// The idle limit does not end the wait while a reader is forwarding a chunk
+/// (`forwarding` is non-zero, BT-5774): a send blocks for as long as the
+/// BEAM applies backpressure, which is not a quiet pipe, and `exit` sent then
+/// would drop the output still to come. The idle clock restarts when the
+/// send completes. `max` is a wall-clock cap regardless.
 ///
 /// A reader that panicked drops its sender instead of sending `Eof`, which
 /// ends the wait once no sender is left. `tick` runs at least every
 /// [`DRAIN_TICK`] while waiting.
 fn drain_readers(
     events: &Receiver<ReaderEvent>,
+    forwarding: &AtomicUsize,
     open_pipes: &mut usize,
     idle: Duration,
     max: Duration,
@@ -691,6 +740,9 @@ fn drain_readers(
     let mut quiet_since = start;
     while *open_pipes > 0 {
         let now = Instant::now();
+        if forwarding.load(Ordering::Acquire) > 0 {
+            quiet_since = now;
+        }
         let left = idle
             .saturating_sub(now - quiet_since)
             .min(max.saturating_sub(now - start));
@@ -871,8 +923,8 @@ fn spawn_reader_thread<R: Read + Send + 'static>(
                         Stream::Stdout => stdout_event(child_id, &buf[..n]),
                         Stream::Stderr => stderr_event(child_id, &buf[..n]),
                     };
+                    let _forwarding = Forwarding::start(&gate, &to_reaper);
                     gate.send(&writer, &event);
-                    let _ = to_reaper.send(ReaderEvent::Progress);
                 }
                 Err(e) => {
                     debug!("read error for child {child_id}: {e}");
@@ -1443,6 +1495,61 @@ mod tests {
             .find(|e| is_event(e, "exit", child_id))
             .expect("exit event");
         payload(exit).clone()
+    }
+
+    /// BT-5774: a reader blocked forwarding a chunk (BEAM backpressure)
+    /// holds the drain open past the idle limit; the idle clock restarts
+    /// when the send completes.
+    #[test]
+    fn drain_waits_for_a_reader_blocked_on_a_send() {
+        let idle = Duration::from_millis(200);
+        let gate = Arc::new(EventGate::default());
+        let (tx, rx) = mpsc::channel();
+        let started = Instant::now();
+        let (blocked_tx, blocked_rx) = mpsc::channel();
+        let reader_gate = Arc::clone(&gate);
+        let reader = thread::spawn(move || {
+            let forwarding = Forwarding::start(&reader_gate, &tx);
+            blocked_tx.send(()).unwrap();
+            // sleep: a send blocked for several idle periods.
+            thread::sleep(idle * 4);
+            drop(forwarding);
+            let _ = tx.send(ReaderEvent::Eof);
+            let _ = tx.send(ReaderEvent::Eof);
+        });
+        blocked_rx.recv().unwrap();
+        let mut open_pipes = 2;
+        drain_readers(
+            &rx,
+            &gate.forwarding,
+            &mut open_pipes,
+            idle,
+            HANG_GUARD,
+            || {},
+        );
+        assert_eq!(open_pipes, 0, "the drain lasts until both pipes reach EOF");
+        assert!(started.elapsed() >= idle * 4);
+        reader.join().unwrap();
+    }
+
+    /// The `max` cap still ends the drain while a send is blocked.
+    #[test]
+    fn drain_max_is_a_wall_clock_cap() {
+        let gate = EventGate::default();
+        let (tx, rx) = mpsc::channel();
+        let _forwarding = Forwarding::start(&gate, &tx);
+        let mut open_pipes = 2;
+        let started = Instant::now();
+        drain_readers(
+            &rx,
+            &gate.forwarding,
+            &mut open_pipes,
+            Duration::from_millis(50),
+            Duration::from_millis(300),
+            || {},
+        );
+        assert_eq!(open_pipes, 2);
+        assert!(started.elapsed() < HANG_GUARD);
     }
 
     fn is_registered(port: &Port, child_id: u32) -> bool {
