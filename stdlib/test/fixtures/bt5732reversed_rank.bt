@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5732: a value whose `<` runs opposite to its field's order, so a default
+// `sort` that honours `<` and one that falls back to BEAM term order (which
+// orders the instances by `level` ascending) give different answers. Driven by
+// stdlib/test/default_sort_test.bt.
+
+Value subclass: Bt5732ReversedRank
+  field: level :: Integer = 0
+
+  < other :: Bt5732ReversedRank -> Boolean => other level < self.level

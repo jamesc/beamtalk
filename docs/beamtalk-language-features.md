@@ -1179,7 +1179,7 @@ Only an argument the compiler *proves* is a number (a number or character litera
 #a < "a"             // => ERROR: TypeError (convert first: #a asString < "a")
 ```
 
-This covers every send, inlined or dynamic (`perform:`). A `Character` argument is named `Integer` in the error, since a `Character` is a codepoint integer at run time. Only a `String` argument the compiler proves (a `String` literal, `self` in `String`) skips the test. Default `sort` and `Dictionary`/`Set` order still use the BEAM's term order, so a mixed list sorts without raising. The compiler warns when it can see a mismatch (the argument's static type is known and is not the receiver's kind, e.g. `5 < nil`, `#a < 5`); an untyped or generic argument stays silent. The warning is stricter than the run-time rule for `Character`: `$a < 1` is warned about, but at run time it orders the codepoint numerically.
+This covers every send, inlined or dynamic (`perform:`). A `Character` argument is named `Integer` in the error, since a `Character` is a codepoint integer at run time. Only a `String` argument the compiler proves (a `String` literal, `self` in `String`) skips the test. Default `sort` (List and Array) follows the same rule as `max`/`min`: a list of only numbers, only Strings or only Symbols sorts natively, and any other mix is sorted by sending `<`, so a user type's `<` is honoured and `#(3, nil) sort` raises (BT-5732). `sort:` with a block orders by the block alone. `Dictionary`/`Set` order still uses the BEAM's term order. The compiler warns when it can see a mismatch (the argument's static type is known and is not the receiver's kind, e.g. `5 < nil`, `#a < 5`); an untyped or generic argument stays silent. The warning is stricter than the run-time rule for `Character`: `$a < 1` is warned about, but at run time it orders the codepoint numerically.
 
 ##### Arithmetic and comparison on fields: annotate numeric state
 
@@ -2917,7 +2917,9 @@ Protocol define: Comparable
   <= other :: Self -> Boolean => (other < self) not
   >= other :: Self -> Boolean => (self < other) not
   between: min :: Self and: max :: Self -> Boolean =>
-    (self >= min) and: [self <= max]
+    atLeastMin := self >= min
+    atMostMax := self <= max
+    atLeastMin and: [atMostMax]
   min: other :: Self -> Self => (self < other) ifTrue: [self] ifFalse: [other]
   max: other :: Self -> Self => (self < other) ifTrue: [other] ifFalse: [self]
 ```
