@@ -396,8 +396,18 @@ defmodule BtAttachWeb.WorkspaceLivePanesTest do
       html = render_hook(view, "dock_tab", %{"tab" => "changes"})
 
       assert html =~ "changes-truncated"
-      assert html =~ "this list may be incomplete"
+      assert html =~ "is incomplete"
       assert html =~ "tick"
+    end
+
+    test "shows no cut notice over an empty pending list", %{conn: conn} do
+      StubWorkspaceClient.set_changes_truncated(true)
+
+      view = mount_cockpit(conn)
+      html = render_hook(view, "dock_tab", %{"tab" => "changes"})
+
+      assert html =~ "No pending changes."
+      refute html =~ "changes-truncated"
     end
 
     test "shows no cut notice for a complete change history", %{conn: conn} do

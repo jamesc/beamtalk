@@ -35,6 +35,8 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # BT-5204: the opts of the most recent `flush/1`, so a test can
               # assert the scope and confirmation the caller sent.
               last_flush_opts: nil,
+              # BT-5791: whether `change_history/0` reports the pending view cut.
+              changes_truncated: false,
               # BT-5206: warnings the next `save_method/4` replies with (nil = none).
               save_warnings: nil,
               # BT-5206: the summary the next `flush/1` answers (nil = the canned
