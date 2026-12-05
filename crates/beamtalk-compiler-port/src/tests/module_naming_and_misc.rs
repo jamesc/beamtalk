@@ -94,28 +94,57 @@ fn compile_expression_trace_single_expression() {
         core_erlang.contains("[{"),
         "Trace return must be a list of step tuples: {core_erlang}"
     );
+    // BT-5790: each step's end as a byte offset into the source ("1 + 1").
+    assert_eq!(
+        map_get(m, "step_ends"),
+        Some(&Term::from(List::from(vec![Term::from(
+            eetf::FixInteger::from(5)
+        )]))),
+        "{response:?}"
+    );
 }
 
-/// `compile_expression_trace` rejects class definitions.
+/// BT-5790: `compile_expression_trace` answers every definition exactly as
+/// `compile_expression` does — class, standalone method, protocol and type
+/// alias — instead of rejecting it, so a traced eval accepts everything a
+/// plain eval accepts. Both commands run one shared request body; this pins
+/// that their responses cannot drift apart.
 #[test]
-fn compile_expression_trace_rejects_class_definition() {
+fn compile_expression_trace_answers_definitions_like_compile_expression() {
     use eetf::List;
 
-    let request = Map::from([
-        (atom("command"), atom("compile_expression_trace")),
-        (atom("source"), binary("Object subclass: Foo\n  bar => 42")),
-        (atom("module"), binary("bt@trace_class_test")),
-        (atom("known_vars"), Term::from(List::from(vec![]))),
-    ]);
-    let response = handle_compile_expression_trace(&request);
-    let Term::Map(ref m) = response else {
-        panic!("Expected map response");
-    };
-    assert_eq!(
-        map_get(m, "status"),
-        Some(&atom("error")),
-        "compile_expression_trace should reject class definitions: {response:?}"
-    );
+    let sources = [
+        ("class_definition", "Object subclass: Foo\n  bar => 42"),
+        ("method_definition", "Integer >> traceParityProbe => 1"),
+        ("protocol_definition", "Protocol define: Awaitable"),
+        ("type_alias_definition", "type Direction = #north | #south"),
+    ];
+    for (kind, source) in sources {
+        let request = |command: &str| {
+            Map::from([
+                (atom("command"), atom(command)),
+                (atom("source"), binary(source)),
+                (atom("module"), binary("bt@trace_definition_test")),
+                (atom("known_vars"), Term::from(List::from(vec![]))),
+            ])
+        };
+        let plain = handle_compile_expression(&request("compile_expression"));
+        let traced = handle_compile_expression_trace(&request("compile_expression_trace"));
+        let Term::Map(ref m) = traced else {
+            panic!("Expected map response for {kind}: {traced:?}");
+        };
+        assert_eq!(
+            map_get(m, "status"),
+            Some(&atom("ok")),
+            "trace should accept a {kind}: {traced:?}"
+        );
+        assert_eq!(
+            map_get(m, "kind"),
+            Some(&atom(kind)),
+            "trace should answer {kind}: {traced:?}"
+        );
+        assert_eq!(traced, plain, "trace and plain responses differ for {kind}");
+    }
 }
 
 #[test]

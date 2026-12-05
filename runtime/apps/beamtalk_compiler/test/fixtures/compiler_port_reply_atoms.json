@@ -65,6 +65,7 @@
   "start",
   "status",
   "step_assignments",
+  "step_ends",
   "super",
   "superclass",
   "target_module",

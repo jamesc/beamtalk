@@ -174,6 +174,12 @@ With `"trace": true` the reply carries one step per top-level statement, each
 with its source and value, in place of `value`. Output streams as `out` chunks
 exactly as for a plain eval; errors and `Program exit:` replies are unchanged.
 
+A traced eval accepts everything a plain eval accepts and shares its path
+(BT-5790): each step's value is what a plain eval of the code up to that step
+answers (Character results render as `$A`), and each assigning step announces
+`BindingChanged`. A class, method or protocol definition, a `type` alias, or
+`:help <Alias>` replies with one step: the whole code and the plain eval's value.
+
 ```json
 {"op": "eval", "id": "msg-002", "code": "x := 3. x + 1", "trace": true}
 {"id": "msg-002", "steps": [{"src": "x := 3", "value": 3},
@@ -637,6 +643,13 @@ the moment the stop lands has already sent its result, and is still counted.
 ```json
 {"id": "msg-054", "value": {"stopped": 1}, "status": ["done"]}
 ```
+
+A node that cannot record the stop (BT-5826: its stop-recording process is
+not running) still kills a run already registered, but answers a
+`runtime_error` instead, since a run not yet registered would not see the stop.
+A client that gets no answer at all should send `cancel-tests` again: the
+request may still be queued on the node, so the run may still start (LiveView
+resends it, BT-5827).
 
 ### Navigation Operations
 

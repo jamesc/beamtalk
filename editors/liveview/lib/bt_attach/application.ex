@@ -34,6 +34,10 @@ defmodule BtAttach.Application do
       BtAttach.SessionRegistry,
       # Logout revocation list for the cookie session (BT-5108).
       BtAttach.RevokedSessions,
+      # Short-lived background tasks a LiveView starts but must not own, so they
+      # outlive a replaced task or a closed tab: a test run's `cancel_tests`
+      # (BT-5826).
+      {Task.Supervisor, name: BtAttach.TaskSupervisor},
       # Start to serve requests, typically the last entry
       BtAttachWeb.Endpoint
     ]

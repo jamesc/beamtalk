@@ -308,6 +308,16 @@ init(Config) ->
                 modules => [beamtalk_workspace_bootstrap]
             },
 
+            %% The stops recorded for stoppable test runs (BT-5826).
+            #{
+                id => beamtalk_repl_test_stops,
+                start => {beamtalk_repl_test_stops, start_link, []},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_repl_test_stops]
+            },
+
             %% Actor supervisor (shared across all sessions)
             #{
                 id => beamtalk_actor_sup,
