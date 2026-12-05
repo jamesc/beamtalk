@@ -700,9 +700,10 @@ fn lexes_as_one_selector(new_selector: &str) -> bool {
 /// The one rule for a rename's replacement selector (BT-5728): it passes
 /// [`validate_selector_input`] and lexes as exactly one selector. The
 /// selector resolvers below return it as `new_text`, which a rewrite splices
-/// into source verbatim, so anything else could add code. The compiler
-/// port's `validate_selector` command answers by this function, so a caller
-/// can refuse a name before it turns it into an atom.
+/// into source verbatim, so anything else could add code. The runtime checks
+/// a rename's new selector without the compiler
+/// (`beamtalk_selector_refactor:is_valid_rename_selector/1`), pinned to this
+/// function by `rename_selector_conformance.json` (BT-5803).
 ///
 /// A well-formed selector of another shape (`greet` to `foo:`) passes: the
 /// resolvers skip an arity mismatch, and the rewrite's compile check refuses
@@ -1758,5 +1759,37 @@ mod tests {
             find_definition_selector_spans(src, "D", "at:put:", "setAt:", MethodSide::Instance)
                 .expect("resolves");
         assert!(spans.is_empty(), "got {spans:?}");
+    }
+}
+
+/// The rename-selector corpus shared with the Erlang runtime (BT-5803):
+/// `beamtalk_selector_refactor:is_valid_rename_selector/1` checks
+/// `renameSelector:to:`'s new selector without the compiler port, so both
+/// sides read `rename_selector_conformance.json` and a change to either rule
+/// fails the other side's test.
+#[cfg(test)]
+mod rename_selector_conformance_tests {
+    use super::validate_rename_selector;
+
+    #[test]
+    fn validate_rename_selector_matches_the_corpus() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../runtime/apps/beamtalk_runtime/test/fixtures/rename_selector_conformance.json",
+        );
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read corpus {}: {e}", path.display()));
+        let corpus: serde_json::Value =
+            serde_json::from_str(&raw).expect("rename_selector_conformance.json is JSON");
+        let cases = corpus.as_array().expect("an array of cases");
+        assert!(cases.len() > 10);
+        for case in cases {
+            let selector = case["selector"].as_str().expect("selector");
+            let valid = case["valid"].as_bool().expect("valid");
+            assert_eq!(
+                validate_rename_selector(selector).is_ok(),
+                valid,
+                "{selector:?}"
+            );
+        }
     }
 }

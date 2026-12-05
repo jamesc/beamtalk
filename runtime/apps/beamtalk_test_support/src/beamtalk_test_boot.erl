@@ -166,9 +166,20 @@ registry() ->
     %% Unlinked: `start_link` would tie a scope to the short-lived EUnit
     %% fixture process, and when that exits the scope dies with it, losing
     %% every class registration made in this node while the class processes
-    %% and their loaded modules live on (BT-4934). The node-local scope is
-    %% owned by `kernel_safe_sup` (see beamtalk_local_pg).
-    StartedDefault = start_scope(pg, fun() -> pg:start(pg) end),
+    %% and their loaded modules live on (BT-4934). Both scopes are owned by
+    %% `kernel_safe_sup`, started the way the runtime starts them (see
+    %% beamtalk_local_pg, BT-5816).
+    StartedDefault =
+        case whereis(pg) of
+            undefined ->
+                ok = beamtalk_local_pg:ensure_default_started(),
+                %% With kernel's `start_pg` set this started nothing (kernel
+                %% owns that scope): only a scope this call started is ours
+                %% to stop.
+                beamtalk_local_pg:owns_default_scope();
+            _ ->
+                false
+        end,
     StartedLocal =
         case beamtalk_local_pg:start() of
             {ok, _} -> true;
@@ -184,16 +195,6 @@ registry() ->
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
-    end.
-
-%% Start a `pg` scope unless it runs; true if this call started it.
-start_scope(Name, Start) ->
-    case whereis(Name) of
-        undefined ->
-            {ok, _} = Start(),
-            true;
-        _ ->
-            false
     end.
 
 stop_scope(true, Name) ->

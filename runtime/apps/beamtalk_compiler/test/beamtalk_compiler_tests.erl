@@ -506,12 +506,6 @@ assert_command_recognized(<<"resolve_class_span">>) ->
         {ok, _, _},
         beamtalk_compiler:resolve_class_span(span_fixture(), <<"SpanCounter">>)
     );
-assert_command_recognized(<<"validate_selector">>) ->
-    ?assertEqual(ok, beamtalk_compiler:validate_selector(<<"at:put:">>)),
-    ?assertMatch(
-        {error, invalid_selector, _},
-        beamtalk_compiler:validate_selector(<<"a:b">>)
-    );
 assert_command_recognized(<<"categorize_methods">>) ->
     ?assertMatch(
         {ok, _},

@@ -379,7 +379,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source, side \\ "instance") do
+  def save_method(class, selector, source, side \\ "instance", _author \\ "liveview") do
     record({:save, class, selector, side})
 
     update(:changes, fn changes ->
@@ -534,7 +534,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   direct-write race against the mount-load fold's `browser_classes` read the
   same way the `eval`-driven push tests above already do.
   """
-  def new_class(source, path) do
+  def new_class(source, path, _author \\ "liveview") do
     case extract_class_name(source) do
       {:ok, class_name} -> update(:defined_classes, &MapSet.put(&1, class_name))
       :error -> :ok
@@ -1557,15 +1557,16 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # reached its op with the names as values, never an `eval`) and answers a
   # clean success (no ChangeLog warnings).
 
-  def remove_method(class, selector, side),
+  def remove_method(class, selector, side, _author \\ "liveview"),
     do: record({:remove_method, class, selector, side}) && {:ok, []}
 
-  def remove_class(class), do: record({:remove_class, class}) && {:ok, []}
+  def remove_class(class, _author \\ "liveview"),
+    do: record({:remove_class, class}) && {:ok, []}
 
-  def rename_class(class, new_name),
+  def rename_class(class, new_name, _author \\ "liveview"),
     do: record({:rename_class, class, new_name}) && {:ok, []}
 
-  def rename_method(class, selector, new_selector, side),
+  def rename_method(class, selector, new_selector, side, _author \\ "liveview"),
     do: record({:rename_method, class, selector, new_selector, side}) && {:ok, []}
 
   # BT-3303: a live actor's pid-stats snapshot, keyed by class (mirroring
