@@ -511,6 +511,26 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
     end
   end
 
+  # Reports each `cancel_tests` with the task sending it, then answers what the
+  # test sends that task as `{:answer, reply}`.
+  defmodule AnsweredCancelClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def cancel_tests(run) do
+      send(
+        Application.fetch_env!(:bt_attach, :test_runner_test_pid),
+        {:cancel_tests, run, self()}
+      )
+
+      receive do
+        {:answer, reply} -> reply
+      after
+        5_000 -> {:ok, 0}
+      end
+    end
+  end
+
   # BT-5728: Stop is the `cancel_tests` op naming this socket's run, never a
   # signal to a workspace process.
   describe "Stop (BT-5728)" do
@@ -612,6 +632,166 @@ defmodule BtAttachWeb.Live.TestRunnerTest do
       assert socket.assigns.tests_running
       assert is_binary(socket.assigns.test_op_run)
       refute socket.assigns.test_op_run == "run-1"
+    end
+  end
+
+  # BT-5827 / BT-5826: a cancel ends only once the workspace has answered it,
+  # and it runs under the app's Task.Supervisor.
+  describe "cancel tasks (BT-5826, BT-5827)" do
+    setup do
+      Application.put_env(:bt_attach, :workspace_client, AnsweredCancelClient)
+      Application.put_env(:bt_attach, :test_runner_test_pid, self())
+      on_exit(fn -> Application.delete_env(:bt_attach, :test_runner_test_pid) end)
+      :ok
+    end
+
+    @timeout {:error, {:unreachable, :timeout}}
+
+    # `task` is waiting on its `cancel_tests` for `run`: answer that one, and
+    # every resend, with a timeout until the task ends.
+    defp answer_timeouts(task, run) do
+      ref = Process.monitor(task)
+      send(task, {:answer, @timeout})
+      await_resends(task, run, ref)
+    end
+
+    defp await_resends(task, run, ref) do
+      receive do
+        {:cancel_tests, ^run, ^task} ->
+          send(task, {:answer, @timeout})
+          await_resends(task, run, ref)
+
+        {:DOWN, ^ref, _, _, _} ->
+          :ok
+      after
+        6_000 -> flunk("the cancel neither resent nor ended")
+      end
+    end
+
+    test "a cancel that timed out is sent again, and the next run waits for its answer" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", task}, 1_000
+      assert socket.assigns.test_cancel == task
+
+      me = self()
+      spawn(fn -> TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-2", task) end)
+
+      # The workspace did not answer in time: the run may still start there,
+      # so the cancel is sent again rather than counted as done.
+      send(task, {:answer, @timeout})
+      assert_receive {:cancel_tests, "run-1", ^task}, 2_000
+      refute_received {:sent, _}
+
+      send(task, {:answer, {:ok, 1}})
+      assert_receive {:sent, "run-2"}, 1_000
+    end
+
+    test "a definite refusal is not sent again" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+      {:noreply, _socket} = TestRunner.handle_event("tests_stop", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", task}, 1_000
+      ref = Process.monitor(task)
+
+      send(task, {:answer, {:error, :unauthorized}})
+      assert_receive {:DOWN, ^ref, _, _, :normal}, 1_000
+      refute_received {:cancel_tests, _, _}
+    end
+
+    test "a cancel task runs under BtAttach.TaskSupervisor" do
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+      {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", task}, 1_000
+
+      assert task in Task.Supervisor.children(BtAttach.TaskSupervisor)
+      assert socket.assigns.test_cancel == task
+      send(task, {:answer, {:ok, 1}})
+    end
+
+    test "once the LiveView that started it has gone, an unanswered cancel gives up" do
+      me = self()
+
+      owner =
+        spawn(fn ->
+          socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+          {:noreply, socket} = TestRunner.handle_event("tests_stop", %{}, socket)
+          send(me, {:cancel, socket.assigns.test_cancel})
+        end)
+
+      assert_receive {:cancel, task}, 1_000
+      ref = Process.monitor(task)
+      owner_ref = Process.monitor(owner)
+      assert_receive {:DOWN, ^owner_ref, _, _, _}, 1_000
+
+      for _ <- 1..3 do
+        assert_receive {:cancel_tests, "run-1", ^task}, 6_000
+        send(task, {:answer, @timeout})
+      end
+
+      assert_receive {:DOWN, ^ref, _, _, {:shutdown, {:unstopped, ["run-1"]}}}, 6_000
+    end
+
+    # The workspace never answers: the cancel gives up rather than hold every
+    # later run for good, and the run waiting for it is not sent. The runs it
+    # could not stop are cancelled again before the next run.
+    test "a cancel that never gets an answer gives up, and the next run is held back and says why" do
+      Application.put_env(:bt_attach, :test_cancel_give_up_ms, 600)
+      on_exit(fn -> Application.delete_env(:bt_attach, :test_cancel_give_up_ms) end)
+
+      socket = base_socket(%{tests_running: true, test_op_run: "run-1"})
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", task}, 1_000
+
+      me = self()
+
+      spawn(fn ->
+        send(me, {:op, TestRunner.run_op(fn run -> send(me, {:sent, run}) end, "run-2", task)})
+      end)
+
+      answer_timeouts(task, "run-1")
+
+      assert_receive {:op, {:unstopped, ["run-1"]}}, 1_000
+      refute_received {:sent, _}
+      # This process is the socket's owner here: it is told too.
+      assert_receive {:test_runs_unstopped, ["run-1"]}, 1_000
+
+      {:noreply, socket} =
+        TestRunner.handle_async(:test_op, {:ok, {:unstopped, ["run-1"]}}, socket)
+
+      refute socket.assigns.tests_running
+      assert socket.assigns.tests_error =~ "could not be stopped"
+      assert socket.assigns.test_unstopped == ["run-1"]
+
+      # Run again: "run-1" is cancelled again first.
+      Application.delete_env(:bt_attach, :test_cancel_give_up_ms)
+      {:noreply, socket} = TestRunner.handle_event("run_tests", %{}, socket)
+      assert_receive {:cancel_tests, "run-1", retry}, 1_000
+      assert socket.assigns.test_cancel == retry
+      assert socket.assigns.test_unstopped == []
+      send(retry, {:answer, {:ok, 1}})
+    end
+
+    # Reconnect re-binds the session: the run still going is stopped, and the
+    # cancel chain is kept, so the next run waits for every earlier cancel.
+    test "stop_for_rebind stops the run in flight and keeps the cancel chain" do
+      earlier = spawn(fn -> Process.sleep(:infinity) end)
+
+      socket =
+        base_socket(%{tests_running: true, test_op_run: "run-1", test_cancel: earlier})
+
+      socket = TestRunner.stop_for_rebind(socket)
+      assert_receive {:cancel_tests, "run-1", task}, 1_000
+      send(task, {:answer, {:ok, 1}})
+
+      refute socket.assigns.tests_running
+      assert socket.assigns.test_op_run == nil
+      assert socket.assigns.test_cancel == task
+
+      # The new cancel still ends only after the earlier one.
+      ref = Process.monitor(task)
+      refute_receive {:DOWN, ^ref, _, _, _}, 100
+      Process.exit(earlier, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}, 1_000
     end
   end
 end

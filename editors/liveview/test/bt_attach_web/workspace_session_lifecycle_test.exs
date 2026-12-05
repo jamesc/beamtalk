@@ -31,6 +31,30 @@ defmodule BtAttachWeb.WorkspaceSessionLifecycleTest do
     end
   end
 
+  # A test run that holds until it is stopped, and a `cancel_tests` that
+  # reports itself (BT-5827).
+  defmodule RunningTestsClient do
+    @moduledoc false
+    use BtAttachWeb.StubClientOverrides
+
+    def start_session(session_id, meta), do: SessionProbe.record(session_id, meta)
+
+    def run_tests(_class, run) do
+      send(Application.fetch_env!(:bt_attach, :lifecycle_test_pid), {:run_tests, run})
+
+      receive do
+        :release -> {:ok, %{}}
+      after
+        5_000 -> {:ok, %{}}
+      end
+    end
+
+    def cancel_tests(run) do
+      send(Application.fetch_env!(:bt_attach, :lifecycle_test_pid), {:cancel_tests, run})
+      {:ok, 1}
+    end
+  end
+
   defmodule DownClient do
     @moduledoc false
     use BtAttachWeb.StubClientOverrides
@@ -121,6 +145,23 @@ defmodule BtAttachWeb.WorkspaceSessionLifecycleTest do
     # And the new session is monitored too: losing it shows the banner again.
     Process.exit(second, :kill)
     wait_for_banner(view)
+  end
+
+  # BT-5827: Reconnect re-binds the session; a test run still going on the
+  # workspace must be stopped then, not forgotten with its id.
+  test "Reconnect stops the test run still going", %{conn: conn} do
+    Application.put_env(:bt_attach, :workspace_client, RunningTestsClient)
+    view = mount_cockpit(conn)
+
+    render_click(view, "run_tests", %{})
+    assert_receive {:run_tests, run}, 1_000
+
+    [%{pid: session}] = SessionProbe.sessions()
+    Process.exit(session, :kill)
+    wait_for_banner(view)
+    view |> element("#workspace-reconnect") |> render_click()
+
+    assert_receive {:cancel_tests, ^run}, 1_000
   end
 
   test "evals are refused while the workspace is lost, and work again after Reconnect", %{

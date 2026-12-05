@@ -24,6 +24,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
+  alias BtAttachWeb.Live.TestRunner
 
   defp ws_client, do: Application.get_env(:bt_attach, :workspace_client, Workspace)
 
@@ -154,6 +155,10 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       attach_session_best_effort(pid)
 
       socket
+      # BT-5827: on Reconnect, stop the test run still going and keep the
+      # cancel chain, so the first run after it waits for every earlier one to
+      # stop. A no-op on a first bind (nothing has run yet).
+      |> TestRunner.stop_for_rebind()
       |> assign(:connected, true)
       |> assign(:workspace_lost, nil)
       |> assign(:reconnect_error, nil)
@@ -214,11 +219,11 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # handler re-renders, since the work moved off-socket to `start_async`.
       |> assign(:tests_running, false)
       # BT-5728: the id the running `:test_op` run carries to the workspace;
-      # Stop names it in the `cancel_tests` op.
-      |> assign(:test_op_run, nil)
-      # BT-5728: the latest `cancel_tests` task, which ends only after every
-      # earlier one; a new run waits for it before it is sent.
-      |> assign(:test_cancel, nil)
+      # Stop names it in the `cancel_tests` op. (`stop_for_rebind/1` above has
+      # cleared it.)
+      # BT-5728: `test_cancel` is the latest `cancel_tests` task, which ends
+      # only after every earlier one; a new run waits for it before it is
+      # sent. Kept across a re-bind (BT-5827), so it is not reset here.
       # BT-2599: a transient flag for the off-socket `:test_discover` catalogue
       # discovery — true only while a partial-load re-discovery is in flight so
       # `TestRunner.handle_async(:test_discover, …)` keeps the partial-load
