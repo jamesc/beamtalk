@@ -639,7 +639,7 @@ fn goto_definition_from_method_header_navigates_cross_file() {
     );
 }
 
-// BT-5079: state and class-variable defaults are expressions the IDE layer
+// BT-5079: state defaults are expressions the IDE layer
 // must traverse like any method body.
 #[test]
 fn navigation_works_inside_state_defaults() {
