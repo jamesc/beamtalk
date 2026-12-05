@@ -57,7 +57,7 @@ A leaf module: it calls only OTP.
 ]).
 
 -ifdef(TEST).
--export([fold_parts/2, case_insensitive_fs/1]).
+-export([case_insensitive_fs/1, parts_inside/4]).
 -endif.
 
 %% How old a `temp_path/1` leftover must be before a sweep deletes it. A live
@@ -85,13 +85,15 @@ component-prefix test. Symlinks are resolved on both sides before comparing
 (each existing component is read with `file:read_link_all/1`), so a link
 inside the root that points outside it is not inside either. A component that
 does not exist yet is taken as written, so a file about to be created is
-judged by its real parent. On Windows components compare
-case-insensitively, as the file system does: a link target comes back in
-the system's own spelling (`c:/Users/...`), which need not match the case a
-caller used (BT-5122). Elsewhere they compare case-insensitively only when the
-root's own file system is case-insensitive (the macOS default, or a casefolded
-Linux directory), which is probed by looking the root up under a case-swapped
-name (BT-5727). 8.3 short names (`RUNNER~1`) are not expanded, so a
+judged by its real parent. The root's own name and the components below it
+compare case-insensitively only when the root's directory ignores case (the
+Windows and macOS default, or a casefolded Linux directory), which is probed
+by looking the root up under a case-swapped name (BT-5727). A Windows
+directory marked case-sensitive (`fsutil file setCaseSensitiveInfo`, as WSL
+does) is probed the same way, so `proj` does not contain its sibling `PROJ`
+there (BT-5748). On Windows the drive and the components above the root's
+name always fold: a link target comes back in the system's own spelling
+(`c:/Users/...`), which need not match the case a caller used (BT-5122). 8.3 short names (`RUNNER~1`) are not expanded, so a
 root written with one does not contain a path reached through a link, which
 Windows reports with the long name.
 """.
@@ -104,10 +106,11 @@ path_inside(Root, Path) ->
                     false;
                 false ->
                     RealRoot = real_path(R),
-                    Fold = folds_case(RealRoot, os:type()),
-                    lists:prefix(
-                        fold_parts(RealRoot, Fold),
-                        fold_parts(real_path(P), Fold)
+                    parts_inside(
+                        filename:split(RealRoot),
+                        filename:split(real_path(P)),
+                        os:type(),
+                        case_insensitive_fs(RealRoot)
                     )
             end;
         _ ->
@@ -179,24 +182,39 @@ real_path([C | Rest], Acc, Hops) ->
             real_path(Rest, Cur, Hops)
     end.
 
-%% `Path`'s components in the form `path_inside/2` compares (BT-5122). On a
-%% case-insensitive file system (Windows, where `file:read_link_all/1` also
-%% reports a link target in the system's own spelling, `c:/Users/...`; or a
-%% case-insensitive volume elsewhere, BT-5727) each component is case-folded.
-%% Otherwise case is significant and the components are kept as they are.
--spec fold_parts(file:filename(), boolean()) -> [file:filename()].
-fold_parts(Path, true) ->
-    [string:casefold(C) || C <- filename:split(Path)];
-fold_parts(Path, false) ->
-    filename:split(Path).
+%% `Parts` case-folded when `Fold`, else as written (BT-5122, BT-5727).
+-spec fold_components([file:filename()], boolean()) -> [file:filename()].
+fold_components(Parts, true) ->
+    [string:casefold(C) || C <- Parts];
+fold_components(Parts, false) ->
+    Parts.
 
-%% Whether components under `RealRoot` compare case-insensitively: always on
-%% Windows; elsewhere when the root's file system ignores case (BT-5727).
--spec folds_case(file:filename(), {atom(), atom()}) -> boolean().
-folds_case(_RealRoot, {win32, _}) ->
-    true;
-folds_case(RealRoot, _OsType) ->
-    case_insensitive_fs(RealRoot).
+%% Whether `PathParts` starts with `RootParts`, as `path_inside/2` compares
+%% them on `OsType`. `Insensitive` is the root's probe (`case_insensitive_fs/1`)
+%% and decides whether the root's own name and everything below it fold. On
+%% Windows the components above the root's name (the drive, `Users`, ...) fold
+%% regardless, because `file:read_link_all/1` reports them in the system's own
+%% spelling; a drive root alone (`c:/`) is all drive and always folds (BT-5748).
+-spec parts_inside([file:filename()], [file:filename()], {atom(), atom()}, boolean()) ->
+    boolean().
+parts_inside(RootParts, PathParts, OsType, Insensitive) ->
+    Always = always_folded(length(RootParts), OsType),
+    lists:prefix(
+        fold_split(RootParts, Always, Insensitive),
+        fold_split(PathParts, Always, Insensitive)
+    ).
+
+%% How many leading components fold whatever the probe says.
+-spec always_folded(non_neg_integer(), {atom(), atom()}) -> non_neg_integer().
+always_folded(N, {win32, _}) -> max(N - 1, 1);
+always_folded(_N, _OsType) -> 0.
+
+%% `Parts` with its first `Always` components case-folded and the rest folded
+%% only when `Insensitive`.
+-spec fold_split([file:filename()], non_neg_integer(), boolean()) -> [file:filename()].
+fold_split(Parts, Always, Insensitive) ->
+    {Head, Tail} = lists:split(min(Always, length(Parts)), Parts),
+    [string:casefold(C) || C <- Head] ++ fold_components(Tail, Insensitive).
 
 %% True when `Dir` (an existing, symlink-free path) sits on a case-insensitive
 %% file system: the same directory is found under its last component's
