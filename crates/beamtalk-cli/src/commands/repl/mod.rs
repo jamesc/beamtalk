@@ -61,7 +61,9 @@ use beamtalk_repl_protocol::ActorInfo;
 
 use crate::commands::workspace;
 
-use beamtalk_core::source_analysis::{is_input_complete, needs_blank_line_to_complete};
+use beamtalk_core::source_analysis::{
+    is_input_complete, leaves_string_open, needs_blank_line_to_complete,
+};
 
 /// Maximum retries when connecting to REPL backend.
 const MAX_CONNECT_RETRIES: u32 = 10;
@@ -757,6 +759,26 @@ fn say_goodbye() {
 /// SIGINT handler, then enters the read-eval-print loop. Returns when the user
 /// types `:exit` / `:quit`, presses Ctrl-D (end of input), or a communication
 /// error occurs.
+/// The prompt for a new entry.
+pub(super) const PROMPT: &str = "> ";
+/// The prompt for the next line of an incomplete entry.
+pub(super) const CONTINUATION_PROMPT: &str = "..> ";
+/// The continuation prompt while the entry leaves a string literal open, so
+/// a missing `"` is visible before it swallows the next lines (BT-5778).
+/// Ctrl+C cancels the entry, as on any continuation.
+pub(super) const STRING_CONTINUATION_PROMPT: &str = "..\"> ";
+
+/// The prompt for the next line, given the lines of the entry so far.
+fn prompt_for(line_buffer: &[String]) -> &'static str {
+    if line_buffer.is_empty() {
+        PROMPT
+    } else if leaves_string_open(&line_buffer.join("\n")) {
+        STRING_CONTINUATION_PROMPT
+    } else {
+        CONTINUATION_PROMPT
+    }
+}
+
 pub(crate) fn repl_loop(
     client: &mut ReplClient,
     host: &str,
@@ -779,7 +801,7 @@ pub(crate) fn repl_loop(
     // Main REPL loop
     let mut line_buffer: Vec<String> = Vec::new();
     loop {
-        let prompt = if line_buffer.is_empty() { "> " } else { "..> " };
+        let prompt = prompt_for(&line_buffer);
         let readline = input.readline(prompt);
 
         // Handle readline errors (Ctrl+C, Ctrl+D, I/O errors)
@@ -890,6 +912,26 @@ mod tests {
     use color::ColorGuard;
     use process::DEFAULT_REPL_PORT;
     use serial_test::serial;
+
+    #[test]
+    fn prompt_shows_an_open_string() {
+        let lines = |ls: &[&str]| ls.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(prompt_for(&[]), PROMPT);
+        assert_eq!(prompt_for(&lines(&["x := (1 +"])), CONTINUATION_PROMPT);
+        assert_eq!(
+            prompt_for(&lines(&["s := \"doc"])),
+            STRING_CONTINUATION_PROMPT
+        );
+        // A string holding class source stays open over the definition line.
+        assert_eq!(
+            prompt_for(&lines(&["s := \"doc", "Object subclass: Foo", "bar => 1"])),
+            STRING_CONTINUATION_PROMPT
+        );
+        assert_eq!(
+            prompt_for(&lines(&["Object subclass: Foo", "bar => \"a\""])),
+            CONTINUATION_PROMPT
+        );
+    }
 
     #[test]
     #[serial(color)]
