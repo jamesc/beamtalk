@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5729: DynamicSupervisor over a locally named child class — fixture for
+// dynamic_supervisor_named_child_test.bt.
+
+DynamicSupervisor(Bt5729LocalNamedPoolCounter) subclass: Bt5729LocalNamedPool
+
+  childClass => Bt5729LocalNamedPoolCounter

@@ -1,0 +1,44 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5729: a DynamicSupervisor whose child class's supervisionSpec names its
+// child (`withName:`, or `withName:scope: #global`). The no-arg `startChild`
+// starts the named child; `startChild:` would give every child that one name,
+// so it answers a structured error instead of crashing with `undef`.
+//
+// Fixtures: stdlib/test/fixtures/bt5729{local,global}_named_pool{,_counter}.bt
+
+TestCase subclass: DynamicSupervisorNamedChildTest
+
+  // The pools and their children register fixed names: run serially.
+  class serial -> Boolean => true
+
+  testGlobalNamedPoolStartChildRegistersTheGlobalName =>
+    pool := (Bt5729GlobalNamedPool supervise) unwrap
+    child := pool startChild unwrap
+    self assert: child getValue equals: 0
+    self assert: (Erlang global whereis_name: #bt5729GlobalPoolChild) equals: child pid
+    [pool stop] on: Error do: [:e | nil]
+
+  testGlobalNamedPoolStartChildWithArgsIsAStructuredError =>
+    pool := (Bt5729GlobalNamedPool supervise) unwrap
+    result := pool startChild: #{#value => 1}
+    self assert: result isError
+    self assert: result error kind equals: #child_start_failed
+    self assert: (result error hint includesSubstring: "takes no args")
+    [pool stop] on: Error do: [:e | nil]
+
+  testLocalNamedPoolStartChildRegistersTheName =>
+    pool := (Bt5729LocalNamedPool supervise) unwrap
+    child := pool startChild unwrap
+    self assert: child getValue equals: 0
+    self assert: (Erlang erlang whereis: #bt5729LocalPoolChild) equals: child pid
+    [pool stop] on: Error do: [:e | nil]
+
+  testLocalNamedPoolStartChildWithArgsIsAStructuredError =>
+    pool := (Bt5729LocalNamedPool supervise) unwrap
+    result := pool startChild: #{#value => 1}
+    self assert: result isError
+    self assert: result error kind equals: #child_start_failed
+    self assert: (result error hint includesSubstring: "takes no args")
+    [pool stop] on: Error do: [:e | nil]

@@ -1091,34 +1091,48 @@ pub fn make_tarball(
     Ok((wanted, size))
 }
 
-/// Append `releases/<vsn>/shapes.json` and `releases/<vsn>/beamtalk-
-/// provenance.json` into an already-built tarball (ADR 0125 §2.3, BT-3574).
+/// Files of a release directory (relative, `/`-separated) that are not part
+/// of the release it holds, so never added to its tarball: see
+/// [`append_release_files_to_tarball`].
+pub const TARBALL_EXCLUDED: &[&str] = &["releases/RELEASES", ".beamtalk-release"];
+
+/// Make the tarball `make_tarball` built hold the whole release directory:
+/// append every file under `release_dir` the archive does not already hold,
+/// at its path relative to `release_dir` (ADR 0125 §1.1, §2.3).
 ///
-/// `systools:make_tar/2` archives only the modules each staged app's
-/// generated `.app` declares (`{modules, […]}`) plus the `.rel`/`.boot` —
-/// **not** arbitrary extra files this command writes alongside them
-/// (verified: `shapes.json`/`beamtalk-provenance.json` are absent from a
-/// freshly built tarball even though both exist on disk next to the `.rel`
-/// they sit beside). Without this step, `beamtalk release --upgrade-from
-/// <tarball>` (`upgrade.rs`) would *always* take the "previous release has
-/// no shapes.json" on-the-fly-extraction fallback for a tarball input —
-/// and that fallback itself depends on the tarball's `lib/*/ebin` carrying
-/// every module the extractor's `beamtalk_stdlib` boot needs, which the
-/// same `{modules, […]}` pruning is not guaranteed to satisfy (a module a
-/// staged app never lists — e.g. one it only reaches indirectly — is
-/// silently absent from the tar the same way the manifests are). Shipping
-/// both manifests inside the tarball itself sidesteps that gap entirely: a
-/// tarball built by *this* version of the command always carries a
-/// `shapes.json` `--upgrade-from` can read directly, no fallback needed.
+/// `systools:make_tar/2` archives only what the `.rel` names: each staged
+/// app's `.app`-listed modules and `priv/`, the `.rel`/`.boot`/`sys.config`,
+/// and the ERTS. It leaves out everything else `beamtalk release` writes:
+///
+///  - `bin/<name>` and `bin/<name>.cmd`, the launcher, and
+///    `releases/<vsn>/vm.args` — so an unpacked tarball could not be started
+///    at all (BT-5783);
+///  - `releases/<vsn>/shapes.json` and `beamtalk-provenance.json` — without
+///    them `beamtalk release --upgrade-from <tarball>` would always take the
+///    on-the-fly-extraction fallback, which itself needs modules the
+///    `{modules, […]}` pruning drops (BT-3574);
+///  - native Erlang beams staged next to a project's or dependency's own
+///    beams, which no `.app` lists (BT-5134).
+///
+/// Rather than naming each such file, the tarball is completed from the
+/// directory, so the two are the same release by construction and a file a
+/// later change adds to the directory cannot be missing from the tarball.
+/// The two manifests are required: if either is missing, this fails.
+///
+/// Two files describe *this build's* directory, not the release, and are
+/// left out ([`TARBALL_EXCLUDED`]): `releases/RELEASES`, which
+/// `release_handler:create_RELEASES/4` writes with absolute lib paths under
+/// the build host's `release_dir` (`systools:make_tar/2` leaves it out for
+/// the same reason), and the `.beamtalk-release` output marker. A symlink
+/// is stored as a symlink, as `copy_dir_recursive` staged it.
 ///
 /// Implemented in-process with the `tar` and `flate2` crates, not the
 /// `tar`/`gzip` binaries: a stock Windows install has `tar.exe` but no
 /// `gzip`, so shelling out failed a Windows release build at this last step
 /// (BT-5077). Every entry of the original archive is copied into a new
-/// gzip'd tar at a **scratch path** (never the original), the two files are
-/// appended at their `releases/<vsn>/` path (relative to `release_dir`,
-/// matching every other entry's path inside the archive), and the scratch
-/// file is `fs::rename`d over `tar_path` only once it is complete.
+/// gzip'd tar at a **scratch path** (never the original), the missing files
+/// are appended, and the scratch file is `fs::rename`d over `tar_path` only
+/// once it is complete.
 ///
 /// **Atomic with respect to `tar_path`:** the original, already-valid
 /// tarball `make_tarball` produced is read but never written to until the
@@ -1128,47 +1142,79 @@ pub fn make_tarball(
 /// # Errors
 ///
 /// Returns an error if the archive cannot be read or rewritten, a manifest
-/// cannot be read, or the final rename fails — in every failure case,
-/// `tar_path` is left exactly as `make_tarball` produced it.
-pub fn append_shape_manifests_to_tarball(
+/// is missing, the release directory cannot be walked or a file in it read,
+/// or the final rename fails — in every failure case, `tar_path` is left
+/// exactly as `make_tarball` produced it.
+pub fn append_release_files_to_tarball(
     tar_path: &Utf8Path,
     release_dir: &Utf8Path,
     release_vsn: &str,
-    project_ebins: &[Utf8PathBuf],
 ) -> Result<()> {
-    let shapes_rel = Utf8PathBuf::from("releases")
-        .join(release_vsn)
-        .join("shapes.json");
-    let provenance_rel = Utf8PathBuf::from("releases")
-        .join(release_vsn)
-        .join("beamtalk-provenance.json");
-    let mut rel_files = vec![shapes_rel, provenance_rel];
-    // `systools:make_tar/2` archives only the modules an app's `.app` lists,
-    // and the native Erlang beams staged next to a project's/dependency's own
-    // beams are not listed — so the tarball silently lacked them while the
-    // directory had them (BT-5134). Add every staged `.beam` the archive does
-    // not already hold (`write_tarball_with_appended` skips present entries).
-    for ebin in project_ebins {
-        let Ok(rel_ebin) = ebin.strip_prefix(release_dir) else {
-            continue;
-        };
-        let Ok(entries) = std::fs::read_dir(ebin.as_std_path()) else {
-            continue;
-        };
-        let mut beams: Vec<Utf8PathBuf> = entries
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "beam"))
-            .map(|e| rel_ebin.join(e.file_name().to_string_lossy().as_ref()))
-            .collect();
-        beams.sort();
-        rel_files.extend(beams);
+    let mut rel_files = Vec::new();
+    for manifest in ["shapes.json", "beamtalk-provenance.json"] {
+        let rel = Utf8PathBuf::from("releases")
+            .join(release_vsn)
+            .join(manifest);
+        if !release_dir.join(&rel).is_file() {
+            miette::bail!(
+                "'{}' is missing; cannot complete the release tarball",
+                release_dir.join(&rel)
+            );
+        }
+        rel_files.push(rel);
     }
+    collect_release_files(release_dir, Utf8Path::new(""), &mut rel_files)?;
     append_files_to_tarball(tar_path, release_dir, &rel_files)
 }
 
+/// Every file and symlink under `release_dir.join(rel_dir)` (a symlink to a
+/// directory is not followed), as paths relative to `release_dir`, sorted per
+/// directory so the tarball's order is stable, minus [`TARBALL_EXCLUDED`].
+fn collect_release_files(
+    release_dir: &Utf8Path,
+    rel_dir: &Utf8Path,
+    out: &mut Vec<Utf8PathBuf>,
+) -> Result<()> {
+    let dir = release_dir.join(rel_dir);
+    let mut entries: Vec<(String, std::fs::FileType)> = Vec::new();
+    for entry in std::fs::read_dir(dir.as_std_path())
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to read '{dir}'"))?
+    {
+        let entry = entry
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to read an entry of '{dir}'"))?;
+        let name = entry.file_name().into_string().map_err(|n| {
+            miette::miette!(
+                "'{dir}' holds a file whose name is not UTF-8: {}",
+                n.to_string_lossy()
+            )
+        })?;
+        let file_type = entry
+            .file_type()
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to stat '{dir}/{name}'"))?;
+        entries.push((name, file_type));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, file_type) in entries {
+        let rel = rel_dir.join(&name);
+        if TARBALL_EXCLUDED.contains(&to_forward_slash(rel.as_str()).as_str()) {
+            continue;
+        }
+        if file_type.is_dir() {
+            collect_release_files(release_dir, &rel, out)?;
+        } else {
+            out.push(rel);
+        }
+    }
+    Ok(())
+}
+
 /// Rewrite the gzip'd tar at `tar_path` with `rel_files` (paths relative to
-/// `base_dir`, stored under that same relative path) appended. Atomic: see
-/// [`append_shape_manifests_to_tarball`].
+/// `base_dir`, stored under that same relative path) appended, skipping any
+/// path the archive (or an earlier entry of `rel_files`) already holds.
+/// Atomic: see [`append_release_files_to_tarball`].
 fn append_files_to_tarball(
     tar_path: &Utf8Path,
     base_dir: &Utf8Path,
@@ -1239,16 +1285,32 @@ fn write_tarball_with_appended(
     }
 
     for rel in rel_files {
-        if seen.contains(&to_forward_slash(rel.as_str())) {
+        if !seen.insert(to_forward_slash(rel.as_str())) {
             continue;
         }
-        builder
-            .append_path_with_name(
-                base_dir.join(rel).as_std_path(),
-                to_forward_slash(rel.as_str()),
-            )
+        let src = base_dir.join(rel);
+        let name = to_forward_slash(rel.as_str());
+        let is_link = std::fs::symlink_metadata(src.as_std_path())
             .into_diagnostic()
-            .wrap_err_with(|| format!("Failed to append '{rel}' to '{scratch}'"))?;
+            .wrap_err_with(|| format!("Failed to stat '{src}'"))?
+            .file_type()
+            .is_symlink();
+        if is_link {
+            // Kept a link, as `copy_dir_recursive` staged it: following it
+            // would fail on a dangling link and flatten a directory link.
+            let target = std::fs::read_link(src.as_std_path())
+                .into_diagnostic()
+                .wrap_err_with(|| format!("Failed to read link '{src}'"))?;
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_mode(0o777);
+            builder.append_link(&mut header, &name, &target)
+        } else {
+            builder.append_path_with_name(src.as_std_path(), &name)
+        }
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to append '{rel}' to '{scratch}'"))?;
     }
 
     builder
@@ -1521,7 +1583,7 @@ mod tests {
     /// BT-5077: appending the manifests needs no `gzip`/`tar` binary, keeps
     /// every original entry, and leaves the archive intact on failure.
     #[test]
-    fn append_shape_manifests_keeps_entries_and_adds_manifests_in_process() {
+    fn append_release_files_keeps_entries_and_adds_manifests_in_process() {
         let tmp = TempDir::new().unwrap();
         let root = Utf8Path::from_path(tmp.path()).unwrap();
         let release_dir = root.join("rel");
@@ -1547,7 +1609,7 @@ mod tests {
             .unwrap();
         builder.into_inner().unwrap().finish().unwrap();
 
-        append_shape_manifests_to_tarball(&tar_path, &release_dir, "1.0.0", &[]).unwrap();
+        append_release_files_to_tarball(&tar_path, &release_dir, "1.0.0").unwrap();
 
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
             fs::File::open(tar_path.as_std_path()).unwrap(),
@@ -1569,25 +1631,140 @@ mod tests {
         assert!(!root.join("app.tar.gz.scratch").exists());
     }
 
-    #[test]
-    fn append_shape_manifests_failure_leaves_original_archive_untouched() {
-        let tmp = TempDir::new().unwrap();
-        let root = Utf8Path::from_path(tmp.path()).unwrap();
-        let tar_path = root.join("app.tar.gz");
+    /// A release dir with both manifests, `bin/app`, `RELEASES` and the
+    /// output marker.
+    fn release_dir_fixture(root: &Utf8Path) -> Utf8PathBuf {
+        let release_dir = root.join("rel");
+        let vsn_dir = release_dir.join("releases").join("1.0.0");
+        fs::create_dir_all(vsn_dir.as_std_path()).unwrap();
+        fs::create_dir_all(release_dir.join("bin").as_std_path()).unwrap();
+        fs::write(vsn_dir.join("shapes.json").as_std_path(), "{}").unwrap();
+        fs::write(vsn_dir.join("beamtalk-provenance.json").as_std_path(), "{}").unwrap();
+        fs::write(release_dir.join("bin/app").as_std_path(), "#!/bin/sh\n").unwrap();
+        fs::write(release_dir.join("releases/RELEASES").as_std_path(), "[].").unwrap();
+        fs::write(release_dir.join(".beamtalk-release").as_std_path(), "m").unwrap();
+        release_dir
+    }
+
+    fn tarball_with(tar_path: &Utf8Path, entries: &[(&str, &[u8])]) {
         let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
             fs::File::create(tar_path.as_std_path()).unwrap(),
             flate2::Compression::default(),
         ));
-        let mut header = tar::Header::new_gnu();
-        header.set_size(1);
-        header.set_mode(0o644);
-        builder.append_data(&mut header, "x", &b"x"[..]).unwrap();
+        for (name, body) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o644);
+            builder.append_data(&mut header, name, *body).unwrap();
+        }
         builder.into_inner().unwrap().finish().unwrap();
+    }
+
+    fn tarball_entries(tar_path: &Utf8Path) -> Vec<(String, tar::EntryType)> {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
+            fs::File::open(tar_path.as_std_path()).unwrap(),
+        ));
+        archive
+            .entries()
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.path().unwrap().to_string_lossy().into_owned(),
+                    e.header().entry_type(),
+                )
+            })
+            .collect()
+    }
+
+    /// BT-5783: the directory's files the archive lacks are appended (the
+    /// launcher among them), each once; one the archive holds is not
+    /// duplicated; `RELEASES` and the output marker stay out.
+    #[test]
+    fn append_release_files_adds_the_directory_once_without_host_files() {
+        let tmp = TempDir::new().unwrap();
+        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let release_dir = release_dir_fixture(root);
+        let tar_path = root.join("app.tar.gz");
+        tarball_with(&tar_path, &[("releases/1.0.0/shapes.json", b"{}")]);
+
+        append_release_files_to_tarball(&tar_path, &release_dir, "1.0.0").unwrap();
+
+        let names: Vec<String> = tarball_entries(&tar_path)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        for wanted in [
+            "bin/app",
+            "releases/1.0.0/shapes.json",
+            "releases/1.0.0/beamtalk-provenance.json",
+        ] {
+            assert_eq!(
+                names.iter().filter(|n| *n == wanted).count(),
+                1,
+                "{wanted} once in {names:#?}"
+            );
+        }
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == "releases/RELEASES" || n == ".beamtalk-release"),
+            "{names:#?}"
+        );
+    }
+
+    /// A staged symlink (an ERTS tree carries a few) is stored as a symlink,
+    /// even when it dangles in the release directory.
+    #[cfg(unix)]
+    #[test]
+    fn append_release_files_keeps_a_dangling_symlink_a_symlink() {
+        let tmp = TempDir::new().unwrap();
+        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let release_dir = release_dir_fixture(root);
+        std::os::unix::fs::symlink(
+            "../../nowhere/erl",
+            release_dir.join("bin/erl").as_std_path(),
+        )
+        .unwrap();
+        let tar_path = root.join("app.tar.gz");
+        tarball_with(&tar_path, &[]);
+
+        append_release_files_to_tarball(&tar_path, &release_dir, "1.0.0").unwrap();
+
+        let entries = tarball_entries(&tar_path);
+        assert!(
+            entries.contains(&("bin/erl".to_string(), tar::EntryType::Symlink)),
+            "{entries:#?}"
+        );
+    }
+
+    #[test]
+    fn append_release_files_without_a_manifest_leaves_the_archive_untouched() {
+        let tmp = TempDir::new().unwrap();
+        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let tar_path = root.join("app.tar.gz");
+        tarball_with(&tar_path, &[("x", b"x")]);
         let before = fs::read(tar_path.as_std_path()).unwrap();
 
         // The release dir has no manifests, so the append step fails.
-        let err = append_shape_manifests_to_tarball(&tar_path, &root.join("missing"), "1.0.0", &[]);
+        let err = append_release_files_to_tarball(&tar_path, &root.join("missing"), "1.0.0");
         assert!(err.is_err());
+        assert_eq!(fs::read(tar_path.as_std_path()).unwrap(), before);
+        assert!(!root.join("app.tar.gz.scratch").exists());
+    }
+
+    /// A failure inside the scratch writer (here: the archive is not gzip)
+    /// removes the scratch file and leaves `tar_path` as it was.
+    #[test]
+    fn append_release_files_failure_in_the_writer_leaves_the_archive_untouched() {
+        let tmp = TempDir::new().unwrap();
+        let root = Utf8Path::from_path(tmp.path()).unwrap();
+        let release_dir = release_dir_fixture(root);
+        let tar_path = root.join("app.tar.gz");
+        fs::write(tar_path.as_std_path(), b"not a gzip'd tar").unwrap();
+        let before = fs::read(tar_path.as_std_path()).unwrap();
+
+        assert!(append_release_files_to_tarball(&tar_path, &release_dir, "1.0.0").is_err());
         assert_eq!(fs::read(tar_path.as_std_path()).unwrap(), before);
         assert!(!root.join("app.tar.gz.scratch").exists());
     }

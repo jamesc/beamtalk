@@ -9,18 +9,9 @@ use super::*;
 use futures_util::StreamExt;
 use std::time::Duration;
 use tower_lsp::lsp_types::{
-    DidChangeWatchedFilesParams, FileChangeType, FileEvent, PublishDiagnosticsParams,
-    TextDocumentContentChangeEvent, VersionedTextDocumentIdentifier,
+    FileChangeType, PublishDiagnosticsParams, TextDocumentContentChangeEvent,
+    VersionedTextDocumentIdentifier,
 };
-
-fn watched(uri: &Url, typ: FileChangeType) -> DidChangeWatchedFilesParams {
-    DidChangeWatchedFilesParams {
-        changes: vec![FileEvent {
-            uri: uri.clone(),
-            typ,
-        }],
-    }
-}
 
 /// A package root with `src/` and an uninitialised backend rooted there.
 fn rooted_backend(name: &str) -> (tower_lsp::LspService<Backend>, Utf8PathBuf) {
