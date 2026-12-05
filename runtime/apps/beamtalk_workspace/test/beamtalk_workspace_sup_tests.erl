@@ -67,7 +67,8 @@ children_count_test() ->
     %% ADR 0129: beamtalk_workspace_capability_guard added (first child).
     %% BT-3633: the actor registry is owned by beamtalk_runtime_sup.
     %% BT-5409 / BT-5415: workspace_staging and workspace_class_lock added.
-    ?assertEqual(16, length(ChildSpecs)).
+    %% BT-5826: repl_test_stops added.
+    ?assertEqual(17, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -97,7 +98,9 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_idle_monitor, Ids)),
     ?assert(lists:member(beamtalk_actor_sup, Ids)),
     ?assert(lists:member(beamtalk_session_sup, Ids)),
-    ?assert(lists:member(beamtalk_workspace_bootstrap, Ids)).
+    ?assert(lists:member(beamtalk_workspace_bootstrap, Ids)),
+    %% BT-5826: the stops recorded for stoppable test runs.
+    ?assert(lists:member(beamtalk_repl_test_stops, Ids)).
 
 workspace_meta_spec_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -320,6 +323,8 @@ all_children_alive_test() ->
             beamtalk_alias_xref,
             beamtalk_transcript_stream,
             beamtalk_workspace_bootstrap,
+            %% BT-5826: stops recorded for stoppable test runs.
+            beamtalk_repl_test_stops,
             beamtalk_repl_server,
             beamtalk_idle_monitor,
             beamtalk_actor_sup,
@@ -514,11 +519,11 @@ workspace_meta_config_test() ->
 %%% from) a mode shows up here.
 
 %% Ids common to every mode, in start order: capability guard, staging,
-%% class lock, meta, changelog, bootstrap, actor_sup.
+%% class lock, meta, changelog, bootstrap, test-run stops (BT-5826), actor_sup.
 base_child_ids() ->
     [beamtalk_workspace_capability_guard, beamtalk_workspace_staging] ++
         [beamtalk_workspace_class_lock, beamtalk_workspace_meta, beamtalk_workspace_changelog] ++
-        [beamtalk_workspace_bootstrap, beamtalk_actor_sup].
+        [beamtalk_workspace_bootstrap, beamtalk_repl_test_stops, beamtalk_actor_sup].
 
 live_development_child_ids() ->
     [

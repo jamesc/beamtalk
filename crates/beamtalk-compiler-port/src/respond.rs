@@ -100,13 +100,28 @@ pub(crate) fn expression_ok_response(
 
 /// `compile_expression_trace` success response: `step_assignments` holds one
 /// entry per top-level statement (the same order as the trace steps) — the
-/// assigned variable's name, or the atom `none`.
+/// assigned variable's name, or the atom `none` — and `step_ends` each
+/// statement's end as a byte offset into the source (BT-5790).
 pub(crate) fn trace_expression_ok_response(
     core_erlang: &str,
     warnings: &[Warning],
     step_assignments: &[Option<&str>],
+    step_ends: &[u32],
 ) -> Term {
     let mut map = ok_response_map(core_erlang, warnings);
+    map.insert(
+        atom("step_ends"),
+        Term::from(List::from(
+            step_ends
+                .iter()
+                .map(|&end| {
+                    Term::from(eetf::FixInteger::from(
+                        i32::try_from(end).unwrap_or(i32::MAX),
+                    ))
+                })
+                .collect::<Vec<_>>(),
+        )),
+    );
     map.insert(
         atom("step_assignments"),
         Term::from(List::from(

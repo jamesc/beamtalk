@@ -145,10 +145,35 @@ pub(crate) fn handle_compile_expression(request: &Map) -> Term {
 /// [`handle_compile_expression`] with a `CodegenOptions` seam: only its
 /// `with_injected_verifier_violation` test hook is consumed (BT-3778) — the
 /// REPL expression path builds its own generator, so no other option applies.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn handle_compile_expression_with_options(
     request: &Map,
     options: &beamtalk_codegen::core_erlang::CodegenOptions,
+) -> Term {
+    compile_expression_request(request, options, ExpressionMode::Plain)
+}
+
+/// How a REPL expression's top-level statements are compiled. Definitions
+/// (class, method, protocol, type alias) are handled identically in both
+/// modes — only the code generated for plain statements differs (BT-5790).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ExpressionMode {
+    /// `eval/1` returns `{Result, FinalState}`: the last statement's value.
+    Plain,
+    /// `eval/1` returns `{[{<<"src0">>, V0}, ...], FinalState}`: one step per
+    /// top-level statement.
+    Trace,
+}
+
+/// The one request body behind `compile_expression` and
+/// `compile_expression_trace`. Sharing it is what keeps traced eval from
+/// drifting from plain eval: the same fields are read, the same definitions
+/// are recognised and answered with the same responses, and only the final
+/// expression codegen depends on `mode` (BT-5790).
+#[allow(clippy::too_many_lines)]
+fn compile_expression_request(
+    request: &Map,
+    options: &beamtalk_codegen::core_erlang::CodegenOptions,
+    mode: ExpressionMode,
 ) -> Term {
     let inject_verifier_violation = options.injects_verifier_violation();
     // Extract required fields
@@ -290,6 +315,32 @@ pub(crate) fn handle_compile_expression_with_options(
         .iter()
         .map(|s| s.expression.clone())
         .collect();
+    if mode == ExpressionMode::Trace {
+        let step_assignments: Vec<Option<&str>> =
+            expressions.iter().map(assigned_variable).collect();
+        // Each step's byte end in `source`: the workspace cuts "the source up
+        // to this step" at it, to type the step's value as a plain eval of
+        // those statements would (BT-5790).
+        let step_ends: Vec<u32> = expressions.iter().map(|e| e.span().end()).collect();
+        return match beamtalk_repl::codegen::generate_repl_expressions_traced_surfacing_verifier(
+            &expressions,
+            &module.pipeline_sends,
+            &module.literal_comments,
+            &source,
+            &module_name,
+            class_module_index,
+            Some(&analysis.class_hierarchy),
+            inject_verifier_violation,
+        ) {
+            Ok((code, verifier_diagnostics)) => trace_expression_ok_response(
+                &code,
+                &with_verifier_warnings(&warnings, &verifier_diagnostics),
+                &step_assignments,
+                &step_ends,
+            ),
+            Err(e) => error_response(&[format_codegen_error(&e, &source)]),
+        };
+    }
     // The session variable to rebind to this eval's result: only when the whole
     // source is one `name := …` statement. With several statements the eval
     // module has already threaded each assignment through its own bindings,
@@ -318,12 +369,13 @@ pub(crate) fn handle_compile_expression_with_options(
 
 /// Handle a `compile_expression_trace` request.
 ///
-/// Same parsing/validation as `compile_expression` but generates a trace module
-/// whose `eval/1` returns `{[{<<"src0">>, V0}, ...], FinalState}` instead of
-/// `{Result, FinalState}`.
-///
-/// Returns the same `ok_response` format as `compile_expression` — the difference
-/// is in the generated module semantics, not the port protocol.
+/// Same request fields, parsing, validation and definition handling as
+/// `compile_expression` (one shared body, BT-5790): a class, method, protocol
+/// or type alias definition gets exactly the response `compile_expression`
+/// gives it. Plain statements compile to a trace module whose `eval/1`
+/// returns `{[{<<"src0">>, V0}, ...], FinalState}` instead of
+/// `{Result, FinalState}`, answered with `step_assignments` in place of
+/// `assigned_var`.
 pub(crate) fn handle_compile_expression_trace(request: &Map) -> Term {
     handle_compile_expression_trace_with_options(
         request,
@@ -337,83 +389,5 @@ pub(crate) fn handle_compile_expression_trace_with_options(
     request: &Map,
     options: &beamtalk_codegen::core_erlang::CodegenOptions,
 ) -> Term {
-    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'source' field".to_string()]);
-    };
-    let Some(module_name) = map_get(request, "module").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'module' field".to_string()]);
-    };
-    let known_vars = map_get(request, "known_vars")
-        .and_then(term_to_string_list)
-        .unwrap_or_default();
-    let class_module_index = match extract_optional_string_map(request, "class_module_index") {
-        Ok(map) => map,
-        Err(resp) => return resp,
-    };
-    let pre_class_hierarchy = extract_class_hierarchy(request);
-    let pre_loaded_protocols = extract_protocol_registry(request);
-    let pre_loaded_aliases = extract_known_type_aliases(request);
-
-    // Trace mode never defines classes/protocols/aliases (rejected below), so
-    // `referenced_aliases` has no consumer here — trace-mode expressions never
-    // reach a `generate_module` call and can't reference an alias in a position
-    // that needs xref registration. Only `analysis.class_hierarchy` is used, to
-    // compute direct-call eligibility (ADR 0129 Phase 0a).
-    let (module, warnings, analysis) = match parse_and_check_expression(
-        &source,
-        &known_vars,
-        pre_class_hierarchy,
-        pre_loaded_protocols,
-        pre_loaded_aliases,
-    ) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-
-    if !module.classes.is_empty()
-        || !module.method_definitions.is_empty()
-        || !module.protocols.is_empty()
-        || !module.type_aliases.is_empty()
-    {
-        return error_response(&[
-            "trace mode does not support class, method, protocol, or type alias \
-             definitions; use eval without trace to define them"
-                .to_string(),
-        ]);
-    }
-
-    // Protocol definitions are not supported in trace mode.
-    if !module.protocols.is_empty() {
-        return error_response(&["trace mode does not support protocol definitions; \
-             use eval without trace to define protocols"
-            .to_string()]);
-    }
-
-    if module.expressions.is_empty() {
-        return error_response(&["No expressions to compile".to_string()]);
-    }
-
-    let expressions: Vec<_> = module
-        .expressions
-        .iter()
-        .map(|s| s.expression.clone())
-        .collect();
-    let step_assignments: Vec<Option<&str>> = expressions.iter().map(assigned_variable).collect();
-    match beamtalk_repl::codegen::generate_repl_expressions_traced_surfacing_verifier(
-        &expressions,
-        &module.pipeline_sends,
-        &module.literal_comments,
-        &source,
-        &module_name,
-        class_module_index,
-        Some(&analysis.class_hierarchy),
-        options.injects_verifier_violation(),
-    ) {
-        Ok((code, verifier_diagnostics)) => trace_expression_ok_response(
-            &code,
-            &with_verifier_warnings(&warnings, &verifier_diagnostics),
-            &step_assignments,
-        ),
-        Err(e) => error_response(&[format_codegen_error(&e, &source)]),
-    }
+    compile_expression_request(request, options, ExpressionMode::Trace)
 }
