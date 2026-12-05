@@ -167,16 +167,6 @@ fn set_executable(_path: &Utf8Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    /// `sh`/`bash` started in a directory that outlives the test: other unit
-    /// tests in this process move the cwd into a tempdir (`with_cwd`) and
-    /// delete it, and a shell started there writes `getcwd() failed` to
-    /// stderr, which the launcher tests assert is empty.
-    #[cfg(unix)]
-    fn shell(program: &str) -> std::process::Command {
-        let mut cmd = std::process::Command::new(program);
-        cmd.current_dir(std::env::temp_dir());
-        cmd
-    }
     use super::*;
     use tempfile::TempDir;
 
