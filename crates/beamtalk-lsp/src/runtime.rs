@@ -373,7 +373,7 @@ impl RuntimeClient {
                 }
             })?;
 
-        let (port, _nonce) = beamtalk_workspace::read_port_file(&workspace_id)
+        let (port, nonce) = beamtalk_workspace::read_port_file(&workspace_id)
             .map_err(|e| RuntimeError::WorkspaceNotFound {
                 project_path: project_path.display().to_string(),
                 reason: format!("failed to read port file: {e}"),
@@ -393,14 +393,33 @@ impl RuntimeClient {
                 reason: "no cookie file under ~/.beamtalk/workspaces/<id>/".to_string(),
             })?;
 
-        Self::connect_to(port, &cookie, flush_tx, class_changed_tx, reload_check_tx).await
+        // BT-5731: the node on `port` must prove it is the workspace whose
+        // port file names it before it gets the cookie — a dead workspace's
+        // reused port must not. A port file without a nonce fails closed.
+        // Checked against the port-file read above, not a second read a
+        // restart could race.
+        let nonce = handshake::nonce_for_dialled_port(&workspace_id, Some((port, nonce)), port)
+            .map_err(|reason| RuntimeError::Connect { port, reason })?;
+
+        Self::connect_to(
+            port,
+            &cookie,
+            Some(&nonce),
+            flush_tx,
+            class_changed_tx,
+            reload_check_tx,
+        )
+        .await
     }
 
-    /// Connect directly to a workspace on `port` with `cookie`. Used by
-    /// tests; production callers go through [`RuntimeClient::connect`].
+    /// Connect directly to a workspace on `port` with `cookie`. Production
+    /// callers go through [`RuntimeClient::connect`]. With `nonce` (the
+    /// workspace's port-file nonce), the server must prove it knows it
+    /// before the cookie is sent (BT-5731).
     pub async fn connect_to(
         port: u16,
         cookie: &str,
+        nonce: Option<&str>,
         flush_tx: mpsc::UnboundedSender<FlushEvent>,
         class_changed_tx: mpsc::UnboundedSender<ClassChangedEvent>,
         reload_check_tx: mpsc::UnboundedSender<ReloadCheckEvent>,
@@ -421,7 +440,7 @@ impl RuntimeClient {
                 },
             })?;
 
-        perform_auth_handshake(&mut ws, cookie)
+        perform_auth_handshake(&mut ws, cookie, nonce)
             .await
             .map_err(|e| RuntimeError::Connect { port, reason: e })?;
         verify_server_versions(&mut ws)
@@ -834,24 +853,37 @@ fn handle_push_frame(
     }
 }
 
-async fn perform_auth_handshake(ws: &mut WsStream, cookie: &str) -> Result<(), String> {
+async fn perform_auth_handshake(
+    ws: &mut WsStream,
+    cookie: &str,
+    nonce: Option<&str>,
+) -> Result<(), String> {
     use tokio_tungstenite::tungstenite::Message;
 
     // The step sequence is shared (BT-4682). No resume: the LSP always opens a
     // fresh session; `client` tags it so `Workspace sessions` shows its origin.
-    handshake::perform_auth_sequence(
-        ws,
-        cookie,
-        "lsp",
-        None,
-        async |ws: &mut WsStream, text: String| {
-            ws.send(Message::Text(text.into()))
-                .await
-                .map_err(|e| e.to_string())
-        },
-        async |ws: &mut WsStream| read_text(ws).await,
-    )
-    .await
+    let send = async |ws: &mut WsStream, text: String| {
+        ws.send(Message::Text(text.into()))
+            .await
+            .map_err(|e| e.to_string())
+    };
+    let recv = async |ws: &mut WsStream| read_text(ws).await;
+    match nonce {
+        Some(nonce) => {
+            let challenge = handshake::fresh_challenge();
+            handshake::perform_verified_auth_sequence(
+                ws,
+                cookie,
+                "lsp",
+                None,
+                (nonce, &challenge),
+                send,
+                recv,
+            )
+            .await
+        }
+        None => handshake::perform_auth_sequence(ws, cookie, "lsp", None, send, recv).await,
+    }
     .map(|_session_id| ())
 }
 
@@ -1507,6 +1539,7 @@ mod tests {
         RuntimeClient::connect_to(
             ws.port,
             "test-cookie",
+            None,
             sinks.flush_tx.clone(),
             sinks.class_tx.clone(),
             sinks.reload_tx.clone(),
@@ -1532,6 +1565,7 @@ mod tests {
         let result = RuntimeClient::connect_to(
             ws.port,
             "test-cookie",
+            None,
             sinks.flush_tx.clone(),
             sinks.class_tx.clone(),
             sinks.reload_tx.clone(),
@@ -1649,6 +1683,7 @@ mod tests {
         let result = RuntimeClient::connect_to(
             port,
             "test-cookie",
+            None,
             sinks.flush_tx,
             sinks.class_tx,
             sinks.reload_tx,
@@ -2252,13 +2287,31 @@ mod tests {
 
     impl WorkspaceFiles {
         fn new(project: &Path, port: Option<u16>, cookie: Option<&str>) -> Self {
+            Self::with_nonce(
+                project,
+                port,
+                cookie,
+                Some(beamtalk_repl_protocol::test_support::FAKE_NONCE),
+            )
+        }
+
+        fn with_nonce(
+            project: &Path,
+            port: Option<u16>,
+            cookie: Option<&str>,
+            nonce: Option<&str>,
+        ) -> Self {
             let id = beamtalk_workspace::generate_workspace_id(project).expect("workspace id");
             let dir = beamtalk_workspace::workspaces_base_dir()
                 .expect("workspaces dir")
                 .join(id);
             std::fs::create_dir_all(&dir).expect("create workspace dir");
             if let Some(port) = port {
-                std::fs::write(dir.join("port"), format!("{port}\ntest-nonce\n")).expect("port");
+                let contents = match nonce {
+                    Some(nonce) => format!("{port}\n{nonce}\n"),
+                    None => format!("{port}\n"),
+                };
+                std::fs::write(dir.join("port"), contents).expect("port");
             }
             if let Some(cookie) = cookie {
                 std::fs::write(dir.join("cookie"), cookie).expect("cookie");
@@ -2296,6 +2349,68 @@ mod tests {
         }
     }
 
+    /// Every frame the fake received, flattened.
+    async fn frames_seen(ws: &FakeWorkspace) -> Vec<serde_json::Value> {
+        ws.seen.lock().await.clone()
+    }
+
+    /// BT-5731: a node on the port file's port that cannot prove the port
+    /// file's nonce (a dead workspace's port, reused) never gets the cookie.
+    #[tokio::test]
+    async fn connect_does_not_send_the_cookie_to_a_node_that_fails_the_identity_check() {
+        let ws = spawn_workspace(Handshake::WrongIdentity, reply_nothing()).await;
+        let project = tempfile::tempdir().expect("tempdir");
+        let _files = WorkspaceFiles::new(project.path(), Some(ws.port), Some("secret-cookie"));
+
+        let sinks = Sinks::new();
+        let result = RuntimeClient::connect(
+            project.path(),
+            sinks.flush_tx,
+            sinks.class_tx,
+            sinks.reload_tx,
+        )
+        .await;
+        let err = expect_connect_failure(result, "connecting to an impostor");
+        assert_connect_error(&err, ws.port, "identity check failed");
+        let seen = frames_seen(&ws).await;
+        assert!(
+            seen.iter().any(|f| f["type"] == handshake::TYPE_IDENTIFY),
+            "the client challenged the node first: {seen:?}"
+        );
+        assert!(
+            !seen.iter().any(|f| f.get("cookie").is_some()),
+            "the cookie was never sent: {seen:?}"
+        );
+    }
+
+    /// BT-5731: a port file without a nonce cannot be verified, so the LSP
+    /// does not send the cookie (as the MCP client).
+    #[tokio::test]
+    async fn connect_fails_closed_without_a_port_file_nonce() {
+        let ws = spawn_workspace(Handshake::Ok, reply_nothing()).await;
+        let project = tempfile::tempdir().expect("tempdir");
+        let _files =
+            WorkspaceFiles::with_nonce(project.path(), Some(ws.port), Some("secret-cookie"), None);
+
+        let sinks = Sinks::new();
+        let result = RuntimeClient::connect(
+            project.path(),
+            sinks.flush_tx,
+            sinks.class_tx,
+            sinks.reload_tx,
+        )
+        .await;
+        let err = expect_connect_failure(result, "connecting without a nonce");
+        assert_connect_error(&err, ws.port, "no nonce");
+        assert!(
+            !frames_seen(&ws)
+                .await
+                .iter()
+                .any(|f| f.get("cookie").is_some()),
+            "the cookie was never sent"
+        );
+    }
+
     #[tokio::test]
     async fn connect_discovers_the_port_and_cookie_and_authenticates() {
         let ws = spawn_workspace(Handshake::Ok, reply_with(json!("discovered"))).await;
@@ -2321,7 +2436,9 @@ mod tests {
 
         // The cookie read from disk is the one presented to the workspace,
         // trimmed of the trailing newline the port/cookie writer leaves.
+        // BT-5731: only after the node proved the port file's nonce.
         let seen = ws.seen.lock().await;
-        assert_eq!(seen[0]["cookie"], "discovered-cookie");
+        assert_eq!(seen[0]["type"], handshake::TYPE_IDENTIFY);
+        assert_eq!(seen[1]["cookie"], "discovered-cookie");
     }
 }

@@ -642,6 +642,40 @@ pub fn read_cookie_file_under(
     }
 }
 
+/// The workspaces under `workspaces_root` whose cookie file holds `cookie`,
+/// sorted by id (BT-5731).
+///
+/// Every workspace gets its own random cookie, so a client that was handed a
+/// cookie read from a workspace's directory can find which workspace it is
+/// talking to — and so which port-file nonce the node must prove — without
+/// threading the workspace id through every connection path. More than one
+/// only when a workspace directory was copied; sorted so the caller's choice
+/// does not depend on directory order. Empty when no workspace owns `cookie`
+/// (an explicit `--cookie`, a release node) or on any I/O error.
+#[must_use]
+pub fn workspaces_with_cookie_in(workspaces_root: &Path, cookie: &str) -> Vec<String> {
+    let cookie = cookie.trim();
+    if cookie.is_empty() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(workspaces_root) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|id| {
+            read_cookie_file_under(workspaces_root, id)
+                .ok()
+                .flatten()
+                .is_some_and(|c| c == cookie)
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// Parse the REPL port from `beamtalk repl` stdout.
 ///
 /// Expects a line like: `Connected to REPL backend on port 12345.`

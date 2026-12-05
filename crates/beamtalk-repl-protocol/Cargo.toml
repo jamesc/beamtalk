@@ -24,6 +24,9 @@ sha2.workspace = true
 # why: BT-5188 — `hex_encode`, the shared hash-to-hex leaf, for the identity
 # proof (no duplicate encoder).
 beamtalk-workspace.workspace = true
+# why: BT-5731 — `handshake::fresh_challenge`, the per-connection identity
+# challenge every verifying client (CLI, LSP, MCP) now shares.
+rand.workspace = true
 # why: BT-3331 — `test_support`'s shared loopback WS handshake double needs
 # an async runtime/WS implementation in the normal dependency graph, not
 # just dev-dependencies, so it compiles for dependent crates that opt in via
@@ -39,6 +42,9 @@ beamtalk-build.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+# why: BT-5731 — the expected-nonce conformance test writes each fixture's
+# port file to a temporary workspaces root.
+tempfile.workspace = true
 # why: BT-3331 — this crate's own `#[cfg(test)]` build (e.g. `cargo test`/
 # `clippy --all-targets` without `--features test`) compiles `test_support`
 # too (it's gated on `cfg(any(test, feature = "test"))`), so these need to be

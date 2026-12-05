@@ -1,0 +1,13 @@
+{
+  "description": "BT-5731: which port-file nonce a client makes the node on `dialled_port` prove before it sends the cookie. `port_file` is the workspace's `port` file contents (null: no file). The result is either `nonce`, or an error whose message contains `error_contains` (the cookie is then not sent). An unparseable port file counts as no port file.",
+  "cases": [
+    {"name": "port file names the dialled port, with a nonce", "port_file": "4000\nabc123\n", "dialled_port": 4000, "nonce": "abc123", "error_contains": null},
+    {"name": "nonce line is trimmed", "port_file": "4000\n  abc123  \n", "dialled_port": 4000, "nonce": "abc123", "error_contains": null},
+    {"name": "workspace moved to another port", "port_file": "4001\nabc123\n", "dialled_port": 4000, "nonce": null, "error_contains": "is no longer on port 4000"},
+    {"name": "moved and no nonce reports the move", "port_file": "4001\n", "dialled_port": 4000, "nonce": null, "error_contains": "is no longer on port 4000"},
+    {"name": "legacy port file without a nonce", "port_file": "4000\n", "dialled_port": 4000, "nonce": null, "error_contains": "has no nonce in its port file"},
+    {"name": "empty nonce line is no nonce", "port_file": "4000\n\n", "dialled_port": 4000, "nonce": null, "error_contains": "has no nonce in its port file"},
+    {"name": "no port file", "port_file": null, "dialled_port": 4000, "nonce": null, "error_contains": "has no port file"},
+    {"name": "unparseable port file", "port_file": "not-a-port\nabc\n", "dialled_port": 4000, "nonce": null, "error_contains": "has no port file"}
+  ]
+}
