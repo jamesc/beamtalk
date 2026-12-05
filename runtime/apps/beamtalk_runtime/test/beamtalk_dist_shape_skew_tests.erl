@@ -82,6 +82,8 @@ peer, so the local connect-time check sees a mismatch or a failed read.
     restart_monitor/0,
     ensure_shape_version_stub/4,
     class_result_or_none/2,
+    fake_class_shape_entry_raising/1,
+    unfake_class_shape_entry/0,
     remove_class/1
 ]).
 
@@ -210,6 +212,14 @@ shape_skew_test_() ->
                     end}},
                 {"a peer whose version read fails is announced with nil remote fields",
                     {timeout, 60, fun() -> version_read_failure_announced_nil(Peer, PeerNode) end}},
+                {"a ClassRemoved that arrives after the class's ClassLoaded clears nothing",
+                    {timeout, 60, fun() ->
+                        removed_event_out_of_order_keeps_skew(Peer, PeerNode)
+                    end}},
+                {"a class whose process is briefly unregistered is not cleared",
+                    {timeout, 60, fun() -> briefly_unregistered_class_kept(Peer, PeerNode) end}},
+                {"a class the peer cannot read does not fail the rest of the round",
+                    {timeout, 60, fun() -> peer_read_failure_isolated_per_class(Peer, PeerNode) end}},
                 {"removing a skewed class on this node clears both tallies",
                     {timeout, 60, fun() -> class_removed_locally_clears_both(Peer, PeerNode) end}},
                 {"removing a skewed class on the peer clears both tallies",
@@ -915,7 +925,7 @@ reconnect, and wait until both tallies hold it as skewed.
 skewed_on_connect(Peer, PeerNode, Basename, ClassName, StubBasename) ->
     force_disconnect(PeerNode),
     ok = peer_call(Peer, load_fixture_settled, [Basename, ClassName]),
-    ok = peer_call(Peer, install_shape_version_stub, [ClassName, StubBasename, 2]),
+    ok = peer_call(Peer, ensure_shape_version_stub, [ClassName, Basename, StubBasename, 2]),
     ok = load_fixture_settled(Basename, ClassName),
     reconnect(PeerNode),
     await_connect_checks_done(Peer),
@@ -991,6 +1001,103 @@ reload_finds_class_gone_on_peer(Peer, PeerNode) ->
         ok = peer_call(Peer, start_monitor, [])
     end,
     await_connect_checks_done(Peer).
+
+-doc """
+`ClassRemoved` and `ClassLoaded` reach the monitor from separate
+announcement processes, so a class removed and defined again can be seen
+in either order (BT-5729 review). Here the class is present, and skewed,
+throughout, and its `ClassRemoved` arrives last: the round re-reads the
+class and keeps the skew on both nodes.
+""".
+removed_event_out_of_order_keeps_skew(Peer, PeerNode) ->
+    Class = 'ShapeSkewCart',
+    skewed_on_connect(Peer, PeerNode, shape_skew_cart, Class, shape_skew_cart_v2_stub),
+    ok = sys:suspend(beamtalk_node_monitor),
+    beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+    beamtalk_node_monitor ! {'$beamtalk_class_removed', Class},
+    ok = sys:resume(beamtalk_node_monitor),
+    await_local_checks_done(),
+    await_connect_checks_done(Peer),
+    ?assertEqual({skewed, 1, 2}, class_result(PeerNode, Class)),
+    ?assertEqual({skewed, 2, 1}, peer_call(Peer, class_result_or_none, [node(), Class])).
+
+-doc """
+A class whose process is momentarily not registered (as while it
+restarts) still has its registry row, so it is not taken as removed: the
+skew stays on both nodes (BT-5729 review).
+""".
+briefly_unregistered_class_kept(Peer, PeerNode) ->
+    Class = 'ShapeSkewCart',
+    skewed_on_connect(Peer, PeerNode, shape_skew_cart, Class, shape_skew_cart_v2_stub),
+    Name = beamtalk_class_registry:registry_name(Class),
+    Pid = whereis(Name),
+    true = unregister(Name),
+    try
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+        await_local_checks_done()
+    after
+        true = register(Name, Pid)
+    end,
+    await_connect_checks_done(Peer),
+    ?assertEqual({skewed, 1, 2}, class_result(PeerNode, Class)),
+    ?assertEqual({skewed, 2, 1}, peer_call(Peer, class_result_or_none, [node(), Class])).
+
+-doc """
+One class whose shape entry raises on the peer does not lose the other
+classes of the same reload round (BT-5729 review): the reloaded class's
+new skew is still found.
+""".
+peer_read_failure_isolated_per_class(Peer, PeerNode) ->
+    Broken = 'ShapeSkewMatchCart',
+    Class = 'ShapeSkewReloadCart',
+    force_disconnect(PeerNode),
+    ok = peer_call(Peer, load_fixture_settled, [shape_skew_match_cart, Broken]),
+    ok = peer_call(Peer, load_fixture_settled, [shape_skew_reload_cart, Class]),
+    ok = load_fixture_settled(shape_skew_match_cart, Broken),
+    ok = load_fixture_settled(shape_skew_reload_cart, Class),
+    reconnect(PeerNode),
+    await_connect_checks_done(Peer),
+    {Before, _} = shape_version_pair(PeerNode, Class),
+    Next = Before + 1,
+    ok = install_shape_version_stub(
+        Class, list_to_atom("shape_skew_reload_cart_v" ++ integer_to_list(Next) ++ "_stub"), Next
+    ),
+    ok = peer_call(Peer, fake_class_shape_entry_raising, [Broken]),
+    try
+        ok = sys:suspend(beamtalk_node_monitor),
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Broken},
+        beamtalk_node_monitor ! {'$beamtalk_class_loaded', Class},
+        ok = sys:resume(beamtalk_node_monitor),
+        await_local_checks_done(),
+        ?assertEqual({skewed, Next, 1}, class_result(PeerNode, Class))
+    after
+        ok = peer_call(Peer, unfake_class_shape_entry, [])
+    end.
+
+%% This node's shape version of `ClassName` and the peer's, as the tally
+%% holds them (`{V, V}` when it holds them as matching).
+shape_version_pair(PeerNode, ClassName) ->
+    case class_result_or_none(PeerNode, ClassName) of
+        {skewed, Local, Remote} -> {Local, Remote};
+        _ -> {maps:get(version, beamtalk_release:project_class_shape_entry(ClassName)), same}
+    end.
+
+-doc """
+Make `beamtalk_release_shapes:class_shape_entry/1` raise for `ClassName`
+on the calling node (the peer, via `peer_call/3`), and answer as before for
+every other class.
+""".
+-spec fake_class_shape_entry_raising(atom()) -> ok.
+fake_class_shape_entry_raising(ClassName) ->
+    ok = meck:new(beamtalk_release_shapes, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_release_shapes, class_shape_entry, fun
+        (C) when C =:= ClassName -> erlang:error(bt5729_unreadable);
+        (C) -> meck:passthrough([C])
+    end).
+
+-spec unfake_class_shape_entry() -> ok.
+unfake_class_shape_entry() ->
+    meck:unload(beamtalk_release_shapes).
 
 -doc """
 Several classes loaded together are re-checked against a peer in one

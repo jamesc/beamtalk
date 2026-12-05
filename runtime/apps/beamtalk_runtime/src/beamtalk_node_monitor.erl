@@ -60,12 +60,22 @@ Two triggers, both funnelled through `check_shape_skew_on_connect/3` /
   trip per peer, not one per class. A peer runs one round at a time;
   changes that arrive meanwhile wait for the next.
 
-A class that is no longer shared, because this node removed it (or it is
-not a project class here) or the peer answers it has no such class, cannot
-be skewed: the round clears any result the tally holds for it
-(`classes_unshared`). When the class is gone from this node, the peer is
-told too (`peer_class_checked` with `removed`), so its tally clears as well
-(BT-5729).
+The pending set records only *which* classes to re-check, not how they
+changed: `ClassRemoved` and a following `ClassLoaded` come from separate
+announcement processes and can arrive in either order, so the round
+re-reads each class (`local_class_state/1`). A class confirmed gone from
+this node (no process and no registry row), or one the peer confirms it no
+longer has, is no longer shared and cannot be skewed: any result the tally
+holds for it is cleared (`classes_unshared`). When it is gone from this
+node, the peer is told too (`peer_class_checked` with `removed`), so its
+tally clears as well. A class that is only momentarily unregistered (its
+process restarting, or its removal still tearing down) is re-read in a
+later round, a few times, and otherwise left as it was (BT-5729).
+
+A peer on an earlier release does not know `removed` and drops it, and
+cannot answer `class_shape_states/1`: its count keeps a class removed here,
+and this node's count keeps a class removed there, until the connection is
+re-established (BT-5729).
 
 Both paths announce a `NodeShapeSkew` when a (peer, class) pair becomes
 skewed, or its versions change, and not again for the same skew on the
@@ -188,7 +198,7 @@ is never refused.
 -include_lib("kernel/include/logger.hrl").
 
 %% API
--export([start_link/0, skew_count/1]).
+-export([start_link/0, skew_count/1, class_shape_states/1]).
 -ifdef(TEST).
 -export([
     normalize_reason/1,
@@ -199,7 +209,8 @@ is never refused.
     peer_entry/1,
     peer_entry/2,
     should_announce/3,
-    initial_state/0
+    initial_state/0,
+    new_stamp/0
 ]).
 -endif.
 %% gen_server callbacks
@@ -238,6 +249,12 @@ is never refused.
 -define(RELOAD_COALESCE_MS, 50).
 -define(RELOAD_COALESCE_MAX_MS, 500).
 
+%% How many more reload rounds re-read a class that is unsettled here: its
+%% process is not registered, but its registry row is still there, as
+%% while it restarts or while its removal is still tearing down (BT-5729,
+%% see `local_class_state/1`).
+-define(RELOAD_UNSETTLED_RETRIES, 3).
+
 %% One connected peer's tally entry (BT-5240). `gen` is this connection's
 %% generation; `baseline` is `pending` on a connection that was already up
 %% when this monitor started, until its first connect-time shape check has
@@ -247,9 +264,10 @@ is never refused.
 %% monitor sent the peer with `gen`; `classes` holds, per checked class, the stamp of the
 %% check whose result is kept and that result; `reload_seq` holds the newest
 %% reload stamp the peer has sent per class (`peer_class_checked`);
-%% `pending` holds the classes changed here (loaded, or removed) since the
-%% last reload round against the peer was dispatched, and `reload_worker`
-%% the process running that round, if one is (BT-5729).
+%% `pending` holds the classes changed here (loaded or removed) since the
+%% last reload round against the peer was dispatched, each with the number
+%% of further rounds that may re-read it while it is unsettled here, and
+%% `reload_worker` the process running that round, if one is (BT-5729).
 -type peer_entry() :: #{
     gen := reference(),
     baseline := pending | done,
@@ -257,12 +275,17 @@ is never refused.
     hello_at := integer(),
     classes := #{atom() => {integer(), check_result()}},
     reload_seq := #{atom() => integer()},
-    pending := #{atom() => class_change()},
+    pending := #{atom() => non_neg_integer()},
     reload_worker := pid() | undefined
 }.
 
-%% How a class changed on this node: (re)loaded, or removed.
--type class_change() :: loaded | removed.
+%% What a reload round finds about a class on this node (BT-5729, see
+%% `local_class_state/1`).
+-type local_class_state() ::
+    {present, beamtalk_release_shapes:shape_entry()} | absent | not_project | unsettled.
+
+%% What `class_shape_states/1` answers for a class on the peer.
+-type peer_class_state() :: beamtalk_release_shapes:shape_entry() | absent | unknown.
 
 %% A peer's entry for a class, as a reload notification carries it:
 %% `removed` when the peer no longer has the class (BT-5729).
@@ -380,6 +403,10 @@ handle_cast(
     %% (BT-5240); see `notify_peer_class_checked/6`.
     notify_peer_class_checked(PeerNode, Gen, ClassName, LocalEntry, Seq, Skew),
     {noreply, State};
+handle_cast({reload_unsettled, PeerNode, Gen, Unsettled}, State) ->
+    %% A reload round found these classes unsettled here (BT-5729): re-read
+    %% them in a later round, while their retries last.
+    {noreply, requeue_unsettled(PeerNode, Gen, Unsettled, State)};
 handle_cast({classes_unshared, PeerNode, Gen, Stamp, ClassNames, Notify}, State) ->
     %% A reload round found these classes unshared with `PeerNode` (BT-5729):
     %% gone from this node, or from the peer. Neither side can be skewed on
@@ -477,9 +504,14 @@ notify_peer_class_checked(PeerNode, Gen, ClassName, LocalEntry, Seq, Skew) ->
 Clear each of `ClassNames` that `PeerNode`'s entry holds a result for, as
 the result of a check stamped `Stamp` on the connection `Gen` (BT-5729).
 A class the tally never checked (a stdlib class, or one only one side
-has) is left out, so the tally does not grow with them. With `Notify`
-(the class is gone from this node), the peer is told the class was
-`removed` here, so its own tally clears too.
+has) gets no entry, so the tally does not grow with them.
+
+With `Notify` (the class is confirmed gone from this node), the peer is
+told the class was `removed` here, so its own tally clears too: for a
+class this tally clears, and for one it holds no result for (the peer's
+tally may count a class this one never did). Not for a class whose
+clear is dropped because a newer check's result is already held: that
+check's own outcome is the current one.
 """.
 -spec clear_unshared(node(), reference(), integer(), [atom()], boolean(), #state{}) -> #state{}.
 clear_unshared(PeerNode, Gen, Stamp, ClassNames, Notify, State) ->
@@ -487,29 +519,59 @@ clear_unshared(PeerNode, Gen, Stamp, ClassNames, Notify, State) ->
         {ok, #{gen := Gen, classes := Tallied}} ->
             lists:foldl(
                 fun(ClassName, Acc) ->
-                    case maps:is_key(ClassName, Tallied) of
-                        true ->
-                            Acc1 =
+                    {Report, Acc1} =
+                        case maps:is_key(ClassName, Tallied) of
+                            true ->
                                 case record_result(PeerNode, Gen, Stamp, ClassName, clear, Acc) of
-                                    {kept, _Previous, _Baseline, Kept} -> Kept;
-                                    dropped -> Acc
-                                end,
-                            case Notify of
-                                true ->
-                                    notify_peer_class_checked(
-                                        PeerNode, Gen, ClassName, removed, Stamp, Acc1#state.skew
-                                    );
-                                false ->
-                                    ok
-                            end,
-                            Acc1;
+                                    {kept, _Previous, _Baseline, Kept} -> {Notify, Kept};
+                                    dropped -> {false, Acc}
+                                end;
+                            false ->
+                                {Notify, Acc}
+                        end,
+                    case Report of
+                        true ->
+                            notify_peer_class_checked(
+                                PeerNode, Gen, ClassName, removed, Stamp, Acc1#state.skew
+                            );
                         false ->
-                            Acc
-                    end
+                            ok
+                    end,
+                    Acc1
                 end,
                 State,
                 ClassNames
             );
+        _ ->
+            State
+    end.
+
+-doc """
+Put back into `PeerNode`'s `pending` set the classes a reload round on the
+connection `Gen` found unsettled here (BT-5729), each with one retry
+fewer; one with no retries left is dropped, and the tally keeps its
+result. A class changed again since the round started is already pending
+with a fresh budget, and is left as it is.
+""".
+-spec requeue_unsettled(node(), reference(), [{atom(), non_neg_integer()}], #state{}) ->
+    #state{}.
+requeue_unsettled(PeerNode, Gen, Unsettled, #state{skew = Skew} = State) ->
+    case maps:find(PeerNode, Skew) of
+        {ok, #{gen := Gen, pending := Pending} = Entry} ->
+            NewPending = lists:foldl(
+                fun
+                    ({_ClassName, 0}, Acc) -> Acc;
+                    ({ClassName, Left}, Acc) -> maps:merge(#{ClassName => Left - 1}, Acc)
+                end,
+                Pending,
+                Unsettled
+            ),
+            case NewPending =:= Pending of
+                true ->
+                    State;
+                false ->
+                    State#state{skew = Skew#{PeerNode := Entry#{pending := NewPending}}}
+            end;
         _ ->
             State
     end.
@@ -744,9 +806,12 @@ handle_info({nodedown, Node, Info}, #state{skew = Skew} = State) ->
     %% repeated connect/disconnect cycles.
     {noreply, State#state{skew = maps:remove(Node, Skew)}};
 handle_info({'$beamtalk_class_loaded', ClassName}, State) ->
-    {noreply, note_class_change(ClassName, loaded, State)};
+    {noreply, note_class_change(ClassName, State)};
 handle_info({'$beamtalk_class_removed', ClassName}, State) ->
-    {noreply, note_class_change(ClassName, removed, State)};
+    %% Only "re-check this class": `ClassRemoved` and a following
+    %% `ClassLoaded` come from separate announcement processes, so they can
+    %% arrive in either order. The round reads the class's current state.
+    {noreply, note_class_change(ClassName, State)};
 handle_info({timeout, TRef, start_reload_rounds}, #state{reload_timer = {TRef, _}} = State) ->
     {noreply, start_reload_rounds(State#state{reload_timer = undefined})};
 handle_info({'DOWN', _MRef, process, Pid, _Reason}, State) ->
@@ -766,12 +831,13 @@ entries, matching the `NodeUp`/`NodeDown` hidden-node exclusion above,
 that are still in `nodes()`: a peer whose `nodedown` is still queued behind
 this message must not be re-dialled by a check's erpc), and schedule a
 reload round. With no peer connected (the common case: every stdlib class
-loads at boot before any peer connects) nothing is noted. A later change
-of the same class replaces an earlier one, so a class removed and loaded
-again is checked as loaded.
+loads at boot before any peer connects) nothing is noted. The set records
+only that the class is to be re-checked, never how it changed: the round
+re-reads every class, so events that arrive out of order cannot leave a
+stale verdict.
 """.
--spec note_class_change(atom(), class_change(), #state{}) -> #state{}.
-note_class_change(ClassName, Change, #state{skew = Skew} = State) ->
+-spec note_class_change(atom(), #state{}) -> #state{}.
+note_class_change(ClassName, #state{skew = Skew} = State) ->
     Connected = nodes(),
     case [Peer || Peer := _ <- Skew, lists:member(Peer, Connected)] of
         [] ->
@@ -780,7 +846,11 @@ note_class_change(ClassName, Change, #state{skew = Skew} = State) ->
             NewSkew = lists:foldl(
                 fun(Peer, Acc) ->
                     #{Peer := #{pending := Pending} = Entry} = Acc,
-                    Acc#{Peer := Entry#{pending := Pending#{ClassName => Change}}}
+                    Acc#{
+                        Peer := Entry#{
+                            pending := Pending#{ClassName => ?RELOAD_UNSETTLED_RETRIES}
+                        }
+                    }
                 end,
                 Skew,
                 Peers
@@ -1000,43 +1070,55 @@ check_shape_skew_on_connect(PeerNode, Gen, Stamp) ->
 
 -doc """
 Reload-time re-check (ADR 0126 §5.3): re-runs the comparison against
-`PeerNode` for exactly the classes in `Changes`, the ones this node loaded
+`PeerNode` for exactly the classes in `Pending`, the ones this node loaded
 or removed since the last round against it, tagging every result with the
 connection's generation `Gen` and `Stamp` (BT-5240). One round covers
 every class in the set in a single `erpc` (BT-5729), so a bulk load costs
 one round trip per peer, not one per class.
 
-A loaded class that is not one of this node's own project-scope classes
-(`beamtalk_release:project_class_shape_entry/1` answers `undefined` for
-stdlib, ADR 0098 — a stdlib class reload is not this feature's concern) is
-not compared, and when no class in the set is, no `erpc` is made at all.
-Only those classes' entries are computed, never the full manifest. Such a
-class, and one this node has removed, is unshared: any result the tally
-holds for it is cleared, here and on the peer (`classes_unshared`,
-BT-5729).
+Each class is re-read here (`local_class_state/1`), whatever event put it
+in the set:
+
+- `present`: compared with the peer's entry (`check_peer_classes/4`).
+- `absent`, confirmed gone from this node: any result the tally holds for
+  it is cleared, and the peer is told (`classes_unshared`).
+- `not_project` (a stdlib class, ADR 0098 — not this feature's concern):
+  left alone, with no `erpc`.
+- `unsettled`: handed back to the monitor to re-read in a later round
+  (`reload_unsettled`), while its retries in `Pending` last; then left
+  alone, so the tally keeps its result.
+
+Only those classes' entries are computed, never the full manifest, and
+when no class is `present`, no `erpc` is made at all.
 """.
--spec check_shape_skew_on_reload(node(), reference(), integer(), #{atom() => class_change()}) ->
+-spec check_shape_skew_on_reload(node(), reference(), integer(), #{atom() => non_neg_integer()}) ->
     ok.
-check_shape_skew_on_reload(PeerNode, Gen, Stamp, Changes) ->
+check_shape_skew_on_reload(PeerNode, Gen, Stamp, Pending) ->
     try
         %% Just these classes' entries, not the whole manifest (BT-5232).
-        {Present, Gone} = maps:fold(
-            fun(ClassName, Change, {PresentAcc, GoneAcc}) ->
-                case
-                    Change =:= loaded andalso beamtalk_release:project_class_shape_entry(ClassName)
-                of
-                    LocalEntry when is_map(LocalEntry) ->
-                        {[{ClassName, LocalEntry} | PresentAcc], GoneAcc};
-                    _RemovedOrNotProject ->
-                        {PresentAcc, [ClassName | GoneAcc]}
+        {Present, Gone, Unsettled} = maps:fold(
+            fun(ClassName, Retries, {PresentAcc, GoneAcc, UnsettledAcc}) ->
+                case local_class_state(ClassName) of
+                    {present, LocalEntry} ->
+                        {[{ClassName, LocalEntry} | PresentAcc], GoneAcc, UnsettledAcc};
+                    absent ->
+                        {PresentAcc, [ClassName | GoneAcc], UnsettledAcc};
+                    unsettled ->
+                        {PresentAcc, GoneAcc, [{ClassName, Retries} | UnsettledAcc]};
+                    not_project ->
+                        {PresentAcc, GoneAcc, UnsettledAcc}
                 end
             end,
-            {[], []},
-            Changes
+            {[], [], []},
+            Pending
         ),
         case Gone of
             [] -> ok;
             _ -> gen_server:cast(?MODULE, {classes_unshared, PeerNode, Gen, Stamp, Gone, true})
+        end,
+        case Unsettled of
+            [] -> ok;
+            _ -> gen_server:cast(?MODULE, {reload_unsettled, PeerNode, Gen, Unsettled})
         end,
         case Present of
             [] -> ok;
@@ -1047,7 +1129,7 @@ check_shape_skew_on_reload(PeerNode, Gen, Stamp, Changes) ->
             ?LOG_WARNING("Shape-skew check failed on reload", #{
                 domain => [beamtalk, runtime],
                 node => PeerNode,
-                classNames => maps:keys(Changes),
+                classNames => maps:keys(Pending),
                 class => Class,
                 reason => Reason,
                 stacktrace => Stacktrace
@@ -1056,23 +1138,96 @@ check_shape_skew_on_reload(PeerNode, Gen, Stamp, Changes) ->
     ok.
 
 -doc """
+What a reload round finds about `ClassName` on this node (BT-5729):
+
+- `{present, Entry}` — a live project-scope class, with its shape entry.
+- `not_project` — a live class that is not one (a stdlib class, ADR 0098).
+- `absent` — confirmed gone: no process registered under the class's
+  name, and no registry row (`beamtalk_class_metadata`) either. That is
+  the state a removal (`removeFromSystem`) leaves.
+- `unsettled` — no process registered, but the registry row is still
+  there: the class's process is restarting, or its removal has announced
+  `ClassRemoved` and not yet dropped the row. Not evidence the class is
+  gone, so it is never cleared on this; a later round re-reads it.
+""".
+-spec local_class_state(atom()) -> local_class_state().
+local_class_state(ClassName) ->
+    case beamtalk_release:project_class_shape_entry(ClassName) of
+        LocalEntry when is_map(LocalEntry) -> {present, LocalEntry};
+        undefined -> class_presence(ClassName)
+    end.
+
+-doc """
+For a class with no shape entry to compare: `not_project` while its
+process is registered, `absent` when neither its process nor its registry
+row exists, and `unsettled` in between (see `local_class_state/1`).
+""".
+-spec class_presence(atom()) -> absent | not_project | unsettled.
+class_presence(ClassName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            not_project;
+        undefined ->
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                not_found -> absent;
+                {ok, _Module} -> unsettled
+            end
+    end.
+
+-doc """
+Each of `ClassNames`' shape entries on this node, for a peer's reload
+round (BT-5729), called via `erpc`: the entry
+(`beamtalk_release_shapes:class_shape_entry/1`), `absent` when the class
+is confirmed gone here (`class_presence/1`), or `unknown` when it has no
+entry and is not confirmed gone, or reading it raised. One class that
+cannot be read never fails the others.
+""".
+-spec class_shape_states([atom()]) -> [peer_class_state()].
+class_shape_states(ClassNames) ->
+    [class_shape_state(ClassName) || ClassName <- ClassNames].
+
+-spec class_shape_state(atom()) -> peer_class_state().
+class_shape_state(ClassName) ->
+    try beamtalk_release_shapes:class_shape_entry(ClassName) of
+        Entry when is_map(Entry) ->
+            Entry;
+        _NoEntry ->
+            case class_presence(ClassName) of
+                absent -> absent;
+                _ -> unknown
+            end
+    catch
+        _:_ -> unknown
+    end.
+
+-doc """
 The receiving side of a peer's reload check (BT-5232): compare `PeerNode`'s
 new `PeerEntry` for `ClassName` with this node's current entry, updating
 this node's tally and bus for the connection `Gen`, as a check stamped
-`Stamp`. When either side no longer has the class (`PeerEntry` is
-`removed`, or the class is not a project class here) the result is
-`clear` (BT-5729). Fault-isolated like the other checks.
+`Stamp`. When either side is confirmed no longer to have the class
+(`PeerEntry` is `removed`, or the class is `absent` here, see
+`local_class_state/1`), any result the tally holds for it is cleared
+(BT-5729); no entry is added for a class the tally never checked. A class
+that is `unsettled` or `not_project` here is left alone, as before.
+Fault-isolated like the other checks.
 """.
 -spec check_peer_reload(node(), reference(), integer(), atom(), notified_entry()) -> ok.
 check_peer_reload(PeerNode, Gen, Stamp, ClassName, PeerEntry) ->
     try
-        case PeerEntry =/= removed andalso beamtalk_release:project_class_shape_entry(ClassName) of
-            OwnEntry when is_map(OwnEntry) ->
-                announce_if_skewed(PeerNode, Gen, Stamp, ClassName, OwnEntry, PeerEntry);
-            _Unshared ->
-                %% The peer no longer has the class, or this node does not
-                %% (BT-5729): a class one side lacks cannot be skewed.
-                gen_server:cast(?MODULE, {skew_cleared, PeerNode, Gen, Stamp, ClassName})
+        Unshared = {classes_unshared, PeerNode, Gen, Stamp, [ClassName], false},
+        case PeerEntry of
+            removed ->
+                %% The peer has confirmed the class gone (BT-5729).
+                gen_server:cast(?MODULE, Unshared);
+            _ ->
+                case local_class_state(ClassName) of
+                    {present, OwnEntry} ->
+                        announce_if_skewed(PeerNode, Gen, Stamp, ClassName, OwnEntry, PeerEntry);
+                    absent ->
+                        gen_server:cast(?MODULE, Unshared);
+                    _NotProjectOrUnsettled ->
+                        ok
+                end
         end
     catch
         Class:Reason:Stacktrace ->
@@ -1195,78 +1350,135 @@ version_skew_fields(PeerNode, #{wireVersion := LocalW, beamtalkVersion := LocalV
     }.
 
 -doc """
-Re-query `PeerNode`'s entries for exactly the classes in `LocalEntries`
-(`beamtalk_release_shapes:class_shape_entry/1` — the same per-class
-primitive `shape_manifest/0` folds over) in one `erpc` (BT-5729), and
-compare each with this node's. The call is `lists:map/2` over that
-function's external fun, so it needs nothing on the peer that an older
-release lacks. A class whose remote entry is `undefined` (not registered
-on `PeerNode` at all, or no longer — not shared) is cleared in the tally
-(`classes_unshared`, BT-5729), matching `check_shape_skew_on_connect/3`'s
-"non-shared class" handling, which never counts one. An `erpc` failure is
-logged the same way that function logs its own fetch failure, so a peer
-that goes unreachable mid-reload-check doesn't look identical to "checked,
-no skew found" when debugging a missed announcement.
+Re-query `PeerNode`'s entries for exactly the classes in `LocalEntries` in
+one `erpc` to its `class_shape_states/1` (BT-5729), and compare each with
+this node's. That function reads each class on its own, so one class the
+peer cannot read (`unknown`) does not fail the others; such a class is
+left alone. A class the peer confirms it no longer has (`absent`) is
+unshared: any result the tally holds for it is cleared
+(`classes_unshared`, without a notification: the peer has nothing to
+clear). Each compared class's entry is also sent to the peer, so its tally
+sees the reload too.
+
+A peer too old to export `class_shape_states/1` answers the call with an
+error; the classes are then read one `erpc` each, as before BT-5729, and a
+class the peer has no entry for is left alone, since such a peer cannot
+say whether it is gone. An unreachable peer or a timeout is logged the
+same way `check_shape_skew_on_connect/3` logs its own fetch failure, so a
+peer that goes unreachable mid-reload-check doesn't look identical to
+"checked, no skew found" when debugging a missed announcement.
 """.
 -spec check_peer_classes(
     node(), reference(), integer(), [{atom(), beamtalk_release_shapes:shape_entry()}]
 ) -> ok.
 check_peer_classes(PeerNode, Gen, Stamp, LocalEntries) ->
     ClassNames = [ClassName || {ClassName, _} <- LocalEntries],
-    IsEntry = fun(Entry) -> Entry =:= undefined orelse is_map(Entry) end,
+    IsState = fun(State) -> State =:= absent orelse State =:= unknown orelse is_map(State) end,
     case
         beamtalk_call_failure:erpc(
             PeerNode,
-            lists,
-            map,
-            [fun beamtalk_release_shapes:class_shape_entry/1, ClassNames],
+            ?MODULE,
+            class_shape_states,
+            [ClassNames],
             ?BT_REMOTE_CALL_TIMEOUT,
-            fun(Entries) ->
-                is_list(Entries) andalso length(Entries) =:= length(ClassNames) andalso
-                    lists:all(IsEntry, Entries)
+            fun(States) ->
+                is_list(States) andalso length(States) =:= length(ClassNames) andalso
+                    lists:all(IsState, States)
             end
         )
     of
-        {ok, RemoteEntries} ->
-            Unshared = lists:filtermap(
+        {ok, RemoteStates} ->
+            Absent = lists:filtermap(
                 fun
-                    ({{ClassName, _LocalEntry}, undefined}) ->
+                    ({{ClassName, _LocalEntry}, absent}) ->
                         {true, ClassName};
+                    ({{_ClassName, _LocalEntry}, unknown}) ->
+                        false;
                     ({{ClassName, LocalEntry}, RemoteEntry}) ->
-                        announce_if_skewed(
+                        compare_peer_class(
                             PeerNode, Gen, Stamp, ClassName, LocalEntry, RemoteEntry
-                        ),
-                        %% Tell the peer, so its tally and bus see the reload
-                        %% too (BT-5232), with this reload's stamp so it can
-                        %% order two reloads of one class (BT-5240). Sent by
-                        %% the monitor, and only while `Gen` is current.
-                        gen_server:cast(
-                            ?MODULE,
-                            {send_peer_class_checked, PeerNode, Gen, ClassName, LocalEntry, Stamp}
                         ),
                         false
                 end,
-                lists:zip(LocalEntries, RemoteEntries)
+                lists:zip(LocalEntries, RemoteStates)
             ),
-            case Unshared of
+            case Absent of
                 [] ->
                     ok;
                 _ ->
-                    %% The peer lacks them, so its own tally has nothing to
-                    %% clear: no notification.
                     gen_server:cast(
-                        ?MODULE, {classes_unshared, PeerNode, Gen, Stamp, Unshared, false}
+                        ?MODULE, {classes_unshared, PeerNode, Gen, Stamp, Absent, false}
                     )
             end;
+        {error, {other, _}} ->
+            %% Most likely a peer without `class_shape_states/1`.
+            lists:foreach(
+                fun({ClassName, LocalEntry}) ->
+                    check_one_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry)
+                end,
+                LocalEntries
+            );
         {error, Reason} ->
-            ?LOG_WARNING("Could not fetch peer class shape entries on reload", #{
-                domain => [beamtalk, runtime],
-                node => PeerNode,
-                classNames => ClassNames,
-                reason => Reason
-            })
+            log_peer_class_fetch_failure(PeerNode, ClassNames, Reason)
     end,
     ok.
+
+-doc """
+The per-class fallback of `check_peer_classes/4`, for a peer too old to
+answer `class_shape_states/1`: read `PeerNode`'s entry for `ClassName`
+alone and compare it. No entry (`undefined`) is left alone: such a peer
+cannot confirm the class is gone.
+""".
+-spec check_one_peer_class(
+    node(), reference(), integer(), atom(), beamtalk_release_shapes:shape_entry()
+) -> ok.
+check_one_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry) ->
+    case
+        beamtalk_call_failure:erpc(
+            PeerNode,
+            beamtalk_release_shapes,
+            class_shape_entry,
+            [ClassName],
+            ?BT_REMOTE_CALL_TIMEOUT,
+            fun(Entry) -> Entry =:= undefined orelse is_map(Entry) end
+        )
+    of
+        {ok, RemoteEntry} when is_map(RemoteEntry) ->
+            compare_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry, RemoteEntry);
+        {ok, undefined} ->
+            ok;
+        {error, Reason} ->
+            log_peer_class_fetch_failure(PeerNode, [ClassName], Reason)
+    end.
+
+-doc """
+Compare one class's entries (`announce_if_skewed/6`) and tell the peer,
+so its tally and bus see the reload too (BT-5232), with this reload's
+stamp so it can order two reloads of one class (BT-5240). Sent by the
+monitor, and only while `Gen` is current.
+""".
+-spec compare_peer_class(
+    node(),
+    reference(),
+    integer(),
+    atom(),
+    beamtalk_release_shapes:shape_entry(),
+    beamtalk_release_shapes:shape_entry()
+) -> ok.
+compare_peer_class(PeerNode, Gen, Stamp, ClassName, LocalEntry, RemoteEntry) ->
+    announce_if_skewed(PeerNode, Gen, Stamp, ClassName, LocalEntry, RemoteEntry),
+    gen_server:cast(
+        ?MODULE, {send_peer_class_checked, PeerNode, Gen, ClassName, LocalEntry, Stamp}
+    ).
+
+-spec log_peer_class_fetch_failure(node(), [atom()], term()) -> ok.
+log_peer_class_fetch_failure(PeerNode, ClassNames, Reason) ->
+    ?LOG_WARNING("Could not fetch peer class shape entries on reload", #{
+        domain => [beamtalk, runtime],
+        node => PeerNode,
+        classNames => ClassNames,
+        reason => Reason
+    }).
 
 -doc """
 Report whether `LocalEntry`/`RemoteEntry`'s `version` differ, so that the

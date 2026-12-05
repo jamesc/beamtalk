@@ -8241,10 +8241,15 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   a class, both it and the peer update their counts, and each announces
   `NodeShapeSkew` if the class's skew is new to it. A class removed on
   either node (`removeFromSystem`) is no longer shared, so it drops out of
-  both counts. Classes that change together, as in a bulk load, are
-  re-checked together: one round trip per peer after a short (at most
-  half-second) window, not one per class. A peer that disconnects drops out
-  of the count.
+  both counts. A peer on an earlier Beamtalk release does not learn of such
+  a removal: its count, and this node's count of a class it removes, keep
+  the class until the nodes reconnect. Classes that change together, as in
+  a bulk load, are re-checked together: one round trip per peer, not one
+  per class. A re-check starts after a short window (at most half a second
+  from the first change) unless one is still running against that peer;
+  changes made meanwhile wait for it to finish, which can take as long as
+  the remote-call timeout for a slow peer. A peer that disconnects drops
+  out of the count.
 - **`NodeVersionSkew`** is announced once per connect (best-effort) when
   the peer runs a different wire-format version (`localWireVersion` /
   `remoteWireVersion`) or Beamtalk version (`localBeamtalkVersion` /

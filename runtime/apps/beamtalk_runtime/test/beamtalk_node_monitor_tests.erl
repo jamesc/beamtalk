@@ -269,13 +269,93 @@ reload_reads_one_class_entry_not_full_manifest_test_() ->
             %% `node()` as the "peer": the erpc runs locally, so there is no
             %% network, and the fake class has no entry there (silent).
             ok = beamtalk_node_monitor:check_shape_skew_on_reload(
-                node(), make_ref(), 1, #{'Bt5232FakeClass' => loaded}
+                node(), make_ref(), 1, #{'Bt5232FakeClass' => 0}
             ),
             ?assertEqual(0, meck:num_calls(beamtalk_release, shape_manifest, '_')),
             ?assertEqual(
                 1, meck:num_calls(beamtalk_release, project_class_shape_entry, ['Bt5232FakeClass'])
             )
         end}.
+
+%%====================================================================
+%% BT-5729 review — when a removal is reported to the peer
+%%====================================================================
+
+%% The real monitor, with this node itself as its one connected "peer":
+%% a `peer_class_checked` it sends then comes back to it, and lands in the
+%% entry's `reload_seq`, so whether it was sent can be read back. Answers
+%% the entry's generation.
+self_peer(Classes) ->
+    Gen = make_ref(),
+    Entry = beamtalk_node_monitor:peer_entry(Gen),
+    sys:replace_state(beamtalk_node_monitor, fun(S) ->
+        setelement(4, S, #{node() => Entry#{peer_gen := Gen, classes := Classes}})
+    end),
+    Gen.
+
+%% Whether the monitor told its "peer" (itself) about `ClassName`.
+notified(ClassName) ->
+    _ = sys:get_state(beamtalk_node_monitor),
+    _ = sys:get_state(beamtalk_node_monitor),
+    #{reload_seq := Seqs} = maps:get(node(), element(4, sys:get_state(beamtalk_node_monitor))),
+    maps:is_key(ClassName, Seqs).
+
+removal_notification_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {"a class removed here is reported even when this tally never counted it", fun() ->
+            Gen = self_peer(#{}),
+            Stamp = beamtalk_node_monitor:new_stamp(),
+            gen_server:cast(
+                beamtalk_node_monitor,
+                {classes_unshared, node(), Gen, Stamp, ['Bt5729Untallied'], true}
+            ),
+            ?assert(notified('Bt5729Untallied'))
+        end},
+        {"a removal older than the kept result is dropped and not reported", fun() ->
+            %% Both stamps after the entry's `hello_at`, so only the
+            %% drop can stop the report.
+            Gen = self_peer(#{}),
+            Older = beamtalk_node_monitor:new_stamp(),
+            Newer = beamtalk_node_monitor:new_stamp(),
+            sys:replace_state(beamtalk_node_monitor, fun(S) ->
+                #{node() := Entry} = Skew = element(4, S),
+                Classes = #{'Bt5729Class' => {Newer, {skewed, 1, 2}}},
+                setelement(4, S, Skew#{node() := Entry#{classes := Classes}})
+            end),
+            gen_server:cast(
+                beamtalk_node_monitor,
+                {classes_unshared, node(), Gen, Older, ['Bt5729Class'], true}
+            ),
+            ?assertNot(notified('Bt5729Class')),
+            ?assertEqual(1, beamtalk_node_monitor:skew_count(node()))
+        end}
+    ]}.
+
+%%====================================================================
+%% BT-5729 review — a peer's reload of a class this node lacks adds no entry
+%%====================================================================
+
+peer_reload_of_unknown_class_adds_no_entry_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Peer = 'peer@host',
+        PeerGen = make_ref(),
+        sys:replace_state(beamtalk_node_monitor, fun(S) ->
+            #{Peer := Entry} = Skew = element(4, S),
+            setelement(4, S, Skew#{Peer := Entry#{peer_gen := PeerGen}})
+        end),
+        Class = 'Bt5729NeverDefinedHere',
+        Entry = #{version => 1, fields => #{}, migrations => #{}, module_abi => null},
+        gen_server:cast(
+            beamtalk_node_monitor,
+            {peer_class_checked, Peer, PeerGen, Class, Entry, beamtalk_node_monitor:new_stamp()}
+        ),
+        _ = sys:get_state(beamtalk_node_monitor),
+        beamtalk_test_wait:until(
+            fun() -> not beamtalk_dist_shape_skew_tests:connect_checks_running() end, 10000
+        ),
+        #{Peer := #{classes := Classes}} = element(4, sys:get_state(beamtalk_node_monitor)),
+        ?assertNot(maps:is_key(Class, Classes))
+    end}.
 
 %%====================================================================
 %% BT-5232 — NodeVersionSkew fields (ADR 0126 Amendment D3)
