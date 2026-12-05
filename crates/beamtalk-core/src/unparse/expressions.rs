@@ -306,8 +306,11 @@ pub(super) fn unparse_literal_at(lit: &Literal, span: Span) -> Document<'static>
 /// longer. Only binary-selector symbols are the writer's choice: identifier
 /// and keyword symbols always print bare, others always quoted
 /// ([`needs_symbol_quoting`]). The bare spelling is checked by lexing it back.
+/// A name ending in `\` always prints quoted: before a `}` in a string
+/// interpolation, `#\}` would read as the escape `\}`.
 fn written_bare(s: &str, span: Span) -> bool {
     is_binary_selector(s)
+        && !s.ends_with('\\')
         && u32::try_from(s.len() + 1).is_ok_and(|bare_len| bare_len == span.len())
         && reads_back_as_bare_symbol(s)
 }
@@ -327,36 +330,26 @@ fn join_comma_separated(docs: Vec<Document<'static>>) -> Document<'static> {
 }
 
 /// `doc` with its last printed token quoted when that token is a bare
-/// binary-selector symbol ([`leaf::bare_binary_symbol`]) and `quote(name)`
-/// says what follows would run into it (BT-5781): a `,` after `#+` lexes
-/// as the one symbol `+,`. Anything else is returned unchanged; a trailing
-/// line break or space ends the search, since the token is then not last.
-fn quote_trailing_bare_symbol(
-    doc: Document<'static>,
-    quote: &impl Fn(&str) -> bool,
-) -> Document<'static> {
+/// binary-selector symbol ([`leaf::bare_binary_symbol`]), so that a `,`
+/// can follow it (BT-5781): `#+,` would lex as the one symbol `+,`.
+/// Anything else is returned unchanged; a trailing line break or space ends
+/// the search, since the symbol is then not the last token.
+fn before_comma(doc: Document<'static>) -> Document<'static> {
+    if let Some(name) = leaf::bare_binary_symbol_name(&doc) {
+        return docvec!["#'", leaf::quoted_symbol_content(name), "'"];
+    }
     match doc {
         Document::Vec(mut docs) => {
             if let Some(i) = docs.iter().rposition(|d| !matches!(d, Document::Nil)) {
                 let last = std::mem::replace(&mut docs[i], Document::Nil);
-                docs[i] = quote_trailing_bare_symbol(last, quote);
+                docs[i] = before_comma(last);
             }
             Document::Vec(docs)
         }
-        Document::Nest(indent, inner) => {
-            Document::Nest(indent, Box::new(quote_trailing_bare_symbol(*inner, quote)))
-        }
-        Document::Group(inner) => {
-            Document::Group(Box::new(quote_trailing_bare_symbol(*inner, quote)))
-        }
-        leaf_doc => leaf::quote_bare_binary_symbol(leaf_doc, quote),
+        Document::Nest(indent, inner) => Document::Nest(indent, Box::new(before_comma(*inner))),
+        Document::Group(inner) => Document::Group(Box::new(before_comma(*inner))),
+        other => other,
     }
-}
-
-/// [`quote_trailing_bare_symbol`] for an element with a `,` after it: every
-/// bare binary-selector symbol would absorb the `,`.
-fn before_comma(doc: Document<'static>) -> Document<'static> {
-    quote_trailing_bare_symbol(doc, &|_| true)
 }
 
 /// The source spelling of the number `lit` at `span`, if one was recorded
@@ -1953,13 +1946,8 @@ fn unparse_string_interpolation(segments: &[StringSegment]) -> Document<'static>
                     inner.push(unparse_expression(expr));
                     inner.push(Document::Str(" }"));
                 } else {
-                    // A bare `#\` straight before the `}` would read as the
-                    // escape `\}` (BT-5781), so it prints quoted.
                     inner.push(Document::Str("{"));
-                    inner.push(quote_trailing_bare_symbol(
-                        unparse_expression(expr),
-                        &|name: &str| name.ends_with('\\'),
-                    ));
+                    inner.push(unparse_expression(expr));
                     inner.push(Document::Str("}"));
                 }
             }

@@ -199,15 +199,17 @@ fn bare_binary_symbol_before_a_comma_is_quoted() {
         fmt("x match: [{Point x: #+ , z} -> 1; _ -> 0]\n").as_deref(),
         Some("x match: [\n  {Point x: #'+', z} -> 1;\n  _ -> 0\n]\n")
     );
-    // In an interpolation a bare `#\\` before the `}` would read as `\\}`.
+    // A bare name ending in `\` always prints quoted: in an interpolation
+    // `#\}` would read as the escape `\}`, at any depth.
     assert_eq!(
         fmt("x := \"a{#\\ }b\"\n").as_deref(),
         Some("x := \"a{#'\\'}b\"\n")
     );
     assert_eq!(
-        fmt("x := \"{y foo: #\\ }\"\n").as_deref(),
-        Some("x := \"{y foo: #'\\'}\"\n")
+        fmt("x := \"a{y foo: {1, #\\ }}b\"\n").as_deref(),
+        Some("x := \"a{y foo: {1, #'\\'}}b\"\n")
     );
+    assert_eq!(fmt("x := #\\\n").as_deref(), Some("x := #'\\'\n"));
     assert_kept("x := \"a{#+}b\"\n");
     assert_eq!(
         fmt("x := #(#+ , // why\n  1)\n").as_deref(),

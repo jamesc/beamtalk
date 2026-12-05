@@ -32,7 +32,7 @@
 //! constructs an owned-string leaf.
 
 use crate::source_analysis::is_binary_selector;
-use beamtalk_cerl_doc::{Document, docvec};
+use beamtalk_cerl_doc::Document;
 
 /// A Beamtalk identifier, operator, keyword part, or other syntactic name.
 ///
@@ -171,39 +171,32 @@ pub(super) fn symbol_content(s: impl AsRef<str>) -> Document<'static> {
     Document::Owned(s.as_ref().to_string())
 }
 
-/// A binary-selector symbol written bare (`#+`, `#<=`), as one leaf (BT-5781).
+/// A binary-selector symbol written bare (`#+`, `#<=`) (BT-5781).
 ///
-/// It is one leaf, `#` included, so that
-/// [`quote_bare_binary_symbol`] can recognise it as the last token of an
-/// element and have it quoted when a `,` follows. The caller has checked
-/// that `#name` lexes back as the symbol `name`.
+/// Built as exactly `[Str("#"), Owned(name)]` so that
+/// [`bare_binary_symbol_name`] can recognise it by structure as the last
+/// token of an element, and have it quoted when a `,` follows. The caller
+/// has checked that `#name` lexes back as the symbol `name`.
 #[must_use]
 pub(super) fn bare_binary_symbol(name: impl AsRef<str>) -> Document<'static> {
-    let name = name.as_ref();
-    let mut text = String::with_capacity(name.len() + 1);
-    text.push('#');
-    text.push_str(name);
-    Document::Owned(text)
+    Document::Vec(vec![
+        Document::Str("#"),
+        Document::Owned(name.as_ref().to_string()),
+    ])
 }
 
-/// `doc` quoted (`#'+'`) when it is a leaf built by [`bare_binary_symbol`]
-/// and `quote(name)` says it must be; any other document is returned
-/// unchanged (BT-5781). No other leaf is `#` followed only by
-/// binary-selector characters: a quoted symbol's leaves are `#'`, its
-/// content and `'`.
+/// The name of a symbol built by [`bare_binary_symbol`], or `None` for any
+/// other document. The other `#` symbol leaves (`docvec!["#", name]` for an
+/// identifier or keyword symbol) never hold a binary-selector name, and a
+/// comment's or string's text is a lone leaf, not this pair.
 #[must_use]
-pub(super) fn quote_bare_binary_symbol(
-    doc: Document<'static>,
-    quote: impl Fn(&str) -> bool,
-) -> Document<'static> {
+pub(super) fn bare_binary_symbol_name<'d>(doc: &'d Document<'static>) -> Option<&'d str> {
     match doc {
-        Document::Owned(text) => match text.strip_prefix('#') {
-            Some(name) if is_binary_selector(name) && quote(name) => {
-                docvec!["#'", quoted_symbol_content(name), "'"]
-            }
-            _ => Document::Owned(text),
+        Document::Vec(parts) => match parts.as_slice() {
+            [Document::Str("#"), Document::Owned(name)] if is_binary_selector(name) => Some(name),
+            _ => None,
         },
-        other => other,
+        _ => None,
     }
 }
 
