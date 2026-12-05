@@ -698,21 +698,23 @@ defmodule BtAttachWeb.Live.TestRunner do
   # freshly-loaded classes, and pass `keep_error?: true` so the later
   # `handle_async(:test_discover, …)` fold doesn't clear this partial-load
   # banner on a successful re-discovery.
-  defp apply_test_load(socket, {:ok, %{"errors" => [_ | _] = errors}}),
-    do:
-      socket
-      |> assign(
-        test_classes: nil,
-        tests_error: load_tests_error(errors),
-        tests_error_owner: :run_load
-      )
-      |> discover_test_classes(true)
+  #
+  # A load's warnings (class collisions, a protocol recheck that kept a class on
+  # the old provisions, BT-5839) ride the same banner.
+  defp apply_test_load(socket, {:ok, result}) when is_map(result) do
+    case load_tests_notice(result) do
+      nil ->
+        # A clean load simply re-discovers the catalogue off-socket; the
+        # `handle_async(:test_discover, …)` fold clears any stale `tests_error`
+        # on success (via `apply_test_classes/3`) and sets it on failure.
+        socket |> assign(test_classes: nil) |> discover_test_classes()
 
-  # A clean load simply re-discovers the catalogue off-socket; the
-  # `handle_async(:test_discover, …)` fold clears any stale `tests_error` on
-  # success (via `apply_test_classes/3`) and sets it on failure.
-  defp apply_test_load(socket, {:ok, _result}),
-    do: socket |> assign(test_classes: nil) |> discover_test_classes()
+      notice ->
+        socket
+        |> assign(test_classes: nil, tests_error: notice, tests_error_owner: :run_load)
+        |> discover_test_classes(true)
+    end
+  end
 
   defp apply_test_load(socket, {:error, reason}),
     do: assign(socket, tests_error: FacadeError.render(reason), tests_error_owner: :run_load)
@@ -723,6 +725,18 @@ defmodule BtAttachWeb.Live.TestRunner do
         tests_error: FacadeError.render(:unexpected_test_result),
         tests_error_owner: :run_load
       )
+
+  # The banner for a test load: its compile errors, then its warnings, or nil.
+  defp load_tests_notice(result) do
+    errors = Map.get(result, "errors", [])
+    warnings = Map.get(result, "warnings", [])
+
+    parts =
+      if(errors == [], do: [], else: [load_tests_error(errors)]) ++
+        Enum.map(warnings, &"Warning: #{&1}")
+
+    if parts == [], do: nil, else: Enum.join(parts, " · ")
+  end
 
   # Summarise compile errors from a partial test load into one line. Each error
   # is a `%{"path" => ..., "message" => ...}` map (the load-project error shape).
