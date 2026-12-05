@@ -11,7 +11,14 @@ plus a VS Code extension for the integrated development experience.
   compiled runtime.
   - macOS: `brew install erlang` (links `erl` onto PATH). The versioned formulas (`erlang@28`) are keg-only and do **not** link `erl`; if you use one, add its keg to PATH: `export PATH="$(brew --prefix erlang@28)/bin:$PATH"`.
   - Ubuntu/Debian: do **not** use `sudo apt install erlang`. The distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
-  - Windows: download from [erlang.org/downloads](https://www.erlang.org/downloads)
+  - Windows: download the `otp_win64_*.exe` installer from [erlang.org/downloads](https://www.erlang.org/downloads). The installer does **not** put `erl` on PATH. Add OTP's `bin` directory to your user PATH (it is `C:\Program Files\Erlang OTP\bin` with the default install location), then open a **new** terminal and check `erl` runs:
+    ```powershell
+    $bin = "C:\Program Files\Erlang OTP\bin"
+    [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
+    # in a new terminal:
+    erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
+    ```
+    This prints the OTP major (28 or 29 is supported). Or use System Properties → Environment Variables → Path → Edit → New, as for Beamtalk's own `bin\` below. `choco install erlang` also works.
   - Any platform via [asdf](https://asdf-vm.com/) (≥ 0.16). Installing is not enough: select the version and put the asdf shims on PATH (add the `export` to your shell profile):
     ```bash
     asdf plugin add erlang

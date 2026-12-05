@@ -428,6 +428,10 @@ fn install_instructions(
         }
         HintOs::Windows => {
             lines.push("  Download from https://www.erlang.org/downloads".to_string());
+            lines.push(
+                "  The installer does not put erl on PATH: add C:\\Program Files\\Erlang OTP\\bin to PATH"
+                    .to_string(),
+            );
             lines.push("  Or use: choco install erlang".to_string());
         }
         HintOs::Other => lines.push("  See https://www.erlang.org/downloads".to_string()),
