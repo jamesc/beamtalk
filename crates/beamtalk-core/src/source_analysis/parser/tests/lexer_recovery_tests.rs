@@ -186,9 +186,126 @@ fn multi_line_string_still_lexes_as_one_string() {
 }
 
 #[test]
+fn terminated_string_may_contain_class_source() {
+    // BT-5726: the recovery heuristic cut every string at a column-1
+    // definition header, so a valid string embedding class source was
+    // reported "not closed before the definition". A file whose strings
+    // all close is lexed as written.
+    let source = "Object subclass: Gen\n  \
+                  template => \"\n\
+                  Object subclass: Foo\n  \
+                  bar => 1\n\
+                  Protocol define: P\n  \
+                  greet\n\"\n\n\
+                  Object subclass: Next\n  \
+                  size => 1\n";
+    let (module, diagnostics) = parse_file(source);
+    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
+    assert_eq!(class_names(&module), ["Gen", "Next"]);
+    // Valid, but never silent: the same shape is what a missing quote
+    // looks like when later quotes happen to pair up.
+    let warnings: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        warnings,
+        ["string literal runs over a line that starts a definition \
+          (`Object subclass: Foo`); if a closing \" is missing before it, add one"]
+    );
+    assert!(module.protocols.is_empty());
+    let template = "\nObject subclass: Foo\n  bar => 1\nProtocol define: P\n  greet\n";
+    assert!(
+        lex(source)
+            .iter()
+            .any(|t| *t.kind() == TokenKind::String(template.into())),
+        "the string keeps the class source"
+    );
+}
+
+#[test]
+fn terminated_interpolated_string_may_contain_class_source() {
+    let source = "x := \"head {y}\nObject subclass: Foo\n  bar => 1\n\"\ny := 2\n";
+    let (module, diagnostics) = parse_file(source);
+    assert!(errors(&diagnostics).is_empty(), "{diagnostics:?}");
+    assert!(module.classes.is_empty());
+    assert_eq!(module.expressions.len(), 2);
+    assert!(is_input_complete(source));
+}
+
+#[test]
+fn definition_line_warning_needs_a_source_line() {
+    // An escaped `\n` is no source line: the header recovery never applies
+    // to a one-line string, so it gets no warning.
+    let (_, diagnostics) = parse_file("x := \"doc\\nObject subclass: Foo\\n  bar => 1\"\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn definition_line_warning_skips_a_string_that_is_already_an_error() {
+    // Read over the header as written, the string holds an unknown escape:
+    // its error is the diagnostic, with no warning on top.
+    let (_, diagnostics) = parse_file("x := \"a\\q\nObject subclass: Foo\n\"\n");
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Warning),
+        "{diagnostics:?}"
+    );
+    assert!(!errors(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn definition_line_warning_is_once_per_literal() {
+    let source = "x := \"\nObject subclass: A\n{y}\nObject subclass: B\n\"\n";
+    let (_, diagnostics) = parse_file(source);
+    let warnings: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .collect();
+    assert_eq!(warnings.len(), 1, "{diagnostics:?}");
+    assert!(warnings[0].message.contains("(`Object subclass: A`)"));
+}
+
+#[test]
+fn missing_quote_balanced_by_a_later_quote_is_not_silent() {
+    // A later `$"` closes the string the missing quote left open, so the
+    // file is valid as written and `B` is part of `greet`'s string. The
+    // warning names the definition line it swallowed.
+    let source = "Object subclass: A\n  \
+                  greet => \"hello\n\n\
+                  Object subclass: B\n  \
+                  quote => $\"\n";
+    let (module, diagnostics) = parse_file(source);
+    assert_eq!(class_names(&module), ["A"]);
+    assert!(
+        diagnostics.iter().any(
+            |d| d.severity == Severity::Warning && d.message.contains("(`Object subclass: B`)")
+        ),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn valid_string_with_class_source_does_not_shield_a_later_typo() {
+    // One string closes as written and crosses a header; a later one is
+    // not closed. The file does not close every string, so the recovery
+    // applies to every string, and no header is swallowed: once the first
+    // string is cut, the quote pairing after it is shifted, and a decision
+    // per string would read a later one over `A`'s header.
+    let source = "x := \"\nObject subclass: Foo\n\"\n\
+                  Object subclass: A\n  \
+                  greet => \"hello\n\n\
+                  Object subclass: B\n  \
+                  size => 1\n";
+    let (module, _) = parse_file(source);
+    assert_eq!(class_names(&module), ["Foo", "A", "B"]);
+}
+
+#[test]
 fn string_cannot_span_a_class_header() {
-    // A string still open at a definition header is unterminated even though
-    // a quote follows the header.
+    // The quote after the header closes this string as written, but the one
+    // after it is left open at end of file, so the file does not close
+    // every string and recovery stops the first string at the header.
     let source = "x := \"abc\nObject subclass: B\n  size => \"z\"\n";
     let (module, diagnostics) = parse_file(source);
     assert_eq!(class_names(&module), ["B"]);

@@ -50,7 +50,7 @@ timeout. The builder is single-use: create, configure, register, done.
 
 %% Selector-shape helpers, shared with the workspace app via
 %% `beamtalk_runtime_api` — see the moduledoc on `is_keyword_selector/1`.
--export([is_keyword_selector/1, selector_arity/1]).
+-export([is_keyword_selector/1, selector_arity/1, is_binary_selector_char/1]).
 
 %%% ============================================================================
 %%% API
@@ -734,7 +734,9 @@ count_colons(Chars) ->
     ).
 
 -doc """
-Mirror of the compiler's `is_binary_selector_char` for selector arity.
+Mirror of the compiler's `is_binary_selector_char` for selector arity, and
+for `beamtalk_repl_editor_context`'s operator runs via
+`beamtalk_runtime_api:is_binary_selector_char/1` (BT-5726).
 
 The two sets are pinned together by `selector_shape_conformance.json`
 (read by `beamtalk_class_builder_tests` and by the compiler's

@@ -243,8 +243,12 @@ pub fn equality_operator_is_negated(op: &str) -> Option<bool> {
 /// ```
 #[must_use]
 pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
+    // Scanned before parsing: `advance` moves each token's kind out.
+    let mut string_warnings = Vec::new();
+    warn_strings_holding_definition_lines(&tokens, &mut string_warnings);
     let mut parser = Parser::new(tokens);
     let module = parser.parse_module();
+    parser.diagnostics.extend(string_warnings);
 
     // Warn for any doc comments that appeared before non-declaration tokens:
     // collect_doc_comment() was never called for those tokens, so their indices
@@ -1276,6 +1280,35 @@ pub(super) struct Parser {
     /// far (BT-5183), each with its anchor offset and slot. Taken by the
     /// owning definition like `literal_comments`.
     pub(super) gap_comments: Vec<(u32, crate::ast::GapSlot, crate::ast::GapComments)>,
+}
+
+/// Warns once on every string literal the lexer read over a source line
+/// that starts a top-level definition ([`Token::spans_definition_line`]).
+/// Such a string is valid (BT-5726), but it is also what a missing closing
+/// `"` before a class looks like when later quotes happen to pair up, so it
+/// is never silent. The message quotes the first such line of the
+/// literal's text.
+fn warn_strings_holding_definition_lines(tokens: &[Token], diagnostics: &mut Vec<Diagnostic>) {
+    for token in tokens.iter().filter(|t| t.spans_definition_line()) {
+        let line = match token.kind() {
+            TokenKind::String(content) | TokenKind::StringStart(content) => content
+                .split('\n')
+                .skip(1)
+                .find(|line| super::lexer::is_definition_header(line)),
+            _ => continue,
+        };
+        let message = match line {
+            Some(line) => format!(
+                "string literal runs over a line that starts a definition \
+                 (`{}`); if a closing \" is missing before it, add one",
+                line.trim_end()
+            ),
+            None => "string literal runs over a line that starts a definition; \
+                     if a closing \" is missing before it, add one"
+                .to_string(),
+        };
+        diagnostics.push(Diagnostic::warning(message, token.span()));
+    }
 }
 
 /// The [`Comment`] one trivia item holds, with its delimiters stripped
