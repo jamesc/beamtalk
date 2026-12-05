@@ -654,7 +654,7 @@ compile_class_definition_result(ClassInfo, ModuleName) ->
 
 %% Compile trailing expressions attached to a class definition.
 -spec compile_trailing_expressions(map(), atom()) ->
-    {ok, binary(), atom()} | {error, binary()} | none.
+    {ok, binary(), atom(), expression_info()} | {error, binary()} | none.
 compile_trailing_expressions(ClassInfo, ModuleName) ->
     % elp:fixme W0032 maps:find with complex branch logic
     case maps:find(trailing_core_erlang, ClassInfo) of
