@@ -9,6 +9,8 @@ Implemented (2026-03-24). Supersedes [ADR 0031](0031-flat-namespace-for-v01.md) 
 
 **Note (2026-11-23, BT-5113):** this ADR was written when the REPL had `:load` and `:reload` commands. They no longer exist (`:load path` is a parse error). Today use `Workspace load: "path"` for one file (a directory raises `eisdir`), `ClassName reload` for one class, and `:sync` for the whole project. The decision text below is unchanged.
 
+**Note (2026-12-05, BT-5786):** amended in the dependency-resolution rules: a class the project defines may not share its name with a class any dependency exports. The build reports it as an error. The owner accepted the amendment on 2026-12-05; see "Project class vs. dependency class" below.
+
 ## Context
 
 Beamtalk v0.1 shipped with a flat global namespace (ADR 0031). All classes are globally visible, there is no import/export syntax, and class names must be unique across a workspace. This was an explicit decision — the ecosystem was too small and the language too young to design a module system.
@@ -149,7 +151,7 @@ This applies only to classes that are actually **referenced** in the depending p
 
 Stdlib class names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.) are reserved. A dependency that exports a class with a stdlib name triggers a compile error when depended upon — this extends the existing stdlib shadowing protection (ADR 0031, BT-738).
 
-**Project class vs. dependency class (BT-5786, amendment for owner review).** A class the depending package defines itself must not share its name with a class any dependency (direct or transitive) exports. The runtime class registry is keyed by bare class name, so whichever module loads last would silently replace the other — for the project's code and for the dependency's own references alike. Like the stdlib reservation, this is checked **eagerly** at build time and is an error, whether or not the name is referenced: the clash exists as soon as both classes load.
+**Project class vs. dependency class (BT-5786, amendment accepted by the owner on 2026-12-05).** A class the depending package defines itself must not share its name with a class any dependency (direct or transitive) exports. The runtime class registry is keyed by bare class name, so whichever module loads last would silently replace the other — for the project's code and for the dependency's own references alike. Like the stdlib reservation, this is checked **eagerly** at build time and is an error, whether or not the name is referenced: the clash exists as soon as both classes load.
 
 ```text
 error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
