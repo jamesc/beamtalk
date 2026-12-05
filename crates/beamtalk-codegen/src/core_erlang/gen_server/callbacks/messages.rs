@@ -152,7 +152,10 @@ impl CoreErlangGenerator {
     }
 
     /// Wraps `body` in the uninstall of the stashed state and the erase of the
-    /// call stack. `body` follows the dispatch result binding (for example
+    /// call stack and of the message's propagated session author (BT-5842:
+    /// the author covers this one dispatch, so a later `handleInfo:`,
+    /// `onLinkedExit:reason:` or `terminate:` never inherits it). `body`
+    /// follows the dispatch result binding (for example
     /// `let _DispatchResult = ... in`).
     pub(super) fn pdict_restore(vars: &PdictVars, body: Document<'static>) -> Document<'static> {
         bind(
@@ -161,7 +164,15 @@ impl CoreErlangGenerator {
             bind(
                 leaf::var(vars.clear.clone()),
                 form::call("erlang", "erase", [leaf::atom(sentinel_tags::CALL_STACK)]),
-                body,
+                bind(
+                    leaf::var(vars.clear_author.clone()),
+                    form::call(
+                        "erlang",
+                        "erase",
+                        [leaf::atom(sentinel_tags::PROPAGATED_AUTHOR)],
+                    ),
+                    body,
+                ),
             ),
         )
     }

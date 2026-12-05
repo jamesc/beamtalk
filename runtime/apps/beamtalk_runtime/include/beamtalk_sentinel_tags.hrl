@@ -21,6 +21,9 @@
 %% Process-dictionary key holding the actor's current call stack.
 -define(BT_CALL_STACK_KEY, '$bt_call_stack').
 
+%% Process-dictionary key holding the session author an actor message carried.
+-define(BT_PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
+
 %% First element of the versioned distribution-wire request envelope.
 -define(BT_WIRE_TAG, '$beamtalk_wire').
 

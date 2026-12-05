@@ -72,7 +72,9 @@ edit_ops_test_() ->
         {"an actor a session's eval sends to records the session's author (BT-5842)",
             {timeout, 60, fun actor_edit_records_session_author/0}},
         {"a block a session's eval forks records the session's author (BT-5842)",
-            {timeout, 60, fun forked_edit_records_session_author/0}}
+            {timeout, 60, fun forked_edit_records_session_author/0}},
+        {"a compiled actor's handleInfo: after an authored message records repl (BT-5842)",
+            {timeout, 60, fun handle_info_edit_after_authored_message_records_repl/0}}
     ]}.
 
 setup() ->
@@ -779,6 +781,30 @@ actor_edit_records_session_author() ->
             %% Stopped afterwards, so no later test sees a leftover actor.
             eval_ok(Session, <<"p := EditOpsAuthorPatcher spawn. p run. p stop">>),
             ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).
+
+%% The author a message carries covers that one dispatch. A compiled
+%% Server's `handleInfo:` runs later on a raw message no session sent, so
+%% its edit records `repl`, not the author of the message before it.
+handle_info_edit_after_authored_message_records_repl() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsInfoAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Server subclass: EditOpsInfoPatcher\n  ping => 1\n  handleInfo: _msg => ",
+                    Name/binary, " removeSelector: #v">>
+            ),
+            %% The second `ping` queues behind the raw message, so the
+            %% `handleInfo:` edit is done before the actor stops.
+            eval_ok(
+                Session,
+                <<"p := EditOpsInfoPatcher spawn. p ping. p pid send: #go. p ping. p stop">>
+            ),
+            ?assertEqual([<<"repl">>], recorded_authors(Name))
         end)
     end).
 

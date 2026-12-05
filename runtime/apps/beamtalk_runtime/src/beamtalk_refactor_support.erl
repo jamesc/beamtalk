@@ -34,7 +34,6 @@ verbatim.
 -include_lib("kernel/include/logger.hrl").
 
 %% The session author an actor message or `fork` carried in (BT-5842).
--define(PROPAGATED_AUTHOR_KEY, '$beamtalk_propagated_author').
 
 %% The longest audit author recorded, in bytes (BT-5728). A longer one is cut
 %% to this on a character boundary. Documented in `docs/repl-protocol.md`.
@@ -385,7 +384,7 @@ take_changelog_warnings() ->
 %% BT-5842: an actor message sent on behalf of that session carries the author
 %% too (`beamtalk_actor_send:get_propagated_ctx/0`), and so does a block the
 %% session `fork`s. The receiving process holds it under
-%% `?PROPAGATED_AUTHOR_KEY' while it handles that message, so an edit an actor
+%% `?BT_PROPAGATED_AUTHOR_KEY' while it handles that message, so an edit an actor
 %% makes because of the session's message records the session's user.
 -spec current_author_context() -> {binary(), human | agent}.
 current_author_context() ->
@@ -420,7 +419,7 @@ session_author() ->
         #{author := A} when is_binary(A) ->
             A;
         _ ->
-            case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+            case erlang:get(?BT_PROPAGATED_AUTHOR_KEY) of
                 A when is_binary(A) -> A;
                 _ -> undefined
             end
@@ -436,17 +435,17 @@ session_author() ->
 set_propagated_author(Author) when is_binary(Author), Author =/= <<>> ->
     case bound_author(Author) of
         {ok, Bounded} ->
-            _ = erlang:put(?PROPAGATED_AUTHOR_KEY, Bounded),
+            _ = erlang:put(?BT_PROPAGATED_AUTHOR_KEY, Bounded),
             ok;
         error ->
             set_propagated_author(undefined)
     end;
 set_propagated_author(_) ->
-    case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+    case erlang:get(?BT_PROPAGATED_AUTHOR_KEY) of
         undefined ->
             ok;
         _ ->
-            _ = erlang:erase(?PROPAGATED_AUTHOR_KEY),
+            _ = erlang:erase(?BT_PROPAGATED_AUTHOR_KEY),
             ok
     end.
 
