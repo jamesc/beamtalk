@@ -63,6 +63,7 @@ Used by protocol handlers and op modules.
     class_not_found/2,
     class_not_found_message/1,
     empty_expression/1,
+    session_down/1,
     ensure_structured_error/1,
     ensure_structured_error/2,
     format_name/1,
@@ -102,6 +103,14 @@ The one `empty_expression` error: `Empty expression` plus an op-specific hint.
 -spec empty_expression(binary()) -> #beamtalk_error{}.
 empty_expression(Hint) ->
     make(empty_expression, 'REPL', <<"Empty expression">>, Hint).
+
+-doc """
+The one `session_down` error: the request's REPL session process has died.
+`Hint` says how to recover for the op that was refused.
+""".
+-spec session_down(binary()) -> #beamtalk_error{}.
+session_down(Hint) ->
+    make(session_down, 'REPL', <<"REPL session is not running">>, Hint).
 
 -doc """
 The one wording for "no such class": `Unknown class: Name`.

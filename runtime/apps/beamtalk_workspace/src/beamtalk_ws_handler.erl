@@ -282,22 +282,23 @@ websocket_info(
 %% Late need_input after eval completed — drop silently
 websocket_info({need_input, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-%% Eval completed successfully
+%% Eval completed successfully — encoded by the op layer's one encoder, so the
+%% reply is the same as a synchronous `eval` (`beamtalk_repl_ops:dispatch/4`).
 websocket_info(
     {eval_done, Value, Output, Warnings},
     State = #ws_state{authenticated = true, pending_eval = Msg}
 ) when
     Msg =/= undefined
 ->
-    Response = beamtalk_repl_protocol:encode_result(
-        Value,
-        Msg,
-        fun beamtalk_repl_json:term_to_json/1,
-        Output,
-        Warnings,
-        fun beamtalk_repl_json:value_type/1
-    ),
-    finish_eval(Response, State);
+    finish_eval(beamtalk_repl_ops:encode({ok, Value, Output, Warnings}, Msg), State);
+%% Trace-mode eval completed successfully (BT-5728)
+websocket_info(
+    {eval_trace_done, Steps, Output, Warnings},
+    State = #ws_state{authenticated = true, pending_eval = Msg}
+) when
+    Msg =/= undefined
+->
+    finish_eval(beamtalk_repl_ops:encode({trace, Steps, Output, Warnings}, Msg), State);
 %% BindingChanged system announcement (SystemAnnouncer bus), re-encoded
 %% to the byte-identical `bindings`/`changed` push frame the legacy
 %% `beamtalk_bindings_events` broadcast produced. The frame carries only the
@@ -346,12 +347,13 @@ websocket_info(
 ) when
     Msg =/= undefined
 ->
-    Response = beamtalk_repl_protocol:encode_script_exit(Code, Msg, Output, Warnings),
-    finish_eval(Response, State);
+    finish_eval(beamtalk_repl_ops:encode({script_exit, Code, Output, Warnings}, Msg), State);
 %% Late streaming messages after eval completed — drop silently
 websocket_info({eval_out, _Chunk}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
 websocket_info({eval_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
+    {ok, State};
+websocket_info({eval_trace_done, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
 websocket_info({eval_error, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
@@ -964,12 +966,10 @@ handle_protocol(Data, SessionPid, State) ->
 dispatch_protocol_op(<<"shutdown">>, Msg, _SessionPid, State) ->
     handle_shutdown(Msg, State);
 dispatch_protocol_op(<<"eval">>, Msg, SessionPid, State) ->
-    %% Use async eval for streaming output. The async path
-    %% bypasses beamtalk_repl_ops:dispatch/4, so it consults
-    %% the capability check itself (ADR 0125 §1.5).
-    with_capability(<<"eval">>, Msg, State, fun() ->
-        handle_eval_async(Msg, SessionPid, State)
-    end);
+    %% Streaming eval through the op layer (BT-5728):
+    %% `beamtalk_repl_ops:dispatch_async/5` makes the capability check
+    %% and validates the params exactly as the synchronous path does.
+    handle_eval_async(Msg, SessionPid, State);
 dispatch_protocol_op(<<"run-entry">>, Msg, SessionPid, State) ->
     %% Connected-mode `beamtalk run` — dispatch a class
     %% entry method with argv, streaming output like async
@@ -1142,41 +1142,19 @@ format_peer({IpAddr, Port}) when is_integer(Port) ->
 format_peer(_) ->
     undefined.
 
--doc "Start async eval with this handler as the streaming subscriber.".
+-doc """
+Start a streaming eval through the op layer
+(`beamtalk_repl_ops:dispatch_async/5`) with this handler as the subscriber.
+One eval at a time per connection: its terminal message is correlated with
+`pending_eval`.
+""".
 handle_eval_async(Msg, SessionPid, State = #ws_state{pending_eval = undefined}) ->
     Params = beamtalk_repl_protocol:get_params(Msg),
-    case maps:get(<<"code">>, Params, <<>>) of
-        CodeBin when is_binary(CodeBin) ->
-            Code = binary_to_list(CodeBin),
-            case Code of
-                [] ->
-                    Err = beamtalk_error:new(empty_expression, 'REPL'),
-                    Err1 = beamtalk_error:with_message(Err, <<"Empty expression">>),
-                    Err2 = beamtalk_error:with_hint(Err1, <<"Enter an expression to evaluate.">>),
-                    Response = beamtalk_repl_json:encode_error(
-                        Err2, Msg
-                    ),
-                    {[{text, Response}], State};
-                _ ->
-                    case is_process_alive(SessionPid) of
-                        true ->
-                            beamtalk_repl_shell:eval_async(SessionPid, Code, self()),
-                            {ok, State#ws_state{pending_eval = Msg}};
-                        false ->
-                            Response = session_down_reply(
-                                <<"Reconnect and retry the evaluation.">>, Msg
-                            ),
-                            {[{text, Response}], State}
-                    end
-            end;
-        _ ->
-            Err = beamtalk_error:new(invalid_code, 'REPL'),
-            Err1 = beamtalk_error:with_message(Err, <<"Invalid code type">>),
-            Err2 = beamtalk_error:with_hint(Err1, <<"Code must be a string.">>),
-            Response = beamtalk_repl_json:encode_error(
-                Err2, Msg
-            ),
-            {[{text, Response}], State}
+    case beamtalk_repl_ops:dispatch_async(<<"eval">>, Params, Msg, SessionPid, self()) of
+        ok ->
+            {ok, State#ws_state{pending_eval = Msg}};
+        {error, Err} ->
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
     end;
 handle_eval_async(Msg, _SessionPid, State) ->
     %% Already have a pending eval — reject to prevent mis-correlation
@@ -1213,7 +1191,8 @@ handle_run_entry_async(Msg, SessionPid, State = #ws_state{pending_eval = undefin
                     ),
                     {ok, State#ws_state{pending_eval = Msg}};
                 false ->
-                    {[{text, session_down_reply(<<"Reconnect and retry.">>, Msg)}], State}
+                    Err = beamtalk_repl_errors:session_down(<<"Reconnect and retry.">>),
+                    {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
             end;
         {error, Err} ->
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
@@ -1359,14 +1338,6 @@ push_frame(Channel, Event, Data) ->
             <<"data">> => Data
         })
     ).
-
--doc "The `session_down` error reply for a request whose session process has died.".
--spec session_down_reply(binary(), term()) -> binary().
-session_down_reply(Hint, Msg) ->
-    Err = beamtalk_error:new(session_down, 'REPL'),
-    Err1 = beamtalk_error:with_message(Err, <<"REPL session is not running">>),
-    Err2 = beamtalk_error:with_hint(Err1, Hint),
-    beamtalk_repl_json:encode_error(Err2, Msg).
 
 -doc "Encode actor metadata for push message JSON.".
 encode_actor_metadata(#{pid := Pid, class := Class} = Meta) ->
