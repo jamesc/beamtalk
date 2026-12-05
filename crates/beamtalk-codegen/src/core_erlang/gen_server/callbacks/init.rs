@@ -452,8 +452,9 @@ impl CoreErlangGenerator {
     /// need.
     ///
     /// BT-4937: the same branch also writes `'$beamtalk_actor_started_at'`
-    /// (`erlang:system_time(microsecond)`), the age `resolve_global_conflict/3`
-    /// compares. It is the writer for compiled actors.
+    /// (`erlang:system_time(microsecond)`), the start time actor listings
+    /// show; `resolve_global_conflict/3` checks only that it is there
+    /// (BT-5729). It is the writer for compiled actors.
     ///
     /// BT-3596: when `traps_exit` is true (this class or an ancestor
     /// overrides `terminate:`, see `class_or_ancestor_overrides_terminate`),
@@ -481,8 +482,9 @@ impl CoreErlangGenerator {
         );
         // BT-4937 / ADR 0126 §4: the start-time marker
         // `beamtalk_actor_registry:resolve_global_conflict/3` reads (via
-        // `actor_started_at/1`, possibly from another node) to keep the older
-        // registrant. Written once per spawned process, in the same
+        // `actor_started_at/1`, possibly from another node) for its presence
+        // only: wall clocks are never compared across hosts (BT-5729).
+        // Written once per spawned process, in the same
         // `__skip_initialize__`-guarded branch as the class marker.
         let put_started_at = form::call(
             "erlang",

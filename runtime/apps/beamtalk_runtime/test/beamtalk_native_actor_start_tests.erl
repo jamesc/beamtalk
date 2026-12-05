@@ -54,8 +54,8 @@ global_named_start_test() ->
 
 %% BT-4956: a `native:` actor registered `#global` has a start time, written by
 %% the runtime's registration path (the backing module has no `init/1` of ours),
-%% so a name conflict keeps the older one instead of falling back to the
-%% lower-node / lower-pid tie-break.
+%% so in a name conflict it counts as a Beamtalk actor (the resolver checks
+%% the marker's presence, BT-4937; it never compares values, BT-5729).
 global_native_actor_records_start_time_test() ->
     Before = erlang:system_time(microsecond),
     {ok, Pid} = beamtalk_actor_registry:'spawnAsGlobal'(
@@ -75,25 +75,38 @@ local_and_anonymous_native_actors_record_no_start_time_test() ->
     beamtalk_test_proc:kill_and_wait(Anon),
     beamtalk_test_proc:kill_and_wait(Local).
 
-global_native_conflict_keeps_the_older_test() ->
-    {ok, Older} = beamtalk_actor_registry:'spawnAsGlobal'(bt4956_eunit_older, ?FACADE, #{}),
-    ok = await_clock_past_start(Older),
-    {ok, Younger1} = beamtalk_actor_registry:'spawnAsGlobal'(bt4956_eunit_younger1, ?FACADE, #{}),
-    ok = await_clock_past_start(Younger1),
-    {ok, Younger2} = beamtalk_actor_registry:'spawnAsGlobal'(bt4956_eunit_younger2, ?FACADE, #{}),
+%% BT-5729: start times are not compared (they come from each host's clock);
+%% two marked `native:` registrants resolve by the node-name rule, which on one
+%% node keeps the lower pid, in either argument order.
+global_native_conflict_keeps_the_lower_pid_test_() ->
+    [
+        {"lower pid first", fun() -> native_conflict(low_first) end},
+        {"lower pid second", fun() -> native_conflict(high_first) end}
+    ].
+
+native_conflict(Order) ->
+    {ok, A} = beamtalk_actor_registry:'spawnAsGlobal'(
+        beamtalk_test_unique:atom("bt5729_native_a"), ?FACADE, #{}
+    ),
+    {ok, B} = beamtalk_actor_registry:'spawnAsGlobal'(
+        beamtalk_test_unique:atom("bt5729_native_b"), ?FACADE, #{}
+    ),
     %% The resolver stops the loser with `{shutdown, global_name_conflict}`,
     %% which would take a linked test process down with it.
-    [unlink(P) || P <- [Older, Younger1, Younger2]],
-    Mon1 = erlang:monitor(process, Younger1),
-    Mon2 = erlang:monitor(process, Younger2),
-    %% Untimed, the one-node tie-break would keep the lower pid, so only a
-    %% start-time rule keeps the older whichever order the pids arrive in.
-    ?assertEqual(Older, beamtalk_actor_registry:resolve_global_conflict(name, Older, Younger1)),
-    ?assertEqual(Older, beamtalk_actor_registry:resolve_global_conflict(name, Younger2, Older)),
-    ?awaitMessage({'DOWN', Mon1, process, Younger1, {shutdown, global_name_conflict}}),
-    ?awaitMessage({'DOWN', Mon2, process, Younger2, {shutdown, global_name_conflict}}),
-    ?assert(is_process_alive(Older)),
-    beamtalk_test_proc:kill_and_wait(Older).
+    [unlink(P) || P <- [A, B]],
+    ?assert(is_integer(beamtalk_actor_registry:started_at_from_dictionary(A))),
+    ?assert(is_integer(beamtalk_actor_registry:started_at_from_dictionary(B))),
+    {Low, High} = {min(A, B), max(A, B)},
+    Mon = erlang:monitor(process, High),
+    Args =
+        case Order of
+            low_first -> [name, Low, High];
+            high_first -> [name, High, Low]
+        end,
+    ?assertEqual(Low, apply(beamtalk_actor_registry, resolve_global_conflict, Args)),
+    ?awaitMessage({'DOWN', Mon, process, High, {shutdown, global_name_conflict}}),
+    ?assert(is_process_alive(Low)),
+    beamtalk_test_proc:kill_and_wait(Low).
 
 taken_name_is_refused_before_start_test() ->
     Name = bt4577_eunit_taken,
@@ -128,10 +141,3 @@ non_map_config_is_type_error_test() ->
         {error, #beamtalk_error{kind = type_error}},
         beamtalk_actor:safe_spawn_linked(?FACADE, [not_a_map])
     ).
-
-%% Wait for the clock to move past `Pid`'s recorded start time, so the next
-%% start is strictly younger (start times are microsecond stamps).
-await_clock_past_start(Pid) ->
-    StartedAt = beamtalk_actor_registry:started_at_from_dictionary(Pid),
-    ?assert(is_integer(StartedAt)),
-    beamtalk_test_wait:until(fun() -> erlang:system_time(microsecond) > StartedAt end).

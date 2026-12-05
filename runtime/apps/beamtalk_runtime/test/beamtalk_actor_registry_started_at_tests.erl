@@ -6,10 +6,12 @@
 -module(beamtalk_actor_registry_started_at_tests).
 
 -moduledoc """
-BT-4937, BT-5231 / ADR 0126 §4: `resolve_global_conflict/3` decides by each
-candidate's `'$beamtalk_actor_started_at'` key. Covers the mixed case, where
-one side has no start time (started by an older runtime, or a `native:`
-backing process): the side that has one is kept, in either argument order.
+BT-4937, BT-5231, BT-5729 / ADR 0126 §4: `resolve_global_conflict/3`. Covers
+the mixed case, where one side has no `'$beamtalk_actor_started_at'` key
+(started by an older runtime, or a `native:` backing process): the side that
+has one is kept, in either argument order. Otherwise the pid on the
+lower-named node (on one node, the lower pid) is kept, whatever the start
+times say (BT-5729: they come from different hosts' clocks).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -21,18 +23,27 @@ start_proc(StartedAt) ->
     Pid = spawn(fun() ->
         StartedAt =:= undefined orelse erlang:put('$beamtalk_actor_started_at', StartedAt),
         Parent ! {ready, self()},
-        receive
-            stop -> ok;
-            %% `gen_server:stop/3`'s request (the resolver's graceful stop),
-            %% answered as a gen_server would, so the stop does not wait out
-            %% its timeout.
-            {system, _From, {terminate, Reason}} -> exit(Reason)
-        end
+        proc_loop(Parent)
     end),
     %% Bounded: an unbounded receive turns a process that never started into
     %% an anonymous eunit timeout. Name what did not start instead.
     ?awaitMessage({ready, Pid}, 10000),
     Pid.
+
+proc_loop(Parent) ->
+    receive
+        {set_started_at, T} ->
+            erlang:put('$beamtalk_actor_started_at', T),
+            Parent ! {started_at_set, self()},
+            proc_loop(Parent);
+        stop ->
+            ok;
+        %% `gen_server:stop/3`'s request (the resolver's graceful stop),
+        %% answered as a gen_server would, so the stop does not wait out
+        %% its timeout.
+        {system, _From, {terminate, Reason}} ->
+            exit(Reason)
+    end.
 
 stop_proc(Pid) ->
     Pid ! stop.
@@ -55,14 +66,44 @@ mixed(Where) ->
     stop_proc(WithTime),
     stop_proc(NoTime).
 
-both_have_times_keeps_the_older_test() ->
+-doc """
+BT-5729: start times come from each host's own wall clock, so they are never
+compared. Two marked registrants whose markers say the *other* one is older
+(a skewed clock, or an NTP step between the two starts) still resolve by the
+node-name rule: here, on one node, the lower pid. Before BT-5729 the earlier
+marker won, so the side whose clock read behind was kept.
+""".
+both_have_times_ignores_the_clock_test_() ->
+    [
+        {"lower pid marked later, first argument", fun() -> clock_skew(low_first) end},
+        {"lower pid marked later, second argument", fun() -> clock_skew(high_first) end}
+    ].
+
+clock_skew(Order) ->
     Now = erlang:system_time(microsecond),
-    Older = start_proc(Now - 1000),
-    Younger = start_proc(Now),
-    ?assertEqual(Older, beamtalk_actor_registry:resolve_global_conflict(name, Younger, Older)),
-    ?assertEqual(Older, beamtalk_actor_registry:resolve_global_conflict(name, Older, Younger)),
-    stop_proc(Older),
-    stop_proc(Younger).
+    A = start_proc(undefined),
+    B = start_proc(undefined),
+    {Low, High} = {min(A, B), max(A, B)},
+    %% The lower pid's host clock ran an hour ahead: by the clock it is the
+    %% younger. Written from inside each process, as `init/1` does.
+    Low ! {set_started_at, Now + 3600000000},
+    High ! {set_started_at, Now},
+    ?awaitMessage({started_at_set, Low}),
+    ?awaitMessage({started_at_set, High}),
+    ?assert(
+        beamtalk_actor_registry:started_at_from_dictionary(High) <
+            beamtalk_actor_registry:started_at_from_dictionary(Low)
+    ),
+    Mon = erlang:monitor(process, High),
+    Args =
+        case Order of
+            low_first -> [name, Low, High];
+            high_first -> [name, High, Low]
+        end,
+    ?assertEqual(Low, apply(beamtalk_actor_registry, resolve_global_conflict, Args)),
+    assert_stopped_gracefully(High, Mon),
+    ?assert(is_process_alive(Low)),
+    stop_proc(Low).
 
 %% BT-5231: a pid on a node this node cannot reach, an external pid term built
 %% by hand (NEW_PID_EXT, small UTF-8 atom node name). Its node name sorts below
