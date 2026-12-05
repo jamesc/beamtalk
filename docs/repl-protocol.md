@@ -268,7 +268,7 @@ Compile a Beamtalk expression and return the generated Core Erlang source withou
 
 #### `load-source` — Load Inline Source
 
-Compile and load Beamtalk source from an inline string (no file path needed). Used by the Phoenix LiveView IDE Editor pane (the Phase-1 vanilla-JS browser workspace was removed in BT-2415).
+Compile and load Beamtalk source from an inline string (no file path needed). No client in this repository sends it: LiveView's sender was removed in BT-5728, and loading a file goes through `Workspace load:` with `eval`. It is kept, documented, for WebSocket clients that send class source with no file behind it (BT-5825).
 
 **Request:**
 ```json

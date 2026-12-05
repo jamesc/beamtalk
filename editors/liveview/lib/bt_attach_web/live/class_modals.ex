@@ -302,7 +302,8 @@ defmodule BtAttachWeb.Live.ClassModals do
                 save_result: with_warnings("Removed #{selector} from #{receiver}", warnings),
                 save_error: nil,
                 flush_result: nil,
-                flush_error: nil
+                flush_error: nil,
+                reload_warning: nil
               )
               |> WorkspaceLive.assign_changes()
 
@@ -389,7 +390,8 @@ defmodule BtAttachWeb.Live.ClassModals do
                   ),
                 save_error: nil,
                 flush_result: nil,
-                flush_error: nil
+                flush_error: nil,
+                reload_warning: nil
               )
               |> WorkspaceLive.assign_changes()
 
@@ -590,7 +592,8 @@ defmodule BtAttachWeb.Live.ClassModals do
                 ),
               save_error: nil,
               flush_result: nil,
-              flush_error: nil
+              flush_error: nil,
+              reload_warning: nil
             )
 
           {:error, reason} ->
@@ -727,7 +730,8 @@ defmodule BtAttachWeb.Live.ClassModals do
                 ),
               save_error: nil,
               flush_result: nil,
-              flush_error: nil
+              flush_error: nil,
+              reload_warning: nil
             )
             |> WorkspaceLive.assign_changes()
 
@@ -897,6 +901,7 @@ defmodule BtAttachWeb.Live.ClassModals do
       save_error: nil,
       flush_result: nil,
       flush_error: nil,
+      reload_warning: nil,
       new_class_open: false,
       new_class_error: nil
     )

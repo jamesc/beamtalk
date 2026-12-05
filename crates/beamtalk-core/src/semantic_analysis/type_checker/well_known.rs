@@ -38,6 +38,9 @@ pub(crate) enum WellKnownClass {
     Tuple,
     /// Linked list type — `List(T)` (BT-5301: list patterns type from it).
     List,
+    /// Indexed array type — `Array(T)` (BT-5843: a positional destructure
+    /// reads it, a tuple or cons pattern does not).
+    Array,
     /// Integer literal type.
     Integer,
     /// String literal type.
@@ -72,6 +75,7 @@ impl WellKnownClass {
             Self::Block => "Block",
             Self::Tuple => "Tuple",
             Self::List => "List",
+            Self::Array => "Array",
             Self::Integer => "Integer",
             Self::String => "String",
             Self::Boolean => "Boolean",
@@ -105,6 +109,7 @@ impl WellKnownClass {
             "Block" => Some(Self::Block),
             "Tuple" => Some(Self::Tuple),
             "List" => Some(Self::List),
+            "Array" => Some(Self::Array),
             "Integer" => Some(Self::Integer),
             "String" => Some(Self::String),
             "Boolean" => Some(Self::Boolean),
@@ -154,6 +159,7 @@ mod tests {
             WellKnownClass::Block,
             WellKnownClass::Tuple,
             WellKnownClass::List,
+            WellKnownClass::Array,
             WellKnownClass::Integer,
             WellKnownClass::String,
             WellKnownClass::Boolean,

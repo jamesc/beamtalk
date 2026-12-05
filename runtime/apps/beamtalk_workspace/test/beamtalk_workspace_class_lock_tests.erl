@@ -24,6 +24,9 @@ lock_test_() ->
         fun raising_fun_releases/1,
         fun nested_out_of_order_raises/1,
         fun available_takes_only_in_order_keys/1,
+        fun free_never_waits_and_rolls_back/1,
+        fun free_releases_when_fun_raises/1,
+        fun free_keeps_a_key_already_held/1,
         fun discovered_widens_until_stable/1,
         fun discovered_payload_is_from_under_the_lock/1,
         fun held_is_cleared_after/1
@@ -215,6 +218,51 @@ available_takes_only_in_order_keys(_) ->
             )
         end),
         exit(Holder, kill)
+    end.
+
+%% BT-5844: `with_free/2` takes free keys and runs `Fun`. When a key is held by
+%% another process it raises `{class_lock_busy, Key}` at once, without
+%% waiting and without running `Fun`, and releases the keys it already took.
+free_never_waits_and_rolls_back(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_free([<<"B">>, <<"A">>], fun() ->
+            ?assertEqual([<<"A">>, <<"B">>], beamtalk_workspace_class_lock:held())
+        end),
+        Holder = hold(<<"B">>),
+        ?assertError(
+            {class_lock_busy, <<"B">>},
+            beamtalk_workspace_class_lock:with_free([<<"A">>, <<"B">>], fun() ->
+                error(should_not_run)
+            end)
+        ),
+        ?assertEqual([], beamtalk_workspace_class_lock:held()),
+        %% `A`, taken before `B` was found busy, was released: another process
+        %% takes it at once.
+        exit(hold(<<"A">>), kill),
+        exit(Holder, kill)
+    end.
+
+%% A raising `Fun` releases every key `with_free/2` took.
+free_releases_when_fun_raises(_) ->
+    fun() ->
+        ?assertError(
+            boom,
+            beamtalk_workspace_class_lock:with_free([<<"A">>], fun() -> error(boom) end)
+        ),
+        ?assertEqual([], beamtalk_workspace_class_lock:held()),
+        exit(hold(<<"A">>), kill)
+    end.
+
+%% A key the caller already holds is kept, not taken again, and is still held
+%% after `with_free/2` returns.
+free_keeps_a_key_already_held(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_class(<<"M">>, fun() ->
+            beamtalk_workspace_class_lock:with_free([<<"M">>, <<"A">>], fun() ->
+                ?assertEqual([<<"A">>, <<"M">>], beamtalk_workspace_class_lock:held())
+            end),
+            ?assertEqual([<<"M">>], beamtalk_workspace_class_lock:held())
+        end)
     end.
 
 %% The key set is re-discovered under the lock and widened until stable; the

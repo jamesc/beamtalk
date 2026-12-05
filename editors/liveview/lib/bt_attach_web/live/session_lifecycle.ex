@@ -223,6 +223,9 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # `TestRunner.apply_test_classes/3`) tell "my own stale error/success"
       # apart from "a fresher run/load error I must not clobber".
       |> assign(:tests_error_owner, nil)
+      # BT-5849: a test load's warnings (class collisions, a protocol recheck
+      # that kept a class on the old provisions), apart from `:tests_error`.
+      |> assign(:tests_warning, nil)
       # BT-2597: a run/load is in flight on the workspace node. Set while the
       # `:test_op` async task runs so the run/load controls disable themselves —
       # `phx-disable-with` alone reverts as soon as the (now-immediate) event
@@ -290,6 +293,9 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       |> assign(:save_error, nil)
       |> assign(:flush_result, nil)
       |> assign(:flush_error, nil)
+      # BT-5849: the warnings of a successful reload (git revert), shown as a
+      # warning notice rather than in `save_error`.
+      |> assign(:reload_warning, nil)
       # BT-2588: one-shot flag `compile_clean/3` arms on a successful save and
       # `resync_active_tab/2` consumes — see that function's docs.
       |> assign(:save_echo_pending, false)
@@ -520,6 +526,8 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # load never shells out to git for users who never open the tab. The
       # status/log loads run off-socket via `start_async` (BT-2590), so opening
       # the tab / refreshing never blocks other socket events while git runs.
+      # BT-5825: the Processes pane (dock), loaded on first open.
+      |> assign(BtAttachWeb.Live.Dock.Processes.initial_assigns())
       |> assign(:git_status, nil)
       |> assign(:git_log, [])
       |> assign(:git_error, nil)

@@ -1357,21 +1357,32 @@ execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings,
         [FirstRejected | _] ->
             reject_future(FirstRejected, CleanBindings, State);
         [] ->
-            %% Rebuild bindings from awaited step values so that variable
-            %% assignments whose RHS was a future are stored with the resolved
-            %% value rather than the raw future handle.
-            FinalBindings = rebuild_bindings_from_steps(
-                AwaitedSteps, StepAssignments, CleanBindings
-            ),
-            announce_assignments(StepAssignments, FinalBindings),
-            Tagged = [
-                {Src, maybe_tag_character(Val, Class)}
-             || {{Src, Val}, Class} <- lists:zip(
-                    AwaitedSteps, pad_classes(StepClasses, length(AwaitedSteps))
-                )
-            ],
-            {ok, Tagged, beamtalk_repl_state:set_bindings(FinalBindings, State)}
+            case step_bindings(AwaitedSteps, StepAssignments, CleanBindings) of
+                {ok, FinalBindings} ->
+                    announce_assignments(StepAssignments, FinalBindings),
+                    Tagged = [
+                        {Src, maybe_tag_character(Val, Class)}
+                     || {{Src, Val}, Class} <- lists:zip(
+                            AwaitedSteps, pad_classes(StepClasses, length(AwaitedSteps))
+                        )
+                    ],
+                    {ok, Tagged, beamtalk_repl_state:set_bindings(FinalBindings, State)};
+                {future_rejected, _} = Rejected ->
+                    reject_future(Rejected, CleanBindings, State)
+            end
     end.
+
+%% A traced eval's bindings. One step per statement: rebuilt from the awaited
+%% step values, so an assignment whose RHS was a future holds the resolved
+%% value rather than the raw future handle. A `^` that ended the eval answers
+%% one step for the whole source instead (BT-5851): the bindings are those the
+%% `^` left, with any future-valued assignment awaited, as for a plain eval.
+-spec step_bindings([{binary(), term()}], [atom() | none], map()) ->
+    {ok, map()} | {future_rejected, term()}.
+step_bindings(Steps, StepAssignments, Bindings) when length(Steps) =:= length(StepAssignments) ->
+    {ok, rebuild_bindings_from_steps(Steps, StepAssignments, Bindings)};
+step_bindings(_Steps, StepAssignments, Bindings) ->
+    await_assigned(StepAssignments, Bindings).
 
 -doc "Process evaluation result: handle rejected futures and assignments.".
 -spec process_eval_result(
@@ -1501,9 +1512,10 @@ value and tag only the returned display value.
 Known scope boundaries (matching `class` dispatch, which also uses static
 Character-ness): cross-turn variables (`x := $A` then `x` next turn),
 `run-entry` results, and Inspector `evaluate:` show the raw codepoint — only
-a statically Character-typed eval result or step is tagged. The value of a
-non-local `^` out of an earlier statement is tagged by the last statement's
-class.
+a statically Character-typed eval result or step is tagged. From the first
+statement holding a `^` that can end the eval on, nothing is tagged, in either
+mode: the compiler reports no class there (BT-5851), since the value may be
+the `^`'s rather than the statement's.
 """.
 -spec maybe_tag_character(term(), binary() | none) -> term().
 maybe_tag_character(Result, <<"Character">>) when

@@ -1538,7 +1538,11 @@ pub fn resolve_expression_type(
 /// order: one parse and one inference pass for the whole source, so
 /// statement `i` is typed in the context of the statements before it.
 /// [`resolve_expression_type`] is the last entry, so a REPL eval's result and
-/// each step of a traced eval are typed by one rule (BT-5834).
+/// each step of a traced eval are typed by one rule (BT-5834). The compiler
+/// port additionally reports no class from the first statement holding a `^`
+/// that can end the eval (BT-5851,
+/// `statement_classes_before_early_return`); completion's answer does not
+/// apply that rule.
 ///
 /// An entry is `None` when that statement's type cannot be statically
 /// determined (`Dynamic`).

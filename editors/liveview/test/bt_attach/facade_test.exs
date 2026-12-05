@@ -22,6 +22,14 @@ defmodule BtAttach.FacadeTest do
     def kill_actor(term), do: record({:kill, term}) && :ok
     def actors, do: record({:actors}) && {:ok, []}
     def sessions, do: record({:sessions}) && {:ok, [%{id: "s1"}]}
+
+    # BT-5825: the Processes pane's tree (per scope) and node list.
+    def supervision_tree, do: record({:supervision_tree, "default"}) && {:ok, [], false}
+
+    def system_supervision_tree,
+      do: record({:supervision_tree, "system"}) && {:ok, [], false}
+
+    def nodes, do: record({:nodes}) && {:ok, []}
     def flush(opts \\ []), do: record({:flush, opts}) && {:ok, %{}}
 
     def save_method(c, s, src, side, author),
@@ -283,11 +291,25 @@ defmodule BtAttach.FacadeTest do
 
     # BT-5728: ops with no caller in the editor left the vocabulary.
     test "the ops nothing called are gone" do
-      for op <- ~w(info load_source sessions processes processes_system nodes subscribe_actors)a do
+      for op <- ~w(info load_source sessions subscribe_actors)a do
         assert Facade.dispatch(op, %{session_pid: self(), pid: self()}) == {:error, :forbidden_op}
       end
 
       assert RecordingClient.calls() == []
+    end
+
+    test "the Processes pane: an Observer reads the default tree and nodes, not the system tree (BT-5825)" do
+      observer = %{role: :observer}
+      assert Facade.dispatch(:processes, %{}, observer) == {:ok, [], false}
+      assert Facade.dispatch(:nodes, %{}, observer) == {:ok, []}
+      assert Facade.dispatch(:processes_system, %{}, observer) == {:error, :unauthorized}
+      assert Facade.dispatch(:processes_system, %{}, %{role: :owner}) == {:ok, [], false}
+
+      assert Enum.reverse(RecordingClient.calls()) == [
+               {:supervision_tree, "default"},
+               {:nodes},
+               {:supervision_tree, "system"}
+             ]
     end
 
     test "an Observer may list actors but not kill one (kill is :admin)" do

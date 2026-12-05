@@ -114,10 +114,18 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_assignments: Vec<Option<&str>> =
         trailing_assignments.iter().map(Option::as_deref).collect();
+    let trailing_exprs: Vec<_> = module
+        .expressions
+        .iter()
+        .map(|s| s.expression.clone())
+        .collect();
     let trailing_classes = analysis.as_ref().map(|a| {
-        beamtalk_language_service::queries::completion_provider::statement_classes(
+        super::expression::statement_classes_before_early_return(
             &module,
-            &a.type_map,
+            beamtalk_language_service::queries::completion_provider::statement_classes(
+                &module,
+                &a.type_map,
+            ),
         )
     });
 
@@ -127,11 +135,6 @@ pub(crate) fn handle_inline_class_definition(
     let trailing_core_erlang = if module.expressions.is_empty() {
         None
     } else {
-        let trailing_exprs: Vec<_> = module
-            .expressions
-            .iter()
-            .map(|s| s.expression.clone())
-            .collect();
         // ADR 0129 §2: trailing sends must get the same direct-call
         // eligibility as a plain `compile_expression`, so a sealed stateless
         // facade defined in this same turn is direct-called. `analysis` is
