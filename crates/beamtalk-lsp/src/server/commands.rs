@@ -5,15 +5,15 @@
 //! validation, and translation of a command invocation into the
 //! corresponding beamtalk-core tool expression.
 
-use beamtalk_core::tool_expr::{
-    FlushFilter, flush_expr, precheck_method_expr, remove_method_expr, remove_method_if_absent_expr,
-};
+use beamtalk_core::tool_expr::{FlushFilter, flush_expr, precheck_method_expr};
 use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
 
 /// ADR 0082 Phase 3: LSP `workspace/executeCommand` identifiers
 /// surfaced to clients. Each command compiles to a Beamtalk expression
 /// submitted via the workspace's existing `evaluate` REPL op, except
-/// `beamtalk.saveClass`, which sends the `save-class` op (BT-5276). Keep the names stable; editors bind to them by string match.
+/// `beamtalk.saveClass`, which sends the `save-class` op (BT-5276), and
+/// `beamtalk.removeMethod`, which sends the `remove-method` op (BT-5802). Keep
+/// the names stable; editors bind to them by string match.
 pub(crate) const CMD_FLUSH: &str = "beamtalk.flush";
 pub(crate) const CMD_FLUSH_CLASS: &str = "beamtalk.flush.class";
 pub(crate) const CMD_FLUSH_FILE: &str = "beamtalk.flush.file";
@@ -28,11 +28,10 @@ pub(crate) const CMD_PRECHECK_METHOD: &str = "beamtalk.precheckMethod";
 /// ADR 0105 Phase 3: the explicit whole-image re-check
 /// (`Workspace recheckImage` / REPL `:recheck image`).
 pub(crate) const CMD_RECHECK_IMAGE: &str = "beamtalk.recheckImage";
-/// ADR 0112 Phase 4: remove a method from a class
-/// (`Behaviour>>removeSelector:` / `removeSelector:ifAbsent:`). Its
-/// expression shape is shared with MCP's `remove_method` tool via
-/// `beamtalk_core::tool_expr::remove_method_expr` — the two can't
-/// drift, since both call the same function.
+/// ADR 0112 Phase 4: remove a method from a class. Sends the `remove-method`
+/// op, as MCP's `remove_method` tool does (BT-5802); an optional `ifAbsent`
+/// argument is Beamtalk code evaluated when the reply is `selector_not_found`,
+/// as `removeSelector:ifAbsent:` runs its block.
 pub(crate) const CMD_REMOVE_METHOD: &str = "beamtalk.removeMethod";
 /// All commands surfaced via `executeCommand`. Wired into
 /// `ServerCapabilities::execute_command_provider` and used by the LSP→runtime
@@ -48,12 +47,12 @@ pub(crate) const BEAMTALK_LSP_COMMANDS: &[&str] = &[
     CMD_REMOVE_METHOD,
 ];
 
-/// The `ChangeLog` author of an LSP `beamtalk.saveClass` (BT-5774), so its
-/// `new-class` entry is not recorded as the default `repl`. Like LiveView's
-/// `liveview`, the bare surface name, and `human`: the LSP cannot tell a
-/// person at an editor from a program driving it. (Commands sent through
-/// `eval`, such as `beamtalk.removeMethod`, still record the default.)
-const LSP_SAVE_CLASS_AUTHOR: Author<'static> = Author {
+/// The `ChangeLog` author of the LSP's editing ops, `beamtalk.saveClass`
+/// (BT-5774) and `beamtalk.removeMethod` (BT-5802), so their entries are not
+/// recorded as the default `repl`. Like LiveView's `liveview`, the bare surface
+/// name, and `human`: the LSP cannot tell a person at an editor from a program
+/// driving it.
+const LSP_AUTHOR: Author<'static> = Author {
     name: "lsp",
     kind: AuthorKind::Human,
 };
@@ -67,6 +66,14 @@ pub(crate) enum CommandCall {
     Eval(String),
     /// The `save-class` op (BT-5203, wired to the LSP by BT-5276): `beamtalk.saveClass`.
     SaveClass { source: String, path: String },
+    /// The `remove-method` op (BT-5802): `beamtalk.removeMethod`. `if_absent`
+    /// is the optional fallback code, evaluated (as a separate [`Self::Eval`])
+    /// only when the reply is `selector_not_found`; see [`Self::fallback`].
+    RemoveMethod {
+        class: String,
+        selector: String,
+        if_absent: Option<String>,
+    },
 }
 
 impl CommandCall {
@@ -75,9 +82,33 @@ impl CommandCall {
         match self {
             Self::Eval(expr) => RequestBuilder::eval(expr),
             Self::SaveClass { source, path } => {
-                RequestBuilder::save_class_by(source, path, LSP_SAVE_CLASS_AUTHOR)
+                RequestBuilder::save_class_by(source, path, LSP_AUTHOR)
             }
+            Self::RemoveMethod {
+                class, selector, ..
+            } => RequestBuilder::remove_method_by(class, selector, LSP_AUTHOR),
         }
+    }
+
+    /// The call to send after this one answered `response`, if any: a
+    /// `beamtalk.removeMethod` with an `ifAbsent` fallback evaluates it when the
+    /// selector was absent. Any other reply, including every other refusal,
+    /// stands as the command's result.
+    pub(crate) fn fallback(&self, response: &beamtalk_repl_protocol::ReplResponse) -> Option<Self> {
+        match self {
+            Self::RemoveMethod {
+                if_absent: Some(code),
+                ..
+            } if response.is_selector_not_found() => Some(Self::Eval(
+                beamtalk_repl_protocol::if_absent_expression(code),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Whether the reply's value may carry `ChangeLog` warnings to surface.
+    pub(crate) fn records_change(&self) -> bool {
+        matches!(self, Self::SaveClass { .. } | Self::RemoveMethod { .. })
     }
 
     /// The op name, for error messages.
@@ -85,13 +116,15 @@ impl CommandCall {
         match self {
             Self::Eval(_) => "eval",
             Self::SaveClass { .. } => "save-class",
+            Self::RemoveMethod { .. } => "remove-method",
         }
     }
 }
 
 /// Map a `workspace/executeCommand` invocation to the call it sends:
-/// `beamtalk.saveClass` becomes the `save-class` op, every other command the
-/// expression from [`build_command_expression`].
+/// `beamtalk.saveClass` becomes the `save-class` op, `beamtalk.removeMethod`
+/// the `remove-method` op, every other command the expression from
+/// [`build_command_expression`].
 pub(crate) fn build_command_call(
     command: &str,
     arguments: &[serde_json::Value],
@@ -106,6 +139,29 @@ pub(crate) fn build_command_call(
             return Err(format!("{CMD_SAVE_CLASS}: 'path' must not be empty"));
         }
         return Ok(CommandCall::SaveClass { source, path });
+    }
+    if command == CMD_REMOVE_METHOD {
+        let class = expect_string_arg(arguments, 0, "class")?;
+        validate_class_name(&class)?;
+        let selector = expect_string_arg(arguments, 1, "selector")?;
+        // Accepted with or without a leading '#', mirroring MCP's
+        // `remove_method` tool so both surfaces agree on input shape.
+        let selector = selector.strip_prefix('#').unwrap_or(&selector);
+        beamtalk_core::source_analysis::validate_selector_input(selector)?;
+        // Optional third argument: an `ifAbsent` fallback, Beamtalk code run
+        // only on `selector_not_found`. Missing and explicit `null` are both
+        // "no fallback" — some JSON-RPC clients pad positional arguments with
+        // `null` rather than omitting the trailing slot.
+        let if_absent = if matches!(arguments.get(2), None | Some(serde_json::Value::Null)) {
+            None
+        } else {
+            Some(expect_string_arg(arguments, 2, "ifAbsent")?)
+        };
+        return Ok(CommandCall::RemoveMethod {
+            class,
+            selector: selector.to_string(),
+            if_absent,
+        });
     }
     build_command_expression(command, arguments).map(CommandCall::Eval)
 }
@@ -187,27 +243,6 @@ pub(crate) fn build_command_expression(
                 ));
             }
             Ok("Workspace recheckImage".to_string())
-        }
-        CMD_REMOVE_METHOD => {
-            let class = expect_string_arg(arguments, 0, "class")?;
-            validate_class_name(&class)?;
-            let selector = expect_string_arg(arguments, 1, "selector")?;
-            // Accepted with or without a leading '#', mirroring MCP's
-            // `remove_method` tool so both surfaces agree on input shape.
-            let selector = selector.strip_prefix('#').unwrap_or(&selector);
-            beamtalk_core::source_analysis::validate_selector_input(selector)?;
-            // Optional third argument: an `ifAbsent:` fallback. Unlike
-            // `CMD_PRECHECK_METHOD`'s `source`, this is raw Beamtalk
-            // expression code embedded as the fallback block's body, not a
-            // String value passed to a `compile:source:`-style primitive.
-            // Missing and explicit `null` are both treated as "no fallback"
-            // — some JSON-RPC clients pad positional arguments with `null`
-            // rather than omitting the trailing slot.
-            if matches!(arguments.get(2), None | Some(serde_json::Value::Null)) {
-                return Ok(remove_method_expr(&class, selector));
-            }
-            let if_absent = expect_string_arg(arguments, 2, "ifAbsent")?;
-            Ok(remove_method_if_absent_expr(&class, selector, &if_absent))
         }
         _ => Err(format!("unknown LSP command: {command}")),
     }

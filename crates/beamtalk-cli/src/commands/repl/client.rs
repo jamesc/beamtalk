@@ -148,6 +148,30 @@ impl ReplClient {
         }
     }
 
+    /// Send a request that must not be resent (BT-5802): a structural refactor
+    /// (`remove-method`, `rename-class`, …) that may already have landed when
+    /// the connection dropped, so a resend could answer, say, `class_not_found`
+    /// for a rename that succeeded. MCP's `send_once` has the same rule. After
+    /// a transport error the connection is re-established (the request is not
+    /// sent again), so the next command, refactor or not, has a live socket;
+    /// the original error is what this returns.
+    pub(crate) fn send_request_once(
+        &mut self,
+        request: &serde_json::Value,
+    ) -> Result<ReplResponse> {
+        match self.inner.send_request::<ReplResponse>(request) {
+            Ok(resp) => Ok(resp),
+            Err(e) => {
+                if !e.to_string().contains("Failed to parse") {
+                    // Best effort: a failed reconnect is reported by the next
+                    // command's own send.
+                    let _ = self.reconnect();
+                }
+                Err(e)
+            }
+        }
+    }
+
     /// Returns the session ID assigned by the server, if known.
     pub(crate) fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()

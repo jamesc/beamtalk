@@ -14,12 +14,12 @@
 //! - [`otp_support`] — OTP version support window (ADR 0125 §3.1), the
 //!   single reader of `otp-support.toml`
 //! - [`path_util`] — CLI path helpers (forward-slash rendering, symlink checks)
-//! - [`repl_meta_exprs`] — REPL meta-command → Beamtalk-expression builders,
+//! - [`repl_meta_commands`] — REPL meta-command argument parsing (the ops they send),
 //!   shared with `tests/repl_protocol.rs`
 
 pub mod compiler_port;
 pub mod erlc;
 pub mod otp_support;
 pub mod path_util;
-pub mod repl_meta_exprs;
+pub mod repl_meta_commands;
 pub mod repl_startup;

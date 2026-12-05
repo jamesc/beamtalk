@@ -5,37 +5,28 @@
 //!
 //! **DDD Context:** Language Service — Tooling Surface Parity
 //!
-//! `beamtalk-mcp`'s typed tools (`precheck_method`, `flush`,
-//! `remove_method`) and `beamtalk-lsp`'s `workspace/executeCommand` handlers
-//! (`CMD_PRECHECK_METHOD`, `CMD_FLUSH*`, `CMD_REMOVE_METHOD`)
-//! each compile client-supplied parameters into a Beamtalk expression string
-//! submitted through the workspace's existing `evaluate` REPL op (ADR 0082
-//! "Rationale: why no new REPL ops").
+//! What is left here still has callers that build a Beamtalk expression and
+//! submit it through the workspace's `evaluate` REPL op (ADR 0082 "Rationale:
+//! why no new REPL ops"): `beamtalk-mcp`'s `precheck_method` tool and
+//! `beamtalk-lsp`'s `beamtalk.precheckMethod` and `beamtalk.flush*` commands.
+//! Every other editing surface sends a structured operation with its names as
+//! params instead: `save-method`/`save-class` (BT-5203), `flush` (BT-5204) and
+//! `remove-method`/`remove-class`/`rename-class`/`rename-method` (BT-5728;
+//! the CLI REPL and LSP callers moved in BT-5802). A builder whose last caller
+//! moves to an operation is deleted, not kept.
 //!
 //! Per `docs/development/architecture-principles.md` § Duplication & the
-//! Shared-Leaf-Module Pattern, and its § Consistency-Test Disposition Rule:
-//! `beamtalk-mcp` and `beamtalk-lsp` are two Rust crates in the same
-//! workspace, not a permanent cross-language/cross-process boundary, and
-//! both already depend on `beamtalk-core` — so the expression-building logic
-//! has a single home here, below both crates, rather than two independent
-//! copies checked only by a test that they still agree. MCP and LSP cannot
-//! drift from each other because both call the same definition; the unit
-//! tests below are this module's conformance suite.
-//!
-//! The REPL-CLI surface (`beamtalk-cli`'s `:remove-method`/`:flush <sel>`
-//! meta-commands) delegates `removeSelector:`, `renameTo:`, and
-//! `renameSelector:to:` expression construction here (via
-//! `beamtalk_cli::repl_meta_exprs`); only the arg-parsing and REPL-specific
-//! guards live in that module. `flush:` and `removeFromSystem` remain separate
-//! because their CLI forms have different shapes from the tool-surface forms.
+//! Shared-Leaf-Module Pattern: `beamtalk-mcp` and `beamtalk-lsp` both depend
+//! on `beamtalk-core`, so a builder both need has a single home here, below
+//! both crates; the unit tests below are this module's conformance suite.
 //!
 //! # Caller responsibility: `class`/`selector`/`kind` are not validated here
 //!
-//! Only the string-*value* arguments (`source`, `path`, `body`) are escaped
-//! via [`escape_string_literal`] before being embedded as Beamtalk string
+//! Only the string-*value* arguments (`body`, `path`) are escaped via
+//! [`escape_string_literal`] before being embedded as Beamtalk string
 //! literals. `class`, `selector`, and `kind` are interpolated **unescaped**
-//! as bare Beamtalk source tokens (class names, symbol literals) — that's
-//! the correct shape for e.g. `Counter removeSelector: #increment`, where
+//! as bare Beamtalk source tokens (class names, symbol literals) — the correct
+//! shape for e.g. `Counter precheckCompile: #increment source: "..."`, where
 //! `Counter` must appear as a real identifier, not a quoted string. Passing
 //! attacker-controlled or otherwise unvalidated text through as `class` or
 //! `selector` lets it inject arbitrary Beamtalk source into the expression
@@ -59,33 +50,6 @@ pub fn precheck_method_expr(class: &str, selector: &str, body: &str) -> String {
         selector,
         escape_string_literal(body),
     )
-}
-
-/// Build the Beamtalk expression for the `remove_method` MCP tool / LSP
-/// `beamtalk.removeMethod` command — the no-fallback path (ADR 0112 Phase 4).
-/// Selector is the bare form (no leading `#`). Raises
-/// `selector_not_found` if the selector is not defined locally or as an
-/// extension.
-///
-/// `class` and `selector` are interpolated unescaped — see the module docs'
-/// "Caller responsibility" note; the caller must validate them first.
-pub fn remove_method_expr(class: &str, selector: &str) -> String {
-    format!("{class} removeSelector: #{selector}")
-}
-
-/// Build the Beamtalk expression for the `remove_method` MCP tool's /
-/// LSP `beamtalk.removeMethod` command's `if_absent`/`ifAbsent` fallback
-/// path (ADR 0112 Phase 4). Unlike `precheck_method_expr`'s `body`,
-/// `if_absent` is raw Beamtalk expression code, not a String value: it
-/// becomes the body of the `ifAbsent:` fallback block literal, which the
-/// runtime evaluates as code on an absent selector — it is never passed
-/// through a `compile:source:`-style primitive that takes a source string as
-/// data.
-///
-/// `class` and `selector` are interpolated unescaped — see the module docs'
-/// "Caller responsibility" note; the caller must validate them first.
-pub fn remove_method_if_absent_expr(class: &str, selector: &str, if_absent: &str) -> String {
-    format!("{class} removeSelector: #{selector} ifAbsent: [{if_absent}]")
 }
 
 /// Scope filter for the `flush` MCP tool / LSP `beamtalk.flush*` commands
@@ -121,65 +85,6 @@ pub fn flush_expr(filter: FlushFilter<'_>) -> String {
     }
 }
 
-/// Build the Beamtalk expression for the `flush` MCP tool's / LSP
-/// `beamtalk.flush*` command's Tier-2 (destructive) gate (ADR 0113 "Surface").
-///
-/// `confirm_destructive: false` is textually identical to [`flush_expr`] —
-/// Tier 1 only, unchanged. `confirm_destructive: true` reaches Tier 2:
-/// unscoped (`FlushFilter::None`) routes to the distinct unscoped
-/// `Workspace flushIncludingDestructive` selector, since Smalltalk keyword
-/// messages cannot omit an argument the way an unscoped
-/// `confirmDestructive:` keyword would need to (ADR 0113 "Decision"); every
-/// scoped filter appends ` confirmDestructive: true` to the same
-/// `Workspace flush: <filter>` expression `flush_expr` already builds for
-/// that filter, reusing `workspace.bt`'s
-/// `flush: filter confirmDestructive: confirmDestructive` keyword form.
-///
-/// Per the ADR's Surface section, this is the caller's confirmation gate for
-/// MCP specifically: the tool schema's required boolean argument (no
-/// default) *is* the confirmation, mirroring `try_method` → `save_method`'s
-/// existing two-step promotion idiom — there is no interactive dialog to
-/// gate on at this surface.
-pub fn flush_expr_with_confirm_destructive(
-    filter: FlushFilter<'_>,
-    confirm_destructive: bool,
-) -> String {
-    if !confirm_destructive {
-        return flush_expr(filter);
-    }
-    match filter {
-        FlushFilter::None => "Workspace flushIncludingDestructive".to_string(),
-        _ => format!("{} confirmDestructive: true", flush_expr(filter)),
-    }
-}
-
-/// Build the Beamtalk expression for the REPL `:rename-class` meta-command
-/// (ADR 0114 Phase 5) — wraps `Behaviour>>renameTo:` (ADR 0114 Phase 2). The
-/// MCP `rename_class` tool sends the `rename-class` operation instead
-/// (BT-5728).
-///
-/// `class` and `new_name` are interpolated unescaped — see the module docs'
-/// "Caller responsibility" note; the caller must validate both first.
-pub fn rename_class_expr(class: &str, new_name: &str) -> String {
-    format!("{class} renameTo: #{new_name}")
-}
-
-/// Build the Beamtalk expression for the REPL `:rename-method` meta-command
-/// (ADR 0114 Phase 5) — wraps `Behaviour>>renameSelector:to:` (ADR 0114
-/// Phase 3); the MCP `rename_method` tool sends the `rename-method` operation
-/// instead (BT-5728). Instance-side only — sent to a bare class name, this always
-/// touches the instance-side method table; a class-side rename needs a
-/// direct `Counter class renameSelector: ... to: ...` eval, the same
-/// chokepoint limitation `remove_method_expr` has (`docs/development/
-/// surface-parity.md`'s `remove-method` row).
-///
-/// `class`, `selector`, and `new_selector` are interpolated unescaped — see
-/// the module docs' "Caller responsibility" note; the caller must validate
-/// all three first.
-pub fn rename_method_expr(class: &str, selector: &str, new_selector: &str) -> String {
-    format!("{class} renameSelector: #{selector} to: #{new_selector}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,36 +109,6 @@ mod tests {
         assert_eq!(
             precheck_method_expr("Dict", "at:put:", "..."),
             "Dict precheckCompile: #at:put: source: \"...\"",
-        );
-    }
-
-    // --- ADR 0112 Phase 4: remove_method / beamtalk.removeMethod ---
-
-    #[test]
-    fn remove_method_expr_compiles_remove_selector() {
-        // `remove_method` / `beamtalk.removeMethod` → `aClass
-        // removeSelector: #selector`.
-        assert_eq!(
-            remove_method_expr("Counter", "increment"),
-            "Counter removeSelector: #increment",
-        );
-    }
-
-    #[test]
-    fn remove_method_expr_preserves_keyword_selectors() {
-        assert_eq!(
-            remove_method_expr("Dict", "at:put:"),
-            "Dict removeSelector: #at:put:",
-        );
-    }
-
-    #[test]
-    fn remove_method_if_absent_expr_compiles_fallback_block() {
-        // `if_absent` is raw Beamtalk code — it becomes the fallback block's
-        // body verbatim, not an escaped String value.
-        assert_eq!(
-            remove_method_if_absent_expr("Counter", "bogus", "\"not found\""),
-            "Counter removeSelector: #bogus ifAbsent: [\"not found\"]",
         );
     }
 
@@ -275,85 +150,6 @@ mod tests {
         assert_eq!(
             flush_expr(FlushFilter::Kind("new-class")),
             "Workspace flush: #'new-class'",
-        );
-    }
-
-    // --- ADR 0113 Phase 4: destructive-tier flush +
-    // remove_class / beamtalk.removeClass ---
-
-    #[test]
-    fn flush_expr_with_confirm_destructive_false_matches_flush_expr() {
-        for filter in [
-            FlushFilter::None,
-            FlushFilter::Class("Counter"),
-            FlushFilter::File("src/foo.bt"),
-            FlushFilter::Kind("new-class"),
-        ] {
-            assert_eq!(
-                flush_expr_with_confirm_destructive(filter, false),
-                flush_expr(filter),
-            );
-        }
-    }
-
-    #[test]
-    fn flush_expr_with_confirm_destructive_true_and_no_filter_uses_unscoped_selector() {
-        // No class/kind/file argument to attach a `confirmDestructive:`
-        // keyword to once the call is unscoped (ADR 0113 "Decision") — the
-        // distinct bare `flushIncludingDestructive` selector is required.
-        assert_eq!(
-            flush_expr_with_confirm_destructive(FlushFilter::None, true),
-            "Workspace flushIncludingDestructive",
-        );
-    }
-
-    #[test]
-    fn flush_expr_with_confirm_destructive_true_and_class_filter_appends_keyword() {
-        assert_eq!(
-            flush_expr_with_confirm_destructive(FlushFilter::Class("Counter"), true),
-            "Workspace flush: Counter confirmDestructive: true",
-        );
-    }
-
-    #[test]
-    fn flush_expr_with_confirm_destructive_true_and_file_filter_appends_keyword() {
-        assert_eq!(
-            flush_expr_with_confirm_destructive(FlushFilter::File("src/foo.bt"), true),
-            "Workspace flush: #{ #file => \"src/foo.bt\" } confirmDestructive: true",
-        );
-    }
-
-    #[test]
-    fn flush_expr_with_confirm_destructive_true_and_kind_filter_appends_keyword() {
-        assert_eq!(
-            flush_expr_with_confirm_destructive(FlushFilter::Kind("remove-class"), true),
-            "Workspace flush: #'remove-class' confirmDestructive: true",
-        );
-    }
-
-    // --- ADR 0114 Phase 5: rename_class / rename_method ---
-
-    #[test]
-    fn rename_class_expr_compiles_rename_to_send() {
-        assert_eq!(
-            rename_class_expr("Counter", "Accumulator"),
-            "Counter renameTo: #Accumulator",
-        );
-    }
-
-    #[test]
-    fn rename_method_expr_compiles_rename_selector_to_send() {
-        assert_eq!(
-            rename_method_expr("Counter", "increment", "incrementBy"),
-            "Counter renameSelector: #increment to: #incrementBy",
-        );
-    }
-
-    #[test]
-    fn rename_method_expr_preserves_keyword_selectors() {
-        assert_eq!(
-            rename_method_expr("Dict", "at:put:", "atKey:put:"),
-            "Dict renameSelector: #at:put: to: #atKey:put:",
         );
     }
 }
