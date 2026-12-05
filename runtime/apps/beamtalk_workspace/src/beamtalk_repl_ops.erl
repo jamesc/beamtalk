@@ -222,12 +222,7 @@ with_formatted_text(Result) ->
 
 -spec put_formatted(#beamtalk_error{}) -> #beamtalk_error{}.
 put_formatted(#beamtalk_error{details = Details} = Err) ->
-    Base =
-        case is_map(Details) of
-            true -> Details;
-            false -> #{}
-        end,
-    Err#beamtalk_error{details = Base#{formatted => beamtalk_error:format_safe(Err)}}.
+    Err#beamtalk_error{details = Details#{formatted => beamtalk_error:format_safe(Err)}}.
 
 -spec request_granted(binary(), map(), pid()) -> op_result().
 request_granted(Op, Params, SessionPid) ->
