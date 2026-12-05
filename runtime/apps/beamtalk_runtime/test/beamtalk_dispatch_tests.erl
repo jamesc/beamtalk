@@ -1392,6 +1392,11 @@ test_kill_budget_exhausted_flushes_cache() ->
     ),
     try
         P0 = beamtalk_class_registry:whereis_class('Counter'),
+        %% BT-5845: the budget counts every Counter crash in the window,
+        %% including earlier tests' and a previous run's (give-up keeps the
+        %% history). Start from an empty history so the first three kills
+        %% are sure to restart.
+        reset_restart_budget('Counter', P0),
         P1 = defmethod_kill_wait_new('Counter', P0),
         P2 = defmethod_kill_wait_new('Counter', P1),
         P3 = defmethod_kill_wait_new('Counter', P2),
@@ -1412,7 +1417,9 @@ test_kill_budget_exhausted_flushes_cache() ->
             beamtalk_dispatch:lookup(increment, [], Self, State, 'Counter')
         )
     after
-        ok = beamtalk_test_class:ensure_counter_loaded()
+        ok = beamtalk_test_class:ensure_counter_loaded(),
+        %% Leave no spent budget behind for the next test that kills Counter.
+        reset_restart_budget('Counter', beamtalk_class_registry:whereis_class('Counter'))
     end.
 
 %% Purging the cached owner's module out from under it: the export guard
@@ -1580,6 +1587,13 @@ defmethod_kill_wait_new(ClassName, OldPid) ->
         end
     end),
     beamtalk_class_registry:whereis_class(ClassName).
+
+%% Drop ClassName's crash history in the class monitor and keep watching
+%% Pid. `unwatch/1` is the only API that clears history, and it also
+%% demonitors, so the live pid is watched again straight away.
+reset_restart_budget(ClassName, Pid) when is_pid(Pid) ->
+    ok = beamtalk_class_monitor:unwatch(ClassName),
+    ok = beamtalk_class_monitor:watch(ClassName, Pid).
 
 defmethod_await_gone(ClassName) ->
     beamtalk_test_wait:until(fun() ->
