@@ -16,14 +16,12 @@ TestCase subclass: LateFieldReadTest
   testReadBeforeAssignErrorMentionsClassAndField =>
     a := LateFieldReadActor spawn
     result := [a getProc] on: Exception do: [:e | e message]
-    self assert: (result includesSubstring: "LateFieldReadActor")
+    self assert: result equals: "UninitializedStateError in 'getProc' on LateFieldReadActor"
 
   testReadBeforeAssignHintMentionsFieldAndType =>
     a := LateFieldReadActor spawn
     result := [a getProc] on: Exception do: [:e | e hint]
-    self assert: (result includesSubstring: "proc")
-    self assert: (result includesSubstring: "Integer")
-    self assert: (result includesSubstring: "late")
+    self assert: result equals: "LateFieldReadActor field 'proc' (:: Integer) is declared `late` and has not been assigned yet"
 
   testNilInjectedViaSpawnWithReadsBackAsAssigned =>
     // BT-4061: presence — not value — is assignment (ADR 0124 §2). An
