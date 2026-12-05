@@ -45,6 +45,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
+    validate_selector/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
@@ -478,6 +479,17 @@ resolve_class_span(Source, ClassName) ->
     beamtalk_compiler_server:resolve_class_span(Source, ClassName).
 
 -doc """
+Check that `Selector' is a rename's new selector (BT-5728), by the rule the
+selector resolvers refuse by (`validate_selector_input' plus "lexes as one
+selector"). The workspace `rename-method' op asks before it turns the
+selector into an atom. Returns `ok', `{error, invalid_selector, Message}', or
+`{error, Reason, Message}' when the compiler cannot be reached.
+""".
+-spec validate_selector(atom() | binary()) -> ok | {error, atom(), binary()}.
+validate_selector(Selector) ->
+    beamtalk_compiler_server:validate_selector(Selector).
+
+-doc """
 Resolve the exact byte span(s) of every self/super-directed send of
 `OldSelector' within `MethodSource' (ADR 0114).
 
@@ -495,11 +507,14 @@ per matched self/super send (a keyword selector contributes one
 `#{start := S, 'end' := E, new_text := NewText}' map per keyword part; a
 unary/binary selector contributes a single-element inner list). An empty
 outer list means no matching send was found, `MethodSource' didn't parse,
-or a match's keyword arity mismatched `NewSelector''s — never an error;
-this resolver has no failure mode beyond "found nothing" (see
+or a match's keyword arity mismatched `NewSelector''s (see
 `crates/beamtalk-core/src/method_source_walker.rs`'s
 `find_selector_send_spans' doc for the full "why not regex" rationale).
-Transport failures return `{error, port_error | noproc | timeout, Message}'.
+
+Returns `{error, invalid_selector, Message}' when `NewSelector' is not a
+selector (`validate_selector/1''s rule, BT-5728): it would be spliced into
+source as the replacement text. Transport failures return
+`{error, port_error | noproc | timeout, Message}'.
 """.
 -spec find_selector_send_spans(binary(), atom() | binary(), atom() | binary()) ->
     {ok, [[#{start := non_neg_integer(), 'end' := non_neg_integer(), new_text := binary()}]]}
@@ -527,6 +542,8 @@ differ in keyword arity — never a panic). Resolution failures
 (`class_not_found' / `selector_not_found' / `ambiguous') and transport
 failures (`port_error' / `noproc' / `timeout') both return
 `{error, Reason, Message}', mirroring `resolve_method_span/4' exactly.
+`{error, invalid_selector, Message}' means `NewSelector' is not a selector
+(`validate_selector/1''s rule, BT-5728), checked before anything resolves.
 """.
 -spec find_definition_selector_spans(
     binary(), atom() | binary(), atom() | binary(), atom() | binary(), instance | class

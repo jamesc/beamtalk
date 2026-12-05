@@ -25,7 +25,10 @@ TestCase subclass: DynamicSupervisorNamedChildTest
     result := pool startChild: #{#value => 1}
     self assert: result isError
     self assert: result error kind equals: #child_start_failed
-    self assert: (result error hint includesSubstring: "takes no args")
+    cause :: Error := result error details at: #cause
+    self assert: cause kind equals: #type_error
+    self assert: (cause details at: #name) equals: #bt5729GlobalPoolChild
+    self assert: (cause details at: #scope) equals: #global
     [pool stop] on: Error do: [:e | nil]
 
   testLocalNamedPoolStartChildRegistersTheName =>
@@ -40,5 +43,8 @@ TestCase subclass: DynamicSupervisorNamedChildTest
     result := pool startChild: #{#value => 1}
     self assert: result isError
     self assert: result error kind equals: #child_start_failed
-    self assert: (result error hint includesSubstring: "takes no args")
+    cause :: Error := result error details at: #cause
+    self assert: cause kind equals: #type_error
+    self assert: (cause details at: #name) equals: #bt5729LocalPoolChild
+    self assert: (cause details at: #scope) equals: #local
     [pool stop] on: Error do: [:e | nil]

@@ -228,7 +228,8 @@ fn assemble_release(
     let include_erts = release_cfg.include_erts && !no_include_erts;
 
     eprintln!("Computing app closure...");
-    let app_closure = closure::compute_app_closure(&layout, &parsed.package, release_cfg)?;
+    let app_closure =
+        closure::compute_app_closure(&layout, &parsed.package, &parsed.dependencies, release_cfg)?;
 
     eprintln!(
         "Staging {} application(s)...",

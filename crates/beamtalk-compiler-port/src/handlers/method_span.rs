@@ -135,6 +135,33 @@ pub(crate) fn handle_reindent_method_source(request: &Map) -> Term {
     ]))
 }
 
+/// Handle a `validate_selector` request (BT-5728).
+///
+/// A rename's new selector is spliced into source, and the workspace
+/// `rename-method` op turns it into an atom before the rename runs. The op
+/// asks here first, so a refused name never becomes an atom. The answer is
+/// [`beamtalk_core::method_source_walker::validate_rename_selector`], the
+/// same rule the selector resolvers below refuse by.
+///
+/// Request fields:
+/// - `selector` (binary): the proposed selector
+///
+/// Response: `#{status => ok}`, or `#{status => error, reason =>
+/// invalid_selector, message => <<...>>}`.
+pub(crate) fn handle_validate_selector(request: &Map) -> Term {
+    let Some(selector) = map_get(request, "selector").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'selector' field".to_string()]);
+    };
+    match beamtalk_core::method_source_walker::validate_rename_selector(&selector) {
+        Ok(()) => Term::from(Map::from([(atom("status"), atom("ok"))])),
+        Err(message) => Term::from(Map::from([
+            (atom("status"), atom("error")),
+            (atom("reason"), atom("invalid_selector")),
+            (atom("message"), binary(&message)),
+        ])),
+    }
+}
+
 /// Handle a `find_selector_send_spans` request (ADR 0114).
 ///
 /// Backs `Behaviour>>renameSelector:to:`'s reference-site rewrite: given one
@@ -162,9 +189,9 @@ pub(crate) fn handle_reindent_method_source(request: &Map) -> Term {
 /// list). Returns an empty outer list when no matching sends are found, the
 /// source cannot be parsed, or `old_selector`/`new_selector` differ in
 /// keyword arity for a given occurrence (that occurrence is simply skipped,
-/// never a panic) — this resolver has no failure mode beyond "found
-/// nothing" (see that function's own doc), so there is no `status => error`
-/// shape here.
+/// never a panic). A `new_selector` that is not a selector is refused with
+/// `#{status => error, reason => invalid_selector, ...}` (BT-5728): it would
+/// be spliced into source as the replacement text.
 pub(crate) fn handle_find_selector_send_spans(request: &Map) -> Term {
     let Some(method_source) = map_get(request, "method_source").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'method_source' field".to_string()]);
@@ -177,11 +204,14 @@ pub(crate) fn handle_find_selector_send_spans(request: &Map) -> Term {
     };
 
     let occurrences =
-        beamtalk_language_service::queries::selector_rename_query::find_selector_send_spans(
+        match beamtalk_language_service::queries::selector_rename_query::find_selector_send_spans(
             &method_source,
             &old_selector,
             &new_selector,
-        );
+        ) {
+            Ok(occurrences) => occurrences,
+            Err(err) => return method_span_error_response(&err),
+        };
 
     let occurrence_terms: Vec<Term> = occurrences
         .iter()
@@ -241,9 +271,11 @@ pub(crate) fn selector_send_span_terms(
 /// Response on success: `#{status => ok, spans => [#{start => S, end => E,
 /// new_text => <<...>>}, ...]}` (empty when `old_selector`/`new_selector`
 /// differ in keyword arity — never a panic). Failures (class not found,
-/// selector not found, ambiguous) come back as `#{status => error, reason
-/// => <atom>, ...}`, mirroring `resolve_method_span`'s own error shape
-/// exactly (same [`SpanResolveError`] variants, same `method_span_error_response`).
+/// selector not found, ambiguous, and `invalid_selector` for a
+/// `new_selector` that is not a selector, BT-5728) come back as
+/// `#{status => error, reason => <atom>, ...}`, mirroring
+/// `resolve_method_span`'s own error shape exactly (same [`SpanResolveError`]
+/// variants, same `method_span_error_response`).
 pub(crate) fn handle_find_definition_selector_spans(request: &Map) -> Term {
     use beamtalk_core::source_analysis::MethodSide;
     use beamtalk_language_service::queries::selector_rename_query::find_definition_selector_spans;
@@ -291,6 +323,7 @@ pub(crate) fn method_span_error_response(
         SpanResolveError::ClassNotFound { .. } => "class_not_found",
         SpanResolveError::SelectorNotFound { .. } => "selector_not_found",
         SpanResolveError::Ambiguous { .. } => "ambiguous",
+        SpanResolveError::InvalidSelector { .. } => "invalid_selector",
     };
     Term::from(Map::from([
         (atom("status"), atom("error")),

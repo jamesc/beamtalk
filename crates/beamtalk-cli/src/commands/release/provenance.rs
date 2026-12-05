@@ -141,6 +141,7 @@ mod tests {
                 source_ebins: vec![],
                 declared_deps: vec![],
                 source_priv: None,
+                native_beams: vec![],
             }],
         }
     }

@@ -36,6 +36,17 @@ impl BuildEnvironment {
     pub(crate) fn pkg_manifest(&self) -> Option<&manifest::PackageManifest> {
         self.full_manifest.as_ref().map(|m| &m.package)
     }
+
+    /// The build scope's provenance stamp (ADR 0098): `_build/dev/` for a
+    /// package, the `build/` output directory for a manifest-less build
+    /// (BT-5794), so both get the same toolchain/flags/OTP gate.
+    pub(crate) fn stamp_path(&self) -> Utf8PathBuf {
+        if self.full_manifest.is_some() {
+            self.layout.stamp_path()
+        } else {
+            beamtalk_core::build_layout::stamp_path_in(&self.build_dir)
+        }
+    }
 }
 
 /// Resolved dependencies and their associated metadata. Produced by

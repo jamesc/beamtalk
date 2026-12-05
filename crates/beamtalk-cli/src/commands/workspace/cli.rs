@@ -147,8 +147,9 @@ pub enum WorkspaceCommand {
     ///
     /// `stop` leaves the workspace directory behind, so stopped entries
     /// accumulate in `workspace list`, as do stale ones (their node exited
-    /// without `stop`). Prune removes them. Running workspaces and releases
-    /// are never touched.
+    /// without `stop`). Prune removes them, including a stopped workspace
+    /// whose `metadata.json` is corrupt. Running workspaces and releases are
+    /// never touched.
     Prune {
         /// Show what would be removed without deleting anything
         #[arg(long)]
@@ -489,10 +490,27 @@ fn run_list(
     project_filter: Option<&str>,
     nested: bool,
 ) -> Result<()> {
-    let workspaces = list_workspaces()?;
-    let total = workspaces.len();
+    let listing = list_workspaces()?;
+    let total = listing.workspaces.len();
     let (workspaces, only_with_nested) =
-        apply_list_filters(workspaces, status_filter, project_filter, nested)?;
+        apply_list_filters(listing.workspaces, status_filter, project_filter, nested)?;
+    // A workspace whose metadata.json cannot be read is never skipped
+    // silently (BT-5787): warn on stderr, naming the file, with the hint
+    // `workspace status` gives, and keep listing the rest. `--project`
+    // narrows the warnings as it narrows the rows; `--status` cannot (an
+    // unreadable workspace's status is not shown).
+    let filter = project_filter
+        .map(|raw| super::lifecycle::ProjectFilter::parse(raw, nested, false))
+        .transpose()?;
+    let unreadable: Vec<_> = listing
+        .unreadable
+        .iter()
+        .filter(|ws| filter.as_ref().is_none_or(|f| ws.matches_project_filter(f)))
+        .collect();
+    for ws in &unreadable {
+        eprintln!("{}", ws.warning());
+    }
+    let unreadable = unreadable.len();
 
     if json {
         let output = serde_json::to_string_pretty(&workspaces)
@@ -502,7 +520,10 @@ fn run_list(
     }
 
     if workspaces.is_empty() {
-        if total == 0 {
+        if total == 0 && unreadable > 0 {
+            // A workspace exists; it just cannot be read (warned above).
+            println!("No readable workspaces ({unreadable} unreadable, see the warning above).");
+        } else if total == 0 {
             println!("No workspaces found.");
             println!("Start a REPL to create one: beamtalk repl");
         } else {
@@ -538,8 +559,21 @@ fn run_prune(dry_run: bool, project_filter: Option<&str>, nested: bool) -> Resul
         }
     } else {
         for id in &report.removed {
-            println!("{} {id}", if dry_run { "would remove" } else { "removed" });
+            let note = if report.removed_unreadable.contains(id) {
+                " (its metadata.json was unreadable)"
+            } else {
+                ""
+            };
+            println!(
+                "{} {id}{note}",
+                if dry_run { "would remove" } else { "removed" }
+            );
         }
+    }
+    // An unreadable workspace prune left in place is never dropped
+    // silently (BT-5787).
+    for unreadable in &report.kept_unreadable {
+        eprintln!("{}", unreadable.warning());
     }
 
     if dry_run {
@@ -940,6 +974,7 @@ mod tests {
         let status_of = |id: &str| {
             list_workspaces()
                 .unwrap()
+                .workspaces
                 .into_iter()
                 .find(|w| w.workspace_id == id)
                 .map(|w| w.status)

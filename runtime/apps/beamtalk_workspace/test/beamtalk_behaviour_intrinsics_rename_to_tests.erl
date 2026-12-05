@@ -335,7 +335,7 @@ rename_to_revert_after_flush_is_unsupported(_Fixture) ->
 %% validate_sites/2`, non-mutating), commit the registry-identity move
 %% second (`beamtalk_object_class:rename/2`), and only then perform the
 %% real rewrite (`beamtalk_repl_loader_rewrite:rewrite_sites/2`) — see
-%% `beamtalk_behaviour_intrinsics:do_rename_and_rewrite/7`'s own doc.
+%% `beamtalk_class_refactor:do_rename_and_rewrite/5`'s own doc.
 %% Round 3's fix moved the identity move before the rewrite (closing the
 %% original gap: committing the rewrite first, then discovering the
 %% identity move lost the TOCTOU race `beamtalk_object_class:rename/2`'s
@@ -461,7 +461,7 @@ dynamic_class_rename_orders_identity_move_before_reference_rewrite(#{class_obj :
     [
         ?_assertMatch(#beamtalk_object{class = 'Bt3278DynRenamed class'}, Result),
         %% Validate (non-mutating) THEN the identity move THEN the real
-        %% rewrite — see do_rename_and_rewrite/7's own doc for why a dynamic
+        %% rewrite — see do_rename_and_rewrite/5's own doc for why a dynamic
         %% class needs a third, earlier step here that an ordinary class
         %% doesn't.
         ?_assertEqual([validate_sites, rename, rewrite_sites], CallOrder)
@@ -804,7 +804,7 @@ with_site_class_held(Fun) ->
 
 %%====================================================================
 %% ADR 0114 Phase 4: `revert_rename_sites/1`
-%% has the SAME dynamic-class ordering hazard `do_rename_and_rewrite/7` was
+%% has the SAME dynamic-class ordering hazard `do_rename_and_rewrite/5` was
 %% fixed for on PR #3523 (see that function's own doc, mirrored above) —
 %% except in reverse. A dynamic class's identity restore
 %% (`finish_rename_revert/1` -> `beamtalk_object_class:rename/2`) is a
