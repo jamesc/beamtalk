@@ -69,9 +69,11 @@ verification that BEAM can invoke the Rust compiler via a port.
 %% message, plus its hint as a separate field when it has one. Never folded
 %% into one string here — each REPL surface renders the hint itself.
 -type warning() :: #{message := binary(), hint => binary()}.
--type expression_info() ::
-    #{assigned_var := binary() | none}
-    | #{step_assignments := [binary() | none], step_ends := [non_neg_integer()]}.
+-type expression_info() :: #{
+    assigned_var := binary() | none,
+    step_assignments := [binary() | none],
+    step_classes := [binary() | none]
+}.
 %% What `compile_expression/4,5' and `compile_expression_trace/4,5' answer:
 %% one shape for both commands (BT-5790).
 -type expression_result() ::
@@ -1264,7 +1266,7 @@ reply_atoms() ->
         start,
         status,
         step_assignments,
-        step_ends,
+        step_classes,
         super,
         superclass,
         target_module,
@@ -1400,7 +1402,12 @@ handle_response(
         % elp:fixme W0032 maps:find with complex branch logic
         case maps:find(trailing_core_erlang, Response) of
             {ok, TrailingCoreErlang} ->
-                BaseInfo#{trailing_core_erlang => TrailingCoreErlang};
+                %% The trailing statements' facts, as for a plain
+                %% expression (BT-5833, BT-5834).
+                BaseInfo#{
+                    trailing_core_erlang => TrailingCoreErlang,
+                    trailing_expression_info => expression_info(Response)
+                };
             error ->
                 BaseInfo
         end,
@@ -1484,17 +1491,20 @@ handle_response(Other) ->
     unexpected_diag_response("Unexpected compiler response", Other).
 
 %% BT-4911: what the compiler learned about the source's top-level statements,
-%% so the workspace never re-parses it. `assigned_var' (`compile_expression')
-%% is the binary name of the variable a single `name := ...' statement assigns,
-%% or `none'; `step_assignments' (`compile_expression_trace') is one such entry
-%% per trace step, and `step_ends' each step's end as a byte offset into the
-%% source (BT-5790). A response from an older port binary that omits the keys
-%% decodes as "no assignment".
+%% so the workspace never re-parses it. The same keys for `compile_expression'
+%% and `compile_expression_trace': `assigned_var' (plain only) is the binary
+%% name of the variable a single `name := ...' statement assigns, or `none';
+%% `step_assignments' is one such entry per statement (BT-5833) and
+%% `step_classes' the static class name of each statement's value, or `none'
+%% (BT-5834). A response from an older port binary that omits a key decodes as
+%% "no assignment" / no statements.
 -spec expression_info(map()) -> expression_info().
-expression_info(#{step_assignments := Steps} = Response) when is_list(Steps) ->
-    #{step_assignments => Steps, step_ends => maps:get(step_ends, Response, [])};
 expression_info(Response) ->
-    #{assigned_var => maps:get(assigned_var, Response, none)}.
+    #{
+        assigned_var => maps:get(assigned_var, Response, none),
+        step_assignments => maps:get(step_assignments, Response, []),
+        step_classes => maps:get(step_classes, Response, [])
+    }.
 
 -doc """
 Handle ETF response from a resolve_completion_type request.
