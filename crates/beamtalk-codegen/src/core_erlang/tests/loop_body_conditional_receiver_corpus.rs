@@ -643,14 +643,14 @@ fn bt4017_repro_compiles() {
 // ─── BT-4017: the fold-body rows in every other scope kind ──────────────────
 //
 // `fold_statement_threads_ahead` is not actor-only: in a value-type method
-// (`SelfVt` arm writes), a `TestCase` method, and a class method (class
-// variables are written in place, ADR 0130) a fold body statement for which
+// (`SelfVt` arm writes), a `TestCase` method, and a class method (a class
+// has no slots, ADR 0153) a fold body statement for which
 // `thread_ahead_unwraps` holds (an inline-threaded conditional or `match:`, an
 // `on:do:`/`ensure:` or `[...] value` producer) is rerouted too. The same rows
 // run there, with the same checks.
 
-/// A non-actor method context: the class header (with a field or class
-/// variable `f`), its helpers, whether methods are class-side, and a statement
+/// A non-actor method context: the class header (with a field `f`), its
+/// helpers, whether methods are class-side, and a statement
 /// prefixed to each method.
 struct ScopeContext {
     name: &'static str,
@@ -803,8 +803,8 @@ fn fold_body_statements_in_every_scope_compile_without_a_raw_tuple_unpack() {
                 // Only a field write nested in the fold body of an instance
                 // method is refused by a language rule (a value type's slots
                 // are immutable; a `TestCase` field write in a nested block
-                // has no channel back). Class-side, `f` is a class variable
-                // written in place, so every row must compile.
+                // has no channel back). (No context is class-side: a class
+                // has no slots, ADR 0153.)
                 Ok(ScopeCodegen::Rejected) if !ctx.class_side && body.contains("self.f :=") => {
                     rejected += 1;
                 }

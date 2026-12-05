@@ -103,16 +103,16 @@ pub(in crate::core_erlang) enum FieldWriteSite {
 }
 
 impl FieldWriteSite {
-    /// The `Actor`/`ValueType` split every plain (non-class-var)
+    /// The `Actor`/`ValueType` split every plain
     /// `self.field := value` write site shares — `ValueType` in
     /// `CodeGenContext::ValueType`, `Actor` otherwise (also covers
     /// `CodeGenContext::Repl`, matching every pre-existing call site's
-    /// implicit default). A class-variable write (ADR 0130 §2) is not a
-    /// storage family at all: a caller that may be in a class method decides
-    /// that axis itself (`in_class_method()`) and lowers it as a plain
-    /// expression before falling back to this, since `context` alone can't
-    /// distinguish a class method's write from an ordinary instance write (a
-    /// class method's own `context` is `Actor`, not a third variant).
+    /// implicit default). A class method has no field write at all (a class
+    /// has no slots, ADR 0153): a caller that may be in a class method decides
+    /// that axis itself (`in_class_method()`) before falling back to this,
+    /// since `context` alone can't distinguish a class method from an
+    /// instance method (a class method's own `context` is `Actor`, not a
+    /// third variant).
     ///
     /// The single implementation behind what were three independent
     /// `if matches!(context, CodeGenContext::ValueType) { .. } else { .. }`
@@ -748,11 +748,11 @@ impl CoreErlangGenerator {
         // ADR 0118 phase 5b: `threaded_expression` now recognizes
         // every producer this function used to handle by hand (an Actor
         // self-send via the sequencing rule, AND — since `subexpr_needs_prelude`
-        // gained the class-var-producer check this issue adds — a
-        // same-class self-send/class-var assignment too), so this is a
+        // gained the class-side-producer check this issue adds — a
+        // same-class self-send too), so this is a
         // plain delegation. The two-call dance this replaced
         // (`thread_ahead` then a second `generate_expression`-reaching
-        // compile) would otherwise double-dispatch a class-var receiver:
+        // compile) would otherwise double-dispatch a class-side receiver:
         // `thread_ahead` now threads it, so a second compile must not
         // re-run its producer a second time.
         let mut tv = self.threaded_expression(receiver, frame)?;

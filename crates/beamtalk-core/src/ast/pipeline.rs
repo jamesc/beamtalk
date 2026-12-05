@@ -17,7 +17,7 @@
 //! The record lives on the definition that owns the code: on
 //! [`MethodDefinition::pipeline_sends`](super::MethodDefinition) for a method
 //! body, and on [`Module::pipeline_sends`](super::Module) for everything
-//! outside a method (top-level and REPL expressions, state and class-variable
+//! outside a method (top-level and REPL expressions, state
 //! initialisers). Every `unparse_method` / `unparse_module` call sees it
 //! without a caller passing it along.
 //!

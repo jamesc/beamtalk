@@ -19,8 +19,8 @@ use std::collections::HashSet;
 pub enum WriteKind {
     /// A local of an enclosing scope ([`outer_local_writes`]).
     Local,
-    /// Object state: `self.field :=`, an instance field or, in a class-side
-    /// method, a class variable ([`outer_state_writes`], BT-3922).
+    /// Object state: `self.field :=`, an instance field
+    /// ([`outer_state_writes`], BT-3922).
     ObjectState,
 }
 
@@ -69,8 +69,8 @@ pub fn outer_local_writes(
 
 /// ADR 0133 (BT-3922): the `self.field` assignments `block` makes anywhere in
 /// its body, nested blocks included, first write of each field. The
-/// object-state half of the escaping-block rule: in an instance method these
-/// are instance fields, in a class-side method class variables (ADR 0130).
+/// object-state half of the escaping-block rule: these are instance fields
+/// (a class-side method has none: a class has no slots, ADR 0153).
 /// Computed by the same walk as [`outer_local_writes`].
 pub fn outer_state_writes(block: &Block) -> Vec<OuterLocalWrite> {
     let mut walker = OuterWriteWalker {
@@ -114,8 +114,8 @@ pub(super) struct OuterWriteWalker<'a> {
     /// Names bound inside the block being analysed, innermost last.
     pub(super) frames: Vec<HashSet<ecow::EcoString>>,
     pub(super) writes: Vec<OuterLocalWrite>,
-    /// Assignments to `self.field` (an instance field, or a class variable in a
-    /// class-side method) inside the walked block, first write of each field.
+    /// Assignments to `self.field` (an instance field) inside the walked
+    /// block, first write of each field.
     pub(super) state_writes: Vec<OuterLocalWrite>,
     /// Which nested blocks the walk descends into.
     pub(super) nested: NestedBlocks,

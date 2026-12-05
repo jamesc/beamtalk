@@ -518,13 +518,13 @@ impl CoreErlangGenerator {
     /// [`Self::needs_mutation_threading`]'s own answer, widened for class
     /// methods to every block that writes an outer local, which is what the
     /// construct's result-unpacking side (`threaded_locals_of`)
-    /// keys on. ADR 0130 §3: class variables are not threaded, so a class-
-    /// variable write or a self-send never selects this strategy.
+    /// keys on. A class has no state of its own (ADR 0153), so a class-side
+    /// self-send never selects this strategy.
     pub(in crate::core_erlang) fn block_needs_exception_threading(&self, block: &Block) -> bool {
         let analysis = block_analysis::analyze_block(block);
         self.needs_mutation_threading(&analysis)
-            // ADR 0130 §3: a class method threads only its outer locals (class
-            // variables are written in place). The extraction side
+            // A class method threads only its outer locals (a class has no
+            // state of its own, ADR 0153). The extraction side
             // (`threaded_locals_of`) unpacks the construct's
             // `{Result, StateAcc}` tuple exactly when the blocks write an outer
             // local, so the construct must produce that tuple in the same case,

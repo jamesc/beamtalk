@@ -57,13 +57,10 @@ impl ReplContext {
 
 /// Information about a sealed class eligible for direct-call optimization.
 ///
-/// A class is eligible only if it is sealed and declares **no** class variables.
-/// In that case, its `class sealed` methods can be called directly (bypassing
-/// `gen_server` dispatch) since they don't mutate class state. This avoids the
+/// Its eligible class methods can be called directly (bypassing `gen_server`
+/// dispatch): a class has no state of its own (ADR 0153). This avoids the
 /// ~5-10us `gen_server` round-trip overhead for utility-style class methods
-/// (e.g., `File exists:`, `Json parse:`). The implementation does not inspect
-/// individual method bodies for class-variable access; any presence of class
-/// variables on the class makes the entire class ineligible.
+/// (e.g., `File exists:`, `Json parse:`).
 #[derive(Debug, Clone)]
 pub(in crate::core_erlang) struct DirectCallClassInfo {
     /// The compiled Erlang module name (e.g., `bt@stdlib@tracing`).

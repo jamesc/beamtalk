@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Control-flow threaded-variable analysis: predicates and helpers that
-//! decide *whether* an expression, block, or loop body needs state/class-var
+//! decide *whether* an expression, block, or loop body needs state
 //! threading, and *which* variables it threads — consumed across
 //! `control_flow/`, `expressions.rs`, `value_type_codegen.rs`, and
 //! `gen_server/methods.rs`.

@@ -2683,7 +2683,7 @@ fn builtin_indirect_value_subclasses_get_verdicts() {
 fn process_bound_selectors_are_never_direct_call_eligible() {
     // ADR 0142 §1 rule 3 (BT-4299, BT-4301): every process-bound selector
     // keeps its routing, so none is direct-call eligible even when the class
-    // defines it and its chain has no class variables.
+    // defines it.
     let bound = ClassInfo::process_bound_class_selectors();
     assert_eq!(bound.len(), 13);
     let methods: String = bound
@@ -2789,7 +2789,7 @@ fn explicit_class_new_reading_class_or_args_stays_on_class_process() {
     assert!(!bt4464_explicit_new_verdict(
         "Object subclass: Tag\n  class new => self basicNew\n"
     ));
-    // A non-literal argument may read `self` or a class variable.
+    // A non-literal argument may read `self`.
     assert!(!bt4464_explicit_new_verdict(
         "Object subclass: Tag\n  class new => (Erlang erlang) list_to_atom: self name\n"
     ));
@@ -2991,7 +2991,7 @@ fn runs_class_method_in_caller_follows_published_explicit_new1_verdict() {
 /// body shape, so Pass 1's `extract_class_infos` carries it and a caller file
 /// that only has the sibling's `ClassInfo` answers like the defining module:
 /// `true` for a forwarding `new:` whose parent is another file, and `false`
-/// when that parent declares class variables.
+/// for an actor parent (the class-variable case went with ADR 0153).
 #[test]
 fn explicit_new1_verdict_survives_pass1_extraction_across_files() {
     let parse = |src: &str| {

@@ -170,9 +170,9 @@ pub enum CodeGenError {
     /// `items do: [:item | self.{field} := ...]` rewrite is only valid in the
     /// Actor case; in `ValueType` context it reproduces the exact same error.
     /// Only the `addTo{field_capitalized}:` method extraction is valid in
-    /// both, so that's the only fix offered here. (A class-variable write is
-    /// an in-place `put` into the class process, ADR 0130, so a class method
-    /// never reaches this error.)
+    /// both, so that's the only fix offered here. (`self.x :=` in a class
+    /// method is a compile error of its own, a class has no slots, ADR 0153,
+    /// so a class method never reaches this error.)
     #[error(
         "Cannot assign to field '{field}' inside this block at {location}.\n\n\
              Field assignments only thread state back to the actor when the block is used \

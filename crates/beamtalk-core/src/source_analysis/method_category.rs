@@ -220,7 +220,7 @@ fn divider_name_from_leading(leading: &[Comment]) -> Option<&str> {
 }
 
 /// Walks backward from `member_line_start` (the start of a method's, or a
-/// state/class-variable declaration's, own header line) across intervening
+/// state declaration's, own header line) across intervening
 /// blank lines, `///` doc-comment lines, `@expect`-style directive lines
 /// (a divider directly above an `@expect`-annotated declaration must still
 /// be located), and non-divider `//` comment lines,
