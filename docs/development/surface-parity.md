@@ -182,11 +182,13 @@ against the runtime op table's `access` column
 **Close-out (BT-5206).** MCP `save_method` and `save_class` are recorded in the
 ChangeLog as `agent` (`author` `mcp:save_method` / `mcp:save_class`, ADR 0082)
 through the `save-method` / `save-class` `author` and `author_kind` params; a
-request that names none is `repl`/`human`. Every save path names its author
-(BT-5728): the LSP `beamtalk.saveClass` sends `lsp:save_class` / `human`, and
+request that names none is `repl`/`human`. Every client of the two save ops
+names its author (BT-5728): the LSP `beamtalk.saveClass` sends `lsp:save_class` / `human`, and
 LiveView's save and New Class send `liveview:<user>` / `human`, set by
-`BtAttach.Facade` from the signed-in user (`BtAttach.AuditAuthor`), never from
-the browser's event params, or `liveview` when sign-in is off. The workspace
+`BtAttach.Facade` from the signed-in user's verified email or `sub`
+(`BtAttach.AuditAuthor`), never from the browser's event params, or `liveview`
+when sign-in is off. ChangeLog entries written through `eval` (renames and other
+refactors) still carry the session's own `repl` / `human`. The workspace
 caps `author` at 256 bytes and refuses a non-String one
 (`docs/repl-protocol.md`). `save-method` returns the same
 ChangeLog `warnings` as `save-class`, and MCP and LiveView show them. `flush`

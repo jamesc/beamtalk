@@ -38,6 +38,8 @@ edit_ops_test_() ->
             fun every_save_op_cuts_author_on_character_boundary/0},
         {"every save op refuses a non-String author",
             fun every_save_op_refuses_non_string_author/0},
+        {"every save op reads a null author as absent",
+            fun every_save_op_reads_null_author_as_absent/0},
         {"save-method on an unknown class is a structured error", fun save_method_unknown_class/0},
         {"save-method rejects a bad author_kind", fun save_method_bad_author_kind/0},
         {"each op names the missing param in a structured error", fun missing_params/0},
@@ -341,6 +343,21 @@ every_save_op_cuts_author_on_character_boundary() ->
             [Author] = recorded_authors(Class),
             ?assertEqual(255, byte_size(Author)),
             ?assertEqual(<<"x", (binary:copy(<<"é"/utf8>>, 127))/binary>>, Author)
+        end,
+        save_ops()
+    ).
+
+%% JSON `null` reads as absent, as an empty author does: the caller's own.
+every_save_op_reads_null_author_as_absent() ->
+    lists:foreach(
+        fun(Op) ->
+            Class = save_op_class(<<"EditOpsNull">>, Op),
+            Params = save_op_params(Op, Class),
+            ?assertMatch(
+                {value, _},
+                request(Op, Params#{<<"author">> => null, <<"author_kind">> => null})
+            ),
+            ?assertEqual([<<"repl">>], recorded_authors(Class))
         end,
         save_ops()
     ).

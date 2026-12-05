@@ -1841,7 +1841,7 @@ defmodule BtAttach.Workspace do
     * success → `{:ok, class}` where `class` is the class-name binary the install
       confirmed, or `{:ok, class, warnings}` when the method is live but its
       ChangeLog entry could not be recorded, so `flush` will not write it
-      (BT-5206, as `new_class/2` does)
+      (BT-5206, as `new_class/3` does)
     * error   → `{:error, reason_term}` where `reason_term` is the structured
       `#beamtalk_error{}` for a failed compile/save (rendered via
       `render_error/1`), or `{:unreachable, _}` if the workspace is gone

@@ -22,7 +22,14 @@ is_binary/1` before calling it, so it can never hit the list/other case) and
 is pinned by a golden test instead — see `beamtalk_compiler_port_tests.erl`.
 """.
 
--export([to_binary/1, to_existing_atom/1, unwrap/1, unwrap_or_raise/4, unwrap_or_raise_message/4]).
+-export([
+    to_binary/1,
+    to_existing_atom/1,
+    unwrap/1,
+    unwrap_or_raise/4,
+    unwrap_or_raise_message/4,
+    utf8_prefix/2
+]).
 
 -doc "Normalise an atom, binary, String, list, or arbitrary term to a UTF-8 binary.".
 -spec to_binary(term()) -> binary().
@@ -103,4 +110,20 @@ unwrap_or_raise_message(Value, Class, Selector, Message) ->
     case unwrap(Value) of
         {ok, Bin} -> Bin;
         error -> beamtalk_error:raise_type_error_message(Class, Selector, Message)
+    end.
+
+-doc """
+The longest prefix of `Bin` that is at most `MaxBytes` long and valid UTF-8: a
+cut inside a character drops that character's leading bytes, and the prefix
+stops before any invalid byte. A valid `Bin` within the limit comes back
+unchanged. The one byte-capped UTF-8 cut for runtime and workspace text (error
+reasons, the audit author of a save).
+""".
+-spec utf8_prefix(binary(), non_neg_integer()) -> binary().
+utf8_prefix(Bin, MaxBytes) ->
+    Cut = binary:part(Bin, 0, min(byte_size(Bin), MaxBytes)),
+    case unicode:characters_to_binary(Cut, utf8, utf8) of
+        Valid when is_binary(Valid) -> Valid;
+        {incomplete, Valid, _Rest} -> Valid;
+        {error, Valid, _Rest} -> Valid
     end.

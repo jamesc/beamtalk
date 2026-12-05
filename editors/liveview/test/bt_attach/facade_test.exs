@@ -860,7 +860,7 @@ defmodule BtAttach.FacadeTest do
     test "every save op records the signed-in user, never an author from the browser" do
       for op <- save_ops() do
         Process.put(:facade_calls, [])
-        user = %{"sub" => "u-123", "email" => "alice@example.com"}
+        user = %{"sub" => "u-123", "email" => "alice@example.com", "email_verified" => true}
         # A crafted event cannot name its own author: params are ignored for it.
         params = Map.merge(save_params(op), %{author: "mallory", author_kind: "agent"})
 

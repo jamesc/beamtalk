@@ -288,7 +288,8 @@ restore_key(Key, Value) ->
 %% The audit author: explicit `author` / `author_kind` params, else whatever
 %% the calling process is stamped with. Every save op (`save-method`,
 %% `save-class`) reads the client-supplied author here and nowhere else, so the
-%% bound lives here (BT-5728): an absent or empty `author` is the caller's own;
+%% bound lives here (BT-5728): an absent, JSON `null` or empty `author` is the
+%% caller's own (an absent or `null` `author_kind` likewise);
 %% a String longer than `?AUTHOR_MAX_BYTES` is cut to at most that many bytes on
 %% a character boundary (the save still happens, under the bounded name);
 %% anything that is not a UTF-8 String is refused, as a bad `author_kind` is.
@@ -311,30 +312,21 @@ author(Op, Params) ->
 -spec author_name(term(), binary()) -> {ok, binary()} | error.
 author_name(undefined, Default) ->
     {ok, Default};
+author_name(null, Default) ->
+    {ok, Default};
 author_name(<<>>, Default) ->
     {ok, Default};
 author_name(Name, _Default) when is_binary(Name) ->
     case unicode:characters_to_binary(Name, utf8, utf8) of
-        Name -> {ok, cap_author(Name)};
+        Name -> {ok, beamtalk_text:utf8_prefix(Name, ?AUTHOR_MAX_BYTES)};
         _ -> error
     end;
 author_name(_Other, _Default) ->
     error.
 
-%% `Name` is valid UTF-8; a cut that lands inside a character drops that
-%% character's leading bytes.
--spec cap_author(binary()) -> binary().
-cap_author(Name) when byte_size(Name) =< ?AUTHOR_MAX_BYTES ->
-    Name;
-cap_author(Name) ->
-    case unicode:characters_to_binary(binary:part(Name, 0, ?AUTHOR_MAX_BYTES)) of
-        Cut when is_binary(Cut) -> Cut;
-        {incomplete, Cut, _Rest} -> Cut
-    end.
-
 -spec author_kind(binary(), term(), binary(), human | agent) ->
     {ok, {binary(), human | agent}} | {error, #beamtalk_error{}}.
-author_kind(_Op, undefined, Author, DefaultKind) ->
+author_kind(_Op, Absent, Author, DefaultKind) when Absent =:= undefined; Absent =:= null ->
     {ok, {Author, DefaultKind}};
 author_kind(_Op, <<"human">>, Author, _DefaultKind) ->
     {ok, {Author, human}};
