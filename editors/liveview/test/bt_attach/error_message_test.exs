@@ -29,6 +29,25 @@ defmodule BtAttach.ErrorMessageTest do
     test "accepts raw-binary fields from a hand-built record" do
       assert ErrorMessage.render(record("Boom", "Try X")) == "Boom\nHint: Try X"
     end
+
+    test "shows the workspace's formatted text when the reply carries it (BT-5801)" do
+      # What `beamtalk_error:format/1` adds from the workspace (here the
+      # `Reason:` line) reaches the user with no remote call.
+      formatted = "Boom\nHint: Try X\nReason: #econnreset"
+
+      reason =
+        {:beamtalk_error, :signal, :Error, :signal, {:beamtalk_string, "Boom"},
+         {:beamtalk_string, "Try X"}, %{signal_reason: :econnreset, formatted: formatted}}
+
+      assert ErrorMessage.render(reason) == formatted
+    end
+
+    test "falls back to message and hint when the formatted text is absent or empty" do
+      reason =
+        {:beamtalk_error, :k, :C, :s, {:beamtalk_string, "Boom"}, :undefined, %{formatted: ""}}
+
+      assert ErrorMessage.render(reason) == "Boom"
+    end
   end
 
   describe "a non-structured reason reads as a sentence, not inspect/1" do
