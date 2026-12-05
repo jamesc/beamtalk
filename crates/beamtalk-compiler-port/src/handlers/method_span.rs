@@ -135,33 +135,6 @@ pub(crate) fn handle_reindent_method_source(request: &Map) -> Term {
     ]))
 }
 
-/// Handle a `validate_selector` request (BT-5728).
-///
-/// A rename's new selector is spliced into source, and the workspace
-/// `rename-method` op turns it into an atom before the rename runs. The op
-/// asks here first, so a refused name never becomes an atom. The answer is
-/// [`beamtalk_core::method_source_walker::validate_rename_selector`], the
-/// same rule the selector resolvers below refuse by.
-///
-/// Request fields:
-/// - `selector` (binary): the proposed selector
-///
-/// Response: `#{status => ok}`, or `#{status => error, reason =>
-/// invalid_selector, message => <<...>>}`.
-pub(crate) fn handle_validate_selector(request: &Map) -> Term {
-    let Some(selector) = map_get(request, "selector").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'selector' field".to_string()]);
-    };
-    match beamtalk_core::method_source_walker::validate_rename_selector(&selector) {
-        Ok(()) => Term::from(Map::from([(atom("status"), atom("ok"))])),
-        Err(message) => Term::from(Map::from([
-            (atom("status"), atom("error")),
-            (atom("reason"), atom("invalid_selector")),
-            (atom("message"), binary(&message)),
-        ])),
-    }
-}
-
 /// Handle a `find_selector_send_spans` request (ADR 0114).
 ///
 /// Backs `Behaviour>>renameSelector:to:`'s reference-site rewrite: given one

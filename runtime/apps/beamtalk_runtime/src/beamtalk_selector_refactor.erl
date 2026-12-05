@@ -36,7 +36,9 @@ workspace layer dynamically (see that module's moduledoc).
     classRenameSelector/3,
     classRenameSelectorIfAbsent/4,
     %% Shared with the workspace `rename-method` op (BT-5728).
-    ensure_valid_new_selector/2
+    ensure_valid_new_selector/2,
+    %% Pinned to the compiler's rule by a conformance test (BT-5803).
+    is_valid_rename_selector/1
 ]).
 
 -doc """
@@ -62,6 +64,9 @@ resolves nowhere locally is reported `absent`.
 1. Resolve `OldSelector` locally via `classIncludesSelector/2` — `absent` if
    not found (raises `selector_not_found`, reusing ADR 0112's kind, or runs
    `AbsentBlock` for the `...ifAbsent:` form).
+1a. New-selector refusal: `NewSelector` that is not one selector raises
+   `invalid_argument` (`ensure_valid_new_selector/2`, BT-5803), checked
+   without the compiler so it holds for a class with no source too.
 2. Collision refusal: `NewSelector` already locally defined on the same side
    raises `selector_already_exists` — exact hint text from the ADR's own
    worked example.
@@ -96,7 +101,7 @@ resolves nowhere locally is reported `absent`.
    by this point, so a logging failure must never surface to the caller.
 
 Raises a structured `#beamtalk_error{}` for the absent-selector (bare form
-only)/collision/shape-mismatch refusals and for a `rewrite_class_sites/4`
+only)/invalid-new-selector/collision/shape-mismatch refusals and for a `rewrite_class_sites/4`
 failure; returns the receiver unchanged on success (unlike `classRenameTo/2`,
 a method rename never changes the class's own identity/pid).
 """.
@@ -162,9 +167,10 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
         false ->
             absent;
         true ->
-            ok = ensure_rename_selector_collision_free(Self, NewSelector),
             {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+            ok = ensure_valid_new_selector(ClassName, NewSelector),
+            ok = ensure_rename_selector_collision_free(Self, NewSelector),
             ok = beamtalk_class_refactor:refuse_if_protocol_provided(
                 ClassName, Side, OldSelector, rename
             ),
@@ -644,40 +650,81 @@ definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) ->
     end.
 
 -doc """
-Refuse `NewSelector` unless it is a rename's new selector, by the compiler's
-one rule (`beamtalk_compiler:validate_selector/1`, the rule the selector
-resolvers refuse by) — BT-5728. The workspace `rename-method` op calls this
-with the selector as a binary, before making its atom, so a selector that
-fails this check creates no atom; `renameSelector:to:` itself is still checked by the
-resolvers. If the compiler cannot answer, the rename is refused; with no
-compiler at all, that is the no-workspace refusal. Unlike the class-name
-check (`beamtalk_class_refactor:is_valid_class_name/1`), this one stays on the
-port: the rule needs the lexer, and the rename it guards needs the compiler
-for its source rewrite anyway.
+Refuse `NewSelector` with `invalid_argument` unless it is one selector
+(`is_valid_rename_selector/1`). `renameSelector:to:` runs this as soon as it
+knows the old selector is defined, before any other check and before
+anything changes (BT-5803), so a class with no source (where the rewrite is
+refused for other reasons) still names the bad selector. The workspace
+`rename-method` op calls it with the selector as a binary, before making its
+atom, so a selector that fails this check creates no atom (BT-5728).
 """.
 -spec ensure_valid_new_selector(atom(), atom() | binary()) -> ok.
 ensure_valid_new_selector(ClassName, NewSelector) ->
-    Result =
-        try
-            erlang:apply(beamtalk_compiler, validate_selector, [NewSelector])
-        catch
-            error:undef -> beamtalk_capability:raise_no_workspace('renameSelector:to:', ClassName)
-        end,
-    case Result of
-        ok ->
+    case is_valid_rename_selector(NewSelector) of
+        true ->
             ok;
-        {error, invalid_selector, Message} ->
-            beamtalk_error:raise(invalid_selector_error(ClassName, Message));
-        {error, _Reason, Message} ->
+        false ->
+            Text =
+                case is_atom(NewSelector) of
+                    true -> atom_to_binary(NewSelector, utf8);
+                    false -> NewSelector
+                end,
             beamtalk_error:raise(
-                beamtalk_error:with_message(
-                    beamtalk_error:new(runtime_error, ClassName, 'renameSelector:to:'),
-                    iolist_to_binary([
-                        <<"Cannot rename: the new selector could not be checked: ">>, Message
-                    ])
+                invalid_selector_error(
+                    ClassName, iolist_to_binary([<<"'">>, Text, <<"' is not a selector">>])
                 )
             )
     end.
+
+-doc """
+Whether `Selector` is a rename's new selector: the compiler's
+`beamtalk_core::method_source_walker::validate_rename_selector`, the rule
+the selector resolvers refuse a replacement by (a valid selector that lexes
+as exactly one selector). It is checked here rather than through the
+compiler port so the refusal is the same where no compiler server runs
+(`beamtalk test`, a release node). `rename_selector_conformance.json` pins
+the two rules together; `beamtalk_selector_refactor_tests` and the Rust
+function's tests both read it (BT-5803).
+
+The shapes, as the lexer reads them:
+- unary: an identifier, `[A-Za-z_][A-Za-z0-9_]*`;
+- keyword: one or more `identifier:` parts with nothing between them;
+- binary: one token of binary-selector characters
+  (`beamtalk_class_builder:is_binary_selector_char/1`), or `=:=`.
+""".
+-spec is_valid_rename_selector(atom() | binary()) -> boolean().
+is_valid_rename_selector(Selector) when is_atom(Selector) ->
+    is_valid_rename_selector(atom_to_binary(Selector, utf8));
+is_valid_rename_selector(<<"=:=">>) ->
+    true;
+is_valid_rename_selector(<<First, _/binary>> = Selector) ->
+    case beamtalk_class_builder:is_binary_selector_char(First) of
+        true ->
+            lists:all(
+                fun beamtalk_class_builder:is_binary_selector_char/1, binary_to_list(Selector)
+            ) andalso lexes_as_one_binary_selector(Selector);
+        false ->
+            re:run(
+                Selector,
+                <<"^(?:[A-Za-z_][A-Za-z0-9_]*|(?:[A-Za-z_][A-Za-z0-9_]*:)+)\\z">>,
+                [{capture, none}]
+            ) =:= match
+    end;
+is_valid_rename_selector(_) ->
+    false.
+
+%% A run of binary-selector characters lexes as one binary selector unless it
+%% starts with a token the lexer reads first: a comment (`//`, `/*`), `<<`,
+%% `=>`, or one of `=/=`, `->`, `>>`, which are a selector only on their own.
+-spec lexes_as_one_binary_selector(binary()) -> boolean().
+lexes_as_one_binary_selector(<<"//", _/binary>>) -> false;
+lexes_as_one_binary_selector(<<"/*", _/binary>>) -> false;
+lexes_as_one_binary_selector(<<"<<", _/binary>>) -> false;
+lexes_as_one_binary_selector(<<"=>", _/binary>>) -> false;
+lexes_as_one_binary_selector(<<"=/=", Rest/binary>>) -> Rest =:= <<>>;
+lexes_as_one_binary_selector(<<"->", Rest/binary>>) -> Rest =:= <<>>;
+lexes_as_one_binary_selector(<<">>", Rest/binary>>) -> Rest =:= <<>>;
+lexes_as_one_binary_selector(_) -> true.
 
 -spec invalid_selector_error(atom(), binary()) -> #beamtalk_error{}.
 invalid_selector_error(ClassName, Message) ->

@@ -45,7 +45,6 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
-    validate_selector/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
@@ -479,17 +478,6 @@ resolve_class_span(Source, ClassName) ->
     beamtalk_compiler_server:resolve_class_span(Source, ClassName).
 
 -doc """
-Check that `Selector' is a rename's new selector (BT-5728), by the rule the
-selector resolvers refuse by (`validate_selector_input' plus "lexes as one
-selector"). The workspace `rename-method' op asks before it turns the
-selector into an atom. Returns `ok', `{error, invalid_selector, Message}', or
-`{error, Reason, Message}' when the compiler cannot be reached.
-""".
--spec validate_selector(atom() | binary()) -> ok | {error, atom(), binary()}.
-validate_selector(Selector) ->
-    beamtalk_compiler_server:validate_selector(Selector).
-
--doc """
 Resolve the exact byte span(s) of every self/super-directed send of
 `OldSelector' within `MethodSource' (ADR 0114).
 
@@ -512,7 +500,7 @@ or a match's keyword arity mismatched `NewSelector''s (see
 `find_selector_send_spans' doc for the full "why not regex" rationale).
 
 Returns `{error, invalid_selector, Message}' when `NewSelector' is not a
-selector (`validate_selector/1''s rule, BT-5728): it would be spliced into
+selector (`beamtalk_core::method_source_walker::validate_rename_selector', BT-5728): it would be spliced into
 source as the replacement text. Transport failures return
 `{error, port_error | noproc | timeout, Message}'.
 """.
@@ -543,7 +531,7 @@ differ in keyword arity — never a panic). Resolution failures
 failures (`port_error' / `noproc' / `timeout') both return
 `{error, Reason, Message}', mirroring `resolve_method_span/4' exactly.
 `{error, invalid_selector, Message}' means `NewSelector' is not a selector
-(`validate_selector/1''s rule, BT-5728), checked before anything resolves.
+(`beamtalk_core::method_source_walker::validate_rename_selector', BT-5728), checked before anything resolves.
 """.
 -spec find_definition_selector_spans(
     binary(), atom() | binary(), atom() | binary(), atom() | binary(), instance | class

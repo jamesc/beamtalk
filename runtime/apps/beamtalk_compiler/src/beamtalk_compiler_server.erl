@@ -60,7 +60,6 @@ to avoid temp files on disk.
     find_announce_sites_in_source/1,
     resolve_method_span/4,
     resolve_class_span/2,
-    validate_selector/1,
     categorize_methods/2,
     class_state_field_defaults/2,
     reindent_method_source/2,
@@ -102,7 +101,6 @@ to avoid temp files on disk.
     {find_announce_sites_in_source, 2},
     {resolve_method_span, 5},
     {resolve_class_span, 3},
-    {validate_selector, 2},
     {find_selector_send_spans, 4},
     {find_definition_selector_spans, 6},
     {categorize_methods, 3},
@@ -641,20 +639,6 @@ the bytes currently occupying it. Resolution failures return
 resolve_class_span(Source, ClassName) ->
     safe_call(
         {port_call, resolve_class_span, [Source, ClassName]},
-        ?CALL_TIMEOUT_MS,
-        ?SPAN_DOWN,
-        ?SPAN_TIMEOUT
-    ).
-
--doc """
-Check that `Selector' is a rename's new selector (BT-5728) — see
-`beamtalk_compiler_port:validate_selector/2'. Returns `ok' or
-`{error, Reason, Message}'.
-""".
--spec validate_selector(atom() | binary()) -> ok | {error, atom(), binary()}.
-validate_selector(Selector) ->
-    safe_call(
-        {port_call, validate_selector, [Selector]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

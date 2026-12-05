@@ -43,7 +43,7 @@ sources() ->
     ].
 
 fixture_classes() ->
-    ['Bt5728Gadget', 'Bt5728Gizmo', 'Bt5728Doodad', 'Bt5728Thing'].
+    ['Bt5728Gadget', 'Bt5728Gizmo', 'Bt5728Doodad', 'Bt5728Thing', 'Bt5803Dyn'].
 
 setup() ->
     ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
@@ -109,6 +109,8 @@ refactor_ops_test_() ->
             fun rename_class_refuses_bad_name/0},
         {"a refused new selector or class name creates no atom",
             fun refused_new_name_creates_no_atom/0},
+        {"a class with no source refuses a bad new name or selector",
+            fun sourceless_class_refuses_bad_names/0},
         {"rename-method renames the selector", fun rename_method_renames/0},
         {"rename-method of a missing selector is selector_not_found",
             fun rename_method_missing_selector/0},
@@ -311,6 +313,39 @@ refused_new_name_creates_no_atom() ->
      || Bad <- [BadName | BadSelectors]
     ],
     ?assert(includes('Bt5728Gadget', shout)).
+
+%% BT-5803: a ClassBuilder class has no source to recompile, so the new name
+%% is refused only by its check: `invalid_argument`, before anything changes,
+%% from the op and from the primitive the op calls.
+sourceless_class_refuses_bad_names() ->
+    {ok, Pid} = beamtalk_class_builder:register(#{
+        className => 'Bt5803Dyn',
+        superclassRef => 'Object',
+        fieldSpecs => #{},
+        methodSpecs => #{bump => fun(Self, _Args, State) -> {reply, 1, State, Self} end}
+    }),
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"rename-class">>, #{<<"class">> => <<"Bt5803Dyn">>, <<"new_name">> => Bad}),
+            Bad
+        )
+     || Bad <- [<<"Bt5803 Bad">>, <<"bt5803lower">>]
+    ],
+    [
+        ?assertMatch(
+            {error, #beamtalk_error{kind = invalid_argument}},
+            request(<<"rename-method">>, #{
+                <<"class">> => <<"Bt5803Dyn">>,
+                <<"selector">> => <<"bump">>,
+                <<"new_selector">> => Bad
+            }),
+            Bad
+        )
+     || Bad <- [<<"bump bar">>, <<"a:b">>]
+    ],
+    ?assertEqual(Pid, beamtalk_class_registry:whereis_class('Bt5803Dyn')),
+    ?assert(includes('Bt5803Dyn', bump)).
 
 rename_method_renames() ->
     ?assertEqual(
