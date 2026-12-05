@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5778: a string literal that holds class source can be typed line by
+// line. While the input read as written leaves the string open, a column-1
+// definition line (`Object subclass: Foo`) does not cut it off: the REPL
+// waits for the closing quote instead of submitting the input with a
+// "not closed before the definition" error. Each line below is one
+// continuation line (the harness trims the indentation, as the REPL does).
+
+s := "doc
+Object subclass: Foo
+  bar => 1
+"
+// => _
+
+s size
+// => 34
+
+(s lines) at: 2
+// => "Object subclass: Foo"
+
+t := "x
+Protocol define: P
+  greet -> String
+"
+// => _
+
+t size
+// => 37

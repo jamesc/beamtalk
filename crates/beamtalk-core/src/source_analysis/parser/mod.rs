@@ -335,7 +335,10 @@ fn drop_cascaded_errors(diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
 /// It returns `false` (incomplete) when:
 ///
 /// - Delimiters are unclosed: `[`, `(`, `{`, `#{`, `#(`, `#[`
-/// - A string is unterminated
+/// - A string is unterminated, including one the lexer stopped at a
+///   column-1 definition line (`Object subclass: Foo`) because the input,
+///   read as written, leaves a string open at its end: a later closing `"`
+///   closes it (BT-5778)
 /// - The last token is a keyword (`at:`), binary operator (`+`), assignment
 ///   (`:=`), cascade (`;`), return (`^`), or pipeline (`|>`) — all of which
 ///   expect a following expression
@@ -570,11 +573,15 @@ pub fn needs_blank_line_to_complete(source: &str) -> bool {
 /// (e.g., "single-quoted strings are no longer supported..."). An
 /// unterminated string is also reported as a sentence
 /// (`unterminated string literal starting at ...`, BT-5182) but more input
-/// can close it, so it is not complete. Other incomplete-input errors carry
+/// can close it, so it is not complete; nor is a string stopped at a
+/// definition header (`string literal starting at ... is not closed before
+/// the definition on line M`, BT-5778). Other incomplete-input errors carry
 /// the raw source text (e.g., `$` at end of input), which starts with a
 /// delimiter character.
 fn is_diagnostic_error(msg: &str) -> bool {
-    super::lexer::is_message_error(msg) && !super::lexer::is_unterminated_error(msg)
+    super::lexer::is_message_error(msg)
+        && !super::lexer::is_unterminated_error(msg)
+        && !super::lexer::is_header_stopped_string_error(msg)
 }
 
 /// The semantic category of a diagnostic, used by `@expect` for suppression.

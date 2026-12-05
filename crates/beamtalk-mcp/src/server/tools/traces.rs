@@ -37,7 +37,7 @@ impl BeamtalkMcp {
 
     /// Snapshot the live supervision tree (ADR 0092).
     #[tool(
-        description = "Snapshot the live OTP supervision tree as a flat list of node records (pid, registeredName, kind, class, childCount, isSupervisor, parentPid for adjacency). scope=\"default\" (the safe view: workspace tree, runtime plumbing filtered) or scope=\"system\" (everything, incl. runtime internals — privileged). Defaults to \"default\".",
+        description = "Snapshot the live OTP supervision tree as {nodes, truncated}: a flat list of node records, capped by the server (pid, registeredName, kind, class, childCount, isSupervisor, parentPid for adjacency), and whether the tree had more. scope=\"default\" (the safe view: workspace tree, runtime plumbing filtered) or scope=\"system\" (everything, incl. runtime internals — privileged). Defaults to \"default\".",
         annotations(read_only_hint = true)
     )]
     pub(crate) async fn supervision_tree(
@@ -65,8 +65,9 @@ impl BeamtalkMcp {
             )));
         }
 
-        // The serialised tree (`asDictionaries`) as a JSON list of node
-        // records, e.g. `[{"pid": "<0.200.0>", "kind": ...}, ...]`.
+        // The serialised tree (`asDictionariesUpTo:`): the node records up
+        // to the server's cap and whether it cut (BT-5821), e.g.
+        // `{"nodes": [{"pid": "<0.200.0>", "kind": ...}], "truncated": false}`.
         let value = response.value.unwrap_or(serde_json::Value::Null);
 
         timer.ok_text(pretty_json(&value))

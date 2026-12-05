@@ -187,8 +187,23 @@ typed Value subclass: SupervisionTree
   /// ProcessNavigation default tree asDictionaries
   /// // => #(#{#pid => "<0.200.0>", #kind => #beamtalkSupervisor, ...}, ...)
   /// ```
-  asDictionaries -> List(Dictionary) =>
-    self nodes
+  asDictionaries -> List(Dictionary) => self asDictionariesUpTo: self size
+
+  /// `asDictionaries` for at most the first `limit` nodes (`limit` is a
+  /// non-negative Integer). Only the kept rows are built, so a caller that caps
+  /// its reply (the `process-tree` operation) builds at most `limit` rows,
+  /// whatever the size of the snapshot. Compare `self size` with `limit` to
+  /// tell whether it cut.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ProcessNavigation system tree asDictionariesUpTo: 2
+  /// // => #(#{#pid => "<0.200.0>", ...}, #{#pid => "<0.201.0>", ...})
+  /// ```
+  asDictionariesUpTo: limit :: Integer -> List(Dictionary) =>
+    // A row reads only a node's own fields, so the nodes need no sibling
+    // enrichment (`nodes`), which would visit the whole snapshot.
+    (self flatNodes take: limit)
       collect: [:n |
         #{
           #pid => (n pid isNil ifTrue: [nil] ifFalse: [n pid asString]),

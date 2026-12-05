@@ -296,7 +296,7 @@ impl Highlighter for ReplHelper {
         if !color::is_enabled() {
             return Cow::Borrowed(prompt);
         }
-        if prompt == "..> " {
+        if prompt == super::CONTINUATION_PROMPT || prompt == super::STRING_CONTINUATION_PROMPT {
             Cow::Owned(format!("{}{}{}", color::YELLOW, prompt, color::RESET))
         } else {
             Cow::Owned(format!("{}{}{}", color::GREEN, prompt, color::RESET))
@@ -828,6 +828,8 @@ mod tests {
         let result = helper.highlight_prompt("..> ", true);
         assert!(result.contains(color::YELLOW));
         assert!(result.contains("..> "));
+        let result = helper.highlight_prompt(super::super::STRING_CONTINUATION_PROMPT, true);
+        assert!(result.contains(color::YELLOW));
     }
 
     #[test]
