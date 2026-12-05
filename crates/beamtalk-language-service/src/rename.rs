@@ -825,58 +825,49 @@ fn whole_word_offset(text: &str, name: &str) -> Option<usize> {
     found
 }
 
-/// The new selector must have the same shape and arity as the old one.
+/// The new selector must be a selector (the shared rule,
+/// `validate_rename_selector`) of the same shape and arity as the old one.
 fn validate_new_selector(old: &str, new: &str) -> Result<(), RenameRefusal> {
     if new == old {
         return Err(RenameRefusal::new(format!(
             "The new name is the same as the old one (#{old})."
         )));
     }
-    let ident = |s: &str| {
-        let mut cs = s.chars();
-        cs.next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-            && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    };
+    // Whether `new` is a selector at all is the rule the definition-site
+    // resolver refuses by, so ask it first and refuse with a clear message
+    // rather than at the resolver (BT-5728). It is the only selector grammar
+    // here: the shape checks below compare a valid selector's kind, so `=:=`
+    // is a binary selector like `+` (BT-5819).
+    beamtalk_core::method_source_walker::validate_rename_selector(new)
+        .map_err(|why| RenameRefusal::new(format!("Cannot rename #{old}: {why}.")))?;
     let bad = |why: &str| {
         Err(RenameRefusal::new(format!(
             "'{new}' is not a valid replacement for #{old}: {why}."
         )))
     };
-    if old.contains(':') {
-        let parts: Vec<&str> = new.split_inclusive(':').collect();
-        let well_formed = new.ends_with(':')
-            && parts
-                .iter()
-                .all(|p| p.ends_with(':') && ident(&p[..p.len() - 1]));
-        if !well_formed {
+    // `=:=` holds a `:` but is binary: a keyword selector ends with one.
+    let is_keyword = |s: &str| s.ends_with(':');
+    let is_unary = |s: &str| {
+        s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && !is_keyword(s)
+    };
+    if is_keyword(old) {
+        if !is_keyword(new) {
             return bad("a keyword selector needs parts like `name:`");
         }
-        if parts.len() != old.matches(':').count() {
+        if new.matches(':').count() != old.matches(':').count() {
             return bad("it must keep the same number of keyword parts");
         }
-    } else if old
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-    {
-        if !ident(new) {
+    } else if is_unary(old) {
+        if !is_unary(new) {
             return bad("a unary selector must be a plain identifier");
         }
-    } else if new.is_empty()
-        || !new
-            .chars()
-            .all(beamtalk_core::source_analysis::is_binary_selector_char)
-    {
+    } else if is_keyword(new) || is_unary(new) {
         return bad("a binary selector must be made of operator characters");
     }
-    // The checks above keep the old selector's shape and arity. Whether `new`
-    // is a selector at all is the rule the definition-site resolver refuses
-    // by (`=>` is made of operator characters but lexes as `=>`), so ask it
-    // here and refuse with a clear message rather than at the resolver
-    // (BT-5728).
-    beamtalk_core::method_source_walker::validate_rename_selector(new)
-        .map_err(|why| RenameRefusal::new(format!("Cannot rename #{old}: {why}.")))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -889,6 +880,20 @@ mod tests {
         assert!(validate_new_selector("<", "<=").is_ok());
         assert!(validate_new_selector("+", ">>").is_ok());
         assert!(validate_new_selector("+", "=>").is_err());
+        assert!(validate_new_selector("greet", "a:b").is_err());
+        assert!(validate_new_selector("at:", "a:b:").is_err());
+        assert!(validate_new_selector("at:", "x:").is_ok());
+        assert!(validate_new_selector("greet", "+").is_err());
+        assert!(validate_new_selector("+", "greet").is_err());
+    }
+
+    /// BT-5819: the only selector grammar is the shared one, so a binary
+    /// selector the lexer builds from a non-operator character (`=:=`, ADR
+    /// 0002) is a valid replacement for another binary selector.
+    #[test]
+    fn validate_new_selector_accepts_strict_equality() {
+        assert!(validate_new_selector("=", "=:=").is_ok());
+        assert!(validate_new_selector("=:=", "==").is_ok());
     }
 
     #[test]
