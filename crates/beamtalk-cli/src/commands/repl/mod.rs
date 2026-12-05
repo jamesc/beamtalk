@@ -773,7 +773,8 @@ fn prompt_for(line_buffer: &[String]) -> &'static str {
 }
 
 /// Add the typed `line` to the entry's lines: trimmed, except for whitespace
-/// inside an open string literal (BT-5836, [`entry_line`]).
+/// inside an open string literal (BT-5836) and the character of a trailing
+/// `$ ` literal (BT-5846); see [`entry_line`].
 fn add_entry_line(line_buffer: &mut Vec<String>, line: &str) {
     let line = entry_line(&line_buffer.join("\n"), line).to_string();
     line_buffer.push(line);

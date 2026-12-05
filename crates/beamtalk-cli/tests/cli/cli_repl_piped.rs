@@ -324,8 +324,8 @@ fn piped_string_holding_class_source_waits_for_its_closing_quote_bt_5778() {
 }
 
 /// A space character literal at the end of a line (`c := $ `) binds the
-/// space, whether typed (Enter as uat's Windows driver sends it) or pasted
-/// (`\n` line ends). Trimming the line used to leave a bare `$`, so the REPL
+/// space, whether typed (Enter as `\r\n` or `\r`, see `LINE_ENDS`) or
+/// pasted (`\n` line ends). Trimming the line used to leave a bare `$`, so the REPL
 /// waited for another line and bound the newline instead (BT-5846).
 #[test]
 #[cfg_attr(
@@ -333,10 +333,9 @@ fn piped_string_holding_class_source_waits_for_its_closing_quote_bt_5778() {
     ignore = "requires beamtalk binary and erlang runtime (boots a live workspace, slow)"
 )]
 fn piped_trailing_space_character_literal_is_a_space_bt_5846() {
-    for (how, end) in [
-        ("typed, Enter as \\r", "\r"),
-        ("pasted, \\n line ends", "\n"),
-    ] {
+    let pasted = [("\\n (pasted)", "\n")];
+    for (name, end) in LINE_ENDS.iter().chain(&pasted) {
+        let how = format!("Enter as {name}");
         let out = run_piped_repl(format!("c := $ {end}c =:= (Character value: 32){end}"));
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
