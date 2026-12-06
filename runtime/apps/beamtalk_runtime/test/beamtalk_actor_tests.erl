@@ -4538,8 +4538,8 @@ actor_wire_delegates_exported_test() ->
         {started_at_from_dictionary, 1},
         {pid_class_candidates, 1},
         {pid_class_name, 1},
-        {remote_spawn_target, 2},
-        {remote_spawn_with_target, 3},
+        {remote_spawn_target, 3},
+        {remote_spawn_with_target, 4},
         {remote_named_target, 2},
         {'allRegistered', 1},
         {unregister, 1}

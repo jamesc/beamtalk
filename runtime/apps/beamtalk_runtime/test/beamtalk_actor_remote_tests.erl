@@ -159,18 +159,18 @@ remote_all_registered_node_down_test() ->
 remote_spawn_target_unknown_class_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found, class = 'BtNoSuchRemoteClass'}},
-        beamtalk_actor_remote:remote_spawn_target('BtNoSuchRemoteClass', undefined)
+        beamtalk_actor_remote:remote_spawn_target('BtNoSuchRemoteClass', undefined, undefined)
     ),
     %% The class is resolved before the name is considered.
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found}},
-        beamtalk_actor_remote:remote_spawn_target('BtNoSuchRemoteClass', worker)
+        beamtalk_actor_remote:remote_spawn_target('BtNoSuchRemoteClass', worker, undefined)
     ).
 
 remote_spawn_with_target_unknown_class_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found, class = 'BtNoSuchRemoteClass'}},
-        beamtalk_actor_remote:remote_spawn_with_target('BtNoSuchRemoteClass', undefined, #{a => 1})
+        beamtalk_actor_remote:remote_spawn_with_target('BtNoSuchRemoteClass', undefined, #{a => 1}, undefined)
     ).
 
 remote_spawn_with_target_undecodable_args_test() ->
@@ -179,7 +179,7 @@ remote_spawn_with_target_undecodable_args_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found, class = 'BtNoSuchArgClass'}},
         beamtalk_actor_remote:remote_spawn_with_target(
-            'BtNoSuchRemoteClass', undefined, {'$beamtalk_class_ref', 'BtNoSuchArgClass'}
+            'BtNoSuchRemoteClass', undefined, {'$beamtalk_class_ref', 'BtNoSuchArgClass'}, undefined
         )
     ).
 
