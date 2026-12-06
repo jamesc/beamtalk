@@ -99,10 +99,10 @@ typed Server subclass: TranscriptStream
     [rest isEmpty]
       whileFalse: [
         step := rest dequeue
-        items := items add: (step at: 1)
+        items := items addFirst: (step at: 1)
         rest := step at: 2
       ]
-    items
+    items reversed
 
   /// Clear the transcript buffer.
   ///
@@ -128,7 +128,7 @@ typed Server subclass: TranscriptStream
 
   /// Buffer `text` (dropping the oldest entry at capacity) and push it to
   /// every subscriber.
-  write: text :: String -> Nil =>
+  internal write: text :: String -> Nil =>
     self.buffer := self.buffer enqueue: text
     self.bufferSize := self.bufferSize + 1
     self.bufferSize > self.maxBuffer

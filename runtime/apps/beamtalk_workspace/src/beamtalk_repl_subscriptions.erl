@@ -114,8 +114,6 @@ membership read and never builds or sends an event (see `beamtalk_object_watch`)
 * ADR 0017 Phase 3 (Browser Connectivity).
 """.
 
--include_lib("beamtalk_runtime/include/beamtalk.hrl").
-
 -export([
     streams/0,
     subscribe/1,
@@ -131,10 +129,6 @@ membership read and never builds or sends an event (see `beamtalk_object_watch`)
     subscribe_logs/1,
     unsubscribe_logs/0
 ]).
-
-%% The Transcript stream stays bespoke (line-rate, ADR 0093 §5) — the facade owns
-%% the cast so clients address it by its `stream()` name only.
--define(TRANSCRIPT_REF, 'Transcript').
 
 %% Inert handler term registered for every workspace push-stream subscriber on the
 %% SystemAnnouncer bus. `beamtalk_announcements` recognises it as a
@@ -340,17 +334,11 @@ transcript_unsubscribe(Pid) ->
 
 -spec transcript_send(atom(), pid()) -> ok.
 transcript_send(Selector, Pid) ->
-    %% Best effort, as the old cast was: the stream must be the workspace's
-    %% TranscriptStream (not a user actor registered as `#Transcript`), and a
-    %% stream that is down or slow must not crash the subscribing handler.
+    %% Fire-and-forget, as the old cast was: a handler connecting during an
+    %% output burst must not wait behind the stream's mailbox. The stream must
+    %% be the workspace's TranscriptStream (not a user actor registered as
+    %% `#Transcript`); a stream that is down is a no-op.
     case beamtalk_transcript_facade:stream() of
-        {ok, Stream} ->
-            try beamtalk_actor:sync_send(Stream, Selector, [Pid]) of
-                _ -> ok
-            catch
-                exit:_ -> ok;
-                error:#{error := #beamtalk_error{}} -> ok
-            end;
-        none ->
-            ok
+        {ok, Stream} -> beamtalk_actor:cast_send(Stream, Selector, [Pid]);
+        none -> ok
     end.
