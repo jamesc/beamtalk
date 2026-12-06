@@ -727,3 +727,22 @@ writeLine_type_error_test() ->
     gen_server:call(Pid, {close, []}),
     Collector ! stop,
     gen_server:stop(Pid).
+
+%% BT-5857: a bare 2-tuple call after an authored 3-tuple call runs with no
+%% author. Fails without the clear at the top of handle_call/3.
+call_without_context_drops_session_author_test() ->
+    State = #{exit_code => 3},
+    try
+        {reply, 3, _} =
+            beamtalk_reactive_subprocess:handle_call(
+                {exitCode, [], #{author => <<"alice">>}}, self(), State
+            ),
+        ?assertEqual(
+            {<<"alice">>, human}, beamtalk_refactor_support:current_author_context()
+        ),
+        {reply, 3, _} =
+            beamtalk_reactive_subprocess:handle_call({exitCode, []}, self(), State),
+        ?assertEqual({<<"repl">>, human}, beamtalk_refactor_support:current_author_context())
+    after
+        ok = beamtalk_actor:clear_propagated_author()
+    end.
