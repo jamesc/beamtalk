@@ -459,7 +459,10 @@ singleton_specs_have_local_registration_test() ->
     lists:foreach(
         fun(Id) ->
             [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == Id],
-            {_Mod, start_link, [{local, _Name} | _Args]} = maps:get(start, Spec),
+            %% BT-5862: a Beamtalk actor child is started by the awaited, named
+            %% `start_actor_child/3`; the registration is its `{local, Name}` arg.
+            {beamtalk_supervisor, start_actor_child, [_Mod, _Args, {local, _Name}]} =
+                maps:get(start, Spec),
             ok
         end,
         SingletonIds
