@@ -2557,15 +2557,19 @@ test-runtime: build-stdlib
     fi
     echo "✅ Runtime tests complete"
 
-# `ForEach-Object { "$_" }` turns each stderr line (a PowerShell ErrorRecord
-# under `2>&1`) back into its plain text, so rebar3's compiler warnings print
-# as themselves rather than as NativeCommandError blocks (BT-4775).
+# `"$_"` turns each stderr line (a PowerShell ErrorRecord under `2>&1`) back
+# into its plain text, so rebar3's compiler warnings print as themselves rather
+# than as NativeCommandError blocks (BT-4775). Each line is printed as it
+# arrives (`Write-Host`) and kept for the failure summary: capturing the whole
+# run first left a job cancelled at its timeout with no output at all, and
+# `BEAMTALK_EUNIT_PROGRESS` (beamtalk_eunit_progress) prints each module and,
+# past a minute, the stuck test, so a hang names itself (BT-5865).
 [windows]
 [working-directory: 'runtime']
 test-runtime: build-stdlib
     @echo "🧪 Running Erlang runtime unit tests..."
-    @if (-not $env:ERL_EPMD_PORT) { $env:ERL_EPMD_PORT = "{{test_epmd_port}}" }; $ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
-    @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $output = rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { "$_" } | Out-String; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { Write-Output $output; $output | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode } else { ($output -split "`n") | Select-Object -Last 3 }
+    @if (-not $env:ERL_EPMD_PORT) { $env:ERL_EPMD_PORT = "{{test_epmd_port}}" }; $ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $env:BEAMTALK_EUNIT_PROGRESS = "1"; $lines = [System.Collections.Generic.List[string]]::new(); rebar3 eunit '--cover=false' 2>&1 | ForEach-Object { $l = "$_"; $lines.Add($l); Write-Host $l }; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { ($lines -join "`n") | bash ../scripts/ci/eunit-failure-summary.sh "EUnit runtime+workspace+compiler"; exit $exitCode }
+    @$ErrorActionPreference = 'Continue'; $env:BEAMTALK_NO_FILE_LOG = "1"; $env:BEAMTALK_NO_FOREGROUND_PRUNE = "1"; $env:BEAMTALK_EUNIT_PROGRESS = "1"; $lines = [System.Collections.Generic.List[string]]::new(); rebar3 eunit '--cover=false' '--dir=apps/beamtalk_stdlib/test' 2>&1 | ForEach-Object { $l = "$_"; $lines.Add($l); Write-Host $l }; $exitCode = $LASTEXITCODE; if ($exitCode -ne 0) { ($lines -join "`n") | bash ../scripts/ci/eunit-failure-summary.sh "EUnit stdlib"; exit $exitCode }
     @echo "✅ Runtime tests complete"
 
 # The EUnit modules for path confinement and git ops on the project root
