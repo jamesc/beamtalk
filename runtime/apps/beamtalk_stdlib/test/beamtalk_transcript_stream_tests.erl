@@ -49,6 +49,12 @@ stream_suite_test_() ->
     {setup, fun() -> ok = beamtalk_test_boot:boot_transcript_stream() end, fun(_) -> ok end, [
         fun show_writes_to_buffer/0,
         fun show_converts_non_strings/0,
+        fun show_invalid_charlist/0,
+        fun show_incomplete_charlist/0,
+        fun show_mixed_list/0,
+        fun show_non_utf8_binary/0,
+        fun show_truncated_utf8_binary/0,
+        fun show_valid_utf8_binary_unchanged/0,
         fun cr_writes_newline/0,
         fun recent_empty/0,
         fun clear_empties_buffer/0,
@@ -77,6 +83,69 @@ show_converts_non_strings() ->
     show(Pid, hello),
     ?assertEqual([str(<<"42">>), str(<<"hello">>)], recent(Pid)),
     stop(Pid).
+
+%% BT-5867: odd `show:` inputs (restored from the pre-actor suite). The entry
+%% in `recent` and the bytes a subscriber receives must both be valid UTF-8, and
+%% must not crash the stream. Returns the (string) entry.
+show_odd(Value) ->
+    Pid = start(10),
+    call(Pid, 'subscribe:', [self()]),
+    show(Pid, Value),
+    [{beamtalk_string, Entry}] = recent(Pid),
+    ?assertEqual(Entry, unicode:characters_to_binary(Entry)),
+    Pushed =
+        receive
+            {transcript_output, Bin} -> Bin
+        after 500 -> error(no_transcript_output)
+        end,
+    ?assertEqual(Entry, Pushed),
+    ?assertEqual(Pushed, unicode:characters_to_binary(Pushed)),
+    %% The stream is still alive and serving requests.
+    ?assertEqual([str(Entry)], recent(Pid)),
+    stop(Pid),
+    flush_transcript(),
+    Entry.
+
+%% What `value displayString` gives through the Beamtalk send protocol, which
+%% is what `show:` writes.
+display_string(Value) ->
+    case beamtalk_primitive:send(Value, displayString, []) of
+        {beamtalk_string, Bin} -> Bin;
+        Bin when is_binary(Bin) -> Bin
+    end.
+
+show_invalid_charlist() ->
+    %% Code points above 0x10FFFF are not a Unicode charlist.
+    Entry = show_odd([16#110000, 16#FFFFFF]),
+    ?assertEqual(display_string([16#110000, 16#FFFFFF]), Entry).
+
+show_incomplete_charlist() ->
+    %% A lone high surrogate is not a valid code point.
+    Entry = show_odd([65, 66, 16#D800]),
+    ?assertEqual(display_string([65, 66, 16#D800]), Entry).
+
+show_mixed_list() ->
+    Value = [1, two, <<"three">>],
+    Entry = show_odd(Value),
+    ?assertEqual(display_string(Value), Entry).
+
+show_non_utf8_binary() ->
+    Entry = show_odd(<<255, 254, 0, 1>>),
+    %% Never the raw invalid bytes.
+    ?assertNotEqual(<<255, 254, 0, 1>>, Entry).
+
+show_truncated_utf8_binary() ->
+    Entry = show_odd(<<16#E0, 16#A0>>),
+    ?assertNotEqual(<<16#E0, 16#A0>>, Entry).
+
+%% A raw (untagged) binary is shown the way `displayString` renders it: valid
+%% UTF-8 bytes pass through intact inside the quoting. (The pre-actor stream
+%% wrote them with no quotes; BT-5867 accepts the `displayString` form.)
+show_valid_utf8_binary_unchanged() ->
+    Valid = <<"Hello, 世界!"/utf8>>,
+    Entry = show_odd(Valid),
+    ?assertEqual(display_string(Valid), Entry),
+    ?assertNotEqual(nomatch, binary:match(Entry, Valid)).
 
 cr_writes_newline() ->
     Pid = start(10),
