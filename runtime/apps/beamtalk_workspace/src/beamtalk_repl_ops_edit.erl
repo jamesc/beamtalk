@@ -576,11 +576,11 @@ restore_key(Key, Value) ->
 %% The audit author: explicit `author` / `author_kind` params, else whatever
 %% the calling process is stamped with. Every op that records a ChangeLog entry
 %% (`save-method`, `save-class` and the four refactor ops) reads the
-%% client-supplied author here and nowhere else, so the
-%% bound lives here (BT-5728): an absent, JSON `null` or empty `author` is the
-%% caller's own (an absent or `null` `author_kind` likewise);
-%% a String longer than 256 bytes (`beamtalk_refactor_support:bound_author/1`) is cut to at most that many bytes on
-%% a character boundary (the save still happens, under the bounded name);
+%% client-supplied author here and nowhere else. An absent, JSON `null` or
+%% empty `author` is the caller's own (an absent or `null` `author_kind`
+%% likewise); a String longer than 256 bytes is cut to at most that many bytes
+%% on a character boundary by `beamtalk_refactor_support:bound_author/1`, where
+%% the bound lives (BT-5728; the save still happens, under the bounded name);
 %% anything that is not a UTF-8 String is refused, as a bad `author_kind` is.
 -spec author(binary(), map()) -> {ok, {binary(), human | agent}} | {error, #beamtalk_error{}}.
 author(Op, Params) ->
