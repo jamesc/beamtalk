@@ -642,3 +642,35 @@ validate_config_beamtalk_array_coercion_test() ->
     Line = gen_server:call(Pid, {readLine, []}, 5000),
     ?assertEqual({beamtalk_string, <<"hello">>}, Line),
     gen_server:stop(Pid).
+
+%% BT-5860: a bare 2-tuple call and a port/timeout message after an authored
+%% 3-tuple call run with no author. Fail without the clears in handle_call/3
+%% and handle_info/2.
+call_without_context_drops_session_author_test() ->
+    State = #{exit_code => 3},
+    try
+        {reply, 3, _} =
+            beamtalk_subprocess:handle_call(
+                {exitCode, [], #{author => <<"alice">>}}, self(), State
+            ),
+        ?assertEqual(
+            {<<"alice">>, human}, beamtalk_refactor_support:current_author_context()
+        ),
+        {reply, 3, _} = beamtalk_subprocess:handle_call({exitCode, []}, self(), State),
+        ?assertEqual({<<"repl">>, human}, beamtalk_refactor_support:current_author_context())
+    after
+        ok = beamtalk_actor:clear_propagated_author()
+    end.
+
+info_drops_session_author_test() ->
+    State = #{},
+    try
+        beamtalk_actor:restore_propagated_ctx(#{author => <<"alice">>}),
+        ?assertEqual(
+            {<<"alice">>, human}, beamtalk_refactor_support:current_author_context()
+        ),
+        {noreply, _} = beamtalk_subprocess:handle_info(some_unexpected_message, State),
+        ?assertEqual({<<"repl">>, human}, beamtalk_refactor_support:current_author_context())
+    after
+        ok = beamtalk_actor:clear_propagated_author()
+    end.

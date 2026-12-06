@@ -746,3 +746,17 @@ call_without_context_drops_session_author_test() ->
     after
         ok = beamtalk_actor:clear_propagated_author()
     end.
+
+%% BT-5860: a port message after an authored call runs with no author. Fails
+%% without the clear at the top of handle_info/2.
+info_drops_session_author_test() ->
+    try
+        beamtalk_actor:restore_propagated_ctx(#{author => <<"alice">>}),
+        ?assertEqual(
+            {<<"alice">>, human}, beamtalk_refactor_support:current_author_context()
+        ),
+        {noreply, _} = beamtalk_reactive_subprocess:handle_info(some_unexpected_message, #{}),
+        ?assertEqual({<<"repl">>, human}, beamtalk_refactor_support:current_author_context())
+    after
+        ok = beamtalk_actor:clear_propagated_author()
+    end.

@@ -186,33 +186,42 @@ config_type_error(Hint) ->
 -doc "Dispatch sync calls.".
 -spec handle_call(term(), term(), map()) ->
     {reply, term(), map()} | {noreply, map()}.
+%% Every call starts without the session author an earlier call carried in, so
+%% a bare 2-tuple call never runs under it (BT-5860); the 3-tuple clause then
+%% restores the author its own context carries.
+handle_call(Msg, From, State) ->
+    ok = beamtalk_actor:clear_propagated_author(),
+    dispatch_call(Msg, From, State).
+
+-spec dispatch_call(term(), term(), map()) ->
+    {reply, term(), map()} | {noreply, map()}.
 %% Strip propagated context from 3-tuple messages (ADR 0069 Phase 2b)
-handle_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
+dispatch_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
     beamtalk_actor:restore_propagated_ctx(PropCtx),
-    handle_call({Selector, Args}, From, State);
-handle_call({'writeLine:', [Data]}, From, State) ->
+    dispatch_call({Selector, Args}, From, State);
+dispatch_call({'writeLine:', [Data]}, From, State) ->
     handle_writeLine(Data, From, State);
-handle_call({readLine, []}, From, State) ->
+dispatch_call({readLine, []}, From, State) ->
     read_line_for(stdout, From, infinity, State);
-handle_call({'readLine:', [Timeout]}, From, State) when is_integer(Timeout), Timeout > 0 ->
+dispatch_call({'readLine:', [Timeout]}, From, State) when is_integer(Timeout), Timeout > 0 ->
     read_line_for(stdout, From, Timeout, State);
-handle_call({readStderrLine, []}, From, State) ->
+dispatch_call({readStderrLine, []}, From, State) ->
     read_line_for(stderr, From, infinity, State);
-handle_call({'readStderrLine:', [Timeout]}, From, State) when is_integer(Timeout), Timeout > 0 ->
+dispatch_call({'readStderrLine:', [Timeout]}, From, State) when is_integer(Timeout), Timeout > 0 ->
     read_line_for(stderr, From, Timeout, State);
-handle_call({lines, []}, _From, State) ->
+dispatch_call({lines, []}, _From, State) ->
     Pid = self(),
     Stream = make_readline_stream(Pid, stdout),
     {reply, Stream, State};
-handle_call({stderrLines, []}, _From, State) ->
+dispatch_call({stderrLines, []}, _From, State) ->
     Pid = self(),
     Stream = make_readline_stream(Pid, stderr),
     {reply, Stream, State};
-handle_call({exitCode, []}, _From, State) ->
+dispatch_call({exitCode, []}, _From, State) ->
     {reply, maps:get(exit_code, State, nil), State};
-handle_call({close, []}, _From, State) ->
+dispatch_call({close, []}, _From, State) ->
     handle_close(State);
-handle_call(Msg, _From, State) ->
+dispatch_call(Msg, _From, State) ->
     ?LOG_WARNING("Unknown call", #{message => Msg, domain => [beamtalk, stdlib]}),
     {reply, {error, unknown_call}, State}.
 
@@ -223,7 +232,12 @@ handle_cast(_Msg, State) ->
 
 -doc "Handle port data, timeouts, and port exit.".
 -spec handle_info(term(), map()) -> {noreply, map()}.
-handle_info({Port, {data, Packet}}, #{port := Port} = State) ->
+handle_info(Msg, State) ->
+    ok = beamtalk_actor:clear_propagated_author(),
+    handle_port_info(Msg, State).
+
+-spec handle_port_info(term(), map()) -> {noreply, map()}.
+handle_port_info({Port, {data, Packet}}, #{port := Port} = State) ->
     case erlang:binary_to_term(Packet, [safe]) of
         {stdout, _ChildId, Data} ->
             buffer_and_maybe_reply(stdout, Data, State);
@@ -277,12 +291,12 @@ handle_info({Port, {data, Packet}}, #{port := Port} = State) ->
         _Other ->
             {noreply, State}
     end;
-handle_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true} = State) ->
+handle_port_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true} = State) ->
     %% Port was already closed cleanly via the {exit} handler.  OTP delivers
     %% {exit_status} even for ports closed by port_close/1, so this is normal
     %% on the happy path — discard without logging.
     {noreply, State};
-handle_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
+handle_port_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
     %% beamtalk_exec binary itself exited unexpectedly — treat all channels as EOF.
     ?LOG_WARNING("Exec port exited unexpectedly", #{domain => [beamtalk, stdlib]}),
     S0 = flush_pending(stdout, fail_pending_writes(State)),
@@ -291,7 +305,7 @@ handle_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
     S2 = maybe_reply_eof(stdout, NewState),
     S3 = maybe_reply_eof(stderr, S2),
     {noreply, S3};
-handle_info({read_timeout, Channel}, State) ->
+handle_port_info({read_timeout, Channel}, State) ->
     WaitKey = {Channel, waiting},
     case maps:get(WaitKey, State, undefined) of
         undefined ->
@@ -303,7 +317,7 @@ handle_info({read_timeout, Channel}, State) ->
         _Other ->
             {noreply, State}
     end;
-handle_info(_Msg, State) ->
+handle_port_info(_Msg, State) ->
     {noreply, State}.
 
 -doc "No-op hot reload — state schema is stable.".
