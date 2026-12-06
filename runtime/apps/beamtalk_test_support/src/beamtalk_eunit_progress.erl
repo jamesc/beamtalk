@@ -118,15 +118,16 @@ stalled(Open, Now, StallMs) ->
              || {Id, #{label := L, started := S}} <- lists:sort(maps:to_list(Open)),
                 Now - S >= StallMs
             ],
-            {Stack, maps:map(
-                fun(Id, E) ->
-                    case lists:member(Id, Due) of
-                        true -> E#{reported := Now};
-                        false -> E
-                    end
-                end,
-                Open
-            )}
+            {Stack,
+                maps:map(
+                    fun(Id, E) ->
+                        case lists:member(Id, Due) of
+                            true -> E#{reported := Now};
+                            false -> E
+                        end
+                    end,
+                    Open
+                )}
     end.
 
 -doc "A one-line description of an EUnit group or test from its listener data.".
