@@ -61,6 +61,9 @@ handler_test_() ->
     ]}.
 
 setup() ->
+    %% The compiled `TranscriptStream` builds its `Queue` state through the class
+    %% registry; each CI shard runs this module alone, so boot the stdlib.
+    ok = beamtalk_test_boot:boot_real_stdlib('Queue'),
     ok = beamtalk_logging_config:install_transcript_handler(),
     %% Other suites may have raised the primary level; notice must pass.
     #{level := OldLevel} = logger:get_primary_config(),
