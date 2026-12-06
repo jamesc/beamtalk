@@ -36,6 +36,37 @@ pub(super) fn mark_value_subclasses(class_metadata: &mut [ClassMeta]) {
     }
 }
 
+/// Promote each class whose superclass chain reaches `Actor` to
+/// `ClassKind::Actor` (BT-5866). The per-file parse sets the kind from the
+/// declared superclass keyword, so a direct `Server subclass:` or
+/// `Supervisor subclass:` parses as `Object`; its chain, which spans files,
+/// reaches `Actor`, matching `ClassHierarchy::resolve_class_kind`. Only
+/// `Object` is promoted; `Actor` itself and Value classes are left alone.
+pub(super) fn mark_actor_subclasses(class_metadata: &mut [ClassMeta]) {
+    let superclass_of: std::collections::HashMap<String, String> = class_metadata
+        .iter()
+        .filter(|m| m.superclass_name != "none")
+        .map(|m| (m.class_name.clone(), m.superclass_name.clone()))
+        .collect();
+    for meta in class_metadata.iter_mut() {
+        if meta.class_kind != beamtalk_core::ast::ClassKind::Object {
+            continue;
+        }
+        let mut current = Some(meta.superclass_name.as_str()).filter(|s| *s != "none");
+        let mut visited = std::collections::HashSet::new();
+        while let Some(name) = current {
+            if !visited.insert(name) {
+                break;
+            }
+            if name == "Actor" {
+                meta.class_kind = beamtalk_core::ast::ClassKind::Actor;
+                break;
+            }
+            current = superclass_of.get(name).map(String::as_str);
+        }
+    }
+}
+
 /// Class modifier flags from class hierarchy analysis.
 ///
 /// Groups the boolean modifiers that describe a class's constraints (sealed,
