@@ -17,7 +17,7 @@ started with a named server reference.
 %%====================================================================
 
 transcript_registered_name_test() ->
-    {ok, Pid} = beamtalk_transcript_stream:start_link({local, 'Transcript'}, 1000),
+    {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 1000}),
     try
         ?assertEqual(Pid, whereis('Transcript'))
     after
@@ -26,7 +26,7 @@ transcript_registered_name_test() ->
 
 transcript_non_named_no_registration_test() ->
     %% Non-named start_link should NOT register a name
-    {ok, Pid} = beamtalk_transcript_stream:start_link(),
+    {ok, Pid} = 'bt@stdlib@transcript_stream':start_link(#{}),
     try
         ?assertEqual(undefined, whereis('Transcript'))
     after
@@ -34,7 +34,7 @@ transcript_non_named_no_registration_test() ->
     end.
 
 transcript_cleanup_on_stop_test() ->
-    {ok, Pid} = beamtalk_transcript_stream:start_link({local, 'Transcript'}, 1000),
+    {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 1000}),
     ?assertEqual(Pid, whereis('Transcript')),
     gen_server:stop(Pid),
     %% Registered name is cleaned up automatically by BEAM when process dies

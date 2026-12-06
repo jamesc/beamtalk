@@ -32,7 +32,7 @@ beamtalk_workspace_sup
   ├─ beamtalk_workspace_shape_recheck_worker % Serialised shape re-check queue (ADR 0105)
   ├─ beamtalk_workspace_findings_store % Reload-induced findings store (ADR 0105)
   │   -- mode => workspace, or mode => release with console => true --
-  ├─ 'Transcript' (beamtalk_transcript_stream) % REPL stream (ADR 0129 §5)
+  ├─ 'Transcript' (TranscriptStream) % REPL stream (ADR 0129 §5)
   ├─ beamtalk_session_sup         % Supervises session shell processes (before repl_server)
   ├─ beamtalk_repl_server         % TCP server (session-per-connection)
   │   -- mode => workspace only --
@@ -603,18 +603,22 @@ changelog_workspace_id(release, _WorkspaceId) -> undefined.
 
 -doc """
 Child spec for the REPL-only `'Transcript'` process: a
-`beamtalk_transcript_stream` registered as `'Transcript'` with a 1000-entry
-buffer.
+`TranscriptStream` (a Beamtalk actor) registered as `'Transcript'` with a
+1000-entry buffer.
 """.
 -spec transcript_child_spec() -> supervisor:child_spec().
 transcript_child_spec() ->
     #{
-        id => beamtalk_transcript_stream,
-        start => {beamtalk_transcript_stream, start_link, [{local, 'Transcript'}, 1000]},
+        id => 'bt@stdlib@transcript_stream',
+        %% The awaited, named start: a refused buffer size fails the start.
+        start =>
+            {beamtalk_supervisor, start_actor_child, [
+                'bt@stdlib@transcript_stream', #{maxBuffer => 1000}, {local, 'Transcript'}
+            ]},
         restart => permanent,
         shutdown => 5000,
         type => worker,
-        modules => [beamtalk_transcript_stream]
+        modules => ['bt@stdlib@transcript_stream']
     }.
 
 %%% File Logging

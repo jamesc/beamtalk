@@ -264,8 +264,8 @@ ws_handler_reaches_push_streams_only_through_the_facade_test() ->
     Direct = [
         <<"beamtalk_ws_log_handler:subscribe">>,
         <<"beamtalk_ws_log_handler:unsubscribe">>,
-        <<"beamtalk_transcript_stream:subscribe">>,
-        <<"beamtalk_transcript_stream:unsubscribe">>,
+        <<"'subscribe:'">>,
+        <<"'unsubscribe:'">>,
         <<"beamtalk_announcements:subscribe">>,
         <<"beamtalk_announcements:system_unsubscribe">>,
         <<"beamtalk_object_watch:subscribe">>,
