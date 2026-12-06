@@ -1752,6 +1752,35 @@ safe_spawn_without_ack_target_falls_back_to_sys_test() ->
     ?assertEqual(no_stray_ack, stray_ack()),
     gen_server:stop(Pid).
 
+take_init_ack_author_test() ->
+    Ref = make_ref(),
+    Held = fun() -> beamtalk_refactor_support:session_author() end,
+    %% `initializing` holds the spawner's author for `initialize` (BT-5856).
+    beamtalk_refactor_support:set_propagated_author(undefined),
+    beamtalk_actor:take_init_ack(#{'$bt_init_ack' => {self(), Ref, <<"alice">>}}, initializing),
+    ?assertEqual(<<"alice">>, Held()),
+    %% `initialized` runs no `initialize`, so it holds nothing.
+    beamtalk_refactor_support:set_propagated_author(undefined),
+    beamtalk_actor:take_init_ack(#{'$bt_init_ack' => {self(), Ref, <<"alice">>}}, initialized),
+    ?assertEqual(undefined, Held()),
+    %% A target with no author holds none.
+    beamtalk_actor:take_init_ack(#{'$bt_init_ack' => {self(), Ref, undefined}}, initializing),
+    ?assertEqual(undefined, Held()),
+    erase('$bt_init_ack'),
+    %% The acks went to this process; leave its mailbox clean.
+    receive
+        {Ref, _} -> ok
+    after 0 -> ok
+    end,
+    receive
+        {Ref, _} -> ok
+    after 0 -> ok
+    end,
+    receive
+        {Ref, _} -> ok
+    after 0 -> ok
+    end.
+
 take_init_ack_test() ->
     Ref = make_ref(),
     Args = #{'$bt_init_ack' => {self(), Ref}, value => 1},

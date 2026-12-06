@@ -200,10 +200,11 @@ decode/encode helpers and the pending-action helpers.
 -define(CALL_FROM_KEY, '$bt_call_from').
 
 %% BT-3992: `?BT_INIT_ACK_KEY` (beamtalk_sentinel_tags.hrl, generated) is the
-%% start-args key carrying the starter's `{StarterPid, AckRef}` initialize-ack
-%% target (see with_init_ack/1 and await_initialize/3), and the process-dictionary
-%% key the actor keeps it under between init/1 and the `initialize` step of
-%% handle_continue/2.
+%% start-args key carrying the starter's `{StarterPid, AckRef, Author}`
+%% initialize-ack target (Author: the spawner's session author or `undefined`,
+%% BT-5856; see with_init_ack/1 and await_initialize/3), and the
+%% process-dictionary key the actor keeps its `{StarterPid, AckRef}` under
+%% between init/1 and the `initialize` step of handle_continue/2.
 
 %% BT-3992: how long a starter waits for `initialize` to finish —
 %% `?BT_INITIALIZE_TIMEOUT` lives in beamtalk.hrl (BT-4033: shared with
@@ -435,7 +436,8 @@ starter where startup stands:
 - `initialized` — no `initialize` step follows; startup is complete.
 - `initializing` — `init/1` returns `{continue, initialize}`; the target is
   kept in the process dictionary until ack_initialized/2 sends the final
-  `{AckRef, initialized}`.
+  `{AckRef, initialized}`, and the spawner's session author (carried in the
+  target, BT-5856) is held for `initialize` and its continuation steps.
 
 The message is sent before `init/1` returns, hence before `proc_lib`'s start
 reply, so the starter finds it as soon as its start call returns. A state
@@ -445,11 +447,20 @@ unchanged and nothing is sent.
 -spec take_init_ack(map(), initializing | initialized) -> map().
 take_init_ack(State, Phase) when is_map(State) ->
     case maps:take(?BT_INIT_ACK_KEY, State) of
-        {{From, AckRef} = Target, State1} when is_pid(From), is_reference(AckRef) ->
+        {{From, AckRef}, State1} when is_pid(From), is_reference(AckRef) ->
+            %% A hand-built target with no author.
+            take_init_ack(State1#{?BT_INIT_ACK_KEY => {From, AckRef, undefined}}, Phase);
+        {{From, AckRef, Author}, State1} when is_pid(From), is_reference(AckRef) ->
             From ! {AckRef, Phase},
             case Phase of
-                initializing -> put(?BT_INIT_ACK_KEY, Target);
-                initialized -> ok
+                initializing ->
+                    put(?BT_INIT_ACK_KEY, {From, AckRef}),
+                    %% BT-5856: `initialize` and the steps it queues act for
+                    %% the spawner's session; the first message callback
+                    %% clears it (clear_propagated_author/0).
+                    ok = beamtalk_refactor_support:set_propagated_author(Author);
+                initialized ->
+                    ok
             end,
             State1;
         {_Malformed, State1} ->
