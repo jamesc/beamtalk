@@ -228,6 +228,7 @@ dispatch_call(Msg, _From, State) ->
 -doc "Ignore casts.".
 -spec handle_cast(term(), map()) -> {noreply, map()}.
 handle_cast(_Msg, State) ->
+    ok = beamtalk_actor:clear_propagated_author(),
     {noreply, State}.
 
 -doc "Handle port data, timeouts, and port exit.".
