@@ -78,7 +78,9 @@ edit_ops_test_() ->
         {"a continueWith: step keeps its message's author (BT-5842)",
             {timeout, 60, fun continuation_edit_records_session_author/0}},
         {"a compiled actor's terminate: after an authored stop records repl (BT-5842)",
-            {timeout, 60, fun terminate_edit_after_authored_stop_records_repl/0}}
+            {timeout, 60, fun terminate_edit_after_authored_stop_records_repl/0}},
+        {"an actor's initialize and its continueWith: steps record the spawner's author (BT-5856)",
+            {timeout, 60, fun initialize_edit_records_spawning_session_author/0}}
     ]}.
 
 setup() ->
@@ -850,6 +852,33 @@ continuation_edit_records_session_author() ->
             %% `ping` queues behind the continuation step.
             eval_ok(Session, <<"p := EditOpsContPatcher spawn. p apply. p ping. p stop">>),
             ?assertEqual([Author], recorded_authors(Name))
+        end)
+    end).
+
+%% Spawning carries the spawner's author into `initialize` and the
+%% `continueWith:` step it queues; the first message then clears it, so a
+%% later message clears it (covered by the callback-clearing tests above).
+initialize_edit_records_spawning_session_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsInitAuthor">>,
+    Name2 = <<"EditOpsStepAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            define_class(Name2),
+            eval_ok(
+                Session,
+                <<
+                    "Server subclass: EditOpsInitPatcher\n  initialize =>\n",
+                    "    ", Name/binary, " removeSelector: #v\n",
+                    "    self continueWith: #again\n  again => ",
+                    Name2/binary, " removeSelector: #v\n  ping => 1"
+                >>
+            ),
+            %% `ping` queues behind the continuation step.
+            eval_ok(Session, <<"p := EditOpsInitPatcher spawn. p ping. p stop">>),
+            ?assertEqual([Author], recorded_authors(Name)),
+            ?assertEqual([Author], recorded_authors(Name2))
         end)
     end).
 

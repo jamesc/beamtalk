@@ -435,7 +435,8 @@ starter where startup stands:
 - `initialized` — no `initialize` step follows; startup is complete.
 - `initializing` — `init/1` returns `{continue, initialize}`; the target is
   kept in the process dictionary until ack_initialized/2 sends the final
-  `{AckRef, initialized}`.
+  `{AckRef, initialized}`, and the spawner's session author (carried in the
+  target, BT-5856) is held for `initialize` and its continuation steps.
 
 The message is sent before `init/1` returns, hence before `proc_lib`'s start
 reply, so the starter finds it as soon as its start call returns. A state
@@ -445,11 +446,20 @@ unchanged and nothing is sent.
 -spec take_init_ack(map(), initializing | initialized) -> map().
 take_init_ack(State, Phase) when is_map(State) ->
     case maps:take(?BT_INIT_ACK_KEY, State) of
-        {{From, AckRef} = Target, State1} when is_pid(From), is_reference(AckRef) ->
+        {{From, AckRef}, State1} when is_pid(From), is_reference(AckRef) ->
+            %% A hand-built target with no author.
+            take_init_ack(State1#{?BT_INIT_ACK_KEY => {From, AckRef, undefined}}, Phase);
+        {{From, AckRef, Author}, State1} when is_pid(From), is_reference(AckRef) ->
             From ! {AckRef, Phase},
             case Phase of
-                initializing -> put(?BT_INIT_ACK_KEY, Target);
-                initialized -> ok
+                initializing ->
+                    put(?BT_INIT_ACK_KEY, {From, AckRef}),
+                    %% BT-5856: `initialize` and the steps it queues act for
+                    %% the spawner's session; the first message callback
+                    %% clears it (clear_propagated_author/0).
+                    ok = beamtalk_refactor_support:set_propagated_author(Author);
+                initialized ->
+                    ok
             end,
             State1;
         {_Malformed, State1} ->

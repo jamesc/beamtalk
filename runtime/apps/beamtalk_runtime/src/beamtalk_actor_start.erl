@@ -219,7 +219,10 @@ target (`none`); await_initialize/3 then takes the sys-based fallback.
 -spec with_init_ack(Args) -> {Args, reference() | none} when Args :: term().
 with_init_ack(InitArgs) when is_map(InitArgs) ->
     AckRef = make_ref(),
-    {InitArgs#{?BT_INIT_ACK_KEY => {self(), AckRef}}, AckRef};
+    %% BT-5856: the spawner's session author rides in the ack target, so
+    %% `initialize` and its `continueWith:` steps record it (take_init_ack/2).
+    Target = {self(), AckRef, beamtalk_refactor_support:session_author()},
+    {InitArgs#{?BT_INIT_ACK_KEY => Target}, AckRef};
 with_init_ack(InitArgs) ->
     {InitArgs, none}.
 
