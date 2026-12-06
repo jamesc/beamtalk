@@ -80,7 +80,9 @@ edit_ops_test_() ->
         {"a compiled actor's terminate: after an authored stop records repl (BT-5842)",
             {timeout, 60, fun terminate_edit_after_authored_stop_records_repl/0}},
         {"an actor's initialize and its continueWith: steps record the spawner's author (BT-5856)",
-            {timeout, 60, fun initialize_edit_records_spawning_session_author/0}}
+            {timeout, 60, fun initialize_edit_records_spawning_session_author/0}},
+        {"a remote spawn's initialize records the origin's session author (BT-5861)",
+            {timeout, 60, fun remote_spawn_initialize_records_origin_author/0}}
     ]}.
 
 setup() ->
@@ -882,6 +884,36 @@ initialize_edit_records_spawning_session_author() ->
             eval_ok(Session, <<"p := EditOpsInitPatcher spawn. p ping. p stop">>),
             ?assertEqual([Author], recorded_authors(Name)),
             ?assertEqual([Author], recorded_authors(Name2))
+        end)
+    end).
+
+%% The erpc worker on a spawn's target node has no session; the origin's
+%% author arrives as the target's last argument (BT-5861). Run the target
+%% from a plain process, as the erpc worker is.
+remote_spawn_initialize_records_origin_author() ->
+    Author = <<"liveview:alice@example.com">>,
+    Name = <<"EditOpsRemoteAuthor">>,
+    with_workspace_callback(fun() ->
+        with_session(#{kind => <<"liveview">>, author => Author}, fun(Session) ->
+            define_class(Name),
+            eval_ok(
+                Session,
+                <<"Server subclass: EditOpsRemoteInit\n  initialize =>\n    ", Name/binary,
+                    " removeSelector: #v">>
+            ),
+            Self = self(),
+            spawn(fun() ->
+                Self !
+                    {spawned,
+                        beamtalk_actor_remote:remote_spawn_target(
+                            'EditOpsRemoteInit', undefined, Author
+                        )}
+            end),
+            receive
+                {spawned, {ok, Pid}} -> gen_server:stop(Pid)
+            after 10000 -> error(remote_spawn_timeout)
+            end,
+            ?assertEqual([Author], recorded_authors(Name))
         end)
     end).
 

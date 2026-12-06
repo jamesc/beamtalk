@@ -19,11 +19,14 @@ connection failures to `#beamtalk_error{}`; and, for spawn/lookup, a
 
 The `*_target` functions are `erpc` targets, so their module name is part of
 the wire contract between nodes. `beamtalk_actor` keeps one-line delegates
-for `remote_spawn_target/2`, `remote_spawn_with_target/3` and
-`remote_named_target/2`, and every `erpc:call/5` made from this module names
+for `remote_spawn_target/2,3`, `remote_spawn_with_target/3,4` and
+`remote_named_target/2` (BT-5861 added the trailing author argument; the
+old arities spawn with no author, so an older origin can still drive this
+node), and every `erpc:call/5` made from this module names
 `beamtalk_actor` (`?BT_ACTOR_WIRE_MODULE`), so a node running this release
 can drive a peer that predates the split and vice versa. The delegates stay
-for at least one release.
+for at least one release. A new origin retries at the old arity, without the author, when a peer
+answers `undef` for the new one.
 """.
 
 -include("beamtalk.hrl").
@@ -36,8 +39,10 @@ for at least one release.
     remote_named_target/2,
     remote_spawn/4,
     remote_spawn_target/2,
+    remote_spawn_target/3,
     remote_spawn_with/5,
     remote_spawn_with_target/3,
+    remote_spawn_with_target/4,
     remote_failure_error/4,
     remote_timeout_error_record/3
 ]).
@@ -45,7 +50,7 @@ for at least one release.
 -doc """
 Origin-side entry point for `spawnOn:`/`spawnAs:on:` (ADR 0126 §3).
 
-`ClassName` is resolved **on the target node** by `remote_spawn_target/2` —
+`ClassName` is resolved **on the target node** by `remote_spawn_target/3` —
 the caller's own compiled module is never shipped (ADR 0126 §3
 "Implementation shape"), only the class name, so a class loaded under a
 different module name (or a different version) on the target node still
@@ -91,6 +96,14 @@ unlink for the local class-method `self spawnAs:` path).
 -spec remote_spawn_target(atom(), atom() | undefined) ->
     {ok, pid()} | {error, term()}.
 remote_spawn_target(ClassName, NameOrUndefined) ->
+    remote_spawn_target(ClassName, NameOrUndefined, undefined).
+
+-spec remote_spawn_target(atom(), atom() | undefined, term()) ->
+    {ok, pid()} | {error, term()}.
+remote_spawn_target(ClassName, NameOrUndefined, Author) ->
+    with_origin_author(Author, fun() -> do_remote_spawn_target(ClassName, NameOrUndefined) end).
+
+do_remote_spawn_target(ClassName, NameOrUndefined) ->
     case beamtalk_actor_ffi:class_mod_for(ClassName) of
         not_found ->
             {error, beamtalk_error:new(class_not_found, ClassName)};
@@ -138,12 +151,33 @@ remote_spawn_with(Node, ClassName, NameOrUndefined, InitArgs, Selector) ->
 Runs ON the target node, in the `erpc` worker process `remote_spawn_with/5`'s
 call spawns there (ADR 0126 §5.1) — decodes `WireInitArgs` (this node's own
 class registry resolves any Value envelope or class ref it carries), then
-otherwise mirrors `remote_spawn_target/2` exactly, including the named-spawn
+otherwise mirrors `remote_spawn_target/3` exactly, including the named-spawn
 unlink.
 """.
 -spec remote_spawn_with_target(atom(), atom() | undefined, term()) ->
     {ok, pid()} | {error, term()}.
 remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs) ->
+    remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, undefined).
+
+-spec remote_spawn_with_target(atom(), atom() | undefined, term(), term()) ->
+    {ok, pid()} | {error, term()}.
+remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author) ->
+    with_origin_author(Author, fun() ->
+        do_remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs)
+    end).
+
+%% BT-5861: hold the origin's session author (bounded by
+%% `set_propagated_author/1`) for the spawn's `initialize`, then clear it so a
+%% caller that is not a throwaway erpc worker does not keep it.
+with_origin_author(Author, Fun) ->
+    ok = beamtalk_refactor_support:set_propagated_author(Author),
+    try
+        Fun()
+    after
+        ok = beamtalk_refactor_support:set_propagated_author(undefined)
+    end.
+
+do_remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs) ->
     case beamtalk_wire:decode(WireInitArgs) of
         {ok, InitArgs} ->
             case beamtalk_actor_ffi:class_mod_for(ClassName) of
@@ -215,16 +249,16 @@ is_named_answer(_) -> false.
     node(), atom(), atom() | undefined, atom(), atom(), [term()]
 ) -> {ok, pid()} | {error, #beamtalk_error{}}.
 remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, ExtraArgs) ->
-    case
-        beamtalk_call_failure:erpc(
-            Node,
-            ?BT_ACTOR_WIRE_MODULE,
-            TargetFun,
-            [ClassName, NameOrUndefined | ExtraArgs],
-            ?BT_REMOTE_CALL_TIMEOUT,
-            fun is_spawn_answer/1
-        )
-    of
+    Base = [ClassName, NameOrUndefined | ExtraArgs],
+    %% BT-5861: the author rides last. A peer that predates it has only the old
+    %% arity and answers `undef`; retry there without the author (losing the
+    %% author is acceptable, losing the spawn is not).
+    Result =
+        case erpc_spawn(Node, TargetFun, Base ++ [beamtalk_refactor_support:session_author()]) of
+            {error, {other, undef}} -> erpc_spawn(Node, TargetFun, Base);
+            Answered -> Answered
+        end,
+    case Result of
         {ok, {ok, Pid}} ->
             {ok, Pid};
         {ok, {error, #beamtalk_error{} = Err}} ->
@@ -391,3 +425,9 @@ node_arg_to_atom(Other) ->
             beamtalk_error:new(type_error, 'Actor'),
             beamtalk_error:chars_to_binary(io_lib:format("Expected a Node value, got ~tp", [Other]))
         )}.
+
+-spec erpc_spawn(node(), atom(), [term()]) -> term().
+erpc_spawn(Node, TargetFun, Args) ->
+    beamtalk_call_failure:erpc(
+        Node, ?BT_ACTOR_WIRE_MODULE, TargetFun, Args, ?BT_REMOTE_CALL_TIMEOUT, fun is_spawn_answer/1
+    ).
