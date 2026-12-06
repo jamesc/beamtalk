@@ -379,7 +379,9 @@ decode/encode helpers and the pending-action helpers.
     started_at_from_dictionary/1,
     pid_class_candidates/1,
     pid_class_name/1,
+    remote_spawn_target/2,
     remote_spawn_target/3,
+    remote_spawn_with_target/3,
     remote_spawn_with_target/4,
     remote_named_target/2,
     'allRegistered'/1,
@@ -2110,6 +2112,8 @@ resolve_global_conflict(A1, A2, A3) -> beamtalk_actor_registry:resolve_global_co
 started_at_from_dictionary(A1) -> beamtalk_actor_registry:started_at_from_dictionary(A1).
 pid_class_candidates(A1) -> beamtalk_actor_registry:pid_class_candidates(A1).
 pid_class_name(A1) -> beamtalk_actor_registry:pid_class_name(A1).
+remote_spawn_target(A1, A2) -> beamtalk_actor_remote:remote_spawn_target(A1, A2).
+remote_spawn_with_target(A1, A2, A3) -> beamtalk_actor_remote:remote_spawn_with_target(A1, A2, A3).
 remote_spawn_target(A1, A2, A3) -> beamtalk_actor_remote:remote_spawn_target(A1, A2, A3).
 remote_spawn_with_target(A1, A2, A3, A4) ->
     beamtalk_actor_remote:remote_spawn_with_target(A1, A2, A3, A4).

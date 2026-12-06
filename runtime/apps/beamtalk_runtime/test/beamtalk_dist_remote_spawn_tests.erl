@@ -112,7 +112,7 @@ named_spawn_and_lookup_round_trip(PeerNode) ->
     try
         %% ADR 0126 §3 / BT-3579 (a): the actor must survive the erpc
         %% worker's own (non-normal) exit — this is the unlink-after-start
-        %% this ADR requires `remote_spawn_target/2` to perform.
+        %% this ADR requires `remote_spawn_target/3` to perform.
         ?assert(rpc:call(PeerNode, erlang, is_process_alive, [Pid])),
         ?assertEqual(Pid, rpc:call(PeerNode, erlang, whereis, [Name])),
 
