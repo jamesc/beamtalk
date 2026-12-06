@@ -13,7 +13,7 @@ beamtalk_transcript_facade`; each class-side method is `=> self delegate` into
 the same-named function here. Output has two routes, chosen per call:
 
 * **Interactive workspace.** When the registered `'Transcript'` process exists
-  *and* is the workspace's `TranscriptStream` (`beamtalk_transcript_stream`),
+  *and* is the workspace's `TranscriptStream` (`bt@stdlib@transcript_stream`),
   output goes to it. A user actor that happens to be registered as
   `#Transcript` is never mistaken for the stream.
 * **Elsewhere** (`beamtalk run`, `beamtalk test`, releases without a console,
@@ -28,10 +28,12 @@ no stream.
 """.
 
 -include_lib("kernel/include/logger.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([show/1, cr/0, showCr/1, recent/0, clear/0]).
+-export([show/1, cr/0, showCr/1, recent/0, clear/0, stream/0]).
 
 -define(STREAM_NAME, 'Transcript').
+-define(STREAM_MODULE, 'bt@stdlib@transcript_stream').
 
 -doc "`Transcript show:` — write `Value` (a String as-is, else its printString).".
 -spec show(term()) -> nil.
@@ -40,7 +42,9 @@ show(Value) ->
     ok = beamtalk_eval_limits:charge_output(byte_size(Text)),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, {'show:', [Text]}, fun() -> log(Text) end);
+            via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
+                log(Text)
+            end);
         none ->
             log(Text)
     end.
@@ -51,7 +55,7 @@ cr() ->
     ok = beamtalk_eval_limits:charge_output(1),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, {cr, []}, fun() -> ok end);
+            via_stream(Pid, cr, [], fun() -> ok end);
         none ->
             nil
     end.
@@ -64,21 +68,23 @@ showCr(Value) ->
     ok = beamtalk_eval_limits:charge_output(byte_size(Text) + 1),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, {'show:', [Text]}, fun() -> log(Text) end),
-            via_stream(Pid, {cr, []}, fun() -> ok end);
+            via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
+                log(Text)
+            end),
+            via_stream(Pid, cr, [], fun() -> ok end);
         none ->
             log(Text)
     end.
 
 -doc "`Transcript recent` — the buffered lines; `no_workspace` without a stream.".
--spec recent() -> [binary()].
+-spec recent() -> [beamtalk_string:t()].
 recent() ->
-    gen_server:call(require_stream(recent), recent).
+    beamtalk_actor:sync_send(require_stream(recent), recent, []).
 
 -doc "`Transcript clear` — empty the buffer; `no_workspace` without a stream.".
 -spec clear() -> nil.
 clear() ->
-    _ = gen_server:call(require_stream(clear), clear),
+    _ = beamtalk_actor:sync_send(require_stream(clear), clear, []),
     nil.
 
 %%% ============================================================================
@@ -99,7 +105,7 @@ stream() ->
             case erlang:process_info(Pid, dictionary) of
                 {dictionary, Dict} ->
                     case lists:keyfind('$initial_call', 1, Dict) of
-                        {'$initial_call', {beamtalk_transcript_stream, init, 1}} -> {ok, Pid};
+                        {'$initial_call', {?STREAM_MODULE, init, 1}} -> {ok, Pid};
                         _ -> none
                     end;
                 undefined ->
@@ -139,13 +145,20 @@ require_stream(Selector) ->
 Send `Request` to the stream. If the stream dies mid-call (it is restarting),
 fall back to `Fallback` so output is not lost.
 """.
--spec via_stream(pid(), term(), fun(() -> term())) -> nil.
-via_stream(Pid, Request, Fallback) ->
-    try gen_server:call(Pid, Request) of
+-spec via_stream(pid(), atom(), list(), fun(() -> term())) -> nil.
+via_stream(Pid, Selector, Args, Fallback) ->
+    try beamtalk_actor:sync_send(Pid, Selector, Args) of
         _ -> nil
     catch
         exit:_ ->
             _ = Fallback(),
+            nil;
+        error:#{error := #beamtalk_error{kind = actor_dead}} ->
+            _ = Fallback(),
+            nil;
+        %% A timed-out call is still queued in the stream and will run: the
+        %% text is not lost, so do not also log it (that would print it twice).
+        error:#{error := #beamtalk_error{kind = timeout}} ->
             nil
     end.
 

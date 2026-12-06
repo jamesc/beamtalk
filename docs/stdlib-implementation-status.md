@@ -808,18 +808,18 @@ below — all are now empty `Error` subclasses that exist purely to be caught by
 
 ### TranscriptStream (`stdlib/src/transcript_stream.bt`)
 
-**Class:** `TranscriptStream` — superclass: `Actor` (native: `beamtalk_transcript_stream`)
+**Class:** `TranscriptStream` — superclass: `Server` (a plain Beamtalk actor, BT-5862)
 **Methods:** 6/6 implemented (100%)
 **Note (ADR 0129 §5):** the `current` singleton accessors are gone; user code talks to the `Transcript` class-side facade, which routes to this stream inside an interactive workspace.
 
 | Selector | Mechanism | Status | Pharo Equivalent |
 |----------|-----------|--------|-------------------|
-| `show:` | native delegate | ✅ | `Transcript>>show:` — accepts `Printable` |
-| `cr` | native delegate | ✅ | `Transcript>>cr` |
-| `subscribe` | native delegate | ✅ | N/A |
-| `unsubscribe` | native delegate | ✅ | N/A |
-| `recent` | native delegate | ✅ | N/A |
-| `clear` | native delegate | ✅ | N/A |
+| `show:` | compiled | ✅ | `Transcript>>show:` — accepts `Printable` |
+| `cr` | compiled | ✅ | `Transcript>>cr` |
+| `subscribe:` | compiled | ✅ | N/A |
+| `unsubscribe:` | compiled | ✅ | N/A |
+| `recent` | compiled | ✅ | N/A |
+| `clear` | compiled | ✅ | N/A |
 
 ---
 

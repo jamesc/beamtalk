@@ -162,7 +162,7 @@ examples() ->
                 #{
                     pid => list_to_pid("<0.5.0>"),
                     class => 'TranscriptStream',
-                    module => beamtalk_transcript_stream,
+                    module => 'bt@stdlib@transcript_stream',
                     spawned_at => null,
                     system => true
                 }

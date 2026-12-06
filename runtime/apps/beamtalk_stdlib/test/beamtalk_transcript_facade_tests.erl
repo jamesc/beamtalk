@@ -182,14 +182,14 @@ user_process_not_captured() ->
 %%% ============================================================================
 
 routes_to_stream() ->
-    {ok, Pid} = beamtalk_transcript_stream:start_link({local, 'Transcript'}, 100),
+    {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 100}),
     try
         ?assertEqual(nil, beamtalk_transcript_facade:show(<<"to stream">>)),
         ?assertEqual(nil, beamtalk_transcript_facade:cr()),
         ok = no_event(),
         ?assertEqual(
             [{beamtalk_string, <<"to stream">>}, {beamtalk_string, <<"\n">>}],
-            gen_server:call(Pid, recent)
+            beamtalk_actor:sync_send(Pid, recent, [])
         )
     after
         unlink(Pid),
@@ -197,7 +197,7 @@ routes_to_stream() ->
     end.
 
 recent_and_clear_use_stream() ->
-    {ok, Pid} = beamtalk_transcript_stream:start_link({local, 'Transcript'}, 100),
+    {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 100}),
     try
         beamtalk_transcript_facade:showCr(<<"a">>),
         ?assertEqual(
@@ -213,7 +213,7 @@ recent_and_clear_use_stream() ->
     end.
 
 dead_stream_falls_back() ->
-    {ok, Pid} = beamtalk_transcript_stream:start_link({local, 'Transcript'}, 100),
+    {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 100}),
     unlink(Pid),
     gen_server:stop(Pid),
     beamtalk_transcript_facade:show(<<"after">>),

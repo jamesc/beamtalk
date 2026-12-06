@@ -547,14 +547,14 @@ defmodule BtAttachWeb.WorkspaceLive do
 
   # Cap on the Transcript pane depth: the client keeps the most recent N lines
   # (via `stream_insert(:transcript, …, limit: -N)`), bounding the DOM in step
-  # with the producer's 1000-entry ring buffer (`beamtalk_transcript_stream`).
+  # with the producer's 1000-entry ring buffer (the `TranscriptStream` actor).
   # A burst of `Transcript show:` output can't grow the rendered pane unbounded.
   @transcript_scrollback_limit 1000
 
   # Transcript push, delivered directly over distribution to this LiveView pid.
   #
   # BT-2609: a high-output expression (e.g. `Hanoi solve: 8`) fans out one
-  # `{:transcript_output, _}` message *per line* from `beamtalk_transcript_stream`.
+  # `{:transcript_output, _}` message *per line* from the `TranscriptStream` actor.
   # Inserting each individually means one render + diff push per line — a render
   # storm that floods the LiveView mailbox and stalls the socket (the apparent
   # "REPL hang"). Instead, drain every `{:transcript_output, _}` already queued in

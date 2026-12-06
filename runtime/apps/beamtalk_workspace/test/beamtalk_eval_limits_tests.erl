@@ -28,7 +28,9 @@ with_limits(HeapMb, OutputMb, Test) ->
         fun() ->
             application:set_env(beamtalk_workspace, eval_max_heap_mb, HeapMb),
             application:set_env(beamtalk_workspace, eval_max_output_mb, OutputMb),
-            {ok, Stream} = beamtalk_transcript_stream:start_link({local, 'Transcript'}, 10),
+            {ok, Stream} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{
+                maxBuffer => 10
+            }),
             unlink(Stream),
             Stream
         end,

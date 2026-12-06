@@ -182,8 +182,9 @@ backing_module_index_reflects_real_stdlib_native_classes_test() ->
     ?assertEqual(
         ['Subprocess'], beamtalk_class_registry:classes_backing_module(beamtalk_subprocess)
     ),
+    %% BT-5862: TranscriptStream is a plain Beamtalk actor, with no native backing module.
     ?assertEqual(
-        ['TranscriptStream'],
+        [],
         beamtalk_class_registry:classes_backing_module(beamtalk_transcript_stream)
     ),
     ?assertEqual(

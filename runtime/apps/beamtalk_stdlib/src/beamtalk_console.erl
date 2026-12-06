@@ -10,7 +10,7 @@ Console class implementation — the running process's standard I/O (ADR 0099 §
 
 `Console` wraps the BEAM `standard_io` / `standard_error` of the *current*
 OS process: line-oriented, point-to-point with the terminal. It is distinct
-from `Transcript` (`beamtalk_transcript_stream`), which is the per-workspace
+from `Transcript` (`TranscriptStream`), which is the per-workspace
 pub/sub log. A CLI tool writes to `Console`; a live-coding session observes
 `Transcript`.
 
