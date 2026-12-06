@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Tooling: the REPL keeps the whitespace it must keep, and waits for a string holding class source (BT-5778, BT-5836, BT-5846, #6086, #6095, #6102).** While a `"` string is open, the continuation prompt is `.."> ` and the REPL waits for the closing quote, even when a column-1 `Object subclass: Foo` line appears inside it (Ctrl+C cancels the entry). Lines typed or pasted inside an open string keep their indentation and trailing spaces. A line ending in `$ ` (the space character literal) keeps that space instead of binding the newline.
+
+- **Fix: `skip:` and `fail:` record a String reason as plain text (BT-5806, BT-5837, #6080, #6093).** `self skip: "later"` gave the reason `"later"` with the quotes, and `self fail: "boom"` printed `FAIL ... "boom"`. The reason is now the text itself (`later`, `boom`) in `beamtalk test` and in the `TestEntry.reason` wire field. A non-UTF-8 reason also gives a valid UTF-8 reason.
+
+- **Tooling: `workspace list` and `workspace prune` handle a workspace with a corrupt `metadata.json` (BT-5787, #6062).** `list` warns on stderr, naming the file with a `help:` hint, and still lists the readable workspaces; it no longer prints "No workspaces found." while one exists. `prune` removes a stopped corrupt workspace (and still warns about any it leaves in place).
+
+- **Fix: `beamtalk check` outside a package takes the project build lock when it writes `_build/` (BT-5815, #6072).** Two `check`s, or a `check` next to a `build` or `test`, could race on the native `.beam` files. A lock failure outside a package is now a warning that skips the native step.
+
+- **Runtime: the REPL protocol `sessions` op lists only sessions `resume` and `close` can act on, and `close` of an unknown session id is an error (BT-5807, #6075).** `close` with a `session` that is not live answers `session_not_found` instead of `ok`. See `docs/repl-protocol.md`.
+
+- **Runtime: `renameSelector:to:` refuses a new selector that is not a selector, and refuses when a confirmed self/super send cannot be resolved (BT-5803, BT-5819, #6069, #6081).** Before, the definition could be renamed while a send kept the old selector and raised `does_not_understand`. A missing compiler gives one `no_workspace` refusal on every path.
+
+- **Runtime: a class load whose protocol recheck cannot recompile its classes reports a warning on every surface (BT-5776, #6088).** The load still succeeds; the reply now names the classes that kept the old provisions and tells you to reload.
+
 - **Fix: a tuple pattern no longer matches an actor reference, a String, a future or a supervisor handle (BT-5853).** `{a, b, c, d} := anActor` and an `a match: [{_, _, _, _} -> ...]` arm used to take the record's fields, because those values are tuples of a reserved tag underneath. A whole-arm or destructure tuple pattern now rejects them like `x :: Tuple` does: the destructure raises `#pattern_mismatch` and the `match:` arm falls through. An arm written against the internals, such as `{#beamtalk_string, b}`, stops matching. Tuple patterns nested inside another pattern are unchanged (BT-5855).
 
 - **Tooling: the REPL's `:remove-method`, `:remove-class`, `:rename-class` and `:rename-method`, and the LSP's `beamtalk.removeMethod`, send the structured refactor ops (BT-5802).** The class and selector names travel as op params and are looked up, never spliced into Beamtalk source, so text after a selector is part of the selector rather than a second statement. On success the REPL prints one line naming the change (`Removed Counter>>#increment`, `Renamed Old to New in memory`) instead of the evaluated method's return value, and `:remove-class` takes exactly one class name. The LSP records its removals as author `lsp`, and a successful `beamtalk.removeMethod` now answers the op's `{class, selector, side}` map rather than the class. Every wire error reply now carries `error_kind` (for example `selector_not_found`), so MCP `remove_method` with `if_absent` and the LSP's `ifAbsent` argument send `remove-method` too and run the fallback code only on `selector_not_found`. See `docs/repl-protocol.md` § Error Handling.
