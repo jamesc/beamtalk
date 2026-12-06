@@ -43,7 +43,6 @@ to subscribers via `{transcript_output, Text}' messages.
 
 %% API
 -export([start_link/0, start_link/1, start_link/2, spawn/0, spawn/1]).
--export([ensure_utf8/1]).
 -export([subscribe/1, unsubscribe/1]).
 
 %% gen_server callbacks
@@ -376,25 +375,4 @@ remove_subscriber(Pid, #state{subscribers = Subs} = State) ->
             State#state{subscribers = maps:remove(Pid, Subs)};
         error ->
             State
-    end.
-
--doc """
-Ensure a binary is valid UTF-8, so `json:encode/1` can never reject it.
-
-Returns the binary unchanged if valid. Otherwise it answers the `Binary
-printString` hex rendering (`<<ff fe>>`), pure ASCII. (An earlier `~p`
-rendering printed the offending bytes as latin1 characters, so the "fixed"
-text was still invalid UTF-8; BT-5018.)
-
-BT-4170: a tagged `String` unwraps first (validating the bytes — only
-`asStringUnchecked` can smuggle invalid bytes into one, and the hex fallback
-below contains even that).
-""".
--spec ensure_utf8(binary() | beamtalk_string:t()) -> binary().
-ensure_utf8({beamtalk_string, Bin}) when is_binary(Bin) ->
-    ensure_utf8(Bin);
-ensure_utf8(Bin) when is_binary(Bin) ->
-    case beamtalk_primitive:is_utf8(Bin) of
-        true -> Bin;
-        false -> beamtalk_primitive:string_to_binary(beamtalk_binary:print_string(Bin))
     end.

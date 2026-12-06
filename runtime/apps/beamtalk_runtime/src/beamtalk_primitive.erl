@@ -34,7 +34,8 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     pid_label/1,
     block_label/1,
     is_object/1,
-    is_utf8/1
+    is_utf8/1,
+    ensure_utf8/1
 ]).
 
 %% BT-4200: the conformance test pins the routing arms against the shared
@@ -1621,6 +1622,27 @@ first bad byte when it is not. Measured on OTP 28: ~32 ns for a short string,
 -spec is_utf8(binary()) -> boolean().
 is_utf8(Bin) when is_binary(Bin) ->
     is_binary(unicode:characters_to_binary(Bin, utf8, utf8)).
+
+-doc """
+Ensure a binary is valid UTF-8, so `json:encode/1` can never reject it.
+
+Returns the binary unchanged if valid. Otherwise it answers the `Binary
+printString` hex rendering (`<<FF FE>>`), pure ASCII. (An earlier `~p`
+rendering printed the offending bytes as latin1 characters, so the "fixed"
+text was still invalid UTF-8; BT-5018.)
+
+BT-4170: a tagged `String` unwraps first (validating the bytes — only
+`asStringUnchecked` can smuggle invalid bytes into one, and the hex fallback
+below contains even that).
+""".
+-spec ensure_utf8(binary() | beamtalk_string:t()) -> binary().
+ensure_utf8({beamtalk_string, Bin}) when is_binary(Bin) ->
+    ensure_utf8(Bin);
+ensure_utf8(Bin) when is_binary(Bin) ->
+    case is_utf8(Bin) of
+        true -> Bin;
+        false -> binary_hex_print_string(Bin)
+    end.
 
 -doc """
 Render a non-UTF-8 binary the way `Binary printString` does — `<<AB CD>>`.

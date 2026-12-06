@@ -366,7 +366,7 @@ websocket_info({transcript_output, Text}, State = #ws_state{authenticated = true
     Push = iolist_to_binary(
         json:encode(#{
             <<"push">> => <<"transcript">>,
-            <<"text">> => beamtalk_transcript_stream:ensure_utf8(Text)
+            <<"text">> => beamtalk_primitive:ensure_utf8(Text)
         })
     ),
     {[{text, Push}], State};

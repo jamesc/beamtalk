@@ -427,8 +427,8 @@ format_single_failure(#{name := Name, error := Error} = Entry) ->
     ClassStr = atom_to_list(ClassName),
     ErrorBin =
         case is_binary(Error) of
-            true -> beamtalk_transcript_stream:ensure_utf8(Error);
-            false -> beamtalk_transcript_stream:ensure_utf8(beamtalk_primitive:print_string(Error))
+            true -> beamtalk_primitive:ensure_utf8(Error);
+            false -> beamtalk_primitive:ensure_utf8(beamtalk_primitive:print_string(Error))
         end,
     [
         "  \xe2\x9c\x97 ",
@@ -526,7 +526,7 @@ degraded_result_json(Result, Reason) ->
             <<"skipped">> => Count(skipped),
             <<"duration">> => Count(duration),
             <<"tests">> => [],
-            <<"encodingError">> => beamtalk_transcript_stream:ensure_utf8(Note)
+            <<"encodingError">> => beamtalk_primitive:ensure_utf8(Note)
         })
     ).
 
@@ -575,8 +575,8 @@ when unknown), `line` (null when unknown) and `repeat`. Since ADR 0139
 -spec serialize_frame(map()) -> map().
 serialize_frame(#{class := Class, selector := Selector, block := Block} = Frame) ->
     Base = #{
-        <<"class">> => beamtalk_transcript_stream:ensure_utf8(Class),
-        <<"selector">> => beamtalk_transcript_stream:ensure_utf8(Selector),
+        <<"class">> => beamtalk_primitive:ensure_utf8(Class),
+        <<"selector">> => beamtalk_primitive:ensure_utf8(Selector),
         <<"class_side">> => maps:get(class_side, Frame, false),
         <<"kind">> => atom_to_binary(maps:get(kind, Frame, beamtalk), utf8),
         <<"block">> => Block,
@@ -589,15 +589,15 @@ serialize_frame(#{class := Class, selector := Selector, block := Block} = Frame)
 
 -spec null_if_nil(term()) -> term().
 null_if_nil(nil) -> null;
-null_if_nil(File) when is_binary(File) -> beamtalk_transcript_stream:ensure_utf8(File);
+null_if_nil(File) when is_binary(File) -> beamtalk_primitive:ensure_utf8(File);
 null_if_nil(Other) -> Other.
 
 -doc "A failed test's error as UTF-8 text (a binary as-is, anything else printed).".
 -spec error_text(term()) -> binary().
 error_text(Error) when is_binary(Error) ->
-    beamtalk_transcript_stream:ensure_utf8(Error);
+    beamtalk_primitive:ensure_utf8(Error);
 error_text(Error) ->
-    beamtalk_transcript_stream:ensure_utf8(beamtalk_primitive:print_string(Error)).
+    beamtalk_primitive:ensure_utf8(beamtalk_primitive:print_string(Error)).
 
 %%====================================================================
 %% Internal: test execution (uses class registry, not module_info)
