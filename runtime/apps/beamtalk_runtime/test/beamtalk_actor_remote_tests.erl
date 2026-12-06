@@ -170,7 +170,9 @@ remote_spawn_target_unknown_class_test() ->
 remote_spawn_with_target_unknown_class_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = class_not_found, class = 'BtNoSuchRemoteClass'}},
-        beamtalk_actor_remote:remote_spawn_with_target('BtNoSuchRemoteClass', undefined, #{a => 1}, undefined)
+        beamtalk_actor_remote:remote_spawn_with_target(
+            'BtNoSuchRemoteClass', undefined, #{a => 1}, undefined
+        )
     ).
 
 remote_spawn_with_target_undecodable_args_test() ->

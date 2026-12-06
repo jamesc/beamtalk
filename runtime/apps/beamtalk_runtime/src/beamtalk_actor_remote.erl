@@ -224,7 +224,8 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
             ?BT_ACTOR_WIRE_MODULE,
             TargetFun,
             %% BT-5861: the author rides last; the target's erpc worker has none.
-            [ClassName, NameOrUndefined | ExtraArgs] ++ [beamtalk_refactor_support:session_author()],
+            [ClassName, NameOrUndefined | ExtraArgs] ++
+                [beamtalk_refactor_support:session_author()],
             ?BT_REMOTE_CALL_TIMEOUT,
             fun is_spawn_answer/1
         )
