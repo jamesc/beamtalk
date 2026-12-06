@@ -45,32 +45,54 @@ flush_transcript() ->
     after 0 -> ok
     end.
 
-show_writes_to_buffer_test() ->
+%% The compiled `TranscriptStream` builds its `Queue` state through the class
+%% registry, so boot the real stdlib first: each CI shard runs this module alone.
+stream_suite_test_() ->
+    {setup, fun() -> ok = beamtalk_test_boot:boot_real_stdlib('Queue') end, fun(_) -> ok end, [
+        fun show_writes_to_buffer/0,
+        fun show_converts_non_strings/0,
+        fun cr_writes_newline/0,
+        fun recent_empty/0,
+        fun clear_empties_buffer/0,
+        fun buffer_overflow_drops_oldest/0,
+        fun default_buffer_is_1000_entries/0,
+        fun subscriber_receives_raw_bytes/0,
+        fun unsubscribe_stops_output/0,
+        fun unsubscribe_never_subscribed_is_safe/0,
+        fun duplicate_subscribe_delivers_once/0,
+        fun dead_subscriber_is_dropped/0,
+        fun subscribe_monitors_and_unsubscribe_demonitors/0,
+        fun invalid_max_buffer_is_refused/0,
+        fun unknown_message_to_handle_info_is_ignored/0,
+        fun unknown_selector_raises_dnu/0
+    ]}.
+
+show_writes_to_buffer() ->
     Pid = start(10),
     show(Pid, str(<<"Hello">>)),
     ?assertEqual([str(<<"Hello">>)], recent(Pid)),
     stop(Pid).
 
-show_converts_non_strings_test() ->
+show_converts_non_strings() ->
     Pid = start(10),
     show(Pid, 42),
     show(Pid, hello),
     ?assertEqual([str(<<"42">>), str(<<"hello">>)], recent(Pid)),
     stop(Pid).
 
-cr_writes_newline_test() ->
+cr_writes_newline() ->
     Pid = start(10),
     show(Pid, str(<<"a">>)),
     call(Pid, cr, []),
     ?assertEqual([str(<<"a">>), str(<<"\n">>)], recent(Pid)),
     stop(Pid).
 
-recent_empty_test() ->
+recent_empty() ->
     Pid = start(10),
     ?assertEqual([], recent(Pid)),
     stop(Pid).
 
-clear_empties_buffer_test() ->
+clear_empties_buffer() ->
     Pid = start(10),
     show(Pid, str(<<"data">>)),
     call(Pid, clear, []),
@@ -79,13 +101,13 @@ clear_empties_buffer_test() ->
     ?assertEqual([str(<<"again">>)], recent(Pid)),
     stop(Pid).
 
-buffer_overflow_drops_oldest_test() ->
+buffer_overflow_drops_oldest() ->
     Pid = start(3),
     [show(Pid, str(integer_to_binary(N))) || N <- lists:seq(1, 5)],
     ?assertEqual([str(<<"3">>), str(<<"4">>), str(<<"5">>)], recent(Pid)),
     stop(Pid).
 
-default_buffer_is_1000_entries_test() ->
+default_buffer_is_1000_entries() ->
     {ok, Pid} = beamtalk_actor:safe_spawn_linked(?STREAM, #{}),
     [show(Pid, N) || N <- lists:seq(1, 1005)],
     Lines = recent(Pid),
@@ -93,7 +115,7 @@ default_buffer_is_1000_entries_test() ->
     ?assertEqual(str(<<"6">>), hd(Lines)),
     stop(Pid).
 
-subscriber_receives_raw_bytes_test() ->
+subscriber_receives_raw_bytes() ->
     Pid = start(10),
     call(Pid, 'subscribe:', [self()]),
     show(Pid, str(<<"msg1">>)),
@@ -102,7 +124,7 @@ subscriber_receives_raw_bytes_test() ->
     ?awaitMessage({transcript_output, <<"caf", 195, 169>>}, 500),
     stop(Pid).
 
-unsubscribe_stops_output_test() ->
+unsubscribe_stops_output() ->
     Pid = start(10),
     call(Pid, 'subscribe:', [self()]),
     call(Pid, 'unsubscribe:', [self()]),
@@ -116,14 +138,14 @@ unsubscribe_stops_output_test() ->
     ),
     stop(Pid).
 
-unsubscribe_never_subscribed_is_safe_test() ->
+unsubscribe_never_subscribed_is_safe() ->
     Pid = start(10),
     call(Pid, 'unsubscribe:', [self()]),
     show(Pid, str(<<"ok">>)),
     ?assertEqual([str(<<"ok">>)], recent(Pid)),
     stop(Pid).
 
-duplicate_subscribe_delivers_once_test() ->
+duplicate_subscribe_delivers_once() ->
     Pid = start(10),
     call(Pid, 'subscribe:', [self()]),
     call(Pid, 'subscribe:', [self()]),
@@ -138,7 +160,7 @@ duplicate_subscribe_delivers_once_test() ->
     ),
     stop(Pid).
 
-dead_subscriber_is_dropped_test() ->
+dead_subscriber_is_dropped() ->
     Pid = start(10),
     Sub = erlang:spawn(fun() ->
         receive
@@ -156,7 +178,7 @@ dead_subscriber_is_dropped_test() ->
     ?assert(is_process_alive(Pid)),
     stop(Pid).
 
-subscribe_monitors_and_unsubscribe_demonitors_test() ->
+subscribe_monitors_and_unsubscribe_demonitors() ->
     Pid = start(10),
     Sub = erlang:spawn(fun() ->
         receive
@@ -172,18 +194,17 @@ subscribe_monitors_and_unsubscribe_demonitors_test() ->
     exit(Sub, kill),
     stop(Pid).
 
-invalid_max_buffer_is_refused_test_() ->
-    [
-        ?_test(begin
-            process_flag(trap_exit, true),
-            Result = start_result(Bad),
-            ?assertMatch({error, _}, Result),
+invalid_max_buffer_is_refused() ->
+    process_flag(trap_exit, true),
+    lists:foreach(
+        fun(Bad) ->
+            ?assertMatch({error, _}, start_result(Bad)),
             flush_transcript()
-        end)
-     || Bad <- [0, -1]
-    ].
+        end,
+        [0, -1]
+    ).
 
-unknown_message_to_handle_info_is_ignored_test() ->
+unknown_message_to_handle_info_is_ignored() ->
     Pid = start(10),
     Pid ! some_random_message,
     ok = beamtalk_test_wait:sync(Pid),
@@ -191,7 +212,7 @@ unknown_message_to_handle_info_is_ignored_test() ->
     ?assertEqual([str(<<"still alive">>)], recent(Pid)),
     stop(Pid).
 
-unknown_selector_raises_dnu_test() ->
+unknown_selector_raises_dnu() ->
     Pid = start(10),
     ?assertBtError(does_not_understand, call(Pid, noSuchSelector, [])),
     stop(Pid).
