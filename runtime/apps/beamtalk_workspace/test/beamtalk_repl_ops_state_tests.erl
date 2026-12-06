@@ -70,7 +70,9 @@ state_ops_test_() ->
         end,
         fun(_Ctx) -> {"changes of an empty log is an empty list", fun changes_empty/0} end,
         fun(_Ctx) ->
-            {"changes carries at most 500 entries", fun changes_capped/0}
+            %% 501 real appends, each fsync'd (BT-5084): past EUnit's 5 s
+            %% default on a Windows runner (BT-5865).
+            {"changes carries at most 500 entries", {timeout, 120, fun changes_capped/0}}
         end,
         fun(_Ctx) -> {"info answers version, node, workspace id, settings", fun info_shape/0} end,
         fun(_Ctx) -> {"info reads the autoflush setting", fun info_autoflush/0} end,

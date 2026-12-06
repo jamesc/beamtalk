@@ -523,12 +523,12 @@ epmd on the host is unaffected either way; this just ensures the harness
 itself never *introduces* one.
 
 Returns once an epmd answers on the port, or fails with
-`{epmd_not_started, Port, Reason}`. epmd is run as a port, not through
-`os:cmd/1`: `epmd -daemon` does not detach on Windows (erlexec detaches it
-itself when it starts one), so `os:cmd/1` waited on it forever and the
-first two-node test hung the EUnit run (BT-5865). The port is opened by a
-short-lived process, so no port message reaches the caller's mailbox;
-epmd outlives the port.
+`{epmd_not_started, Port, Reason}`. `epmd -daemon` does not detach on
+Windows (erlexec detaches it itself when it starts one), so running it
+through `os:cmd/1` waited on it forever and the first two-node test hung
+the EUnit run (BT-5865); `launch_detached/3` starts it without waiting and
+without passing it this node's handles. The start runs in a short-lived
+process, so no port message reaches the caller's mailbox.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
@@ -550,13 +550,40 @@ start_epmd(Port) ->
         end,
     Args = ["-daemon", "-address", "127.0.0.1", "-port", integer_to_list(Port)],
     {Pid, MRef} = spawn_monitor(fun() ->
-        _ = open_port({spawn_executable, Exe}, [{args, Args}, hide, in, binary]),
+        launch_detached(os:type(), Exe, Args),
         beamtalk_test_wait:until(fun() -> epmd_answers(Port) end, ?EPMD_START_MS)
     end),
     receive
         {'DOWN', MRef, process, Pid, normal} -> ok;
         {'DOWN', MRef, process, Pid, Reason} -> error({epmd_not_started, Port, Reason})
     end.
+
+%% Start `Exe Args` so that it outlives this node and holds none of its
+%% handles. On Windows a child made by `open_port/2` (or `os:cmd/1`) inherits
+%% every inheritable handle of the VM, including the stdout pipe of whatever
+%% runs the tests, so the long-lived epmd kept that pipe open and the
+%% PowerShell pipeline in `just test-runtime` waited for its end long after
+%% EUnit had finished (BT-5865). `Start-Process` without redirection starts
+%% it through ShellExecute, which passes no handles; `os:cmd/1` returns when
+%% PowerShell exits. On Unix `epmd -daemon` forks and closes every
+%% descriptor itself, so a port is enough.
+-spec launch_detached(tuple(), string(), [string()]) -> ok.
+launch_detached({win32, _}, Exe, Args) ->
+    Quote = fun(S) -> "'" ++ string:replace(S, "'", "''", all) ++ "'" end,
+    ArgList = lists:join(",", [Quote(A) || A <- Args]),
+    _ = os:cmd(
+        lists:flatten([
+            "powershell -NoProfile -NonInteractive -Command \"Start-Process -FilePath ",
+            Quote(Exe),
+            " -ArgumentList ",
+            ArgList,
+            " -WindowStyle Hidden\""
+        ])
+    ),
+    ok;
+launch_detached(_Unix, Exe, Args) ->
+    _ = open_port({spawn_executable, Exe}, [{args, Args}, hide, in, binary]),
+    ok.
 
 -doc """
 Whether an epmd answers a NAMES request on `127.0.0.1:Port` (the reply
