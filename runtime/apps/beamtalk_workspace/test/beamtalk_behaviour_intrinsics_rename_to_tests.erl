@@ -968,8 +968,9 @@ class_builder_registration_refused_while_a_rename_holds_the_name_test_() ->
         fun() ->
             %% The refused `register` leaves its `ClassBuilder` actor running; it
             %% would show up in later modules' `bottlenecks` scans (BT-5864).
+            Fixture = setup_with_changelog_and_class_lock(),
             ok = beamtalk_test_class:snapshot_instances(?FUNCTION_NAME),
-            setup_with_changelog_and_class_lock()
+            Fixture
         end,
         fun(Fixture) ->
             stop_class('Bt3278WidgetAaa'),
