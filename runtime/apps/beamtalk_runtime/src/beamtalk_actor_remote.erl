@@ -25,8 +25,8 @@ old arities spawn with no author, so an older origin can still drive this
 node), and every `erpc:call/5` made from this module names
 `beamtalk_actor` (`?BT_ACTOR_WIRE_MODULE`), so a node running this release
 can drive a peer that predates the split and vice versa. The delegates stay
-for at least one release. A new origin spawning on a peer that predates
-BT-5861 gets `undef` (mapped to a spawn error): the peer lacks the new arities.
+for at least one release. A new origin retries at the old arity, without the author, when a peer
+answers `undef` for the new one.
 """.
 
 -include("beamtalk.hrl").
@@ -249,18 +249,16 @@ is_named_answer(_) -> false.
     node(), atom(), atom() | undefined, atom(), atom(), [term()]
 ) -> {ok, pid()} | {error, #beamtalk_error{}}.
 remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, ExtraArgs) ->
-    case
-        beamtalk_call_failure:erpc(
-            Node,
-            ?BT_ACTOR_WIRE_MODULE,
-            TargetFun,
-            %% BT-5861: the author rides last; the target's erpc worker has none.
-            [ClassName, NameOrUndefined | ExtraArgs] ++
-                [beamtalk_refactor_support:session_author()],
-            ?BT_REMOTE_CALL_TIMEOUT,
-            fun is_spawn_answer/1
-        )
-    of
+    Base = [ClassName, NameOrUndefined | ExtraArgs],
+    %% BT-5861: the author rides last. A peer that predates it has only the old
+    %% arity and answers `undef`; retry there without the author (losing the
+    %% author is acceptable, losing the spawn is not).
+    Result =
+        case erpc_spawn(Node, TargetFun, Base ++ [beamtalk_refactor_support:session_author()]) of
+            {error, {other, undef}} -> erpc_spawn(Node, TargetFun, Base);
+            Answered -> Answered
+        end,
+    case Result of
         {ok, {ok, Pid}} ->
             {ok, Pid};
         {ok, {error, #beamtalk_error{} = Err}} ->
@@ -427,3 +425,9 @@ node_arg_to_atom(Other) ->
             beamtalk_error:new(type_error, 'Actor'),
             beamtalk_error:chars_to_binary(io_lib:format("Expected a Node value, got ~tp", [Other]))
         )}.
+
+-spec erpc_spawn(node(), atom(), [term()]) -> term().
+erpc_spawn(Node, TargetFun, Args) ->
+    beamtalk_call_failure:erpc(
+        Node, ?BT_ACTOR_WIRE_MODULE, TargetFun, Args, ?BT_REMOTE_CALL_TIMEOUT, fun is_spawn_answer/1
+    ).

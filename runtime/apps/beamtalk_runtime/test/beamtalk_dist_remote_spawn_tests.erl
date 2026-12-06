@@ -76,10 +76,63 @@ remote_spawn_test_() ->
                     "origin node, not a same-named local process",
                     fun() -> registered_ref_is_node_qualified(PeerNode) end
                 },
+                {"the origin's session author reaches the target's spawn (BT-5861)", fun() ->
+                    origin_author_reaches_target(PeerNode)
+                end},
+                {"a peer without the author arity is retried at the old arity (BT-5861)", fun() ->
+                    old_arity_peer_is_retried(PeerNode)
+                end},
                 {"allRegisteredOn: lists the target node's registered actors, node-qualified",
                     fun() -> all_registered_on_lists_target_node(PeerNode) end}
             ]
         end}}.
+
+%% BT-5861: the origin appends its `session_author()` as the target's last
+%% argument. The peer's target is replaced by one that records it.
+origin_author_reaches_target(PeerNode) ->
+    register_counter_class(PeerNode),
+    Key = bt5861_author,
+    ok = rpc:call(PeerNode, meck, new, [beamtalk_actor, [passthrough, no_link]]),
+    try
+        ok = rpc:call(PeerNode, meck, expect, [
+            beamtalk_actor,
+            remote_spawn_target,
+            fun(_C, _N, Author) ->
+                persistent_term:put(Key, Author),
+                {error, bt5861_recorded}
+            end
+        ]),
+        Meta = erlang:get(beamtalk_session_meta),
+        erlang:put(beamtalk_session_meta, #{author => <<"liveview:alice">>}),
+        try
+            _ = beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:')
+        after
+            case Meta of
+                undefined -> erlang:erase(beamtalk_session_meta);
+                _ -> erlang:put(beamtalk_session_meta, Meta)
+            end
+        end,
+        ?assertEqual(<<"liveview:alice">>, rpc:call(PeerNode, persistent_term, get, [Key]))
+    after
+        rpc:call(PeerNode, persistent_term, erase, [Key]),
+        rpc:call(PeerNode, meck, unload, [beamtalk_actor])
+    end.
+
+%% A peer that predates the author argument has no /3: it answers `undef`
+%% and the origin retries at /2, so the spawn still lands.
+old_arity_peer_is_retried(PeerNode) ->
+    register_counter_class(PeerNode),
+    ok = rpc:call(PeerNode, meck, new, [beamtalk_actor, [passthrough, no_link]]),
+    try
+        ok = rpc:call(PeerNode, meck, expect, [
+            beamtalk_actor, remote_spawn_target, fun(_C, _N, _A) -> erlang:error(undef) end
+        ]),
+        {ok, Pid} = beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:'),
+        ?assertEqual(PeerNode, node(Pid)),
+        rpc:call(PeerNode, gen_server, stop, [Pid])
+    after
+        rpc:call(PeerNode, meck, unload, [beamtalk_actor])
+    end.
 
 %%====================================================================
 %% Anonymous remote spawn (spawnOn:)
