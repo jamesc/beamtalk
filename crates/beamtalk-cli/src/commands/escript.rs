@@ -361,13 +361,7 @@ fn assemble_escript(
 /// Set the Unix executable bit; on Windows, write a `.cmd` launcher (ADR 0027).
 #[cfg(unix)]
 fn set_executable(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path).into_diagnostic()?.permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path, perms)
-        .into_diagnostic()
-        .wrap_err("Failed to set the escript executable bit")?;
-    Ok(())
+    crate::commands::util::set_executable_bit(path)
 }
 
 /// On Windows, escripts are not directly executable; write a `.cmd` launcher

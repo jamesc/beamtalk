@@ -374,6 +374,29 @@ pub(super) fn content_hashes_of(
         .collect()
 }
 
+/// Set the Unix executable bit (mode `0o755`) on `path`.
+///
+/// No-op on non-Unix platforms, which have no POSIX executable bit.
+#[cfg(unix)]
+pub(crate) fn set_executable_bit(path: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(path)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to stat '{}'", path.display()))?
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(path, perms)
+        .into_diagnostic()
+        .wrap_err_with(|| format!("Failed to set the executable bit on '{}'", path.display()))
+}
+
+/// Set the Unix executable bit; no-op on non-Unix platforms.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)] // shares its signature with the `unix` fallible variant
+pub(crate) fn set_executable_bit(_path: &std::path::Path) -> Result<()> {
+    Ok(())
+}
+
 /// Find the project root by requiring a `beamtalk.toml` in the current directory.
 ///
 /// Returns the current working directory as a [`Utf8PathBuf`] if a manifest is

@@ -67,7 +67,9 @@ pub fn write_launcher_scripts(
     std::fs::write(sh_path.as_std_path(), sh_content)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to write '{sh_path}'"))?;
-    set_executable(&sh_path)?;
+    // Windows has no POSIX executable bit; `bin/<name>.cmd` is directly runnable
+    // and `bin/<name>` is only ever invoked on a POSIX host.
+    crate::commands::util::set_executable_bit(sh_path.as_std_path())?;
 
     let cmd_path = bin_dir.join(format!("{release_name}.cmd"));
     // `\r\n` line endings: the `.cmd` template embeds Windows batch escape
@@ -142,27 +144,6 @@ fn render_template(
 /// then re-insert `\r` before every `\n`.
 fn to_crlf(content: &str) -> String {
     content.replace("\r\n", "\n").replace('\n', "\r\n")
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Utf8Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path.as_std_path())
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to stat '{path}'"))?
-        .permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(path.as_std_path(), perms)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to set the executable bit on '{path}'"))
-}
-
-#[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps)] // shares its signature with the `unix` fallible variant above
-fn set_executable(_path: &Utf8Path) -> Result<()> {
-    // Windows has no POSIX executable bit; `bin/<name>.cmd` is directly
-    // runnable and `bin/<name>` is only ever invoked on a POSIX host.
-    Ok(())
 }
 
 #[cfg(test)]
