@@ -82,6 +82,9 @@ remote_spawn_test_() ->
                 {"a peer without the author arity is retried at the old arity (BT-5861)", fun() ->
                     old_arity_peer_is_retried(PeerNode)
                 end},
+                {"an undef inside a peer that has /3 is not retried (BT-5863)", fun() ->
+                    new_peer_undef_is_not_retried(PeerNode)
+                end},
                 {"allRegisteredOn: lists the target node's registered actors, node-qualified",
                     fun() -> all_registered_on_lists_target_node(PeerNode) end}
             ]
@@ -118,19 +121,48 @@ origin_author_reaches_target(PeerNode) ->
         rpc:call(PeerNode, meck, unload, [beamtalk_actor])
     end.
 
-%% A peer that predates the author argument has no /3: it answers `undef`
-%% and the origin retries at /2, so the spawn still lands.
+%% A peer that predates the author argument has no /3 (only /2): it answers
+%% `undef` and the origin retries at /2, so the spawn still lands.
 old_arity_peer_is_retried(PeerNode) ->
     register_counter_class(PeerNode),
-    ok = rpc:call(PeerNode, meck, new, [beamtalk_actor, [passthrough, no_link]]),
+    ok = rpc:call(PeerNode, meck, new, [beamtalk_actor, [no_link]]),
+    try
+        ok = rpc:call(PeerNode, meck, expect, [
+            beamtalk_actor, remote_spawn_target, fun(_C, _N) -> {ok, self()} end
+        ]),
+        ?assertMatch(
+            {ok, _}, beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:')
+        )
+    after
+        rpc:call(PeerNode, meck, unload, [beamtalk_actor])
+    end.
+
+%% BT-5863: an `undef` raised INSIDE a peer that does have /3 must not trigger
+%% a second spawn at the old arity (remote spawn is not idempotent).
+new_peer_undef_is_not_retried(PeerNode) ->
+    register_counter_class(PeerNode),
+    Key = bt5863_old_arity_calls,
+    rpc:call(PeerNode, persistent_term, put, [Key, 0]),
+    ok = rpc:call(PeerNode, meck, new, [beamtalk_actor, [no_link]]),
     try
         ok = rpc:call(PeerNode, meck, expect, [
             beamtalk_actor, remote_spawn_target, fun(_C, _N, _A) -> erlang:error(undef) end
         ]),
-        {ok, Pid} = beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:'),
-        ?assertEqual(PeerNode, node(Pid)),
-        rpc:call(PeerNode, gen_server, stop, [Pid])
+        ok = rpc:call(PeerNode, meck, expect, [
+            beamtalk_actor,
+            remote_spawn_target,
+            fun(_C, _N) ->
+                persistent_term:put(bt5863_old_arity_calls, 1),
+                {ok, self()}
+            end
+        ]),
+        ?assertMatch(
+            {error, _},
+            beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:')
+        ),
+        ?assertEqual(0, rpc:call(PeerNode, persistent_term, get, [Key]))
     after
+        rpc:call(PeerNode, persistent_term, erase, [Key]),
         rpc:call(PeerNode, meck, unload, [beamtalk_actor])
     end.
 

@@ -200,3 +200,14 @@ too_deep() ->
         [],
         lists:seq(1, beamtalk_shape_migration:max_pack_depth() + 1)
     ).
+
+%% BT-5863: `with_origin_author/2` restores the author the caller held before,
+%% rather than clearing it.
+remote_spawn_target_restores_prior_author_test() ->
+    ok = beamtalk_refactor_support:set_propagated_author(<<"prior">>),
+    try
+        _ = beamtalk_actor_remote:remote_spawn_target('BtNoSuchRemoteClass', undefined, <<"origin">>),
+        ?assertEqual(<<"prior">>, beamtalk_refactor_support:propagated_author())
+    after
+        ok = beamtalk_refactor_support:set_propagated_author(undefined)
+    end.

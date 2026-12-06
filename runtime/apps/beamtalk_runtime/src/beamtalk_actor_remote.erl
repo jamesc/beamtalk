@@ -168,13 +168,15 @@ remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author) ->
 
 %% BT-5861: hold the origin's session author (bounded by
 %% `set_propagated_author/1`) for the spawn's `initialize`, then clear it so a
-%% caller that is not a throwaway erpc worker does not keep it.
+%% caller that is not a throwaway erpc worker does not keep it. BT-5863: restore
+%% the author the caller held before (not clear it).
 with_origin_author(Author, Fun) ->
+    Prior = beamtalk_refactor_support:propagated_author(),
     ok = beamtalk_refactor_support:set_propagated_author(Author),
     try
         Fun()
     after
-        ok = beamtalk_refactor_support:set_propagated_author(undefined)
+        ok = beamtalk_refactor_support:set_propagated_author(Prior)
     end.
 
 do_remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs) ->
@@ -252,11 +254,19 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
     Base = [ClassName, NameOrUndefined | ExtraArgs],
     %% BT-5861: the author rides last. A peer that predates it has only the old
     %% arity and answers `undef`; retry there without the author (losing the
-    %% author is acceptable, losing the spawn is not).
+    %% author is acceptable, losing the spawn is not). BT-5863: retry only when
+    %% the peer lacks the new function itself, never for an `undef` raised
+    %% inside it (remote spawn is not idempotent).
+    NewArgs = Base ++ [beamtalk_refactor_support:session_author()],
     Result =
-        case erpc_spawn(Node, TargetFun, Base ++ [beamtalk_refactor_support:session_author()]) of
-            {error, {other, undef}} -> erpc_spawn(Node, TargetFun, Base);
-            Answered -> Answered
+        case erpc_spawn(Node, TargetFun, NewArgs) of
+            {error, {other, undef}} = Undef ->
+                case peer_lacks_target(Node, TargetFun, length(NewArgs)) of
+                    true -> erpc_spawn(Node, TargetFun, Base);
+                    false -> Undef
+                end;
+            Answered ->
+                Answered
         end,
     case Result of
         {ok, {ok, Pid}} ->
@@ -425,6 +435,20 @@ node_arg_to_atom(Other) ->
             beamtalk_error:new(type_error, 'Actor'),
             beamtalk_error:chars_to_binary(io_lib:format("Expected a Node value, got ~tp", [Other]))
         )}.
+
+%% True only when the peer answers that `?BT_ACTOR_WIRE_MODULE:TargetFun/Arity`
+%% is not exported; an unreachable or failing probe is `false` (no retry).
+-spec peer_lacks_target(node(), atom(), non_neg_integer()) -> boolean().
+peer_lacks_target(Node, TargetFun, Arity) ->
+    Mod = ?BT_ACTOR_WIRE_MODULE,
+    try
+        _ = erpc:call(Node, code, ensure_loaded, [Mod], ?BT_REMOTE_CALL_TIMEOUT),
+        erpc:call(Node, erlang, function_exported, [Mod, TargetFun, Arity], ?BT_REMOTE_CALL_TIMEOUT)
+    of
+        Exported -> Exported =:= false
+    catch
+        _:_ -> false
+    end.
 
 -spec erpc_spawn(node(), atom(), [term()]) -> term().
 erpc_spawn(Node, TargetFun, Args) ->
