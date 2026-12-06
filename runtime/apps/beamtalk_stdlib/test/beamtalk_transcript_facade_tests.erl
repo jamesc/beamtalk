@@ -189,7 +189,7 @@ routes_to_stream() ->
         ok = no_event(),
         ?assertEqual(
             [{beamtalk_string, <<"to stream">>}, {beamtalk_string, <<"\n">>}],
-            gen_server:call(Pid, recent)
+            beamtalk_actor:sync_send(Pid, recent, [])
         )
     after
         unlink(Pid),
