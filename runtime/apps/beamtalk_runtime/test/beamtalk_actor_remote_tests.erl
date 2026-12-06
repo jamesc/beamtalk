@@ -206,7 +206,9 @@ too_deep() ->
 remote_spawn_target_restores_prior_author_test() ->
     ok = beamtalk_refactor_support:set_propagated_author(<<"prior">>),
     try
-        _ = beamtalk_actor_remote:remote_spawn_target('BtNoSuchRemoteClass', undefined, <<"origin">>),
+        _ = beamtalk_actor_remote:remote_spawn_target(
+            'BtNoSuchRemoteClass', undefined, <<"origin">>
+        ),
         ?assertEqual(<<"prior">>, beamtalk_refactor_support:session_author())
     after
         ok = beamtalk_refactor_support:set_propagated_author(undefined)
