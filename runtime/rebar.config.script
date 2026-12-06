@@ -121,4 +121,37 @@ EunitTests =
         [{module, list_to_atom(M)} || M <- Standalone, not lists:member(M, ExcludedNames)],
 Config3 = SetKey(eunit_tests, EunitTests, Config2),
 
-Config3.
+%% BT-5865: with BEAMTALK_EUNIT_PROGRESS set (the Windows `test-runtime`
+%% recipe sets it), the test profile's EUnit run also reports through
+%% beamtalk_eunit_progress, which prints each module and names a test or
+%% fixture that runs past a stall threshold. Any `report` in `eunit_opts`
+%% makes rebar3 skip its own reporter (rebar_prv_eunit adds
+%% `no_tty, {report, {eunit_progress, [colored, profile]}}` only when no
+%% `report` is given), so that reporter is listed here too: the run's
+%% `Failures:` blocks and `N tests, N failures` line, which
+%% eunit-failure-summary.sh reads, stay as they are.
+ProgressOn =
+    case os:getenv("BEAMTALK_EUNIT_PROGRESS") of
+        false -> false;
+        "" -> false;
+        "0" -> false;
+        _ -> true
+    end,
+Config4 =
+    case ProgressOn of
+        false ->
+            Config3;
+        true ->
+            Profiles = proplists:get_value(profiles, Config3, []),
+            TestProfile = proplists:get_value(test, Profiles, []),
+            EunitOpts = proplists:get_value(eunit_opts, TestProfile, []),
+            Reporters = [
+                no_tty,
+                {report, {eunit_progress, [colored, profile]}},
+                {report, {beamtalk_eunit_progress, []}}
+            ],
+            NewTest = SetKey(eunit_opts, EunitOpts ++ Reporters, TestProfile),
+            SetKey(profiles, SetKey(test, NewTest, Profiles), Config3)
+    end,
+
+Config4.

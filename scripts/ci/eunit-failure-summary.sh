@@ -20,8 +20,8 @@ set -uo pipefail
 
 label="${1:-EUnit}"
 
+# Strip ANSI colour codes; rebar3 colours its report.
 # Also strip CR: the Windows recipe pipes PowerShell output, whose lines can end in CRLF.
-# Also strip CR: the Windows recipe feeds PowerShell `Out-String` output (CRLF).
 output="$(sed -e 's/\x1b\[[0-9;]*m//g' -e 's/\r$//')"
 
 # Test-name lines sit at a two-space indent directly under the `Failures:` /

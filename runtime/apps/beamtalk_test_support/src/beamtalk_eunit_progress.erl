@@ -9,20 +9,22 @@
 EUnit progress listener (BT-5865): names the module, fixture and test that
 an EUnit run is stuck in.
 
-A hanging test used to show nothing: EUnit's tty prints a dot per passing
-test, and the Windows `test-runtime` recipe held all output until rebar3
-exited, so a job cancelled at its timeout logged no hint of where it hung.
-This listener, added to every runtime EUnit run by `rebar.config`'s
-`eunit_opts`, prints:
+A hanging test used to show nothing: rebar3's reporter prints a dot per
+passing test, and the Windows `test-runtime` recipe held all output until
+rebar3 exited, so a job cancelled at its timeout logged no hint of where it
+hung. This listener prints:
 
 - a line when each test module starts and ends, with its duration, and
-- every `?STALL` seconds, while any test or fixture has run longer than that,
-  the stack of open groups and tests from the module down to the stuck test.
+- once a test or fixture has run past the stall threshold, and again each
+  threshold after, the open stack from the module down to the stuck test.
 
-It prints nothing unless `BEAMTALK_EUNIT_PROGRESS` is set (to anything but
-`0` or empty), so local runs keep EUnit's terse output. The stall threshold
-in seconds is `BEAMTALK_EUNIT_PROGRESS_STALL_S` (default 60). Output goes to
-`user` so it appears even while a test redirects its group leader.
+`rebar.config.script` adds it to the test profile's `eunit_opts`, beside
+rebar3's own reporter, only when `BEAMTALK_EUNIT_PROGRESS` is set (the
+Windows `test-runtime` recipe sets it), so other runs print as before. The
+stall threshold in seconds is `BEAMTALK_EUNIT_PROGRESS_STALL_S` (default
+60). Like `eunit_tty`, it writes test-run console output, not log events,
+so it uses `io:format/3` to `user`, which a test that redirects its group
+leader does not swallow.
 
 The decision what to report is the pure `stalled/3`, unit-tested in
 `beamtalk_eunit_progress_tests`.
@@ -36,6 +38,7 @@ The decision what to report is the pure `stalled/3`, unit-tested in
 
 -define(DEFAULT_STALL_S, 60).
 -define(TICK_MS, 5000).
+-define(UNNAMED, "unnamed group or fixture").
 
 -type entry() :: #{label := string(), started := integer(), reported := integer()}.
 
@@ -47,17 +50,13 @@ start() -> start([]).
 start(Options) -> eunit_listener:start(?MODULE, Options).
 
 init(_Options) ->
-    case enabled() of
-        false ->
-            disabled;
-        true ->
-            StallS = stall_seconds(),
-            Watchdog = spawn_link(fun() -> watchdog(StallS * 1000, #{}) end),
-            #{watchdog => Watchdog}
-    end.
+    StallMs = stall_seconds() * 1000,
+    Watchdog = spawn_link(fun() ->
+        {ok, _} = timer:send_interval(?TICK_MS, tick),
+        watchdog(StallMs, #{})
+    end),
+    #{watchdog => Watchdog}.
 
-handle_begin(_Kind, _Data, disabled) ->
-    disabled;
 handle_begin(Kind, Data, #{watchdog := W} = St) ->
     Label = label(Kind, Data),
     case module_of(Kind, Data) of
@@ -67,8 +66,6 @@ handle_begin(Kind, Data, #{watchdog := W} = St) ->
     W ! {open, id(Data), Label, now_ms()},
     St.
 
-handle_end(_Kind, _Data, disabled) ->
-    disabled;
 handle_end(Kind, Data, #{watchdog := W} = St) ->
     case module_of(Kind, Data) of
         {ok, Mod} -> out("end   ~ts (~.1f s)~n", [Mod, proplists:get_value(time, Data, 0) / 1000]);
@@ -77,26 +74,25 @@ handle_end(Kind, Data, #{watchdog := W} = St) ->
     W ! {close, id(Data)},
     St.
 
-handle_cancel(_Kind, _Data, disabled) ->
-    disabled;
 handle_cancel(Kind, Data, #{watchdog := W} = St) ->
     out("cancelled ~ts: ~tp~n", [label(Kind, Data), proplists:get_value(reason, Data)]),
     W ! {close, id(Data)},
     St.
 
-terminate(_Result, disabled) ->
-    ok;
 terminate(_Result, #{watchdog := W}) ->
     unlink(W),
     exit(W, shutdown),
     ok.
 
 -doc """
-The open entries, outermost first, that have run at least `StallMs` at
-`Now` and were last reported at least `StallMs` ago; returns them with
-their `reported` time moved to `Now`. Entries are keyed by EUnit id (a list
-of integers, a child's id extending its parent's), so sorting by id puts a
-module before its fixtures and a fixture before its tests.
+What to report at `Now`: once any open entry has run at least `StallMs`
+and was last reported at least `StallMs` ago, the open entries that have
+run that long, outermost first, with their `reported` time moved to `Now`;
+otherwise nothing. Entries are keyed by EUnit id (a list of integers, a
+child's id extending its parent's), so sorting by id puts a module before
+its fixtures and a fixture before its tests. An unnamed group (EUnit's own
+nesting) is left out unless it is the deepest entry, which is then a
+fixture whose setup is what is stuck.
 """.
 -spec stalled(#{list() => entry()}, integer(), pos_integer()) ->
     {[{list(), string(), integer()}], #{list() => entry()}}.
@@ -113,11 +109,13 @@ stalled(Open, Now, StallMs) ->
         _ ->
             %% Report the whole open stack so the stuck test has its module
             %% and fixture beside it, not only the entries newly due.
-            Stack = [
+            Long = [
                 {Id, L, (Now - S) div 1000}
              || {Id, #{label := L, started := S}} <- lists:sort(maps:to_list(Open)),
                 Now - S >= StallMs
             ],
+            {Outer, [Deepest]} = lists:split(length(Long) - 1, Long),
+            Stack = [E || {_, L, _} = E <- Outer, L =/= ?UNNAMED] ++ [Deepest],
             {Stack,
                 maps:map(
                     fun(Id, E) ->
@@ -134,7 +132,7 @@ stalled(Open, Now, StallMs) ->
 -spec label(group | test, list()) -> string().
 label(group, Data) ->
     case desc(Data) of
-        "" -> "group";
+        "" -> ?UNNAMED;
         D -> D
     end;
 label(test, Data) ->
@@ -157,23 +155,24 @@ label(test, Data) ->
 
 %%% Internal
 
+%% A fixed `tick` (not a `receive ... after`, which every open/close would
+%% restart) so a stall is reported while sibling tests keep running.
 watchdog(StallMs, Open) ->
     receive
         {open, Id, Label, T} ->
             watchdog(StallMs, Open#{Id => #{label => Label, started => T, reported => T}});
         {close, Id} ->
-            watchdog(StallMs, maps:remove(Id, Open))
-    after ?TICK_MS ->
-        {Stack, Open1} = stalled(Open, now_ms(), StallMs),
-        case Stack of
-            [] ->
-                ok;
-            _ ->
-                out("STILL RUNNING (open groups and tests, outermost first):~n", []),
-                %% Unnamed groups (EUnit's own nesting) add lines, not information.
-                [out("  ~6B s  ~ts~n", [Secs, L]) || {_Id, L, Secs} <- Stack, L =/= "group"]
-        end,
-        watchdog(StallMs, Open1)
+            watchdog(StallMs, maps:remove(Id, Open));
+        tick ->
+            {Stack, Open1} = stalled(Open, now_ms(), StallMs),
+            case Stack of
+                [] ->
+                    ok;
+                _ ->
+                    out("STILL RUNNING (open groups and tests, outermost first):~n", []),
+                    [out("  ~6B s  ~ts~n", [Secs, L]) || {_Id, L, Secs} <- Stack]
+            end,
+            watchdog(StallMs, Open1)
     end.
 
 module_of(group, Data) ->
@@ -193,14 +192,6 @@ desc(Data) ->
     end.
 
 id(Data) -> proplists:get_value(id, Data, []).
-
-enabled() ->
-    case os:getenv("BEAMTALK_EUNIT_PROGRESS") of
-        false -> false;
-        "" -> false;
-        "0" -> false;
-        _ -> true
-    end.
 
 stall_seconds() ->
     case os:getenv("BEAMTALK_EUNIT_PROGRESS_STALL_S") of

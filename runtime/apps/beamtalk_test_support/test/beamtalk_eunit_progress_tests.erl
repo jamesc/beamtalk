@@ -50,4 +50,25 @@ label_names_source_line_and_desc_test() ->
     ),
     ?assertEqual("m:f_test/0", beamtalk_eunit_progress:label(test, [{source, {m, f_test, 0}}])),
     ?assertEqual("module 'm'", beamtalk_eunit_progress:label(group, [{desc, <<"module 'm'">>}])),
-    ?assertEqual("group", beamtalk_eunit_progress:label(group, [{desc, undefined}])).
+    ?assertEqual(
+        "unnamed group or fixture", beamtalk_eunit_progress:label(group, [{desc, undefined}])
+    ).
+
+%% EUnit's unnamed nesting groups are left out of the stack, except as its
+%% deepest entry: then a fixture's setup is what is stuck.
+unnamed_groups_shown_only_when_deepest_test() ->
+    U = "unnamed group or fixture",
+    InTest = #{
+        [1] => entry("module 'm'", 0),
+        [1, 1] => entry(U, 0),
+        [1, 1, 1] => entry("m:slow_test/0", 0)
+    },
+    ?assertMatch(
+        {[{[1], "module 'm'", 60}, {[1, 1, 1], "m:slow_test/0", 60}], _},
+        beamtalk_eunit_progress:stalled(InTest, 60000, 60000)
+    ),
+    InSetup = #{[1] => entry("module 'm'", 0), [1, 1] => entry(U, 0)},
+    ?assertMatch(
+        {[{[1], "module 'm'", 60}, {[1, 1], U, 60}], _},
+        beamtalk_eunit_progress:stalled(InSetup, 60000, 60000)
+    ).
