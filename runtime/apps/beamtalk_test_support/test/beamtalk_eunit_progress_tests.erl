@@ -72,3 +72,17 @@ unnamed_groups_shown_only_when_deepest_test() ->
         {[{[1], "module 'm'", 60}, {[1, 1], U, 60}], _},
         beamtalk_eunit_progress:stalled(InSetup, 60000, 60000)
     ).
+
+%% Entries opened at different times are reported together, once per
+%% threshold, not each on its own schedule (which doubled the output).
+staggered_entries_reported_together_test() ->
+    Open = #{
+        [1] => #{label => "module 'm'", started => 0, reported => 70000},
+        [1, 1] => entry("m:t_test/0", 10000)
+    },
+    %% The test comes due; the module, reported 5 s ago, is shown beside it.
+    {[_, _], Open1} = beamtalk_eunit_progress:stalled(Open, 75000, 60000),
+    %% 60 s after the module's own last report, but only 55 s after both were
+    %% shown together: quiet.
+    ?assertMatch({[], _}, beamtalk_eunit_progress:stalled(Open1, 130000, 60000)),
+    ?assertMatch({[_, _], _}, beamtalk_eunit_progress:stalled(Open1, 135000, 60000)).

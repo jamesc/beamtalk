@@ -87,7 +87,8 @@ terminate(_Result, #{watchdog := W}) ->
 -doc """
 What to report at `Now`: once any open entry has run at least `StallMs`
 and was last reported at least `StallMs` ago, the open entries that have
-run that long, outermost first, with their `reported` time moved to `Now`;
+run that long, outermost first, with all their `reported` times moved to
+`Now`;
 otherwise nothing. Entries are keyed by EUnit id (a list of integers, a
 child's id extending its parent's), so sorting by id puts a module before
 its fixtures and a fixture before its tests. An unnamed group (EUnit's own
@@ -116,10 +117,13 @@ stalled(Open, Now, StallMs) ->
             ],
             {Outer, [Deepest]} = lists:split(length(Long) - 1, Long),
             Stack = [E || {_, L, _} = E <- Outer, L =/= ?UNNAMED] ++ [Deepest],
+            %% Every entry shown counts as reported, so entries opened at
+            %% different times are reported together once per threshold.
+            Shown = [Id || {Id, _, _} <- Long],
             {Stack,
                 maps:map(
                     fun(Id, E) ->
-                        case lists:member(Id, Due) of
+                        case lists:member(Id, Shown) of
                             true -> E#{reported := Now};
                             false -> E
                         end
