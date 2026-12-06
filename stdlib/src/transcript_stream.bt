@@ -3,12 +3,16 @@
 
 /// TranscriptStream — the REPL's shared log stream, with pub/sub semantics.
 ///
-/// TranscriptStream is a real actor (gen_server): a ring buffer of recent
-/// output plus subscribers that receive output in real time. The workspace
+/// TranscriptStream is a plain Beamtalk actor: a ring buffer of recent output
+/// plus subscribers that receive output in real time. The workspace
 /// supervisor starts one, registered as `Transcript`, only alongside the REPL
 /// server. User code does not talk to it directly: use the `Transcript`
 /// class-side facade (ADR 0129 §5), which routes output to this stream inside
 /// an interactive workspace and to `Logger` everywhere else.
+///
+/// Subscribers are raw processes (the WebSocket handlers), not actors. Each
+/// receives `{#transcript_output, text}` messages, and a subscriber that dies
+/// is dropped when its `DOWN` arrives in `handleInfo:`.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -16,7 +20,22 @@
 /// Transcript cr
 /// Transcript recent
 /// ```
-typed Actor subclass: TranscriptStream native: beamtalk_transcript_stream
+typed Server subclass: TranscriptStream
+
+  /// The most recent output entries, oldest first.
+  state: buffer :: Queue = Queue new
+  /// How many entries `buffer` holds.
+  state: bufferSize :: Integer = 0
+  /// The most entries `buffer` keeps (spawn with `#{#maxBuffer => n}`).
+  state: maxBuffer :: Integer = 1000
+  /// Subscriber `Pid` -> its monitor `Reference`.
+  state: subscribers :: Dictionary = #{}
+
+  /// Refuse a non-positive buffer size.
+  initialize -> Nil =>
+    self.maxBuffer < 1 ifTrue: [
+      self error: "invalid_max_buffer: " ++ self.maxBuffer printString
+    ]
 
   // === Writing ===
 
@@ -27,7 +46,8 @@ typed Actor subclass: TranscriptStream native: beamtalk_transcript_stream
   /// Transcript show: "hello"
   /// Transcript show: 42
   /// ```
-  show: value :: Object -> Nil => self delegate
+  show: value :: Object -> Nil =>
+    self write: value displayString
 
   /// Write a newline to the transcript.
   ///
@@ -35,35 +55,52 @@ typed Actor subclass: TranscriptStream native: beamtalk_transcript_stream
   /// ```beamtalk
   /// Transcript cr
   /// ```
-  cr -> Nil => self delegate
+  cr -> Nil =>
+    self write: "\n"
 
   // === Subscriptions ===
 
-  /// Subscribe the calling process to receive transcript output.
+  /// Subscribe a process to receive transcript output as
+  /// `{#transcript_output, text}` messages. Subscribing twice is a no-op.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Transcript subscribe
+  /// Transcript subscribe: aPid
   /// ```
-  subscribe -> Nil => self delegate
+  subscribe: aPid :: Pid -> Nil =>
+    (self.subscribers includesKey: aPid) ifFalse: [
+      self.subscribers := self.subscribers at: aPid put: aPid monitor
+    ]
 
-  /// Unsubscribe the calling process from transcript output.
+  /// Stop sending transcript output to a process.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Transcript unsubscribe
+  /// Transcript unsubscribe: aPid
   /// ```
-  unsubscribe -> Nil => self delegate
+  unsubscribe: aPid :: Pid -> Nil =>
+    (self.subscribers includesKey: aPid) ifTrue: [
+      (self.subscribers at: aPid) demonitor.
+      self.subscribers := self.subscribers removeKey: aPid
+    ]
 
   // === Buffer ===
 
-  /// Return recent transcript entries as a list.
+  /// Return recent transcript entries as a list, oldest first.
   ///
   /// ## Examples
   /// ```beamtalk
   /// Transcript recent
   /// ```
-  recent -> List(String) => self delegate
+  recent -> List(String) =>
+    items := #()
+    rest := self.buffer
+    [rest isEmpty] whileFalse: [
+      step := rest dequeue
+      items := items add: (step at: 1)
+      rest := step at: 2
+    ]
+    items
 
   /// Clear the transcript buffer.
   ///
@@ -71,4 +108,29 @@ typed Actor subclass: TranscriptStream native: beamtalk_transcript_stream
   /// ```beamtalk
   /// Transcript clear
   /// ```
-  clear -> Nil => self delegate
+  clear -> Nil =>
+    self.buffer := Queue new
+    self.bufferSize := 0
+
+  // === Raw messages ===
+
+  /// Drop a subscriber whose process went down.
+  handleInfo: msg =>
+    msg match: [
+      {#DOWN, _, #process, pid, _} ->
+        self.subscribers := self.subscribers removeKey: pid;
+      _ -> nil
+    ]
+
+  // === Internals ===
+
+  /// Buffer `text` (dropping the oldest entry at capacity) and push it to
+  /// every subscriber.
+  write: text :: String -> Nil =>
+    self.buffer := self.buffer enqueue: text
+    self.bufferSize := self.bufferSize + 1
+    self.bufferSize > self.maxBuffer ifTrue: [
+      self.buffer := (self.buffer dequeue) at: 2.
+      self.bufferSize := self.bufferSize - 1
+    ]
+    self.subscribers keys do: [:pid | pid send: {#transcript_output, text}]
