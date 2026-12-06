@@ -130,9 +130,8 @@ old_arity_peer_is_retried(PeerNode) ->
         ok = rpc:call(PeerNode, meck, expect, [
             beamtalk_actor, remote_spawn_target, fun(_C, _N) -> {ok, self()} end
         ]),
-        ?assertMatch(
-            {ok, _}, beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:')
-        )
+        {ok, Pid} = beamtalk_actor_remote:remote_spawn(PeerNode, 'Counter', undefined, 'spawnOn:'),
+        ?assertEqual(PeerNode, node(Pid))
     after
         rpc:call(PeerNode, meck, unload, [beamtalk_actor])
     end.

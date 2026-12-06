@@ -25,8 +25,9 @@ old arities spawn with no author, so an older origin can still drive this
 node), and every `erpc:call/5` made from this module names
 `beamtalk_actor` (`?BT_ACTOR_WIRE_MODULE`), so a node running this release
 can drive a peer that predates the split and vice versa. The delegates stay
-for at least one release. A new origin retries at the old arity, without the author, when a peer
-answers `undef` for the new one.
+for at least one release. A new origin retries at the old arity, without the author, only when a peer
+answers `undef` for the new one and a probe confirms the peer does not export it (an `undef`
+raised inside a peer that has it is not retried; remote spawn is not idempotent).
 """.
 
 -include("beamtalk.hrl").
@@ -261,9 +262,13 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
     Result =
         case erpc_spawn(Node, TargetFun, NewArgs) of
             {error, {other, undef}} = Undef ->
-                case peer_lacks_target(Node, TargetFun, length(NewArgs)) of
-                    true -> erpc_spawn(Node, TargetFun, Base);
-                    false -> Undef
+                case peer_exports_target(Node, TargetFun, length(NewArgs)) of
+                    {ok, false} -> erpc_spawn(Node, TargetFun, Base);
+                    {ok, true} -> Undef;
+                    %% Probe could not reach the peer: report that, not `undef`.
+                    {error, {node_down, _}} = Down -> Down;
+                    {error, timeout} = Timeout -> Timeout;
+                    {error, {other, _}} -> Undef
                 end;
             Answered ->
                 Answered
@@ -436,19 +441,19 @@ node_arg_to_atom(Other) ->
             beamtalk_error:chars_to_binary(io_lib:format("Expected a Node value, got ~tp", [Other]))
         )}.
 
-%% True only when the peer answers that `?BT_ACTOR_WIRE_MODULE:TargetFun/Arity`
-%% is not exported; an unreachable or failing probe is `false` (no retry).
--spec peer_lacks_target(node(), atom(), non_neg_integer()) -> boolean().
-peer_lacks_target(Node, TargetFun, Arity) ->
-    Mod = ?BT_ACTOR_WIRE_MODULE,
-    try
-        _ = erpc:call(Node, code, ensure_loaded, [Mod], ?BT_REMOTE_CALL_TIMEOUT),
-        erpc:call(Node, erlang, function_exported, [Mod, TargetFun, Arity], ?BT_REMOTE_CALL_TIMEOUT)
-    of
-        Exported -> Exported =:= false
-    catch
-        _:_ -> false
-    end.
+%% Whether the peer exports `?BT_ACTOR_WIRE_MODULE:TargetFun/Arity` (BT-5863).
+%% The module is already loaded there: the `undef` we are probing for came from
+%% calling it, which autoloads it.
+-spec peer_exports_target(node(), atom(), non_neg_integer()) ->
+    {ok, boolean()} | {error, term()}.
+peer_exports_target(Node, TargetFun, Arity) ->
+    beamtalk_call_failure:erpc(
+        Node,
+        erlang,
+        function_exported,
+        [?BT_ACTOR_WIRE_MODULE, TargetFun, Arity],
+        ?BT_REMOTE_CALL_TIMEOUT
+    ).
 
 -spec erpc_spawn(node(), atom(), [term()]) -> term().
 erpc_spawn(Node, TargetFun, Args) ->
