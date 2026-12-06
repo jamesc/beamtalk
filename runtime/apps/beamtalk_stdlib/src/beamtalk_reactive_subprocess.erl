@@ -239,17 +239,25 @@ init(Config) ->
 
 -doc "Dispatch sync calls.".
 -spec handle_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
+%% Every call starts without the session author an earlier call carried in, so
+%% a bare 2-tuple call never runs under it (BT-5857); the 3-tuple clause then
+%% restores the author its own context carries.
+handle_call(Msg, From, State) ->
+    ok = beamtalk_actor:clear_propagated_author(),
+    dispatch_call(Msg, From, State).
+
+-spec dispatch_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
 %% Strip propagated context from 3-tuple messages (ADR 0069 Phase 2b)
-handle_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
+dispatch_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
     beamtalk_actor:restore_propagated_ctx(PropCtx),
-    handle_call({Selector, Args}, From, State);
-handle_call({'writeLine:', [Data]}, From, State) ->
+    dispatch_call({Selector, Args}, From, State);
+dispatch_call({'writeLine:', [Data]}, From, State) ->
     handle_writeLine(Data, From, State);
-handle_call({exitCode, []}, _From, State) ->
+dispatch_call({exitCode, []}, _From, State) ->
     {reply, maps:get(exit_code, State, nil), State};
-handle_call({close, []}, _From, State) ->
+dispatch_call({close, []}, _From, State) ->
     handle_close(State);
-handle_call(Msg, _From, State) ->
+dispatch_call(Msg, _From, State) ->
     Meta =
         case Msg of
             {Selector, Args} when is_atom(Selector), is_list(Args) ->
