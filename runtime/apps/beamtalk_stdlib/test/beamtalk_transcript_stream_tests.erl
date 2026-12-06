@@ -45,10 +45,8 @@ flush_transcript() ->
     after 0 -> ok
     end.
 
-%% The compiled `TranscriptStream` builds its `Queue` state through the class
-%% registry, so boot the real stdlib first: each CI shard runs this module alone.
 stream_suite_test_() ->
-    {setup, fun() -> ok = beamtalk_test_boot:boot_real_stdlib('Queue') end, fun(_) -> ok end, [
+    {setup, fun() -> ok = beamtalk_test_boot:boot_transcript_stream() end, fun(_) -> ok end, [
         fun show_writes_to_buffer/0,
         fun show_converts_non_strings/0,
         fun cr_writes_newline/0,
