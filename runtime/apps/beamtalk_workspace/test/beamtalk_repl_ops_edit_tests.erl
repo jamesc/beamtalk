@@ -870,9 +870,12 @@ initialize_edit_records_spawning_session_author() ->
                 Session,
                 <<
                     "Server subclass: EditOpsInitPatcher\n  initialize =>\n",
-                    "    ", Name/binary, " removeSelector: #v\n",
+                    "    ",
+                    Name/binary,
+                    " removeSelector: #v\n",
                     "    self continueWith: #again\n  again => ",
-                    Name2/binary, " removeSelector: #v\n  ping => 1"
+                    Name2/binary,
+                    " removeSelector: #v\n  ping => 1"
                 >>
             ),
             %% `ping` queues behind the continuation step.
