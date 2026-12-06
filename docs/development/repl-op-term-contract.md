@@ -123,7 +123,7 @@ subscriber's mailbox:
 
 `EventClass` is the announced class atom and `Event` is the typed announcement
 payload (a tagged map). Consumers discriminate on `EventClass`. The `transcript`
-stream is line-rate and stays bespoke on `beamtalk_transcript_stream` (ADR 0093
+stream is line-rate and stays bespoke on the `TranscriptStream` actor (ADR 0093
 §5) — it is *not* on the bus.
 
 | Stream | Announcement class(es) | Native push message |

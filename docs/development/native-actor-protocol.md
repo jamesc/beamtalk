@@ -172,7 +172,7 @@ handle_call({size, []}, _From, #{table := T} = State) ->
 
 `beamtalk_actor:sync_send/3` unwraps `{ok, Value}` → `Value`, and raises `{error, Reason}` as a `#beamtalk_error{}` exception. This prevents legitimate `{error, _}` return values from being misinterpreted.
 
-> **Note:** The existing `beamtalk_subprocess.erl` and `beamtalk_transcript_stream.erl` modules pre-date this protocol and use unwrapped replies for backward compatibility. New modules must use `{ok, Result}` wrapping.
+> **Note:** The existing `beamtalk_subprocess.erl` module pre-dates this protocol and uses unwrapped replies for backward compatibility. New modules must use `{ok, Result}` wrapping.
 
 ---
 
