@@ -163,7 +163,7 @@ promote() ->
                             _ = ets:update_counter(?TABLE, {count, pre_auth}, -1),
                             ok;
                         0 ->
-                            Row = {Self, authenticated, erlang:monotonic_time()},
+                            Row = {Self, authenticated, stamp()},
                             case ets:insert_new(?TABLE, Row) of
                                 true ->
                                     ok;
@@ -209,7 +209,7 @@ monitor_owner() ->
 take_slot(Class, Limit) ->
     case reserve(Class, Limit) of
         ok ->
-            true = ets:insert(?TABLE, {self(), Class, erlang:monotonic_time()}),
+            true = ets:insert(?TABLE, {self(), Class, stamp()}),
             ok;
         Error ->
             Error
@@ -245,7 +245,7 @@ try_reserve(Class, Limit) ->
 %% row is counted down exactly once whoever removes it.
 drop_row(Pid) ->
     case ets:take(?TABLE, Pid) of
-        [{Pid, Class, _Since}] ->
+        [{Pid, Class, _Stamp}] ->
             _ = ets:update_counter(?TABLE, {count, Class}, -1),
             ok;
         [] ->
@@ -268,6 +268,15 @@ prune_dead() ->
 %% to the caller. The conditional delete only matches a row still in
 %% `pre_auth`, so a holder that has just authenticated is never evicted, and
 %% two evictors never take the same row.
+%% A row's age stamp: strictly increasing across the node, so sorting by it
+%% is acquisition order. `erlang:monotonic_time/0` is not: on Windows its
+%% clock is coarse, back-to-back acquisitions got the same value, and the
+%% `{Stamp, Pid}` sort then fell back to pid order, evicting a newer socket
+%% than the oldest (BT-5869).
+-spec stamp() -> integer().
+stamp() ->
+    erlang:unique_integer([monotonic]).
+
 evict_oldest_preauth() ->
     Candidates = lists:sort(
         ets:select(?TABLE, [{{'$1', pre_auth, '$2'}, [{is_pid, '$1'}], [{{'$2', '$1'}}]}])
@@ -276,13 +285,13 @@ evict_oldest_preauth() ->
 
 evict_first([]) ->
     {error, at_capacity};
-evict_first([{_Since, Victim} | Rest]) when Victim =:= self() ->
+evict_first([{_Stamp, Victim} | Rest]) when Victim =:= self() ->
     evict_first(Rest);
-evict_first([{_Since, Victim} | Rest]) ->
+evict_first([{_Stamp, Victim} | Rest]) ->
     case ets:select_delete(?TABLE, [{{Victim, pre_auth, '_'}, [], [true]}]) of
         1 ->
             %% The count is unchanged: the slot passes from Victim to us.
-            true = ets:insert(?TABLE, {self(), pre_auth, erlang:monotonic_time()}),
+            true = ets:insert(?TABLE, {self(), pre_auth, stamp()}),
             Victim ! {?MODULE, evicted},
             ok;
         0 ->
