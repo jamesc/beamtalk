@@ -141,6 +141,51 @@ fn test_mark_value_subclasses_follows_chain_across_files() {
 }
 
 #[test]
+fn test_mark_actor_subclasses_follows_chain_through_server() {
+    // BT-5866: `Server subclass: X` parses as `Object`; its chain reaches
+    // `Actor`, so the generated kind must be `actor`. Value classes,
+    // plain objects and cycles are untouched.
+    use beamtalk_core::ast::ClassKind;
+    let named = |name: &str, superclass: &str, kind: ClassKind| {
+        let mut m = sample_class_meta();
+        m.class_name = name.to_string();
+        m.superclass_name = superclass.to_string();
+        m.class_kind = kind;
+        m
+    };
+    let mut metas = vec![
+        named("Object", "none", ClassKind::Object),
+        named("Actor", "Object", ClassKind::Object),
+        named("Server", "Actor", ClassKind::Actor),
+        named("Transcript", "Server", ClassKind::Object),
+        named("Deeper", "Transcript", ClassKind::Object),
+        named("Plain", "Object", ClassKind::Object),
+        named("Val", "Object", ClassKind::Value),
+        named("Loop1", "Loop2", ClassKind::Object),
+        named("Loop2", "Loop1", ClassKind::Object),
+    ];
+    mark_actor_subclasses(&mut metas);
+    let kinds: Vec<(&str, ClassKind)> = metas
+        .iter()
+        .map(|m| (m.class_name.as_str(), m.class_kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("Object", ClassKind::Object),
+            ("Actor", ClassKind::Object),
+            ("Server", ClassKind::Actor),
+            ("Transcript", ClassKind::Actor),
+            ("Deeper", ClassKind::Actor),
+            ("Plain", ClassKind::Object),
+            ("Val", ClassKind::Value),
+            ("Loop1", ClassKind::Object),
+            ("Loop2", ClassKind::Object),
+        ]
+    );
+}
+
+#[test]
 fn test_synthesized_keyword_agrees_with_anchor() {
     // The generator's anchor (`is_value_subclass` + `auto_kw`, from the
     // real per-file `extract_class_metadata` and the cross-file
