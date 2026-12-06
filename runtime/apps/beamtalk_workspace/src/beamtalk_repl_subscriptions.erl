@@ -114,6 +114,8 @@ membership read and never builds or sends an event (see `beamtalk_object_watch`)
 * ADR 0017 Phase 3 (Browser Connectivity).
 """.
 
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
 -export([
     streams/0,
     subscribe/1,
@@ -338,10 +340,17 @@ transcript_unsubscribe(Pid) ->
 
 -spec transcript_send(atom(), pid()) -> ok.
 transcript_send(Selector, Pid) ->
-    case erlang:whereis(?TRANSCRIPT_REF) of
-        undefined ->
-            ok;
-        Stream ->
-            _ = beamtalk_actor:sync_send(Stream, Selector, [Pid]),
+    %% Best effort, as the old cast was: the stream must be the workspace's
+    %% TranscriptStream (not a user actor registered as `#Transcript`), and a
+    %% stream that is down or slow must not crash the subscribing handler.
+    case beamtalk_transcript_facade:stream() of
+        {ok, Stream} ->
+            try beamtalk_actor:sync_send(Stream, Selector, [Pid]) of
+                _ -> ok
+            catch
+                exit:_ -> ok;
+                error:#{error := #beamtalk_error{}} -> ok
+            end;
+        none ->
             ok
     end.

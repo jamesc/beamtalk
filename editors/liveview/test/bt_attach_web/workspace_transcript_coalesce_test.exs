@@ -5,7 +5,7 @@ defmodule BtAttachWeb.WorkspaceTranscriptCoalesceTest do
   @moduledoc """
   Fast, workspace-free unit tests for the Transcript pane's burst coalescing
   (BT-2609). A high-output expression (e.g. `Hanoi solve: 8`) fans out one
-  `{:transcript_output, _}` message per line from `beamtalk_transcript_stream`.
+  `{:transcript_output, _}` message per line from the `TranscriptStream` actor.
   Inserting each individually is one render + diff push per line — a render
   storm that floods the LiveView mailbox and stalls the socket. The handler
   must instead drain the queued burst and `stream_insert` it in a single pass,
@@ -23,7 +23,7 @@ defmodule BtAttachWeb.WorkspaceTranscriptCoalesceTest do
   alias Phoenix.LiveView.Socket
 
   # The depth cap the handler applies to every transcript insert. Kept in step
-  # with the producer's 1000-entry ring buffer (`beamtalk_transcript_stream`).
+  # with the producer's 1000-entry ring buffer (the `TranscriptStream` actor).
   @transcript_limit 1000
 
   # A socket with the `:transcript` stream initialised, as `bind_session` leaves

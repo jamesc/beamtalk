@@ -539,7 +539,7 @@ live_development_child_ids() ->
         beamtalk_workspace_findings_store
     ].
 
-%% The `'Transcript'` stream (beamtalk_transcript_stream) starts
+%% The `'Transcript'` stream (the TranscriptStream actor) starts
 %% alongside the REPL server only (ADR 0129 §5), never in `run` mode.
 console_child_ids() ->
     ['bt@stdlib@transcript_stream', beamtalk_session_sup, beamtalk_repl_server].

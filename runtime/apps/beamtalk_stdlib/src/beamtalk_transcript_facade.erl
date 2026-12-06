@@ -30,7 +30,7 @@ no stream.
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([show/1, cr/0, showCr/1, recent/0, clear/0]).
+-export([show/1, cr/0, showCr/1, recent/0, clear/0, stream/0]).
 
 -define(STREAM_NAME, 'Transcript').
 -define(STREAM_MODULE, 'bt@stdlib@transcript_stream').
@@ -77,7 +77,7 @@ showCr(Value) ->
     end.
 
 -doc "`Transcript recent` — the buffered lines; `no_workspace` without a stream.".
--spec recent() -> [binary()].
+-spec recent() -> [beamtalk_string:t()].
 recent() ->
     beamtalk_actor:sync_send(require_stream(recent), recent, []).
 
@@ -153,8 +153,12 @@ via_stream(Pid, Selector, Args, Fallback) ->
         exit:_ ->
             _ = Fallback(),
             nil;
-        error:#{error := #beamtalk_error{kind = Kind}} when Kind =:= actor_dead; Kind =:= timeout ->
+        error:#{error := #beamtalk_error{kind = actor_dead}} ->
             _ = Fallback(),
+            nil;
+        %% A timed-out call is still queued in the stream and will run: the
+        %% text is not lost, so do not also log it (that would print it twice).
+        error:#{error := #beamtalk_error{kind = timeout}} ->
             nil
     end.
 
