@@ -26,8 +26,7 @@ set through the same application env the CLI sets from `[eval]`.
 with_limits(HeapMb, OutputMb, Test) ->
     {setup,
         fun() ->
-            %% TranscriptStream builds its `Queue` state through the class registry.
-            ok = beamtalk_test_boot:boot_real_stdlib('Queue'),
+            ok = beamtalk_test_boot:boot_transcript_stream(),
             application:set_env(beamtalk_workspace, eval_max_heap_mb, HeapMb),
             application:set_env(beamtalk_workspace, eval_max_output_mb, OutputMb),
             {ok, Stream} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{

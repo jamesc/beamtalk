@@ -26,17 +26,22 @@ output, the `no_workspace` refusal of `recent`/`clear`, and the runtime's
 %%% ============================================================================
 
 facade_test_() ->
-    {foreach, fun setup/0, fun cleanup/1, [
-        t("show: logs one notice event", fun show_logs_notice/0),
-        t("show: renders non-strings", fun show_renders_printstring/0),
-        t("showCr: logs one event", fun show_cr_logs_one_event/0),
-        t("cr is a no-op on the Logger route", fun cr_is_noop_without_stream/0),
-        t("recent raises no_workspace", fun recent_raises_no_workspace/0),
-        t("clear raises no_workspace", fun clear_raises_no_workspace/0),
-        t("a user process named Transcript cannot capture output", fun user_process_not_captured/0),
-        t("routes to the registered TranscriptStream", fun routes_to_stream/0),
-        t("recent and clear use the stream", fun recent_and_clear_use_stream/0),
-        t("dead stream falls back to Logger", fun dead_stream_falls_back/0)
+    {setup, fun() -> ok = beamtalk_test_boot:boot_transcript_stream() end, fun(_) -> ok end, [
+        {foreach, fun setup/0, fun cleanup/1, [
+            t("show: logs one notice event", fun show_logs_notice/0),
+            t("show: renders non-strings", fun show_renders_printstring/0),
+            t("showCr: logs one event", fun show_cr_logs_one_event/0),
+            t("cr is a no-op on the Logger route", fun cr_is_noop_without_stream/0),
+            t("recent raises no_workspace", fun recent_raises_no_workspace/0),
+            t("clear raises no_workspace", fun clear_raises_no_workspace/0),
+            t(
+                "a user process named Transcript cannot capture output",
+                fun user_process_not_captured/0
+            ),
+            t("routes to the registered TranscriptStream", fun routes_to_stream/0),
+            t("recent and clear use the stream", fun recent_and_clear_use_stream/0),
+            t("dead stream falls back to Logger", fun dead_stream_falls_back/0)
+        ]}
     ]}.
 
 %% eunit runs the test body in a different process from `setup/0`, so the
@@ -61,9 +66,6 @@ handler_test_() ->
     ]}.
 
 setup() ->
-    %% The compiled `TranscriptStream` builds its `Queue` state through the class
-    %% registry; each CI shard runs this module alone, so boot the stdlib.
-    ok = beamtalk_test_boot:boot_real_stdlib('Queue'),
     ok = beamtalk_logging_config:install_transcript_handler(),
     %% Other suites may have raised the primary level; notice must pass.
     #{level := OldLevel} = logger:get_primary_config(),

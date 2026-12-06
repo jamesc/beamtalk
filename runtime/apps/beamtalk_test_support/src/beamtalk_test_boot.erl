@@ -29,6 +29,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
 
 -export([
     boot_real_stdlib/1,
+    boot_transcript_stream/0,
     reload_stdlib_modules/0,
     wait_for_class/2,
     registry/0,
@@ -41,6 +42,16 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
     workspace/1,
     clear_compiler_classes/0
 ]).
+
+-doc """
+Boot the real stdlib for a suite that starts a compiled `TranscriptStream`.
+
+Its state builds a `Queue` through the class registry, so a suite run alone in
+its own node (`eunit-isolation (alone)`) must load the stdlib first (BT-5868).
+""".
+-spec boot_transcript_stream() -> ok.
+boot_transcript_stream() ->
+    boot_real_stdlib('Queue').
 
 -doc """
 Boot `beamtalk_runtime` + real stdlib, then block until `CanaryClass` is

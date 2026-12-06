@@ -16,13 +16,11 @@ started with a named server reference.
 %% Tests — TranscriptStream registration
 %%====================================================================
 
-%% The compiled `TranscriptStream` builds its `Queue` state through the class
-%% registry; each CI shard runs this module alone, so boot the stdlib first.
 binding_test_() ->
-    {setup, fun() -> ok = beamtalk_test_boot:boot_real_stdlib('Queue') end, fun(_) -> ok end, [
-        fun transcript_registered_name/0,
-        fun transcript_non_named_no_registration/0,
-        fun transcript_cleanup_on_stop/0
+    {setup, fun() -> ok = beamtalk_test_boot:boot_transcript_stream() end, fun(_) -> ok end, [
+        {"registered name", fun transcript_registered_name/0},
+        {"non-named start does not register", fun transcript_non_named_no_registration/0},
+        {"name is released on stop", fun transcript_cleanup_on_stop/0}
     ]}.
 
 transcript_registered_name() ->
