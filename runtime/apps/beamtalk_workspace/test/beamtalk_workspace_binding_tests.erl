@@ -16,7 +16,14 @@ started with a named server reference.
 %% Tests — TranscriptStream registration
 %%====================================================================
 
-transcript_registered_name_test() ->
+binding_test_() ->
+    {setup, fun() -> ok = beamtalk_test_boot:boot_transcript_stream() end, fun(_) -> ok end, [
+        {"registered name", fun transcript_registered_name/0},
+        {"non-named start does not register", fun transcript_non_named_no_registration/0},
+        {"name is released on stop", fun transcript_cleanup_on_stop/0}
+    ]}.
+
+transcript_registered_name() ->
     {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 1000}),
     try
         ?assertEqual(Pid, whereis('Transcript'))
@@ -24,7 +31,7 @@ transcript_registered_name_test() ->
         cleanup(Pid)
     end.
 
-transcript_non_named_no_registration_test() ->
+transcript_non_named_no_registration() ->
     %% Non-named start_link should NOT register a name
     {ok, Pid} = 'bt@stdlib@transcript_stream':start_link(#{}),
     try
@@ -33,7 +40,7 @@ transcript_non_named_no_registration_test() ->
         gen_server:stop(Pid)
     end.
 
-transcript_cleanup_on_stop_test() ->
+transcript_cleanup_on_stop() ->
     {ok, Pid} = 'bt@stdlib@transcript_stream':start_link({local, 'Transcript'}, #{maxBuffer => 1000}),
     ?assertEqual(Pid, whereis('Transcript')),
     gen_server:stop(Pid),
