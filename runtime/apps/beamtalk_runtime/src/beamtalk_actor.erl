@@ -200,10 +200,11 @@ decode/encode helpers and the pending-action helpers.
 -define(CALL_FROM_KEY, '$bt_call_from').
 
 %% BT-3992: `?BT_INIT_ACK_KEY` (beamtalk_sentinel_tags.hrl, generated) is the
-%% start-args key carrying the starter's `{StarterPid, AckRef}` initialize-ack
-%% target (see with_init_ack/1 and await_initialize/3), and the process-dictionary
-%% key the actor keeps it under between init/1 and the `initialize` step of
-%% handle_continue/2.
+%% start-args key carrying the starter's `{StarterPid, AckRef, Author}`
+%% initialize-ack target (Author: the spawner's session author or `undefined`,
+%% BT-5856; see with_init_ack/1 and await_initialize/3), and the
+%% process-dictionary key the actor keeps its `{StarterPid, AckRef}` under
+%% between init/1 and the `initialize` step of handle_continue/2.
 
 %% BT-3992: how long a starter waits for `initialize` to finish —
 %% `?BT_INITIALIZE_TIMEOUT` lives in beamtalk.hrl (BT-4033: shared with

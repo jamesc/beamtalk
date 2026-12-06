@@ -856,8 +856,8 @@ continuation_edit_records_session_author() ->
     end).
 
 %% Spawning carries the spawner's author into `initialize` and the
-%% `continueWith:` step it queues; the first message then clears it, so a
-%% later message clears it (covered by the callback-clearing tests above).
+%% `continueWith:` step it queues. The first message callback then drops it
+%% (covered by the callback-clearing tests above).
 initialize_edit_records_spawning_session_author() ->
     Author = <<"liveview:alice@example.com">>,
     Name = <<"EditOpsInitAuthor">>,

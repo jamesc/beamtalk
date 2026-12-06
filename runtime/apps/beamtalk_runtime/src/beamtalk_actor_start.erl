@@ -209,8 +209,8 @@ strip_init_ack_key(State) ->
     State.
 
 -doc """
-BT-3992: add the initialize-ack target `{self(), AckRef}` to a spawn's start
-args. Every Beamtalk start path (`safe_spawn/2`, `safe_spawn_linked/2`,
+BT-3992: add the initialize-ack target `{self(), AckRef, Author}` to a spawn's
+start args (BT-5856: `Author` is the spawner's session author, or `undefined`). Every Beamtalk start path (`safe_spawn/2`, `safe_spawn_linked/2`,
 `safe_spawn_named/5`) goes through this and then await_initialize/3; the
 actor strips the key from its state in `init/1` (take_init_ack/2). Start
 args that are not a map (a hand-written gen_server's own shape) carry no
