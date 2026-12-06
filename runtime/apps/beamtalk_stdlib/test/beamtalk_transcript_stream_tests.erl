@@ -6,7 +6,8 @@
 -moduledoc """
 EUnit tests for the `TranscriptStream` actor (`stdlib/src/transcript_stream.bt`,
 BT-5862): the buffer and its bound, `recent` / `clear`, subscribe: / unsubscribe:,
-dropping a dead subscriber, and the `invalid_max_buffer` refusal.
+dropping a dead subscriber, the `invalid_max_buffer` refusal, and odd `show:`
+inputs (BT-5867).
 
 The actor is a plain compiled Beamtalk class, driven here through the Beamtalk
 send protocol (`beamtalk_actor:sync_send/3`).
@@ -49,6 +50,12 @@ stream_suite_test_() ->
     {setup, fun() -> ok = beamtalk_test_boot:boot_transcript_stream() end, fun(_) -> ok end, [
         fun show_writes_to_buffer/0,
         fun show_converts_non_strings/0,
+        fun show_invalid_charlist/0,
+        fun show_incomplete_charlist/0,
+        fun show_mixed_list/0,
+        fun show_non_utf8_binary/0,
+        fun show_truncated_utf8_binary/0,
+        fun show_valid_utf8_binary_quoted/0,
         fun cr_writes_newline/0,
         fun recent_empty/0,
         fun clear_empties_buffer/0,
@@ -77,6 +84,52 @@ show_converts_non_strings() ->
     show(Pid, hello),
     ?assertEqual([str(<<"42">>), str(<<"hello">>)], recent(Pid)),
     stop(Pid).
+
+%% BT-5867: odd `show:` inputs (restored from the pre-actor suite). `show:`
+%% writes `value displayString`; the entry in `recent` and the bytes a
+%% subscriber receives must be that exact text, valid UTF-8, and leave the
+%% stream alive. Expectations are literals, not a call to `displayString`.
+show_odd(Value, Expected) ->
+    Pid = start(10),
+    flush_transcript(),
+    try
+        call(Pid, 'subscribe:', [self()]),
+        show(Pid, Value),
+        ?assertEqual([str(Expected)], recent(Pid)),
+        ?assertEqual(Expected, unicode:characters_to_binary(Expected)),
+        ?awaitMessage({transcript_output, Expected}, 500),
+        %% The stream is still alive and serving requests.
+        ?assertEqual([str(Expected)], recent(Pid))
+    after
+        stop(Pid),
+        flush_transcript()
+    end.
+
+%% Lists of integers render as lists, even out-of-range code points, so they
+%% never reach a charlist-to-binary conversion.
+show_invalid_charlist() ->
+    show_odd([16#110000, 16#FFFFFF], <<"#(1114112, 16777215)">>).
+
+show_incomplete_charlist() ->
+    %% 16#D800 is a lone surrogate.
+    show_odd([65, 66, 16#D800], <<"#(65, 66, 55296)">>).
+
+show_mixed_list() ->
+    show_odd([1, two, <<"three">>], <<"#(1, #two, \"three\")">>).
+
+%% Non-UTF-8 bytes fall back to the documented hex rendering.
+show_non_utf8_binary() ->
+    show_odd(<<255, 254, 0, 1>>, <<"<<FF FE 00 01>>">>).
+
+show_truncated_utf8_binary() ->
+    show_odd(<<16#E0, 16#A0>>, <<"<<E0 A0>>">>).
+
+%% A raw (untagged) valid UTF-8 binary is rendered by `displayString` inside
+%% double quotes, bytes intact. The pre-actor stream wrote it bare: that change
+%% is recorded in the BT-5867 PR.
+show_valid_utf8_binary_quoted() ->
+    Valid = <<"Hello, 世界!"/utf8>>,
+    show_odd(Valid, <<$", Valid/binary, $">>).
 
 cr_writes_newline() ->
     Pid = start(10),
