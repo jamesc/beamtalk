@@ -168,9 +168,9 @@ remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author) ->
     end).
 
 %% BT-5861: hold the origin's session author (bounded by
-%% `set_propagated_author/1`) for the spawn's `initialize`, then clear it so a
-%% caller that is not a throwaway erpc worker does not keep it. BT-5863: restore
-%% the author the caller held before (not clear it).
+%% `set_propagated_author/1`) for the spawn's `initialize`. BT-5863: afterwards
+%% restore whatever author the caller held before (a throwaway erpc worker held
+%% none), so a caller's own propagated author survives the scoped set.
 with_origin_author(Author, Fun) ->
     Prior = beamtalk_refactor_support:propagated_author(),
     ok = beamtalk_refactor_support:set_propagated_author(Author),

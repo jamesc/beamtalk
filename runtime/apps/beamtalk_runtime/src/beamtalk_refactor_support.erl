@@ -423,10 +423,7 @@ session_author() ->
         #{author := A} when is_binary(A) ->
             A;
         _ ->
-            case erlang:get(?PROPAGATED_AUTHOR_KEY) of
-                A when is_binary(A) -> A;
-                _ -> undefined
-            end
+            propagated_author()
     end.
 
 %% The raw propagated author (BT-5863), for save/restore around a scoped set.
