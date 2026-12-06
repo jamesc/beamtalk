@@ -62,6 +62,8 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     heal/2,
     epmd_port/0,
     epmd_port_from/1,
+    ensure_epmd/1,
+    epmd_answers/1,
     unreachable_pid/1,
     peer_prefix_below_this_node/1,
     start_test_supervisor/1,
@@ -520,10 +522,37 @@ itself never *introduces* one.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
+    ensure_epmd(epmd_port()).
+
+-spec ensure_epmd(pos_integer()) -> ok.
+ensure_epmd(Port) ->
     %% `-address` rather than an `ERL_EPMD_ADDRESS=` prefix, which only a
     %% POSIX shell understands: os:cmd/1 runs cmd.exe on Windows.
-    _ = os:cmd("epmd -daemon -address 127.0.0.1 -port " ++ integer_to_list(epmd_port())),
+    _ = os:cmd("epmd -daemon -address 127.0.0.1 -port " ++ integer_to_list(Port)),
     ok.
+
+-doc """
+Whether an epmd answers a NAMES request on `127.0.0.1:Port` (the reply
+starts with the port epmd listens on).
+""".
+-spec epmd_answers(pos_integer()) -> boolean().
+epmd_answers(Port) ->
+    case gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {active, false}, {packet, 0}], 1000) of
+        {ok, Sock} ->
+            try
+                ok = gen_tcp:send(Sock, <<1:16, $n>>),
+                case gen_tcp:recv(Sock, 4, 2000) of
+                    {ok, <<Port:32>>} -> true;
+                    _ -> false
+                end
+            catch
+                error:{badmatch, _} -> false
+            after
+                gen_tcp:close(Sock)
+            end;
+        {error, _} ->
+            false
+    end.
 
 -doc """
 The private epmd port this test node uses (BT-5729): its `-epmd_port`
