@@ -176,3 +176,29 @@ peer_uses_the_private_epmd_port_test_() ->
             beamtalk_dist_test_helper:stop_peer(Peer)
         end
     end}.
+
+%% BT-5865: starting a private epmd returns once that epmd answers on its
+%% port, on every OS. `epmd -daemon` does not detach on Windows (erlexec
+%% detaches it itself when it starts one), so starting it through os:cmd/1
+%% waited on epmd forever and hung the whole EUnit run there. The test
+%% starts an epmd on a port nothing listens on, so the start path runs even
+%% when the suite's own epmd is already up, then stops it.
+ensure_epmd_returns_once_a_new_epmd_answers_test_() ->
+    {timeout, 30, fun() ->
+        Port = free_port(),
+        ?assertNot(beamtalk_dist_test_helper:epmd_answers(Port)),
+        try
+            ?assertEqual(ok, beamtalk_dist_test_helper:ensure_epmd(Port)),
+            ?assert(beamtalk_dist_test_helper:epmd_answers(Port)),
+            %% Idempotent: a second call finds it answering.
+            ?assertEqual(ok, beamtalk_dist_test_helper:ensure_epmd(Port))
+        after
+            _ = os:cmd("epmd -port " ++ integer_to_list(Port) ++ " -kill")
+        end
+    end}.
+
+free_port() ->
+    {ok, L} = gen_tcp:listen(0, [{ip, {127, 0, 0, 1}}]),
+    {ok, Port} = inet:port(L),
+    ok = gen_tcp:close(L),
+    Port.

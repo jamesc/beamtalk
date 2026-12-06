@@ -62,6 +62,8 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     heal/2,
     epmd_port/0,
     epmd_port_from/1,
+    ensure_epmd/1,
+    epmd_answers/1,
     unreachable_pid/1,
     peer_prefix_below_this_node/1,
     start_test_supervisor/1,
@@ -71,6 +73,9 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 %% `supervisor` callback for `start_test_supervisor/1` and
 %% `start_test_global_pool/3`.
 -export([init/1]).
+
+%% How long a newly started epmd has to answer (ensure_epmd/1).
+-define(EPMD_START_MS, 10000).
 
 %% `peer:start/1`'s boot budget — see start_peer/2's doc.
 -define(PEER_WAIT_BOOT_MS, 60000).
@@ -109,8 +114,7 @@ peer_cookie() ->
 
 -doc """
 Make this (test) node distributed if it isn't already. Starts epmd first
-(idempotent: `epmd -daemon` against an epmd already listening on the port
-just logs and exits 0), then `net_kernel:start/1` with a unique short name
+unless one already answers on the port (`ensure_epmd/1`), then `net_kernel:start/1` with a unique short name
 so repeated `just test` runs and parallel CI jobs on the same host never
 collide on a stale node name. No-op (returns the existing node name) if this
 node is already distributed.
@@ -508,22 +512,101 @@ boot_peer(#{name := Name, host := Host, wait_boot := WaitBoot} = PeerOpts) ->
 -doc """
 Idempotent epmd start — see ensure_distribution/0's doc.
 
-Pins `ERL_EPMD_ADDRESS=127.0.0.1` on the spawned `epmd` process, matching
+Binds the epmd it starts to 127.0.0.1 (`-address`), matching
 this project's own loopback-only security posture (ADR 0125 §1.6, ADR
 0020/0058/0091: a workspace/release node that starts its own epmd
 constrains it to loopback the same way). This only governs an epmd *this
-call starts* — `ERL_EPMD_ADDRESS` does not re-bind an epmd that is already
+call starts* — `-address` does not re-bind an epmd that is already
 running (see `crates/beamtalk-cli/src/commands/workspace/epmd.rs`'s
 `EpmdPosture` doc for the same caveat) — so a pre-existing non-loopback
 epmd on the host is unaffected either way; this just ensures the harness
 itself never *introduces* one.
+
+Returns once an epmd answers on the port, or fails with
+`{epmd_not_started, Port, Reason}`. `epmd -daemon` does not detach on
+Windows (erlexec detaches it itself when it starts one), so running it
+through `os:cmd/1` waited on it forever and the first two-node test hung
+the EUnit run (BT-5865); `launch_detached/3` starts it without waiting and
+without passing it this node's handles. The start runs in a short-lived
+process, so no port message reaches the caller's mailbox.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
-    %% `-address` rather than an `ERL_EPMD_ADDRESS=` prefix, which only a
-    %% POSIX shell understands: os:cmd/1 runs cmd.exe on Windows.
-    _ = os:cmd("epmd -daemon -address 127.0.0.1 -port " ++ integer_to_list(epmd_port())),
+    ensure_epmd(epmd_port()).
+
+-spec ensure_epmd(pos_integer()) -> ok.
+ensure_epmd(Port) ->
+    case epmd_answers(Port) of
+        true -> ok;
+        false -> start_epmd(Port)
+    end.
+
+-spec start_epmd(pos_integer()) -> ok.
+start_epmd(Port) ->
+    Exe =
+        case os:find_executable("epmd") of
+            false -> error({epmd_not_started, Port, epmd_not_on_path});
+            Path -> Path
+        end,
+    Args = ["-daemon", "-address", "127.0.0.1", "-port", integer_to_list(Port)],
+    {Pid, MRef} = spawn_monitor(fun() ->
+        launch_detached(os:type(), Exe, Args),
+        beamtalk_test_wait:until(fun() -> epmd_answers(Port) end, ?EPMD_START_MS)
+    end),
+    receive
+        {'DOWN', MRef, process, Pid, normal} -> ok;
+        {'DOWN', MRef, process, Pid, Reason} -> error({epmd_not_started, Port, Reason})
+    end.
+
+%% Start `Exe Args` so that it outlives this node and holds none of its
+%% handles. On Windows a child made by `open_port/2` (or `os:cmd/1`) inherits
+%% every inheritable handle of the VM, including the stdout pipe of whatever
+%% runs the tests, so the long-lived epmd kept that pipe open and the
+%% PowerShell pipeline in `just test-runtime` waited for its end long after
+%% EUnit had finished (BT-5865). `Start-Process` without redirection starts
+%% it through ShellExecute, which passes no handles; `os:cmd/1` returns when
+%% PowerShell exits. On Unix `epmd -daemon` forks and closes every
+%% descriptor itself, so a port is enough.
+-spec launch_detached(tuple(), string(), [string()]) -> ok.
+launch_detached({win32, _}, Exe, Args) ->
+    Quote = fun(S) -> "'" ++ string:replace(S, "'", "''", all) ++ "'" end,
+    ArgList = lists:join(",", [Quote(A) || A <- Args]),
+    _ = os:cmd(
+        lists:flatten([
+            "powershell -NoProfile -NonInteractive -Command \"Start-Process -FilePath ",
+            Quote(Exe),
+            " -ArgumentList ",
+            ArgList,
+            " -WindowStyle Hidden\""
+        ])
+    ),
+    ok;
+launch_detached(_Unix, Exe, Args) ->
+    _ = open_port({spawn_executable, Exe}, [{args, Args}, hide, in, binary]),
     ok.
+
+-doc """
+Whether an epmd answers a NAMES request on `127.0.0.1:Port` (the reply
+starts with the port epmd listens on).
+""".
+-spec epmd_answers(pos_integer()) -> boolean().
+epmd_answers(Port) ->
+    case gen_tcp:connect({127, 0, 0, 1}, Port, [binary, {active, false}, {packet, 0}], 1000) of
+        {ok, Sock} ->
+            try
+                ok = gen_tcp:send(Sock, <<1:16, $n>>),
+                case gen_tcp:recv(Sock, 4, 2000) of
+                    {ok, <<Port:32>>} -> true;
+                    _ -> false
+                end
+            catch
+                error:{badmatch, _} -> false
+            after
+                gen_tcp:close(Sock)
+            end;
+        {error, _} ->
+            false
+    end.
 
 -doc """
 The private epmd port this test node uses (BT-5729): its `-epmd_port`

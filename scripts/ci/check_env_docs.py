@@ -37,7 +37,7 @@ SHELL_SOURCES = (".sh", ".bash")
 # Shell variables that are not environment inputs (set and used inside one script, or by the shell).
 SHELL_EXEMPT = set()
 CONST = re.compile(r'const\s+[A-Z0-9_]*(?:ENV|VAR)[A-Z0-9_]*\s*:\s*&(?:\'static\s+)?str\s*=\s*' + NAME)
-SOURCES = (".rs", ".erl", ".hrl", ".ex", ".exs", ".escript", ".sh", ".bash")
+SOURCES = (".rs", ".erl", ".hrl", ".ex", ".exs", ".escript", ".script", ".sh", ".bash")
 
 
 def used_names():
