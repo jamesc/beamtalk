@@ -1627,7 +1627,7 @@ is_utf8(Bin) when is_binary(Bin) ->
 Ensure a binary is valid UTF-8, so `json:encode/1` can never reject it.
 
 Returns the binary unchanged if valid. Otherwise it answers the `Binary
-printString` hex rendering (`<<ff fe>>`), pure ASCII. (An earlier `~p`
+printString` hex rendering (`<<FF FE>>`), pure ASCII. (An earlier `~p`
 rendering printed the offending bytes as latin1 characters, so the "fixed"
 text was still invalid UTF-8; BT-5018.)
 
@@ -1641,7 +1641,7 @@ ensure_utf8({beamtalk_string, Bin}) when is_binary(Bin) ->
 ensure_utf8(Bin) when is_binary(Bin) ->
     case is_utf8(Bin) of
         true -> Bin;
-        false -> string_to_binary(beamtalk_binary:print_string(Bin))
+        false -> binary_hex_print_string(Bin)
     end.
 
 -doc """

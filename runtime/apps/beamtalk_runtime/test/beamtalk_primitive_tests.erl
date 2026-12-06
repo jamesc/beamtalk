@@ -1993,7 +1993,8 @@ ensure_utf8_valid_multibyte_test() ->
 
 ensure_utf8_invalid_bytes_test() ->
     Result = beamtalk_primitive:ensure_utf8(<<255, 254>>),
-    ?assertEqual(<<"<<FF FE>>">>, string:uppercase(Result)),
+    ?assertEqual(<<"<<FF FE>>">>, Result),
+    ?assertEqual(Result, beamtalk_primitive:print_string(<<255, 254>>)),
     ?assertMatch(<<_/binary>>, unicode:characters_to_binary(Result)).
 
 ensure_utf8_incomplete_sequence_test() ->
