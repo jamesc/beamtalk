@@ -1345,13 +1345,33 @@ pub fn superclass_chain_includes_value<'a>(
     superclass: Option<&'a str>,
     superclass_of: impl Fn(&str) -> Option<&'a str>,
 ) -> bool {
+    superclass_chain_reaches(superclass, superclass_of, |n| WellKnownClass::Value.is(n))
+}
+
+/// Whether the superclass chain starting at `superclass` reaches `Actor`
+/// (strict: `Actor` itself does not pass). Same walk as
+/// [`superclass_chain_includes_value`]; shared with the stdlib generator
+/// (BT-5866).
+pub fn superclass_chain_includes_actor<'a>(
+    superclass: Option<&'a str>,
+    superclass_of: impl Fn(&str) -> Option<&'a str>,
+) -> bool {
+    superclass_chain_reaches(superclass, superclass_of, |n| WellKnownClass::Actor.is(n))
+}
+
+/// The one cycle-guarded superclass-chain walk behind the `includes_*` tests.
+fn superclass_chain_reaches<'a>(
+    superclass: Option<&'a str>,
+    superclass_of: impl Fn(&str) -> Option<&'a str>,
+    is_target: impl Fn(&str) -> bool,
+) -> bool {
     let mut current = superclass;
     let mut visited = HashSet::new();
     while let Some(name) = current {
         if !visited.insert(name) {
             break;
         }
-        if WellKnownClass::Value.is(name) {
+        if is_target(name) {
             return true;
         }
         current = superclass_of(name);
