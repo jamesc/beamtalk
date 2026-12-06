@@ -158,7 +158,7 @@ term_to_json({beamtalk_string, Bin}) when is_binary(Bin) ->
     %% print_string), same as the bare-binary clause below. `ensure_utf8/1`
     %% re-checks first, containing even `asStringUnchecked`-smuggled bytes.
     beamtalk_runtime_api:print_string(
-        {beamtalk_string, beamtalk_transcript_stream:ensure_utf8(Bin)}
+        {beamtalk_string, beamtalk_primitive:ensure_utf8(Bin)}
     );
 term_to_json(Value) when is_binary(Value) ->
     %% BT-4167: Strings display quoted + escaped (ADR 0138 spelling via
@@ -274,7 +274,7 @@ term_to_json(Value) when is_tuple(Value) ->
             iolist_to_binary([<<"{">>, lists:join(<<", ">>, ElementStrs), <<"}">>])
     end;
 term_to_json(Value) ->
-    beamtalk_transcript_stream:ensure_utf8(
+    beamtalk_primitive:ensure_utf8(
         beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value]))
     ).
 
@@ -377,7 +377,7 @@ back by accident.
 element_to_json({beamtalk_string, Bin}) when is_binary(Bin) ->
     %% Wave 3 (BT-4173): String elements are tagged; render bare (unquoted).
     %% ensure_utf8/1 contains `asStringUnchecked`-smuggled bytes, as at top level.
-    beamtalk_transcript_stream:ensure_utf8(Bin);
+    beamtalk_primitive:ensure_utf8(Bin);
 element_to_json(Value) when is_binary(Value) ->
     case unicode:characters_to_binary(Value, utf8, utf8) of
         Bin when is_binary(Bin) -> Bin;
@@ -458,9 +458,9 @@ Any other reply is `error`, and the caller uses its own fallback.
 """.
 -spec print_string_reply_text(term()) -> {ok, binary()} | error.
 print_string_reply_text({beamtalk_string, Bin}) when is_binary(Bin) ->
-    {ok, beamtalk_transcript_stream:ensure_utf8(Bin)};
+    {ok, beamtalk_primitive:ensure_utf8(Bin)};
 print_string_reply_text(Bin) when is_binary(Bin) ->
-    {ok, beamtalk_transcript_stream:ensure_utf8(Bin)};
+    {ok, beamtalk_primitive:ensure_utf8(Bin)};
 print_string_reply_text(_) ->
     error.
 

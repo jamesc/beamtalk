@@ -279,7 +279,7 @@ encode_out(Chunk, Msg, Stream) ->
     Base = base_response(Msg),
     %% A chunk with invalid UTF-8 (`asStringUnchecked`, a binary write) would make
     %% `json:encode/1` raise and take the connection down (BT-5018).
-    iolist_to_binary(json:encode(Base#{Stream => beamtalk_transcript_stream:ensure_utf8(Chunk)})).
+    iolist_to_binary(json:encode(Base#{Stream => beamtalk_primitive:ensure_utf8(Chunk)})).
 
 -doc """
 Encode a need-input status message.
