@@ -186,7 +186,9 @@ transcript_stream_spec_test() ->
     ?assertEqual(worker, maps:get(type, Spec)),
     ?assertEqual(permanent, maps:get(restart, Spec)),
     ?assertEqual(
-        {'bt@stdlib@transcript_stream', start_link, [{local, 'Transcript'}, #{maxBuffer => 1000}]},
+        {beamtalk_supervisor, start_actor_child, [
+            'bt@stdlib@transcript_stream', #{maxBuffer => 1000}, {local, 'Transcript'}
+        ]},
         maps:get(start, Spec)
     ).
 

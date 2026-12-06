@@ -610,8 +610,11 @@ Child spec for the REPL-only `'Transcript'` process: a
 transcript_child_spec() ->
     #{
         id => 'bt@stdlib@transcript_stream',
+        %% The awaited, named start: a refused buffer size fails the start.
         start =>
-            {'bt@stdlib@transcript_stream', start_link, [{local, 'Transcript'}, #{maxBuffer => 1000}]},
+            {beamtalk_supervisor, start_actor_child, [
+                'bt@stdlib@transcript_stream', #{maxBuffer => 1000}, {local, 'Transcript'}
+            ]},
         restart => permanent,
         shutdown => 5000,
         type => worker,

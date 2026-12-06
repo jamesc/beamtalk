@@ -42,7 +42,9 @@ show(Value) ->
     ok = beamtalk_eval_limits:charge_output(byte_size(Text)),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, 'show:', [Text], fun() -> log(Text) end);
+            via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
+                log(Text)
+            end);
         none ->
             log(Text)
     end.
@@ -66,7 +68,9 @@ showCr(Value) ->
     ok = beamtalk_eval_limits:charge_output(byte_size(Text) + 1),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, 'show:', [Text], fun() -> log(Text) end),
+            via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
+                log(Text)
+            end),
             via_stream(Pid, cr, [], fun() -> ok end);
         none ->
             log(Text)

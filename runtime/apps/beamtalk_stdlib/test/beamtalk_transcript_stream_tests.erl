@@ -17,8 +17,13 @@ send protocol (`beamtalk_actor:sync_send/3`).
 
 -define(STREAM, 'bt@stdlib@transcript_stream').
 
+%% Started the way the workspace supervisor starts it: linked, and awaiting
+%% `initialize`, so a refused buffer size fails the start.
+start_result(MaxBuffer) ->
+    beamtalk_actor:safe_spawn_linked(?STREAM, #{maxBuffer => MaxBuffer}).
+
 start(MaxBuffer) ->
-    {ok, Pid} = ?STREAM:start_link(#{maxBuffer => MaxBuffer}),
+    {ok, Pid} = start_result(MaxBuffer),
     Pid.
 
 stop(Pid) ->
@@ -42,7 +47,7 @@ flush_transcript() ->
 
 show_writes_to_buffer_test() ->
     Pid = start(10),
-    show(Pid, <<"Hello">>),
+    show(Pid, str(<<"Hello">>)),
     ?assertEqual([str(<<"Hello">>)], recent(Pid)),
     stop(Pid).
 
@@ -55,7 +60,7 @@ show_converts_non_strings_test() ->
 
 cr_writes_newline_test() ->
     Pid = start(10),
-    show(Pid, <<"a">>),
+    show(Pid, str(<<"a">>)),
     call(Pid, cr, []),
     ?assertEqual([str(<<"a">>), str(<<"\n">>)], recent(Pid)),
     stop(Pid).
@@ -67,21 +72,21 @@ recent_empty_test() ->
 
 clear_empties_buffer_test() ->
     Pid = start(10),
-    show(Pid, <<"data">>),
+    show(Pid, str(<<"data">>)),
     call(Pid, clear, []),
     ?assertEqual([], recent(Pid)),
-    show(Pid, <<"again">>),
+    show(Pid, str(<<"again">>)),
     ?assertEqual([str(<<"again">>)], recent(Pid)),
     stop(Pid).
 
 buffer_overflow_drops_oldest_test() ->
     Pid = start(3),
-    [show(Pid, integer_to_binary(N)) || N <- lists:seq(1, 5)],
+    [show(Pid, str(integer_to_binary(N))) || N <- lists:seq(1, 5)],
     ?assertEqual([str(<<"3">>), str(<<"4">>), str(<<"5">>)], recent(Pid)),
     stop(Pid).
 
 default_buffer_is_1000_entries_test() ->
-    {ok, Pid} = ?STREAM:start_link(#{}),
+    {ok, Pid} = beamtalk_actor:safe_spawn_linked(?STREAM, #{}),
     [show(Pid, N) || N <- lists:seq(1, 1005)],
     Lines = recent(Pid),
     ?assertEqual(1000, length(Lines)),
@@ -91,8 +96,8 @@ default_buffer_is_1000_entries_test() ->
 subscriber_receives_raw_bytes_test() ->
     Pid = start(10),
     call(Pid, 'subscribe:', [self()]),
-    show(Pid, <<"msg1">>),
-    show(Pid, <<"caf", 195, 169>>),
+    show(Pid, str(<<"msg1">>)),
+    show(Pid, str(<<"caf", 195, 169>>)),
     ?awaitMessage({transcript_output, <<"msg1">>}, 500),
     ?awaitMessage({transcript_output, <<"caf", 195, 169>>}, 500),
     stop(Pid).
@@ -101,14 +106,20 @@ unsubscribe_stops_output_test() ->
     Pid = start(10),
     call(Pid, 'subscribe:', [self()]),
     call(Pid, 'unsubscribe:', [self()]),
-    show(Pid, <<"x">>),
-    ?assertEqual(ok, receive {transcript_output, _} -> got after 50 -> ok end),
+    show(Pid, str(<<"x">>)),
+    ?assertEqual(
+        ok,
+        receive
+            {transcript_output, _} -> got
+        after 50 -> ok
+        end
+    ),
     stop(Pid).
 
 unsubscribe_never_subscribed_is_safe_test() ->
     Pid = start(10),
     call(Pid, 'unsubscribe:', [self()]),
-    show(Pid, <<"ok">>),
+    show(Pid, str(<<"ok">>)),
     ?assertEqual([str(<<"ok">>)], recent(Pid)),
     stop(Pid).
 
@@ -116,9 +127,15 @@ duplicate_subscribe_delivers_once_test() ->
     Pid = start(10),
     call(Pid, 'subscribe:', [self()]),
     call(Pid, 'subscribe:', [self()]),
-    show(Pid, <<"once">>),
+    show(Pid, str(<<"once">>)),
     ?awaitMessage({transcript_output, <<"once">>}, 500),
-    ?assertEqual(ok, receive {transcript_output, _} -> dup after 50 -> ok end),
+    ?assertEqual(
+        ok,
+        receive
+            {transcript_output, _} -> dup
+        after 50 -> ok
+        end
+    ),
     stop(Pid).
 
 dead_subscriber_is_dropped_test() ->
@@ -133,9 +150,8 @@ dead_subscriber_is_dropped_test() ->
     ok = beamtalk_test_wait:dead(Sub),
     ok = beamtalk_test_wait:sync(Pid),
     %% The DOWN has been handled: the stream no longer monitors or sends to Sub.
-    {monitored_by, Monitors} = process_info(Sub, monitored_by),
-    ?assertEqual([], Monitors),
-    show(Pid, <<"after_death">>),
+    ?assertEqual({monitors, []}, process_info(Pid, monitors)),
+    show(Pid, str(<<"after_death">>)),
     ?assertEqual([str(<<"after_death">>)], recent(Pid)),
     ?assert(is_process_alive(Pid)),
     stop(Pid).
@@ -160,7 +176,7 @@ invalid_max_buffer_is_refused_test_() ->
     [
         ?_test(begin
             process_flag(trap_exit, true),
-            Result = ?STREAM:start_link(#{maxBuffer => Bad}),
+            Result = start_result(Bad),
             ?assertMatch({error, _}, Result),
             flush_transcript()
         end)
@@ -171,7 +187,7 @@ unknown_message_to_handle_info_is_ignored_test() ->
     Pid = start(10),
     Pid ! some_random_message,
     ok = beamtalk_test_wait:sync(Pid),
-    show(Pid, <<"still alive">>),
+    show(Pid, str(<<"still alive">>)),
     ?assertEqual([str(<<"still alive">>)], recent(Pid)),
     stop(Pid).
 
