@@ -14,7 +14,7 @@ workspace also pushes **live streams** — Transcript output, actor lifecycle,
 class loads, bindings changes, flush completions, and reload-induced
 re-check outcomes (ADR 0105). Previously those were
 wired only inside `beamtalk_ws_handler`, which called each underlying event
-module (`beamtalk_transcript_stream:subscribe/1`, the actor registry's subscribe,
+module (`TranscriptStream >> subscribe:`, the actor registry's subscribe,
 …) directly. A dist-attached client (Phoenix LiveView, runtime-attached LSP)
 had no stable surface and would otherwise cast `{subscribe, self()}` tuples at
 the gen_servers — coupling to internal message shapes.
@@ -35,7 +35,7 @@ of `dispatch_one_veneer/5`). The bespoke per-stream gen_servers
 (`beamtalk_class_events` / `beamtalk_bindings_events` / `beamtalk_flush_events`
 and the actor registry's lifecycle casts) have been retired. The
 `transcript` stream is *not* on the bus — it is line-rate and stays on
-`beamtalk_transcript_stream` (ADR 0093 §5).
+`TranscriptStream` (ADR 0093 §5).
 
 `beamtalk_repl_subscriptions` is the only sanctioned entry point (and the future
 ADR 0091 RBAC seam): clients never call `beamtalk_announcements:subscribe/4`
@@ -155,14 +155,14 @@ receives the stream's push messages (see the module doc table).
 """.
 -spec subscribe(stream()) -> ok.
 subscribe(transcript) ->
-    beamtalk_transcript_stream:subscribe(?TRANSCRIPT_REF);
+    transcript_subscribe(self());
 subscribe(Stream) ->
     subscribe_bus(Stream, self()).
 
 -doc "Unsubscribe the calling process from a single live push stream.".
 -spec unsubscribe(stream()) -> ok.
 unsubscribe(transcript) ->
-    beamtalk_transcript_stream:unsubscribe(?TRANSCRIPT_REF);
+    transcript_unsubscribe(self());
 unsubscribe(Stream) ->
     unsubscribe_bus(Stream, self()).
 
@@ -189,14 +189,14 @@ doc table).
 """.
 -spec subscribe(stream(), pid()) -> ok.
 subscribe(transcript, Pid) when is_pid(Pid) ->
-    gen_server:cast(?TRANSCRIPT_REF, {subscribe, Pid});
+    transcript_subscribe(Pid);
 subscribe(Stream, Pid) when is_pid(Pid) ->
     subscribe_bus(Stream, Pid).
 
 -doc "Unsubscribe an explicit `Pid` from a single live push stream.".
 -spec unsubscribe(stream(), pid()) -> ok.
 unsubscribe(transcript, Pid) when is_pid(Pid) ->
-    gen_server:cast(?TRANSCRIPT_REF, {unsubscribe, Pid});
+    transcript_unsubscribe(Pid);
 unsubscribe(Stream, Pid) when is_pid(Pid) ->
     unsubscribe_bus(Stream, Pid).
 
@@ -324,3 +324,24 @@ exit path.
 -spec unsubscribe_logs() -> ok.
 unsubscribe_logs() ->
     beamtalk_ws_log_handler:unsubscribe().
+
+%% The Transcript stream is a Beamtalk actor registered as `'Transcript'`;
+%% subscribing is a send of `subscribe:` with the subscriber's pid (the actor
+%% cannot see its caller). A stream that is not running is a no-op, as before.
+-spec transcript_subscribe(pid()) -> ok.
+transcript_subscribe(Pid) ->
+    transcript_send('subscribe:', Pid).
+
+-spec transcript_unsubscribe(pid()) -> ok.
+transcript_unsubscribe(Pid) ->
+    transcript_send('unsubscribe:', Pid).
+
+-spec transcript_send(atom(), pid()) -> ok.
+transcript_send(Selector, Pid) ->
+    case erlang:whereis(?TRANSCRIPT_REF) of
+        undefined ->
+            ok;
+        Stream ->
+            _ = beamtalk_actor:sync_send(Stream, Selector, [Pid]),
+            ok
+    end.

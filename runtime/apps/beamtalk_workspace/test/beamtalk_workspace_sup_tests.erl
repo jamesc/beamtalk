@@ -85,7 +85,7 @@ children_ids_test() ->
     ?assert(lists:member(beamtalk_workspace_findings_store, Ids)),
     %% ADR 0108 hot-reload re-check trigger.
     ?assert(lists:member(beamtalk_alias_xref, Ids)),
-    ?assert(lists:member(beamtalk_transcript_stream, Ids)),
+    ?assert(lists:member('bt@stdlib@transcript_stream', Ids)),
     ?assertNot(lists:member('bt@stdlib@beamtalk', Ids)),
     ?assertNot(lists:member('bt@stdlib@workspace', Ids)),
     %% The actor registry is owned by beamtalk_runtime_sup (BT-3633).
@@ -182,11 +182,11 @@ session_sup_spec_test() ->
 transcript_stream_spec_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
 
-    [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_transcript_stream],
+    [Spec] = [S || S <- ChildSpecs, maps:get(id, S) == 'bt@stdlib@transcript_stream'],
     ?assertEqual(worker, maps:get(type, Spec)),
     ?assertEqual(permanent, maps:get(restart, Spec)),
     ?assertEqual(
-        {beamtalk_transcript_stream, start_link, [{local, 'Transcript'}, 1000]},
+        {'bt@stdlib@transcript_stream', start_link, [{local, 'Transcript'}, #{maxBuffer => 1000}]},
         maps:get(start, Spec)
     ).
 
@@ -203,7 +203,7 @@ singletons_after_metadata_test() ->
     Ids = [maps:get(id, S) || S <- ChildSpecs],
     %% Actor singletons must come after workspace_meta (boot ordering)
     MetaIdx = index_of(beamtalk_workspace_meta, Ids),
-    TranscriptIdx = index_of(beamtalk_transcript_stream, Ids),
+    TranscriptIdx = index_of('bt@stdlib@transcript_stream', Ids),
     ?assert(TranscriptIdx > MetaIdx).
 
 %%% Bootstrap child spec tests (ADR 0019 Phase 2)
@@ -321,7 +321,7 @@ all_children_alive_test() ->
             beamtalk_workspace_findings_store,
             %% ADR 0108 hot-reload re-check trigger.
             beamtalk_alias_xref,
-            beamtalk_transcript_stream,
+            'bt@stdlib@transcript_stream',
             beamtalk_workspace_bootstrap,
             %% BT-5826: stops recorded for stoppable test runs.
             beamtalk_repl_test_stops,
@@ -452,7 +452,7 @@ singleton_specs_have_local_registration_test() ->
     %% Actor singletons use {local, Name} registration.
     %% Workspace is a class-side facade — not children.
     SingletonIds = [
-        beamtalk_transcript_stream
+        'bt@stdlib@transcript_stream'
     ],
     lists:foreach(
         fun(Id) ->
@@ -537,7 +537,7 @@ live_development_child_ids() ->
 %% The `'Transcript'` stream (beamtalk_transcript_stream) starts
 %% alongside the REPL server only (ADR 0129 §5), never in `run` mode.
 console_child_ids() ->
-    [beamtalk_transcript_stream, beamtalk_session_sup, beamtalk_repl_server].
+    ['bt@stdlib@transcript_stream', beamtalk_session_sup, beamtalk_repl_server].
 
 child_ids(Config) ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(Config),
@@ -579,10 +579,10 @@ with_capabilities_restored(Fun) ->
 run_mode_has_no_transcript_stream_test() ->
     %% ADR 0129 §5: the 'Transcript' process starts only alongside the REPL server.
     with_capabilities_restored(fun() ->
-        ?assertNot(lists:member(beamtalk_transcript_stream, child_ids(run_mode_config()))),
-        ?assert(lists:member(beamtalk_transcript_stream, child_ids(test_config()))),
-        ?assertNot(lists:member(beamtalk_transcript_stream, child_ids(release_mode_config()))),
-        ?assert(lists:member(beamtalk_transcript_stream, child_ids(release_console_config())))
+        ?assertNot(lists:member('bt@stdlib@transcript_stream', child_ids(run_mode_config()))),
+        ?assert(lists:member('bt@stdlib@transcript_stream', child_ids(test_config()))),
+        ?assertNot(lists:member('bt@stdlib@transcript_stream', child_ids(release_mode_config()))),
+        ?assert(lists:member('bt@stdlib@transcript_stream', child_ids(release_console_config())))
     end).
 
 run_mode_child_ids_test() ->

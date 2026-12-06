@@ -359,7 +359,7 @@ websocket_info({eval_error, _, _, _}, State = #ws_state{pending_eval = undefined
     {ok, State};
 websocket_info({eval_script_exit, _, _, _}, State = #ws_state{pending_eval = undefined}) ->
     {ok, State};
-%% Transcript push — forwarded from beamtalk_transcript_stream subscriber (ADR 0017)
+%% Transcript push — forwarded from TranscriptStream subscriber (ADR 0017)
 %% `Text` can carry invalid UTF-8 (`show:` of an `asStringUnchecked` string), on
 %% which `json:encode/1` raises and the connection dies: BT-5018.
 websocket_info({transcript_output, Text}, State = #ws_state{authenticated = true}) ->

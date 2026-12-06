@@ -11,7 +11,7 @@
 /// an interactive workspace and to `Logger` everywhere else.
 ///
 /// Subscribers are raw processes (the WebSocket handlers), not actors. Each
-/// receives `{#transcript_output, text}` messages, and a subscriber that dies
+/// receives `{#transcript_output, bytes}` messages (raw UTF-8 bytes), and a subscriber that dies
 /// is dropped when its `DOWN` arrives in `handleInfo:`.
 ///
 /// ## Examples
@@ -35,7 +35,8 @@ typed Server subclass: TranscriptStream
   initialize -> Nil =>
     self.maxBuffer < 1 ifTrue: [
       self error: "invalid_max_buffer: " ++ self.maxBuffer printString
-    ]
+    ].
+    nil
 
   // === Writing ===
 
@@ -61,7 +62,7 @@ typed Server subclass: TranscriptStream
   // === Subscriptions ===
 
   /// Subscribe a process to receive transcript output as
-  /// `{#transcript_output, text}` messages. Subscribing twice is a no-op.
+  /// `{#transcript_output, bytes}` messages (raw UTF-8). Subscribing twice is a no-op.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -70,7 +71,8 @@ typed Server subclass: TranscriptStream
   subscribe: aPid :: Pid -> Nil =>
     (self.subscribers includesKey: aPid) ifFalse: [
       self.subscribers := self.subscribers at: aPid put: aPid monitor
-    ]
+    ].
+    nil
 
   /// Stop sending transcript output to a process.
   ///
@@ -82,7 +84,8 @@ typed Server subclass: TranscriptStream
     (self.subscribers includesKey: aPid) ifTrue: [
       (self.subscribers at: aPid) demonitor.
       self.subscribers := self.subscribers removeKey: aPid
-    ]
+    ].
+    nil
 
   // === Buffer ===
 
@@ -110,12 +113,13 @@ typed Server subclass: TranscriptStream
   /// ```
   clear -> Nil =>
     self.buffer := Queue new
-    self.bufferSize := 0
+    self.bufferSize := 0.
+    nil
 
   // === Raw messages ===
 
   /// Drop a subscriber whose process went down.
-  handleInfo: msg =>
+  handleInfo: msg :: Object -> Object =>
     msg match: [
       {#DOWN, _, #process, pid, _} ->
         self.subscribers := self.subscribers removeKey: pid;
@@ -133,4 +137,8 @@ typed Server subclass: TranscriptStream
       self.buffer := (self.buffer dequeue) at: 2.
       self.bufferSize := self.bufferSize - 1
     ]
-    self.subscribers keys do: [:pid | pid send: {#transcript_output, text}]
+    // Subscribers get the raw UTF-8 bytes, as they always have: the push
+    // contract is `{transcript_output, binary()}` (repl-op-term-contract.md).
+    raw := (Erlang beamtalk_primitive) string_to_binary: text
+    self.subscribers keys do: [:pid | pid send: {#transcript_output, raw}].
+    nil
