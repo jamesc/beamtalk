@@ -74,6 +74,9 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
 %% `start_test_global_pool/3`.
 -export([init/1]).
 
+%% How long a newly started epmd has to answer (ensure_epmd/1).
+-define(EPMD_START_MS, 10000).
+
 %% `peer:start/1`'s boot budget — see start_peer/2's doc.
 -define(PEER_WAIT_BOOT_MS, 60000).
 
@@ -111,8 +114,7 @@ peer_cookie() ->
 
 -doc """
 Make this (test) node distributed if it isn't already. Starts epmd first
-(idempotent: `epmd -daemon` against an epmd already listening on the port
-just logs and exits 0), then `net_kernel:start/1` with a unique short name
+unless one already answers on the port (`ensure_epmd/1`), then `net_kernel:start/1` with a unique short name
 so repeated `just test` runs and parallel CI jobs on the same host never
 collide on a stale node name. No-op (returns the existing node name) if this
 node is already distributed.
@@ -510,15 +512,23 @@ boot_peer(#{name := Name, host := Host, wait_boot := WaitBoot} = PeerOpts) ->
 -doc """
 Idempotent epmd start — see ensure_distribution/0's doc.
 
-Pins `ERL_EPMD_ADDRESS=127.0.0.1` on the spawned `epmd` process, matching
+Binds the epmd it starts to 127.0.0.1 (`-address`), matching
 this project's own loopback-only security posture (ADR 0125 §1.6, ADR
 0020/0058/0091: a workspace/release node that starts its own epmd
 constrains it to loopback the same way). This only governs an epmd *this
-call starts* — `ERL_EPMD_ADDRESS` does not re-bind an epmd that is already
+call starts* — `-address` does not re-bind an epmd that is already
 running (see `crates/beamtalk-cli/src/commands/workspace/epmd.rs`'s
 `EpmdPosture` doc for the same caveat) — so a pre-existing non-loopback
 epmd on the host is unaffected either way; this just ensures the harness
 itself never *introduces* one.
+
+Returns once an epmd answers on the port, or fails with
+`{epmd_not_started, Port, Reason}`. epmd is run as a port, not through
+`os:cmd/1`: `epmd -daemon` does not detach on Windows (erlexec detaches it
+itself when it starts one), so `os:cmd/1` waited on it forever and the
+first two-node test hung the EUnit run (BT-5865). The port is opened by a
+short-lived process, so no port message reaches the caller's mailbox;
+epmd outlives the port.
 """.
 -spec ensure_epmd() -> ok.
 ensure_epmd() ->
@@ -526,10 +536,27 @@ ensure_epmd() ->
 
 -spec ensure_epmd(pos_integer()) -> ok.
 ensure_epmd(Port) ->
-    %% `-address` rather than an `ERL_EPMD_ADDRESS=` prefix, which only a
-    %% POSIX shell understands: os:cmd/1 runs cmd.exe on Windows.
-    _ = os:cmd("epmd -daemon -address 127.0.0.1 -port " ++ integer_to_list(Port)),
-    ok.
+    case epmd_answers(Port) of
+        true -> ok;
+        false -> start_epmd(Port)
+    end.
+
+-spec start_epmd(pos_integer()) -> ok.
+start_epmd(Port) ->
+    Exe =
+        case os:find_executable("epmd") of
+            false -> error({epmd_not_started, Port, epmd_not_on_path});
+            Path -> Path
+        end,
+    Args = ["-daemon", "-address", "127.0.0.1", "-port", integer_to_list(Port)],
+    {Pid, MRef} = spawn_monitor(fun() ->
+        _ = open_port({spawn_executable, Exe}, [{args, Args}, hide, in, binary]),
+        beamtalk_test_wait:until(fun() -> epmd_answers(Port) end, ?EPMD_START_MS)
+    end),
+    receive
+        {'DOWN', MRef, process, Pid, normal} -> ok;
+        {'DOWN', MRef, process, Pid, Reason} -> error({epmd_not_started, Port, Reason})
+    end.
 
 -doc """
 Whether an epmd answers a NAMES request on `127.0.0.1:Port` (the reply
