@@ -54,6 +54,7 @@ verbatim.
     %% BT-5842: carry the session author across actor sends and `fork`.
     session_author/0,
     set_propagated_author/1,
+    propagated_author/0,
     with_session_author/1,
     %% The one bound on a client-named audit author (BT-5728, BT-5842).
     bound_author/1,
@@ -422,10 +423,15 @@ session_author() ->
         #{author := A} when is_binary(A) ->
             A;
         _ ->
-            case erlang:get(?PROPAGATED_AUTHOR_KEY) of
-                A when is_binary(A) -> A;
-                _ -> undefined
-            end
+            propagated_author()
+    end.
+
+%% The raw propagated author (BT-5863), for save/restore around a scoped set.
+-spec propagated_author() -> binary() | undefined.
+propagated_author() ->
+    case erlang:get(?PROPAGATED_AUTHOR_KEY) of
+        A when is_binary(A) -> A;
+        _ -> undefined
     end.
 
 %% Hold the session author a message or `fork' carried in (BT-5842), or clear

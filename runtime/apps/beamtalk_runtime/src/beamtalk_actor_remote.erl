@@ -25,8 +25,9 @@ old arities spawn with no author, so an older origin can still drive this
 node), and every `erpc:call/5` made from this module names
 `beamtalk_actor` (`?BT_ACTOR_WIRE_MODULE`), so a node running this release
 can drive a peer that predates the split and vice versa. The delegates stay
-for at least one release. A new origin retries at the old arity, without the author, when a peer
-answers `undef` for the new one.
+for at least one release. A new origin retries at the old arity, without the author, only when a peer
+answers `undef` for the new one and a probe confirms the peer does not export it (an `undef`
+raised inside a peer that has it is not retried; remote spawn is not idempotent).
 """.
 
 -include("beamtalk.hrl").
@@ -167,14 +168,16 @@ remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs, Author) ->
     end).
 
 %% BT-5861: hold the origin's session author (bounded by
-%% `set_propagated_author/1`) for the spawn's `initialize`, then clear it so a
-%% caller that is not a throwaway erpc worker does not keep it.
+%% `set_propagated_author/1`) for the spawn's `initialize`. BT-5863: afterwards
+%% restore whatever author the caller held before (a throwaway erpc worker held
+%% none), so a caller's own propagated author survives the scoped set.
 with_origin_author(Author, Fun) ->
+    Prior = beamtalk_refactor_support:propagated_author(),
     ok = beamtalk_refactor_support:set_propagated_author(Author),
     try
         Fun()
     after
-        ok = beamtalk_refactor_support:set_propagated_author(undefined)
+        ok = beamtalk_refactor_support:set_propagated_author(Prior)
     end.
 
 do_remote_spawn_with_target(ClassName, NameOrUndefined, WireInitArgs) ->
@@ -252,11 +255,23 @@ remote_spawn_erpc_call(Node, ClassName, NameOrUndefined, Selector, TargetFun, Ex
     Base = [ClassName, NameOrUndefined | ExtraArgs],
     %% BT-5861: the author rides last. A peer that predates it has only the old
     %% arity and answers `undef`; retry there without the author (losing the
-    %% author is acceptable, losing the spawn is not).
+    %% author is acceptable, losing the spawn is not). BT-5863: retry only when
+    %% the peer lacks the new function itself, never for an `undef` raised
+    %% inside it (remote spawn is not idempotent).
+    NewArgs = Base ++ [beamtalk_refactor_support:session_author()],
     Result =
-        case erpc_spawn(Node, TargetFun, Base ++ [beamtalk_refactor_support:session_author()]) of
-            {error, {other, undef}} -> erpc_spawn(Node, TargetFun, Base);
-            Answered -> Answered
+        case erpc_spawn(Node, TargetFun, NewArgs) of
+            {error, {other, undef}} = Undef ->
+                case peer_exports_target(Node, TargetFun, length(NewArgs)) of
+                    {ok, false} -> erpc_spawn(Node, TargetFun, Base);
+                    {ok, true} -> Undef;
+                    %% Probe could not reach the peer: report that, not `undef`.
+                    {error, {node_down, _}} = Down -> Down;
+                    {error, timeout} = Timeout -> Timeout;
+                    {error, {other, _}} -> Undef
+                end;
+            Answered ->
+                Answered
         end,
     case Result of
         {ok, {ok, Pid}} ->
@@ -425,6 +440,20 @@ node_arg_to_atom(Other) ->
             beamtalk_error:new(type_error, 'Actor'),
             beamtalk_error:chars_to_binary(io_lib:format("Expected a Node value, got ~tp", [Other]))
         )}.
+
+%% Whether the peer exports `?BT_ACTOR_WIRE_MODULE:TargetFun/Arity` (BT-5863).
+%% The module is already loaded there: the `undef` we are probing for came from
+%% calling it, which autoloads it.
+-spec peer_exports_target(node(), atom(), non_neg_integer()) ->
+    {ok, boolean()} | {error, term()}.
+peer_exports_target(Node, TargetFun, Arity) ->
+    beamtalk_call_failure:erpc(
+        Node,
+        erlang,
+        function_exported,
+        [?BT_ACTOR_WIRE_MODULE, TargetFun, Arity],
+        ?BT_REMOTE_CALL_TIMEOUT
+    ).
 
 -spec erpc_spawn(node(), atom(), [term()]) -> term().
 erpc_spawn(Node, TargetFun, Args) ->
