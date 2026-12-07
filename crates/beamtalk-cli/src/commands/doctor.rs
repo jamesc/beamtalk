@@ -413,7 +413,10 @@ fn install_instructions(
                 "  #   export PATH=\"$(brew --prefix erlang@{})/bin:$PATH\"",
                 window.min_major
             ));
-            lines.push("  # Or with asdf:".to_string());
+            lines.push(
+                "  # Intel Macs (and anywhere brew has no bottle): use asdf instead; Homebrew has none for Intel:"
+                    .to_string(),
+            );
             lines.extend(asdf_steps(recommended));
         }
         HintOs::Linux => {
@@ -488,6 +491,27 @@ mod tests {
             text.contains(&format!("$(brew --prefix erlang@{})/bin", w.min_major)),
             "{text}"
         );
+    }
+
+    /// BT-5876: Homebrew has no erlang bottles for Intel Macs, so the hint and
+    /// both docs must send Intel users to asdf.
+    #[test]
+    fn macos_intel_routes_to_asdf() {
+        const README: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"));
+        const GUIDE: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/beamtalk-installation.md"
+        ));
+        let w = beamtalk_cli::otp_support::window();
+        let text = install_instructions(HintOs::MacOs, w).join("\n");
+        assert!(text.contains("Intel Macs"), "{text}");
+        assert!(text.contains("asdf install erlang"), "{text}");
+        for (name, doc) in [("README.md", README), ("beamtalk-installation.md", GUIDE)] {
+            assert!(
+                doc.contains("macOS (Intel)"),
+                "{name}: no Intel macOS route"
+            );
+        }
     }
 
     /// BT-5513: README and the installation guide give the same steps the

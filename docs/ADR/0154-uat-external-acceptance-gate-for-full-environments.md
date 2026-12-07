@@ -163,7 +163,7 @@ get acceptable performance, on every release target and supported OTP major.**
   ship ERTS. The supported window comes from `otp-support.toml` (today
   `min-major = 28`, `max-major = 29`). The documented install method for each
   target is part of what the user has:
-  - macOS: `brew install erlang`;
+  - macOS: `brew install erlang` (Apple Silicon); asdf on Intel, where Homebrew has no bottles (BT-5876);
   - Windows: the erlang.org installer;
   - Linux: asdf (`asdf install erlang <version>`).
 
