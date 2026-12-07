@@ -410,6 +410,51 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
         [P ! stop || P <- [Mid, New, Auth]]
     end).
 
+%% BT-5869: eviction follows acquisition order, whatever the clock and pid
+%% order. Rows were stamped with `erlang:monotonic_time/0`, which on a Windows
+%% runner gave back-to-back acquisitions the same value; the `{Stamp, Pid}`
+%% sort then fell back to pid order, which is not age order (pids are reused
+%% on a long-running node), and a newer socket was evicted instead of the
+%% oldest (Nightly 47713285202). Here pid order is the reverse of age: the
+%% holders are spawned first and acquire in reverse spawn order. With a budget
+%% of 2, the Nth to acquire (N > 2) must evict exactly the (N-2)th. The old
+%% stamps tie only on a coarse clock, so before the fix this fails on Windows
+%% and passes on Linux; with the old stamp rounded to a 16 ms tick it fails
+%% on Linux too.
+ws_conn_cap_eviction_follows_acquisition_not_pid_order_test() ->
+    with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, 2}], fun() ->
+        Spawned = [deferred_holder(self()) || _ <- lists:seq(1, 40)],
+        Acquired = lists:foldl(
+            fun(H, Acc) ->
+                H ! acquire,
+                ?assertEqual({ok, skipped}, held(H)),
+                case Acc of
+                    [_, Oldest | _] ->
+                        ?assertEqual({beamtalk_ws_conn_cap, evicted}, held(Oldest));
+                    _ ->
+                        ok
+                end,
+                [H | Acc]
+            end,
+            [],
+            lists:reverse(Spawned)
+        ),
+        ?assertEqual(2, beamtalk_ws_conn_cap:count(pre_auth)),
+        [P ! stop || P <- Acquired],
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+    end).
+
+%% `holder/2` that takes its slot only when sent `acquire`, so the test
+%% chooses the acquisition order independently of spawn (pid) order.
+deferred_holder(Parent) ->
+    spawn_link(fun() ->
+        receive
+            acquire -> ok
+        end,
+        Parent ! {self(), {beamtalk_ws_conn_cap:acquire(), skipped}},
+        holder_loop(Parent)
+    end).
+
 %% BT-5744: a socket whose pre-auth slot is evicted while its auth is in
 %% flight (the frame is already being handled) is still admitted: eviction
 %% never refuses a correct auth. Before the fix `promote/0` returned
