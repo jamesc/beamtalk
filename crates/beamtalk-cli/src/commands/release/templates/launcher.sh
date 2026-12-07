@@ -61,6 +61,10 @@ fi
 ERL_EPMD_ADDRESS=127.0.0.1
 export ERL_EPMD_ADDRESS
 
+# BT-5432: no node this launcher starts writes `erl_crash.dump`.
+ERL_CRASH_DUMP_SECONDS=0
+export ERL_CRASH_DUMP_SECONDS
+
 # BT-5127: the client verbs below (`stop`/`ping`/`rpc`/`remote_console`)
 # start distributed nodes too, and the foreground node's `vm.args` pin
 # does not reach them. Each passes `-kernel inet_dist_use_interface

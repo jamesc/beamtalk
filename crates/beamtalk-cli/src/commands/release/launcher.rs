@@ -496,6 +496,16 @@ mod tests {
         assert!(sh.contains("RELEASE_COOKIE must not contain whitespace, quotes or backslashes"));
     }
 
+    /// BT-5432: both launchers start their nodes without crash dumps.
+    #[test]
+    fn write_launcher_scripts_disable_the_crash_dump() {
+        let (root, _temp) = write_scripts(true);
+        let sh = std::fs::read_to_string(root.join("bin/orders").as_std_path()).unwrap();
+        let cmd = std::fs::read_to_string(root.join("bin/orders.cmd").as_std_path()).unwrap();
+        assert!(sh.contains("ERL_CRASH_DUMP_SECONDS=0"), "{sh}");
+        assert!(cmd.contains("\"ERL_CRASH_DUMP_SECONDS=0\""), "{cmd}");
+    }
+
     /// BT-5126 / BT-5185: no verb may put a cookie on the `erl` command line,
     /// in `ERL_AFLAGS` or in an `-args_file` (all of them expand into the
     /// BEAM's argv): not the real one and not a placeholder. The cookie goes
