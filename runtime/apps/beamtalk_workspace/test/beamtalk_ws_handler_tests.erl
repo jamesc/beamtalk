@@ -417,7 +417,10 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
 %% on a long-running node), and a newer socket was evicted instead of the
 %% oldest (Nightly 47713285202). Here pid order is the reverse of age: the
 %% holders are spawned first and acquire in reverse spawn order. With a budget
-%% of 2, the Nth to acquire (N > 2) must evict exactly the (N-2)th.
+%% of 2, the Nth to acquire (N > 2) must evict exactly the (N-2)th. The old
+%% stamps tie only on a coarse clock, so before the fix this fails on Windows
+%% and passes on Linux; with the old stamp rounded to a 16 ms tick it fails
+%% on Linux too.
 ws_conn_cap_eviction_follows_acquisition_not_pid_order_test() ->
     with_conn_cap([{ws_max_connections, 8}, {ws_max_preauth_connections, 2}], fun() ->
         Spawned = [deferred_holder(self()) || _ <- lists:seq(1, 40)],

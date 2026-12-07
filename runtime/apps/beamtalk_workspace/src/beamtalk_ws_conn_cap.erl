@@ -264,10 +264,6 @@ prune_dead() ->
         Holders
     ).
 
-%% The pre-auth budget is full: hand the oldest unauthenticated holder's slot
-%% to the caller. The conditional delete only matches a row still in
-%% `pre_auth`, so a holder that has just authenticated is never evicted, and
-%% two evictors never take the same row.
 %% A row's age stamp: strictly increasing across the node, so sorting by it
 %% is acquisition order. `erlang:monotonic_time/0` is not: on Windows its
 %% clock is coarse, back-to-back acquisitions got the same value, and the
@@ -277,6 +273,10 @@ prune_dead() ->
 stamp() ->
     erlang:unique_integer([monotonic]).
 
+%% The pre-auth budget is full: hand the oldest unauthenticated holder's slot
+%% to the caller. The conditional delete only matches a row still in
+%% `pre_auth`, so a holder that has just authenticated is never evicted, and
+%% two evictors never take the same row.
 evict_oldest_preauth() ->
     Candidates = lists:sort(
         ets:select(?TABLE, [{{'$1', pre_auth, '$2'}, [{is_pid, '$1'}], [{{'$2', '$1'}}]}])
