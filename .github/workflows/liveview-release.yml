@@ -200,7 +200,7 @@ jobs:
       # Node is build-only: esbuild bundles CodeMirror (BT-2538) into app.js for
       # the release. Version tracks .tool-versions.
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
         with:
           node-version-file: .tool-versions
           cache: npm
