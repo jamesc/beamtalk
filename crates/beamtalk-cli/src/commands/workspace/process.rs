@@ -19,8 +19,8 @@ use beamtalk_cli::repl_startup::BeamPaths;
 
 use super::storage::read_proc_start_time;
 use super::storage::{
-    NodeInfo, get_workspace_metadata, read_port_file, read_workspace_cookie, remove_file_if_exists,
-    remove_stale_runtime_files, save_node_info, workspace_dir,
+    NodeInfo, generate_cookie, get_workspace_metadata, read_port_file, remove_file_if_exists,
+    remove_stale_runtime_files, save_node_info, save_workspace_cookie, workspace_dir,
 };
 
 use super::node_state::{
@@ -283,7 +283,11 @@ pub fn start_detached_node(
     crate::commands::build_stamp::require_supported_otp()?;
 
     let node_name = beamtalk_workspace::workspace_node_name(workspace_id);
-    let cookie = read_workspace_cookie(workspace_id)?;
+    // BT-5431: each node start gets a fresh random cookie. It is written to the
+    // workspace's owner-only cookie file before boot, so clients read the value
+    // belonging to the node that is actually running.
+    let cookie = generate_cookie();
+    save_workspace_cookie(workspace_id, &cookie)?;
 
     // Keep Erlang distribution off untrusted networks (ADR 0091 Decision 5):
     // warn before launch if a pre-existing epmd is already bound to a

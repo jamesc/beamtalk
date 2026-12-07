@@ -1478,6 +1478,8 @@ mod tests {
         assert_eq!(id2, tw.id);
         assert_eq!(info2.pid, info1.pid, "should return same PID");
 
+        let cookie_before_restart = read_workspace_cookie(&tw.id).unwrap();
+
         // Step 3: Graceful stop via TCP shutdown
         stop_workspace(Some(&tw.id), false).expect("graceful stop should succeed");
         assert_node_stopped(&info1, "node should not be running after graceful stop");
@@ -1497,6 +1499,12 @@ mod tests {
         let _guard3 = NodeGuard::new(&info3);
         assert!(started3, "third call should start a new node");
         assert_eq!(id3, tw.id);
+        // BT-5431: every node start gets its own cookie.
+        assert_ne!(
+            read_workspace_cookie(&tw.id).unwrap(),
+            cookie_before_restart,
+            "a restarted node must boot with a fresh cookie"
+        );
         assert_ne!(
             info3.pid, info1.pid,
             "restarted node should have different PID"
