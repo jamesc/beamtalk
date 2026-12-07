@@ -57,8 +57,9 @@ impl CoreErlangGenerator {
     /// Returns the token, which [`Self::wrap_repl_eval_body`] wraps the eval
     /// body with. Closed by [`Self::exit_repl_eval_boundary`].
     pub fn enter_repl_eval_boundary(&mut self, expressions: &[Expression]) -> Option<String> {
-        let returns: HashMap<Span, usize> =
-            repl_eval_return_statements(expressions).into_iter().collect();
+        let returns: HashMap<Span, usize> = repl_eval_return_statements(expressions)
+            .into_iter()
+            .collect();
         let token = (!returns.is_empty() && !fault!(ReplBoundaryOff))
             .then(|| self.fresh_temp_var("NlrToken"));
         self.repl_context_mut().eval_boundary = ReplEvalBoundary {
