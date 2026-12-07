@@ -407,7 +407,11 @@ ws_conn_cap_preauth_full_evicts_the_oldest_test() ->
         ?assertEqual({ok, ok}, held(Auth)),
         ?assertEqual({beamtalk_ws_conn_cap, evicted}, held(Mid)),
         ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
-        [P ! stop || P <- [Mid, New, Auth]]
+        [P ! stop || P <- [Mid, New, Auth]],
+        %% Every holder has released and exited before `with_conn_cap/2`
+        %% deletes the table: a linked holder still in `release/0` would
+        %% otherwise crash on the deleted table and take the test with it.
+        ok = beamtalk_test_wait:dead([Old, Mid, New, Auth])
     end).
 
 %% BT-5869: eviction follows acquisition order, whatever the clock and pid
@@ -552,7 +556,12 @@ ws_conn_cap_race_for_the_last_slot_has_one_winner_test() ->
                 ?assertEqual([ok], [X || X <- Results, X =:= ok]),
                 ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
                 [R ! stop || R <- Racers],
-                ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+                %% A racer releases, then exits: waiting on its 'DOWN' is
+                %% exact, where polling `count/0` slept 5 ms a round, and 200
+                %% such sleeps on a macOS runner ran past EUnit's 5 s
+                %% (Nightly 47724974801).
+                ok = beamtalk_test_wait:dead(Racers, 1000),
+                ?assertEqual(0, beamtalk_ws_conn_cap:count())
             end,
             lists:seq(1, 200)
         )
