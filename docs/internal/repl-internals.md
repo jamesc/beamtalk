@@ -334,6 +334,13 @@ Both modes then await any future an assigned variable is bound to and announce
 `BindingChanged` once per assigned variable, in first-assignment order, with
 its final value (`beamtalk_repl_eval:announce_assignments/2`, BT-5833).
 
+A `^` that ends the eval skips the statements after it, and those assignments
+do not run, so they are not announced (BT-5852). The `^` records the index of
+the statement holding it in the bindings it throws to the eval's catch arm,
+under `?BT_REPL_RETURN_TAKEN_KEY` (generated from
+`core_erlang/sentinel_tags.rs`); the workspace strips the key and announces only
+the statements before that index. Plain and traced eval share the rule.
+
 #### 8. Module Cleanup
 
 Temporary eval modules are immediately purged:

@@ -142,13 +142,8 @@ pub(crate) fn statement_classes_before_early_return(
         .iter()
         .map(|s| s.expression.clone())
         .collect();
-    let returns = beamtalk_core::semantic_analysis::block_facts::repl_eval_returns(&expressions);
-    let first_returning = expressions.iter().position(|statement| {
-        let span = statement.span();
-        returns
-            .iter()
-            .any(|ret| ret.start() >= span.start() && ret.end() <= span.end())
-    });
+    let first_returning =
+        beamtalk_core::semantic_analysis::block_facts::first_repl_eval_return_statement(&expressions);
     if let Some(first) = first_returning {
         for class in classes.iter_mut().skip(first) {
             *class = None;

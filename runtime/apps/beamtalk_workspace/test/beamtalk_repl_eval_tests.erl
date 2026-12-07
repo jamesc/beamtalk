@@ -1677,6 +1677,8 @@ eval_success_test_() ->
             {timeout, 30, fun trace_parity_binding_changed/0}},
         {"Character tagging makes no per-value type query (BT-5834)",
             fun tagging_makes_no_type_queries/0},
+        {"a taken ^ announces only the assignments that ran (BT-5852)",
+            {timeout, 30, fun early_return_announces_only_ran_assignments/0}},
         {"a non-local ^ result is not tagged by the last statement (BT-5851)",
             fun early_return_result_not_tagged/0},
         {"trailing expressions after a class definition are tagged and announced",
@@ -2101,6 +2103,40 @@ early_return_result_not_tagged() ->
     ?assertNot(maps:is_key(d, beamtalk_repl_state:get_bindings(State))),
     %% Without the `^`, the same last statement is still tagged.
     ?assertEqual({beamtalk_character, $B}, plain_value("#(65) do: [:e | e]. $B")).
+
+%% BT-5852: a `^` that ends the eval skips the statements after it, so a
+%% variable only they assign is not announced, in plain or traced eval; every
+%% assignment that ran is, even to the value the variable already held. A `^`
+%% that is not taken (a conditional arm) skips nothing.
+early_return_announces_only_ran_assignments() ->
+    ok = beamtalk_announcements:ensure_started(),
+    Collector = self(),
+    {ok, SubRef} = beamtalk_announcements:subscribe(
+        'BindingChanged', self(), fun(E) -> Collector ! {trace_parity_evt, E} end, false
+    ),
+    {ok, _, _, _, Bound} = beamtalk_repl_eval:do_eval("ery := 1. erz := 5", state0()),
+    _ = collect_binding_events(),
+    Taken = "erx := 1. erz := 5. #(65) do: [:e | ^ e]. ery := 2",
+    NotTaken = "erx := 1. 1 > 2 ifTrue: [^ 3]. ery := 2",
+    try
+        lists:foreach(
+            fun({Source, Expected}) ->
+                {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(Source, Bound),
+                ?assertEqual({plain, Source, Expected}, {plain, Source, collect_binding_events()}),
+                {ok, _, _, _, _} = beamtalk_repl_eval:do_eval_trace(Source, Bound),
+                ?assertEqual({trace, Source, Expected}, {trace, Source, collect_binding_events()})
+            end,
+            [{Taken, [{erx, 1}, {erz, 5}]}, {NotTaken, [{erx, 1}, {ery, 2}]}]
+        ),
+        %% The skipped assignment leaves its variable alone, and the marker the
+        %% `^` set never reaches the bindings.
+        {ok, _, _, _, After} = beamtalk_repl_eval:do_eval(Taken, Bound),
+        Bindings = beamtalk_repl_state:get_bindings(After),
+        ?assertEqual(1, maps:get(ery, Bindings)),
+        ?assertNot(maps:is_key(?BT_REPL_RETURN_TAKEN_KEY, Bindings))
+    after
+        beamtalk_announcements:unsubscribe(SubRef)
+    end.
 
 %% The trailing statements after an inline class definition are settled like a
 %% plain eval's: Character-tagged by their compile-time class and their

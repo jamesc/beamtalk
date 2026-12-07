@@ -34,9 +34,9 @@ use super::generator::CoreErlangGenerator;
 use super::threaded_ir::{self, FrameId, ThreadedStmt, TokenId, VerifyError};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::Expression;
-use beamtalk_core::semantic_analysis::block_facts::repl_eval_returns;
+use beamtalk_core::semantic_analysis::block_facts::repl_eval_return_statements;
 use beamtalk_core::source_analysis::Span;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// The boundary of the REPL input being compiled (on `ReplContext`).
 #[derive(Debug, Clone, Default)]
@@ -45,8 +45,9 @@ pub(crate) struct ReplEvalBoundary {
     /// throws to it.
     token: Option<String>,
     /// The spans of the input's `^`s that throw to it
-    /// (`block_facts::repl_eval_returns`).
-    returns: HashSet<Span>,
+    /// (`block_facts::repl_eval_returns`), each with the index of the
+    /// top-level statement holding it (BT-5852).
+    returns: HashMap<Span, usize>,
 }
 
 impl CoreErlangGenerator {
@@ -56,7 +57,8 @@ impl CoreErlangGenerator {
     /// Returns the token, which [`Self::wrap_repl_eval_body`] wraps the eval
     /// body with. Closed by [`Self::exit_repl_eval_boundary`].
     pub fn enter_repl_eval_boundary(&mut self, expressions: &[Expression]) -> Option<String> {
-        let returns: HashSet<Span> = repl_eval_returns(expressions).into_iter().collect();
+        let returns: HashMap<Span, usize> =
+            repl_eval_return_statements(expressions).into_iter().collect();
         let token = (!returns.is_empty() && !fault!(ReplBoundaryOff))
             .then(|| self.fresh_temp_var("NlrToken"));
         self.repl_context_mut().eval_boundary = ReplEvalBoundary {
@@ -112,6 +114,20 @@ impl CoreErlangGenerator {
         self.repl_context.as_ref()?.eval_boundary.token.clone()
     }
 
+    /// The index of the top-level statement holding the eval's `^` at `span`
+    /// (BT-5852); `None` for a `^` that does not throw to the eval's boundary.
+    pub(in crate::core_erlang) fn repl_return_statement(&self, span: Span) -> Option<usize> {
+        if !self.is_repl_mode() {
+            return None;
+        }
+        self.repl_context
+            .as_ref()?
+            .eval_boundary
+            .returns
+            .get(&span)
+            .copied()
+    }
+
     /// The token the REPL `^` at `span` throws to: the eval's, when `span` is
     /// one of the `^`s that throw to it. `None` for every other `^`, which
     /// answers its value where it stands. Such a `^` with no token is
@@ -122,7 +138,7 @@ impl CoreErlangGenerator {
             return None;
         }
         let boundary = &self.repl_context.as_ref()?.eval_boundary;
-        if !boundary.returns.contains(&span) {
+        if !boundary.returns.contains_key(&span) {
             return None;
         }
         if let Some(token) = boundary.token.clone() {

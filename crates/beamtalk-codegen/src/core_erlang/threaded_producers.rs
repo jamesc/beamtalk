@@ -8,7 +8,7 @@ use super::threaded_ir::{
     self, BindOp, CarrierSlot, FrameId, RebindFrame, RebindLowering, ThreadedLocalSlot,
     ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
-use super::{CoreErlangGenerator, Result};
+use super::{CoreErlangGenerator, Result, sentinel_tags};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
@@ -424,7 +424,11 @@ impl CoreErlangGenerator {
     /// construct: the current map with every live seed undone, so the eval
     /// commits no block parameter (and keeps a workspace binding it shadows).
     /// Answers the bare map variable when no seed is live.
-    pub(in crate::core_erlang) fn repl_nlr_state_doc(&mut self) -> Document<'static> {
+    ///
+    /// BT-5852: a `^` that throws to the eval's boundary also sets
+    /// [`sentinel_tags::REPL_RETURN_TAKEN`] to the index of the statement
+    /// holding it, so the workspace announces only the assignments that ran.
+    pub(in crate::core_erlang) fn repl_nlr_state_doc(&mut self, span: Span) -> Document<'static> {
         let seeds = self.repl_active_seeds.clone();
         let mut state = self.current_state_var();
         let mut lets = Vec::new();
@@ -440,7 +444,21 @@ impl CoreErlangGenerator {
             ]);
             state = next;
         }
-        docvec![Document::Vec(lets), leaf::var(state)]
+        let Some(statement) = self.repl_return_statement(span) else {
+            return docvec![Document::Vec(lets), leaf::var(state)];
+        };
+        docvec![
+            Document::Vec(lets),
+            form::call(
+                "maps",
+                "put",
+                [
+                    leaf::atom(sentinel_tags::REPL_RETURN_TAKEN),
+                    leaf::int_lit(i64::try_from(statement).unwrap_or(i64::MAX)),
+                    leaf::var(state),
+                ]
+            )
+        ]
     }
 
     /// BT-4499: ends the seeds [`Self::seed_repl_params`] made, after their
