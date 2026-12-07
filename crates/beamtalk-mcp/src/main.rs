@@ -143,12 +143,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         server::PathPolicy::project_root_of_cwd()?
     };
-    let mcp_server = server::BeamtalkMcp::new(Arc::new(repl_client), path_policy);
+    let repl_client = Arc::new(repl_client);
+    let mcp_server = server::BeamtalkMcp::new(Arc::clone(&repl_client), path_policy);
     let service = mcp_server.serve(stdio()).await.inspect_err(|e| {
         tracing::error!(error = ?e, "MCP server error");
     })?;
 
-    service.waiting().await?;
+    let waited = service.waiting().await;
+    // BT-5884: end this connection's session so it does not stay registered
+    // in the workspace after the MCP client has gone.
+    repl_client.close_session().await;
+    waited?;
     Ok(())
 }
 
