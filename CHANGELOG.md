@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Standard Library: `TranscriptStream` is a plain Beamtalk actor, and `subscribe` / `unsubscribe` take the subscriber (BT-5862, #6118).** `Transcript subscribe: aPid` and `Transcript unsubscribe: aPid` replace the zero-argument `subscribe` / `unsubscribe`, because the actor cannot see its caller; Erlang callers pass `self()`. Subscribers still get `{transcript_output, Bytes}` (raw UTF-8), a subscriber that goes down is dropped, and a `maxBuffer` below 1 is refused when the stream starts. The ring buffer still holds 1000 entries. Output through the `Transcript` facade is about 2x slower per `show:` (100,000 lines still take under a second).
+
+- **Runtime: an actor's `initialize` records the spawning session's author, including on a remote spawn (BT-5856, BT-5861, BT-5863, #6113, #6114, #6116).** A ChangeLog entry made in `initialize`, or in the `continueWith:` steps it queues, now records the session that spawned the actor, not `repl`. The first message the actor handles drops it. `spawnOn:`, `spawnAs:on:` and `spawnWith:on:` carry the author to the target node; a child a `Supervisor` starts does not (its `initialize` records `repl`). A new origin retries a remote spawn without the author only when the peer does not export the new function, so an `undef` raised inside a spawn is not run twice. See `docs/repl-protocol.md`.
+
+- **Fix: a ReactiveSubprocess or Subprocess callback no longer records the previous message's session author (BT-5857, BT-5860, #6112, #6115).** `handle_call` and `handle_info` now drop the propagated author before they run, as other actor callbacks do.
+
+- **Fix: a WebSocket pre-auth socket is evicted in acquisition order (BT-5869, #6125).** On Windows the coarse clock gave back-to-back sockets the same age, and eviction then fell back to pid order, so a newer socket could be dropped before the oldest.
+
+- **Internal: `build-stdlib` metadata records a direct `Server` subclass as `kind => actor` (BT-5866, #6122).**
+
 - **Tooling: the REPL keeps the whitespace it must keep, and waits for a string holding class source (BT-5778, BT-5836, BT-5846, #6086, #6095, #6102).** While a `"` string is open, the continuation prompt is `.."> ` and the REPL waits for the closing quote, even when a column-1 `Object subclass: Foo` line appears inside it (Ctrl+C cancels the entry). Lines typed or pasted inside an open string keep their indentation and trailing spaces. A line ending in `$ ` (the space character literal) keeps that space instead of binding the newline.
 
 - **Fix: `skip:` and `fail:` record a String reason as plain text (BT-5806, BT-5837, #6080, #6093).** `self skip: "later"` gave the reason `"later"` with the quotes, and `self fail: "boom"` printed `FAIL ... "boom"`. The reason is now the text itself (`later`, `boom`) in `beamtalk test` and in the `TestEntry.reason` wire field. A non-UTF-8 reason also gives a valid UTF-8 reason.
