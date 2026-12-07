@@ -62,14 +62,25 @@ precheck_method(ClassNameBin, Selector, Source, Side) ->
 
 %% A failure crossing this boundary becomes a `#beamtalk_error{}` so the
 %% runtime re-raises readable text instead of formatting a raw Erlang term
-%% (BT-5882). `class_not_found` keeps its raw shape: the runtime pattern-matches
+%% (BT-5882; known shapes change kind/class, e.g. `reload_failed` on the
+%% receiver becomes `file_not_found` on `File`). `class_not_found` keeps its raw shape: the runtime pattern-matches
 %% it to name the classes the file still defines.
 -spec structured_error({ok, T} | {error, term()}) -> {ok, T} | {error, term()}.
-structured_error({error, {class_not_found, _, _, _}} = Err) -> Err;
-structured_error({error, no_workspace} = Err) -> Err;
-structured_error({error, #beamtalk_error{}} = Err) -> Err;
-structured_error({error, Reason}) -> {error, beamtalk_repl_errors:ensure_structured_error(Reason)};
-structured_error(Other) -> Other.
+structured_error({error, {class_not_found, _, _, _}} = Err) ->
+    Err;
+structured_error({error, no_workspace} = Err) ->
+    Err;
+structured_error({error, #beamtalk_error{}} = Err) ->
+    Err;
+structured_error({error, Reason} = Err) ->
+    %% An unrecognised reason passes through unchanged so the runtime's own
+    %% fallback keeps adding class/operation context.
+    case beamtalk_repl_errors:is_known_error_reason(Reason) of
+        true -> {error, beamtalk_repl_errors:ensure_structured_error(Reason)};
+        false -> Err
+    end;
+structured_error(Other) ->
+    Other.
 
 -spec remove_method(
     binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib
