@@ -7,7 +7,8 @@
 //!
 //! The unparser is a whole-module operation, so range formatting formats the
 //! whole file and then keeps only the changes that touch the top-level
-//! constructs (class headers, each method / state declaration inside a class (BT-5880), standalone methods, protocols, aliases, native
+//! constructs (class headers, each method / state declaration inside a
+//! class (BT-5880), standalone methods, protocols, aliases, native
 //! declarations, script expressions) overlapping the requested range. Text
 //! outside those constructs is returned unchanged (BT-5080).
 
