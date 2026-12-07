@@ -1296,6 +1296,10 @@ classPrecheckCompileSource(Self, Selector, Source) ->
             precheck_result_to_dictionary(Result);
         {error, no_workspace} ->
             beamtalk_capability:raise_no_workspace('precheckCompile:source:', ClassName);
+        %% BT-5882: already structured (compile failure, stdlib refusal) -
+        %% re-raise as-is rather than burying it in a raw `~tp' dump.
+        {error, #beamtalk_error{} = StructuredError} ->
+            beamtalk_error:raise(StructuredError);
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
             Msg = beamtalk_error:chars_to_binary(

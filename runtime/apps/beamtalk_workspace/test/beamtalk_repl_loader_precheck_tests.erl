@@ -256,3 +256,32 @@ precheck_unknown_class_is_compile_error_test_() ->
                 )
             ]
         end}}.
+
+%%====================================================================
+%% BT-5882: failures crossing the workspace callback are structured, not raw terms
+%%====================================================================
+
+callback_precheck_failure_is_structured_error_test_() ->
+    {timeout, 30,
+        {setup, fun precheck_setup/0, fun precheck_teardown/1, fun(_) ->
+            [
+                ?_test(begin
+                    {error, Err} = beamtalk_workspace_callback_impl:precheck_method(
+                        <<"PrecheckNeverLoadedClass">>, <<"foo">>, <<"foo => 1">>, instance
+                    ),
+                    ?assertMatch({beamtalk_error, compile_error, _, _, _, _, _}, Err),
+                    {beamtalk_string, Msg} = element(5, Err),
+                    ?assert(is_binary(Msg)),
+                    ?assertEqual(nomatch, binary:match(Msg, <<"{compile_error">>))
+                end)
+            ]
+        end}}.
+
+callback_reload_missing_file_is_structured_error_test() ->
+    {error, Err} = beamtalk_workspace_callback_impl:reload_class_file(
+        "definitely/not/here/ghost.bt", 'Ghost'
+    ),
+    ?assertMatch({beamtalk_error, file_not_found, _, _, _, _, _}, Err),
+    {beamtalk_string, Msg} = element(5, Err),
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"File not found">>)),
+    ?assertEqual(nomatch, binary:match(Msg, <<"{file_not_found">>)).
