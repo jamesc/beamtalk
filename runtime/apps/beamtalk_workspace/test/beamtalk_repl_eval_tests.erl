@@ -2132,7 +2132,7 @@ early_return_announces_only_ran_assignments() ->
                 {Taken, [{erx, 1}, {erz, 5}]},
                 {NotTaken, [{erx, 1}, {ery, 2}]},
                 %% A `^` unwinding through an `ensure:` still records its statement.
-                {"ez := 0. [#(1) do: [:e | ^ e]] ensure: [ez := 3]. ew := 4", [{ez, 3}]}
+                {"ez := 0. [#(1) do: [:e | ^ e]] ensure: [ez := 3]. ery := 4", [{ez, 3}]}
             ]
         ),
         %% The skipped assignment leaves its variable alone, and the marker the
