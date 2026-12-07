@@ -557,19 +557,19 @@ pub fn is_provision_bearing(protocol: &ProtocolDefinition) -> bool {
 /// Whether a compile path carries `protocol`'s full AST to other files' and
 /// packages' `uses:` resolution — the one rule every carrier applies.
 ///
-/// Every provision-bearing protocol, plus any protocol named like one of the
-/// stdlib's traits (BT-3915). The stdlib's protocols are the resolver's last
-/// tier, so a package's own `Comparable` shadows the stdlib's only if it is
-/// carried — including a requirements-only one, which would otherwise not be,
-/// and a `uses: Comparable` would silently gain the stdlib's provisions while
-/// `ProtocolRegistry` still resolved the type `Comparable` to the package's.
+/// Every protocol is carried (BT-5881). A requirements-only protocol has
+/// nothing to flatten, but `uses: Name` must still resolve to it from another
+/// file — otherwise `beamtalk build` reports "unknown protocol" for a protocol
+/// the same package declares. Carrying it also lets a package's own
+/// requirements-only namesake of a stdlib trait (`Comparable`, BT-3915) shadow
+/// the stdlib's, which is the resolver's last tier.
 #[must_use]
-pub fn is_carried_protocol(protocol: &ProtocolDefinition) -> bool {
-    is_provision_bearing(protocol) || stdlib_protocols::is_stdlib_protocol_name(&protocol.name.name)
+pub fn is_carried_protocol(_protocol: &ProtocolDefinition) -> bool {
+    true
 }
 
 /// The protocols of `module` a compile path carries ([`is_carried_protocol`]:
-/// the provision-bearing ones, plus any named like a stdlib trait), stamped as
+/// every protocol), stamped as
 /// declared in `package` when it is not the package being compiled
 /// ([`ProtocolDefinition::package`]).
 #[must_use]

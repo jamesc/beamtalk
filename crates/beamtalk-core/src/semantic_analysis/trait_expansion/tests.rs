@@ -399,13 +399,14 @@ fn carried_requirements_only_namesake_shadows_the_stdlib_protocol() {
         1,
         "a stdlib-named protocol is always carried"
     );
-    assert!(
+    assert_eq!(
         carried_protocols(
             &parse_source("Protocol define: Sized\n  size -> Integer"),
             None
         )
-        .is_empty(),
-        "other requirements-only protocols are still not carried"
+        .len(),
+        1,
+        "every requirements-only protocol is carried so a cross-file `uses:` resolves (BT-5881)"
     );
     let external = first_wins_protocol_map(carried);
     let module = parse_source(
