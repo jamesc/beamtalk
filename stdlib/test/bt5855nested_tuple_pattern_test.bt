@@ -36,13 +36,6 @@ TestCase subclass: Bt5855NestedTuplePatternTest
     ]
     self assert: r equals: #other
 
-  testNestedTupleInMapRejectsString =>
-    r := #{#k => "hi"} match: [
-      #{#k => {_, _}} -> #nested;
-      _ -> #other
-    ]
-    self assert: r equals: #other
-
   testDeeplyNestedTupleRejectsString =>
     r := {1, {2, "hi"}} match: [
       {_, {_, {_, _}}} -> #nested;

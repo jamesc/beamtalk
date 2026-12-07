@@ -890,11 +890,8 @@ impl CoreErlangGenerator {
         arm: &MatchArm,
         nested_tuple_guards: Vec<Document<'static>>,
     ) -> Result<Document<'static>> {
-        let tuple_guard = super::type_tests::pattern_tuple_guard(
-            match_var,
-            &arm.pattern,
-            nested_tuple_guards,
-        );
+        let tuple_guard =
+            super::type_tests::pattern_tuple_guard(match_var, &arm.pattern, nested_tuple_guards);
         let user_guard = match &arm.guard {
             Some(guard) => Some(self.generate_guard_expression(guard)?),
             None => None,
