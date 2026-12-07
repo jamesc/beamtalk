@@ -1350,7 +1350,12 @@ execute_and_process(
     CleanBindings = strip_internal_bindings(ReturnedBindings),
     Result = maybe_await_future(RawResult),
     process_eval_result(
-        Result, AssignedVar, ran_assignments(StepAssignments, Ran), StepClasses, CleanBindings, State
+        Result,
+        AssignedVar,
+        ran_assignments(StepAssignments, Ran),
+        StepClasses,
+        CleanBindings,
+        State
     );
 execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings, State) ->
     {RawSteps, UpdatedBindings} = apply(ModuleName, eval, [Bindings]),
