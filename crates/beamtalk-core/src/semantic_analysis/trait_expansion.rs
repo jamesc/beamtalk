@@ -447,7 +447,7 @@ impl TraitUserCollector {
         package: Option<&str>,
     ) {
         self.add(module);
-        for protocol in module.protocols.iter() {
+        for protocol in &module.protocols {
             crate::semantic_analysis::protocol_source::insert_protocol_source(
                 &mut self.protocol_sources,
                 &protocol.name.name,
