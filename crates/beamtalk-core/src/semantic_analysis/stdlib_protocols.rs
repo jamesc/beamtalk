@@ -78,8 +78,9 @@ fn stdlib_protocols() -> &'static StdlibProtocols {
 }
 
 /// Parses `(path, text)` stdlib files, stamped as declared in
-/// [`STDLIB_PACKAGE`]. Every protocol goes into `all`; only the
-/// provision-bearing ones go into `map` and `sources`.
+/// [`STDLIB_PACKAGE`]. Every protocol goes into `all`, `map` and
+/// `sources` (BT-5881: a requirements-only one such as `Printable` must resolve
+/// for `uses:` too).
 fn parse_protocol_files(files: Vec<(&'static str, &'static str)>) -> StdlibProtocols {
     let mut defs = Vec::new();
     let mut all = HashMap::new();
@@ -91,9 +92,6 @@ fn parse_protocol_files(files: Vec<(&'static str, &'static str)>) -> StdlibProto
             protocol.package = Some(STDLIB_PACKAGE.into());
             all.entry(protocol.name.name.clone())
                 .or_insert_with(|| protocol.clone());
-            if !crate::semantic_analysis::trait_expansion::is_provision_bearing(&protocol) {
-                continue;
-            }
             sources.insert(
                 protocol.name.name.clone(),
                 ProtocolSource {
@@ -118,9 +116,8 @@ pub(crate) fn stdlib_protocol_map() -> &'static HashMap<EcoString, ProtocolDefin
     &stdlib_protocols().map
 }
 
-/// Whether `name` (bare) names one of the stdlib's provision-bearing
-/// protocols — a name a package's own protocol must be carried under to
-/// shadow it ([`is_carried_protocol`](crate::semantic_analysis::trait_expansion::is_carried_protocol)).
+/// Whether `name` (bare) names one of the stdlib's protocols — a name a
+/// dependency's protocol never shadows (`is_dependency_shadow`).
 #[must_use]
 pub fn is_stdlib_protocol_name(name: &str) -> bool {
     stdlib_protocols().sources.contains_key(name)

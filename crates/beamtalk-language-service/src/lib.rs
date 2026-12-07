@@ -985,12 +985,7 @@ impl SimpleLanguageService {
             beamtalk_core::semantic_analysis::AliasRegistry::extract_alias_infos(&module);
         let mut protocol_infos =
             beamtalk_core::semantic_analysis::ProtocolRegistry::extract_protocol_infos(&module);
-        let mut protocol_defs: Vec<_> = module
-            .protocols
-            .iter()
-            .filter(|p| beamtalk_core::semantic_analysis::trait_expansion::is_carried_protocol(p))
-            .cloned()
-            .collect();
+        let mut protocol_defs: Vec<_> = module.protocols.clone();
         let is_dependency = crate::project_index::is_dependency_file(file);
         let old_internal_aliases = self.project_index.internal_aliases_of(file);
         if is_dependency {

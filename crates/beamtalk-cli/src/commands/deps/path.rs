@@ -46,8 +46,8 @@ pub struct ResolvedDependency {
     /// modifier at the AST level, so every declared protocol is exported —
     /// unlike `alias_infos`, there is no seeding-boundary filter to apply.
     pub protocol_infos: Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    /// Full ASTs of carried protocols
-    /// (`trait_expansion::is_carried_protocol`) from this dependency's
+    /// Full ASTs of protocols
+    /// from this dependency's
     /// source files (ADR 0127 §10a; BT-3591) — the trait-flattening
     /// counterpart to `protocol_infos` above. Lets a consumer's cross-package
     /// `uses: <this dep>@Name` flatten the protocol's provided methods,
@@ -842,11 +842,7 @@ fn extract_dep_protocol_alias_metadata(
         // Source identity of this dependency's provisions (ADR 0127 §3):
         // the checkout file their spans are offsets into, and the package
         // their free names resolve in.
-        for protocol in module
-            .protocols
-            .iter()
-            .filter(|p| beamtalk_core::semantic_analysis::trait_expansion::is_carried_protocol(p))
-        {
+        for protocol in &module.protocols {
             beamtalk_core::semantic_analysis::protocol_source::insert_protocol_source(
                 &mut protocol_sources,
                 &protocol.name.name,

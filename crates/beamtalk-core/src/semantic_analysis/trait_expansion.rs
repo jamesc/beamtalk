@@ -388,7 +388,7 @@ struct CollectedModule {
 
 /// Collects, while a caller walks a package's source files once, what
 /// [`flatten_trait_user_class_infos`] needs: the modules with `uses:` lines
-/// and every carried protocol AST ([`is_carried_protocol`]). Used by the lint surfaces, whose
+/// and every protocol AST. Used by the lint surfaces, whose
 /// Pass 1 loops consume the parsed modules.
 ///
 /// `add` must be called for *every* module, in the order its classes were
@@ -418,7 +418,7 @@ impl TraitUserCollector {
         }
     }
 
-    /// Records `module`'s declared classes and carried protocols ([`is_carried_protocol`])
+    /// Records `module`'s declared classes and protocols
     /// and, if any class has a `uses:` line, the module itself.
     pub fn add(&mut self, module: &Module) {
         self.modules.push(CollectedModule {
@@ -447,7 +447,7 @@ impl TraitUserCollector {
         package: Option<&str>,
     ) {
         self.add(module);
-        for protocol in module.protocols.iter().filter(|p| is_carried_protocol(p)) {
+        for protocol in module.protocols.iter() {
             crate::semantic_analysis::protocol_source::insert_protocol_source(
                 &mut self.protocol_sources,
                 &protocol.name.name,
@@ -468,7 +468,7 @@ impl TraitUserCollector {
         &self.protocol_sources
     }
 
-    /// The carried protocol ASTs ([`is_carried_protocol`]) collected so far, in `add` order.
+    /// The protocol ASTs collected so far, in `add` order.
     #[must_use]
     pub fn protocol_defs(&self) -> &[ProtocolDefinition] {
         &self.protocol_defs
@@ -554,22 +554,8 @@ pub fn is_provision_bearing(protocol: &ProtocolDefinition) -> bool {
     !protocol.provided_methods.is_empty()
 }
 
-/// Whether a compile path carries `protocol`'s full AST to other files' and
-/// packages' `uses:` resolution — the one rule every carrier applies.
-///
-/// Every protocol is carried (BT-5881). A requirements-only protocol has
-/// nothing to flatten, but `uses: Name` must still resolve to it from another
-/// file — otherwise `beamtalk build` reports "unknown protocol" for a protocol
-/// the same package declares. Carrying it also lets a package's own
-/// requirements-only namesake of a stdlib trait (`Comparable`, BT-3915) shadow
-/// the stdlib's, which is the resolver's last tier.
-#[must_use]
-pub fn is_carried_protocol(_protocol: &ProtocolDefinition) -> bool {
-    true
-}
-
-/// The protocols of `module` a compile path carries ([`is_carried_protocol`]:
-/// every protocol), stamped as
+/// The protocols of `module` a compile path carries to other files' and
+/// packages' `uses:` resolution, stamped as
 /// declared in `package` when it is not the package being compiled
 /// ([`ProtocolDefinition::package`]).
 #[must_use]
@@ -577,7 +563,6 @@ pub fn carried_protocols(module: &Module, package: Option<&str>) -> Vec<Protocol
     module
         .protocols
         .iter()
-        .filter(|p| is_carried_protocol(p))
         .map(|p| {
             let mut def = p.clone();
             def.package = package.map(EcoString::from);
@@ -718,8 +703,7 @@ pub(crate) fn resolve_stdlib_protocol(
 /// entry is unstamped) belongs to the package being compiled — this module's or a
 /// sibling file's — so it answers a qualifier only if that qualifier names
 /// `current_package`; when the package is unknown (`None`), any qualifier. A
-/// typo'd qualifier, or a dependency whose `Name` has no provisions (and so is
-/// not carried at all), therefore never lands on the current package's
+/// typo'd qualifier therefore never lands on the current package's
 /// same-named protocol. Shared by the flattener and the build's
 /// incremental-key hashing, so both follow the same protocol.
 fn resolve_protocol_entry<'a, T>(
