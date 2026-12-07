@@ -1679,6 +1679,8 @@ eval_success_test_() ->
             fun tagging_makes_no_type_queries/0},
         {"a taken ^ announces only the assignments that ran (BT-5852)",
             {timeout, 30, fun early_return_announces_only_ran_assignments/0}},
+        {"a taken ^ awaits no future a skipped statement would bind (BT-5852)",
+            {timeout, 30, fun early_return_does_not_await_skipped_futures/0}},
         {"a non-local ^ result is not tagged by the last statement (BT-5851)",
             fun early_return_result_not_tagged/0},
         {"trailing expressions after a class definition are tagged and announced",
@@ -2138,6 +2140,26 @@ early_return_announces_only_ran_assignments() ->
     after
         beamtalk_announcements:unsubscribe(SubRef)
     end.
+
+%% BT-5852: traced eval, like plain eval, leaves alone a variable only a
+%% skipped statement assigns, even when it holds a future that would reject.
+early_return_does_not_await_skipped_futures() ->
+    State0 = state0(),
+    Rejecting = {beamtalk_future, spawn(fun() -> ok end)},
+    Bound = beamtalk_repl_state:set_bindings(
+        maps:put(ery, Rejecting, beamtalk_repl_state:get_bindings(State0)), State0
+    ),
+    Source = "erx := 1. #(65) do: [:e | ^ e]. ery := 2",
+    {ok, _, _, _, Plain} = beamtalk_repl_eval:do_eval(Source, Bound),
+    {ok, _, _, _, Traced} = beamtalk_repl_eval:do_eval_trace(Source, Bound),
+    lists:foreach(
+        fun(After) ->
+            Bindings = beamtalk_repl_state:get_bindings(After),
+            ?assertEqual(1, maps:get(erx, Bindings)),
+            ?assertEqual(Rejecting, maps:get(ery, Bindings))
+        end,
+        [Plain, Traced]
+    ).
 
 %% The trailing statements after an inline class definition are settled like a
 %% plain eval's: Character-tagged by their compile-time class and their

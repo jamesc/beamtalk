@@ -454,6 +454,8 @@ impl CoreErlangGenerator {
                 "put",
                 [
                     leaf::atom(sentinel_tags::REPL_RETURN_TAKEN),
+                    // A statement index always fits; the saturated value could
+                    // only read as "every statement ran" (BT-5852).
                     leaf::int_lit(i64::try_from(statement).unwrap_or(i64::MAX)),
                     leaf::var(state),
                 ]

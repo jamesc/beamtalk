@@ -45,7 +45,7 @@ pub(crate) struct ReplEvalBoundary {
     /// throws to it.
     token: Option<String>,
     /// The spans of the input's `^`s that throw to it
-    /// (`block_facts::repl_eval_returns`), each with the index of the
+    /// (`block_facts::repl_eval_return_statements`), each with the index of the
     /// top-level statement holding it (BT-5852).
     returns: HashMap<Span, usize>,
 }

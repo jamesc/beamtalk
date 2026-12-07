@@ -1366,7 +1366,7 @@ execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings,
         [FirstRejected | _] ->
             reject_future(FirstRejected, CleanBindings, State);
         [] ->
-            case step_bindings(AwaitedSteps, StepAssignments, CleanBindings) of
+            case step_bindings(AwaitedSteps, StepAssignments, Ran, CleanBindings) of
                 {ok, FinalBindings} ->
                     announce_assignments(ran_assignments(StepAssignments, Ran), FinalBindings),
                     Tagged = [
@@ -1386,12 +1386,18 @@ execute_and_process(ModuleName, {steps, StepAssignments, StepClasses}, Bindings,
 %% value rather than the raw future handle. A `^` that ended the eval answers
 %% one step for the whole source instead (BT-5851): the bindings are those the
 %% `^` left, with any future-valued assignment awaited, as for a plain eval.
--spec step_bindings([{binary(), term()}], [atom() | none], map()) ->
+-spec step_bindings(
+    [{binary(), term()}], [atom() | none], non_neg_integer() | none, map()
+) ->
     {ok, map()} | {future_rejected, term()}.
-step_bindings(Steps, StepAssignments, Bindings) when length(Steps) =:= length(StepAssignments) ->
+step_bindings(Steps, StepAssignments, _Ran, Bindings) when
+    length(Steps) =:= length(StepAssignments)
+->
     {ok, rebuild_bindings_from_steps(Steps, StepAssignments, Bindings)};
-step_bindings(_Steps, StepAssignments, Bindings) ->
-    await_assigned(StepAssignments, Bindings).
+step_bindings(_Steps, StepAssignments, Ran, Bindings) ->
+    %% Only the assignments that ran: a skipped statement's variable keeps
+    %% what it held, as in plain eval (BT-5852).
+    await_assigned(ran_assignments(StepAssignments, Ran), Bindings).
 
 -doc """
 Split the statement index a taken `^` recorded (`?BT_REPL_RETURN_TAKEN_KEY`,
