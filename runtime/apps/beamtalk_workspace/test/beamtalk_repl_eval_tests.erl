@@ -2131,6 +2131,7 @@ early_return_announces_only_ran_assignments() ->
         %% The skipped assignment leaves its variable alone, and the marker the
         %% `^` set never reaches the bindings.
         {ok, _, _, _, After} = beamtalk_repl_eval:do_eval(Taken, Bound),
+        _ = collect_binding_events(),
         Bindings = beamtalk_repl_state:get_bindings(After),
         ?assertEqual(1, maps:get(ery, Bindings)),
         ?assertNot(maps:is_key(?BT_REPL_RETURN_TAKEN_KEY, Bindings))
