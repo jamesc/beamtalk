@@ -282,15 +282,60 @@ terminate(_Reason, _State) ->
 staging_name(Path) ->
     case staging_root() of
         {ok, Root, Dir} ->
-            case
-                beamtalk_workspace_file:path_inside(Root, Path) andalso
-                    filelib:ensure_path(Dir) =:= ok
-            of
+            case in_project(Root, Dir, Path) andalso filelib:ensure_path(Dir) =:= ok of
                 true -> filename:join(Dir, filename:basename(Path));
                 false -> Path
             end;
         none ->
             Path
+    end.
+
+%% Is `Path` in the project at `Root`? Lexically (`path_inside/2`), or, when
+%% the two are spelled differently for the same directory, by identity: some
+%% ancestor of `Path` is the very directory `Root` names, on the staging
+%% directory's device. A spelling `path_inside/2` cannot equate (a Windows 8.3
+%% short name such as `RUNNER~1` against the long one, or a `..` in the root)
+%% must not send the staging file into `src/`, where a hard kill (Windows
+%% `taskkill /F` runs no SIGTERM handler) leaves it behind (BT-5878).
+-spec in_project(string(), string(), string()) -> boolean().
+in_project(Root, Dir, Path) ->
+    beamtalk_workspace_file:path_inside(Root, Path) orelse
+        (not has_dotdot(Path) andalso same_directory_ancestor(Root, Dir, filename:dirname(Path))).
+
+-spec has_dotdot(string()) -> boolean().
+has_dotdot(Path) ->
+    lists:member("..", filename:split(Path)).
+
+-spec same_directory_ancestor(string(), string(), string()) -> boolean().
+same_directory_ancestor(Root, Dir, Start) ->
+    case file:read_file_info(Root) of
+        {ok, RootInfo} ->
+            same_device(Root, Dir) andalso same_device(Start, Dir) andalso
+                walk_up_to(RootInfo, Start);
+        {error, _} ->
+            false
+    end.
+
+-spec walk_up_to(#file_info{}, string()) -> boolean().
+walk_up_to(RootInfo, Dir) ->
+    Same =
+        case file:read_file_info(Dir) of
+            {ok, Info} ->
+                Info#file_info.type =:= directory andalso
+                    Info#file_info.inode =/= 0 andalso
+                    Info#file_info.major_device =:= RootInfo#file_info.major_device andalso
+                    Info#file_info.inode =:= RootInfo#file_info.inode;
+            {error, _} ->
+                false
+        end,
+    case Same of
+        true ->
+            true;
+        false ->
+            case filename:dirname(Dir) of
+                Dir -> false;
+                Parent -> walk_up_to(RootInfo, Parent)
+            end
     end.
 
 %% Record the project's staging directory, if it can serve: it exists (or can

@@ -141,6 +141,48 @@ nested_project_file_is_staged_under_build_test() ->
         ?assertEqual({ok, <<"b">>}, file:read_file(Path))
     end).
 
+%% BT-5878: a root spelled differently from the target's path (a Windows 8.3
+%% short name, here a `..`) is still the same directory, so the file is staged
+%% under `_build/`, not in `src/` where a hard kill would leave it.
+differently_spelled_root_still_stages_under_build_test() ->
+    with_dir(fun(Dir) ->
+        Real = filename:join(Dir, "proj"),
+        ok = filelib:ensure_path(filename:join(Real, "src")),
+        ok = filelib:ensure_path(filename:join(Dir, "other")),
+        Spelled = filename:join([Dir, "other", "..", "proj"]),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Spelled)}),
+        unlink(Pid),
+        try
+            Path = filename:join([Real, "src", "a.bt"]),
+            {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"new">>),
+            ?assertEqual(
+                filename:join([Spelled, "_build", "flush-staging"]), filename:dirname(Tmp)
+            ),
+            ?assertEqual([], file_names(filename:join(Real, "src"))),
+            ok = beamtalk_workspace_staging:discard(Tmp)
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
+%% A sibling directory is not an ancestor, whatever the root's spelling.
+sibling_of_a_differently_spelled_root_is_staged_beside_it_test() ->
+    with_dir(fun(Dir) ->
+        ok = filelib:ensure_path(filename:join([Dir, "proj", "src"])),
+        ok = filelib:ensure_path(filename:join([Dir, "elsewhere"])),
+        Spelled = filename:join([Dir, "elsewhere", "..", "proj"]),
+        {ok, Pid} = beamtalk_workspace_staging:start_link(#{project_path => list_to_binary(Spelled)}),
+        unlink(Pid),
+        try
+            Path = filename:join([Dir, "elsewhere", "c.bt"]),
+            {ok, Tmp} = beamtalk_workspace_staging:stage(Path, <<"c">>),
+            ?assertEqual(filename:join(Dir, "elsewhere"), filename:dirname(Tmp)),
+            ok = beamtalk_workspace_staging:discard(Tmp)
+        after
+            beamtalk_test_proc:stop(Pid)
+        end
+    end).
+
 %% A target outside the project still stages next to itself.
 file_outside_the_project_is_staged_beside_it_test() ->
     with_project(fun(_Root) ->
