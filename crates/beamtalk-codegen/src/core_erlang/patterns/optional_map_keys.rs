@@ -167,7 +167,9 @@ impl CoreErlangGenerator {
 
         let shared = self.generate_shared_rest(match_var, rest_arms, threading)?;
         let rest_doc = shared.apply();
-        let outer_doc = self.generate_pattern(&outer)?;
+        let mut nested = Vec::new();
+        let outer_doc = self.generate_pattern_guarded(&outer, &mut nested)?;
+        let tuple_guard = super::type_tests::pattern_tuple_guard(match_var, &outer, nested);
 
         // Innermost first: guard, then the tests (last test innermost), then
         // the lookups, then the `Dictionary` check.
@@ -213,7 +215,7 @@ impl CoreErlangGenerator {
         Ok(shared.bind_around(form::case_of(
             leaf::var(match_var.to_string()),
             [
-                form::clause([outer_doc], None, inner, Layout::Flat),
+                form::clause([outer_doc], tuple_guard, inner, Layout::Flat),
                 form::clause([leaf::var(fallthrough)], None, rest_doc, Layout::Flat),
             ],
             Layout::Flat,

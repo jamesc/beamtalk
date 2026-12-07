@@ -265,7 +265,8 @@ impl CoreErlangGenerator {
                     if i > 0 {
                         parts.push(Document::Str(" "));
                     }
-                    let pattern_doc = self.generate_pattern(&arm.pattern)?;
+                    let mut nested = Vec::new();
+                    let pattern_doc = self.generate_pattern_guarded(&arm.pattern, &mut nested)?;
                     parts.push(Document::Str("<"));
                     parts.push(pattern_doc);
                     parts.push(Document::Str(">"));
@@ -273,7 +274,7 @@ impl CoreErlangGenerator {
                     Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
                         self.bind_var(name, core_var);
                     });
-                    let guard_doc = self.native_arm_guard(&match_var, arm)?;
+                    let guard_doc = self.native_arm_guard(&match_var, arm, nested)?;
                     parts.push(Document::Str(" when "));
                     parts.push(guard_doc);
                     parts.push(Document::Str(" -> "));
@@ -834,7 +835,8 @@ impl CoreErlangGenerator {
         // Native arm: case _Match of <pattern> when guard -> body <_FT> when 'true' -> rest end
         // Compute current arm first — body codegen must not see state advanced by later arms.
         let fallthrough_var = self.fresh_temp_var("NoMatch");
-        let pattern_doc = self.generate_pattern(&arm.pattern)?;
+        let mut nested = Vec::new();
+        let pattern_doc = self.generate_pattern_guarded(&arm.pattern, &mut nested)?;
         // BT-4173: a top-level binary arm matches against unwrapped bytes
         // (a `String` subject matches like the `Binary` it encodes); every
         // other arm keeps the raw scrutinee.
@@ -849,7 +851,7 @@ impl CoreErlangGenerator {
         Self::collect_pattern_variables(&arm.pattern, |name, core_var| {
             self.bind_var(name, core_var);
         });
-        let guard_part = docvec![" when ", self.native_arm_guard(match_var, arm)?];
+        let guard_part = docvec![" when ", self.native_arm_guard(match_var, arm, nested)?];
         let body_doc = self.generate_match_arm_body(&arm.body, threading)?;
         self.pop_scope();
 
@@ -878,14 +880,21 @@ impl CoreErlangGenerator {
     /// The `when` guard of a native arm over `match_var`: the arm's own
     /// `when:` guard, `and`ed with the unreserved-tuple guard when its whole
     /// pattern is a tuple (BT-5853: a tuple pattern must not match an actor
-    /// reference, `String`, future or supervisor handle of its size). Call
-    /// with the arm's pattern variables in scope.
+    /// reference, `String`, future or supervisor handle of its size), and with
+    /// the guards of its nested tuple patterns (BT-5855,
+    /// `nested_tuple_guards`, from `generate_pattern_guarded`). Call with the
+    /// arm's pattern variables in scope.
     pub(super) fn native_arm_guard(
         &mut self,
         match_var: &str,
         arm: &MatchArm,
+        nested_tuple_guards: Vec<Document<'static>>,
     ) -> Result<Document<'static>> {
-        let tuple_guard = super::type_tests::top_level_tuple_arm_guard(match_var, &arm.pattern);
+        let tuple_guard = super::type_tests::pattern_tuple_guard(
+            match_var,
+            &arm.pattern,
+            nested_tuple_guards,
+        );
         let user_guard = match &arm.guard {
             Some(guard) => Some(self.generate_guard_expression(guard)?),
             None => None,
@@ -926,10 +935,47 @@ impl CoreErlangGenerator {
         Ok(SharedRest { label, rest })
     }
 
-    /// Generates a Core Erlang pattern from a Pattern AST node.
+    /// Generates a Core Erlang pattern from a Pattern AST node that holds no
+    /// nested tuple pattern that could match a reserved tagged tuple. A
+    /// pattern that does needs its guard (BT-5855): use
+    /// [`Self::generate_pattern_guarded`]; this raises rather than drop it.
     pub(in crate::core_erlang) fn generate_pattern(
         &mut self,
         pattern: &Pattern,
+    ) -> Result<Document<'static>> {
+        let mut guards = Vec::new();
+        let doc = self.generate_pattern_guarded(pattern, &mut guards)?;
+        if guards.is_empty() {
+            Ok(doc)
+        } else {
+            Err(CodeGenError::UnsupportedFeature {
+                feature: "a tuple pattern nested in this pattern needs a clause guard here"
+                    .to_string(),
+                span: Some(pattern.span()),
+            })
+        }
+    }
+
+    /// Generates a Core Erlang pattern, aliasing every *nested* tuple pattern
+    /// that could match a reserved tagged tuple (an actor reference, a
+    /// `String`, a future, a supervisor handle) to a fresh variable and
+    /// pushing its `not is_record(V, Tag, N)` guard onto `guards` (BT-5855).
+    /// The caller `and`s `guards` into the clause guard (see
+    /// `type_tests::pattern_tuple_guard`); the whole-pattern tuple guard
+    /// stays [`top_level_tuple_arm_guard`](super::type_tests::top_level_tuple_arm_guard)'s.
+    pub(in crate::core_erlang) fn generate_pattern_guarded(
+        &mut self,
+        pattern: &Pattern,
+        guards: &mut Vec<Document<'static>>,
+    ) -> Result<Document<'static>> {
+        self.generate_pattern_at(pattern, true, guards)
+    }
+
+    fn generate_pattern_at(
+        &mut self,
+        pattern: &Pattern,
+        root: bool,
+        guards: &mut Vec<Document<'static>>,
     ) -> Result<Document<'static>> {
         match pattern {
             // BT-4098: in Core Erlang `_` is an ordinary variable name, so
@@ -963,10 +1009,22 @@ impl CoreErlangGenerator {
                     if i > 0 {
                         parts.push(Document::Str(", "));
                     }
-                    parts.push(self.generate_pattern(elem)?);
+                    parts.push(self.generate_pattern_at(elem, false, guards)?);
                 }
                 parts.push(Document::Str("}"));
-                Ok(Document::Vec(parts))
+                let tuple = Document::Vec(parts);
+                if !root && super::type_tests::nested_tuple_needs_guard(pattern) {
+                    // BT-5855: name the nested tuple so the clause guard can
+                    // reject a reserved tagged tuple of its size.
+                    let alias = self.fresh_temp_var("Tuple");
+                    if let Some(guard) =
+                        super::type_tests::top_level_tuple_arm_guard(&alias, pattern)
+                    {
+                        guards.push(guard);
+                    }
+                    return Ok(docvec![leaf::var(alias), " = ", tuple]);
+                }
+                Ok(tuple)
             }
             Pattern::Array { .. } => {
                 // Beamtalk arrays are opaque tagged maps — they cannot appear as a
@@ -987,11 +1045,11 @@ impl CoreErlangGenerator {
                     if i > 0 {
                         parts.push(Document::Str(", "));
                     }
-                    parts.push(self.generate_pattern(elem)?);
+                    parts.push(self.generate_pattern_at(elem, false, guards)?);
                 }
                 if let Some(tail_pat) = tail {
                     parts.push(Document::Str(" | "));
-                    parts.push(self.generate_pattern(tail_pat)?);
+                    parts.push(self.generate_pattern_at(tail_pat, false, guards)?);
                 }
                 parts.push(Document::Str("]"));
                 Ok(Document::Vec(parts))
@@ -1013,7 +1071,7 @@ impl CoreErlangGenerator {
                     let key_doc = super::map_pattern_key_doc(&pair.key);
                     parts.push(key_doc);
                     parts.push(Document::Str(" := "));
-                    parts.push(self.generate_pattern(&pair.value)?);
+                    parts.push(self.generate_pattern_at(&pair.value, false, guards)?);
                 }
                 parts.push(Document::Str(" }~"));
                 Ok(Document::Vec(parts))
@@ -1022,7 +1080,7 @@ impl CoreErlangGenerator {
                 class,
                 keywords,
                 span,
-            } => self.generate_constructor_pattern(class, keywords, *span),
+            } => self.generate_constructor_pattern(class, keywords, *span, guards),
         }
     }
 
@@ -1039,6 +1097,7 @@ impl CoreErlangGenerator {
         class: &beamtalk_core::ast::Identifier,
         keywords: &[(beamtalk_core::ast::Identifier, Pattern)],
         span: beamtalk_core::source_analysis::Span,
+        guards: &mut Vec<Document<'static>>,
     ) -> Result<Document<'static>> {
         // Build the full selector from keyword parts (e.g. "ok:" or "attempt:identifier:")
         let selector: String = keywords.iter().map(|(kw, _)| kw.name.as_str()).collect();
@@ -1093,7 +1152,7 @@ impl CoreErlangGenerator {
             parts.push(Document::Str(", "));
             parts.push(leaf::atom(*field_name));
             parts.push(Document::Str(" := "));
-            parts.push(self.generate_pattern(binding_pattern)?);
+            parts.push(self.generate_pattern_at(binding_pattern, false, guards)?);
         }
 
         parts.push(Document::Str("}~"));

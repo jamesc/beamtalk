@@ -177,7 +177,8 @@ impl CoreErlangGenerator {
         // binary have matched, so a segment size may name their variables
         // (`{n, <<payload:n/binary>>}`): mirror exactly those bindings in
         // scope while each binary pattern is lowered.
-        let outer_doc = self.generate_pattern(outer)?;
+        let mut nested = Vec::new();
+        let outer_doc = self.generate_pattern_guarded(outer, &mut nested)?;
         self.push_scope();
         Self::collect_pattern_variables(outer, |name, core_var| {
             self.bind_var(name, core_var);
@@ -223,7 +224,7 @@ impl CoreErlangGenerator {
         }
 
         let outer_guard = super::type_tests::native_arm_guard_doc(
-            super::type_tests::top_level_tuple_arm_guard(match_var, outer),
+            super::type_tests::pattern_tuple_guard(match_var, outer, nested),
             None,
         );
         let fallthrough = self.fresh_temp_var("NoMatch");
