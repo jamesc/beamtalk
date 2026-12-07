@@ -40,10 +40,12 @@ pub(super) fn mark_value_subclasses(class_metadata: &mut [ClassMeta]) {
 /// `ClassKind::Actor` (BT-5866). The per-file parse sets the kind from the
 /// declared superclass keyword, so a direct `Server subclass:`
 /// parses as `Object`; its chain, which spans files,
-/// reaches `Actor` (the rule `ClassHierarchy::is_actor_subclass` answers, via the
-/// shared `superclass_chain_includes_actor`). Only `Object` is promoted;
-/// `Actor` itself and Value classes are left alone. `Supervisor` does not
-/// extend `Actor` in the stdlib, so it is unaffected.
+/// reaches `Actor`, which is the answer `ClassHierarchy::is_actor_subclass`
+/// gives for every class except `Actor` itself (that query is reflexive via
+/// `is_subclass_of`; the shared `superclass_chain_includes_actor` walk is
+/// strict). Only `Object` is promoted, so `Actor` itself and Value classes
+/// keep their parsed kind. `Supervisor` does not extend `Actor` in the
+/// stdlib, so it is unaffected.
 pub(super) fn mark_actor_subclasses(class_metadata: &mut [ClassMeta]) {
     let superclass_of: std::collections::HashMap<String, String> = class_metadata
         .iter()
