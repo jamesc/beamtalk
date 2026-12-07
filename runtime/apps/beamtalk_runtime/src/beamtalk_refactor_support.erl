@@ -51,6 +51,7 @@ verbatim.
     classify_class/1,
     log_class_removal/2,
     current_author_context/0,
+    raise_in_context/4,
     %% BT-5842: carry the session author across actor sends and `fork`.
     session_author/0,
     set_propagated_author/1,
@@ -605,3 +606,41 @@ there is one: what a rename, a selector rename, their reverts and
 site_classes(DefinitionSite, ReferenceSites) ->
     %% An `undefined` definition site matches no `#{class := _}`.
     [Class || #{class := Class} <- [DefinitionSite | ReferenceSites]].
+
+-doc """
+Re-raise a structured error from the workspace with the receiver context the
+user ran the operation against (BT-5882).
+
+The workspace converts known failure reasons to errors of class `Compiler` /
+`File`, which no longer name the class being reloaded or edited. This keeps
+that kind and readable text, and adds the context: `selector` is the
+operation, `details` gains `receiver` (and `method`, the edited selector, when
+there is one), and a message from another class is prefixed with
+`<Receiver> <operation> failed: `. An error already raised on the receiver
+(e.g. a protocol-reload refusal) keeps its message.
+""".
+-spec raise_in_context(#beamtalk_error{}, atom(), atom(), atom() | undefined) -> no_return().
+raise_in_context(#beamtalk_error{class = ErrClass} = Err0, ClassName, Operation, Method) ->
+    Err1 =
+        case ErrClass =:= ClassName of
+            true ->
+                Err0;
+            false ->
+                {beamtalk_string, Msg} = Err0#beamtalk_error.message,
+                Prefixed = iolist_to_binary([
+                    atom_to_binary(ClassName, utf8),
+                    <<" ">>,
+                    atom_to_binary(Operation, utf8),
+                    <<" failed: ">>,
+                    Msg
+                ]),
+                beamtalk_error:with_message(Err0, Prefixed)
+        end,
+    Details0 = Err1#beamtalk_error.details,
+    Details1 = Details0#{receiver => ClassName},
+    Details =
+        case Method of
+            undefined -> Details1;
+            _ -> Details1#{method => Method}
+        end,
+    beamtalk_error:raise(Err1#beamtalk_error{selector = Operation, details = Details}).

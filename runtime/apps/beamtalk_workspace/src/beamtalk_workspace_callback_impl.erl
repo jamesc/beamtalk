@@ -55,8 +55,10 @@ eval_with_self(Self, Source) ->
     binary(), atom() | binary(), binary(), durable | ephemeral, binary(), human | agent
 ) -> {ok, binary()} | {error, term()}.
 compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind) ->
-    beamtalk_repl_eval:compile_method(
-        ClassNameBin, Selector, Source, Intent, Author, AuthorKind
+    structured_error(
+        beamtalk_repl_eval:compile_method(
+            ClassNameBin, Selector, Source, Intent, Author, AuthorKind
+        )
     ).
 
 -spec precheck_method(binary(), atom() | binary(), binary(), instance | class) ->

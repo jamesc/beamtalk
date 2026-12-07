@@ -1249,6 +1249,10 @@ do_compile_source(Self, Selector, Source, Intent) ->
             Self;
         {error, no_workspace} ->
             beamtalk_capability:raise_no_workspace(compile_source_op(Intent), ClassName);
+        {error, #beamtalk_error{} = StructuredError} ->
+            beamtalk_refactor_support:raise_in_context(
+                StructuredError, ClassName, compile_source_op(Intent), Selector
+            );
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
             Msg = beamtalk_error:chars_to_binary(
@@ -1299,7 +1303,9 @@ classPrecheckCompileSource(Self, Selector, Source) ->
         %% BT-5882: already structured (compile failure, stdlib refusal) -
         %% re-raise as-is rather than burying it in a raw `~tp' dump.
         {error, #beamtalk_error{} = StructuredError} ->
-            beamtalk_error:raise(StructuredError);
+            beamtalk_refactor_support:raise_in_context(
+                StructuredError, ClassName, 'precheckCompile:source:', Selector
+            );
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
             Msg = beamtalk_error:chars_to_binary(

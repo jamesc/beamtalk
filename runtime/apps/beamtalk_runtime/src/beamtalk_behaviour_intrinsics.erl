@@ -1696,7 +1696,9 @@ classReload(Self) ->
                 %% bury that carefully-composed text behind a raw `~p` dump
                 %% of the record.
                 {error, #beamtalk_error{} = StructuredError} ->
-                    beamtalk_error:raise(StructuredError);
+                    beamtalk_refactor_support:raise_in_context(
+                        StructuredError, ClassName, reload, undefined
+                    );
                 {error, Reason} ->
                     Error0 = beamtalk_error:new(reload_failed, ClassName),
                     Msg = beamtalk_error:chars_to_binary(

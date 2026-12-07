@@ -300,3 +300,22 @@ structured_error_passes_unknown_reason_through_test() ->
         {error, no_workspace},
         beamtalk_workspace_callback_impl:structured_error({error, no_workspace})
     ).
+
+callback_compile_failure_is_structured_error_test_() ->
+    {timeout, 30,
+        {setup, fun precheck_setup/0, fun precheck_teardown/1, fun(_) ->
+            [
+                ?_test(begin
+                    {error, Err} = beamtalk_workspace_callback_impl:compile_method(
+                        <<"PrecheckNeverLoadedClass">>,
+                        foo,
+                        <<"foo => 1">>,
+                        durable,
+                        <<"tester">>,
+                        human
+                    ),
+                    {beamtalk_string, Msg} = element(5, Err),
+                    ?assertEqual(nomatch, binary:match(Msg, <<"{compile_error">>))
+                end)
+            ]
+        end}}.
