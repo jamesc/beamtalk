@@ -552,7 +552,12 @@ ws_conn_cap_race_for_the_last_slot_has_one_winner_test() ->
                 ?assertEqual([ok], [X || X <- Results, X =:= ok]),
                 ?assertEqual(1, beamtalk_ws_conn_cap:count(authenticated)),
                 [R ! stop || R <- Racers],
-                ok = beamtalk_test_wait:until(fun() -> beamtalk_ws_conn_cap:count() =:= 0 end)
+                %% A racer releases, then exits: waiting on its 'DOWN' is
+                %% exact, where polling `count/0` slept 5 ms a round, and 200
+                %% such sleeps on a macOS runner ran past EUnit's 5 s
+                %% (Nightly 47724974801).
+                ok = beamtalk_test_wait:dead(Racers),
+                ?assertEqual(0, beamtalk_ws_conn_cap:count())
             end,
             lists:seq(1, 200)
         )
