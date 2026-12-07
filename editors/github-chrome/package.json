@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "vscode-oniguruma": "^2.0.1",
-    "vscode-textmate": "^9.2.0"
+    "vscode-textmate": "^9.4.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.1",

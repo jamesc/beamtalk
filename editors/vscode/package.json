@@ -364,13 +364,13 @@
   },
   "dependencies": {
     "vscode-languageclient": "^11.0.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "overrides": {
     "minimatch": "^11.0.10"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^26.6.11",
     "@types/vscode": "^1.91.0",
     "@types/ws": "^8.18.2",
