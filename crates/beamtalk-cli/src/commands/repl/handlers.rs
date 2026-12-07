@@ -199,6 +199,15 @@ fn classify_command(line: &str) -> Option<CommandAction<'_>> {
 /// so the caller can fall through to expression accumulation/evaluation.
 pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> CommandResult {
     let Some(action) = classify_command(line) else {
+        // A line starting with `:` can never begin a Beamtalk expression
+        // (symbols are `#foo`; block params only appear mid-expression, and
+        // this runs only when no multi-line input is accumulating). So an
+        // unrecognised `:word` is a mistyped command, not source to parse.
+        if line.starts_with(':') {
+            let word = line.split_whitespace().next().unwrap_or(line);
+            eprintln!("Unknown command: {word} (type :help for a list of commands)");
+            return CommandResult::Handled;
+        }
         return CommandResult::NotACommand;
     };
 
@@ -1282,6 +1291,29 @@ mod tests {
             assert!(
                 !contacted.load(Ordering::SeqCst),
                 "a non-command line must not be dispatched by handle_repl_command"
+            );
+        }
+
+        /// BT-5883: an unrecognised `:word` is reported as an unknown command
+        /// and is never evaluated as Beamtalk source (no server contact).
+        #[test]
+        fn unknown_colon_command_is_handled_without_evaluating() {
+            let contacted = Arc::new(AtomicBool::new(false));
+            let contacted_writer = Arc::clone(&contacted);
+            let mut client = connect_to(spawn_auth_ok_server(move |_req, _ws| {
+                contacted_writer.store(true, Ordering::SeqCst);
+            }));
+            assert_eq!(
+                handle_repl_command(":bogus", &mut client),
+                CommandResult::Handled
+            );
+            assert_eq!(
+                handle_repl_command(":bogus with args", &mut client),
+                CommandResult::Handled
+            );
+            assert!(
+                !contacted.load(Ordering::SeqCst),
+                "an unknown :command must not be sent to the server for evaluation"
             );
         }
     }
