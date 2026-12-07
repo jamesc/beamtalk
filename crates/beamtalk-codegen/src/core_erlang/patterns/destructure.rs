@@ -558,7 +558,9 @@ impl CoreErlangGenerator {
         }
         let mut native = pattern.clone();
         self.hoist_nested_types(&mut native, &mut Vec::new());
-        let pattern_doc = self.generate_pattern(&native)?;
+        let mut nested = Vec::new();
+        let pattern_doc = self.generate_pattern_guarded(&native, &mut nested)?;
+        let nested_guard = super::type_tests::pattern_tuple_guard(rhs_var, &native, nested);
 
         let mut vars: Vec<(String, String)> = Vec::new();
         Self::collect_pattern_variables(pattern, |name, core_var| {
@@ -582,7 +584,7 @@ impl CoreErlangGenerator {
         let case_doc = form::case_of(
             leaf::var(rhs_var.to_string()),
             [
-                form::clause([pattern_doc], None, result, Layout::Flat),
+                form::clause([pattern_doc], nested_guard, result, Layout::Flat),
                 form::clause([leaf::var(other)], None, raise, Layout::Flat),
             ],
             Layout::Flat,

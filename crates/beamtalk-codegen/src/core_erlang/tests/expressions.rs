@@ -2763,3 +2763,42 @@ fn test_multiple_wildcards_nested_pattern() {
         "Expected two distinct freshened wildcards, got: {output}"
     );
 }
+
+#[test]
+fn test_nested_reservable_tuple_pattern_is_aliased_and_guarded() {
+    // BT-5855: `{_, {_, _}}` nests a size-2 tuple, the size of a `String`
+    // (`{beamtalk_string, Bytes}`), so it is aliased and its guard collected.
+    // The unguarded `generate_pattern` refuses it rather than drop the guard.
+    let pair = || Pattern::Tuple {
+        elements: vec![
+            Pattern::Wildcard(Span::new(0, 1)),
+            Pattern::Wildcard(Span::new(3, 4)),
+        ],
+        span: Span::new(0, 5),
+    };
+    let pattern = Pattern::Tuple {
+        elements: vec![Pattern::Wildcard(Span::new(0, 1)), pair()],
+        span: Span::new(0, 9),
+    };
+    let mut generator = CoreErlangGenerator::new("test");
+    let mut guards = Vec::new();
+    let doc = generator
+        .generate_pattern_guarded(&pattern, &mut guards)
+        .unwrap();
+    let output = doc.to_pretty_string();
+    assert!(
+        output.contains(" = {"),
+        "nested tuple should be aliased, got: {output}"
+    );
+    assert_eq!(guards.len(), 1, "one nested tuple, one guard");
+    let guard = guards[0].to_pretty_string();
+    assert!(
+        guard.contains("beamtalk_string"),
+        "guard should reject the String tag, got: {guard}"
+    );
+
+    let err = CoreErlangGenerator::new("test")
+        .generate_pattern(&pattern)
+        .expect_err("the unguarded entry point must not drop the nested guard");
+    assert!(err.to_string().contains("clause guard"), "got: {err}");
+}

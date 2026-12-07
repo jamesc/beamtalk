@@ -1,0 +1,112 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5855: a tuple pattern nested inside another pattern must not match a
+// reserved tagged tuple of its size (a String, an actor reference), as a
+// whole tuple pattern does not (BT-5853). A plain nested tuple still matches.
+
+TestCase subclass: Bt5855NestedTuplePatternTest
+
+  testNestedTupleInTupleRejectsString =>
+    r := {1, "hi"} match: [
+      {_, {_, _}} -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleInTupleRejectsActorReference =>
+    a := Bt4319Animal spawn
+    r := {1, a} match: [
+      {_, {_, _, _, _}} -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleInListRejectsString =>
+    r := #("hi") match: [
+      #({a, b}) -> b;
+      _ -> 0
+    ]
+    self assert: r equals: 0
+
+  testNestedTupleInListWithTailRejectsString =>
+    r := #("hi", 1) match: [
+      #({_, _} | _) -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testDeeplyNestedTupleRejectsString =>
+    r := {1, {2, "hi"}} match: [
+      {_, {_, {_, _}}} -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleWithWhenGuardRejectsString =>
+    r := {1, "hi"} match: [
+      {_, {_, _}} when: [true] -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleFallsThroughToLaterArm =>
+    r := {1, "hi"} match: [
+      {_, {_, _}} -> #nested;
+      {_, _} -> #pair;
+      _ -> #other
+    ]
+    self assert: r equals: #pair
+
+  testNestedTupleWithTypePatternRejectsString =>
+    r := {1, "hi"} match: [
+      {n :: Integer, {_, _}} -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleInConstructorPatternRejectsString =>
+    r := (Result ok: "hi") match: [
+      Result ok: {_, _} -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleInConstructorPatternStillMatchesPlainTuple =>
+    r := (Result ok: {1, 2}) match: [
+      Result ok: {a, b} -> a + b;
+      _ -> 0
+    ]
+    self assert: r equals: 3
+
+  testListDestructureRejectsNestedString =>
+    s := #("hi")
+    self should: [#({_a, _b} | _t) := s] raise: #pattern_mismatch
+
+  testNestedPlainTupleStillMatches =>
+    self
+      assert: ({1, {2, 3}} match: [
+        {_, {_, _}} -> #nested;
+        _ -> #other
+      ])
+      equals: #nested
+    self
+      assert: (#({4, 5}) match: [
+        #({a, b}) -> a + b;
+        _ -> 0
+      ])
+      equals: 9
+
+  testNestedTupleWithOkHeadStillMatches =>
+    self
+      assert: ({1, {#ok, 2}} match: [
+        {_, {#ok, v}} -> v;
+        _ -> 0
+      ])
+      equals: 2
+
+  testListDestructureStillBindsNestedPlainTuple =>
+    #({a, b} | t) := #({1, 2}, 3)
+    self assert: a equals: 1
+    self assert: b equals: 2
+    self assert: t equals: #(3)

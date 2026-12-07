@@ -137,6 +137,20 @@ pub(super) fn top_level_tuple_arm_guard(
     match_var: &str,
     pattern: &Pattern,
 ) -> Option<Document<'static>> {
+    let size = reservable_tuple_size(pattern)?;
+    let mut heads = not_reserved_heads(&leaf::var(match_var.to_string()), Some(size));
+    if heads.is_empty() {
+        return None;
+    }
+    let first = heads.remove(0);
+    Some(and_all(first, heads))
+}
+
+/// The size of a tuple pattern that can match a reserved tagged tuple (so
+/// needs [`top_level_tuple_arm_guard`]), or `None` when it cannot: not a
+/// tuple pattern, no reserved tag has its size, or its first element is a
+/// literal other than a reserved tag (`{#ok, v}`).
+fn reservable_tuple_size(pattern: &Pattern) -> Option<usize> {
     let Pattern::Tuple { elements, .. } = pattern else {
         return None;
     };
@@ -150,16 +164,40 @@ pub(super) fn top_level_tuple_arm_guard(
             return None;
         }
     }
-    let mut heads = not_reserved_heads(&leaf::var(match_var.to_string()), Some(elements.len()));
-    if heads.is_empty() {
+    routing::reserved_tuple_tags()
+        .iter()
+        .any(|reserved| reserved.size as usize == elements.len())
+        .then_some(elements.len())
+}
+
+/// Whether a tuple pattern nested in another pattern needs an alias and a
+/// guard (BT-5855): it can match a reserved tagged tuple of its size.
+pub(super) fn nested_tuple_needs_guard(pattern: &Pattern) -> bool {
+    reservable_tuple_size(pattern).is_some()
+}
+
+/// The clause guard of a native arm pattern: the whole-pattern tuple guard
+/// ([`top_level_tuple_arm_guard`]) `and`ed with the guards of every tuple
+/// pattern nested inside it (`nested`, collected by
+/// `generate_pattern_guarded`, BT-5855), or `None` when there are none.
+pub(super) fn pattern_tuple_guard(
+    match_var: &str,
+    pattern: &Pattern,
+    nested: Vec<Document<'static>>,
+) -> Option<Document<'static>> {
+    let mut all: Vec<Document<'static>> = top_level_tuple_arm_guard(match_var, pattern)
+        .into_iter()
+        .chain(nested)
+        .collect();
+    if all.is_empty() {
         return None;
     }
-    let first = heads.remove(0);
-    Some(and_all(first, heads))
+    let first = all.remove(0);
+    Some(and_all(first, all))
 }
 
 /// The `when` guard of a native `match:` arm: the tuple guard of
-/// [`top_level_tuple_arm_guard`] `and`ed with the arm's own `when:` guard,
+/// [`pattern_tuple_guard`] `and`ed with the arm's own `when:` guard,
 /// `'true'` when neither applies. `guard_doc` is the arm guard, already
 /// lowered in the arm's scope.
 pub(super) fn native_arm_guard_doc(
@@ -314,8 +352,9 @@ impl CoreErlangGenerator {
         let shared = self.generate_shared_rest(match_var, rest_arms, threading)?;
         let rest_doc = shared.apply();
 
-        let outer_doc = self.generate_pattern(outer)?;
-        let tuple_guard = top_level_tuple_arm_guard(match_var, outer);
+        let mut nested = Vec::new();
+        let outer_doc = self.generate_pattern_guarded(outer, &mut nested)?;
+        let tuple_guard = pattern_tuple_guard(match_var, outer, nested);
 
         let mut inner = match guard_doc {
             Some(guard_doc) => Self::guarded_success_doc(guard_doc, body_doc, &rest_doc),
