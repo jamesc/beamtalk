@@ -77,8 +77,8 @@ With no server running (a unit test calling the flush modules directly),
 
 -define(TABLE, beamtalk_workspace_staging).
 -define(CLOSED_KEY, '$closed').
-%% `{?ROOT_KEY, ProjectRoot, StagingDir}`: where files of the project are
-%% staged. A 3-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
+%% `{?ROOT_KEY, ProjectRoot, StagingDir, MarkerToken}`: where files of the project are
+%% staged. Not a 2-tuple, so the `{Tmp, Tag}` scans of recorded files skip it.
 -define(ROOT_KEY, '$staging_root').
 
 %%% Public API
@@ -282,15 +282,57 @@ terminate(_Reason, _State) ->
 staging_name(Path) ->
     case staging_root() of
         {ok, Root, Dir} ->
-            case
-                beamtalk_workspace_file:path_inside(Root, Path) andalso
-                    filelib:ensure_path(Dir) =:= ok
-            of
+            case in_project(Root, Dir, Path) andalso filelib:ensure_path(Dir) =:= ok of
                 true -> filename:join(Dir, filename:basename(Path));
                 false -> Path
             end;
         none ->
             Path
+    end.
+
+%% Is `Path` in the project at `Root`? Lexically (`path_inside/2`), or, when
+%% the two are spelled differently for the same directory, by marker: some
+%% ancestor of `Path` holds this node's root marker (`marker_file/1`), so it is
+%% the project root whatever its spelling. A spelling `path_inside/2` cannot
+%% equate (a Windows 8.3 short name such as `RUNNER~1` against the long one)
+%% must not send the staging file into `src/`, where a hard kill (Windows
+%% `taskkill /F` runs no SIGTERM handler) leaves it behind (BT-5878). A marker,
+%% not an inode: OTP reports inode 0 on Windows. The target's directory must be
+%% on the staging directory's device, or the commit could not be one rename.
+-spec in_project(string(), string(), string()) -> boolean().
+in_project(Root, Dir, Path) ->
+    beamtalk_workspace_file:path_inside(Root, Path) orelse
+        (not lists:member("..", filename:split(Path)) andalso
+            same_device(filename:dirname(Path), Dir) andalso
+            has_marker_above(root_token(), filename:dirname(Path))).
+
+%% The file in `<root>/_build/` that proves a directory is this workspace's
+%% project root: it holds the random token this node wrote at start.
+-spec marker_file(string()) -> string().
+marker_file(Root) ->
+    filename:join([Root, "_build", ".bt-flush-staging-root"]).
+
+-spec has_marker_above(binary() | undefined, string()) -> boolean().
+has_marker_above(undefined, _Dir) ->
+    false;
+has_marker_above(Token, Dir) ->
+    case file:read_file(marker_file(Dir)) of
+        {ok, Token} ->
+            true;
+        _ ->
+            case filename:dirname(Dir) of
+                Dir -> false;
+                Parent -> has_marker_above(Token, Parent)
+            end
+    end.
+
+-spec root_token() -> binary() | undefined.
+root_token() ->
+    try ets:lookup(?TABLE, ?ROOT_KEY) of
+        [{?ROOT_KEY, _Root, _Dir, Token}] -> Token;
+        _ -> undefined
+    catch
+        error:badarg -> undefined
     end.
 
 %% Record the project's staging directory, if it can serve: it exists (or can
@@ -303,7 +345,10 @@ set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root 
     case filelib:ensure_path(Dir) =:= ok andalso same_device(RootStr, Dir) of
         true ->
             _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir),
-            true = ets:insert(?TABLE, {?ROOT_KEY, RootStr, Dir}),
+            Token = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
+            %% Best effort: without the marker only the lexical check applies.
+            _ = file:write_file(marker_file(RootStr), Token),
+            true = ets:insert(?TABLE, {?ROOT_KEY, RootStr, Dir, Token}),
             ok;
         false ->
             ?LOG_INFO("Flush staging falls back to each file's own directory", #{
@@ -343,7 +388,7 @@ sweep_after(Tmp) ->
 -spec staging_root() -> {ok, string(), string()} | none.
 staging_root() ->
     try ets:lookup(?TABLE, ?ROOT_KEY) of
-        [{?ROOT_KEY, Root, Dir}] -> {ok, Root, Dir};
+        [{?ROOT_KEY, Root, Dir, _Token}] -> {ok, Root, Dir};
         [] -> none
     catch
         error:badarg -> none
