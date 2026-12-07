@@ -17,6 +17,10 @@ hop beyond this module. The few callbacks whose logic lives in
 removal) forward there.
 """.
 
+-ifdef(TEST).
+-export([structured_error/1]).
+-endif.
+
 -export([
     reload_class_file/2,
     eval_with_self/2,
@@ -63,8 +67,9 @@ precheck_method(ClassNameBin, Selector, Source, Side) ->
 %% A failure crossing this boundary becomes a `#beamtalk_error{}` so the
 %% runtime re-raises readable text instead of formatting a raw Erlang term
 %% (BT-5882; known shapes change kind/class, e.g. `reload_failed` on the
-%% receiver becomes `file_not_found` on `File`). `class_not_found` keeps its raw shape: the runtime pattern-matches
-%% it to name the classes the file still defines.
+%% receiver becomes `file_not_found` on `File`). `class_not_found` keeps its
+%% raw shape: the runtime pattern-matches it to name the classes the file
+%% still defines.
 -spec structured_error({ok, T} | {error, term()}) -> {ok, T} | {error, term()}.
 structured_error({error, {class_not_found, _, _, _}} = Err) ->
     Err;

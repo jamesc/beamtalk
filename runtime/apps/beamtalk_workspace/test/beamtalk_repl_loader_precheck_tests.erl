@@ -285,3 +285,18 @@ callback_reload_missing_file_is_structured_error_test() ->
     {beamtalk_string, Msg} = element(5, Err),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"File not found">>)),
     ?assertEqual(nomatch, binary:match(Msg, <<"{file_not_found">>)).
+
+structured_error_passes_unknown_reason_through_test() ->
+    %% Unrecognised reasons stay raw so the runtime fallback adds context.
+    ?assertEqual(
+        {error, {weird, 1}},
+        beamtalk_workspace_callback_impl:structured_error({error, {weird, 1}})
+    ),
+    ?assertEqual(
+        {error, some_atom},
+        beamtalk_workspace_callback_impl:structured_error({error, some_atom})
+    ),
+    ?assertEqual(
+        {error, no_workspace},
+        beamtalk_workspace_callback_impl:structured_error({error, no_workspace})
+    ).
