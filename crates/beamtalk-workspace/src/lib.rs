@@ -280,6 +280,18 @@ pub fn resolve_epmd_address() -> String {
 /// The environment variable `erl`/`epmd` read for epmd's bind address.
 pub const EPMD_ADDRESS_VAR: &str = "ERL_EPMD_ADDRESS";
 
+/// Erlang variable that bounds how long the VM may take to write
+/// `erl_crash.dump`; `0` means no dump is written (BT-5432).
+pub const CRASH_DUMP_SECONDS_VAR: &str = "ERL_CRASH_DUMP_SECONDS";
+
+/// Run the node without writing `erl_crash.dump`. A dump lands in the node's
+/// working directory (the project) with the default file mode and holds the
+/// node's heap contents, so nodes this tooling starts do not write one.
+/// Applied by [`pin_epmd_loopback`], so every node spawn gets it.
+pub fn disable_crash_dump(cmd: &mut std::process::Command) {
+    cmd.env(CRASH_DUMP_SECONDS_VAR, "0");
+}
+
 /// Loopback: the address epmd binds when the operator hasn't chosen one.
 pub const DEFAULT_EPMD_ADDRESS: &str = "127.0.0.1";
 
@@ -314,6 +326,8 @@ pub const DEFAULT_EPMD_ADDRESS: &str = "127.0.0.1";
 /// isolate themselves with `ERL_EPMD_PORT` still collided on the node
 /// name. A value the command already sets (or removes) wins.
 pub fn pin_epmd_loopback(cmd: &mut std::process::Command) {
+    // Every spawn that pins epmd also runs without crash dumps (BT-5432).
+    disable_crash_dump(cmd);
     let explicit = cmd
         .get_envs()
         .find(|(k, _)| *k == std::ffi::OsStr::new(EPMD_ADDRESS_VAR))
@@ -904,6 +918,19 @@ mod tests {
             .find(|(k, _)| *k == std::ffi::OsStr::new(EPMD_ADDRESS_VAR))
             .and_then(|(_, v)| v)
             .map(|v| v.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn pin_epmd_loopback_also_disables_the_crash_dump() {
+        // BT-5432: an env-cleared spawn still gets the crash-dump switch.
+        let mut cmd = std::process::Command::new("erl");
+        cmd.env_clear();
+        pin_epmd_loopback(&mut cmd);
+        let v = cmd
+            .get_envs()
+            .find(|(k, _)| *k == std::ffi::OsStr::new(CRASH_DUMP_SECONDS_VAR))
+            .and_then(|(_, v)| v);
+        assert_eq!(v, Some(std::ffi::OsStr::new("0")));
     }
 
     #[test]

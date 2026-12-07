@@ -219,6 +219,10 @@ pub fn build_env(config: &SpawnConfig, port_file: &Path) -> Vec<(String, String)
         ),
         ("RELEASE_DISTRIBUTION".to_string(), "none".to_string()),
         ("ERL_EPMD_ADDRESS".to_string(), epmd_address),
+        (
+            beamtalk_workspace::CRASH_DUMP_SECONDS_VAR.to_string(),
+            "0".to_string(),
+        ),
     ]
 }
 
@@ -1079,6 +1083,7 @@ mod tests {
                 ("BT_ATTACH_NODE_SUFFIX".to_string(), "abc123".to_string()),
                 ("RELEASE_DISTRIBUTION".to_string(), "none".to_string()),
                 ("ERL_EPMD_ADDRESS".to_string(), "127.0.0.1".to_string()),
+                ("ERL_CRASH_DUMP_SECONDS".to_string(), "0".to_string()),
             ]
         );
     }

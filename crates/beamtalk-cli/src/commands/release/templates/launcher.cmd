@@ -38,6 +38,9 @@ rem RELEASE_DISTRIBUTION=tls, :select_distribution points it at
 rem RELEASE_DIST_INTERFACE instead.
 set "ERL_EPMD_ADDRESS=127.0.0.1"
 
+rem BT-5432: no node this launcher starts writes erl_crash.dump.
+set "ERL_CRASH_DUMP_SECONDS=0"
+
 rem ADR 0126 amendment D2 (BT-5233): RELEASE_DISTRIBUTION=tls is the only way
 rem off loopback (TLS distribution with peer verification); see launcher.sh's
 rem identical check. Plain TCP off-host is not offered. Delayed expansion
