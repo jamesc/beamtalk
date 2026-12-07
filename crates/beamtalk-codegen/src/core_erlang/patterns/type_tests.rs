@@ -197,7 +197,7 @@ pub(super) fn pattern_tuple_guard(
 }
 
 /// The `when` guard of a native `match:` arm: the tuple guard of
-/// [`top_level_tuple_arm_guard`] `and`ed with the arm's own `when:` guard,
+/// [`pattern_tuple_guard`] `and`ed with the arm's own `when:` guard,
 /// `'true'` when neither applies. `guard_doc` is the arm guard, already
 /// lowered in the arm's scope.
 pub(super) fn native_arm_guard_doc(
