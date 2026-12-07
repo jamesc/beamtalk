@@ -37,8 +37,9 @@ pub const CLASS_MOD: &str = "__class_mod__";
 pub const SKIP_INITIALIZE: &str = "__skip_initialize__";
 /// Bindings-map key a REPL `^` that ends the eval sets to the index of the
 /// top-level statement it was taken in (BT-5852). The workspace reads and
-/// strips it, so it announces only the assignments that ran.
-pub const REPL_RETURN_TAKEN: &str = "__repl_return_taken__";
+/// strips it, so it announces only the assignments that ran. `$`-prefixed so
+/// no Beamtalk identifier (a user variable) can spell it.
+pub const REPL_RETURN_TAKEN: &str = "$bt_repl_return_taken";
 
 /// Content of `beamtalk_sentinel_tags.hrl`, generated from the constants above.
 #[must_use]

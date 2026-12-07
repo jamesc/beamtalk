@@ -36,6 +36,6 @@
 
 %% REPL bindings-map key a taken `^` sets to the index of the statement it
 %% ended the eval in (BT-5852).
--define(BT_REPL_RETURN_TAKEN_KEY, '__repl_return_taken__').
+-define(BT_REPL_RETURN_TAKEN_KEY, '$bt_repl_return_taken').
 
 -endif.

@@ -127,7 +127,8 @@ pub(crate) fn parse_and_check_expression(
 /// the eval with its own value, so the value a plain eval answers, or a
 /// statement after it, may not be the statement's own: its static class says
 /// nothing about it, and the value is not Character-tagged. The `^` sites are
-/// the codegen's own (`block_facts::repl_eval_returns`), so the rule matches
+/// the codegen's own (`block_facts::first_repl_eval_return_statement`, over
+/// `repl_eval_returns`), so the rule matches
 /// what the eval module does; like analysis, they are read from the
 /// normalised tree (`ast::normalize::normalised`), whose spans are the
 /// parsed tree's. Statements before the first such `^` keep their class:
