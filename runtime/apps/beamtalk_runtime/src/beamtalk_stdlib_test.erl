@@ -217,9 +217,9 @@ check_error_kind(Kind, ExpectedKind, Location, Bindings) ->
 -doc "Optionally bind a variable name to the result value.".
 -spec maybe_bind(atom() | none, term(), map()) -> map().
 maybe_bind(none, _Value, Bindings) ->
-    Bindings;
+    maps:remove(?BT_REPL_RETURN_TAKEN_KEY, Bindings);
 maybe_bind(VarName, Value, Bindings) ->
-    Bindings#{VarName => Value}.
+    (maps:remove(?BT_REPL_RETURN_TAKEN_KEY, Bindings))#{VarName => Value}.
 
 %% ──────────────────────────────────────────────────────────────────────────
 %% format_result/1 — Beamtalk value → display string

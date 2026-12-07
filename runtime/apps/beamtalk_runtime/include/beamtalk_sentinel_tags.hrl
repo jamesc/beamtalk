@@ -34,4 +34,8 @@
 %% as a state-building helper.
 -define(BT_SKIP_INITIALIZE_KEY, '__skip_initialize__').
 
+%% REPL bindings-map key a taken `^` sets to the index of the statement it
+%% ended the eval in (BT-5852).
+-define(BT_REPL_RETURN_TAKEN_KEY, '$bt_repl_return_taken').
+
 -endif.

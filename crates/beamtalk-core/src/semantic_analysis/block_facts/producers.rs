@@ -399,6 +399,38 @@ pub fn repl_eval_returns(exprs: &[Expression]) -> Vec<Span> {
         .collect()
 }
 
+/// The index, in `exprs`, of the top-level statement holding the `^` at
+/// `span`, for each `^` of [`repl_eval_returns`] (BT-5852): `(span, index)` in
+/// the order `repl_eval_returns` answers them. The one place the "which
+/// statement does this `^` belong to" rule is written: codegen reads it to
+/// tell the workspace which statement a taken `^` ended the eval in, and the
+/// compiler port to stop classing statements at the first such `^`.
+#[must_use]
+pub fn repl_eval_return_statements(exprs: &[Expression]) -> Vec<(Span, usize)> {
+    repl_eval_returns(exprs)
+        .into_iter()
+        .filter_map(|ret| {
+            exprs
+                .iter()
+                .position(|statement| {
+                    let span = statement.span();
+                    ret.start() >= span.start() && ret.end() <= span.end()
+                })
+                .map(|index| (ret, index))
+        })
+        .collect()
+}
+
+/// The index of the first top-level statement of `exprs` holding a `^` that
+/// throws to the REPL eval's boundary ([`repl_eval_returns`]), if any.
+#[must_use]
+pub fn first_repl_eval_return_statement(exprs: &[Expression]) -> Option<usize> {
+    repl_eval_return_statements(exprs)
+        .into_iter()
+        .map(|(_, index)| index)
+        .min()
+}
+
 /// ADR 0131 §1 "Transitive closure" (BT-3746): the outer locals a
 /// local-threading construct writes, in source order (first write of each
 /// name only). This is the construct's threaded set.

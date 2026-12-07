@@ -35,6 +35,11 @@ pub const CLASS_MOD: &str = "__class_mod__";
 /// `init/1` argument key a child sets when it calls its parent's `init/1` as a
 /// state-building helper (so the parent skips `initialize`).
 pub const SKIP_INITIALIZE: &str = "__skip_initialize__";
+/// Bindings-map key a REPL `^` that ends the eval sets to the index of the
+/// top-level statement it was taken in (BT-5852). The workspace reads and
+/// strips it, so it announces only the assignments that ran. `$`-prefixed so
+/// no Beamtalk identifier (a user variable) can spell it.
+pub const REPL_RETURN_TAKEN: &str = "$bt_repl_return_taken";
 
 /// Content of `beamtalk_sentinel_tags.hrl`, generated from the constants above.
 #[must_use]
@@ -77,6 +82,10 @@ pub fn erlang_header() -> String {
          %% as a state-building helper.\n\
          -define(BT_SKIP_INITIALIZE_KEY, '{SKIP_INITIALIZE}').\n\
          \n\
+         %% REPL bindings-map key a taken `^` sets to the index of the statement it\n\
+         %% ended the eval in (BT-5852).\n\
+         -define(BT_REPL_RETURN_TAKEN_KEY, '{REPL_RETURN_TAKEN}').\n\
+         \n\
          -endif.\n"
     )
 }
@@ -97,6 +106,7 @@ mod tests {
             ("BT_CLASS_TAG_KEY", CLASS_TAG),
             ("BT_CLASS_MOD_KEY", CLASS_MOD),
             ("BT_SKIP_INITIALIZE_KEY", SKIP_INITIALIZE),
+            ("BT_REPL_RETURN_TAKEN_KEY", REPL_RETURN_TAKEN),
         ] {
             assert!(
                 h.contains(&format!("-define({macro_name}, '{atom}').")),
