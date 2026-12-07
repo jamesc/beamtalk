@@ -406,3 +406,29 @@ async fn range_formatting_works_for_untitled_buffers() {
         .expect("edits for an untitled buffer");
     assert!(!edits.is_empty(), "Alpha is formatted");
 }
+
+/// BT-5880: a selection on one method inside a class leaves its sibling
+/// methods byte-identical (BT-5080 only scoped to whole classes).
+const MESSY_METHODS: &str = "Object subclass: Messy\n\n  a   ->  Integer   =>   1\n\n  b   ->  Integer   =>   2\n\n  c   ->  Integer   =>   3\n";
+
+#[test]
+fn range_format_one_method_leaves_sibling_methods_untouched() {
+    let start = MESSY_METHODS.find("b   ->").unwrap();
+    let edits = range_format::format_range_edits(MESSY_METHODS, start, start + 3)
+        .unwrap()
+        .edits;
+    assert!(!edits.is_empty(), "selected method needs formatting");
+    let out = apply_byte_edits(MESSY_METHODS, &edits);
+    assert!(
+        out.contains("a   ->  Integer   =>   1"),
+        "a unchanged: {out}"
+    );
+    assert!(
+        out.contains("c   ->  Integer   =>   3"),
+        "c unchanged: {out}"
+    );
+    assert!(
+        !out.contains("b   ->  Integer   =>   2"),
+        "b formatted: {out}"
+    );
+}
