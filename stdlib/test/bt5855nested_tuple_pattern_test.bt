@@ -65,6 +65,20 @@ TestCase subclass: Bt5855NestedTuplePatternTest
     ]
     self assert: r equals: #other
 
+  testNestedTupleInConstructorPatternRejectsString =>
+    r := (Result ok: "hi") match: [
+      Result ok: {_, _} -> #nested;
+      _ -> #other
+    ]
+    self assert: r equals: #other
+
+  testNestedTupleInConstructorPatternStillMatchesPlainTuple =>
+    r := (Result ok: {1, 2}) match: [
+      Result ok: {a, b} -> a + b;
+      _ -> 0
+    ]
+    self assert: r equals: 3
+
   testListDestructureRejectsNestedString =>
     s := #("hi")
     self should: [#({_a, _b} | _t) := s] raise: #pattern_mismatch
