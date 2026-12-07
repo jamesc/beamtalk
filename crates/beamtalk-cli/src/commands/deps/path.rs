@@ -1327,7 +1327,7 @@ mod tests {
     /// carries its own source identity — the checkout file, its text, and
     /// the dependency's package — so a flattened method maps its lines to
     /// that file (not the using file) and resolves names in that package.
-    /// A provision-less protocol has none.
+    /// A requirements-only protocol is carried too (BT-5881), so it has one.
     #[test]
     fn build_dep_class_index_records_dependency_protocol_sources() {
         let temp = TempDir::new().unwrap();
@@ -1348,9 +1348,9 @@ mod tests {
         let (_, _, _, protocol_defs, _, protocol_sources) =
             build_dep_class_index(&dep_root, "dep_traits", &[]).unwrap();
 
-        assert_eq!(protocol_defs.len(), 1);
-        // Bare name and `dep_traits@Retryable` (BT-3944).
-        assert_eq!(protocol_sources.len(), 2, "{protocol_sources:?}");
+        assert_eq!(protocol_defs.len(), 2);
+        // Bare name and `dep_traits@Name` for each of the two (BT-3944).
+        assert_eq!(protocol_sources.len(), 4, "{protocol_sources:?}");
         assert_eq!(
             protocol_sources["dep_traits@Retryable"],
             protocol_sources["Retryable"]
@@ -1365,7 +1365,7 @@ mod tests {
         );
         assert_eq!(source.text.as_str(), trait_src);
         assert_eq!(source.package.as_deref(), Some("dep_traits"));
-        assert!(!protocol_sources.contains_key("Plain"));
+        assert!(protocol_sources.contains_key("Plain"));
     }
 
     fn named_dep(name: &str) -> ResolvedDependency {
