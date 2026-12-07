@@ -432,3 +432,24 @@ fn range_format_one_method_leaves_sibling_methods_untouched() {
         "b formatted: {out}"
     );
 }
+
+/// BT-5880: a doc-commented method is formatted with its comment, and a
+/// sibling's comment is left alone.
+#[test]
+fn range_format_doc_commented_method_keeps_comments_in_unit() {
+    let src = "Object subclass: Doc\n\n  /// about a\n  a   ->  Integer   =>   1\n\n  ///   about b\n  b   ->  Integer   =>   2\n";
+    let start = src.find("b   ->").unwrap();
+    let edits = range_format::format_range_edits(src, start, start + 3)
+        .unwrap()
+        .edits;
+    let out = apply_byte_edits(src, &edits);
+    assert!(
+        out.contains("a   ->  Integer   =>   1"),
+        "a unchanged: {out}"
+    );
+    assert!(out.contains("/// about a\n"), "a doc unchanged: {out}");
+    assert!(
+        !out.contains("b   ->  Integer   =>   2"),
+        "b formatted: {out}"
+    );
+}
