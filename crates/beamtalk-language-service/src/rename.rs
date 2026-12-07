@@ -749,9 +749,6 @@ impl SimpleLanguageService {
 
         let mut subtree: HashSet<String> = descendants.iter().map(ToString::to_string).collect();
         subtree.insert(class.to_string());
-        let overridden = defs
-            .iter()
-            .any(|d| d.side == side && d.class != class && subtree.contains(d.class));
         self.refuse_read_only_override(old, side, class, &subtree, &defs)?;
         self.refuse_uses_clause_naming(old, class, side, &subtree)?;
 
@@ -759,9 +756,22 @@ impl SimpleLanguageService {
             target: format!("#{old} on {class}"),
             ..RenamePlan::default()
         };
-        // The definition itself.
+        // The definition itself, and every override of it in the subclass
+        // tree: renaming the whole family together keeps each override
+        // attached, so `self`/`super` sends inside the tree stay sound.
         plan.confirmed
             .extend(self.definition_edits(old, class, side, new, &defs)?);
+        let mut overrides: Vec<&str> = defs
+            .iter()
+            .filter(|d| d.side == side && d.class != class && subtree.contains(d.class))
+            .map(|d| d.class)
+            .collect();
+        overrides.sort_unstable();
+        overrides.dedup();
+        for sub in overrides {
+            plan.confirmed
+                .extend(self.definition_edits(old, sub, side, new, &defs)?);
+        }
 
         let mut contexts = self.body_contexts();
         contexts.sort_by(|a, b| a.file.cmp(b.file));
@@ -778,8 +788,7 @@ impl SimpleLanguageService {
                         new_text: s.new_text,
                     })
                     .collect();
-                let is_confirmed = !overridden
-                    && receiver != SendReceiver::Other
+                let is_confirmed = receiver != SendReceiver::Other
                     && ctx
                         .owner
                         .is_some_and(|(c, s)| s == side && subtree.contains(c));
