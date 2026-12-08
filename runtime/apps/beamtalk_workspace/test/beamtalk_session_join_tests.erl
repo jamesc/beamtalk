@@ -44,6 +44,9 @@ join_test_() ->
         fun untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
+        fun targeted_close_on_joined_session_leaves_the_other_shell_running/1,
+        fun targeted_close_on_unjoined_session_stops_it/1,
+        fun program_exit_on_joined_session_ends_it_for_every_shell/1,
         fun join_to_stopped_session_answers_gone/1,
         fun sessions_op_reports_connections/1,
         fun session_meta_reports_connections/1,
@@ -538,6 +541,113 @@ close_on_unjoined_session_stops_it(_) ->
         ?assert(is_process_alive(S)),
         disconnect(A)
     end}.
+
+targeted_close_on_joined_session_leaves_the_other_shell_running(_) ->
+    {"BT-5899: an id-targeted `close` from one of two joined shells drops only that shell", fun() ->
+            Id = <<"j-30">>,
+            S = new_session(Id),
+            B = new_client(),
+            %% The test process is the closing shell; `B` is the other one.
+            ok = beamtalk_repl_shell:attach(S, self()),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-30">>, Id),
+            ?assertEqual(
+                {status, ok},
+                beamtalk_repl_ops_session:handle_term(<<"close">>, #{}, Msg, undefined)
+            ),
+            ?assert(is_process_alive(S)),
+            ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
+            ?assertMatch({ok, S}, beamtalk_session_table:lookup_alive(Id)),
+            %% The last connection going ends the session.
+            Mon = erlang:monitor(process, S),
+            ?assertEqual(ended, beamtalk_repl_shell:leave(S, B)),
+            receive
+                {'DOWN', Mon, process, S, normal} -> ok
+            after 5000 -> ?assert(false)
+            end,
+            disconnect(B)
+        end}.
+
+targeted_close_on_unjoined_session_stops_it(_) ->
+    {"BT-5899: an id-targeted `close` on a session nobody joined still stops it", fun() ->
+        Id = <<"j-31">>,
+        S = new_session(Id),
+        Mon = erlang:monitor(process, S),
+        Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-31">>, Id),
+        ?assertEqual(
+            {status, ok}, beamtalk_repl_ops_session:handle_term(<<"close">>, #{}, Msg, undefined)
+        ),
+        receive
+            {'DOWN', Mon, process, S, _} -> ok
+        after 5000 -> ?assert(false)
+        end
+    end}.
+
+program_exit_on_joined_session_ends_it_for_every_shell(_) ->
+    {"BT-5899: `Program exit:` from one joined shell ends the session; every shell sees it end",
+        {timeout, 60, fun() ->
+            Id = <<"j-32">>,
+            S = new_session(Id),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            %% Each shell's WebSocket handler monitors the session; model both.
+            MonA = erlang:monitor(process, S),
+            MonB = erlang:monitor(process, S),
+            Me = self(),
+            Sub = spawn(fun() -> exit_sub(Me) end),
+            %% A real `Program exit:` needs the exit-policy capability, so inject the
+            %% worker's `script_exit` result the way beamtalk_repl_shell_tests does.
+            Worker = spawn(fun() ->
+                receive
+                    stop -> ok
+                end
+            end),
+            sys:replace_state(S, fun({SId, State, _}) ->
+                {SId, State, {Worker, make_ref(), {async, Sub}}}
+            end),
+            S !
+                {eval_result, Worker,
+                    {script_exit, 3, <<>>, [], beamtalk_repl_state:new(undefined, 0)}},
+            ?assertEqual({exit, 3}, recv_exit()),
+            lists:foreach(
+                fun(Mon) ->
+                    receive
+                        {'DOWN', Mon, process, S, normal} -> ok
+                    after 5000 -> ?assert(false)
+                    end
+                end,
+                [MonA, MonB]
+            ),
+            ?assertNot(is_process_alive(S)),
+            %% Each shell's handler turns the session DOWN into a deliberate close.
+            lists:foreach(
+                fun(Mon) ->
+                    {Frames, _} = beamtalk_ws_handler:websocket_info(
+                        {'DOWN', Mon, process, S, normal},
+                        (ws_state_for(S, Id))#ws_state{session_mon = Mon}
+                    ),
+                    ?assertMatch([{close, 1000, _}], Frames)
+                end,
+                [MonA, MonB]
+            ),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+exit_sub(Me) ->
+    receive
+        {eval_script_exit, Code, _, _} -> Me ! {exit, Code};
+        {eval_error, Err, _, _} -> Me ! {exit, {error, Err}};
+        _ -> exit_sub(Me)
+    end.
+
+recv_exit() ->
+    receive
+        {exit, _} = M -> M
+    after 5000 -> timeout
+    end.
 
 join_to_stopped_session_answers_gone(_) ->
     {"joining a shell that has stopped answers `gone`", fun() ->
