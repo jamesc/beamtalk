@@ -886,7 +886,7 @@ fn boolean_only_case_with_failing_branch_needs_catch_all() {
     // closed as not a bug), and the back end fails with `Internal consistency
     // check failed` (`{jump,{f,0}}`; the `undefined_label` family).
     // `case_clause_fallback` on the loop's `case _CondBool` makes the `case`
-    // total. The fallback is required for valid Core, never an OTP workaround:
+    // total. The fallback is required for valid Core, not a temporary OTP patch:
     // if the "without" assertion starts failing on a newer OTP, that is a
     // change in how invalid Core is diagnosed, not a reason to delete the
     // `"_CondBad"` / `"_PredBad"` fallbacks.
@@ -925,10 +925,10 @@ fn boolean_only_case_with_failing_branch_needs_catch_all() {
         println!("Skipping: erlc not in PATH");
         return;
     };
-    // The crash is known on OTP 28 only (`otp-support.toml` also lists 29).
-    // Assert it there so a CI OTP bump notices a fix; on any other release
-    // only the catch-all variant is checked, so a developer on a fixed OTP
-    // is not failed by a change that did not cause it.
+    // The back-end failure is reproduced on OTP 27, 28 and 29 (REPORT.md), but
+    // the pin is asserted on OTP 28 (the CI release) only, so a change in how
+    // OTP diagnoses invalid non-total Core is noticed in CI without failing a
+    // developer on another release. The catch-all variant is checked everywhere.
     let otp =
         beamtalk_core::test_helpers::test_support::installed_otp_release().unwrap_or_default();
     if otp.is_empty() {

@@ -334,7 +334,8 @@ impl CoreErlangGenerator {
     /// when they are exhaustive over every shape the value can genuinely
     /// take at runtime.
     ///
-    /// **This clause is a validity requirement, not an OTP workaround.** OTP
+    /// **This clause is a validity requirement, not a temporary OTP bug
+    /// patch (BT-5902).** OTP
     /// treats a non-total `case` in Core Erlang (no clause matches every
     /// value) as invalid code, so every `case` codegen emits must be total.
     /// The OTP maintainers closed erlang/otp#9030 ("Non-total case in core
