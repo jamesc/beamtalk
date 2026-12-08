@@ -18,6 +18,7 @@ pub mod dependencies;
 pub mod dependency_aliases;
 pub mod dependency_graph;
 pub mod package;
+pub mod package_class_names;
 pub mod package_name;
 
 use std::fs;

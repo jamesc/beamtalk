@@ -881,15 +881,19 @@ skip: an install that raises is rolled back like a failed one, and any other
 is reported as an interrupted recheck ("may not all have the same
 provisions"). The load still answers its result.
 
-### Project class vs. dependency class clash (ADR 0070 §3, BT-5786)
+### Package class-name clashes (ADR 0070 §3, BT-5786, BT-5800)
 
-A project class with the same name as a class a dependency (direct or transitive) exports is the error "Class 'X' in <file> is also defined by dependency 'pkg' (pkg@X)", checked eagerly by `beamtalk_core::semantic_analysis::check_project_dependency_collisions`. Like the stdlib-reservation check beside it, it runs in the package build's Pass 1 (`build_class_index`).
+A class name defined by more than one package of the resolved graph is an eager error, whether or not any code names it: a project class named like a class a dependency (direct or transitive) exports ("Class 'X' in <files> is also defined by dependency 'pkg' (pkg@X, declared in <file>)"), two packages of the graph defining one name ("Class 'X' is defined by more than one package in the dependency graph: ..."), and a dependency using a stdlib-reserved name. One core check, `beamtalk_core::semantic_analysis::check_package_class_names`, produces all of them, collects every error before failing, and names every file that declares a project class. A package's own files show relative to the project root; a dependency's as `<package>/<path in the package>`; packages are listed by name, so the text is the same whichever way a surface walks the graph.
 
 | Surface | Wired | How |
 |---|---|---|
-| `build`, `check`, `test` | yes | `build_class_index` (`check_project_dependency_collisions`); `test` builds each package through `build` |
-| REPL `load_project` / compile | no | known gap, as for stdlib reservation |
-| LSP diagnostics | no | known gap, as for stdlib reservation |
+| `build`, `check` | yes | `build_class_index` → `reject_package_class_clashes` (the graph from `DependencyContext`) |
+| `build` of a dependency (`compile_dependency_at`) | yes | `dep_compile_class_inputs`: the dependency against its own dependencies |
+| `test` | yes | `build` for `src/`; `reject_test_class_clashes` for the package's `test/` classes and fixtures |
+| REPL `load_project` / compile of a project file | yes | `package_class_errors` in the compiler port, over `beamtalk_project::package_class_names` (the graph is read from disk, once per `load_project` batch) |
+| LSP diagnostics | yes | `SimpleLanguageService::diagnostics` over the same `beamtalk_project::package_class_names` (re-verified at most every 2 s) |
+
+A clash about a project class is reported on each file that declares it, on the class name (the CLI has no span: it fails the build with the message). An error about the graph as a whole (stdlib reservation, two dependencies) belongs to no project file, so the REPL and LSP report it on every file of the project. The editor reads the saved files, so a clash on a project class updates on save (a buffer that no longer declares the class drops its error). The `src/` and `test/` classes are checked as separate sets, as `build` and `test` check them, and the REPL and LSP report both. `test_editor_and_build_report_the_same_class_name_errors` (CLI) pins that `build` and the shared scan print the same text; the compiler-port and language-service tests pin each surface.
 
 ### `classState:` and class-side `self.x` are compile errors (ADR 0153, BT-5152)
 

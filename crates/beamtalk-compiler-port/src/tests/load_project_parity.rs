@@ -1203,3 +1203,83 @@ fn compile_file_rejects_transitive_only_package_qualifier() {
         "a transitive-only package qualifier must be an error: {messages:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// ADR 0070 §3 (BT-5800): `load_project` reports the package class-name errors
+// `beamtalk build` reports, with the same text.
+// ---------------------------------------------------------------------------
+
+/// A project `clashproj` depending on the (already fetched) git dependency
+/// `fakedep`, which defines `Parser`; the project defines `Parser` and `Main`.
+fn write_class_clash_project() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir for class clash project");
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).expect("fixture src/");
+    fs::create_dir_all(root.join("_build/deps/fakedep/src")).expect("fixture dep src/");
+    fs::write(
+        root.join("beamtalk.toml"),
+        "[package]\nname = \"clashproj\"\nversion = \"0.1.0\"\n\n[dependencies]\nfakedep = { git = \"https://example.test/fakedep\", tag = \"v0.1.0\" }\n",
+    )
+    .expect("fixture beamtalk.toml");
+    fs::write(
+        root.join("_build/deps/fakedep/beamtalk.toml"),
+        "[package]\nname = \"fakedep\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("fixture dep manifest");
+    fs::write(
+        root.join("_build/deps/fakedep/src/parser.bt"),
+        "Object subclass: Parser\n  class who => 1\n",
+    )
+    .expect("fixture dep parser.bt");
+    fs::write(
+        root.join("src/parser.bt"),
+        "Object subclass: Parser\n  class who => 2\n",
+    )
+    .expect("fixture parser.bt");
+    fs::write(
+        root.join("src/main.bt"),
+        "Object subclass: Main\n  class run => 3\n",
+    )
+    .expect("fixture main.bt");
+    write_dep_graph_snapshot(root, &["fakedep"]);
+    let (parser, main) = (root.join("src/parser.bt"), root.join("src/main.bt"));
+    (dir, parser, main)
+}
+
+#[test]
+fn compile_file_reports_a_project_class_named_like_a_dependency_class() {
+    let (_dir, parser_path, main_path) = write_class_clash_project();
+
+    let source = fs::read_to_string(&parser_path).expect("read parser.bt");
+    let response = handle_compile(&load_like_compile_request(&source, &parser_path));
+    assert_eq!(
+        error_diagnostic_messages(&response),
+        [
+            "Class 'Parser' in src/parser.bt is also defined by dependency 'fakedep' \
+             (fakedep@Parser, declared in fakedep/src/parser.bt)"
+        ],
+        "{response:?}"
+    );
+
+    // A file that declares no clashing class loads.
+    let source = fs::read_to_string(&main_path).expect("read main.bt");
+    let response = handle_compile(&load_like_compile_request(&source, &main_path));
+    let Term::Map(ref m) = response else {
+        panic!("Expected map response: {response:?}");
+    };
+    assert_eq!(map_get(m, "status"), Some(&atom("ok")), "{response:?}");
+}
+
+#[test]
+fn compile_file_in_a_load_batch_reports_the_clash_once_per_file() {
+    let (_dir, parser_path, _) = write_class_clash_project();
+    let source = fs::read_to_string(&parser_path).expect("read parser.bt");
+    let mut request = load_like_compile_request(&source, &parser_path);
+    request.map.insert(atom("project_batch"), binary("batch-1"));
+    let response = handle_compile(&request);
+    assert_eq!(
+        error_diagnostic_messages(&response).len(),
+        1,
+        "{response:?}"
+    );
+}

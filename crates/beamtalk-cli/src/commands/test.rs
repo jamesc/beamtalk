@@ -1741,6 +1741,20 @@ fn resolve_load_directives(
     Ok(())
 }
 
+/// BT-5800: a class compiled only from `test/` (a `TestCase` subclass or a
+/// fixture) must not share its name with a class a dependency defines — the
+/// runtime class registry is keyed by bare name, so it would replace the
+/// dependency's class for the whole run (ADR 0070 §3). `build` has already
+/// checked the package's `src/` classes.
+fn reject_test_class_clashes(pkg_root: &Utf8Path, pkg_name: &str) -> Result<()> {
+    let deps =
+        super::deps::ensure_deps_resolved(pkg_root, &beamtalk_core::CompilerOptions::default())
+            .wrap_err_with(|| format!("Failed to resolve dependencies of package '{pkg_name}'"))?;
+    let test_files =
+        super::build::collect_source_files_from_dir(&pkg_root.join("test")).unwrap_or_default();
+    super::build::reject_test_class_clashes(&test_files, pkg_root, &deps)
+}
+
 /// Phase 2: Build all discovered packages so their `.beam` files are available.
 ///
 /// Ensures package-defined classes are compiled and their `on_load` hooks
@@ -1766,6 +1780,7 @@ fn build_packages(pipeline: &mut TestPipeline) -> Result<()> {
                 pkg.name
             )
         })?;
+        reject_test_class_clashes(pkg_root, &pkg.name)?;
         let modules = collect_beam_module_names(&ebin_dir)?;
         debug!(count = modules.len(), "Discovered package modules");
         pipeline.package_modules.extend(modules);

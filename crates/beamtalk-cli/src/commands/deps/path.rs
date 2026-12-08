@@ -161,6 +161,27 @@ pub(crate) fn canonicalize_dep_path(
     normalize_path(&joined)
 }
 
+/// Where a dependency sits in the root's graph: whether the root declares it
+/// directly, else the chain of dependencies it is reached through. The
+/// default is a direct dependency. A dependency's class-name clash errors name
+/// it by this position, so they read as the root build prints them (BT-5800).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct GraphPosition {
+    pub(crate) is_direct: bool,
+    pub(crate) via_chain: Vec<String>,
+}
+
+impl GraphPosition {
+    /// A dependency the root declares itself.
+    #[cfg(test)]
+    pub(crate) fn direct() -> Self {
+        Self {
+            is_direct: true,
+            via_chain: Vec::new(),
+        }
+    }
+}
+
 /// Compile a dependency and return a `ResolvedDependency`.
 ///
 /// This is used by the topological graph resolver (`graph.rs`) which has already
@@ -168,6 +189,7 @@ pub(crate) fn canonicalize_dep_path(
 /// cross-dependency class references resolve during compilation.
 ///
 /// Output goes to `{project_root}/_build/deps/{name}/ebin/`.
+#[cfg(test)]
 pub(crate) fn compile_dependency_at(
     project_root: &Utf8Path,
     dep_root: &Utf8Path,
@@ -176,6 +198,27 @@ pub(crate) fn compile_dependency_at(
     prior_deps: &[ResolvedDependency],
     otp_specs: &OtpTypeSpecs,
 ) -> Result<ResolvedDependency> {
+    compile_dependency_in_graph(
+        project_root,
+        dep_root,
+        dep_name,
+        options,
+        prior_deps,
+        otp_specs,
+        &GraphPosition::direct(),
+    )
+}
+
+/// [`compile_dependency_at`] for a dependency at `position` in the root's graph.
+pub(crate) fn compile_dependency_in_graph(
+    project_root: &Utf8Path,
+    dep_root: &Utf8Path,
+    dep_name: &str,
+    options: &beamtalk_core::CompilerOptions,
+    prior_deps: &[ResolvedDependency],
+    otp_specs: &OtpTypeSpecs,
+    position: &GraphPosition,
+) -> Result<ResolvedDependency> {
     let (ebin_path, class_module_index) = compile_dependency_with_context(
         project_root,
         dep_root,
@@ -183,6 +226,7 @@ pub(crate) fn compile_dependency_at(
         options,
         prior_deps,
         otp_specs,
+        position,
     )?;
 
     // Mirror the dependency's `priv/` next to its compiled `ebin/`
@@ -274,11 +318,26 @@ struct DepCompileClassInputs {
 fn dep_compile_class_inputs(
     source_files: &[Utf8PathBuf],
     source_root: Option<&Utf8Path>,
+    dep_root: &Utf8Path,
     dep_name: &str,
     prior_deps: &[ResolvedDependency],
+    position: &GraphPosition,
 ) -> Result<DepCompileClassInputs> {
     let (own_class_module_index, class_superclass_index, mut own_class_infos, cached_asts) =
         crate::commands::build::build_class_module_index(source_files, source_root, dep_name)?;
+    // BT-5800 (ADR 0070 §3): this dependency's classes must not share a name
+    // with a class of the dependencies it compiles against — at runtime one
+    // would silently replace the other. Reported in the graph-level form the
+    // root build, the REPL and the LSP print for the same graph; this dependency
+    // is one more package of it. Files show as `<package>/<path in the package>`.
+    crate::commands::build::reject_dependency_class_clashes(
+        source_files,
+        dep_root,
+        dep_name,
+        &own_class_module_index,
+        prior_deps,
+        position,
+    )?;
     // Cross-file trait provisions flattened into the infos this dep's own
     // compile and its dependents see (BT-3673), against its own protocols
     // first and then those of the dependencies it compiles against (BT-3678).
@@ -311,6 +370,7 @@ fn dep_compile_class_inputs(
 /// The `prior_deps` parameter provides class module indexes from dependencies
 /// that have already been compiled (in topological order), allowing this
 /// dependency's source to reference classes from its own dependencies.
+#[allow(clippy::too_many_lines)] // linear compile pipeline: index, check, compile, batch
 fn compile_dependency_with_context(
     project_root: &Utf8Path,
     dep_root: &Utf8Path,
@@ -318,6 +378,7 @@ fn compile_dependency_with_context(
     options: &beamtalk_core::CompilerOptions,
     prior_deps: &[ResolvedDependency],
     otp_specs: &OtpTypeSpecs,
+    position: &GraphPosition,
 ) -> Result<(Utf8PathBuf, HashMap<String, String>)> {
     let ebin_path = BuildLayout::new(project_root).dep_ebin_dir(dep_name);
     let options = &dependency_compile_options(options, dep_name, dep_root);
@@ -358,7 +419,14 @@ fn compile_dependency_with_context(
         own_class_infos,
         all_class_infos,
         cached_asts,
-    } = dep_compile_class_inputs(&source_files, source_root.as_deref(), dep_name, prior_deps)?;
+    } = dep_compile_class_inputs(
+        &source_files,
+        source_root.as_deref(),
+        dep_root,
+        dep_name,
+        prior_deps,
+        position,
+    )?;
 
     // Build a compilation index that includes this dep's own classes plus
     // classes from the dependencies it compiles against, so cross-dependency
@@ -1476,8 +1544,10 @@ mod tests {
         } = dep_compile_class_inputs(
             &source_files,
             Some(source_root.as_path()),
+            &child_root,
             "dep_child",
             &[base_dep],
+            &GraphPosition::direct(),
         )
         .unwrap();
 
