@@ -1,8 +1,42 @@
 # OTP report draft: `erlc +from_core` fails with "Internal consistency check failed" on a boolean-only `case`
 
-**Status:** drafted, not filed. The repository owner files it upstream
-(<https://github.com/erlang/otp/issues>); do not file from an agent session.
-Tracked in BT-4787; root cause found in BT-4202 (PR #5087).
+## Outcome (BT-4824, BT-5902): not filed, not a bug
+
+**Do not file this upstream.** The pre-filing checks (2026-12-08) found that the
+repro is invalid Core Erlang, so the codegen fallback is a validity
+requirement, not a workaround.
+
+* **Reproduced** on every release tested: `erlc +from_core q1.core` fails with
+  `Internal consistency check failed … Instruction: {jump,{f,0}} … Error:
+  throws_exception:`, exit 1, no `.beam`. The `q1_fixed.core` control compiles
+  on all three:
+  * OTP 27.3.4.9
+  * OTP 28.5
+  * OTP 29.1.3 (latest)
+
+  (27 and 29 builds came from builds.hex.pm, sha256 verified.)
+* **Already reported upstream:** erlang/otp#9030, "Non-total case in core file
+  results in cryptic error message" (Nov 2024), the same class of bug. The
+  maintainer (jhogberg) answered: "You haven't defined what happens when `V`
+  doesn't match those patterns, so that's not valid code." It was labelled
+  *not a bug* and closed; the only defect acknowledged was the stray trailing
+  `:` in the message.
+* **Conclusion:** `q1.core` is non-total (the outer `case` has no catch-all),
+  and `q1_fixed.core` differs only by adding one. A new report would be closed
+  as a duplicate of #9030 or as not a bug.
+* **Consequence:** `case_clause_fallback`
+  (`crates/beamtalk-codegen/src/core_erlang/util.rs`) is required for valid
+  Core. Every `case` codegen emits must be total. Do not drop it on a future
+  OTP release.
+
+The rest of this file is the original draft, kept as the reproduction record.
+Where it says "A `case` without a catch-all is valid Core Erlang", "Workaround"
+or "we are not blocked", read it in light of the outcome above.
+
+---
+
+**Original status:** drafted, not filed. Tracked in BT-4787; root cause found in
+BT-4202 (PR #5087).
 
 ## Summary
 
