@@ -1691,7 +1691,8 @@ classReload(Self) ->
                 %% ADR 0127 §11 / BT-3593: the protocol-reload fan-out
                 %% already raises an already-structured `#beamtalk_error{}`
                 %% (stdlib refusal, or "rejected — names every failing
-                %% user") — re-raise it as-is rather than re-wrapping it
+                %% user") — re-raise it with its message intact (plus receiver
+                %% and selector context, BT-5882) rather than re-wrapping it
                 %% inside a generic "Reload failed: ~p" message, which would
                 %% bury that carefully-composed text behind a raw `~p` dump
                 %% of the record.

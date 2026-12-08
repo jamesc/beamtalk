@@ -616,14 +616,18 @@ The workspace converts known failure reasons to errors of class `Compiler` /
 that kind and readable text, and adds the context: `selector` is the
 operation, `details` gains `receiver` (and `method`, the edited selector, when
 there is one), and a message from another class is prefixed with
-`<Receiver> <operation> failed: `. An error already raised on the receiver
-(e.g. a protocol-reload refusal) keeps its message. A `selector` or a
+`<Receiver> <operation> failed: `. An error already raised on the receiver, or
+one of the protocol-reload fan-out's own (class `'Protocol'`) refusals, keeps
+its message. A `selector` or a
 `receiver` / `method` detail already on the error is kept, never overwritten.
 """.
 -spec raise_in_context(#beamtalk_error{}, atom(), atom(), atom() | undefined) -> no_return().
 raise_in_context(#beamtalk_error{class = ErrClass} = Err0, ClassName, Operation, Method) ->
     Err1 =
-        case ErrClass =:= ClassName of
+        %% Errors on the receiver, and the protocol-reload fan-out's own
+        %% errors (class `'Protocol'`; they already name the protocol), keep
+        %% their message as-is.
+        case ErrClass =:= ClassName orelse ErrClass =:= 'Protocol' of
             true ->
                 Err0;
             false ->

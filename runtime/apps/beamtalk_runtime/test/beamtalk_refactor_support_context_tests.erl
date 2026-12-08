@@ -65,3 +65,24 @@ existing_selector_and_details_are_kept_test() ->
         },
         beamtalk_refactor_support:raise_in_context(Err, 'Shape', reload, perimeter)
     ).
+
+protocol_reload_error_keeps_message_test() ->
+    %% The protocol-reload fan-out raises class 'Protocol' errors (see
+    %% beamtalk_repl_loader_protocol); they already name the protocol.
+    Err = beamtalk_error:with_message(
+        beamtalk_error:new(runtime_error, 'Protocol'),
+        <<"Protocol reload rejected for 'Comparable': 2 user(s) failed to recompile">>
+    ),
+    ?assertError(
+        #{
+            ?BT_CLASS_TAG_KEY := _,
+            error := #beamtalk_error{
+                kind = runtime_error,
+                selector = reload,
+                message =
+                    {beamtalk_string,
+                        <<"Protocol reload rejected for 'Comparable': 2 user(s) failed to recompile">>}
+            }
+        },
+        beamtalk_refactor_support:raise_in_context(Err, 'Comparable', reload, undefined)
+    ).
