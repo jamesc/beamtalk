@@ -1109,7 +1109,8 @@ setup_trait_override() ->
         ProtoPath, <<"Protocol define: Bt5888TrPinger\n  ping -> Integer => 2\n">>
     ),
     ok = file:write_file(
-        SubPath, <<"Bt5888TrBase subclass: Bt5888TrSub\n  uses: Bt5888TrPinger overriding: #(#ping)\n">>
+        SubPath,
+        <<"Bt5888TrBase subclass: Bt5888TrSub\n  uses: Bt5888TrPinger overriding: #(#ping)\n">>
     ),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
         ProtoPath, beamtalk_repl_state:new(undefined, 0)
