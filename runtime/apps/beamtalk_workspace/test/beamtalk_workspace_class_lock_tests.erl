@@ -173,6 +173,20 @@ hold(Class) ->
     after 5000 -> error(holder_timeout)
     end.
 
+%% Wait until the lock server has `Pid` in `Key`'s waiter queue (not merely
+%% until `Pid` is inside a call, which is also true before the server has seen it).
+wait_waiting(Key, _Pid, 0) ->
+    error({not_queued, Key});
+wait_waiting(Key, Pid, N) ->
+    case lists:member(Pid, beamtalk_workspace_class_lock:queued(Key)) of
+        true ->
+            ok;
+        false ->
+            %% sleep: polling until the server has queued the waiter
+            timer:sleep(5),
+            wait_waiting(Key, Pid, N - 1)
+    end.
+
 %% Wait until `Pid` is blocked in its acquire call (queued behind the holder).
 wait_queued(Pid) ->
     wait_queued(Pid, 200).
@@ -331,7 +345,7 @@ exclusive_waits_for_shared_holders(_) ->
         Taker = spawn(fun() ->
             beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> Self ! {took, self()} end)
         end),
-        wait_queued(Taker),
+        wait_waiting(<<"S">>, Taker, 200),
         receive
             {took, Taker} -> error(took_while_shared)
         after 50 -> ok
@@ -503,7 +517,7 @@ queued_exclusive_is_not_starved_by_new_readers(_) ->
         Taker = spawn(fun() ->
             beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> Self ! {took, self()} end)
         end),
-        wait_queued(Taker),
+        wait_waiting(<<"S">>, Taker, 200),
         ?assertError(
             {class_lock_busy, <<"S">>},
             beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() ->
@@ -543,7 +557,7 @@ reader_may_reenter_while_exclusive_waits(_) ->
         Taker = spawn(fun() ->
             beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> ok end)
         end),
-        wait_queued(Taker),
+        wait_waiting(<<"S">>, Taker, 200),
         Reader ! again,
         receive
             {reentered, ran} -> ok
@@ -559,7 +573,7 @@ dead_waiter_does_not_refuse_new_readers(_) ->
         Taker = spawn(fun() ->
             beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> ok end)
         end),
-        wait_queued(Taker),
+        wait_waiting(<<"S">>, Taker, 200),
         TakerMon = erlang:monitor(process, Taker),
         exit(Taker, kill),
         receive

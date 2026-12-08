@@ -267,9 +267,14 @@ not read the server's state by position.
 """.
 -spec queued(binary() | atom() | string()) -> [pid()].
 queued(ClassName) ->
-    case maps:find(key(ClassName), sys:get_state(?MODULE)) of
-        {ok, #lock{waiters = W}} -> [Pid || {_From, Pid} <- queue:to_list(W)];
-        error -> []
+    case whereis(?MODULE) of
+        undefined ->
+            [];
+        _ ->
+            case maps:find(key(ClassName), sys:get_state(?MODULE)) of
+                {ok, #lock{waiters = W}} -> [Pid || {_From, Pid} <- queue:to_list(W)];
+                error -> []
+            end
     end.
 
 -doc "The class keys the calling process holds, sorted.".
