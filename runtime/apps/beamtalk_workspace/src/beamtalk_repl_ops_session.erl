@@ -70,11 +70,21 @@ handle_term(<<"close">>, _Params, Msg, SessionPid) ->
         TargetSession ->
             case beamtalk_session_table:lookup_alive(TargetSession) of
                 {ok, TargetPid} ->
-                    case stop_session(TargetPid) of
-                        ok ->
-                            {status, ok};
-                        {error, Reason} ->
-                            close_failed(TargetSession, TargetPid, Reason)
+                    %% BT-5899: an id-targeted `close` follows the same leave
+                    %% rule as the untargeted one. On a joined session it drops
+                    %% only the caller's connection (a caller that is not
+                    %% connected drops nothing); the session ends when its last
+                    %% connection goes. A session nobody joined is stopped.
+                    case beamtalk_repl_shell:leave(TargetPid, self()) of
+                        not_joined ->
+                            case stop_session(TargetPid) of
+                                ok -> {status, ok};
+                                {error, Reason} -> close_failed(TargetSession, TargetPid, Reason)
+                            end;
+                        {error, unavailable} ->
+                            {error, session_unavailable_on_close()};
+                        _LeftEndedGoneOrNotConnected ->
+                            {status, ok}
                     end;
                 error ->
                     {error, session_not_found_error(TargetSession)}
