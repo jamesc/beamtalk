@@ -22,8 +22,8 @@ the writers for those facts, none of which touch the `#class_state{}` record:
   `ClassLoaded`/`ClassRemoved` system announcements
   (`announce_class_lifecycle/2`).
 
-`sync_identity/6` writes the *calling* process's dictionary, so it must be
-called from the class gen_server itself, as `init/1` and the reload path do.
+`sync_identity/6` and `cache_identity/3` write the *calling* process's
+dictionary, so they must be called from the class gen_server itself.
 
 `publish_reflection/1` and `notify_hot_patch/1` take a `reflection_view()`, a
 plain map of the class fields they read that `beamtalk_object_class` builds with
@@ -45,7 +45,6 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
     seed_runtime_class_methods/2,
-    replace_runtime_class_methods/2,
     publish_reflection/1,
     method_record/4,
     notify_hot_patch/1
@@ -247,16 +246,9 @@ Write a class's identity facts — module, superclass, is_abstract, and local
 class-method selectors — to the process-dictionary caches and the unified
 `beamtalk_class_metadata` ETS row in one place.
 
-`init/1` and `apply_class_info/2` used to each perform these writes via
-several separate `put/2` calls plus a trailing
-`beamtalk_class_metadata:insert/5`, spread across many lines with unrelated
-code in between — a mid-function reader (dispatch, reflection, a hot-patch
-racing the same class process) could observe the PD and ETS copies
-disagreeing. Routing both call sites through this one function collapses that
-window to this call's own internal ordering (PD first — the self-view used by
-self-dispatch inside this gen_server — ETS last, published for other
-processes), so a future edit cannot silently reintroduce "module written
-here, superclass written 40 lines later" drift.
+Now used by the rename path only: `init/1` and `apply_class_info/2` publish the
+whole row with `publish_class/3` (BT-5908). PD first (the self-view used by
+self-dispatch inside this gen_server), ETS last, published for other processes.
 
 `Mode` selects the ETS write:
 
@@ -266,7 +258,7 @@ here, superclass written 40 lines later" drift.
   the gate afterward if needed).
 * `merge` — `beamtalk_class_metadata:merge_identity/5`, a per-field update
   that leaves `has_runtime_class_methods` untouched. Used by
-  `apply_class_info/2`'s reload path; a caller that needs to drop the gate
+  a reload-style update; a caller that needs to drop the gate
   (e.g. because it just purged the funs table) must call
   `beamtalk_class_metadata:reset_runtime_class_methods/1` explicitly rather
   than relying on this call's side effect.
@@ -466,29 +458,6 @@ warn_stale_subclass_constructors(ClassName, OldClassMethods, NewClassMethods) ->
 -spec is_runtime_fun_info(term()) -> boolean().
 is_runtime_fun_info(Info) ->
     is_map(Info) andalso maps:is_key(block, Info).
-
--doc """
-The reload path's reconciliation of the fun store with the incoming class
-methods (ADR 0082: disk wins). With no incoming funs (a compiled reload) every
-runtime fun is purged and the gate reset. With incoming funs (a `ClassBuilder`
-re-register) they are seeded first and only then are the stale ones dropped, so
-the gate never closes and a selector defined before and after the reload never
-reads as missing to an in-caller send that resolved it (ADR 0153 §5, BT-5161).
-A selector that was a fun and becomes a compiled method answers with the old
-fun until its row is dropped: the same lock-free window as any reload, with
-disk winning once the drop lands (ADR 0082).
-""".
--spec replace_runtime_class_methods(class_name(), map()) -> ok.
-replace_runtime_class_methods(ClassName, ClassMethods) ->
-    Funs = maps:filter(fun(_Selector, Info) -> is_runtime_fun_info(Info) end, ClassMethods),
-    case maps:size(Funs) of
-        0 ->
-            beamtalk_class_metadata:delete_class_method_funs(ClassName),
-            beamtalk_class_metadata:reset_runtime_class_methods(ClassName);
-        _ ->
-            ok = seed_runtime_class_methods(ClassName, ClassMethods),
-            beamtalk_class_metadata:delete_class_method_funs_except(ClassName, maps:keys(Funs))
-    end.
 
 -doc """
 Seed the runtime class-method fun retrieval store from a class_methods map.

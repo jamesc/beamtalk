@@ -773,7 +773,7 @@ is_constructible(ClassPid) ->
     gen_server:call(ClassPid, is_constructible).
 
 -doc """
-Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_reflection/1`),
+Read a class flag from the metadata row its owner publishes (`beamtalk_class_publish:publish_class/3`),
 falling back to `gen_server:call(ClassPid, CallMsg)` only when there is no row to
 read -- a remote pid (the node-local ETS cannot name it; the cross-node call path is
 unchanged) or a class that has not published yet. A class process never makes a
