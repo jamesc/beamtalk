@@ -22,6 +22,15 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 %% REPL never visibly stalls on a wedged actor.
 -define(ACTOR_PRINT_TIMEOUT_MS, 250).
 
+%% BT-5763: one time budget for the whole result, not per actor. The first
+%% `term_to_json/1` call on a result stamps a deadline in the process
+%% dictionary; every live actor nested anywhere in that result draws its
+%% `printString` timeout from what is left of it (capped at
+%% ?ACTOR_PRINT_TIMEOUT_MS). Once spent, remaining actors render their
+%% tuple-derived label without any message round-trip.
+-define(RESULT_PRINT_BUDGET_MS, 250).
+-define(PRINT_DEADLINE_KEY, '$beamtalk_repl_json_print_deadline').
+
 -export([
     format_error/1,
     term_to_json/1,
@@ -140,37 +149,71 @@ error_kind_metadata(Reason) ->
 
 %%% Term-to-JSON Conversion
 
--doc "Convert an Erlang term to a JSON-encodable value.".
+-doc """
+Convert an Erlang term to a JSON-encodable value.
+
+Rule for a live actor nested anywhere in a result (BT-5763, ADR 0094): it
+renders through its `printString` (so an override is honoured), degrading to
+the `Actor(Class, pid)` label on timeout / error / dead process. All actors in
+one result share a single `?RESULT_PRINT_BUDGET_MS` budget.
+""".
 -spec term_to_json(term()) -> term().
-term_to_json(Value) when is_integer(Value); is_boolean(Value) ->
+term_to_json(Value) ->
+    case erlang:get(?PRINT_DEADLINE_KEY) of
+        undefined ->
+            erlang:put(
+                ?PRINT_DEADLINE_KEY,
+                erlang:monotonic_time(millisecond) + ?RESULT_PRINT_BUDGET_MS
+            ),
+            try
+                render_term(Value)
+            after
+                erlang:erase(?PRINT_DEADLINE_KEY)
+            end;
+        _ ->
+            render_term(Value)
+    end.
+
+%% Milliseconds of the result's print budget left, capped per actor.
+-spec print_timeout_ms() -> non_neg_integer().
+print_timeout_ms() ->
+    case erlang:get(?PRINT_DEADLINE_KEY) of
+        undefined ->
+            ?ACTOR_PRINT_TIMEOUT_MS;
+        Deadline ->
+            max(0, min(?ACTOR_PRINT_TIMEOUT_MS, Deadline - erlang:monotonic_time(millisecond)))
+    end.
+
+-spec render_term(term()) -> term().
+render_term(Value) when is_integer(Value); is_boolean(Value) ->
     Value;
-term_to_json(Value) when is_float(Value) ->
+render_term(Value) when is_float(Value) ->
     %% Convert floats to explicit decimal strings so JSX cannot
     %% strip the ".0" from whole-number floats (e.g. 6.0 → "6").
     %% beamtalk_primitive:print_string/1 is the single canonical
     %% float renderer, shared with format_result/1 — this used to carry its
     %% own separate `~p` + ".0"-append copy.
     beamtalk_runtime_api:print_string(Value);
-term_to_json(Value) when is_atom(Value) ->
+render_term(Value) when is_atom(Value) ->
     atom_to_binary(Value, utf8);
-term_to_json({beamtalk_string, Bin}) when is_binary(Bin) ->
+render_term({beamtalk_string, Bin}) when is_binary(Bin) ->
     %% BT-4167: Strings display quoted + escaped (ADR 0138 spelling via
     %% print_string), same as the bare-binary clause below. `ensure_utf8/1`
     %% re-checks first, containing even `asStringUnchecked`-smuggled bytes.
     beamtalk_runtime_api:print_string(
         {beamtalk_string, beamtalk_primitive:ensure_utf8(Bin)}
     );
-term_to_json(Value) when is_binary(Value) ->
+render_term(Value) when is_binary(Value) ->
     %% BT-4167: Strings display quoted + escaped (ADR 0138 spelling via
     %% print_string), Binaries (non-UTF-8) as <<AB CD>> hex — distinct from
     %% each other and from bare class names. Previously both showed bare.
     beamtalk_runtime_api:print_string(Value);
-term_to_json(Value) when is_bitstring(Value) ->
+render_term(Value) when is_bitstring(Value) ->
     %% ADR 0141: an unaligned Bitstring displays in Erlang notation
     %% (`<<10:5>>`) on one line, as its printString does — not the `~p`
     %% fallback below, which breaks a long value across lines.
     beamtalk_runtime_api:print_string(Value);
-term_to_json(Value) when is_list(Value) ->
+render_term(Value) when is_list(Value) ->
     case Value of
         [] ->
             [];
@@ -186,20 +229,20 @@ term_to_json(Value) when is_list(Value) ->
                     [element_to_json(E) || E <- Value]
             end
     end;
-term_to_json({beamtalk_future, Pid}) when is_pid(Pid) ->
+render_term({beamtalk_future, Pid}) when is_pid(Pid) ->
     %% Tagged future — display based on the underlying process state.
     term_to_json_future_pid(Pid);
-term_to_json(Value) when is_pid(Value) ->
+render_term(Value) when is_pid(Value) ->
     %% beamtalk_primitive:pid_label/1 is the single canonical
     %% liveness-probed pid renderer, shared with format_result/1 — this used
     %% to carry its own separate copy of the same Actor/Dead/Future logic.
     beamtalk_runtime_api:pid_label(Value);
-term_to_json(Value) when is_function(Value) ->
+render_term(Value) when is_function(Value) ->
     %% beamtalk_primitive:block_label/1 is the single canonical
     %% `Block/N` renderer, shared with format_result/1 — this used to carry
     %% its own separate copy of the same erlang:fun_info/2 + format logic.
     beamtalk_runtime_api:block_label(Value);
-term_to_json(Value) when is_map(Value) ->
+render_term(Value) when is_map(Value) ->
     %% For tagged value objects (user-defined classes), dispatch Beamtalk printString
     %% so that class overrides (e.g. TestResult) are used. Untagged maps fall back
     %% to the Erlang formatter which produces proper #{...} syntax.
@@ -223,9 +266,9 @@ term_to_json(Value) when is_map(Value) ->
                 _:_ -> beamtalk_runtime_api:print_string(Value)
             end
     end;
-term_to_json(#beamtalk_error{} = Error) ->
+render_term(#beamtalk_error{} = Error) ->
     iolist_to_binary(beamtalk_error:format(Error));
-term_to_json({beamtalk_character, CP}) when is_integer(CP) ->
+render_term({beamtalk_character, CP}) when is_integer(CP) ->
     %% BT-4167: Character-typed REPL results (tagged by beamtalk_repl_ops_eval
     %% via resolve_completion_type) display as $X, distinct from Integers.
     %% Invalid scalars fall back to Integer display rather than crashing.
@@ -233,7 +276,7 @@ term_to_json({beamtalk_character, CP}) when is_integer(CP) ->
         true -> beamtalk_runtime_api:character_print_string(CP);
         false -> beamtalk_runtime_api:print_string(CP)
     end;
-term_to_json(Value) when is_tuple(Value) ->
+render_term(Value) when is_tuple(Value) ->
     case Value of
         {beamtalk_supervisor, _Class, _Module, _Pid} = Sup ->
             %% ADR 0094: Supervisor instances render kind-headed and positional —
@@ -273,7 +316,7 @@ term_to_json(Value) when is_tuple(Value) ->
             ElementStrs = [beamtalk_runtime_api:print_string(E) || E <- tuple_to_list(Value)],
             iolist_to_binary([<<"{">>, lists:join(<<", ">>, ElementStrs), <<"}">>])
     end;
-term_to_json(Value) ->
+render_term(Value) ->
     beamtalk_primitive:ensure_utf8(
         beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value]))
     ).
@@ -423,27 +466,35 @@ actor_label_with_fallback(#beamtalk_object{pid = Pid} = Obj, _Class) when is_pid
             %% Dead/unreachable actor — never message it; use the tuple-derived label.
             beamtalk_runtime_api:process_label(Obj);
         true ->
-            try
-                beamtalk_runtime_api:message_send(Obj, 'printString', [], ?ACTOR_PRINT_TIMEOUT_MS)
-            of
-                Reply ->
-                    case print_string_reply_text(Reply) of
-                        {ok, Text} ->
-                            Text;
-                        error ->
-                            %% Non-text override result — fall back to the canonical label.
-                            beamtalk_runtime_api:process_label(Obj)
-                    end
-            catch
-                _:_ ->
-                    %% Timeout / error / mid-call — degrade to the tuple-derived label.
-                    beamtalk_runtime_api:process_label(Obj)
+            case print_timeout_ms() of
+                0 ->
+                    %% Result budget spent — label only, no message.
+                    beamtalk_runtime_api:process_label(Obj);
+                Timeout ->
+                    actor_print_string(Obj, Timeout)
             end
     end;
 actor_label_with_fallback(Obj, _Class) ->
     %% Name-resolving proxy ({registered, Name}) or malformed identity slot:
     %% no live pid to message, so use the tuple-derived label directly.
     beamtalk_runtime_api:process_label(Obj).
+
+-spec actor_print_string(#beamtalk_object{}, pos_integer()) -> binary().
+actor_print_string(Obj, Timeout) ->
+    try beamtalk_runtime_api:message_send(Obj, 'printString', [], Timeout) of
+        Reply ->
+            case print_string_reply_text(Reply) of
+                {ok, Text} ->
+                    Text;
+                error ->
+                    %% Non-text override result — fall back to the canonical label.
+                    beamtalk_runtime_api:process_label(Obj)
+            end
+    catch
+        _:_ ->
+            %% Timeout / error / mid-call — degrade to the tuple-derived label.
+            beamtalk_runtime_api:process_label(Obj)
+    end.
 
 -doc """
 The display text of a `printString` reply, shared by the value-object and actor
