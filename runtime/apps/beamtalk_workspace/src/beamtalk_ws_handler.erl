@@ -1095,20 +1095,10 @@ join_refused(Kind, JoinId, State) ->
             <<"type">> => <<"auth_error">>,
             <<"message">> => beamtalk_repl_ops_session:join_error_text(Err),
             <<"kind">> => atom_to_binary(Kind),
-            <<"session">> => join_id_json(JoinId)
+            <<"session">> => beamtalk_session_table:printable_id(JoinId)
         })
     ),
     {[{text, Reply}, {close, 1008, <<"Cannot join session">>}], State}.
-
-%% The id as the client sent it, as JSON-safe text (it may be any term).
--spec join_id_json(term()) -> binary().
-join_id_json(Id) when is_binary(Id) ->
-    case unicode:characters_to_binary(Id) of
-        Bin when is_binary(Bin) -> string:slice(Bin, 0, 128);
-        _ -> <<>>
-    end;
-join_id_json(_) ->
-    <<>>.
 
 -doc "Start a new session or resume an existing one if session ID is provided.".
 start_or_resume_session(undefined, Meta, State) ->

@@ -376,7 +376,7 @@ List the workspace's live sessions that other clients can reach by id: those reg
 {"id": "msg-012", "sessions": [{"id": "session_1234_5678", "connections": 2}, {"id": "session_2345_6789", "connections": 1}], "status": ["done"]}
 ```
 
-`connections` (BT-5768) is how many shells are connected to the session right now: 1 for an ordinary session, more once others `join` it. There is no owner field. `beamtalk workspace status` prints one row per session from this op.
+`connections` (BT-5768) is how many shells are connected to the session right now: 1 for an ordinary session, more once others `join` it. There is no owner field. `beamtalk workspace status` prints one row per session from this op. `Session info` carries the same count, read live from the session (`Workspace sessions collect: [:s | s info at: #connections]`).
 
 #### `close` — Close Session
 
@@ -414,6 +414,12 @@ To target a specific session, include the `session` field:
 ```json
 {"op": "interrupt", "id": "msg-015", "session": "sess-42"}
 ```
+
+On a session other shells have **joined** (BT-5768), name the eval to cancel with `target`, its own request `id`. Without it, an interrupt cancels whatever is running, which may be another shell's eval.
+```json
+{"op": "interrupt", "id": "msg-016", "session": "sess-42", "target": "msg-014"}
+```
+`target` is the running eval: it is killed. If it is still queued it is dropped and answered `interrupted`. If it already finished, nothing happens. Another shell's eval is never touched. The CLI sends it on Ctrl-C and sends the interrupt over a throwaway connection that is not part of the session.
 
 **Response:**
 ```json

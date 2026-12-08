@@ -26,7 +26,8 @@ delete, and lookup operations go through this module so that:
     lookup_alive/1,
     resolve_pid/2,
     list_alive/0,
-    valid_id/1
+    valid_id/1,
+    printable_id/1
 ]).
 
 -define(MAX_ID_BYTES, 128).
@@ -129,6 +130,20 @@ valid_id(Id) when is_binary(Id), byte_size(Id) > 0, byte_size(Id) =< ?MAX_ID_BYT
     lists:all(fun id_byte/1, binary_to_list(Id));
 valid_id(_) ->
     false.
+
+-doc """
+`Id` as JSON-safe text for an error naming it (BT-5768): at most 128 characters
+of valid UTF-8, or `<<>>` for anything else. The one place a client-supplied id
+is made printable, shared by the WebSocket refusal and the structured error.
+""".
+-spec printable_id(term()) -> binary().
+printable_id(Id) when is_binary(Id) ->
+    case unicode:characters_to_binary(Id) of
+        Bin when is_binary(Bin) -> string:slice(Bin, 0, ?MAX_ID_BYTES);
+        _ -> <<>>
+    end;
+printable_id(_) ->
+    <<>>.
 
 -spec id_byte(byte()) -> boolean().
 id_byte(C) when C >= $a, C =< $z -> true;

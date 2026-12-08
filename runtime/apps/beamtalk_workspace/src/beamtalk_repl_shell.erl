@@ -32,6 +32,7 @@ bindings while sharing access to actors and loaded modules.
     dispatch_async/5,
     eval_trace/2,
     interrupt/1,
+    interrupt/2,
     get_bindings/1,
     get_alias_table/1,
     get_session_id/1,
@@ -90,6 +91,9 @@ bindings while sharing access to actors and loaded modules.
 -define(BUSY_RECHECK_MS, 5000).
 %% BT-5768: evals from joined shells waiting for the running one, in arrival order.
 -define(QUEUE_KEY, beamtalk_session_eval_queue).
+%% BT-5768: the protocol message id of the streaming eval now running (so an
+%% `interrupt` can name it), or `undefined` for one that carries none.
+-define(RUNNING_ID_KEY, beamtalk_session_running_eval_id).
 
 %%% Public API
 
@@ -190,6 +194,20 @@ If no evaluation is in progress, returns ok immediately.
 -spec interrupt(pid()) -> ok.
 interrupt(SessionPid) ->
     gen_server:call(SessionPid, interrupt, 5000).
+
+-doc """
+Interrupt the streaming eval whose protocol message id is `TargetId` (BT-5768).
+
+On a session other shells have joined, an interrupt names the eval it is for, so
+one shell's cancel never reaches another shell's eval: if `TargetId` is the
+running eval it is killed; if it is still queued it is dropped and answered
+`interrupted`; if it already finished nothing happens. `undefined`, or a session
+nobody joined (one shell, one eval at a time), interrupts whatever is running,
+as `interrupt/1` does.
+""".
+-spec interrupt(pid(), binary() | undefined) -> ok.
+interrupt(SessionPid, TargetId) ->
+    gen_server:call(SessionPid, {interrupt, TargetId}, 5000).
 
 -doc "Get current variable bindings for this session.".
 -spec get_bindings(pid()) -> {ok, map()}.
@@ -569,24 +587,29 @@ handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
         Self ! {eval_result, self(), Result}
     end),
     {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
-handle_call(
-    {eval_trace, _Expression} = Req, From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
-) ->
-    case enqueue_if_joined({call, Req, From}) of
-        queued ->
-            {noreply, FullState};
-        refused ->
-            Err = beamtalk_repl_errors:eval_busy(),
-            {reply, {error, Err, <<>>, []}, FullState}
-    end;
-handle_call({eval, _Expression} = Req, From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
-    %% Already evaluating — a joined session queues it (BT-5768), else reject.
-    case enqueue_if_joined({call, Req, From}) of
-        queued ->
-            {noreply, FullState};
-        refused ->
-            Err = beamtalk_repl_errors:eval_busy(),
-            {reply, {error, Err, <<>>, []}, FullState}
+handle_call({eval_trace, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
+    Err = beamtalk_repl_errors:eval_busy(),
+    {reply, {error, Err, <<>>, []}, FullState};
+handle_call({eval, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
+    %% Already evaluating — reject concurrent eval. Only the streaming path
+    %% queues on a joined session (BT-5768): a synchronous caller's 30 s timeout
+    %% would otherwise have to cover every eval ahead of it.
+    Err = beamtalk_repl_errors:eval_busy(),
+    {reply, {error, Err, <<>>, []}, FullState};
+handle_call({interrupt, undefined}, From, FullState) ->
+    handle_call(interrupt, From, FullState);
+handle_call({interrupt, TargetId}, From, {SessionId, State, Worker} = FullState) ->
+    case lifecycle() of
+        #{joined := true} when Worker =/= undefined ->
+            case get(?RUNNING_ID_KEY) of
+                TargetId ->
+                    handle_call(interrupt, From, FullState);
+                _ ->
+                    drop_queued(TargetId),
+                    {reply, ok, {SessionId, State, Worker}}
+            end;
+        _ ->
+            handle_call(interrupt, From, FullState)
     end;
 handle_call(interrupt, _From, {SessionId, State, {WorkerPid, MonRef, EvalFrom}}) ->
     %% Kill the worker process and reply to the waiting eval caller
@@ -657,7 +680,7 @@ handle_call(get_session_meta, _From, {SessionId, State, Worker}) ->
     %% Answered in any worker state (same non-blocking discipline as
     %% get_session_id) so enumeration never stalls on a mid-eval shell.
     Meta = beamtalk_repl_state:get_client_meta(State),
-    {reply, {ok, SessionId, Meta#{connections => connection_count()}}, {SessionId, State, Worker}};
+    {reply, {ok, SessionId, Meta}, {SessionId, State, Worker}};
 handle_call(lifecycle_state, _From, {SessionId, State, Worker}) ->
     {reply, current_lifecycle_state(Worker), {SessionId, State, Worker}};
 handle_call(clear_bindings, _From, {SessionId, State, Worker}) ->
@@ -745,6 +768,7 @@ handle_call(_Request, _From, State) ->
 
 -doc "Async eval with streaming subscriber".
 handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undefined}) ->
+    put(?RUNNING_ID_KEY, maps:get(msg_id, Opts, undefined)),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     Trace = maps:get(trace, Opts, false) =:= true,
@@ -787,6 +811,7 @@ handle_cast(
     %% of compiling an expression, returning the same `eval_result()` shape so the
     %% existing {eval_result, …} handling (including the connected `Program exit:`
     %% / {script_exit, …} branch) applies unchanged.
+    put(?RUNNING_ID_KEY, undefined),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
@@ -1105,22 +1130,33 @@ drain_queue({_SessionId, _State, undefined} = FullState) ->
             end
     end.
 
-run_queued({call, Msg, From}, FullState) ->
-    case handle_call(Msg, From, FullState) of
-        {noreply, FS} ->
-            FS;
-        {reply, Reply, FS} ->
-            gen_server:reply(From, Reply),
-            FS
-    end;
 run_queued({cast, Msg}, FullState) ->
     {noreply, FS} = handle_cast(Msg, FullState),
     FS.
 
 %% A queued eval whose shell has since disconnected has nobody to answer: skip it.
-caller_alive({call, _Msg, {Pid, _Tag}}) -> is_process_alive(Pid);
 caller_alive({cast, {eval_async, _Expr, Subscriber, _Opts}}) -> is_process_alive(Subscriber);
 caller_alive({cast, {dispatch_async, _C, _S, _A, Subscriber}}) -> is_process_alive(Subscriber).
+
+%% Drop the queued streaming eval with protocol message id `TargetId` and answer it
+%% `interrupted`; a no-op when it is not queued (it already ran, or never was).
+-spec drop_queued(binary()) -> ok.
+drop_queued(TargetId) ->
+    {Hit, Keep} = lists:partition(
+        fun
+            ({cast, {eval_async, _E, _Sub, Opts}}) ->
+                maps:get(msg_id, Opts, undefined) =:= TargetId;
+            (_) ->
+                false
+        end,
+        queue:to_list(queue_get())
+    ),
+    put(?QUEUE_KEY, queue:from_list(Keep)),
+    Err = beamtalk_error:with_message(beamtalk_error:new(interrupted, 'REPL'), <<"Interrupted">>),
+    lists:foreach(
+        fun({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []} end,
+        Hit
+    ).
 
 %% The session is ending with requests still queued: tell each caller instead of
 %% leaving it waiting for a reply that cannot come.
@@ -1129,7 +1165,6 @@ fail_queue() ->
     Err = beamtalk_repl_errors:session_down(<<"The session ended; reconnect.">>),
     lists:foreach(
         fun
-            ({call, _Msg, From}) -> gen_server:reply(From, {error, Err, <<>>, []});
             ({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []};
             ({cast, {dispatch_async, _C, _S, _A, Sub}}) -> Sub ! {eval_error, Err, <<>>, []}
         end,

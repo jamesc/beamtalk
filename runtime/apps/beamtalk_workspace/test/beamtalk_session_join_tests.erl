@@ -26,6 +26,8 @@ join_test_() ->
         fun busy_unjoined_session_refuses_second_eval/1,
         fun joined_session_queues_evals_in_arrival_order/1,
         fun queued_eval_of_a_departed_shell_is_skipped/1,
+        fun interrupt_of_queued_eval_leaves_running_eval_alone/1,
+        fun interrupt_of_running_eval_starts_the_next_queued/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
         fun join_to_stopped_session_answers_gone/1,
@@ -219,6 +221,12 @@ recv(Who) ->
     after 15000 -> timeout
     end.
 
+recv_within(Who, Ms) ->
+    receive
+        {Who, Tag, V} -> {Who, Tag, V}
+    after Ms -> timeout
+    end.
+
 queue_len(S) ->
     %% The queue lives in the shell's process dictionary.
     {dictionary, Dict} = erlang:process_info(S, dictionary),
@@ -306,15 +314,18 @@ sessions_op_reports_connections(_) ->
     end}.
 
 session_meta_reports_connections(_) ->
-    {"get_session_meta carries the live count; Session info reads it live", fun() ->
+    {"Session info reads the live count; the stored meta carries none", fun() ->
         S = new_session(<<"j-13">>),
         A = new_client(),
         ok = beamtalk_repl_shell:attach(S, A),
         {ok, <<"j-13">>, Meta1} = beamtalk_repl_shell:get_session_meta(S),
-        ?assertEqual(1, maps:get(connections, Meta1)),
+        %% Not copied into the minted Session value: that would break value
+        %% equality and go stale.
+        ?assertNot(maps:is_key(connections, Meta1)),
         Session = #{
             ?BT_CLASS_TAG_KEY => 'Session', id => <<"j-13">>, pid => S, meta => Meta1
         },
+        ?assertEqual(1, maps:get(connections, beamtalk_session_primitives:info(Session))),
         B = new_client(),
         {ok, 2} = beamtalk_repl_shell:join(S, B),
         Info = beamtalk_session_primitives:info(Session),
@@ -323,6 +334,52 @@ session_meta_reports_connections(_) ->
         disconnect(A),
         disconnect(B)
     end}.
+
+%% Two joined shells; A's slow eval is running and B's is queued behind it.
+two_shells_one_running_one_queued(Id) ->
+    S = new_session(Id),
+    A = new_client(),
+    B = new_client(),
+    ok = beamtalk_repl_shell:attach(S, A),
+    {ok, 2} = beamtalk_repl_shell:join(S, B),
+    Me = self(),
+    SubA = spawn(fun() -> sub(Me, a) end),
+    SubB = spawn(fun() -> sub(Me, b) end),
+    ok = beamtalk_repl_shell:eval_async(
+        S, "Timer sleep: 30000. 1", SubA, #{msg_id => <<"a1">>}
+    ),
+    beamtalk_test_wait:until(fun() ->
+        {_, _, Worker} = sys:get_state(S),
+        Worker =/= undefined
+    end),
+    ok = beamtalk_repl_shell:eval_async(S, "2", SubB, #{msg_id => <<"b1">>}),
+    beamtalk_test_wait:until(fun() -> queue_len(S) =:= 1 end),
+    {S, A, B}.
+
+interrupt_of_queued_eval_leaves_running_eval_alone(_) ->
+    {"B interrupting its own queued eval does not touch A's running one",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-14">>),
+            {_, _, {WPid, _, _}} = sys:get_state(S),
+            ok = beamtalk_repl_shell:interrupt(S, <<"b1">>),
+            ?assertMatch({b, error, #beamtalk_error{kind = interrupted}}, recv(b)),
+            ?assertEqual(0, queue_len(S)),
+            ?assert(is_process_alive(WPid)),
+            ?assertEqual(timeout, recv_within(a, 200)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+interrupt_of_running_eval_starts_the_next_queued(_) ->
+    {"interrupting A's running eval answers A and then runs B's queued one",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-15">>),
+            ok = beamtalk_repl_shell:interrupt(S, <<"a1">>),
+            ?assertMatch({a, error, #beamtalk_error{kind = interrupted}}, recv(a)),
+            ?assertEqual({b, ok, 2}, recv(b)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
 
 join_error_is_structured_and_names_the_id(_) ->
     {"unknown / ended / malformed ids give structured errors naming the id", fun() ->

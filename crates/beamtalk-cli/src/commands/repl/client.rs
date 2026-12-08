@@ -309,8 +309,9 @@ impl ReplClient {
                 {
                     // Timeout — check if interrupted
                     if interrupted.swap(false, Ordering::SeqCst) {
-                        // Send interrupt on a separate connection
-                        self.send_interrupt();
+                        // Send interrupt on a separate connection, naming this
+                        // eval so a joined session cancels only ours (BT-5768).
+                        self.send_interrupt(request.get("id").and_then(|v| v.as_str()));
                         // Continue waiting for the eval response (which should now be an error)
                     }
                 }
@@ -365,21 +366,19 @@ impl ReplClient {
     /// caller instead of swallowing them (best-effort is fine for Ctrl-C, but
     /// the user typing `:interrupt` deserves feedback).
     pub(crate) fn interrupt(&self) -> Result<()> {
-        let interrupt_req = match self.session_id {
-            Some(ref session) => RequestBuilder::interrupt_with_session(session),
-            None => RequestBuilder::interrupt(),
-        };
+        let interrupt_req = self.interrupt_request(None);
         match ProtocolClient::connect_with_resume(
             &self.host,
             self.port,
             &self.cookie,
             Some(Duration::from_secs(5)),
-            self.session_id.as_deref(),
+            None,
         ) {
             Ok(mut int_client) => {
                 int_client
                     .send_request::<serde_json::Value>(&interrupt_req)
                     .map_err(|e| miette!("Failed to send interrupt: {e}"))?;
+                let _ = int_client.send_raw(&RequestBuilder::close());
                 Ok(())
             }
             Err(e) => Err(miette!("Failed to send interrupt: {e}")),
@@ -387,20 +386,32 @@ impl ReplClient {
     }
 
     /// Send an interrupt request on a separate WebSocket connection.
-    fn send_interrupt(&self) {
-        let interrupt_req = match self.session_id {
-            Some(ref session) => RequestBuilder::interrupt_with_session(session),
-            None => RequestBuilder::interrupt(),
-        };
+    ///
+    /// `target` is the message id of the eval to cancel (BT-5768). The probe
+    /// connection is not resumed into the session: on a joined session that
+    /// would count it as a connection and announce its departure to the other
+    /// shells. It gets a session of its own and closes it after the interrupt.
+    fn send_interrupt(&self, target: Option<&str>) {
+        let interrupt_req = self.interrupt_request(target);
         // Open a new connection and send interrupt — best effort
         if let Ok(mut interrupt_client) = ProtocolClient::connect_with_resume(
             &self.host,
             self.port,
             &self.cookie,
             Some(Duration::from_secs(2)),
-            self.session_id.as_deref(),
+            None,
         ) {
             let _ = interrupt_client.send_request::<serde_json::Value>(&interrupt_req);
+            let _ = interrupt_client.send_raw(&RequestBuilder::close());
+        }
+    }
+
+    /// The `interrupt` request for this client's session, naming `target`.
+    fn interrupt_request(&self, target: Option<&str>) -> serde_json::Value {
+        match (self.session_id.as_deref(), target) {
+            (Some(session), Some(target)) => RequestBuilder::interrupt_eval(session, target),
+            (Some(session), None) => RequestBuilder::interrupt_with_session(session),
+            (None, _) => RequestBuilder::interrupt(),
         }
     }
 

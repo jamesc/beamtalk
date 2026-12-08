@@ -149,7 +149,7 @@ join_error(Kind, Id) ->
         end,
     beamtalk_error:with_details(
         beamtalk_repl_errors:make(Kind, 'REPL', Message, Hint),
-        #{session => printable_id(Id)}
+        #{session => beamtalk_session_table:printable_id(Id)}
     ).
 
 %% The one-line text a client prints: message, the id, then the hint.
@@ -164,15 +164,6 @@ join_error_text(#beamtalk_error{
             _ -> <<>>
         end,
     iolist_to_binary([Message, <<": '">>, Id, <<"'. ">>, HintText]).
-
--spec printable_id(term()) -> binary().
-printable_id(Id) when is_binary(Id) ->
-    case unicode:characters_to_binary(Id) of
-        Bin when is_binary(Bin) -> string:slice(Bin, 0, 128);
-        _ -> <<>>
-    end;
-printable_id(_) ->
-    <<>>.
 
 -spec session_not_found_error(binary()) -> #beamtalk_error{}.
 session_not_found_error(SessionId) ->

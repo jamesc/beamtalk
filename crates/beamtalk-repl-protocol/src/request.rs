@@ -313,6 +313,17 @@ impl RequestBuilder {
         req
     }
 
+    /// Build an `interrupt` request for the eval with message id `target` in
+    /// session `session` (BT-5768). On a session other shells have joined, only
+    /// that eval is cancelled: the running one is killed, a queued one is
+    /// dropped, and another shell's eval is left alone.
+    #[must_use]
+    pub fn interrupt_eval(session: &str, target: &str) -> serde_json::Value {
+        let mut req = Self::interrupt_with_session(session);
+        req["target"] = serde_json::Value::String(target.to_owned());
+        req
+    }
+
     // --- Module operations ---
 
     /// Build an `unload` request.
@@ -992,6 +1003,14 @@ mod tests {
     }
 
     #[test]
+    fn interrupt_eval_names_the_target_eval() {
+        let req = RequestBuilder::interrupt_eval("sess-42", "msg-7");
+        assert_eq!(req["op"], "interrupt");
+        assert_eq!(req["session"], "sess-42");
+        assert_eq!(req["target"], "msg-7");
+    }
+
+    #[test]
     fn save_method_sends_values_not_source() {
         let body = "\"he said {x}\" \\ ^1";
         let req = RequestBuilder::save_method("Counter", "at:put:", body);
@@ -1407,6 +1426,7 @@ mod tests {
             RequestBuilder::kill("a"),
             RequestBuilder::interrupt(),
             RequestBuilder::interrupt_with_session("s"),
+            RequestBuilder::interrupt_eval("s", "msg-1"),
             RequestBuilder::unload("m"),
             RequestBuilder::save_method("C", "s", "1"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),

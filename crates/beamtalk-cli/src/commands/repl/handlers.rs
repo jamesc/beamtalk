@@ -595,10 +595,6 @@ fn handle_raw_mfa(arg: &str, client: &mut ReplClient) {
     );
 }
 
-/// Handle `:clear` -- clear the current session's local bindings.
-///
-/// ADR 0081 Phase 6: the `clear` op was removed; this evaluates
-/// `Session current clear`.
 /// Usage line for `:join`.
 const JOIN_USAGE: &str = "Usage: :join <session-id>  (ids: `beamtalk workspace status`)";
 
@@ -618,6 +614,10 @@ fn handle_join(id: &str, client: &mut ReplClient) {
     }
 }
 
+/// Handle `:clear` -- clear the current session's local bindings.
+///
+/// ADR 0081 Phase 6: the `clear` op was removed; this evaluates
+/// `Session current clear`.
 fn handle_clear(client: &mut ReplClient) {
     match client.clear_bindings() {
         Ok(response) if response.is_error() => {

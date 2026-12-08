@@ -113,7 +113,7 @@ handle_term(<<"kill">>, Params, _Msg, _SessionPid) ->
                     {status, ok}
             end
     end;
-handle_term(<<"interrupt">>, _Params, Msg, SessionPid) ->
+handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
     %% Interrupt a running evaluation.
     %% Session is stripped from Params by the protocol decoder — use get_session(Msg).
     TargetPid =
@@ -133,7 +133,14 @@ handle_term(<<"interrupt">>, _Params, Msg, SessionPid) ->
                 end
         end,
     try
-        ok = beamtalk_repl_shell:interrupt(TargetPid),
+        %% BT-5768: `target` names the eval (its protocol message id) the interrupt is
+        %% for, so on a joined session it never reaches another shell's eval.
+        TargetId =
+            case maps:get(<<"target">>, Params, undefined) of
+                Id when is_binary(Id) -> Id;
+                _ -> undefined
+            end,
+        ok = beamtalk_repl_shell:interrupt(TargetPid, TargetId),
         {status, ok}
     catch
         exit:{Reason, _} when Reason =:= noproc; Reason =:= normal; Reason =:= shutdown ->

@@ -94,7 +94,7 @@ case nothing is sent to `Subscriber`.
 """.
 -spec handle_async(binary(), map(), beamtalk_repl_protocol:protocol_msg(), pid(), pid()) ->
     ok | {error, #beamtalk_error{}}.
-handle_async(<<"eval">>, Params, _Msg, SessionPid, Subscriber) ->
+handle_async(<<"eval">>, Params, Msg, SessionPid, Subscriber) ->
     case validate(Params) of
         {error, Err} ->
             {error, Err};
@@ -103,7 +103,9 @@ handle_async(<<"eval">>, Params, _Msg, SessionPid, Subscriber) ->
             %% subscriber would wait forever, so refuse up front.
             case shell_running(SessionPid) of
                 true ->
-                    beamtalk_repl_shell:eval_async(SessionPid, Code, Subscriber, #{trace => Trace});
+                    beamtalk_repl_shell:eval_async(SessionPid, Code, Subscriber, #{
+                        trace => Trace, msg_id => beamtalk_repl_protocol:get_id(Msg)
+                    });
                 false ->
                     {error,
                         beamtalk_repl_errors:session_down(

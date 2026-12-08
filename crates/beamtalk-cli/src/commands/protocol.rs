@@ -381,6 +381,9 @@ impl ProtocolClient {
         // session: refuse that rather than leave the user in a session that
         // shares nothing with the one they named.
         if join && resume != self.session_id.as_deref() {
+            // Close the fresh session that node made, so it is not left
+            // resumable until the idle bound.
+            let _ = self.send_raw(&RequestBuilder::close());
             return Err(miette!(
                 "The workspace did not join session '{}': it may be running an older beamtalk. \
                  Restart it with `beamtalk workspace stop`.",
