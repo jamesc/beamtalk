@@ -36,6 +36,10 @@ lock_test_() ->
         fun queued_exclusive_is_not_starved_by_new_readers/1,
         fun reader_may_reenter_while_exclusive_waits/1,
         fun dead_waiter_does_not_refuse_new_readers/1,
+        fun shared_holder_cannot_take_further_locks/1,
+        fun shared_holder_may_reenter_its_shared_key/1,
+        fun queued_without_server_is_empty/1,
+        fun queued_survives_server_stopping/1,
         fun discovered_widens_until_stable/1,
         fun discovered_payload_is_from_under_the_lock/1,
         fun held_is_cleared_after/1
@@ -482,15 +486,15 @@ is_comment(_) -> false.
 reader_down_before_holder_down_keeps_server_alive(Server) ->
     fun() ->
         Self = self(),
+        %% The public API refuses this nesting (BT-5896), so reach the state
+        %% with raw server calls: the server must still survive it.
         Pid = spawn(fun() ->
-            beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() ->
-                beamtalk_workspace_class_lock:with_class(<<"S">>, fun() ->
-                    Self ! {holding, self()},
-                    receive
-                        release -> ok
-                    end
-                end)
-            end)
+            ok = gen_server:call(beamtalk_workspace_class_lock, {try_acquire_shared, <<"S">>}),
+            ok = gen_server:call(beamtalk_workspace_class_lock, {acquire, <<"S">>}),
+            Self ! {holding, self()},
+            receive
+                release -> ok
+            end
         end),
         receive
             {holding, Pid} -> ok
@@ -585,6 +589,94 @@ dead_waiter_does_not_refuse_new_readers(_) ->
             beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() -> ran end)
         ),
         exit(H, kill)
+    end.
+
+%% BT-5896: a shared holder that takes another lock gets a structured error
+%% (not a possible deadlock) from every entry point, and its holds are released.
+shared_holder_cannot_take_further_locks(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() ->
+            Err = fun(Fun) ->
+                try
+                    Fun(),
+                    none
+                catch
+                    error:E -> E
+                end
+            end,
+            ?assertEqual(
+                {class_lock_shared_holder, [<<"X">>], [<<"S">>]},
+                Err(fun() -> beamtalk_workspace_class_lock:with_class(<<"X">>, fun() -> ok end) end)
+            ),
+            ?assertEqual(
+                {class_lock_shared_holder, [<<"X">>], [<<"S">>]},
+                Err(fun() ->
+                    beamtalk_workspace_class_lock:with_available([<<"X">>], fun() -> ok end)
+                end)
+            ),
+            ?assertEqual(
+                {class_lock_shared_holder, [<<"X">>], [<<"S">>]},
+                Err(fun() -> beamtalk_workspace_class_lock:with_free([<<"X">>], fun() -> ok end) end)
+            ),
+            ?assertEqual(
+                {class_lock_shared_holder, [<<"T">>], [<<"S">>]},
+                Err(fun() ->
+                    beamtalk_workspace_class_lock:with_free([], [<<"T">>], fun() -> ok end)
+                end)
+            )
+        end),
+        %% Nothing leaked: the process may take locks again and the key is free.
+        ?assertEqual(ok, beamtalk_workspace_class_lock:with_class(<<"X">>, fun() -> ok end)),
+        ?assertEqual(ok, beamtalk_workspace_class_lock:with_free([<<"S">>], fun() -> ok end))
+    end.
+
+%% Re-entering a key already held shared is still allowed, and the outer hold
+%% stays registered afterwards.
+shared_holder_may_reenter_its_shared_key(_) ->
+    fun() ->
+        beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() ->
+            ?assertEqual(
+                ran,
+                beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() -> ran end)
+            ),
+            ?assertError(
+                {class_lock_shared_holder, [<<"X">>], [<<"S">>]},
+                beamtalk_workspace_class_lock:with_class(<<"X">>, fun() -> ok end)
+            )
+        end)
+    end.
+
+%% BT-5896: `queued/1` answers `[]` with no server, and when the server stops
+%% during the call (it used to exit `noproc`).
+queued_without_server_is_empty(Pid) ->
+    fun() ->
+        beamtalk_test_proc:stop(Pid),
+        ?assertEqual([], beamtalk_workspace_class_lock:queued(<<"S">>))
+    end.
+
+queued_survives_server_stopping(Pid) ->
+    fun() ->
+        Self = self(),
+        Poller = spawn(fun() ->
+            Loop = fun Loop(N) ->
+                _ = beamtalk_workspace_class_lock:queued(<<"S">>),
+                case N of
+                    0 -> Self ! {polled, self()};
+                    _ -> Loop(N - 1)
+                end
+            end,
+            try
+                Loop(20000)
+            catch
+                Class:Reason -> Self ! {poll_crashed, Class, Reason}
+            end
+        end),
+        beamtalk_test_proc:stop(Pid),
+        receive
+            {polled, Poller} -> ok;
+            {poll_crashed, C, R} -> error({queued_crashed, C, R})
+        after 20000 -> error(poller_timeout)
+        end
     end.
 
 %% The server learns of a killed holder from its monitor, asynchronously: poll.

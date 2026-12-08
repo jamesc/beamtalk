@@ -64,8 +64,12 @@ registration holds its superclass this way, so sibling registrations share it.
 A shared hold excludes an exclusive one both ways. New shared holds are refused
 while an exclusive request is queued (unless the process already reads the
 key), and an exclusive take waits for the shared holders to leave. Shared keys
-are not in `held/0`, so a shared holder must not take further locks; a lone
-reader that takes the key exclusively is granted it ahead of queued waiters.
+are not in `held/0`, so the lock-order check cannot see them. A shared holder
+therefore must not take further locks, and this is enforced: `with_classes/2`,
+`with_available/2` and `with_free/3` raise `{class_lock_shared_holder, NewKeys,
+SharedKeys}` instead of waiting or taking a key (re-entering a key it already
+holds shared is allowed). A lone reader that takes the key exclusively is
+granted it ahead of queued waiters.
 
 A restart of this server forgets every lock, so an edit that starts then may
 overlap one still in flight (the holder's release just logs).
@@ -123,6 +127,7 @@ all sort after every key the caller holds, else this raises
 with_classes(ClassNames, Fun) ->
     Held = held(),
     ToTake = [K || K <- keys(ClassNames), not lists:member(K, Held)],
+    ok = check_no_shared_holder(ToTake),
     case in_order(ToTake, Held) of
         true -> run_holding(ToTake, Fun);
         false -> erlang:error({class_lock_order, ToTake, Held})
@@ -146,6 +151,7 @@ with_available(ClassNames, Fun) ->
         undefined ->
             Fun();
         _ ->
+            ok = check_no_shared_holder(Missing),
             Tried = [K || {K, exclusive} <- try_acquire_all([{K, exclusive} || K <- Early], [])],
             mark_held(Tried),
             try
@@ -179,8 +185,9 @@ holds its key exclusively) still runs wholly before or after the registration.
 A key named in both lists is taken exclusively. A shared holder must not take
 further locks (it is not in `held/0`, so the lock-order check does not see it,
 and two shared holders upgrading the same key would wait for each other); the
-registration `Fun` takes none. A key the caller already holds
-exclusively is kept (it covers a shared request).
+registration `Fun` takes none. Taking one raises `{class_lock_shared_holder,
+NewKeys, SharedKeys}`, except re-entering a key already held shared. A key the
+caller already holds exclusively is kept (it covers a shared request).
 """.
 -spec with_free(
     [binary() | atom() | string()], [binary() | atom() | string()], fun(() -> T)
@@ -199,13 +206,20 @@ with_free(ClassNames, SharedNames, Fun) ->
         undefined ->
             Fun();
         _ ->
+            SharedHeld = held_shared(),
+            ok = check_no_shared_holder(
+                Exclusive ++ [K || K <- Shared, not lists:member(K, SharedHeld)]
+            ),
             Tried = try_acquire_all(Wanted, []),
             ExclusiveTaken = [K || {K, exclusive} <- Tried],
+            SharedTaken = [K || {K, shared} <- Tried],
             mark_held(ExclusiveTaken),
+            mark_shared(SharedTaken),
             try
                 Fun()
             after
                 unmark_held(ExclusiveTaken),
+                unmark_shared(SharedTaken),
                 lists:foreach(fun release/1, Tried)
             end
     end.
@@ -267,14 +281,16 @@ not read the server's state by position.
 """.
 -spec queued(binary() | atom() | string()) -> [pid()].
 queued(ClassName) ->
-    case whereis(?MODULE) of
-        undefined ->
-            [];
-        _ ->
-            case maps:find(key(ClassName), sys:get_state(?MODULE)) of
+    %% The server may stop between any check and the call: `[]` is the answer
+    %% whenever it is not running, so catch the exit instead of guarding.
+    try sys:get_state(?MODULE) of
+        Locks ->
+            case maps:find(key(ClassName), Locks) of
                 {ok, #lock{waiters = W}} -> [Pid || {_From, Pid} <- queue:to_list(W)];
                 error -> []
             end
+    catch
+        exit:_ -> []
     end.
 
 -doc "The class keys the calling process holds, sorted.".
@@ -386,6 +402,7 @@ handle_info(_Info, Locks) ->
 %%% Internal
 
 -define(HELD_KEY, '$beamtalk_class_locks').
+-define(SHARED_KEY, '$beamtalk_class_locks_shared').
 
 -spec discover_loop(
     [binary()], fun(() -> {[binary() | atom()], P}), fun(([binary()], P) -> T)
@@ -444,6 +461,62 @@ held_map() ->
 mark_held(Keys) ->
     erlang:put(?HELD_KEY, maps:merge(held_map(), maps:from_keys(Keys, true))),
     ok.
+
+%% The keys the calling process holds shared, with their re-entry depth.
+-spec held_shared() -> [binary()].
+held_shared() ->
+    case erlang:get(?SHARED_KEY) of
+        undefined -> [];
+        Map -> lists:sort(maps:keys(Map))
+    end.
+
+-spec mark_shared([binary()]) -> ok.
+mark_shared(Keys) ->
+    Map =
+        case erlang:get(?SHARED_KEY) of
+            undefined -> #{};
+            M -> M
+        end,
+    erlang:put(
+        ?SHARED_KEY,
+        lists:foldl(fun(K, Acc) -> Acc#{K => maps:get(K, Acc, 0) + 1} end, Map, Keys)
+    ),
+    ok.
+
+-spec unmark_shared([binary()]) -> ok.
+unmark_shared(Keys) ->
+    Map =
+        case erlang:get(?SHARED_KEY) of
+            undefined -> #{};
+            M -> M
+        end,
+    Rest = lists:foldl(
+        fun(K, Acc) ->
+            case Acc of
+                #{K := N} when N > 1 -> Acc#{K := N - 1};
+                _ -> maps:remove(K, Acc)
+            end
+        end,
+        Map,
+        Keys
+    ),
+    case map_size(Rest) of
+        0 -> erlang:erase(?SHARED_KEY);
+        _ -> erlang:put(?SHARED_KEY, Rest)
+    end,
+    ok.
+
+%% A process holding a key shared may not take another lock: its shared key is
+%% not in `held/0`, so neither the order check nor the busy fallback sees it,
+%% and a nested take can deadlock against an exclusive waiter on that key.
+-spec check_no_shared_holder([binary()]) -> ok.
+check_no_shared_holder([]) ->
+    ok;
+check_no_shared_holder(NewKeys) ->
+    case held_shared() of
+        [] -> ok;
+        Shared -> erlang:error({class_lock_shared_holder, NewKeys, Shared})
+    end.
 
 -spec unmark_held([binary()]) -> ok.
 unmark_held(Keys) ->
