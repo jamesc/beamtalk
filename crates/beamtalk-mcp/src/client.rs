@@ -143,6 +143,9 @@ impl std::fmt::Debug for ReplClient {
     }
 }
 
+/// Upper bound on [`ReplClient::close_session`] (BT-5884).
+const CLOSE_SESSION_TIMEOUT: Duration = Duration::from_secs(2);
+
 impl Drop for ReplClient {
     fn drop(&mut self) {
         if let Ok(abort) = self.keepalive_abort.lock() {
@@ -232,6 +235,41 @@ impl ReplClient {
         // Send the close frame and wait for the server's response, but
         // give up after 2 seconds — the BEAM node may never reply.
         let _ = tokio::time::timeout(Duration::from_secs(2), inner.ws.close(None)).await;
+    }
+
+    /// End this client's session on the workspace (`close`), then close the
+    /// socket (BT-5884).
+    ///
+    /// Without it a closed MCP connection leaves its session resumable until
+    /// the workspace's idle bound (hours by default), so every `beamtalk-mcp`
+    /// run adds a row to `Workspace sessions`. Best effort and bounded: it
+    /// uses the current connection only (no reconnect, no retry: a dead
+    /// connection is reaped by the node anyway) and gives up after
+    /// [`CLOSE_SESSION_TIMEOUT`] so a wedged node cannot keep the process
+    /// from exiting.
+    pub async fn close_session(&self) {
+        let _ = tokio::time::timeout(CLOSE_SESSION_TIMEOUT, async {
+            let mut inner = self.inner.lock().await;
+            let Ok(text) = serde_json::to_string(&RequestBuilder::close()) else {
+                return;
+            };
+            if inner.ws.send(Message::Text(text.into())).await.is_err() {
+                return;
+            }
+            // Wait for the reply (skipping push frames) so the node has run
+            // `close` before we hang up.
+            while let Ok(reply) =
+                read_text_message_with_timeout(&mut inner.ws, CLOSE_SESSION_TIMEOUT).await
+            {
+                let is_reply = serde_json::from_str::<serde_json::Value>(&reply)
+                    .is_ok_and(|v| v.get("status").is_some());
+                if is_reply {
+                    break;
+                }
+            }
+            let _ = inner.ws.close(None).await;
+        })
+        .await;
     }
 
     /// Reconnect the underlying WebSocket, attempting to resume the session
@@ -1563,6 +1601,33 @@ mod tests {
         assert!(!resp.is_error(), "eval should succeed");
         assert_eq!(resp.value_string(), "5");
         client.close().await;
+        Ok(())
+    }
+
+    /// BT-5884: `close_session` removes the session from the workspace, so
+    /// opening and closing clients does not grow `Workspace sessions`.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_close_session_unregisters_session() -> Result<(), Box<dyn std::error::Error>> {
+        async fn sessions(observer: &ReplClient) -> i64 {
+            let resp = observer.eval("Workspace sessions size").await.unwrap();
+            resp.value_string().parse().expect("integer session count")
+        }
+        let (port, cookie) = test_port_and_cookie()?;
+        let observer = ReplClient::connect(port, &cookie, None).await?;
+        let before = sessions(&observer).await;
+        for _ in 0..5 {
+            let client = ReplClient::connect(port, &cookie, None).await?;
+            let resp = client.eval("1 + 1").await.unwrap();
+            assert_eq!(resp.value_string(), "2");
+            client.close_session().await;
+        }
+        assert_eq!(
+            sessions(&observer).await,
+            before,
+            "closed clients must not stay registered"
+        );
+        observer.close().await;
         Ok(())
     }
 
