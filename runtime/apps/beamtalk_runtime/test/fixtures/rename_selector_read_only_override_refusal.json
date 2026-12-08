@@ -1,0 +1,1 @@
+{"template": "Cannot rename #{old} on {class}: {override} overrides it in the standard library or a dependency, which cannot be edited."}
