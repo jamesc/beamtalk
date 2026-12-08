@@ -156,8 +156,12 @@ session shell stops.
 `eval_trace/2`): the successful terminal is then
 `{eval_trace_done, Steps, Output, Warnings}` instead of `{eval_done, …}`; the
 error and `Program exit:` terminals are unchanged.
+
+`msg_id` (BT-5768) is the protocol message id of the request; an `interrupt`
+names it (`interrupt/2`) to cancel this eval and no other shell's.
 """.
--spec eval_async(pid(), string(), pid(), #{trace => boolean()}) -> ok.
+-spec eval_async(pid(), string(), pid(), #{trace => boolean(), msg_id => binary() | undefined}) ->
+    ok.
 eval_async(SessionPid, Expression, Subscriber, Opts) ->
     gen_server:cast(SessionPid, {eval_async, Expression, Subscriber, Opts}).
 
