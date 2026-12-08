@@ -24,12 +24,12 @@ xref/registry state.
 - `rename_selector_cross_hierarchy_test_`: an UNRELATED class (no
   inheritance relation) self-sending the same selector name lands in
   `candidate_sites`, never `sites`.
-- `rename_selector_override_shadowing_test_`: a subclass overriding the
-  renamed selector, with a further subclass sending `self` to it — EVERY
-  self/super site for that selector, INCLUDING ones owned by the target
-  class itself, lands in `candidate_sites`; only the definition itself is
-  still renamed (ADR 0114 § ChangeLog schema: "sites[0] is always the
-  definition site").
+- `rename_selector_override_family_test_`: a subclass overriding the
+  renamed selector, with a further subclass sending `self` to it — the
+  whole override family is renamed and every self send in the subclass tree
+  is confirmed (BT-5888).
+- `rename_selector_read_only_override_test_`: an override in a dependency
+  class refuses the whole rename, changing nothing.
 - `rename_selector_collision_test_`: `NewSelector` already locally defined
   raises with the ADR's exact hint text.
 - `rename_selector_if_absent_test_`: the `ifAbsent:` escape hatch runs its
@@ -440,12 +440,12 @@ rename_selector_cross_hierarchy(_Fixture) ->
     ].
 
 %%====================================================================
-%% Intra-hierarchy override-shadowing: a subclass overrides the renamed
-%% selector; a further subclass sends `self` to it. EVERY self/super site
-%% for that selector — including ones owned by the renamed class itself —
-%% must land in candidate_sites, not just sites downstream of the override.
-%% Only the definition itself is still renamed (ChangeLog schema:
-%% "sites[0] is always the definition site").
+%% Override family (ADR 0114 § "The whole override family is renamed
+%% together", BT-5888): a subclass overrides the renamed selector and a
+%% further subclass sends `self` to it. The definition AND the override are
+%% renamed, and every self send in the subclass tree is confirmed, including
+%% the one in the renamed class itself, so dispatch stays consistent. The
+%% same edits the LSP's `plan_selector_rename` makes.
 %%====================================================================
 
 override_base_source() ->
@@ -467,9 +467,8 @@ override_deep_source() ->
         "  deeper -> String => self bump"
     >>.
 
-rename_selector_override_shadowing_test_() ->
-    {setup, fun setup_override/0, fun teardown_override/1,
-        fun rename_selector_override_shadowing/1}.
+rename_selector_override_family_test_() ->
+    {setup, fun setup_override/0, fun teardown_override/1, fun rename_selector_override_family/1}.
 
 setup_override() ->
     Fixture = start_fixture("bt3279-override", [
@@ -484,58 +483,123 @@ teardown_override(Fixture) ->
     stop_classes(['Bt3279OverrideBase', 'Bt3279OverrideSub', 'Bt3279OverrideDeep']),
     stop_meta().
 
-rename_selector_override_shadowing(_Fixture) ->
+rename_selector_override_family(_Fixture) ->
     _ = beamtalk_selector_refactor:classRenameSelector(
         class_object('Bt3279OverrideBase'), bump, boost
     ),
     [Entry] = beamtalk_workspace_changelog:entries(),
-    CandidateSourceFiles = [
-        maps:get(source_file, C)
-     || C <- beamtalk_workspace_changelog:entry_candidate_sites(Entry)
-    ],
     [
-        %% The definition itself IS still renamed — sites[0] is always the
-        %% definition site, unconditionally.
+        %% The definition and the self send in `increment` are renamed...
         ?_assertEqual(
             <<
                 "Value subclass: Bt3279OverrideBase\n"
                 "  boost -> String => \"bumped\"\n"
-                "  increment -> String => self bump"
+                "  increment -> String => self boost"
             >>,
             tracked_source(<<"Bt3279OverrideBase">>)
         ),
-        %% ...but its OWN self-send inside `increment` is NOT rewritten —
-        %% override-freedom fails for the WHOLE selector, so even a site
-        %% owned by the renamed class itself is a candidate, never confirmed.
-        ?_assert(
-            lists:any(
-                fun(F) -> binary:match(F, <<"bt3279_override_base">>) =/= nomatch end,
-                CandidateSourceFiles
-            )
-        ),
-        %% The override itself is untouched (still named `bump`).
+        %% ...and so is the override, which stays attached to the selector.
         ?_assertEqual(
             <<
                 "Bt3279OverrideBase subclass: Bt3279OverrideSub\n"
-                "  bump -> String => \"overridden\""
+                "  boost -> String => \"overridden\""
             >>,
             tracked_source(<<"Bt3279OverrideSub">>)
         ),
-        %% The deep subclass's self-send is also a candidate, not rewritten.
+        %% The deep subclass's self send is confirmed and rewritten.
         ?_assertEqual(
             <<
                 "Bt3279OverrideSub subclass: Bt3279OverrideDeep\n"
-                "  deeper -> String => self bump"
+                "  deeper -> String => self boost"
             >>,
             tracked_source(<<"Bt3279OverrideDeep">>)
         ),
-        ?_assert(
-            lists:any(
-                fun(F) -> binary:match(F, <<"bt3279_override_deep">>) =/= nomatch end,
-                CandidateSourceFiles
+        %% Nothing in the tree is left as a candidate.
+        ?_assertEqual([], beamtalk_workspace_changelog:entry_candidate_sites(Entry))
+    ].
+
+%%====================================================================
+%% A read-only override (a class loaded from outside the project is a
+%% dependency) refuses the whole family rename before anything changes,
+%% with the LSP's wording.
+%%====================================================================
+
+readonly_override_base_source() ->
+    <<
+        "Value subclass: Bt5888RoBase\n"
+        "  speak -> String => \"base\"\n"
+        "  describe -> String => self speak"
+    >>.
+
+readonly_override_sub_source() ->
+    <<
+        "Bt5888RoBase subclass: Bt5888RoSub\n"
+        "  speak -> String => \"sub\""
+    >>.
+
+rename_selector_read_only_override_test_() ->
+    {setup, fun setup_read_only_override/0, fun teardown_read_only_override/1,
+        fun rename_selector_read_only_override/1}.
+
+setup_read_only_override() ->
+    Fixture = start_fixture("bt5888-readonly", [
+        {"bt5888_ro_base.bt", readonly_override_base_source()}
+    ]),
+    %% Outside the project directory, so the class classifies as a dependency.
+    DepDir = filename:join(beamtalk_test_fs:base_dir(), "bt5888-dep-" ++ beamtalk_test_unique:id()),
+    ok = filelib:ensure_path(DepDir),
+    DepPath = filename:join(DepDir, "bt5888_ro_sub.bt"),
+    ok = file:write_file(DepPath, readonly_override_sub_source()),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(DepPath, beamtalk_repl_state:new(undefined, 0)),
+    start_changelog(Fixture#{dep_dir => DepDir}).
+
+teardown_read_only_override(Fixture) ->
+    _ = file:del_dir_r(maps:get(dep_dir, Fixture)),
+    stop_changelog(Fixture),
+    stop_classes(['Bt5888RoBase', 'Bt5888RoSub']),
+    stop_meta().
+
+rename_selector_read_only_override(_Fixture) ->
+    Base = <<
+        "Value subclass: Bt5888RoBase\n"
+        "  speak -> String => \"base\"\n"
+        "  describe -> String => self speak"
+    >>,
+    %% The LSP's text: both surfaces read this template, so a change to
+    %% either wording fails the other's test.
+    Message = read_only_override_refusal(<<"speak">>, <<"Bt5888RoBase">>, <<"Bt5888RoSub">>),
+    Refused = fun() ->
+        ?assertBtErrorMessage(
+            runtime_error,
+            'Bt5888RoBase',
+            _,
+            {beamtalk_string, Message},
+            beamtalk_selector_refactor:classRenameSelector(
+                class_object('Bt5888RoBase'), speak, talk
             )
         )
+    end,
+    [
+        ?_test(Refused()),
+        %% Nothing was changed.
+        ?_assertEqual(Base, tracked_source(<<"Bt5888RoBase">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:entries())
     ].
+
+read_only_override_refusal(Old, Class, Override) ->
+    #{<<"template">> := Template} = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "rename_selector_read_only_override_refusal.json"
+    ]),
+    lists:foldl(
+        fun({Key, Value}, Acc) -> binary:replace(Acc, Key, Value) end,
+        Template,
+        [{<<"{old}">>, Old}, {<<"{class}">>, Class}, {<<"{override}">>, Override}]
+    ).
 
 %%====================================================================
 %% Collision refusal: `NewSelector` already locally defined raises with
@@ -1024,6 +1088,62 @@ rename_selector_sent_from_a_trait_method_test_() ->
                     beamtalk_repl_eval:do_eval(
                         "Bt5832TraitUser new callPing", beamtalk_repl_state:new(undefined, 0)
                     )
+                )
+            ]
+        end}.
+
+%%====================================================================
+%% BT-5888: an override that a `uses:` protocol provides has no definition in
+%% its own source, so the family rename is refused with the trait error naming
+%% that class (not the generic "could not be resolved").
+%%====================================================================
+
+setup_trait_override() ->
+    Fixture = start_fixture("bt5888-trait", [
+        {"bt5888_tr_base.bt", <<"Value subclass: Bt5888TrBase\n  ping -> Integer => 1\n">>}
+    ]),
+    ProjDir = maps:get(proj_dir, Fixture),
+    ProtoPath = filename:join(ProjDir, "bt5888_tr_pinger.bt"),
+    SubPath = filename:join(ProjDir, "bt5888_tr_sub.bt"),
+    ok = file:write_file(
+        ProtoPath, <<"Protocol define: Bt5888TrPinger\n  ping -> Integer => 2\n">>
+    ),
+    ok = file:write_file(
+        SubPath,
+        <<"Bt5888TrBase subclass: Bt5888TrSub\n  uses: Bt5888TrPinger overriding: #(#ping)\n">>
+    ),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, beamtalk_repl_state:new(undefined, 0)
+    ),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(SubPath, State1),
+    start_changelog(Fixture).
+
+rename_selector_protocol_provided_override_test_() ->
+    {setup, fun setup_trait_override/0,
+        fun(Fixture) ->
+            stop_changelog(Fixture),
+            stop_classes(['Bt5888TrBase', 'Bt5888TrSub']),
+            [
+                beamtalk_protocol_registry:unregister_protocol(M)
+             || {M, _} <- code:all_loaded(), lists:suffix("bt5888_tr_pinger", atom_to_list(M))
+            ],
+            stop_meta()
+        end,
+        fun(_Fixture) ->
+            [
+                ?_test(
+                    ?assertBtError(
+                        protocol_provided_selector,
+                        'Bt5888TrSub',
+                        ping,
+                        beamtalk_selector_refactor:classRenameSelector(
+                            class_object('Bt5888TrBase'), ping, pong
+                        )
+                    )
+                ),
+                ?_assertEqual(
+                    <<"Value subclass: Bt5888TrBase\n  ping -> Integer => 1\n">>,
+                    tracked_source(<<"Bt5888TrBase">>)
                 )
             ]
         end}.
