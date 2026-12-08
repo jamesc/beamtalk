@@ -207,7 +207,6 @@ struct ProjectScan {
     root: Utf8PathBuf,
     package: Option<String>,
     manifests: Vec<PathBuf>,
-    /// The project's own `src/` and `test/` files.
     /// The project's `src/` files (what `beamtalk build` checks).
     src_files: Vec<Utf8PathBuf>,
     /// The project's `test/` files (what `beamtalk test` checks).

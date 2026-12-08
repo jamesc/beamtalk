@@ -459,6 +459,41 @@ fn test_editor_and_build_report_the_same_text_for_a_nested_clash() {
     );
 }
 
+/// BT-5800 review: with the clashing dependency itself transitive
+/// (`app -> lib -> json -> utils`) `build` and the editor scan still print the
+/// same text, via chain and hint included.
+#[test]
+fn test_editor_and_build_report_the_same_text_for_a_three_level_clash() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    write_path_package(&root, "json", &["utils"], &[("parser.bt", body)]);
+    write_path_package(
+        &root,
+        "lib",
+        &["json"],
+        &[("lib.bt", "Object subclass: Lib\n  class run => 1\n")],
+    );
+    let app = write_path_package(
+        &root,
+        "app",
+        &["lib"],
+        &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
+    );
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("the clash must fail the build");
+    };
+    let build_msg = err.to_string().replace('\\', "/");
+    let editor = beamtalk_project::package_class_names::package_class_diagnostics(&app, None);
+    assert_eq!(editor.graph_level.len(), 1, "{:?}", editor.graph_level);
+    let message = editor.graph_level[0].message.to_string();
+    let hint = editor.graph_level[0].hint.clone().unwrap().to_string();
+    assert!(build_msg.contains(&message), "{message}\nvs\n{build_msg}");
+    assert!(build_msg.contains(&hint), "{hint}\nvs\n{build_msg}");
+}
+
 #[test]
 fn test_alias_source_file_is_package_relative_however_the_root_is_spelled() {
     let temp = TempDir::new().unwrap();

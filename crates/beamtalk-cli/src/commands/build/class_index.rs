@@ -557,6 +557,7 @@ pub(crate) fn reject_dependency_class_clashes(
     dep_name: &str,
     own_class_module_index: &HashMap<String, String>,
     prior_deps: &[crate::commands::deps::path::ResolvedDependency],
+    position: &crate::commands::deps::path::GraphPosition,
 ) -> Result<()> {
     let mut registry = dependency_registry_for(prior_deps);
     // This dependency's own classes join the registry, with the file shown as
@@ -576,8 +577,8 @@ pub(crate) fn reject_dependency_class_clashes(
                 &class,
                 dep_name,
                 &format!("{dep_name}/{file}"),
-                false,
-                Vec::new(),
+                position.is_direct,
+                position.via_chain.clone(),
             );
         }
     }
