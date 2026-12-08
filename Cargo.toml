@@ -168,7 +168,7 @@ tokio-tungstenite = "0.30"
 # spawn.rs's tests (BT-3046) to verify the winjob JobHandle kill-on-close
 # actually reaps a spawned .bat's grandchild process, not just the immediate
 # cmd.exe wrapper.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # Diff generation (for beamtalk fmt-check unified diff output)
 similar = "3"
