@@ -569,7 +569,9 @@ handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
         Self ! {eval_result, self(), Result}
     end),
     {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
-handle_call({eval_trace, _Expression} = Req, From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState) ->
+handle_call(
+    {eval_trace, _Expression} = Req, From, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
+) ->
     case enqueue_if_joined({call, Req, From}) of
         queued ->
             {noreply, FullState};
@@ -765,7 +767,8 @@ handle_cast({eval_async, Expression, Subscriber, Opts}, {SessionId, State, undef
         end,
     {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
 handle_cast(
-    {eval_async, _Expression, Subscriber, _Opts} = Req, {_SessionId, _State, {_Pid, _Ref, _}} = FullState
+    {eval_async, _Expression, Subscriber, _Opts} = Req,
+    {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     %% Already evaluating — a joined session queues it (BT-5768), else reject.
     case enqueue_if_joined({cast, Req}) of

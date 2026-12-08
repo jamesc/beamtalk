@@ -154,7 +154,9 @@ join_error(Kind, Id) ->
 
 %% The one-line text a client prints: message, the id, then the hint.
 -spec join_error_text(#beamtalk_error{}) -> binary().
-join_error_text(#beamtalk_error{message = {beamtalk_string, Message}, hint = Hint, details = Details}) ->
+join_error_text(#beamtalk_error{
+    message = {beamtalk_string, Message}, hint = Hint, details = Details
+}) ->
     Id = maps:get(session, Details, <<>>),
     HintText =
         case Hint of

@@ -61,8 +61,11 @@ new_client() ->
 
 client_loop(Owner) ->
     receive
-        stop -> ok;
-        Msg -> Owner ! {client_got, self(), Msg}, client_loop(Owner)
+        stop ->
+            ok;
+        Msg ->
+            Owner ! {client_got, self(), Msg},
+            client_loop(Owner)
     end.
 
 disconnect(Client) ->
@@ -170,7 +173,9 @@ busy_unjoined_session_refuses_second_eval(_) ->
     {"an unjoined session still answers eval_busy to a concurrent eval", fun() ->
         S = new_session(<<"j-6">>),
         W = fake_worker(S),
-        ?assertMatch({error, #beamtalk_error{kind = eval_busy}, _, _}, beamtalk_repl_shell:eval(S, <<"1">>)),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = eval_busy}, _, _}, beamtalk_repl_shell:eval(S, <<"1">>)
+        ),
         W ! stop
     end}.
 
