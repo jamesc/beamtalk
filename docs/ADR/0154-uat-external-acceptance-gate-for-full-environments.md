@@ -635,9 +635,11 @@ release candidate after a new layer lands would be frozen. So:
 - Every test, step, target or OTP leg **lands `incubating`** in `targets.toml`.
   It runs everywhere, and a red files a Bug linked from the test, but it does
   not block.
-- It **graduates to `blocking`** after 10 consecutive green nightlies on that
-  target, about two weeks. A bot opens the graduation PR. Graduation makes the
-  gate stricter, so it needs no owner review.
+- It **graduates to `blocking`** on a target when it meets the bar recorded in
+  the amendment of 2026-12-08 (BT-5718): its last 10 gate runs on that target
+  all green, at least one a release candidate, no open linked issue, no flaky
+  result. A bot opens the graduation PR. Graduation makes the gate stricter, so
+  it needs no owner review.
 - **Demotion back to incubating is weakening** (rule 2) and needs the owner.
 - J5 on Windows (owner decision 5) and J4's TLS step on Windows are ordinary
   incubating entries under this rule. Neither is a special case.
@@ -1199,3 +1201,15 @@ These correct statements that did not match the product. The decisions are uncha
 - **J2 (BT-5372).** The last step said `run .` → Ctrl+C exits cleanly. `beamtalk run .` starts a persistent workspace and returns the shell (see `run --help`). The row now says what J2 asserts: `run .` returns 0, the workspace appears in `workspace list`, and `workspace stop` leaves no BEAM process and no epmd entry. A REPL in a pty exits 0 on Ctrl+D; Ctrl+C only clears the line. The J3 sketch (§ 5) had the same problem. It now runs `run .` to completion and stops with `workspace stop`, not `svc.interrupt`.
 - **J10 (BT-5397).** The row said a second shell sees "the same bindings". REPL `:=` bindings are session-local (ADR 0081). Only workspace bindings made with `Workspace bind:as:` are shared across shells.
 - **J1 (BT-5374).** The `sudo apt install erlang` instruction that J1 filed as a `docs` Bug is removed from the installation docs and `beamtalk doctor`. Linux users are pointed at asdf or the Erlang Solutions / RabbitMQ packages, and the minimum OTP is stated. J1 still uses asdf.
+
+## Amendment (2026-12-08, BT-5718): the graduation bar and the incubation ceiling
+
+These are the owner decisions of 2026-12-02, as merged in beamtalk-uat #134. They replace "10 consecutive green nightlies" in § 10.
+
+- **The bar.** A test graduates to `blocking` on a target when all hold: its last 10 gate runs that ran a leg on that target (edge, nightly or release) are all green for it; at least one of those is a release-candidate run; no linked issue is open (an issue whose state cannot be read holds the test); and none of the 10 is flaky (red on any attempt of a run is red, so a result that went green on a re-run never counts). A crashed run breaks the streak of every target. `status_by_target` therefore differs while a target catches up.
+- **Order.** J8 and J10 first (user-data risk); then `cli/release` with `adversarial/signals` and `locks`; then J5; then the security tests; then the remaining Layer-1 contracts and adversarial tests. The bot applies the bar to every test, so this is the order they are expected to meet it, not a gate the bot enforces.
+- **Windows.** A Windows red on a test that is blocking elsewhere blocks a release like any other target. A test stays `incubating` on Windows only while it links an open issue for the failure.
+- **Security.** A red `blocking` security test fails the handshake by sha (BT-5433), and an unlisted or missing ID fails `security-results`. The IDs graduate by the 10-night count of BT-5433, not yet the release-candidate rule. The details stay private, and exceptions go through the audited waiver.
+- **Ceiling.** An incubating test with no open linked issue for more than 14 days must graduate or be deleted, and a red incubating test must link an open issue. A step of `linked-issues.yml` enforces both on `main` and daily, because Linear is not reachable from a PR's checks. The clock runs from the commit that added the test, or from the day its last linked issue closed, and never before 2026-12-07, the day the check landed, so the first overdue is 2026-12-22.
+- **Perf** stays report-only until BT-5407 calibrates the thresholds.
+- **Visibility.** Each gate run's step summary ends with a tally of (test, target) observations: blocking and incubating, green and red, with the incubating reds listed, so a red that cannot fail the gate is still visible at promotion time.
