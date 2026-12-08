@@ -514,6 +514,11 @@ the `#` prefix. This is the user-facing representation suitable for
 `Transcript show:` and string interpolation.
 """.
 -spec display_string(term()) -> binary().
+display_string({beamtalk_string, _} = X) ->
+    display_string_1(X);
+display_string(#beamtalk_object{} = X) ->
+    %% A single actor gains nothing from a shared budget.
+    display_string_1(X);
 display_string(X) when is_list(X); is_tuple(X); is_map(X) ->
     %% BT-5894: one shared render budget for every actor nested in X.
     beamtalk_actor_print:with_budget(fun() -> display_string_1(X) end);

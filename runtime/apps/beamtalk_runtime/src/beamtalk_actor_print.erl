@@ -22,7 +22,7 @@ failure degrades to the tuple-derived `Actor(Class, pid)` label
 | override raises, answers a non-String, or times out | the label |
 | process dead or not local | the label, no message sent |
 | render budget spent | the label, no message sent |
-| the caller *is* the actor (`Transcript show: self` in a method) | the override runs in-process on the in-hand state; no send, so no deadlock |
+| the caller *is* the actor (`Transcript show: self` in a method) | the runtime's self-send path runs the override in-process on the in-hand state (no `gen_server:call`, so no deadlock) |
 
 ## Budget (BT-5763)
 
@@ -50,14 +50,9 @@ Anything that is not a local live actor reference answers its tuple label.
 """.
 -spec render(#beamtalk_object{}) -> binary().
 render(#beamtalk_object{pid = Pid} = Obj) when is_pid(Pid) ->
-    case Pid =:= self() of
-        true ->
-            in_process(Obj);
-        false ->
-            case is_local_process_alive(Pid) of
-                false -> beamtalk_primitive:process_label(Obj);
-                true -> bounded_send(Obj)
-            end
+    case is_local_process_alive(Pid) of
+        false -> beamtalk_primitive:process_label(Obj);
+        true -> bounded_send(Obj)
     end;
 render(Obj) ->
     beamtalk_primitive:process_label(Obj).
@@ -109,37 +104,21 @@ timeout_ms() ->
     end.
 
 -spec bounded_send(#beamtalk_object{}) -> binary().
-bounded_send(Obj) ->
+bounded_send(#beamtalk_object{pid = Pid} = Obj) ->
+    %% The caller is the actor: the runtime's self-send path runs `printString`
+    %% in-process on the running callback's state (no `gen_server:call`, so no
+    %% deadlock) and is not bounded by the budget, so a spent budget does not
+    %% apply. From no running callback it fails fast and degrades to the label.
     case timeout_ms() of
-        0 ->
+        0 when Pid =/= self() ->
             beamtalk_primitive:process_label(Obj);
-        Timeout ->
+        Timeout0 ->
+            Timeout = max(Timeout0, 1),
             try beamtalk_message_dispatch:send(Obj, 'printString', [], Timeout) of
                 Reply -> text_or_label(Reply, Obj)
             catch
                 _:_ -> beamtalk_primitive:process_label(Obj)
             end
-    end.
-
-%% The caller is the actor: a self `gen_server:call` would deadlock, so run
-%% `printString` in this process against the state the running callback holds.
--spec in_process(#beamtalk_object{}) -> binary().
-in_process(#beamtalk_object{class = Class, pid = Pid} = Obj) ->
-    case beamtalk_actor_state:cell_owner() of
-        Pid ->
-            try
-                State = beamtalk_actor_state:view(Obj, none),
-                beamtalk_dispatch:lookup('printString', [], Obj, State, Class)
-            of
-                {reply, Reply, _} -> text_or_label(Reply, Obj);
-                _ -> beamtalk_primitive:process_label(Obj)
-            catch
-                _:_ -> beamtalk_primitive:process_label(Obj)
-            end;
-        _ ->
-            %% Not inside one of this actor's callbacks (a bare process that
-            %% happens to be the pid, e.g. a stopped callback): no state to run on.
-            beamtalk_primitive:process_label(Obj)
     end.
 
 -spec text_or_label(term(), #beamtalk_object{}) -> binary().

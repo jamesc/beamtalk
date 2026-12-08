@@ -141,7 +141,7 @@ Convert an Erlang term to a JSON-encodable value.
 Rule for a live actor nested anywhere in a result (BT-5763, ADR 0094): it
 renders through its `printString` (so an override is honoured), degrading to
 the `Actor(Class, pid)` label on timeout / error / dead process. All actors in
-one result share a single `?RESULT_PRINT_BUDGET_MS` budget.
+one result share a single render budget (`beamtalk_actor_print:with_budget/1`).
 """.
 -spec term_to_json(term()) -> term().
 term_to_json(Value) ->
@@ -423,6 +423,7 @@ therefore never hangs on a wedged actor and never shows stale state.
 -spec actor_label_with_fallback(#beamtalk_object{}, atom()) -> binary().
 actor_label_with_fallback(Obj, _Class) ->
     beamtalk_actor_print:render(Obj).
+
 -doc """
 The display text of a `printString` reply, shared by the value-object and actor
 paths of `term_to_json/1`.
