@@ -1160,6 +1160,7 @@ looping_value_object_print_string_is_bounded_test_() ->
             ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
             ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
                 ('printString', [], _Self, _State, 'Spinner') ->
+                    spinner_collector ! {spinner_worker, self()},
                     %% Never returns, like `[true] whileTrue: [nil]`.
                     (fun Loop() -> Loop() end)();
                 (Sel, Args, Self, State, Class) ->
@@ -1169,6 +1170,7 @@ looping_value_object_print_string_is_bounded_test_() ->
         fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
             [
                 {timeout, 10, fun() ->
+                    true = register(spinner_collector, self()),
                     Spinner = #{'$beamtalk_class' => 'Spinner'},
                     Start = erlang:monotonic_time(millisecond),
                     Result = beamtalk_repl_json:term_to_json(Spinner),
@@ -1180,8 +1182,21 @@ looping_value_object_print_string_is_bounded_test_() ->
                     [NestedResult] = beamtalk_repl_json:term_to_json([Spinner]),
                     ?assert(is_binary(NestedResult)),
                     ?assert(erlang:monotonic_time(millisecond) - NestedStart < 1500),
-                    %% The runaway worker is killed, not left spinning.
+                    %% The runaway workers are killed, not left spinning.
+                    Workers = collect_spinner_workers([]),
+                    true = unregister(spinner_collector),
+                    ?assertEqual(2, length(Workers)),
+                    [
+                        ?assertEqual(false, is_process_alive(W))
+                     || W <- Workers
+                    ],
                     ?assertEqual(undefined, erlang:get('$beamtalk_repl_json_print_deadline'))
                 end}
             ]
         end}.
+
+collect_spinner_workers(Acc) ->
+    receive
+        {spinner_worker, W} -> collect_spinner_workers([W | Acc])
+    after 0 -> Acc
+    end.

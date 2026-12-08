@@ -478,6 +478,11 @@ timeout: the worker is killed. On timeout, a spent budget, a heap kill, an
 error or a non-text reply the value falls back to the default
 `print_string/1` label, as an actor falls back to its `Actor(...)` label.
 Output for a `printString` that returns in time is unchanged.
+
+The worker is a fresh process: a `printString` that reads the caller's process
+dictionary or `self()` sees the worker's. Values draw on the one result budget,
+so in a very large collection the values after the budget is spent render with
+the default label (as actors do).
 """.
 -spec value_object_label_with_fallback(map(), atom()) -> term().
 value_object_label_with_fallback(Value, ClassName) ->
@@ -513,7 +518,12 @@ bounded_print_dispatch(Value, ClassName, Timeout) ->
                 end,
             exit({print_result, Result})
         end,
-        [monitor, {max_heap_size, #{size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false}}]
+        [
+            monitor,
+            {max_heap_size, #{
+                size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false
+            }}
+        ]
     ),
     receive
         {'DOWN', Ref, process, Pid, {print_result, Result}} ->
