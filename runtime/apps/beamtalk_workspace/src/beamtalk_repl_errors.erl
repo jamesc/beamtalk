@@ -69,6 +69,7 @@ Used by protocol handlers and op modules.
     eval_busy/1,
     ensure_structured_error/1,
     ensure_structured_error/2,
+    is_known_error_reason/1,
     from_raise/4,
     format_name/1,
     normalize_diagnostic/1,

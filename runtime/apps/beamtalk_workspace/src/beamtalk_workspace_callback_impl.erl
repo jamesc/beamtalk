@@ -17,6 +17,10 @@ hop beyond this module. The few callbacks whose logic lives in
 removal) forward there.
 """.
 
+-ifdef(TEST).
+-export([structured_error/1]).
+-endif.
+
 -export([
     reload_class_file/2,
     eval_with_self/2,
@@ -36,11 +40,12 @@ removal) forward there.
 ]).
 
 -include_lib("kernel/include/logger.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
 
 -spec reload_class_file(string(), atom()) -> {ok, [map()]} | {error, term()}.
 reload_class_file(Path, ExpectedClassName) ->
-    beamtalk_repl_loader_reload:reload_class_file(Path, ExpectedClassName).
+    structured_error(beamtalk_repl_loader_reload:reload_class_file(Path, ExpectedClassName)).
 
 -spec eval_with_self(term(), binary() | string()) -> {ok, term()} | {error, term()}.
 eval_with_self(Self, Source) ->
@@ -50,14 +55,39 @@ eval_with_self(Self, Source) ->
     binary(), atom() | binary(), binary(), durable | ephemeral, binary(), human | agent
 ) -> {ok, binary()} | {error, term()}.
 compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind) ->
-    beamtalk_repl_eval:compile_method(
-        ClassNameBin, Selector, Source, Intent, Author, AuthorKind
+    structured_error(
+        beamtalk_repl_eval:compile_method(
+            ClassNameBin, Selector, Source, Intent, Author, AuthorKind
+        )
     ).
 
 -spec precheck_method(binary(), atom() | binary(), binary(), instance | class) ->
     {ok, term()} | {error, term()}.
 precheck_method(ClassNameBin, Selector, Source, Side) ->
-    beamtalk_repl_eval:precheck_method(ClassNameBin, Selector, Source, Side).
+    structured_error(beamtalk_repl_eval:precheck_method(ClassNameBin, Selector, Source, Side)).
+
+%% A failure crossing this boundary becomes a `#beamtalk_error{}` so the
+%% runtime re-raises readable text instead of formatting a raw Erlang term
+%% (BT-5882; known shapes change kind/class, e.g. `reload_failed` on the
+%% receiver becomes `file_not_found` on `File`). `class_not_found` keeps its
+%% raw shape: the runtime pattern-matches it to name the classes the file
+%% still defines.
+-spec structured_error({ok, T} | {error, term()}) -> {ok, T} | {error, term()}.
+structured_error({error, {class_not_found, _, _, _}} = Err) ->
+    Err;
+structured_error({error, no_workspace} = Err) ->
+    Err;
+structured_error({error, #beamtalk_error{}} = Err) ->
+    Err;
+structured_error({error, Reason} = Err) ->
+    %% An unrecognised reason passes through unchanged so the runtime's own
+    %% fallback keeps adding class/operation context.
+    case beamtalk_repl_errors:is_known_error_reason(Reason) of
+        true -> {error, beamtalk_repl_errors:ensure_structured_error(Reason)};
+        false -> Err
+    end;
+structured_error(Other) ->
+    Other.
 
 -spec remove_method(
     binary(), atom() | binary(), instance | class, refuse_stdlib | allow_stdlib
