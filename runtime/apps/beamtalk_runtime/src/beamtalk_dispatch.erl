@@ -805,6 +805,55 @@ invoke_resolved(MethodOwner, ModuleName, Selector, Args, Self, State) ->
     IsUnoverriddenActorMethod =
         MethodOwner =:= 'Object' andalso is_actor_instance(Self) andalso
             (IsDisplaySelector orelse Selector =:= inspect),
+    case displayString_via_print_override(Selector, IsUnoverriddenActorMethod, Self) of
+        {owner, PrintOwner, PrintModule} ->
+            %% BT-5762: an actor that overrides only `printString` gets that
+            %% text from the inherited `displayString` too (the documented
+            %% default, `displayString` = `printString`). Run the override
+            %% in-process, with the in-hand `State`: no self `gen_server:call`,
+            %% no new send, so the caller's own send timeout is the only bound.
+            invoke_resolved(PrintOwner, PrintModule, 'printString', [], Self, State);
+        none ->
+            invoke_unrouted_or_routed(
+                IsUnoverriddenActorMethod,
+                IsUnoverriddenSupervisorMethod,
+                MethodOwner,
+                ModuleName,
+                Selector,
+                Args,
+                Self,
+                State
+            )
+    end.
+
+-doc """
+BT-5762: when an inherited (`Object`-owned) `displayString` reaches a live actor
+whose class overrides `printString`, answer the owner of that override.
+Anything else is `none` and keeps the tuple-derived label path.
+""".
+-spec displayString_via_print_override(selector(), boolean(), bt_self()) ->
+    {owner, class_name(), module()} | none.
+displayString_via_print_override('displayString', true, #beamtalk_object{class = Class}) ->
+    case resolve_owner(Class, 'printString') of
+        {owner, Owner, Module} when Owner =/= 'Object' -> {owner, Owner, Module};
+        _ -> none
+    end;
+displayString_via_print_override(_Selector, _IsUnoverriddenActor, _Self) ->
+    none.
+
+-spec invoke_unrouted_or_routed(
+    boolean(), boolean(), class_name(), module(), selector(), args(), bt_self(), state()
+) -> dispatch_result().
+invoke_unrouted_or_routed(
+    IsUnoverriddenActorMethod,
+    IsUnoverriddenSupervisorMethod,
+    MethodOwner,
+    ModuleName,
+    Selector,
+    Args,
+    Self,
+    State
+) ->
     case IsUnoverriddenActorMethod orelse IsUnoverriddenSupervisorMethod of
         true ->
             %% beamtalk_object_ops:dispatch is known-safe, but wrap it
