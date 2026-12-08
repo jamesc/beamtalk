@@ -578,6 +578,29 @@ mod tests {
         assert_eq!(diagnostics.by_file["src/parser.bt"].len(), 1);
     }
 
+    /// Only the root package's own `test/` counts: a dependency's `test/`
+    /// classes are never loaded with it (the registry's buccaneer/catalina
+    /// fixtures share names).
+    #[test]
+    fn a_dependencys_test_classes_never_count() {
+        let (_temp, root) = temp_root();
+        package(
+            &root,
+            "catalina",
+            &[],
+            &[("main.bt", "Object subclass: Catalina\n")],
+            &[("fixture.bt", PARSER)],
+        );
+        let app = package(
+            &root,
+            "buccaneer",
+            &["catalina"],
+            &[("main.bt", "Object subclass: Buccaneer\n")],
+            &[("fixture.bt", PARSER)],
+        );
+        assert!(package_class_diagnostics(&app, None).is_empty());
+    }
+
     #[test]
     fn a_project_without_clashes_has_no_diagnostics() {
         let (_temp, root) = temp_root();
