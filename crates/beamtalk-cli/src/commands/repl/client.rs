@@ -159,47 +159,13 @@ impl ReplClient {
     }
 
     /// Send a protocol request and receive the response.
-    /// On transport error, attempt to reconnect and retry once (session resume).
-    /// Parse/protocol errors are returned immediately without retry.
+    ///
+    /// Retry policy lives in [`ProtocolClient::send_request`] and follows the
+    /// op's access class (BT-5907): a read-only op is resent once after a
+    /// reconnect; every other op is sent at most once, and a transport error
+    /// is reported as an unknown outcome.
     pub(crate) fn send_request(&mut self, request: &serde_json::Value) -> Result<ReplResponse> {
-        match self.inner.send_request::<ReplResponse>(request) {
-            Ok(resp) => Ok(resp),
-            Err(e) => {
-                // Only retry on transport errors, not parse/protocol errors.
-                // ProtocolClient::send_request produces "Failed to parse response"
-                // for JSON errors — no "Failed to deserialize" at this layer.
-                let msg = e.to_string();
-                if msg.contains("Failed to parse") {
-                    return Err(e);
-                }
-                self.reconnect()?;
-                self.inner.send_request::<ReplResponse>(request)
-            }
-        }
-    }
-
-    /// Send a request that must not be resent (BT-5802): a structural refactor
-    /// (`remove-method`, `rename-class`, …) that may already have landed when
-    /// the connection dropped, so a resend could answer, say, `class_not_found`
-    /// for a rename that succeeded. MCP's `send_once` has the same rule. After
-    /// a transport error the connection is re-established (the request is not
-    /// sent again), so the next command, refactor or not, has a live socket;
-    /// the original error is what this returns.
-    pub(crate) fn send_request_once(
-        &mut self,
-        request: &serde_json::Value,
-    ) -> Result<ReplResponse> {
-        match self.inner.send_request::<ReplResponse>(request) {
-            Ok(resp) => Ok(resp),
-            Err(e) => {
-                if !e.to_string().contains("Failed to parse") {
-                    // Best effort: a failed reconnect is reported by the next
-                    // command's own send.
-                    let _ = self.reconnect();
-                }
-                Err(e)
-            }
-        }
+        self.inner.send_request::<ReplResponse>(request)
     }
 
     /// Returns the session ID assigned by the server, if known.
@@ -717,6 +683,74 @@ mod tests {
             "close_session waited {:?}",
             started.elapsed()
         );
+    }
+
+    /// BT-5907: a node that receives an `eval`, `unload` or `flush` and then drops
+    /// the connection sees it exactly once. The user gets an unknown-outcome
+    /// error, and the next command still works on the fresh connection.
+    #[test]
+    fn mutating_ops_are_never_resent_after_a_dropped_connection() {
+        for op in ["eval", "unload", "flush"] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let log = Arc::clone(&seen);
+            let first = Arc::new(AtomicBool::new(true));
+            let port = spawn_auth_ok_server(move |req, ws| {
+                let name = req["op"].as_str().unwrap_or_default().to_owned();
+                log.lock().expect("log").push(name);
+                if first.swap(false, Ordering::SeqCst) {
+                    let _ = ws.close(None); // received, never answered
+                } else {
+                    let _ = ws.send(Message::Text(
+                        serde_json::json!({"status": ["done"], "value": 1})
+                            .to_string()
+                            .into(),
+                    ));
+                }
+            });
+            let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let result = match op {
+                "eval" => client.eval("Counter increment"),
+                "unload" => client.unload("Counter"),
+                _ => client.flush(beamtalk_repl_protocol::FlushScope::All, false),
+            };
+            let msg = result
+                .expect_err("a dropped request is an error")
+                .to_string();
+            assert!(msg.contains("result is unknown"), "{op}: {msg}");
+            assert_eq!(*seen.lock().expect("log"), vec![op.to_string()], "{op}");
+            client
+                .list_actors()
+                .expect("the next command reconnects and runs");
+            assert_eq!(
+                seen.lock().expect("log").len(),
+                2,
+                "{op}: only `actors` followed"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_ops_are_resent_once_after_a_dropped_connection() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = Arc::clone(&seen);
+        let first = Arc::new(AtomicBool::new(true));
+        let port = spawn_auth_ok_server(move |req, ws| {
+            log.lock()
+                .expect("log")
+                .push(req["op"].as_str().unwrap_or_default().to_owned());
+            if first.swap(false, Ordering::SeqCst) {
+                let _ = ws.close(None);
+            } else {
+                let _ = ws.send(Message::Text(
+                    serde_json::json!({"status": ["done"]}).to_string().into(),
+                ));
+            }
+        });
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        client
+            .list_actors()
+            .expect("a read op is retried transparently");
+        assert_eq!(*seen.lock().expect("log"), ["actors", "actors"]);
     }
 
     #[test]
