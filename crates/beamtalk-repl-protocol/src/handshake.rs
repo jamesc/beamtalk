@@ -463,6 +463,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("cookie", &"<redacted>")
             .field("client", &self.client)
             .field("resume", &self.resume.as_ref().map(|_| "<redacted>"))
+            .field("join", &self.join)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
