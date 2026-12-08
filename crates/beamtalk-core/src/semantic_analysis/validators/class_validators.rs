@@ -1322,12 +1322,24 @@ mod tests {
     /// Every stdlib protocol name is rejected, each with the shared text.
     #[test]
     fn every_stdlib_protocol_name_is_reserved() {
-        for name in [
-            "Printable",
-            "Comparable",
-            "JsonRepresentable",
-            "JsonMappable",
-        ] {
+        // The documented reserved set, pinned so the docs cannot drift.
+        let mut baked: Vec<&str> =
+            crate::semantic_analysis::stdlib_protocols::stdlib_protocol_names()
+                .iter()
+                .map(EcoString::as_str)
+                .collect();
+        baked.sort_unstable();
+        assert_eq!(
+            baked,
+            [
+                "Comparable",
+                "Enumerable",
+                "JsonMappable",
+                "JsonRepresentable",
+                "Printable"
+            ]
+        );
+        for name in baked {
             let module = parse_ok(&format!("Protocol define: {name}\n  size -> Integer"));
             let mut diagnostics = Vec::new();
             check_stdlib_protocol_reservation(&module, &mut diagnostics);
