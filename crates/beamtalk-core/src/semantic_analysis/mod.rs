@@ -52,9 +52,6 @@ pub(crate) mod string_utils;
 pub mod supervisor_kind_writeback;
 pub mod trait_expansion;
 pub mod type_checker;
-// `pub`, not `pub(crate)`: `check_effect_free_statements` is used by the
-// standalone `beamtalk-lint` crate; the rest of this module stays
-// `pub(crate)`-reexported within it.
 pub mod validators;
 
 // Property-based tests for semantic analysis (ADR 0011 Phase 2)

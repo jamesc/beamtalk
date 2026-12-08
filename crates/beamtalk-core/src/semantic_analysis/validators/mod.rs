@@ -68,12 +68,12 @@ pub(crate) use class_validators::{
 pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
 pub(crate) use late_slot_validators::check_late_slot_declarations;
+pub use lint_validators::NarrowingCast;
 #[cfg(test)]
 pub(crate) use local_threading::PLAIN_ARM_SELECTORS;
 pub(crate) use local_threading::check_local_threading;
-// `pub`, not `pub(crate)`: the standalone `beamtalk-lint`
-// crate's `effect_free_statement` pass calls this directly.
-pub use lint_validators::NarrowingCast;
+// Sole owner of the effect-free-statement lint (BT-5905): `analyse_full` runs
+// it; `beamtalk-lint` has no pass for it, so it is reported once.
 pub use lint_validators::check_effect_free_statements;
 pub(crate) use lint_validators::{
     check_empty_method_bodies, check_literal_boolean_condition,
