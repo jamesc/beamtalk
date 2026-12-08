@@ -101,11 +101,14 @@ pub enum ConstructKind {
     Exception,
 }
 
-/// How a construct's blocks are lowered by the loop/fold nested-mutation walk.
-/// See [`ConstructDescriptor::nested_loop_or_fold_args`].
+/// 0-based argument positions of a construct's send (block arguments,
+/// threaded arguments, Tier 1 sites, the nested loop/fold shape).
 pub type ArgIndices = &'static [usize];
 
 /// One row of [`CONSTRUCTS`].
+// A descriptor row is a table of independent facts about one construct; the
+// flags are not a state machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy)]
 pub struct ConstructDescriptor {
     /// The construct this row describes.
@@ -587,6 +590,10 @@ impl Construct {
     /// The structural intrinsic name of a construct that has one
     /// ([`ConstructDescriptor::intrinsic`]). Panics (at compile time in a
     /// `const` context) for a construct without one.
+    ///
+    /// # Panics
+    ///
+    /// When the construct's row has no `intrinsic`.
     #[must_use]
     pub const fn intrinsic_name(self) -> &'static str {
         match self.descriptor().intrinsic {
@@ -760,6 +767,17 @@ mod tests {
             "block-taking @primitive/@intrinsic selectors with no CONSTRUCTS row (add a row, or an entry \
              to NOT_A_CONTROL_CONSTRUCT saying why it is not a control construct): {missing:?}"
         );
+    }
+
+    #[test]
+    fn a_species_dependent_construct_is_an_overridable_collection_message() {
+        for row in CONSTRUCTS {
+            assert!(
+                !row.species_dependent || row.overridable_collection,
+                "{}",
+                row.selector
+            );
+        }
     }
 
     #[test]

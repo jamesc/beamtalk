@@ -58,13 +58,6 @@ pub fn overridable_collection_selectors() -> impl Iterator<Item = &'static str> 
         .map(|row| row.selector)
 }
 
-/// The collection messages whose stdlib provision in `Collection` ends in
-/// `self species withAll: result` (BT-3951): `collect:` and `select:`, and
-/// `reject:` through `self select:`. `Enumerable`'s provisions of the same names
-/// forward to `self elements` and never reach `species`, and the other
-/// collection messages (`inject:into:`, `detect:`, `anySatisfy:`, ...) build no
-/// collection of the receiver's species. Every one is also in
-/// [`overridable_collection_selectors`].
 /// Instance-side messages a class can define that change what
 /// [`species_dependent_collection_selectors`] answer (BT-3951): `species`.
 const SPECIES_CONSTRUCTION_SELECTORS: &[&str] = &["species"];
@@ -79,6 +72,13 @@ const SPECIES_CONSTRUCTION_CLASS_SELECTORS: &[&str] = &["withAll:"];
 /// message outside the stdlib poisons exactly these, not the rest of the
 /// collection messages, and only when the receiver gets them from the
 /// `Collection` provision rather than a trait such as `Enumerable`.
+///
+/// These are `collect:` and `select:`, and `reject:` through `self select:`
+/// (BT-3951). `Enumerable`'s provisions of the same names forward to
+/// `self elements` and never reach `species`; the other collection messages
+/// build no collection of the receiver's species. Every one is also in
+/// [`overridable_collection_selectors`]
+/// (`a_species_dependent_construct_is_an_overridable_collection_message`).
 pub fn species_dependent_collection_selectors() -> impl Iterator<Item = &'static str> {
     CONSTRUCTS
         .iter()
