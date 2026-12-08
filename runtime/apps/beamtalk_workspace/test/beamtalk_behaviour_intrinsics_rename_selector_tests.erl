@@ -551,9 +551,10 @@ setup_read_only_override() ->
     DepPath = filename:join(DepDir, "bt5888_ro_sub.bt"),
     ok = file:write_file(DepPath, readonly_override_sub_source()),
     {ok, _, _} = beamtalk_repl_loader:handle_load(DepPath, beamtalk_repl_state:new(undefined, 0)),
-    start_changelog(Fixture).
+    start_changelog(Fixture#{dep_dir => DepDir}).
 
 teardown_read_only_override(Fixture) ->
+    _ = file:del_dir_r(maps:get(dep_dir, Fixture)),
     stop_changelog(Fixture),
     stop_classes(['Bt5888RoBase', 'Bt5888RoSub']),
     stop_meta().
@@ -1087,6 +1088,61 @@ rename_selector_sent_from_a_trait_method_test_() ->
                     beamtalk_repl_eval:do_eval(
                         "Bt5832TraitUser new callPing", beamtalk_repl_state:new(undefined, 0)
                     )
+                )
+            ]
+        end}.
+
+%%====================================================================
+%% BT-5888: an override that a `uses:` protocol provides has no definition in
+%% its own source, so the family rename is refused with the trait error naming
+%% that class (not the generic "could not be resolved").
+%%====================================================================
+
+setup_trait_override() ->
+    Fixture = start_fixture("bt5888-trait", [
+        {"bt5888_tr_base.bt", <<"Value subclass: Bt5888TrBase\n  ping -> Integer => 1\n">>}
+    ]),
+    ProjDir = maps:get(proj_dir, Fixture),
+    ProtoPath = filename:join(ProjDir, "bt5888_tr_pinger.bt"),
+    SubPath = filename:join(ProjDir, "bt5888_tr_sub.bt"),
+    ok = file:write_file(
+        ProtoPath, <<"Protocol define: Bt5888TrPinger\n  ping -> Integer => 2\n">>
+    ),
+    ok = file:write_file(
+        SubPath, <<"Bt5888TrBase subclass: Bt5888TrSub\n  uses: Bt5888TrPinger overriding: #(#ping)\n">>
+    ),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        ProtoPath, beamtalk_repl_state:new(undefined, 0)
+    ),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(SubPath, State1),
+    start_changelog(Fixture).
+
+rename_selector_protocol_provided_override_test_() ->
+    {setup, fun setup_trait_override/0,
+        fun(Fixture) ->
+            stop_changelog(Fixture),
+            stop_classes(['Bt5888TrBase', 'Bt5888TrSub']),
+            [
+                beamtalk_protocol_registry:unregister_protocol(M)
+             || {M, _} <- code:all_loaded(), lists:suffix("bt5888_tr_pinger", atom_to_list(M))
+            ],
+            stop_meta()
+        end,
+        fun(_Fixture) ->
+            [
+                ?_test(
+                    ?assertBtError(
+                        protocol_provided_selector,
+                        'Bt5888TrSub',
+                        ping,
+                        beamtalk_selector_refactor:classRenameSelector(
+                            class_object('Bt5888TrBase'), ping, pong
+                        )
+                    )
+                ),
+                ?_assertEqual(
+                    <<"Value subclass: Bt5888TrBase\n  ping -> Integer => 1\n">>,
+                    tracked_source(<<"Bt5888TrBase">>)
                 )
             ]
         end}.

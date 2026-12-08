@@ -179,6 +179,7 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             ok = beamtalk_class_refactor:refuse_if_protocol_provided(
                 ClassName, Side, OldSelector, rename
             ),
+            ok = refuse_protocol_provided_overrides(ClassName, Side, OldSelector),
             ClassNameBin = atom_to_binary(ClassName, utf8),
             OldSelectorBin = atom_to_binary(OldSelector, utf8),
             NewSelectorBin = atom_to_binary(NewSelector, utf8),
@@ -604,6 +605,26 @@ family_definition_sites(Members, Side, OldSelectorBin, NewSelectorBin) ->
         end,
         {ok, []},
         Members
+    ).
+
+%% An override that a `uses:` protocol provides has no definition in its own
+%% source, so the family cannot rename it: refuse with the trait error naming
+%% that class, as for the root, rather than the generic "could not be
+%% resolved". Checked before the lock for the message only; discovery inside
+%% the lock still refuses anything it cannot resolve (BT-5888).
+-spec refuse_protocol_provided_overrides(atom(), instance | class, atom()) -> ok.
+refuse_protocol_provided_overrides(ClassName, Side, OldSelector) ->
+    IsClassSide = (Side =:= class),
+    HierarchySet = sets:from_list([
+        ClassName | beamtalk_class_registry:all_subclasses(ClassName)
+    ]),
+    lists:foreach(
+        fun(Override) ->
+            ok = beamtalk_class_refactor:refuse_if_protocol_provided(
+                Override, Side, OldSelector, rename
+            )
+        end,
+        selector_overrides(OldSelector, IsClassSide, ClassName, HierarchySet)
     ).
 
 %% A stdlib or dependency override cannot be edited, so the family cannot be
