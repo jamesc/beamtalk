@@ -15,8 +15,12 @@ JOBS = {
     "test-beam": {"needs": "otp-matrix"},
     "test-vscode": {"needs": "changes", "if": "needs.changes.outputs.vscode == 'true'"},
     "test-dialyzer": {"needs": ["changes", "otp-matrix"], "if": "needs.changes.outputs.runtime == 'true'"},
+    "test-corpus": {
+        "needs": "changes",
+        "if": "github.event_name == 'merge_group' && needs.changes.outputs.corpus == 'true'",
+    },
 }
-CODE_JOBS = ["lint", "test-rust", "otp-matrix", "test-beam", "test-vscode", "test-dialyzer"]
+CODE_JOBS = ["lint", "test-rust", "otp-matrix", "test-beam", "test-vscode", "test-dialyzer", "test-corpus"]
 
 
 def needs(code="true", **results):
@@ -37,6 +41,13 @@ class Verdict(unittest.TestCase):
 
     def test_path_gated_skip_is_fine_on_a_code_pr(self):
         self.assertEqual(c.verdict(all_ok(test_vscode="skipped", test_dialyzer="skipped"), JOBS), [])
+
+    def test_corpus_skip_is_fine_but_a_corpus_failure_is_not(self):
+        # BT-5915: a PR (or a queue entry the gate does not match) skips it; a
+        # failed run blocks ci-ok, so a corpus break cannot reach main.
+        self.assertEqual(c.verdict(all_ok(test_corpus="skipped"), JOBS), [])
+        for bad in ("failure", "cancelled"):
+            self.assertEqual(c.verdict(all_ok(test_corpus=bad), JOBS), [f"test-corpus: {bad}"])
 
     def test_failure_and_cancelled_fail(self):
         for bad in ("failure", "cancelled"):
@@ -110,6 +121,14 @@ class Structure(unittest.TestCase):
         self.assertEqual(c.verdict(code_pr, jobs), [])
         code_pr["lint"]["result"] = "skipped"
         self.assertEqual(c.verdict(code_pr, jobs), ["lint: skipped"])
+        code_pr["lint"]["result"] = "success"
+        # BT-5915: the queue's corpus job is path-gated (skip ok) but must pass when it runs.
+        code_pr["test-corpus"]["result"] = "skipped"
+        self.assertEqual(c.verdict(code_pr, jobs), [])
+        code_pr["test-corpus"]["result"] = "failure"
+        self.assertEqual(c.verdict(code_pr, jobs), ["test-corpus: failure"])
+        code_pr["test-corpus"]["result"] = "success"
+        code_pr["lint"]["result"] = "skipped"
         # The docs checks run on a docs-only PR, so skipping them is red (BT-5137).
         docs_only["docs-checks"]["result"] = "skipped"
         self.assertEqual(c.verdict(docs_only, jobs), ["docs-checks: skipped"])

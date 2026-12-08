@@ -1041,12 +1041,13 @@ just ci
 PR wall-clock is dominated by waiting for a free runner, not by job length, so
 the most expensive informational or specialised checks run on a PR only when
 it carries their label (BT-4609). Adding the label starts a run, and later
-pushes to a labelled PR re-run it. AGENTS.md (Opt-in CI labels) says when an
-agent must add each one.
+pushes to a labelled PR re-run it. The exception is `ci:corpus`, which is an
+early-run convenience only: the merge queue runs the corpus tier itself (below).
+AGENTS.md (Opt-in CI labels) says when to add each label.
 
 | Label | Workflow | Runs on `main` | Add it when |
 |-------|----------|----------------|-------------|
-| `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | The PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
+| `ci:corpus` | `corpus.yml` (Rust corpus tier, `just test-corpus`, two shards, about 33 runner-min) | Every merge | Optional. You want the result before queueing: the PR changes state-threading lowering or its analysis, fixes a state-threading or `PIN-BUG` issue, or adds or changes a `*_corpus` / `*agreement*` test |
 | `ci:core-diff` | `core-diff.yml` (corpus `.core` diff vs the PR base) | Never | A codegen refactor should leave generated Core Erlang unchanged |
 | `core-diff:enforce` | `core-diff.yml`, failing on any diff | Never | As above, and any difference must fail the PR |
 | `ci:uat` | `uat-pr.yml` (builds the linux-x86_64 bundle with `scripts/ci/package-release.sh`, uploads it, then calls beamtalk-uat's reusable `pr-gate.yml`: contracts, J2, J4 and @fast adversarial tests; J1 and J8 need a published release and do not run). Informational, never a required check (BT-5327) | Never | The PR changes release machinery or the launcher (packaging, installers, bundle layout, `otp-support.toml`, `uat-pr.yml` itself) |
@@ -1056,10 +1057,32 @@ agent must add each one.
 PR's own code, so it gets a read-only token and no secrets, and the uat gate is
 pinned by full SHA (the same SHA in `uses:` and `uat_ref`).
 
-Because `main` runs the corpus tier on every merge, and `ci-triage.yml` files
-an issue for a red `main` run, a PR that should have carried `ci:corpus` but
-didn't is caught one merge later. Locally, `just ci-changed` still runs the
-tier whenever `scripts/ci/corpus-gate.sh` matches the changed paths.
+The corpus tier in the merge queue (BT-5915). `ci.yml`'s `changes` job runs
+`scripts/ci/corpus-gate.sh` over the diff from the queue entry's `base_sha` to
+its test commit, which is the combined change of the entry and every entry
+ahead of it, and emits `corpus`. The `test-corpus` job (two shards, the same
+`.github/actions/corpus-tier` steps `corpus.yml` uses) runs in a `merge_group`
+run when `corpus` is true and is skipped otherwise. It is a `needs` of `ci-ok`,
+and `ci_ok.py` treats its skip as legitimate because it is path-gated, so a
+corpus failure blocks the merge and no label is needed. If the diff cannot be
+read the gate fails closed and the tier runs. A PR run never starts
+`test-corpus`; a PR sees the tier early only through the `ci:corpus` label.
+`main` still runs the tier on every merge as a backstop, and `ci-triage.yml`
+files an issue for a red `main` run. Locally, `just ci-changed` runs the tier
+whenever the gate matches.
+
+Why the label is not added automatically: a PR that matches the gate is about
+70% of PRs, so auto-labelling would put ~33 runner-min on every one of them, the
+cost BT-4609 removed. A label added with `GITHUB_TOKEN` also does not trigger
+`corpus.yml`'s `labeled` event. The queue covers safety, so the label stays a
+manual early-run option.
+
+Cost: the queue now waits on the two corpus shards (each under its 30 minute
+timeout, about 15 minutes each when run in parallel) for entries the gate
+matches, in parallel with the other `ci.yml` jobs, so the entry's wall-clock
+only grows when the corpus shards are slower than the rest of the suite. The
+tier was already sharded in two; the first real queue runs after this change
+should be recorded here.
 
 Two cheap parts of that tier do not wait for the label (BT-5033). When a PR
 touches `runtime/apps/*/test/fixtures/**` or the crates that read those fixtures
