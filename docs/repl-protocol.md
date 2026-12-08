@@ -924,7 +924,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `eval` | `code` | `trace` | `compiler` | `execute` | `beamtalk_repl_ops_eval` |
 | `stdin` | `value` | — | `always` | `execute` | `beamtalk_ws_handler` |
 | `run-entry` | `class`, `selector` | `args` | `always` | `execute` | `beamtalk_ws_handler` |
-| `interrupt` | — | — | `always` | `execute` | `beamtalk_repl_ops_actors` |
+| `interrupt` | — | `target` | `always` | `execute` | `beamtalk_repl_ops_actors` |
 | `complete` | `code` | `cursor` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
