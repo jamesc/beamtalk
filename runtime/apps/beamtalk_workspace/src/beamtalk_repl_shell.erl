@@ -161,7 +161,9 @@ error and `Program exit:` terminals are unchanged.
 `msg_id` (BT-5768) is the protocol message id of the request; an `interrupt`
 names it (`interrupt/2`) to cancel this eval and no other shell's.
 """.
--spec eval_async(pid(), string(), pid(), #{trace => boolean(), msg_id => binary() | undefined}) ->
+-spec eval_async(pid(), string(), pid(), #{
+    trace => boolean(), msg_id => binary() | number() | undefined
+}) ->
     ok.
 eval_async(SessionPid, Expression, Subscriber, Opts) ->
     gen_server:cast(SessionPid, {eval_async, Expression, Subscriber, Opts}).
@@ -189,7 +191,9 @@ As `dispatch_async/5`, recording `MsgId`, the request's protocol message id, so 
 `interrupt` naming it (`interrupt/2`) can cancel this entry run on a joined
 session, like a streaming eval (BT-5768).
 """.
--spec dispatch_async(pid(), binary(), binary(), [binary()], pid(), binary() | undefined) -> ok.
+-spec dispatch_async(
+    pid(), binary(), binary(), [binary()], pid(), binary() | number() | undefined
+) -> ok.
 dispatch_async(SessionPid, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId) ->
     gen_server:cast(
         SessionPid, {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId}
@@ -225,7 +229,7 @@ eval is one a shell can name: it could only cancel some shell's eval, and cannot
 know whose. With one connection left, or for a synchronous eval (no recorded id),
 it interrupts the running eval as before.
 """.
--spec interrupt(pid(), binary() | undefined) ->
+-spec interrupt(pid(), binary() | number() | undefined) ->
     ok | {error, target_required | target_ambiguous}.
 interrupt(SessionPid, TargetId) ->
     gen_server:call(SessionPid, {interrupt, TargetId}, 5000).
