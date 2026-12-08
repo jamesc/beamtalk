@@ -15,6 +15,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 impl CoreErlangGenerator {
@@ -52,15 +53,20 @@ impl CoreErlangGenerator {
             return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        match (sel.as_str(), arguments.as_slice()) {
-            ("and:" | "or:", [Expression::Block(block)]) => {
+        match (Construct::from_selector(&sel), arguments.as_slice()) {
+            (Some(Construct::And | Construct::Or), [Expression::Block(block)]) => {
                 self.and_or_needs_mutation_threading(receiver, block)
             }
-            ("ifTrue:" | "ifFalse:" | "ifNotNil:" | "ifNil:", [Expression::Block(block)]) => {
-                self.conditional_needs_mutation_threading(receiver, &[block])
-            }
             (
-                "ifTrue:ifFalse:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:",
+                Some(
+                    Construct::IfTrue | Construct::IfFalse | Construct::IfNotNil | Construct::IfNil,
+                ),
+                [Expression::Block(block)],
+            ) => self.conditional_needs_mutation_threading(receiver, &[block]),
+            (
+                Some(
+                    Construct::IfTrueIfFalse | Construct::IfNilIfNotNil | Construct::IfNotNilIfNil,
+                ),
                 [Expression::Block(b0), Expression::Block(b1)],
             ) => self.conditional_needs_mutation_threading(receiver, &[b0, b1]),
             _ => false,
@@ -255,9 +261,9 @@ impl CoreErlangGenerator {
                 root_producer,
             )?));
         }
-        let tv = match (sel.as_str(), arguments.as_slice()) {
+        let tv = match (Construct::from_selector(&sel), arguments.as_slice()) {
             (
-                "ifTrue:ifFalse:",
+                Some(Construct::IfTrueIfFalse),
                 [
                     Expression::Block(true_block),
                     Expression::Block(false_block),
@@ -269,7 +275,7 @@ impl CoreErlangGenerator {
                 tail,
                 root_producer,
             )?,
-            ("ifNotNil:", [Expression::Block(block)]) => self
+            (Some(Construct::IfNotNil), [Expression::Block(block)]) => self
                 .generate_nil_conditional_with_mutations(
                     receiver,
                     None,
@@ -277,7 +283,7 @@ impl CoreErlangGenerator {
                     tail,
                     root_producer,
                 )?,
-            ("ifNil:", [Expression::Block(block)]) => self
+            (Some(Construct::IfNil), [Expression::Block(block)]) => self
                 .generate_nil_conditional_with_mutations(
                     receiver,
                     Some(block),
@@ -286,14 +292,14 @@ impl CoreErlangGenerator {
                     root_producer,
                 )?,
             (
-                "ifNil:ifNotNil:",
+                Some(Construct::IfNilIfNotNil),
                 [
                     Expression::Block(nil_block),
                     Expression::Block(not_nil_block),
                 ],
             )
             | (
-                "ifNotNil:ifNil:",
+                Some(Construct::IfNotNilIfNil),
                 [
                     Expression::Block(not_nil_block),
                     Expression::Block(nil_block),

@@ -106,22 +106,32 @@ impl ConstructKind {
     /// `detect:ifNone:` send's `ifNone:` handler block writes an outer local
     /// (the case that fails today, s2), as opposed to only its search block.
     pub(super) fn of(selector: &str, handler_writes: bool) -> Self {
-        use crate::state_threading_selectors::{is_exception_selector, is_try_do_selector};
-        match selector {
+        use crate::construct_descriptors::Construct as C;
+        match C::from_selector(selector) {
             // The unary loops reach here as the keyword loops they are
             // canonicalised to (`ast::normalize`, BT-4313, BT-4603).
-            "whileTrue:" | "whileFalse:" => Self::Loop,
-            "to:do:" | "to:by:do:" | "timesRepeat:" => Self::CountedLoop,
-            "do:" => Self::Do,
-            "keysAndValuesDo:" | "doWithKey:" => Self::KeyedDo,
-            "anySatisfy:" | "allSatisfy:" => Self::Satisfy,
-            "eachWithIndex:" | "do:separatedBy:" => Self::Enumeration,
-            "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:" => Self::IfTrue,
-            "ifNil:" | "ifNotNil:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:" => Self::IfNil,
-            "and:" | "or:" => Self::AndOr,
-            "detect:ifNone:" if handler_writes => Self::DetectIfNone,
+            Some(C::WhileTrue | C::WhileFalse) => Self::Loop,
+            Some(C::ToDo | C::ToByDo | C::TimesRepeat) => Self::CountedLoop,
+            Some(C::Do) => Self::Do,
+            Some(C::KeysAndValuesDo | C::DoWithKey) => Self::KeyedDo,
+            Some(C::AnySatisfy | C::AllSatisfy) => Self::Satisfy,
+            Some(C::EachWithIndex | C::DoSeparatedBy) => Self::Enumeration,
+            Some(C::IfTrue | C::IfFalse | C::IfTrueIfFalse) => Self::IfTrue,
+            Some(C::IfNil | C::IfNotNil | C::IfNilIfNotNil | C::IfNotNilIfNil) => Self::IfNil,
+            Some(C::And | C::Or) => Self::AndOr,
+            Some(C::DetectIfNone) if handler_writes => Self::DetectIfNone,
             // A plain `detect:` is the same fold with no handler (BT-3841).
-            "detect:ifNone:" | "detect:" => Self::DetectIfNoneSearch,
+            Some(C::DetectIfNone | C::Detect) => Self::DetectIfNoneSearch,
+            _ => Self::of_other(selector),
+        }
+    }
+
+    /// The family of a selector that is not one of the control-construct rows
+    /// above (and not a `detect:` fold): exception handling, `tryDo:`, a lookup, a block
+    /// value or an ordinary collection message.
+    fn of_other(selector: &str) -> Self {
+        use crate::state_threading_selectors::{is_exception_selector, is_try_do_selector};
+        match selector {
             s if is_exception_selector(s) => Self::Exception,
             s if is_try_do_selector(s) => Self::TryDo,
             s if crate::state_threading_selectors::lookup_shape(s).is_some() => Self::Lookup,

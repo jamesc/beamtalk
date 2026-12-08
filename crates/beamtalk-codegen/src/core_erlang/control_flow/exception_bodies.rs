@@ -21,6 +21,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{join, leaf};
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Builds the Tier 1 (pure protected block) `try`/`catch` body for
@@ -46,7 +47,7 @@ impl CoreErlangGenerator {
         // 0-arg handler — same documented ambiguity as Block's blockValue*
         // family (deferred disambiguation); anything else is Tier 2.
         let handler_stateful_error = self.generate_stateful_block_dispatch_error(
-            "on:do:",
+            Construct::OnDo.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -147,7 +148,7 @@ impl CoreErlangGenerator {
             self.generate_on_do_tier1_try(self_var, ex_class_param, handler_param, class_name);
 
         let self_stateful_error = self.generate_stateful_block_dispatch_error(
-            "on:do:",
+            Construct::OnDo.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -266,7 +267,7 @@ impl CoreErlangGenerator {
         ];
 
         let cleanup_stateful_error = self.generate_stateful_block_dispatch_error(
-            "ensure:",
+            Construct::Ensure.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -278,7 +279,7 @@ impl CoreErlangGenerator {
         );
 
         let self_stateful_error = self.generate_stateful_block_dispatch_error(
-            "ensure:",
+            Construct::Ensure.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );

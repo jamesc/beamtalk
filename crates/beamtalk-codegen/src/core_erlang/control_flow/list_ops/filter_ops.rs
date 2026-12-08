@@ -10,6 +10,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_list_select(
@@ -21,7 +22,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "select:",
+            Construct::Select.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list select: [:item | item > 0]",
         )?;
@@ -44,7 +45,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "reject:",
+            Construct::Reject.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list reject: [:item | item < 0]",
         )?;
@@ -59,7 +60,7 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "reject:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Reject.selector(), 1)?;
         let wrapper_var = self.fresh_temp_var("temp");
 
         Ok(docvec![
@@ -86,7 +87,11 @@ impl CoreErlangGenerator {
             ") <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the
             // call node carries the send's line itself.
-            self.runtime_send_call(leaf::var(list_var), "reject:", vec![leaf::var(body_var)]),
+            self.runtime_send_call(
+                leaf::var(list_var),
+                Construct::Reject.selector(),
+                vec![leaf::var(body_var)]
+            ),
             " end",
         ])
     }

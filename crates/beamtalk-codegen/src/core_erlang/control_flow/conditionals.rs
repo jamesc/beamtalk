@@ -73,6 +73,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 // ─── FieldWriteSite / Closure ────────────────────────────────────
@@ -394,7 +395,7 @@ impl SoloAnswer {
 
 /// The two-block boolean conditional's selector, as the atom its non-Boolean
 /// fallback send names ([`CoreErlangGenerator::boolean_fallback_send`]).
-pub(in crate::core_erlang) const IF_TRUE_IF_FALSE: &str = "ifTrue:ifFalse:";
+pub(in crate::core_erlang) const IF_TRUE_IF_FALSE: &str = Construct::IfTrueIfFalse.selector();
 
 /// BT-4244: the hint of the `stateful_block_dispatch` error a conditional's
 /// fallback closure raises when a non-Boolean receiver's method calls an arm
@@ -441,11 +442,11 @@ impl SoloBoolean {
 
     /// The variant for a one-keyword selector, or `None` for any other.
     pub(in crate::core_erlang) fn from_keyword(keyword: &str) -> Option<Self> {
-        match keyword {
-            "ifTrue:" => Some(Self::IfTrue),
-            "ifFalse:" => Some(Self::IfFalse),
-            "and:" => Some(Self::And),
-            "or:" => Some(Self::Or),
+        match Construct::from_selector(keyword)? {
+            Construct::IfTrue => Some(Self::IfTrue),
+            Construct::IfFalse => Some(Self::IfFalse),
+            Construct::And => Some(Self::And),
+            Construct::Or => Some(Self::Or),
             _ => None,
         }
     }
@@ -453,10 +454,10 @@ impl SoloBoolean {
     /// The selector, as the atom a dynamic send names.
     pub(in crate::core_erlang) fn selector_atom(self) -> &'static str {
         match self {
-            Self::IfTrue => "ifTrue:",
-            Self::IfFalse => "ifFalse:",
-            Self::And => "and:",
-            Self::Or => "or:",
+            Self::IfTrue => Construct::IfTrue.selector(),
+            Self::IfFalse => Construct::IfFalse.selector(),
+            Self::And => Construct::And.selector(),
+            Self::Or => Construct::Or.selector(),
         }
     }
 

@@ -11,6 +11,7 @@ use crate::ast::{
     Block, Expression, ExpressionStatement, MatchArm, MessageSelector, WellKnownSelector,
 };
 use crate::ast_walker::for_each_child;
+use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::block_facts::{
     EscapeShape, LocalThreadingConstruct, LocalThreadingFamily, LoopBodyContext, OuterLocalWrite,
     RootMethodKind, WriteKind, block_literal_of_other_arity, conditional_arm_blocks,
@@ -834,8 +835,10 @@ impl<'d> Walker<'d> {
         // keyed block (`needs_mutation_threading` threads the actor `State`);
         // a class or value-type method dispatches it normally, so there the
         // block is accepted unless it writes an outer local.
-        if matches!(selector.as_str(), "keysAndValuesDo:" | "doWithKey:")
-            && self.receiver_is_not_dictionary(expr)
+        if matches!(
+            crate::construct_descriptors::Construct::from_selector(&selector),
+            Some(Construct::KeysAndValuesDo | Construct::DoWithKey)
+        ) && self.receiver_is_not_dictionary(expr)
         {
             if let Some((_, body)) = producer_body_block(expr) {
                 let hint = format!(
@@ -968,7 +971,7 @@ impl<'d> Walker<'d> {
         if is_lookup {
             return;
         }
-        let handler_writes = selector == "detect:ifNone:"
+        let handler_writes = selector == Construct::DetectIfNone.selector()
             && matches!(
                 expr.unwrap_parens(),
                 Expression::MessageSend { arguments, .. }
@@ -1624,5 +1627,5 @@ fn is_section1_selector(selector: &str) -> bool {
 /// literal block with parameters stays an ordinary send (BT-4603).
 fn receiver_has_channel(selector: &str) -> bool {
     crate::state_threading_selectors::is_state_threaded_block_receiver(selector)
-        || matches!(selector, "whileTrue:" | "whileFalse:")
+        || crate::construct_descriptors::is_while_loop_selector(selector)
 }

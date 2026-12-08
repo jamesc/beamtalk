@@ -7,6 +7,7 @@
 //! **DDD Context:** Code Generation
 
 use super::VtBodyExprKind;
+use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
 use super::super::method_frame::{MethodBoundary, MethodFrame};
@@ -1069,7 +1070,7 @@ impl CoreErlangGenerator {
         } = expr
         {
             let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-            if sel == "do:"
+            if sel == Construct::Do.selector()
                 && let Some(Expression::Block(body)) = arguments.first()
             {
                 // BT-3827: a `do:` whose only mutation is a field write
@@ -1289,7 +1290,7 @@ impl CoreErlangGenerator {
     /// same open-let extraction applies uniformly.
     pub(super) fn foldl_list_op_body_block(expr: &Expression) -> Option<&Block> {
         let (selector, body) = Self::producer_body(expr)?;
-        (!matches!(selector.as_str(), "whileTrue:" | "whileFalse:")
+        (!beamtalk_core::construct_descriptors::is_while_loop_selector(&selector)
             && !beamtalk_core::state_threading_selectors::is_counted_loop_selector(&selector))
         .then_some(body)
     }
@@ -1337,13 +1338,13 @@ impl CoreErlangGenerator {
         } = expr
         {
             let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-            match sel.as_str() {
-                "ifTrue:" | "ifFalse:" => {
+            match Construct::from_selector(&sel) {
+                Some(Construct::IfTrue | Construct::IfFalse) => {
                     if let Some(Expression::Block(block)) = arguments.first() {
                         return !self.outer_scope_mutations_in_block(block).is_empty();
                     }
                 }
-                "ifTrue:ifFalse:" => {
+                Some(Construct::IfTrueIfFalse) => {
                     let has_mutations = arguments.iter().any(|a| {
                         if let Expression::Block(b) = a {
                             !self.outer_scope_mutations_in_block(b).is_empty()
@@ -1432,7 +1433,10 @@ impl CoreErlangGenerator {
             return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        if !matches!(sel.as_str(), "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:") {
+        if !matches!(
+            Construct::from_selector(&sel),
+            Some(Construct::IfTrue | Construct::IfFalse | Construct::IfTrueIfFalse)
+        ) {
             return false;
         }
         let blocks: Vec<&Block> = arguments

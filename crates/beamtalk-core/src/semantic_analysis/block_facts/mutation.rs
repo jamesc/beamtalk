@@ -904,7 +904,7 @@ pub fn while_body_block(body: &Expression) -> Option<&Block> {
 /// on `Some(true)`) read.
 #[must_use]
 pub fn while_condition_threads(selector: &str, arguments: &[Expression]) -> Option<bool> {
-    matches!(selector, "whileTrue:" | "whileFalse:")
+    crate::construct_descriptors::is_while_loop_selector(selector)
         .then(|| arguments.first().and_then(while_body_block).is_some())
 }
 

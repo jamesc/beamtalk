@@ -127,7 +127,7 @@ pub(super) fn report_nlr_out_of_ensure(
                 ..
             } = e
                 && parts.len() == 1
-                && parts[0].keyword == "ensure:"
+                && parts[0].keyword == crate::construct_descriptors::Construct::Ensure.selector()
                 && let Expression::Block(protected) = receiver.as_ref()
                 && let [Expression::Block(cleanup)] = arguments.as_slice()
                 && let Some(dropped) = nlr_dropped_local(protected, cleanup, &sources)

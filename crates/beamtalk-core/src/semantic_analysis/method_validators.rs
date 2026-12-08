@@ -22,6 +22,7 @@
 //! for dynamic dispatch.
 
 use crate::ast::{Expression, Literal, MessageSelector};
+use crate::construct_descriptors::{CONSTRUCTS, Construct, ConstructKind};
 #[cfg(test)]
 use crate::semantic_analysis::type_checker::DynamicReason;
 use crate::semantic_analysis::type_checker::InferredType;
@@ -57,6 +58,17 @@ pub(crate) trait MethodValidator {
 }
 
 /// Registry mapping message selectors to their validators.
+/// Selectors whose arguments must be integer literals. Not control constructs,
+/// so not rows of the construct table; `argument_selector_lists_match_the_stdlib_signatures`
+/// pins each to a stdlib definition taking an `Integer` parameter.
+const INTEGER_ARG_SELECTORS: &[&str] = &["take:", "drop:", "repeat:", "from:to:"];
+/// Polymorphic selectors that take an integer only on [`INTEGER_AT_CLASSES`].
+const TYPE_AWARE_INTEGER_SELECTORS: &[&str] = &["at:", "at:put:"];
+/// Selectors whose first argument must be a string literal.
+const STRING_ARG_SELECTORS: &[&str] = &["startsWith:", "endsWith:", "splitOn:"];
+/// Polymorphic selectors that take a string only on `String` receivers.
+const TYPE_AWARE_STRING_SELECTORS: &[&str] = &["includes:", "indexOf:"];
+
 pub(crate) struct MethodValidatorRegistry {
     validators: HashMap<&'static str, Box<dyn MethodValidator>>,
 }
@@ -88,37 +100,27 @@ impl MethodValidatorRegistry {
         self.validators
             .insert("classNamed:", Box::new(ReflectionMethodValidator));
 
-        // Block arity validators (1-parameter block)
-        for selector in ONE_PARAM_BLOCK_ITERATORS {
-            self.validators
-                .insert(selector, Box::new(BlockArityValidator::new(1, 0)));
+        // Block arity validators: the construct table says how many parameters
+        // each construct's primary block takes (`block_arity`), and
+        // `block_arity_matches_the_stdlib_signature` pins that to the stdlib
+        // `.bt` signatures. A loop's condition (receiver) block is evaluated
+        // with no arguments, like its body (BT-4617).
+        for row in CONSTRUCTS {
+            let (Some(arity), Some(&arg_index)) = (row.block_arity, row.block_args.first()) else {
+                continue;
+            };
+            let mut validator = BlockArityValidator::new(arity, arg_index);
+            if row.kind == ConstructKind::WhileLoop {
+                validator = validator.with_receiver_arity(0);
+            }
+            self.validators.insert(row.selector, Box::new(validator));
         }
-
-        // Block arity validators (2-parameter block at arg 0)
-        for selector in &["eachWithIndex:", "sortWith:", "sort:", "keysAndValuesDo:"] {
-            self.validators
-                .insert(selector, Box::new(BlockArityValidator::new(2, 0)));
-        }
-
-        // Block arity validators (0-parameter block)
+        // `sortWith:` is not a control construct: it is a plain two-parameter sort.
         self.validators
-            .insert("timesRepeat:", Box::new(BlockArityValidator::new(0, 0)));
-
-        // A loop's condition (receiver) block is evaluated with no arguments,
-        // like its body (BT-4617).
-        for selector in &["whileTrue:", "whileFalse:"] {
-            self.validators.insert(
-                selector,
-                Box::new(BlockArityValidator::new(0, 0).with_receiver_arity(0)),
-            );
-        }
-
-        // inject:into: — block is the second argument (index 1)
-        self.validators
-            .insert("inject:into:", Box::new(BlockArityValidator::new(2, 1)));
+            .insert("sortWith:", Box::new(BlockArityValidator::new(2, 0)));
 
         // Integer argument validators
-        for selector in &["take:", "drop:", "repeat:", "from:to:"] {
+        for selector in INTEGER_ARG_SELECTORS {
             self.validators
                 .insert(selector, Box::new(IntegerArgumentValidator));
         }
@@ -126,13 +128,13 @@ impl MethodValidatorRegistry {
         // Type-aware integer validators (polymorphic methods)
         // at: and at:put: require integer args on List/Tuple/String, but
         // Dictionary uses any key type. Only validate when receiver type is known.
-        for selector in &["at:", "at:put:"] {
+        for selector in TYPE_AWARE_INTEGER_SELECTORS {
             self.validators
                 .insert(selector, Box::new(TypeAwareIntegerArgValidator));
         }
 
         // String argument validators
-        for selector in &["startsWith:", "endsWith:", "splitOn:"] {
+        for selector in STRING_ARG_SELECTORS {
             self.validators
                 .insert(selector, Box::new(StringArgumentValidator));
         }
@@ -140,7 +142,7 @@ impl MethodValidatorRegistry {
         // Type-aware string validators (polymorphic methods)
         // includes: and indexOf: require string args on String, but
         // List/Collection accepts any element type.
-        for selector in &["includes:", "indexOf:"] {
+        for selector in TYPE_AWARE_STRING_SELECTORS {
             self.validators
                 .insert(selector, Box::new(TypeAwareStringArgValidator));
         }
@@ -453,39 +455,24 @@ impl MethodValidator for BlockArityValidator {
     }
 }
 
-/// Iterator selectors whose block argument takes one parameter. The single
-/// table behind both the validator registration and [`block_arity_hint`], so a
-/// selector added here gets its validator and its hint together.
-const ONE_PARAM_BLOCK_ITERATORS: &[&str] = &[
-    "do:",
-    "collect:",
-    "select:",
-    "reject:",
-    "detect:",
-    "anySatisfy:",
-    "allSatisfy:",
-    "groupBy:",
-    "partition:",
-    "takeWhile:",
-    "dropWhile:",
-];
-
 fn block_arity_hint(selector: &str, expected: usize) -> String {
-    match (selector, expected) {
-        (_, 1) if ONE_PARAM_BLOCK_ITERATORS.contains(&selector) => {
+    match (Construct::from_selector(selector), selector, expected) {
+        (Some(c), _, 1) if c.descriptor().block_arity == Some(1) => {
             format!("Use a 1-parameter block: list {selector} [:item | ...]")
         }
-        ("eachWithIndex:", 2) => {
+        (Some(Construct::EachWithIndex), _, 2) => {
             "Use a 2-parameter block: list eachWithIndex: [:item :index | ...]".into()
         }
-        ("sortWith:" | "sort:", 2) => "Use a 2-parameter block: list sort: [:a :b | a < b]".into(),
-        ("inject:into:", 2) => {
+        (Some(Construct::Sort), _, 2) | (_, "sortWith:", 2) => {
+            "Use a 2-parameter block: list sort: [:a :b | a < b]".into()
+        }
+        (Some(Construct::InjectInto), _, 2) => {
             "Use a 2-parameter block: list inject: 0 into: [:acc :item | ...]".into()
         }
-        ("keysAndValuesDo:", 2) => {
+        (Some(Construct::KeysAndValuesDo), _, 2) => {
             "Use a 2-parameter block: dict keysAndValuesDo: [:key :value | ...]".into()
         }
-        (_, 0) => format!("Use a 0-parameter block: receiver {selector} [...]"),
+        (_, _, 0) => format!("Use a 0-parameter block: receiver {selector} [...]"),
         _ => format!("Use a block with {expected} parameters"),
     }
 }
@@ -736,6 +723,104 @@ mod tests {
     use crate::ast::{Block, BlockParameter, ExpressionStatement, Identifier, KeywordPart};
     use crate::semantic_analysis::test_helpers::test_span;
     use crate::source_analysis::Span;
+
+    /// BT-5912: the block parameter counts in the construct table restate what
+    /// the stdlib `.bt` signatures declare (`Block(E, Object)` is a one-parameter
+    /// block: the last type argument is the result). Every selector with a
+    /// validator must exist in the hierarchy, and every definition that takes a
+    /// `Block(...)` at the construct's block position must agree with the table.
+    /// BT-5912: the integer and string argument lists restate what the stdlib
+    /// signatures declare. Each listed selector must have a stdlib definition
+    /// with an `Integer` (resp. `String`) parameter, and the type-aware `at:`
+    /// classes must each define `at:` with an `Integer` parameter.
+    #[test]
+    fn argument_selector_lists_match_the_stdlib_signatures() {
+        use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
+        let hierarchy = ClassHierarchy::with_builtins();
+        let takes = |selector: &str, class: Option<&str>, ty: &str| {
+            hierarchy.iter_classes().any(|(name, info)| {
+                class.is_none_or(|c| c == name.as_str())
+                    && info.methods.iter().any(|m| {
+                        m.selector == selector
+                            && m.param_types
+                                .iter()
+                                .flatten()
+                                .any(|p| matches!(p, DeclaredType::Simple(n) if n == ty))
+                    })
+            })
+        };
+        for sel in INTEGER_ARG_SELECTORS {
+            assert!(
+                takes(sel, None, "Integer"),
+                "no stdlib `{sel}` takes an Integer"
+            );
+        }
+        for sel in STRING_ARG_SELECTORS {
+            assert!(
+                takes(sel, None, "String"),
+                "no stdlib `{sel}` takes a String"
+            );
+        }
+        // The type-aware selectors are declared `Object` in the stdlib (they are
+        // polymorphic); the validator narrows by receiver class, so what must
+        // hold is that the receiver classes it narrows on define the selector.
+        // `at:` is on every integer-indexed class; `at:put:` only where the
+        // class is mutable, so it need only exist somewhere.
+        for class in INTEGER_AT_CLASSES {
+            assert!(
+                hierarchy.find_method(class, "at:").is_some(),
+                "`{class}` must define at:"
+            );
+        }
+        for sel in TYPE_AWARE_INTEGER_SELECTORS {
+            assert!(
+                takes(sel, None, "Object") || takes(sel, None, "Integer"),
+                "{sel}"
+            );
+        }
+        for sel in TYPE_AWARE_STRING_SELECTORS {
+            assert!(
+                hierarchy.find_method("String", sel).is_some(),
+                "`String` must define {sel}"
+            );
+        }
+    }
+
+    #[test]
+    fn block_arity_matches_the_stdlib_signature() {
+        use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
+        let hierarchy = ClassHierarchy::with_builtins();
+        for row in CONSTRUCTS {
+            let (Some(expected), Some(&arg_index)) = (row.block_arity, row.block_args.first())
+            else {
+                continue;
+            };
+            let mut checked = 0;
+            for (class, info) in hierarchy.iter_classes() {
+                for method in info.methods.iter().filter(|m| m.selector == row.selector) {
+                    assert_eq!(method.arity, row.arity, "{class}>>{}", row.selector);
+                    if let Some(Some(DeclaredType::Generic { base, parameters })) =
+                        method.param_types.get(arg_index)
+                        && base == "Block"
+                    {
+                        assert_eq!(
+                            parameters.len() - 1,
+                            expected,
+                            "{class}>>{} declares a {}-parameter block; the construct table says {expected}",
+                            row.selector,
+                            parameters.len() - 1,
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+            assert!(
+                checked > 0,
+                "no stdlib definition of `{}` declares a `Block(...)` parameter at position {arg_index}",
+                row.selector
+            );
+        }
+    }
 
     fn responds_to_selector() -> MessageSelector {
         MessageSelector::Keyword(vec![KeywordPart::new("respondsTo:", test_span())])

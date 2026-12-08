@@ -13,6 +13,7 @@
 //! Code Generation, and Language Service)
 
 use super::MessageSelector;
+use crate::construct_descriptors::Construct;
 
 /// A message selector that the compiler recognises and may intrinsify.
 ///
@@ -157,17 +158,17 @@ impl WellKnownSelector {
         match self {
             Self::IsNil => "isNil",
             Self::NotNil => "notNil",
-            Self::IfNil => "ifNil:",
-            Self::IfNotNil => "ifNotNil:",
-            Self::IfNilIfNotNil => "ifNil:ifNotNil:",
-            Self::IfNotNilIfNil => "ifNotNil:ifNil:",
+            Self::IfNil => Construct::IfNil.selector(),
+            Self::IfNotNil => Construct::IfNotNil.selector(),
+            Self::IfNilIfNotNil => Construct::IfNilIfNotNil.selector(),
+            Self::IfNotNilIfNil => Construct::IfNotNilIfNil.selector(),
             Self::IsKindOf => "isKindOf:",
             Self::Class => "class",
             Self::RespondsTo => "respondsTo:",
-            Self::IfTrue => "ifTrue:",
-            Self::IfFalse => "ifFalse:",
-            Self::IfTrueIfFalse => "ifTrue:ifFalse:",
-            Self::OnDo => "on:do:",
+            Self::IfTrue => Construct::IfTrue.selector(),
+            Self::IfFalse => Construct::IfFalse.selector(),
+            Self::IfTrueIfFalse => Construct::IfTrueIfFalse.selector(),
+            Self::OnDo => Construct::OnDo.selector(),
             Self::Value => "value",
             Self::ValueColon => "value:",
             Self::ValueValue => "value:value:",
@@ -176,10 +177,10 @@ impl WellKnownSelector {
             Self::IsError => "isError",
             Self::IsOkColon => "isOk:",
             Self::IsErrorColon => "isError:",
-            Self::WhileTrue => "whileTrue:",
-            Self::WhileFalse => "whileFalse:",
+            Self::WhileTrue => Construct::WhileTrue.selector(),
+            Self::WhileFalse => Construct::WhileFalse.selector(),
             Self::Repeat => "repeat",
-            Self::Ensure => "ensure:",
+            Self::Ensure => Construct::Ensure.selector(),
             Self::Hash => "hash",
             Self::Error => "error:",
             Self::FieldAt => "fieldAt:",
@@ -199,20 +200,17 @@ impl WellKnownSelector {
     /// Returns `None` for user-defined selectors (e.g., `"increment"`, `"at:put:"`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
+        // The control constructs' selectors are spelled once, in the
+        // construct descriptor table (BT-5912).
+        if let Some(construct) = Construct::from_selector(name) {
+            return Self::from_construct(construct);
+        }
         match name {
             "isNil" => Some(Self::IsNil),
             "notNil" => Some(Self::NotNil),
-            "ifNil:" => Some(Self::IfNil),
-            "ifNotNil:" => Some(Self::IfNotNil),
-            "ifNil:ifNotNil:" => Some(Self::IfNilIfNotNil),
-            "ifNotNil:ifNil:" => Some(Self::IfNotNilIfNil),
             "isKindOf:" => Some(Self::IsKindOf),
             "class" => Some(Self::Class),
             "respondsTo:" => Some(Self::RespondsTo),
-            "ifTrue:" => Some(Self::IfTrue),
-            "ifFalse:" => Some(Self::IfFalse),
-            "ifTrue:ifFalse:" => Some(Self::IfTrueIfFalse),
-            "on:do:" => Some(Self::OnDo),
             "value" => Some(Self::Value),
             "value:" => Some(Self::ValueColon),
             "value:value:" => Some(Self::ValueValue),
@@ -221,10 +219,7 @@ impl WellKnownSelector {
             "isError" => Some(Self::IsError),
             "isOk:" => Some(Self::IsOkColon),
             "isError:" => Some(Self::IsErrorColon),
-            "whileTrue:" => Some(Self::WhileTrue),
-            "whileFalse:" => Some(Self::WhileFalse),
             "repeat" => Some(Self::Repeat),
-            "ensure:" => Some(Self::Ensure),
             "hash" => Some(Self::Hash),
             "error:" => Some(Self::Error),
             "fieldAt:" => Some(Self::FieldAt),
@@ -236,6 +231,27 @@ impl WellKnownSelector {
             "perform:withArguments:" => Some(Self::PerformWithArgs),
             "withTimeout:" => Some(Self::WithTimeout),
             "at:" => Some(Self::At),
+            _ => None,
+        }
+    }
+
+    /// The well-known selector of a control construct, for the constructs the
+    /// type checker intrinsifies; `None` for the loops, folds and collection
+    /// messages that are constructs of the descriptor table only.
+    #[must_use]
+    pub fn from_construct(construct: Construct) -> Option<Self> {
+        match construct {
+            Construct::IfNil => Some(Self::IfNil),
+            Construct::IfNotNil => Some(Self::IfNotNil),
+            Construct::IfNilIfNotNil => Some(Self::IfNilIfNotNil),
+            Construct::IfNotNilIfNil => Some(Self::IfNotNilIfNil),
+            Construct::IfTrue => Some(Self::IfTrue),
+            Construct::IfFalse => Some(Self::IfFalse),
+            Construct::IfTrueIfFalse => Some(Self::IfTrueIfFalse),
+            Construct::OnDo => Some(Self::OnDo),
+            Construct::WhileTrue => Some(Self::WhileTrue),
+            Construct::WhileFalse => Some(Self::WhileFalse),
+            Construct::Ensure => Some(Self::Ensure),
             _ => None,
         }
     }
@@ -373,18 +389,8 @@ impl WellKnownSelector {
 /// `stdlib/test/value_type_mutation_matrix_test.bt`): if that codegen ever
 /// regressed, those tests would fail independently of this table.
 pub fn is_loop_or_fold_block_arg(selector: &str, arg_index: usize) -> bool {
-    match selector {
-        "whileTrue:" | "whileFalse:" | "do:" | "collect:" | "select:" | "reject:"
-        | "anySatisfy:" | "allSatisfy:" | "detect:" | "count:" | "takeWhile:" | "dropWhile:"
-        | "partition:" | "groupBy:" | "timesRepeat:" | "ifTrue:" | "ifFalse:"
-        | "keysAndValuesDo:" | "doWithKey:" | "eachWithIndex:" | "do:separatedBy:" => {
-            arg_index == 0
-        }
-        "to:do:" | "inject:into:" => arg_index == 1,
-        "to:by:do:" => arg_index == 2,
-        "ifTrue:ifFalse:" => arg_index == 0 || arg_index == 1,
-        _ => false,
-    }
+    crate::construct_descriptors::descriptor_of(selector)
+        .is_some_and(|row| row.nested_loop_or_fold_args.contains(&arg_index))
 }
 
 /// BT-4075: whether an `error:` send to `receiver` can be statically known to

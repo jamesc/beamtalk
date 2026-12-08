@@ -64,6 +64,7 @@ use crate::ast::{
     Expression, ExpressionStatement, Literal, MethodDefinition, Module, SlotKind, WellKnownSelector,
 };
 use crate::ast_walker::walk_expression;
+use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -217,7 +218,9 @@ fn report_unguarded_reads(
                 ..
             } => {
                 let selector_name = selector.name();
-                if selector_name != "ifTrue:" && selector_name != "ifTrue:ifFalse:" {
+                if selector_name != Construct::IfTrue.selector()
+                    && selector_name != Construct::IfTrueIfFalse.selector()
+                {
                     return;
                 }
                 let Some(slot) = has_field_guard_slot(receiver, late_slots) else {

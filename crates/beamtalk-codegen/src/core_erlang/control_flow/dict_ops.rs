@@ -14,6 +14,7 @@ use super::super::{CoreErlangGenerator, Result};
 use super::list_ops::fold_driver::DoSource;
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates code for `dictionary do:` iteration with state threading.
@@ -28,7 +29,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             1,
-            "do:",
+            Construct::Do.selector(),
             "Fix: The body block must take one argument (each value):\n\
              \x20 dict do: [:value | value printString]",
         )?;
@@ -64,7 +65,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             body,
             2,
-            "doWithKey:",
+            Construct::DoWithKey.selector(),
             "Fix: The body block must take two arguments (key and value):\n\
              \x20 dict doWithKey: [:key :value | key printString]",
         )?;

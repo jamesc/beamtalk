@@ -58,6 +58,7 @@ use crate::core_erlang::leaf;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::form;
 use beamtalk_core::ast::{Expression, MessageSelector};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 use beamtalk_core::state_threading_selectors::{SendUserCode, send_user_code};
 
@@ -359,7 +360,7 @@ impl StaleStateUseKind {
     /// The gap label naming this use in a report.
     fn label(self) -> &'static str {
         match self {
-            Self::OnDoStore => "on:do:",
+            Self::OnDoStore => Construct::OnDo.selector(),
             Self::StateAccSeed => "StateAcc seed",
             Self::FieldWrite => "field write",
             Self::Read { site, .. } => site.label(),
@@ -647,7 +648,7 @@ impl CoreErlangGenerator {
         // cell in its throw, so the call is bracketed. (`on:do:`'s closure
         // path stores the pre-region `State` on entry itself,
         // `CellBoundary::PreState`.)
-        if selector.name() == "ensure:"
+        if selector.name() == Construct::Ensure.selector()
             && let [cleanup] = arguments
             && !self.exception_construct_inlines(receiver, cleanup)
             && [receiver, cleanup].into_iter().any(|e| match e {

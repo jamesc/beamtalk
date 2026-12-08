@@ -112,6 +112,7 @@
 //! recomputed by the caller over the rewritten module; the original bodies
 //! are returned so a method's reflected source and xref stay as written.
 
+use beamtalk_core::construct_descriptors::Construct;
 use std::collections::{HashMap, HashSet};
 
 use beamtalk_core::ast::{
@@ -709,7 +710,11 @@ fn and_or_operands(expr: &Expression) -> Option<(&Expression, &Expression)> {
     let ([part], [Expression::Block(block)]) = (parts.as_slice(), arguments.as_slice()) else {
         return None;
     };
-    if !matches!(part.keyword.as_str(), "and:" | "or:") || !block.parameters.is_empty() {
+    if !matches!(
+        Construct::from_selector(&part.keyword),
+        Some(Construct::And | Construct::Or)
+    ) || !block.parameters.is_empty()
+    {
         return None;
     }
     let [stmt] = block.body.as_slice() else {
@@ -723,8 +728,10 @@ fn and_or_operands(expr: &Expression) -> Option<(&Expression, &Expression)> {
 /// [`is_inlined_conditional_send`], less `and:`/`or:`).
 fn is_inlined_conditional(parts: &[KeywordPart], arguments: &[Expression]) -> bool {
     let selector = selector_of(parts);
-    !matches!(selector.as_str(), "and:" | "or:")
-        && is_inlined_conditional_send(&selector, arguments)
+    !matches!(
+        Construct::from_selector(&selector),
+        Some(Construct::And | Construct::Or)
+    ) && is_inlined_conditional_send(&selector, arguments)
 }
 
 /// Whether `expr` is `true` or `false` whatever it evaluates: a Boolean
@@ -767,8 +774,8 @@ enum Family {
 impl Family {
     fn keywords(self) -> [&'static str; 2] {
         match self {
-            Self::Boolean => ["ifTrue:", "ifFalse:"],
-            Self::Nil => ["ifNil:", "ifNotNil:"],
+            Self::Boolean => [Construct::IfTrue.selector(), Construct::IfFalse.selector()],
+            Self::Nil => [Construct::IfNil.selector(), Construct::IfNotNil.selector()],
         }
     }
 }
@@ -875,9 +882,9 @@ fn helper_guard_sense(
             return None;
         }
     }
-    match part.keyword.as_str() {
-        "ifTrue:" => Some(GuardSense::IfTrue),
-        "ifFalse:" => Some(GuardSense::IfFalse),
+    match Construct::from_selector(&part.keyword) {
+        Some(Construct::IfTrue) => Some(GuardSense::IfTrue),
+        Some(Construct::IfFalse) => Some(GuardSense::IfFalse),
         _ => None,
     }
 }

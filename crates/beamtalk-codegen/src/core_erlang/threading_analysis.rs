@@ -13,6 +13,7 @@ use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::{CodeGenContext, CodeGenError, Result, block_analysis};
 use beamtalk_core::ast::{Block, Expression, MessageSelector};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::block_facts::{
     LocalThreadingConstruct, LocalThreadingFamily, OuterLocalWrite, RootMethodKind,
     expression_threaded_writes, local_threading_construct, lookup_arm_blocks, producer_body_block,
@@ -953,9 +954,15 @@ impl CoreErlangGenerator {
                 // (`aBlock whileTrue: [...]`), exactly as the while
                 // generators' `loop_threaded_locals(body, condition)`.
                 _ if producer_body_block(expr).is_some() => producer_packed_blocks(expr),
-                "whileTrue:" | "whileFalse:" => Vec::new(),
-                "eachWithIndex:" | "do:separatedBy:" => {
-                    let arity = if sel == "eachWithIndex:" { 1 } else { 2 };
+                _ if beamtalk_core::construct_descriptors::is_while_loop_selector(sel) => {
+                    Vec::new()
+                }
+                _ if matches!(
+                    Construct::from_selector(sel),
+                    Some(Construct::EachWithIndex | Construct::DoSeparatedBy)
+                ) =>
+                {
+                    let arity = Construct::from_selector(sel).map_or(0, |c| c.descriptor().arity);
                     if arguments.len() == arity && self.enumeration_threads_actor_state() {
                         construct.blocks.clone()
                     } else {

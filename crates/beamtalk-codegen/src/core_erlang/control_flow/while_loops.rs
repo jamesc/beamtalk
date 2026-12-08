@@ -39,6 +39,7 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::extract_pattern_bindings;
 
 /// Result of pre-extracting hybrid loop fields: pre-extraction docs, readonly params, mutated params.
@@ -60,7 +61,7 @@ fn validate_while_block_arities(
     body: &Expression,
     selector: &str,
 ) -> Result<()> {
-    let example_condition = if selector == "whileFalse:" {
+    let example_condition = if selector == Construct::WhileFalse.selector() {
         "x >= 10"
     } else {
         "x < 10"
@@ -103,7 +104,7 @@ impl CoreErlangGenerator {
         condition: &Expression,
         body: &Expression,
     ) -> Result<Document<'static>> {
-        validate_while_block_arities(condition, body, "whileTrue:")?;
+        validate_while_block_arities(condition, body, Construct::WhileTrue.selector())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.
@@ -153,7 +154,7 @@ impl CoreErlangGenerator {
         condition: &Expression,
         body: &Expression,
     ) -> Result<Document<'static>> {
-        validate_while_block_arities(condition, body, "whileFalse:")?;
+        validate_while_block_arities(condition, body, Construct::WhileFalse.selector())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.

@@ -466,7 +466,7 @@ impl CoreErlangGenerator {
         // statement need `ControlFlowWithMutations` classification" here,
         // "does this loop's own condition need threading" there — cannot
         // disagree.
-        if matches!(sel_str.as_str(), "whileTrue:" | "whileFalse:")
+        if beamtalk_core::construct_descriptors::is_while_loop_selector(&sel_str)
             && super::super::control_flow::condition_has_state_effects(
                 self,
                 receiver,
