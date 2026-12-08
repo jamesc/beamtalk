@@ -669,6 +669,26 @@ to it whatever it is: an actor, a value, a class, an Erlang term or a
 the receiver in place, such as an actor, a `ClassBuilder`, an `Ets` table or
 `Transcript`.
 
+### Showing an actor on the Transcript
+
+`Transcript show:`, `showCr:` and the console render an actor the way
+`displayString`, string interpolation and the REPL do (ADR 0094,
+[BT-5894](https://linear.app/beamtalk/issue/BT-5894)): through its
+`printString`, so an override is shown, also when the actor is nested in a
+collection.
+
+- An actor with no override shows `Actor(Class, pid)`.
+- A `printString` that raises, answers a non-String, or does not answer in
+  time, a dead actor, and an exhausted budget all show `Actor(Class, pid)`.
+  The Transcript never hangs on them.
+- All actors in one `show:` share a single 250 ms budget; once spent, the
+  remaining actors show the label without being messaged.
+- `Transcript show: self` inside the actor's own method runs the override
+  in-process on the current state. It sends nothing, so it cannot deadlock.
+  That in-process override is the actor's own code and is not time-limited.
+
+The rule lives in `beamtalk_actor_print`, shared with the REPL result encoder.
+
 Each cascade part after a `;` is exactly one message. A further message on the
 same line, as in `x foo; size reversed`, is a parse error rather than a send to
 `size`'s result: write `(x size) reversed`, or put the next statement on a new

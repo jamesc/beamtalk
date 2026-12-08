@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5894 fixture for actor_transcript_print_override.btscript: a printString
+// override that never answers within the render budget.
+
+Actor subclass: WedgedPrintTicker
+  state: n :: Integer = 1
+
+  printString =>
+    (Erlang timer) sleep: 1500
+    "never shown"

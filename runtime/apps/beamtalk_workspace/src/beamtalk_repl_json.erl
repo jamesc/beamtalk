@@ -17,20 +17,6 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
-%% ADR 0094, Critical Risk #3: short timeout for the printString dispatch on a
-%% live actor before falling back to the tuple-derived label. Kept small so the
-%% REPL never visibly stalls on a wedged actor.
--define(ACTOR_PRINT_TIMEOUT_MS, 250).
-
-%% BT-5763: one time budget for the whole result, not per actor. The first
-%% `term_to_json/1` call on a result stamps a deadline in the process
-%% dictionary; every live actor nested anywhere in that result draws its
-%% `printString` timeout from what is left of it (capped at
-%% ?ACTOR_PRINT_TIMEOUT_MS). Once spent, remaining actors render their
-%% tuple-derived label without any message round-trip.
--define(RESULT_PRINT_BUDGET_MS, 250).
--define(PRINT_DEADLINE_KEY, '$beamtalk_repl_json_print_deadline').
-
 -export([
     format_error/1,
     term_to_json/1,
@@ -159,30 +145,7 @@ one result share a single `?RESULT_PRINT_BUDGET_MS` budget.
 """.
 -spec term_to_json(term()) -> term().
 term_to_json(Value) ->
-    case erlang:get(?PRINT_DEADLINE_KEY) of
-        undefined ->
-            erlang:put(
-                ?PRINT_DEADLINE_KEY,
-                erlang:monotonic_time(millisecond) + ?RESULT_PRINT_BUDGET_MS
-            ),
-            try
-                render_term(Value)
-            after
-                erlang:erase(?PRINT_DEADLINE_KEY)
-            end;
-        _ ->
-            render_term(Value)
-    end.
-
-%% Milliseconds of the result's print budget left, capped per actor.
--spec print_timeout_ms() -> non_neg_integer().
-print_timeout_ms() ->
-    case erlang:get(?PRINT_DEADLINE_KEY) of
-        undefined ->
-            ?ACTOR_PRINT_TIMEOUT_MS;
-        Deadline ->
-            max(0, min(?ACTOR_PRINT_TIMEOUT_MS, Deadline - erlang:monotonic_time(millisecond)))
-    end.
+    beamtalk_actor_print:with_budget(fun() -> render_term(Value) end).
 
 -spec render_term(term()) -> term().
 render_term(Value) when is_integer(Value); is_boolean(Value) ->
@@ -458,44 +421,8 @@ tuple, no message round-trip) on timeout / error / dead-process. The REPL
 therefore never hangs on a wedged actor and never shows stale state.
 """.
 -spec actor_label_with_fallback(#beamtalk_object{}, atom()) -> binary().
-actor_label_with_fallback(#beamtalk_object{pid = Pid} = Obj, _Class) when is_pid(Pid) ->
-    %% is_process_alive/1 raises badarg for remote pids, so probe defensively —
-    %% a non-local or otherwise unreachable actor degrades to the tuple label.
-    case is_local_process_alive(Pid) of
-        false ->
-            %% Dead/unreachable actor — never message it; use the tuple-derived label.
-            beamtalk_runtime_api:process_label(Obj);
-        true ->
-            case print_timeout_ms() of
-                0 ->
-                    %% Result budget spent — label only, no message.
-                    beamtalk_runtime_api:process_label(Obj);
-                Timeout ->
-                    actor_print_string(Obj, Timeout)
-            end
-    end;
 actor_label_with_fallback(Obj, _Class) ->
-    %% Name-resolving proxy ({registered, Name}) or malformed identity slot:
-    %% no live pid to message, so use the tuple-derived label directly.
-    beamtalk_runtime_api:process_label(Obj).
-
--spec actor_print_string(#beamtalk_object{}, pos_integer()) -> binary().
-actor_print_string(Obj, Timeout) ->
-    try beamtalk_runtime_api:message_send(Obj, 'printString', [], Timeout) of
-        Reply ->
-            case print_string_reply_text(Reply) of
-                {ok, Text} ->
-                    Text;
-                error ->
-                    %% Non-text override result — fall back to the canonical label.
-                    beamtalk_runtime_api:process_label(Obj)
-            end
-    catch
-        _:_ ->
-            %% Timeout / error / mid-call — degrade to the tuple-derived label.
-            beamtalk_runtime_api:process_label(Obj)
-    end.
-
+    beamtalk_actor_print:render(Obj).
 -doc """
 The display text of a `printString` reply, shared by the value-object and actor
 paths of `term_to_json/1`.
@@ -508,21 +435,8 @@ render as Binary print-string text and never reach the JSON encoder raw.
 Any other reply is `error`, and the caller uses its own fallback.
 """.
 -spec print_string_reply_text(term()) -> {ok, binary()} | error.
-print_string_reply_text({beamtalk_string, Bin}) when is_binary(Bin) ->
-    {ok, beamtalk_primitive:ensure_utf8(Bin)};
-print_string_reply_text(Bin) when is_binary(Bin) ->
-    {ok, beamtalk_primitive:ensure_utf8(Bin)};
-print_string_reply_text(_) ->
-    error.
-
--doc "Liveness probe that treats remote/unreachable pids as not alive (never raises).".
--spec is_local_process_alive(pid()) -> boolean().
-is_local_process_alive(Pid) ->
-    try
-        is_process_alive(Pid)
-    catch
-        _:_ -> false
-    end.
+print_string_reply_text(Reply) ->
+    beamtalk_actor_print:reply_text(Reply).
 
 %%% Error Formatting
 
