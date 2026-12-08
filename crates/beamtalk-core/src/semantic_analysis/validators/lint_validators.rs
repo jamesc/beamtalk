@@ -305,9 +305,7 @@ fn check_seq_for_effect_free(
 ///
 /// Uses `Severity::Lint` so the warning is suppressed during normal compilation
 /// and only surfaces when running `beamtalk lint` or in the REPL.
-// `pub`, not `pub(crate)`: the standalone `beamtalk-lint`
-// crate's `effect_free_statement` pass calls this directly.
-pub fn check_effect_free_statements(
+pub(crate) fn check_effect_free_statements(
     module: &Module,
     diagnostics: &mut Vec<Diagnostic>,
     skip_module_expression_lint: bool,
@@ -1092,6 +1090,37 @@ mod tests {
     use crate::test_helpers::test_support::parse_ok;
 
     // ── Effect-free statement tests ────────────────────────────────────────────
+
+    /// A discarded map literal with pure keys/values is flagged, labelled "map literal".
+    #[test]
+    fn discarded_map_literal_emits_lint() {
+        let module =
+            parse_ok("Object subclass: Foo\n  bar =>\n    #{#x => 1}\n    self doSomething");
+        let mut diagnostics = Vec::new();
+        check_effect_free_statements(&module, &mut diagnostics, false);
+        assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
+        assert!(diagnostics[0].message.contains("map literal"));
+    }
+
+    /// A map literal whose values send messages is not flagged: the sends still run.
+    #[test]
+    fn map_literal_with_side_effect_not_flagged() {
+        let module =
+            parse_ok("Object subclass: Foo\n  bar =>\n    #{#x => self baz}\n    self doSomething");
+        let mut diagnostics = Vec::new();
+        check_effect_free_statements(&module, &mut diagnostics, false);
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
+    }
+
+    /// A discarded module-level map literal is flagged (REPL scenario).
+    #[test]
+    fn discarded_module_level_map_literal_emits_lint() {
+        let module = parse_ok("#{#x => 1}\n#{#y => 2}");
+        let mut diagnostics = Vec::new();
+        check_effect_free_statements(&module, &mut diagnostics, false);
+        assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
+        assert!(diagnostics[0].message.contains("map literal"));
+    }
 
     /// A lone literal in a method body is its return value — no lint warning.
     #[test]

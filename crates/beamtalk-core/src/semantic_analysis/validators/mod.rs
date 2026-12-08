@@ -74,7 +74,7 @@ pub(crate) use local_threading::PLAIN_ARM_SELECTORS;
 pub(crate) use local_threading::check_local_threading;
 // Sole owner of the effect-free-statement lint (BT-5905): `analyse_full` runs
 // it; `beamtalk-lint` has no pass for it, so it is reported once.
-pub use lint_validators::check_effect_free_statements;
+pub(crate) use lint_validators::check_effect_free_statements;
 pub(crate) use lint_validators::{
     check_empty_method_bodies, check_literal_boolean_condition,
     check_narrowing_local_type_annotation, check_redundant_assignment,
