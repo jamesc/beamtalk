@@ -388,7 +388,7 @@ struct CollectedModule {
 
 /// Collects, while a caller walks a package's source files once, what
 /// [`flatten_trait_user_class_infos`] needs: the modules with `uses:` lines
-/// and every carried protocol AST ([`is_carried_protocol`]). Used by the lint surfaces, whose
+/// and every protocol AST. Used by the lint surfaces, whose
 /// Pass 1 loops consume the parsed modules.
 ///
 /// `add` must be called for *every* module, in the order its classes were
@@ -418,7 +418,7 @@ impl TraitUserCollector {
         }
     }
 
-    /// Records `module`'s declared classes and carried protocols ([`is_carried_protocol`])
+    /// Records `module`'s declared classes and protocols
     /// and, if any class has a `uses:` line, the module itself.
     pub fn add(&mut self, module: &Module) {
         self.modules.push(CollectedModule {
@@ -447,7 +447,7 @@ impl TraitUserCollector {
         package: Option<&str>,
     ) {
         self.add(module);
-        for protocol in module.protocols.iter().filter(|p| is_carried_protocol(p)) {
+        for protocol in &module.protocols {
             crate::semantic_analysis::protocol_source::insert_protocol_source(
                 &mut self.protocol_sources,
                 &protocol.name.name,
@@ -468,7 +468,7 @@ impl TraitUserCollector {
         &self.protocol_sources
     }
 
-    /// The carried protocol ASTs ([`is_carried_protocol`]) collected so far, in `add` order.
+    /// The protocol ASTs collected so far, in `add` order.
     #[must_use]
     pub fn protocol_defs(&self) -> &[ProtocolDefinition] {
         &self.protocol_defs
@@ -554,22 +554,8 @@ pub fn is_provision_bearing(protocol: &ProtocolDefinition) -> bool {
     !protocol.provided_methods.is_empty()
 }
 
-/// Whether a compile path carries `protocol`'s full AST to other files' and
-/// packages' `uses:` resolution — the one rule every carrier applies.
-///
-/// Every provision-bearing protocol, plus any protocol named like one of the
-/// stdlib's traits (BT-3915). The stdlib's protocols are the resolver's last
-/// tier, so a package's own `Comparable` shadows the stdlib's only if it is
-/// carried — including a requirements-only one, which would otherwise not be,
-/// and a `uses: Comparable` would silently gain the stdlib's provisions while
-/// `ProtocolRegistry` still resolved the type `Comparable` to the package's.
-#[must_use]
-pub fn is_carried_protocol(protocol: &ProtocolDefinition) -> bool {
-    is_provision_bearing(protocol) || stdlib_protocols::is_stdlib_protocol_name(&protocol.name.name)
-}
-
-/// The protocols of `module` a compile path carries ([`is_carried_protocol`]:
-/// the provision-bearing ones, plus any named like a stdlib trait), stamped as
+/// The protocols of `module` a compile path carries to other files' and
+/// packages' `uses:` resolution, stamped as
 /// declared in `package` when it is not the package being compiled
 /// ([`ProtocolDefinition::package`]).
 #[must_use]
@@ -577,7 +563,6 @@ pub fn carried_protocols(module: &Module, package: Option<&str>) -> Vec<Protocol
     module
         .protocols
         .iter()
-        .filter(|p| is_carried_protocol(p))
         .map(|p| {
             let mut def = p.clone();
             def.package = package.map(EcoString::from);
@@ -690,7 +675,7 @@ fn qualifies_the_stdlib(key: &str, current_package: Option<&str>) -> bool {
 
 /// The last tier of `uses:` resolution (BT-3915): a key that resolves in
 /// neither the current module nor the carried protocols resolves among the
-/// stdlib's provision-bearing protocols
+/// stdlib's protocols
 /// ([`stdlib_protocols`](crate::semantic_analysis::stdlib_protocols)) — a bare
 /// `Enumerable` or a qualified `stdlib@Enumerable`. Off while compiling the
 /// stdlib itself, which carries its own protocols live.
@@ -718,8 +703,7 @@ pub(crate) fn resolve_stdlib_protocol(
 /// entry is unstamped) belongs to the package being compiled — this module's or a
 /// sibling file's — so it answers a qualifier only if that qualifier names
 /// `current_package`; when the package is unknown (`None`), any qualifier. A
-/// typo'd qualifier, or a dependency whose `Name` has no provisions (and so is
-/// not carried at all), therefore never lands on the current package's
+/// typo'd qualifier therefore never lands on the current package's
 /// same-named protocol. Shared by the flattener and the build's
 /// incremental-key hashing, so both follow the same protocol.
 fn resolve_protocol_entry<'a, T>(

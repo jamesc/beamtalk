@@ -387,7 +387,7 @@ Value subclass: Rank
 }
 
 /// A package's own requirements-only `Comparable` in *another* file is carried
-/// (`is_carried_protocol`) and shadows the stdlib's: `uses: Comparable`
+/// (`carried_protocols`) and shadows the stdlib's: `uses: Comparable`
 /// resolves to it (the "provides no methods" hint), never to the stdlib's
 /// provisions.
 #[test]
@@ -399,13 +399,14 @@ fn carried_requirements_only_namesake_shadows_the_stdlib_protocol() {
         1,
         "a stdlib-named protocol is always carried"
     );
-    assert!(
+    assert_eq!(
         carried_protocols(
             &parse_source("Protocol define: Sized\n  size -> Integer"),
             None
         )
-        .is_empty(),
-        "other requirements-only protocols are still not carried"
+        .len(),
+        1,
+        "every requirements-only protocol is carried so a cross-file `uses:` resolves (BT-5881)"
     );
     let external = first_wins_protocol_map(carried);
     let module = parse_source(
@@ -2169,5 +2170,25 @@ fn registry_keeps_own_and_non_stdlib_protocols_by_bare_name() {
     assert_eq!(
         registry.get("Gadget").unwrap().package.as_deref(),
         Some("dep")
+    );
+}
+
+/// BT-5881: a requirements-only stdlib protocol (`Printable`) resolves for a
+/// user package's `uses:` instead of reporting "unknown protocol".
+#[test]
+fn uses_requirements_only_stdlib_protocol_resolves_bt_5881() {
+    let mut module = parse_source(
+        "Object subclass: Foo
+  uses: Printable
+
+  displayString -> String => \"foo\"",
+    );
+    let (diagnostics, _, _) =
+        expand_module_with_stdlib_uses(&mut module, &HashMap::new(), Some("my_app"));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("unknown protocol")),
+        "{diagnostics:?}"
     );
 }

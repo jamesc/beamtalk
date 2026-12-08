@@ -49,7 +49,7 @@ use beamtalk_core::semantic_analysis::protocol_registry::{ProtocolInfo, Protocol
 use beamtalk_core::semantic_analysis::protocol_source::{
     dedupe_provision_diagnostics, merge_protocol_sources, provision_report_target,
 };
-use beamtalk_core::semantic_analysis::trait_expansion::{TraitUserCollector, is_carried_protocol};
+use beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use beamtalk_core::semantic_analysis::{
     AnalysisContext, ClassHierarchy, KnowledgeScope, ProtocolSourceMap, TypeMap,
@@ -296,13 +296,7 @@ pub fn parse_package_sources(
         // §3), first definition wins.
         trait_users.add_source_file(&module, file.as_str(), &source, current_package);
         protocol_infos.extend(ProtocolRegistry::extract_protocol_infos(&module));
-        protocol_defs.extend(
-            module
-                .protocols
-                .iter()
-                .filter(|p| is_carried_protocol(p))
-                .cloned(),
-        );
+        protocol_defs.extend(module.protocols.iter().cloned());
         // Stamped like `build`'s `collect_project_alias_infos`, so
         // `AliasRegistry::add_pre_loaded`'s seeding-boundary filter can tell
         // a same-package alias from a dependency's `internal` one.

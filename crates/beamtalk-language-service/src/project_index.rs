@@ -271,8 +271,8 @@ pub struct ProjectIndex {
     /// every declared protocol is exported project-wide with no
     /// collision/visibility bookkeeping needed here.
     file_protocols: HashMap<Utf8PathBuf, Vec<ProtocolInfo>>,
-    /// Per-file full ASTs of carried protocols
-    /// (`trait_expansion::is_carried_protocol`) declared in that
+    /// Per-file full ASTs of protocols
+    /// declared in that
     /// file — the trait-flattening counterpart to `file_protocols` (ADR 0127
     /// §10a; BT-3591). `ProtocolInfo` above carries name/signature metadata
     /// only, enough for conformance resolution; flattening a
@@ -386,7 +386,6 @@ impl ProjectIndex {
         let stdlib_protocols: HashMap<EcoString, beamtalk_core::ast::ProtocolDefinition> = parsed
             .iter()
             .flat_map(|(_, module)| module.protocols.iter())
-            .filter(|p| beamtalk_core::semantic_analysis::trait_expansion::is_provision_bearing(p))
             .map(|p| (p.name.name.clone(), p.clone()))
             .collect();
         for (path, module) in parsed {
@@ -440,17 +439,10 @@ impl ProjectIndex {
             if !protocol_infos.is_empty() {
                 index.file_protocols.insert(path.clone(), protocol_infos);
             }
-            // Provision-bearing stdlib protocols' full ASTs (BT-3591) —
+            // Stdlib protocols' full ASTs (BT-3591) —
             // mirrors the `ProtocolInfo` tracking immediately above; see
             // `file_protocol_defs`'s doc.
-            let protocol_defs: Vec<_> = module
-                .protocols
-                .iter()
-                .filter(|p| {
-                    beamtalk_core::semantic_analysis::trait_expansion::is_provision_bearing(p)
-                })
-                .cloned()
-                .collect();
+            let protocol_defs: Vec<_> = module.protocols.clone();
             if !protocol_defs.is_empty() {
                 index.file_protocol_defs.insert(path.clone(), protocol_defs);
             }
@@ -1340,7 +1332,6 @@ impl ProjectIndex {
     }
 
     /// Returns the cross-file protocol ASTs a compile path carries
-    /// ([`is_carried_protocol`](beamtalk_core::semantic_analysis::trait_expansion::is_carried_protocol))
     /// for diagnostic computation (ADR 0127 §10a; BT-3591) — the trait-flattening
     /// counterpart to [`Self::cross_file_protocol_infos_for`]. Feeds
     /// `ProjectDiagnosticContext::pre_loaded_protocol_defs` so a

@@ -861,9 +861,8 @@ mod tests {
     /// (a trait) is yielded as a full AST alongside its `ClassInfo`s, so a
     /// cross-package `uses: http@Retryable` can flatten against it — the
     /// trait-flattening counterpart to the class-resolution test above. A
-    /// requirement-only protocol in the same dependency is still tracked
-    /// (via the offline path's existing `ProtocolInfo` extraction,
-    /// unaffected here) but contributes no AST.
+    /// requirement-only protocol in the same dependency is carried too
+    /// (BT-5881), so a cross-package `uses:` of it resolves.
     #[test]
     #[serial_test::serial(dependency_class_cache)]
     fn git_dependency_checkout_present_resolves_provision_bearing_protocol_defs() {
@@ -893,10 +892,12 @@ mod tests {
         assert!(has_deps);
         assert_eq!(
             protocol_defs.len(),
-            1,
-            "expected only the provision-bearing protocol, got {protocol_defs:?}"
+            2,
+            "expected both protocols to be carried, got {protocol_defs:?}"
         );
-        assert_eq!(protocol_defs[0].name.name.as_str(), "Retryable");
+        let mut names: Vec<_> = protocol_defs.iter().map(|d| d.name.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Printable", "Retryable"]);
     }
 
     /// A registry dependency lands in the same `_build/deps/<name>/`

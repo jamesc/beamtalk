@@ -362,11 +362,7 @@ fn build_fixture_class_indexes(
             ),
         );
 
-        for protocol in module
-            .protocols
-            .iter()
-            .filter(|p| beamtalk_core::semantic_analysis::trait_expansion::is_carried_protocol(p))
-        {
+        for protocol in &module.protocols {
             protocol_defs.sources.insert(
                 protocol.name.name.clone(),
                 beamtalk_core::semantic_analysis::ProtocolSource {

@@ -1231,3 +1231,43 @@ fn build_warns_once_per_unknown_key_in_a_dependency_manifest() {
         );
     }
 }
+
+/// BT-5881: a `uses:` clause naming a requirements-only protocol declared in
+/// another source file of the package builds. The user's file name sorts both
+/// before and after the protocol's, since file order must not matter.
+#[test]
+fn build_resolves_requirements_only_protocol_from_another_file_bt_5881() {
+    for class in ["Ant", "Zebra"] {
+        let project = cli_common::fixture_project();
+        let src = project.path().join("src");
+        std::fs::write(
+            src.join("Speaker.bt"),
+            "// Copyright 2026 James Casey\n\
+             // SPDX-License-Identifier: Apache-2.0\n\
+             \n\
+             Protocol define: Speaker\n\
+             \x20\x20greet -> String\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join(format!("{class}.bt")),
+            format!(
+                "// Copyright 2026 James Casey\n\
+                 // SPDX-License-Identifier: Apache-2.0\n\
+                 \n\
+                 Object subclass: {class}\n\
+                 \x20\x20uses: Speaker\n\
+                 \n\
+                 \x20\x20greet -> String => \"...\"\n"
+            ),
+        )
+        .unwrap();
+
+        cli_common::beamtalk()
+            .current_dir(project.path())
+            .arg("build")
+            .assert()
+            .success()
+            .stderr(contains("unknown protocol").not());
+    }
+}

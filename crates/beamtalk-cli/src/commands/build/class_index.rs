@@ -51,7 +51,7 @@ pub(crate) struct ClassIndexResult {
     /// project-wide (and every dependency's) is included unconditionally.
     pub(crate) all_protocol_infos:
         Vec<beamtalk_core::semantic_analysis::protocol_registry::ProtocolInfo>,
-    /// Full ASTs of carried protocols (`trait_expansion::is_carried_protocol`)
+    /// Full ASTs of protocols
     /// from same-package cross-file
     /// declarations and dependency packages (ADR 0127 §10a; BT-3591) — the
     /// trait-flattening counterpart to `all_protocol_infos`. Feeds
@@ -977,16 +977,11 @@ fn collect_project_protocol_and_alias_infos(
             ),
         );
 
-        // Full ASTs of carried protocols only (ADR 0127 §10a;
-        // BT-3591) — a protocol with no provisions has nothing for
-        // `trait_expansion::expand_module` to flatten, and `ProtocolInfo`
-        // above already carries everything conformance
-        // resolution needs for it.
-        for protocol in module
-            .protocols
-            .iter()
-            .filter(|p| beamtalk_core::semantic_analysis::trait_expansion::is_carried_protocol(p))
-        {
+        // Full ASTs of every protocol (ADR 0127 §10a; BT-3591, BT-5881) — a
+        // requirements-only one has nothing to flatten, but a cross-file
+        // `uses:` must still resolve to it rather than report "unknown
+        // protocol".
+        for protocol in &module.protocols {
             // Source identity for flattened-method line mapping (ADR 0127
             // §3; BT-3625): the file the provisions' spans are offsets into.
             // First definition wins, like the defs pushed below.

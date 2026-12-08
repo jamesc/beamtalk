@@ -373,6 +373,28 @@ fn diagnostics_resolve_cross_file_protocol_via_project_index() {
     );
 }
 
+/// BT-5881: a requirements-only protocol (no provided methods) declared in
+/// another project file resolves for `uses:`, as it does for `beamtalk build`.
+#[test]
+fn diagnostics_resolve_cross_file_requirements_only_protocol_bt_5881() {
+    let mut service = SimpleLanguageService::new();
+    let proto_file = Utf8PathBuf::from("src/Greeter.bt");
+    let user_file = Utf8PathBuf::from("src/Animal.bt");
+    service.update_file(
+        proto_file,
+        "Protocol define: Greeter\n  greet -> String\n".to_string(),
+    );
+    service.update_file(
+        user_file.clone(),
+        "Object subclass: Animal\n  uses: Greeter\n\n  greet -> String => \"...\"\n".to_string(),
+    );
+    let diags = service.diagnostics(&user_file);
+    assert!(
+        !diags.iter().any(|d| d.message.contains("unknown protocol")),
+        "requirements-only cross-file protocol must resolve, got: {diags:?}"
+    );
+}
+
 /// Negative control for the two tests around it: with no declaring file,
 /// the same `uses:` line does report an unknown protocol.
 #[test]

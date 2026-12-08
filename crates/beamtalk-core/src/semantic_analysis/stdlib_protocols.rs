@@ -16,12 +16,13 @@
 //! a copy — and this module parses those files once. (`include_str!` ties
 //! `beamtalk-core` to this repository's layout; the crate is not published.)
 //!
-//! Only the provision-bearing ones take part in `uses:` resolution; the rest
-//! (`Printable`, `JsonRepresentable`) are seeded into the checker's
-//! `ProtocolRegistry` so bounds and annotations naming them are checked
-//! (BT-5338).
+//! Every one of them takes part in `uses:` resolution, requirements-only ones
+//! (`Printable`, `JsonRepresentable`) included (BT-5881), and is seeded into
+//! the checker's `ProtocolRegistry` so bounds and annotations naming them are
+//! checked (BT-5338). Only the provision-bearing ones have a source identity
+//! (`sources`), which is also what `is_stdlib_protocol_name` reads.
 //!
-//! The provision-bearing ones are the *last* tier of `uses:` resolution: the
+//! The stdlib's protocols are the *last* tier of `uses:` resolution: the
 //! current module's own
 //! protocols win, then every protocol carried in from elsewhere
 //! (`external_protocols` — another file of the package, a dependency), and
@@ -56,16 +57,12 @@ pub fn is_stdlib_package(package: Option<&str>) -> bool {
 
 /// Parsed stdlib protocols, built once from the generated file table.
 struct StdlibProtocols {
-    /// Keyed as [`first_wins_protocol_map`] keys a map: bare name and
+    /// Every protocol the baked files declare, provision-bearing or not,
+    /// keyed as [`first_wins_protocol_map`] keys a map: bare name and
     /// `stdlib@Name`.
     map: HashMap<EcoString, ProtocolDefinition>,
-    /// Each protocol's source file, by bare name.
+    /// Each provision-bearing protocol's source file, by bare name.
     sources: ProtocolSourceMap,
-    /// Every protocol the baked files declare — provision-bearing or not — by
-    /// bare name. Only the type checker's registry seeding reads this
-    /// (BT-5338); `uses:` resolution and shadowing see `map` / `sources`,
-    /// which stay provision-bearing only.
-    all: HashMap<EcoString, ProtocolDefinition>,
 }
 
 fn stdlib_protocols() -> &'static StdlibProtocols {
@@ -78,37 +75,37 @@ fn stdlib_protocols() -> &'static StdlibProtocols {
 }
 
 /// Parses `(path, text)` stdlib files, stamped as declared in
-/// [`STDLIB_PACKAGE`]. Every protocol goes into `all`; only the
-/// provision-bearing ones go into `map` and `sources`.
+/// [`STDLIB_PACKAGE`]. Every protocol goes into `map`
+/// (BT-5881: a requirements-only one such as `Printable` must resolve for
+/// `uses:` too); only the provision-bearing ones go into `sources`.
 fn parse_protocol_files(files: Vec<(&'static str, &'static str)>) -> StdlibProtocols {
     let mut defs = Vec::new();
-    let mut all = HashMap::new();
     let mut sources = ProtocolSourceMap::new();
     for (path, text) in files {
         let (module, _diagnostics) =
             crate::source_analysis::parse(crate::source_analysis::lex_with_eof(text));
         for mut protocol in module.protocols {
             protocol.package = Some(STDLIB_PACKAGE.into());
-            all.entry(protocol.name.name.clone())
-                .or_insert_with(|| protocol.clone());
-            if !crate::semantic_analysis::trait_expansion::is_provision_bearing(&protocol) {
-                continue;
+            // Source identity is only for line-mapping flattened provisions, so
+            // only provision-bearing protocols have one. It also defines
+            // `is_stdlib_protocol_name`, which a dependency's own
+            // requirements-only namesake must stay clear of (BT-5338).
+            if crate::semantic_analysis::trait_expansion::is_provision_bearing(&protocol) {
+                sources.insert(
+                    protocol.name.name.clone(),
+                    ProtocolSource {
+                        path: Some(path.into()),
+                        text: text.into(),
+                        package: Some(STDLIB_PACKAGE.into()),
+                    },
+                );
             }
-            sources.insert(
-                protocol.name.name.clone(),
-                ProtocolSource {
-                    path: Some(path.into()),
-                    text: text.into(),
-                    package: Some(STDLIB_PACKAGE.into()),
-                },
-            );
             defs.push(protocol);
         }
     }
     StdlibProtocols {
         map: first_wins_protocol_map(defs),
         sources,
-        all,
     }
 }
 
@@ -119,8 +116,8 @@ pub(crate) fn stdlib_protocol_map() -> &'static HashMap<EcoString, ProtocolDefin
 }
 
 /// Whether `name` (bare) names one of the stdlib's provision-bearing
-/// protocols — a name a package's own protocol must be carried under to
-/// shadow it ([`is_carried_protocol`](crate::semantic_analysis::trait_expansion::is_carried_protocol)).
+/// protocols — a name a dependency's protocol never shadows
+/// (`is_dependency_shadow`).
 #[must_use]
 pub fn is_stdlib_protocol_name(name: &str) -> bool {
     stdlib_protocols().sources.contains_key(name)
@@ -131,18 +128,15 @@ pub fn is_stdlib_protocol_name(name: &str) -> bool {
 pub(crate) fn stdlib_protocol_names() -> &'static [EcoString] {
     static NAMES: OnceLock<Vec<EcoString>> = OnceLock::new();
     NAMES.get_or_init(|| {
-        let mut names: Vec<EcoString> = stdlib_protocols().all.keys().cloned().collect();
+        let mut names: Vec<EcoString> = stdlib_protocols()
+            .map
+            .iter()
+            .filter(|(key, def)| **key == def.name.name)
+            .map(|(key, _)| key.clone())
+            .collect();
         names.sort();
         names
     })
-}
-
-/// The definition of baked stdlib protocol `name` (bare), provision-bearing or
-/// not, for seeding the type checker's registry (BT-5338). Bare names only: a
-/// `stdlib@`-qualified name resolves through the `uses:`
-/// resolver, so only provision-bearing protocols match it.
-pub(crate) fn stdlib_protocol_definition(name: &str) -> Option<&'static ProtocolDefinition> {
-    stdlib_protocols().all.get(name)
 }
 
 /// The source file of stdlib protocol `name`, if it is one.
@@ -184,7 +178,7 @@ pub fn stamp_provision_packages(
 mod tests {
     use super::*;
 
-    /// Every stdlib provision-bearing protocol, sorted by name.
+    /// Every stdlib protocol, sorted by name.
     fn stdlib_protocol_defs() -> Vec<&'static ProtocolDefinition> {
         let mut defs: Vec<_> = stdlib_protocols()
             .map
@@ -206,8 +200,11 @@ mod tests {
         assert!(names.contains(&"Enumerable"), "{names:?}");
         for def in stdlib_protocol_defs() {
             assert_eq!(def.package.as_deref(), Some(STDLIB_PACKAGE));
-            assert!(!def.provided_methods.is_empty());
         }
+        assert!(
+            names.contains(&"Printable"),
+            "requirements-only stdlib protocols resolve too (BT-5881): {names:?}"
+        );
         let source = stdlib_protocol_source("Enumerable").expect("Enumerable source");
         assert_eq!(source.path.as_deref(), Some("stdlib/src/enumerable.bt"));
         assert!(source.text.contains("Protocol define: Enumerable(E)"));
