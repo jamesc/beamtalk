@@ -28,6 +28,7 @@ join_test_() ->
         fun queued_eval_of_a_departed_shell_is_skipped/1,
         fun interrupt_of_queued_eval_leaves_running_eval_alone/1,
         fun interrupt_of_running_eval_starts_the_next_queued/1,
+        fun stale_interrupt_target_does_not_kill_a_synchronous_eval/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
         fun join_to_stopped_session_answers_gone/1,
@@ -257,6 +258,39 @@ queued_eval_of_a_departed_shell_is_skipped(_) ->
         disconnect(A),
         disconnect(B)
     end}.
+
+stale_interrupt_target_does_not_kill_a_synchronous_eval(_) ->
+    {"a late interrupt for a finished streaming eval leaves a later synchronous eval alone",
+        {timeout, 60, fun() ->
+            S = new_session(<<"j-16">>),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            Me = self(),
+            SubA = spawn(fun() -> sub(Me, a) end),
+            ok = beamtalk_repl_shell:eval_async(S, "1", SubA, #{msg_id => <<"old">>}),
+            ?assertEqual({a, ok, 1}, recv(a)),
+            Caller = spawn(fun() ->
+                Me ! {sync, beamtalk_repl_shell:eval(S, "Timer sleep: 30000. 2")}
+            end),
+            beamtalk_test_wait:until(fun() ->
+                {_, _, Worker} = sys:get_state(S),
+                Worker =/= undefined
+            end),
+            {_, _, {WPid, _, _}} = sys:get_state(S),
+            ok = beamtalk_repl_shell:interrupt(S, <<"old">>),
+            ?assert(is_process_alive(WPid)),
+            %% An untargeted interrupt still stops it, as before.
+            ok = beamtalk_repl_shell:interrupt(S),
+            receive
+                {sync, {error, #beamtalk_error{kind = interrupted}, _, _}} -> ok
+            after 5000 -> ?assert(false)
+            end,
+            _ = Caller,
+            disconnect(A),
+            disconnect(B)
+        end}}.
 
 close_on_joined_session_only_disconnects_caller(_) ->
     {"`close` from one shell of a joined session leaves; the last one ends it", fun() ->

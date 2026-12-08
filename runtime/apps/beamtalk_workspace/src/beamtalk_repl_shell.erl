@@ -568,6 +568,7 @@ init({SessionId, Meta}) when is_map(Meta) ->
     {ok, {SessionId, State0c, undefined}}.
 
 handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
+    put(?RUNNING_ID_KEY, undefined),
     %% Spawn eval in a monitored worker process so it can be interrupted
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
@@ -581,6 +582,7 @@ handle_call({eval, Expression}, From, {SessionId, State, undefined}) ->
     end),
     {noreply, {SessionId, State, {WorkerPid, MonRef, From}}};
 handle_call({eval_trace, Expression}, From, {SessionId, State, undefined}) ->
+    put(?RUNNING_ID_KEY, undefined),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),

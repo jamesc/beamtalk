@@ -34,6 +34,9 @@ pub(crate) struct ReplClient {
     /// frames. A render option of this client alone: it is never sent to the
     /// node, so no other session or client is affected.
     raw_mfa: bool,
+    /// Message id of the last streaming eval this shell sent (BT-5768): what
+    /// `:interrupt` names, so it never reaches a peer's eval on a joined session.
+    last_eval_id: Option<String>,
 }
 
 impl ReplClient {
@@ -76,6 +79,7 @@ impl ReplClient {
             port,
             cookie: cookie.to_string(),
             raw_mfa: false,
+            last_eval_id: None,
         })
     }
 
@@ -107,6 +111,7 @@ impl ReplClient {
             port,
             cookie: cookie.to_string(),
             raw_mfa: false,
+            last_eval_id: None,
         })
     }
 
@@ -251,6 +256,7 @@ impl ReplClient {
         interrupted: &Arc<AtomicBool>,
     ) -> Result<ReplResponse> {
         self.inner.send_only(request)?;
+        self.last_eval_id = request.get("id").and_then(|v| v.as_str()).map(String::from);
 
         // Set a short read timeout for polling
         self.inner
@@ -366,7 +372,9 @@ impl ReplClient {
     /// caller instead of swallowing them (best-effort is fine for Ctrl-C, but
     /// the user typing `:interrupt` deserves feedback).
     pub(crate) fn interrupt(&self) -> Result<()> {
-        let interrupt_req = self.interrupt_request(None);
+        // This shell's last eval only: with the REPL idle, an untargeted interrupt
+        // would cancel whatever a peer is running on a joined session.
+        let interrupt_req = self.interrupt_request(self.last_eval_id.as_deref());
         match ProtocolClient::connect_with_resume(
             &self.host,
             self.port,
@@ -698,6 +706,21 @@ mod tests {
             "close_session waited {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn interrupt_names_this_shells_last_eval_never_a_peers() {
+        let port = spawn_auth_ok_server(|_req, _ws| {});
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        let session = client.session_id().expect("session").to_string();
+        // Nothing sent yet: `:interrupt` carries no target.
+        let req = client.interrupt_request(client.last_eval_id.as_deref());
+        assert!(req.get("target").is_none(), "{req}");
+        // After an eval, it names that eval.
+        client.last_eval_id = Some("msg-ab12cd34-007".to_string());
+        let req = client.interrupt_request(client.last_eval_id.as_deref());
+        assert_eq!(req["target"], "msg-ab12cd34-007");
+        assert_eq!(req["session"], session.as_str());
     }
 
     #[test]

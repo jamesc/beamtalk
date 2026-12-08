@@ -12,14 +12,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Counter for generating unique message IDs.
 static MSG_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// A random tag, fixed for the life of this process, that keeps its message ids
+/// apart from every other client's (BT-5768).
+fn process_tag() -> &'static str {
+    use rand::Rng;
+    static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TAG.get_or_init(|| {
+        let mut bytes = [0u8; 4];
+        rand::rng().fill_bytes(&mut bytes);
+        beamtalk_workspace::hex_encode(&bytes)
+    })
+}
+
 /// Generate a unique, monotonically increasing message ID.
 ///
-/// IDs are formatted as `msg-001`, `msg-002`, etc. The counter is global
-/// and atomic, so IDs are unique across threads and client instances within
-/// a single process.
+/// IDs are formatted as `msg-<tag>-001`, `msg-<tag>-002`, etc. The counter is
+/// global and atomic, so IDs are unique across threads and client instances
+/// within a single process. `<tag>` is random per process, so two shells joined
+/// to one session (ADR 0081, BT-5768) never share an id: an `interrupt` names
+/// the eval it cancels by id, and a plain per-process counter would collide.
 pub fn next_msg_id() -> String {
     let n = MSG_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("msg-{n:03}")
+    format!("msg-{}-{n:03}", process_tag())
 }
 
 /// Builder for REPL protocol JSON requests.
@@ -1000,6 +1014,17 @@ mod tests {
         let req = RequestBuilder::interrupt_with_session("sess-42");
         assert_eq!(req["op"], "interrupt");
         assert_eq!(req["session"], "sess-42");
+    }
+
+    #[test]
+    fn msg_ids_are_unique_within_a_process_and_tagged_per_process() {
+        let a = next_msg_id();
+        let b = next_msg_id();
+        assert_ne!(a, b);
+        let tag = |id: &str| id.split('-').nth(1).map(str::to_string);
+        assert_eq!(tag(&a), tag(&b), "one tag per process");
+        assert_eq!(tag(&a).map(|t| t.len()), Some(8), "{a}");
+        assert!(a.starts_with("msg-"), "{a}");
     }
 
     #[test]

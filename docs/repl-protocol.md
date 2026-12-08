@@ -419,7 +419,7 @@ On a session other shells have **joined** (BT-5768), name the eval to cancel wit
 ```json
 {"op": "interrupt", "id": "msg-016", "session": "sess-42", "target": "msg-014"}
 ```
-`target` is the running eval: it is killed. If it is still queued it is dropped and answered `interrupted`. If it already finished, nothing happens. Another shell's eval is never touched. The CLI sends it on Ctrl-C and sends the interrupt over a throwaway connection that is not part of the session.
+`target` is matched on the request `id`, so ids must be unique among the shells joined to a session: the CLI tags its ids with a random per-process prefix (`msg-<tag>-001`), and a client with its own counter should do the same. `target` is the running eval: it is killed. If it is still queued it is dropped and answered `interrupted`. If it already finished, nothing happens. Another shell's eval is never touched. The CLI sends it on Ctrl-C and sends the interrupt over a throwaway connection that is not part of the session.
 
 **Response:**
 ```json
