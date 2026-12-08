@@ -32,6 +32,8 @@ join_test_() ->
         fun interrupt_drops_a_queued_entry_run/1,
         fun untargeted_interrupt_on_joined_session_is_refused/1,
         fun untargeted_interrupt_on_unjoined_session_still_cancels/1,
+        fun untargeted_interrupt_works_again_once_the_peer_has_left/1,
+        fun untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
         fun join_to_stopped_session_answers_gone/1,
@@ -347,6 +349,42 @@ untargeted_interrupt_on_unjoined_session_still_cancels(_) ->
             ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
             ?assertMatch({a, error, #beamtalk_error{kind = interrupted}}, recv(a)),
             disconnect(A)
+        end}}.
+
+untargeted_interrupt_works_again_once_the_peer_has_left(_) ->
+    {"join, leave, untargeted interrupt: back to cancelling the running eval (IDE / MCP)",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-20">>),
+            disconnect(B),
+            beamtalk_test_wait:until(fun() -> beamtalk_repl_shell:connections(S) =:= {ok, 1} end),
+            ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
+            ?assertMatch({a, error, #beamtalk_error{kind = interrupted}}, recv(a)),
+            disconnect(A)
+        end}}.
+
+untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session(_) ->
+    {"a synchronous eval has no shell to name it, so an untargeted interrupt still stops it",
+        {timeout, 60, fun() ->
+            S = new_session(<<"j-21">>),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            Me = self(),
+            _ = spawn(fun() ->
+                Me ! {sync, beamtalk_repl_shell:eval(S, "Timer sleep: 30000. 2")}
+            end),
+            beamtalk_test_wait:until(fun() ->
+                {_, _, Worker} = sys:get_state(S),
+                Worker =/= undefined
+            end),
+            ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
+            receive
+                {sync, {error, #beamtalk_error{kind = interrupted}, _, _}} -> ok
+            after 5000 -> ?assert(false)
+            end,
+            disconnect(A),
+            disconnect(B)
         end}}.
 
 close_on_joined_session_only_disconnects_caller(_) ->
