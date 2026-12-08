@@ -347,7 +347,7 @@ sessions_op_omits_unregistered_session(_) ->
             {ok, Private} = beamtalk_repl_ops:start_session(<<"lc-9-lv">>, #{kind => <<"liveview">>}),
             Msg = beamtalk_test_repl:make_msg(<<"sessions">>, <<"s-2">>, undefined),
             {sessions, List} = beamtalk_repl_ops:dispatch(<<"sessions">>, #{}, Msg, self()),
-            ?assertEqual([#{id => <<"lc-9-ws">>}], List),
+            ?assertEqual([#{id => <<"lc-9-ws">>, connections => 0}], List),
             %% Every listed id is one `close` with a `session` field accepts.
             CloseMsg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-9">>, <<"lc-9-ws">>),
             ?assertEqual(
@@ -368,7 +368,7 @@ sessions_op_lists_ids_that_resume_accepts(_) ->
         Session = new_session(<<"lc-8">>),
         Msg = beamtalk_test_repl:make_msg(<<"sessions">>, <<"s-1">>, undefined),
         {sessions, List} = beamtalk_repl_ops:dispatch(<<"sessions">>, #{}, Msg, self()),
-        ?assertEqual([#{id => <<"lc-8">>}], List),
+        ?assertEqual([#{id => <<"lc-8">>, connections => 0}], List),
         %% The listed id resolves through the same table `resume` uses.
         ?assertEqual({ok, Session}, beamtalk_session_table:lookup_alive(<<"lc-8">>))
     end}.

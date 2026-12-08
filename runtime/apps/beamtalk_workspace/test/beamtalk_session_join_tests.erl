@@ -36,7 +36,8 @@ join_test_() ->
     ]}.
 
 setup() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_test_boot:boot_real_stdlib('TestCase'),
+    ok = beamtalk_test_boot:compiler(),
     ok = beamtalk_session_table:new(),
     {ok, SupPid} = beamtalk_session_sup:start_link(),
     unlink(SupPid),
@@ -74,8 +75,10 @@ fake_worker(Session) ->
             stop -> ok
         end
     end),
+    %% Monitored from inside the shell, as a real eval worker is, so its death
+    %% reaches the shell's `DOWN` clause.
     sys:replace_state(Session, fun({SId, State, _}) ->
-        {SId, State, {Worker, make_ref(), {async, self()}}}
+        {SId, State, {Worker, erlang:monitor(process, Worker), {async, self()}}}
     end),
     Worker.
 
@@ -184,8 +187,8 @@ joined_session_queues_evals_in_arrival_order(_) ->
             %% Each shell's eval is its own subscriber, so it gets its own result only.
             SubA = spawn(fun() -> sub(Me, a) end),
             SubB = spawn(fun() -> sub(Me, b) end),
-            ok = beamtalk_repl_shell:eval_async(S, <<"x := 1">>, SubA, #{}),
-            ok = beamtalk_repl_shell:eval_async(S, <<"x + 1">>, SubB, #{}),
+            ok = beamtalk_repl_shell:eval_async(S, "x := 1", SubA, #{}),
+            ok = beamtalk_repl_shell:eval_async(S, "x + 1", SubB, #{}),
             %% Nothing is refused: both are queued behind the running worker.
             beamtalk_test_wait:until(fun() -> queue_len(S) =:= 2 end),
             %% Let the fake worker finish: the shell sees its DOWN and drains the queue.
