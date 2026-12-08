@@ -10,7 +10,7 @@
 //!
 //! When a snapshot needs updating, run `cargo insta review`.
 
-use beamtalk_repl_protocol::format::{self, Diagnostic, OutputMode, WarningStyle};
+use beamtalk_repl_protocol::format::{self, Diagnostic, OutputMode, WarningStyle, strip_ansi};
 use beamtalk_repl_protocol::{ActorInfo, ClassInfo};
 
 // ---------------------------------------------------------------------------
@@ -48,25 +48,6 @@ fn snapshot_value_object_plain() {
         format::format_value(&v, OutputMode::Plain),
         @"{x: 1, y: two}"
     );
-}
-
-/// Strip ANSI escape sequences so ANSI-mode snapshots remain readable as text.
-/// We separately assert the raw bytes contain the expected escape codes.
-fn strip_ansi(s: &str) -> String {
-    let mut out = String::new();
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            for ch in chars.by_ref() {
-                if ch == 'm' {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 #[test]
