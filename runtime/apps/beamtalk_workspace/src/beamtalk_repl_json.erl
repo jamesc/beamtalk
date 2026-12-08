@@ -503,6 +503,8 @@ value_object_label_with_fallback(Value, ClassName) ->
 
 -spec bounded_print_dispatch(map(), atom(), pos_integer()) -> {ok, term()} | error.
 bounded_print_dispatch(Value, ClassName, Timeout) ->
+    Caller = self(),
+    Tag = make_ref(),
     {Pid, Ref} = spawn_opt(
         fun() ->
             Result =
@@ -516,7 +518,7 @@ bounded_print_dispatch(Value, ClassName, Timeout) ->
                 catch
                     _:_ -> error
                 end,
-            exit({print_result, Result})
+            Caller ! {Tag, Result}
         end,
         [
             monitor,
@@ -526,13 +528,20 @@ bounded_print_dispatch(Value, ClassName, Timeout) ->
         ]
     ),
     receive
-        {'DOWN', Ref, process, Pid, {print_result, Result}} ->
+        {Tag, Result} ->
+            erlang:demonitor(Ref, [flush]),
             Result;
-        {'DOWN', Ref, process, Pid, _Other} ->
+        {'DOWN', Ref, process, Pid, _Reason} ->
+            %% Heap-killed or crashed before replying.
             error
     after Timeout ->
         erlang:demonitor(Ref, [flush]),
         exit(Pid, kill),
+        %% A reply that raced the kill must not linger in the caller's mailbox.
+        receive
+            {Tag, _} -> ok
+        after 0 -> ok
+        end,
         error
     end.
 
