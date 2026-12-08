@@ -7,7 +7,8 @@
 //!
 //! The unparser is a whole-module operation, so range formatting formats the
 //! whole file and then keeps only the changes that touch the top-level
-//! constructs (classes, standalone methods, protocols, aliases, native
+//! constructs (class headers, each method / state declaration inside a
+//! class (BT-5880), standalone methods, protocols, aliases, native
 //! declarations, script expressions) overlapping the requested range. Text
 //! outside those constructs is returned unchanged (BT-5080).
 
@@ -68,10 +69,30 @@ pub(in crate::server) fn format_range_edits(
         return None;
     }
     let mut spans: Vec<(usize, usize)> = Vec::new();
+    // BT-5880: a class is not one construct. Its header and each state
+    // declaration / method are separate units, so a selection on one method
+    // does not reformat its siblings.
+    for c in &module.classes {
+        let mut members: Vec<beamtalk_core::source_analysis::Span> = Vec::new();
+        members.extend(c.state.iter().map(|s| s.span));
+        members.extend(c.methods.iter().map(|m| m.span));
+        members.extend(c.class_methods.iter().map(|m| m.span));
+        let first = members.iter().map(|s| s.start()).min();
+        match first {
+            Some(first) if first as usize > c.span.start() as usize => {
+                spans.push((c.span.start() as usize, first as usize));
+                spans.extend(
+                    members
+                        .iter()
+                        .map(|s| (s.start() as usize, s.end() as usize)),
+                );
+            }
+            _ => spans.push((c.span.start() as usize, c.span.end() as usize)),
+        }
+    }
     let mut push = |s: beamtalk_core::source_analysis::Span| {
         spans.push((s.start() as usize, s.end() as usize));
     };
-    module.classes.iter().for_each(|c| push(c.span));
     module.method_definitions.iter().for_each(|m| push(m.span));
     module.protocols.iter().for_each(|p| push(p.span));
     module.type_aliases.iter().for_each(|t| push(t.span));
