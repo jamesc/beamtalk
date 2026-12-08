@@ -28,6 +28,7 @@ join_test_() ->
         fun joined_session_queues_evals_in_arrival_order/1,
         fun queued_eval_of_a_departed_shell_is_skipped/1,
         fun interrupt_of_queued_eval_leaves_running_eval_alone/1,
+        fun interrupt_op_targets_an_eval_with_a_numeric_message_id/1,
         fun interrupt_of_running_eval_starts_the_next_queued/1,
         fun stale_interrupt_target_does_not_kill_a_synchronous_eval/1,
         fun interrupt_drops_a_queued_entry_run/1,
@@ -614,6 +615,33 @@ interrupt_of_queued_eval_leaves_running_eval_alone(_) ->
             ok = beamtalk_repl_shell:interrupt(S, <<"b1">>),
             ?assertMatch({b, error, #beamtalk_error{kind = interrupted}}, recv(b)),
             ?assertEqual(0, queue_len(S)),
+            ?assert(is_process_alive(WPid)),
+            ?assertEqual(timeout, recv_within(a, 200)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+%% BT-5900: a request `id` may be a JSON number; `interrupt` must be able to name it.
+interrupt_op_targets_an_eval_with_a_numeric_message_id(_) ->
+    {"the interrupt op's numeric `target` cancels the eval whose message id is that number",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-90">>),
+            {_, _, {WPid, _, _}} = sys:get_state(S),
+            Me = self(),
+            SubC = spawn(fun() -> sub(Me, c) end),
+            ok = beamtalk_repl_shell:eval_async(S, "3", SubC, #{msg_id => 42}),
+            beamtalk_test_wait:until(fun() -> queue_len(S) =:= 2 end),
+            {ok, Msg} = beamtalk_repl_protocol:decode(
+                <<"{\"op\":\"interrupt\",\"id\":\"i1\",\"target\":42}">>
+            ),
+            ?assertEqual(
+                {status, ok},
+                beamtalk_repl_ops_actors:handle_term(
+                    <<"interrupt">>, #{<<"target">> => 42}, Msg, S
+                )
+            ),
+            ?assertMatch({c, error, #beamtalk_error{kind = interrupted}}, recv(c)),
+            ?assertEqual(1, queue_len(S)),
             ?assert(is_process_alive(WPid)),
             ?assertEqual(timeout, recv_within(a, 200)),
             disconnect(A),

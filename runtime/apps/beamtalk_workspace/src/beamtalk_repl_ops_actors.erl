@@ -135,9 +135,11 @@ handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
     try
         %% BT-5768: `target` names the eval (its protocol message id) the interrupt is
         %% for, so on a joined session it never reaches another shell's eval.
+        %% BT-5900: a request `id` may be a JSON string or number, and the shell
+        %% records it as sent, so `target` must keep either form to match it.
         TargetId =
             case maps:get(<<"target">>, Params, undefined) of
-                Id when is_binary(Id) -> Id;
+                Id when is_binary(Id); is_number(Id) -> Id;
                 _ -> undefined
             end,
         case beamtalk_repl_shell:interrupt(TargetPid, TargetId) of
