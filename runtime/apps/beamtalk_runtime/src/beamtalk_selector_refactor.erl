@@ -175,8 +175,12 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             ok = ensure_valid_new_selector(ClassName, NewSelector, Sent),
-            ok = refuse_ancestor_side(ClassName, Side, OldSelector, NewSelector),
+            %% The LSP's order (`plan_selector_rename`): an ancestor defining
+            %% the old selector, then the new name taken on the class, then
+            %% on an ancestor.
+            ok = refuse_ancestor_override(ClassName, Side, OldSelector),
             ok = ensure_rename_selector_collision_free(Self, NewSelector),
+            ok = refuse_ancestor_defines_new(ClassName, Side, OldSelector, NewSelector),
             ok = beamtalk_class_refactor:refuse_if_protocol_provided(
                 ClassName, Side, OldSelector, rename
             ),
@@ -302,26 +306,26 @@ ensure_rename_selector_collision_free(Self, NewSelector) ->
 %% selector an ancestor already defines would create or hide an override.
 %% Both raise before anything changes, with the wording of
 %% `plan_selector_rename` in `beamtalk-language-service`, shared through
-%% `rename_selector_read_only_override_refusal.json`.
--spec refuse_ancestor_side(atom(), instance | class, atom(), atom()) -> ok.
-refuse_ancestor_side(ClassName, Side, OldSelector, NewSelector) ->
-    IsClassSide = (Side =:= class),
-    case ancestor_defining(ClassName, IsClassSide, OldSelector) of
-        {ok, OldAncestor} ->
+%% `rename_selector_read_only_override_refusal.json`; the tests that read it
+%% (here and in the LSP) are what stop the wording drifting.
+-spec refuse_ancestor_override(atom(), instance | class, atom()) -> ok.
+refuse_ancestor_override(ClassName, Side, OldSelector) ->
+    case ancestor_defining(ClassName, Side =:= class, OldSelector) of
+        {ok, Ancestor} ->
+            beamtalk_error:raise(ancestor_override_error(ClassName, OldSelector, Ancestor));
+        none ->
+            ok
+    end.
+
+-spec refuse_ancestor_defines_new(atom(), instance | class, atom(), atom()) -> ok.
+refuse_ancestor_defines_new(ClassName, Side, OldSelector, NewSelector) ->
+    case ancestor_defining(ClassName, Side =:= class, NewSelector) of
+        {ok, Ancestor} ->
             beamtalk_error:raise(
-                ancestor_override_error(ClassName, OldSelector, OldAncestor)
+                ancestor_defines_new_error(ClassName, OldSelector, NewSelector, Ancestor)
             );
         none ->
-            case ancestor_defining(ClassName, IsClassSide, NewSelector) of
-                {ok, NewAncestor} ->
-                    beamtalk_error:raise(
-                        ancestor_defines_new_error(
-                            ClassName, OldSelector, NewSelector, NewAncestor
-                        )
-                    );
-                none ->
-                    ok
-            end
+            ok
     end.
 
 %% The nearest strict ancestor of `ClassName` that defines `Selector` on the

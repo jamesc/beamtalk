@@ -666,6 +666,14 @@ rename_selector_ancestor_refusals(_Fixture) ->
                 Rename(other, talk)
             )
         ),
+        %% `speak` is defined by the class itself AND its ancestor: the
+        %% class's own collision wins, as in the LSP, so the error names
+        %% `Bt5895Sub`, not the ancestor.
+        ?_test(
+            ?assertBtErrorMessageContains(
+                selector_already_exists, 'Bt5895Sub', _, <<"Bt5895Sub">>, Rename(other, speak)
+            )
+        ),
         %% Nothing was changed.
         ?_assertEqual(ancestor_sub_source(), tracked_source(<<"Bt5895Sub">>)),
         ?_assertEqual(ancestor_base_source(), tracked_source(<<"Bt5895Base">>)),
