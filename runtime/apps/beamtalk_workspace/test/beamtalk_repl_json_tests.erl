@@ -1117,3 +1117,36 @@ value_type_tagged_value_object_test() ->
         <<"object">>,
         beamtalk_repl_json:value_type(#{'$beamtalk_class' => 'Point', x => 1, y => 2})
     ).
+
+%%% BT-5763: one print budget for a whole result, not 250 ms per actor.
+
+wedged_actor() ->
+    Pid = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    {Pid, {beamtalk_object, 'WedgedCounter', bt@wedged, Pid}}.
+
+term_to_json_list_of_wedged_actors_shares_one_budget_test() ->
+    %% 40 wedged actors used to cost 40 x 250 ms ~= 10 s; the whole result
+    %% now shares a single budget and every actor degrades to its label.
+    {Pids, Objs} = lists:unzip([wedged_actor() || _ <- lists:seq(1, 40)]),
+    Start = erlang:monotonic_time(millisecond),
+    Result = beamtalk_repl_json:term_to_json(Objs),
+    Elapsed = erlang:monotonic_time(millisecond) - Start,
+    ?assertEqual(40, length(Result)),
+    [?assertMatch(<<"Actor(WedgedCounter, ", _/binary>>, R) || R <- Result],
+    ?assert(Elapsed < 1500),
+    %% The budget never leaks into the next result.
+    ?assertEqual(undefined, erlang:get('$beamtalk_repl_json_print_deadline')),
+    [P ! stop || P <- Pids].
+
+term_to_json_spent_budget_sends_no_further_messages_test() ->
+    %% Once the budget is spent, later actors are labelled without being
+    %% messaged at all.
+    {Pids, Objs} = lists:unzip([wedged_actor() || _ <- lists:seq(1, 3)]),
+    _ = beamtalk_repl_json:term_to_json(Objs),
+    Queued = [element(2, erlang:process_info(P, message_queue_len)) || P <- Pids],
+    ?assertEqual([1, 0, 0], Queued),
+    [P ! stop || P <- Pids].
