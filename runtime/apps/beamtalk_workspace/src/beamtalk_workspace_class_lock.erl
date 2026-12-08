@@ -167,7 +167,10 @@ refuse each other. A `ClassBuilder` registration takes its own class
 exclusively and its superclass shared: two subclasses of one superclass
 register side by side, while a rename or removal of the superclass (which
 holds its key exclusively) still runs wholly before or after the registration.
-A key named in both lists is taken exclusively. A key the caller already holds
+A key named in both lists is taken exclusively. A shared holder must not take
+further locks (it is not in `held/0`, so the lock-order check does not see it,
+and two shared holders upgrading the same key would wait for each other); the
+registration `Fun` takes none. A key the caller already holds
 exclusively is kept (it covers a shared request).
 """.
 -spec with_free(
@@ -294,8 +297,15 @@ handle_call({try_acquire_shared, Key}, {Pid, _}, Locks) ->
     case maps:find(Key, Locks) of
         error ->
             {reply, ok, Locks#{Key => add_reader(Pid, #lock{holder = undefined})}};
-        {ok, #lock{holder = Holder} = L} when Holder =:= undefined; Holder =:= Pid ->
+        {ok, #lock{holder = Pid} = L} ->
             {reply, ok, Locks#{Key := add_reader(Pid, L)}};
+        {ok, #lock{holder = undefined, waiters = W} = L} ->
+            %% A queued exclusive request (an edit or rename waiting for the
+            %% readers to leave) is not starved by newly arriving readers.
+            case queue:is_empty(W) of
+                true -> {reply, ok, Locks#{Key := add_reader(Pid, L)}};
+                false -> {reply, busy, Locks}
+            end;
         {ok, _Held} ->
             {reply, busy, Locks}
     end;
@@ -529,4 +539,8 @@ settle(Key, #lock{holder = undefined, waiters = W, readers = Readers} = L, Locks
                             Locks#{Key => L}
                     end
             end
-    end.
+    end;
+%% A process that took a key shared and then exclusively (an upgrade) has two
+%% monitors; whichever DOWN or release comes first leaves a holder behind.
+settle(Key, #lock{} = L, Locks) ->
+    Locks#{Key => L}.
