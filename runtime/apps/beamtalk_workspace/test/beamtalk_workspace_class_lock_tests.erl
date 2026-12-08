@@ -34,6 +34,8 @@ lock_test_() ->
         fun shared_rolls_back_and_is_not_held/1,
         fun reader_down_before_holder_down_keeps_server_alive/1,
         fun queued_exclusive_is_not_starved_by_new_readers/1,
+        fun reader_may_reenter_while_exclusive_waits/1,
+        fun dead_waiter_does_not_refuse_new_readers/1,
         fun discovered_widens_until_stable/1,
         fun discovered_payload_is_from_under_the_lock/1,
         fun held_is_cleared_after/1
@@ -513,6 +515,57 @@ queued_exclusive_is_not_starved_by_new_readers(_) ->
             {took, Taker} -> ok
         after 5000 -> error(never_granted)
         end
+    end.
+
+%% A process already reading a key may take it shared again while an exclusive
+%% request is queued behind it (the waiter waits on that reader anyway).
+reader_may_reenter_while_exclusive_waits(_) ->
+    fun() ->
+        Self = self(),
+        Reader = spawn(fun() ->
+            beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() ->
+                Self ! {holding, self()},
+                receive
+                    again -> ok
+                end,
+                Self !
+                    {reentered,
+                        beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() -> ran end)},
+                receive
+                    release -> ok
+                end
+            end)
+        end),
+        receive
+            {holding, Reader} -> ok
+        after 5000 -> error(holder_timeout)
+        end,
+        Taker = spawn(fun() ->
+            beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> ok end)
+        end),
+        wait_queued(Taker),
+        Reader ! again,
+        receive
+            {reentered, ran} -> ok
+        after 5000 -> error(reentry_refused)
+        end,
+        Reader ! release
+    end.
+
+%% An exclusive waiter killed while queued no longer refuses new readers.
+dead_waiter_does_not_refuse_new_readers(_) ->
+    fun() ->
+        H = hold_shared(<<"S">>),
+        Taker = spawn(fun() ->
+            beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> ok end)
+        end),
+        wait_queued(Taker),
+        exit(Taker, kill),
+        ?assertEqual(
+            ran,
+            beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() -> ran end)
+        ),
+        exit(H, kill)
     end.
 
 %% The server learns of a killed holder from its monitor, asynchronously: poll.
