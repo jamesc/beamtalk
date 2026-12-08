@@ -59,6 +59,14 @@ a class load that `uses:` a protocol re-checks the protocol's source under
 the protocol's lock after it installs
 (`beamtalk_repl_loader_protocol:recheck_users/3`).
 
+A key can also be held shared (`with_free/3`, BT-5858): a `ClassBuilder`
+registration holds its superclass this way, so sibling registrations share it.
+A shared hold excludes an exclusive one both ways. New shared holds are refused
+while an exclusive request is queued (unless the process already reads the
+key), and an exclusive take waits for the shared holders to leave. Shared keys
+are not in `held/0`, so a shared holder must not take further locks; a lone
+reader that takes the key exclusively is granted it ahead of queued waiters.
+
 A restart of this server forgets every lock, so an edit that starts then may
 overlap one still in flight (the holder's release just logs).
 """.
@@ -77,6 +85,7 @@ overlap one still in flight (the holder's release just logs).
     with_discovered/2,
     with_discovered_payload/2,
     held/0,
+    queued/1,
     key/1
 ]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
@@ -249,6 +258,18 @@ with_discovered_payload(Discover, Fun) ->
                 {_, Payload} = Discover(),
                 Fun(Keys, Payload)
             end)
+    end.
+
+-doc """
+The processes queued for the exclusive lock of `ClassName`, oldest first. For
+tests and diagnostics that wait until an edit is blocked on the lock; they must
+not read the server's state by position.
+""".
+-spec queued(binary() | atom() | string()) -> [pid()].
+queued(ClassName) ->
+    case maps:find(key(ClassName), sys:get_state(?MODULE)) of
+        {ok, #lock{waiters = W}} -> [Pid || {_From, Pid} <- queue:to_list(W)];
+        error -> []
     end.
 
 -doc "The class keys the calling process holds, sorted.".
