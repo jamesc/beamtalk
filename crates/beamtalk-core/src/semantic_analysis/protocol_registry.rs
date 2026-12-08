@@ -504,18 +504,10 @@ impl ProtocolRegistry {
             {
                 continue;
             }
-            // Resolve from the full baked table, so a requirements-only
-            // protocol registers like a provision-bearing one (BT-5338). The
-            // `uses:` resolver goes first so a qualified key still resolves.
-            let def =
-                trait_expansion::resolve_stdlib_protocol(name, current_package).or_else(|| {
-                    if stdlib_protocols::is_stdlib_package(current_package) {
-                        None
-                    } else {
-                        stdlib_protocols::stdlib_protocol_definition(name)
-                    }
-                });
-            let Some(def) = def else {
+            // The `uses:` resolver sees every baked protocol, so a
+            // requirements-only one registers like a provision-bearing one
+            // (BT-5338, BT-5881).
+            let Some(def) = trait_expansion::resolve_stdlib_protocol(name, current_package) else {
                 continue;
             };
             let info = ProtocolInfo::from_definition(def);

@@ -977,11 +977,10 @@ fn collect_project_protocol_and_alias_infos(
             ),
         );
 
-        // Full ASTs of carried protocols only (ADR 0127 §10a;
-        // BT-3591) — a protocol with no provisions has nothing for
-        // `trait_expansion::expand_module` to flatten, and `ProtocolInfo`
-        // above already carries everything conformance
-        // resolution needs for it.
+        // Full ASTs of every protocol (ADR 0127 §10a; BT-3591, BT-5881) — a
+        // requirements-only one has nothing to flatten, but a cross-file
+        // `uses:` must still resolve to it rather than report "unknown
+        // protocol".
         for protocol in &module.protocols {
             // Source identity for flattened-method line mapping (ADR 0127
             // §3; BT-3625): the file the provisions' spans are offsets into.

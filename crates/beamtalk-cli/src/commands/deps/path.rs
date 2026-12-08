@@ -858,7 +858,7 @@ fn extract_dep_protocol_alias_metadata(
             beamtalk_package::dependency_classes::dependency_protocol_alias_infos(module, dep_name);
         protocol_infos.extend(module_protocols);
         alias_infos.extend(module_aliases);
-        // Full ASTs of carried protocols only (ADR 0127 §10a;
+        // Full ASTs of every protocol (ADR 0127 §10a;
         // BT-3591) — see `ResolvedDependency::protocol_defs`'s doc — stamped
         // with this dependency so `uses: dep@Name` resolves to them (BT-3684).
         protocol_defs.extend(

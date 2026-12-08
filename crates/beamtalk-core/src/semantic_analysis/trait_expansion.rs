@@ -675,7 +675,7 @@ fn qualifies_the_stdlib(key: &str, current_package: Option<&str>) -> bool {
 
 /// The last tier of `uses:` resolution (BT-3915): a key that resolves in
 /// neither the current module nor the carried protocols resolves among the
-/// stdlib's provision-bearing protocols
+/// stdlib's protocols
 /// ([`stdlib_protocols`](crate::semantic_analysis::stdlib_protocols)) — a bare
 /// `Enumerable` or a qualified `stdlib@Enumerable`. Off while compiling the
 /// stdlib itself, which carries its own protocols live.
