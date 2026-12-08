@@ -29,6 +29,8 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 %% ?ACTOR_PRINT_TIMEOUT_MS). Once spent, remaining actors render their
 %% tuple-derived label without any message round-trip.
 -define(RESULT_PRINT_BUDGET_MS, 250).
+%% BT-5906: heap cap (words) for a value object's printString worker (~64 MB).
+-define(VALUE_PRINT_MAX_HEAP_WORDS, 8_000_000).
 -define(PRINT_DEADLINE_KEY, '$beamtalk_repl_json_print_deadline').
 
 -export([
@@ -250,21 +252,7 @@ render_term(Value) when is_map(Value) ->
         undefined ->
             beamtalk_runtime_api:print_string(Value);
         ClassName ->
-            try
-                beamtalk_runtime_api:dispatch_lookup(
-                    'printString', [], Value, Value, ClassName
-                )
-            of
-                {reply, Reply, _} ->
-                    case print_string_reply_text(Reply) of
-                        {ok, Text} -> Text;
-                        error -> beamtalk_runtime_api:print_string(Value)
-                    end;
-                _ ->
-                    beamtalk_runtime_api:print_string(Value)
-            catch
-                _:_ -> beamtalk_runtime_api:print_string(Value)
-            end
+            value_object_label_with_fallback(Value, ClassName)
     end;
 render_term(#beamtalk_error{} = Error) ->
     iolist_to_binary(beamtalk_error:format(Error));
@@ -478,6 +466,65 @@ actor_label_with_fallback(Obj, _Class) ->
     %% Name-resolving proxy ({registered, Name}) or malformed identity slot:
     %% no live pid to message, so use the tuple-derived label directly.
     beamtalk_runtime_api:process_label(Obj).
+
+-doc """
+Render a tagged value object through its `printString` under the result's
+print budget (BT-5906).
+
+The dispatch runs in a throwaway process with a heap cap, so a `printString`
+that loops, allocates without bound or crashes can neither wedge the caller
+(the WebSocket handler, or a dist client's `render/2`) nor survive the
+timeout: the worker is killed. On timeout, a spent budget, a heap kill, an
+error or a non-text reply the value falls back to the default
+`print_string/1` label, as an actor falls back to its `Actor(...)` label.
+Output for a `printString` that returns in time is unchanged.
+""".
+-spec value_object_label_with_fallback(map(), atom()) -> term().
+value_object_label_with_fallback(Value, ClassName) ->
+    case print_timeout_ms() of
+        0 ->
+            beamtalk_runtime_api:print_string(Value);
+        Timeout ->
+            case bounded_print_dispatch(Value, ClassName, Timeout) of
+                {ok, Reply} ->
+                    case print_string_reply_text(Reply) of
+                        {ok, Text} -> Text;
+                        error -> beamtalk_runtime_api:print_string(Value)
+                    end;
+                error ->
+                    beamtalk_runtime_api:print_string(Value)
+            end
+    end.
+
+-spec bounded_print_dispatch(map(), atom(), pos_integer()) -> {ok, term()} | error.
+bounded_print_dispatch(Value, ClassName, Timeout) ->
+    {Pid, Ref} = spawn_opt(
+        fun() ->
+            Result =
+                try
+                    beamtalk_runtime_api:dispatch_lookup(
+                        'printString', [], Value, Value, ClassName
+                    )
+                of
+                    {reply, Reply, _} -> {ok, Reply};
+                    _ -> error
+                catch
+                    _:_ -> error
+                end,
+            exit({print_result, Result})
+        end,
+        [monitor, {max_heap_size, #{size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false}}]
+    ),
+    receive
+        {'DOWN', Ref, process, Pid, {print_result, Result}} ->
+            Result;
+        {'DOWN', Ref, process, Pid, _Other} ->
+            error
+    after Timeout ->
+        erlang:demonitor(Ref, [flush]),
+        exit(Pid, kill),
+        error
+    end.
 
 -spec actor_print_string(#beamtalk_object{}, pos_integer()) -> binary().
 actor_print_string(Obj, Timeout) ->

@@ -1150,3 +1150,38 @@ term_to_json_spent_budget_sends_no_further_messages_test() ->
     Queued = [element(2, erlang:process_info(P, message_queue_len)) || P <- Pids],
     ?assertEqual([1, 0, 0], Queued),
     [P ! stop || P <- Pids].
+
+%%% BT-5906: a value object whose printString never returns must not wedge
+%%% the caller; it degrades to the default label within the print budget.
+
+looping_value_object_print_string_is_bounded_test_() ->
+    {setup,
+        fun() ->
+            ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+            ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
+                ('printString', [], _Self, _State, 'Spinner') ->
+                    %% Never returns, like `[true] whileTrue: [nil]`.
+                    (fun Loop() -> Loop() end)();
+                (Sel, Args, Self, State, Class) ->
+                    meck:passthrough([Sel, Args, Self, State, Class])
+            end)
+        end,
+        fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
+            [
+                {timeout, 10, fun() ->
+                    Spinner = #{'$beamtalk_class' => 'Spinner'},
+                    Start = erlang:monotonic_time(millisecond),
+                    Result = beamtalk_repl_json:term_to_json(Spinner),
+                    Elapsed = erlang:monotonic_time(millisecond) - Start,
+                    ?assert(is_binary(Result)),
+                    ?assert(Elapsed < 1500),
+                    %% Nested in a collection takes the same bounded path.
+                    NestedStart = erlang:monotonic_time(millisecond),
+                    [NestedResult] = beamtalk_repl_json:term_to_json([Spinner]),
+                    ?assert(is_binary(NestedResult)),
+                    ?assert(erlang:monotonic_time(millisecond) - NestedStart < 1500),
+                    %% The runaway worker is killed, not left spinning.
+                    ?assertEqual(undefined, erlang:get('$beamtalk_repl_json_print_deadline'))
+                end}
+            ]
+        end}.
