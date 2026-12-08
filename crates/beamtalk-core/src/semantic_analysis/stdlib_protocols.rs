@@ -123,6 +123,14 @@ pub fn is_stdlib_protocol_name(name: &str) -> bool {
     stdlib_protocols().sources.contains_key(name)
 }
 
+/// Whether `name` (bare) is reserved: it names any baked stdlib protocol,
+/// requirements-only (`Printable`) or provision-bearing (`Comparable`)
+/// (BT-5890). Unlike [`is_stdlib_protocol_name`] this covers both kinds.
+#[must_use]
+pub fn is_reserved_stdlib_protocol_name(name: &str) -> bool {
+    stdlib_protocol_names().iter().any(|n| n == name)
+}
+
 /// Names of every baked stdlib protocol (bare, provision-bearing or not), in a
 /// stable order.
 pub(crate) fn stdlib_protocol_names() -> &'static [EcoString] {

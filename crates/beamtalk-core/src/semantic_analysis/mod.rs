@@ -96,8 +96,9 @@ pub use collision_checker::{
     ClassExport, DeclaredClass, DepInfo, DependencyRegistry, ExportFileResolver,
     ShadowedClassNames, build_dependency_registry, build_dependency_registry_with_graph,
     check_collision_at_use_sites, check_dependency_collisions, check_package_class_names,
-    check_project_dependency_collisions, check_stdlib_reservation, check_transitive_dep_usage,
-    shadowed_class_names, shadowed_class_names_in_scope,
+    check_project_dependency_collisions, check_stdlib_protocol_reservations_in_dependencies,
+    check_stdlib_reservation, check_transitive_dep_usage, shadowed_class_names,
+    shadowed_class_names_in_scope,
 };
 pub use definite_assignment::{
     admits_nil_type_annotation, is_nilable_type_annotation, is_nilable_type_name,
@@ -134,6 +135,15 @@ pub fn check_stdlib_name_shadowing(
     diagnostics: &mut Vec<crate::source_analysis::Diagnostic>,
 ) {
     validators::check_stdlib_name_shadowing(module, diagnostics);
+}
+
+/// Error when a module declares a protocol named like a stdlib protocol
+/// (BT-5890). Same call sites and guard as [`check_stdlib_name_shadowing`].
+pub fn check_stdlib_protocol_reservation(
+    module: &Module,
+    diagnostics: &mut Vec<crate::source_analysis::Diagnostic>,
+) {
+    validators::check_stdlib_protocol_reservation(module, diagnostics);
 }
 
 /// Result of semantic analysis.

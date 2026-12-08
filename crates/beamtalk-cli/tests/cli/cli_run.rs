@@ -541,14 +541,11 @@ fn run_service_mode_status_lines_go_to_stderr_not_stdout() {
         .stderr(contains("REPL port"));
 }
 
-/// BT-3915: a path dependency whose `Rank` does `uses: Comparable` of the
-/// dependency's *own* `Comparable` (providing `foo`) is compiled as its own
-/// package, so its own protocol shadows the stdlib's in the generated code
-/// too — not only in the exported `ClassInfo`s. The dependency's `.core`
-/// defines `foo` and none of the stdlib `Comparable`'s provisions, and a
-/// consumer's `Rank new foo` runs (no `does_not_understand` at runtime).
+/// BT-5890 (replaces BT-3915's "a dependency's own `Comparable` shadows the
+/// stdlib's"): a path dependency that declares a protocol named like a stdlib
+/// protocol fails the consumer's `run` build, and nothing runs.
 #[test]
-fn dependency_own_stdlib_named_protocol_is_compiled_and_runs_bt_3915() {
+fn dependency_declaring_a_stdlib_protocol_name_fails_the_build_bt_5890() {
     let root = tempfile::tempdir().unwrap();
     let dep = root.path().join("producer");
     std::fs::create_dir_all(dep.join("src")).unwrap();
@@ -563,21 +560,7 @@ fn dependency_own_stdlib_named_protocol_is_compiled_and_runs_bt_3915() {
          // SPDX-License-Identifier: Apache-2.0\n\
          \n\
          Protocol define: Comparable\n\
-         \x20\x20< other -> Boolean\n\
-         \n\
-         \x20\x20foo -> Integer => 42\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dep.join("src/rank.bt"),
-        "// Copyright 2026 James Casey\n\
-         // SPDX-License-Identifier: Apache-2.0\n\
-         \n\
-         Value subclass: Rank\n\
-         \x20\x20uses: Comparable\n\
-         \x20\x20field: level :: Integer = 0\n\
-         \n\
-         \x20\x20< other :: Rank -> Boolean => self.level < other level\n",
+         \x20\x20< other -> Boolean\n",
     )
     .unwrap();
 
@@ -596,29 +579,17 @@ fn dependency_own_stdlib_named_protocol_is_compiled_and_runs_bt_3915() {
          \n\
          Object subclass: Main\n\
          \n\
-         \x20\x20class run => Program exit: Rank new foo\n",
+         \x20\x20class run => Program exit: 42\n",
     )
     .unwrap();
 
-    // `run` builds first; `Program exit:` makes the provided `foo`'s answer
-    // the exit status.
     cli_common::beamtalk_run()
         .current_dir(&consumer)
         .args(["Main", "run"])
         .assert()
-        .code(42);
-
-    let core =
-        std::fs::read_to_string(consumer.join("_build/deps/producer/ebin/bt@producer@rank.core"))
-            .expect("the dependency's generated .core");
-    assert!(
-        core.contains("'foo'/1"),
-        "Rank must define its own Comparable's `foo`"
-    );
-    assert!(
-        !core.contains("'between:and:'"),
-        "Rank must not gain the stdlib Comparable's provisions"
-    );
+        .failure()
+        .code(predicates::prelude::predicate::ne(42))
+        .stderr(contains("`Comparable` is a stdlib"));
 }
 
 /// BT-4821: `beamtalk run --raw-mfa` follows an uncaught error with the whole

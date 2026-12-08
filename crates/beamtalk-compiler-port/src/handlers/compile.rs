@@ -143,6 +143,11 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             &mut stdlib_shadow_diags,
         );
         all_diagnostics.extend(stdlib_shadow_diags);
+        // BT-5890: protocol names are reserved the same way.
+        beamtalk_core::semantic_analysis::check_stdlib_protocol_reservation(
+            &module,
+            &mut all_diagnostics,
+        );
         // BT-5800 (ADR 0070 §3): the same package class-name errors
         // `beamtalk build` reports, so `load_project` rejects what the build
         // rejects. Whole-file compiles only, as the shadowing check above.

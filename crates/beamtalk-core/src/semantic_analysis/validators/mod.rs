@@ -57,7 +57,7 @@ mod visibility_validators;
 pub(crate) use class_process_ffi_validators::{
     check_class_method_ffi, ffi_call_is_process_sensitive,
 };
-pub use class_validators::check_stdlib_name_shadowing;
+pub(crate) use class_validators::stdlib_protocol_reservation_diagnostic;
 pub(crate) use class_validators::{
     check_abstract_instantiation, check_actor_new_usage, check_cast_on_value_type,
     check_class_side_self_field_access, check_data_keyword_class_kind,
@@ -65,6 +65,7 @@ pub(crate) use class_validators::{
     check_shape_version_and_migrations, check_value_nil_return, check_value_slot_assignment,
     check_value_slot_case_collision,
 };
+pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
 pub(crate) use late_slot_validators::check_late_slot_declarations;
 #[cfg(test)]

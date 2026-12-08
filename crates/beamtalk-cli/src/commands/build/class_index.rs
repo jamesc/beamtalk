@@ -213,7 +213,11 @@ pub(crate) fn build_class_index(
     // graph is an eager error — stdlib reservation, a project class named like
     // a dependency's, and two packages of the graph defining one name — all
     // collected before the build fails.
-    if !dep_registry.is_empty() && !options.stdlib_mode {
+    // BT-5890: stdlib protocol names are reserved too, so a dependency that
+    // only declares protocols still needs the pass.
+    if (!dep_registry.is_empty() || dependencies_declare_protocols(&dep_ctx.resolved_deps))
+        && !options.stdlib_mode
+    {
         let own_classes = clashing_project_classes(
             &env.source_files,
             &env.project_root,
@@ -598,6 +602,14 @@ pub(crate) fn reject_dependency_class_clashes(
     bail_on_package_errors(&diags)
 }
 
+/// Whether any of `deps` declares a protocol (so the stdlib protocol
+/// reservation, BT-5890, has something to check even with no exported class).
+fn dependencies_declare_protocols(
+    deps: &[crate::commands::deps::path::ResolvedDependency],
+) -> bool {
+    deps.iter().any(|dep| !dep.protocol_infos.is_empty())
+}
+
 /// BT-5800: fails when a class declared in `files` — a package's `test/`
 /// sources, which `beamtalk test` compiles into the same node as the package
 /// and its dependencies — shares its name with a class the resolved
@@ -609,7 +621,7 @@ pub(crate) fn reject_test_class_clashes(
     deps: &[crate::commands::deps::path::ResolvedDependency],
 ) -> Result<()> {
     let dep_registry = dependency_registry_for(deps);
-    if dep_registry.is_empty() {
+    if dep_registry.is_empty() && !dependencies_declare_protocols(deps) {
         return Ok(());
     }
     let dep_class_names: HashSet<&str> = dep_registry.all_class_names().into_iter().collect();
@@ -669,6 +681,16 @@ pub(crate) fn reject_package_class_clashes(
         own_classes,
         dep_registry,
         &export_file,
+        &mut diags,
+    );
+    // BT-5890: a dependency's protocol named like a stdlib protocol, reported
+    // with the class errors above rather than after them.
+    beamtalk_core::semantic_analysis::check_stdlib_protocol_reservations_in_dependencies(
+        deps.iter().flat_map(|dep| {
+            dep.protocol_infos
+                .iter()
+                .map(move |p| (dep.name.as_str(), p.name.as_str()))
+        }),
         &mut diags,
     );
     bail_on_package_errors(&diags)

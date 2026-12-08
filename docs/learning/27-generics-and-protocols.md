@@ -133,11 +133,18 @@ protocol if it responds to all required messages — no `implements:` needed.
 
 ### Defining a protocol
 
+Stdlib protocol names (`Printable`, `Comparable`, `Enumerable`,
+`JsonRepresentable`, `JsonMappable`) are reserved: declaring a protocol with
+one of them is a compile error ("`Printable` is a stdlib protocol; rename your
+protocol"). Use the stdlib protocol as a type, or pick another name.
+
 ```
-Protocol define: Printable
+Protocol define: Describable
   /// Return a human-readable string representation.
   asString -> String
 
+// The stdlib's own `Comparable` (stdlib/src/comparable.bt), shown for its
+// shape. You cannot declare a protocol with this name yourself.
 Protocol define: Comparable
   /// Required — the using class must implement this.
   < other :: Self -> Boolean
@@ -293,8 +300,8 @@ Value subclass: Stack(E)
   push: item :: E -> Self => ...
   pop -> E => ...
 
-// Protocol
-Protocol define: Printable
+// Protocol (`Printable` is the stdlib's own)
+Protocol define: Describable
   asString -> String
 
 // Protocol as type

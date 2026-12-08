@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A protocol named like a stdlib protocol (BT-5890): `:load` must reject it.
+Protocol define: Printable
+  asString -> String

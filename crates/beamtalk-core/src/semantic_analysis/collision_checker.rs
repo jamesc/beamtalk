@@ -347,6 +347,30 @@ pub fn check_stdlib_reservation(registry: &DependencyRegistry, diagnostics: &mut
     }
 }
 
+/// BT-5890: check that no dependency declares a protocol named like a stdlib
+/// protocol. Eager, like [`check_stdlib_reservation`]: reported whether or not
+/// anything names the protocol. Diagnostics carry a synthetic span (0, 0) and
+/// name the dependency, which is where the fix is.
+pub fn check_stdlib_protocol_reservations_in_dependencies<'a>(
+    dep_protocols: impl IntoIterator<Item = (&'a str, &'a str)>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (package, protocol_name) in dep_protocols {
+        if super::stdlib_protocols::is_reserved_stdlib_protocol_name(protocol_name) {
+            let mut diag = super::validators::stdlib_protocol_reservation_diagnostic(
+                protocol_name,
+                Span::new(0, 0),
+            );
+            diag.message = format!(
+                "Dependency '{package}' declares protocol `{protocol_name}`, \
+                 but `{protocol_name}` is a stdlib protocol; the dependency must rename it"
+            )
+            .into();
+            diagnostics.push(diag);
+        }
+    }
+}
+
 /// A package's class, with every file that declares it (a class declared in
 /// several files of one package, BT-3679, names each).
 pub type DeclaredClass = (String, Vec<String>);

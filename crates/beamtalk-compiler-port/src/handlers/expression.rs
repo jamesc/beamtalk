@@ -251,6 +251,20 @@ fn compile_expression_request(
     // so they produce the same module name as file-based compilation in package mode.
     let module_name_override = map_get(request, "module_name").and_then(term_to_string);
 
+    if !module.protocols.is_empty() {
+        // BT-5890: stdlib protocol names are reserved here too, like in a
+        // file compile (`handle_compile`). REPL expressions are never stdlib.
+        let mut reservation = Vec::new();
+        beamtalk_core::semantic_analysis::check_stdlib_protocol_reservation(
+            &module,
+            &mut reservation,
+        );
+        if !reservation.is_empty() {
+            let refs: Vec<_> = reservation.iter().collect();
+            return diagnostic_error_response(&refs, &source);
+        }
+    }
+
     // If the parsed module contains class definitions, use compile path
     if !module.classes.is_empty() {
         let referenced_aliases = analysis.referenced_aliases.clone();

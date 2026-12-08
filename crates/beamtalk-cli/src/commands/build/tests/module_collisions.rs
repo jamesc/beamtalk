@@ -513,3 +513,76 @@ fn test_alias_source_file_is_package_relative_however_the_root_is_spelled() {
     let via_dotted = build_alias_metadata(&[dotted.join("src/modes.bt")], Some(&dotted));
     assert_eq!(via_dotted[0].source_file, rel[0].source_file);
 }
+
+/// BT-5890: a dependency that declares a stdlib protocol name is a build
+/// error, reported together with a stdlib-class reservation violation rather
+/// than only the first one found.
+#[test]
+fn test_dependency_with_stdlib_protocol_name_is_reported_with_class_reservations() {
+    let temp = TempDir::new().unwrap();
+    let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
+    let env = setup_build_environment(project.as_str()).unwrap();
+    let printable = beamtalk_core::semantic_analysis::protocol_registry::ProtocolRegistry::extract_protocol_infos(
+        &beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(
+            "Protocol define: Printable\n  asString -> String\n",
+        ))
+        .0,
+    );
+    assert_eq!(printable.len(), 1);
+    let dep = ResolvedDependency {
+        name: "other".to_string(),
+        root: Utf8PathBuf::from_path_buf(temp.path().join("other")).unwrap(),
+        ebin_path: Utf8PathBuf::from_path_buf(temp.path().join("other/ebin")).unwrap(),
+        class_module_index: HashMap::from([(
+            "Integer".to_string(),
+            "bt@other@integer".to_string(),
+        )]),
+        class_infos: Vec::new(),
+        protocol_infos: printable,
+        protocol_defs: Vec::new(),
+        protocol_sources: HashMap::default(),
+        alias_infos: Vec::new(),
+        is_direct: true,
+        via_chain: Vec::new(),
+        stubs_dir: None,
+    };
+    let dep_ctx = DependencyContext {
+        resolved_deps: vec![dep],
+        has_native_deps: false,
+    };
+    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+        panic!("a dependency declaring a stdlib protocol name must fail the build");
+    };
+    let msg = err.to_string();
+    assert!(msg.contains("exports class `Integer`"), "{msg}");
+    assert!(
+        msg.contains("Dependency 'other' declares protocol `Printable`")
+            && msg.contains("`Printable` is a stdlib protocol"),
+        "{msg}"
+    );
+}
+
+/// BT-5890: end to end through `build`, a project declaring a protocol named
+/// like a stdlib protocol fails with the shared message.
+#[test]
+fn test_build_rejects_project_protocol_with_a_stdlib_protocol_name() {
+    let temp = TempDir::new().unwrap();
+    let project = project_with_files(
+        &temp,
+        "mine",
+        &[(
+            "printable.bt",
+            "Protocol define: Printable\n  asString -> String\n",
+        )],
+    );
+    let Err(err) = build(project.as_str(), &default_options(), false) else {
+        panic!("a project protocol named like a stdlib protocol must fail the build");
+    };
+    // The diagnostic itself (its text is pinned by the core and LSP tests)
+    // is printed to stderr; the error names the file that failed.
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains("Failed to compile") && msg.contains("src/printable.bt"),
+        "{msg}"
+    );
+}

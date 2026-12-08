@@ -561,10 +561,9 @@ fn stamp_dependency(
 /// The options a dependency compiles with, from the downstream build's.
 ///
 /// It compiles as its own package, not the root's (BT-3915): its classes,
-/// aliases and protocols are stamped `dep_name`, so its own `Comparable` is
-/// the current package's (shadowing the stdlib's for a bare `uses:
-/// Comparable`, as its exported `ClassInfo`s say) and its own `internal`
-/// classes/aliases are same-package for E0401/E0402.
+/// aliases and protocols are stamped `dep_name`, so its own `internal`
+/// classes/aliases are same-package for E0401/E0402. (A dependency's protocol
+/// named like a stdlib protocol is rejected, BT-5890.)
 ///
 /// Its warnings stay its own (BT-4225), as cargo shows none for a
 /// dependency: the downstream package can't act on them, and they bury its
