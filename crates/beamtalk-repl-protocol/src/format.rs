@@ -76,6 +76,28 @@ fn paint(mode: OutputMode, color: &str, text: &str) -> String {
     }
 }
 
+/// Strip ANSI SGR escape sequences (`ESC[...m`) from `s`.
+///
+/// Lets callers compare [`OutputMode::Ansi`] output as plain text. Only
+/// handles the colour/style sequences this module emits.
+#[must_use]
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for ch in chars.by_ref() {
+                if ch == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // format_value
 // ---------------------------------------------------------------------------
@@ -578,23 +600,6 @@ mod tests {
     }
 
     use super::*;
-
-    fn strip_ansi(s: &str) -> String {
-        let mut out = String::new();
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' {
-                for ch in chars.by_ref() {
-                    if ch == 'm' {
-                        break;
-                    }
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        out
-    }
 
     // --- format_value ---
 

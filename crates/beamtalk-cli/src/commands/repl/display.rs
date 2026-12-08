@@ -187,26 +187,8 @@ pub(crate) fn display_codegen(core_erlang: &str) {
 mod tests {
     use super::super::color::ColorGuard;
     use super::*;
+    use beamtalk_repl_protocol::format::strip_ansi;
     use serial_test::serial;
-
-    fn strip_ansi(s: &str) -> String {
-        // Remove ESC[...m sequences for comparison
-        let mut out = String::new();
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\x1b' {
-                // Skip until 'm'
-                for ch in chars.by_ref() {
-                    if ch == 'm' {
-                        break;
-                    }
-                }
-            } else {
-                out.push(c);
-            }
-        }
-        out
-    }
 
     #[test]
     fn list_displays_with_beamtalk_syntax() {
