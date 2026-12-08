@@ -299,10 +299,12 @@ handle_call({try_acquire_shared, Key}, {Pid, _}, Locks) ->
             {reply, ok, Locks#{Key => add_reader(Pid, #lock{holder = undefined})}};
         {ok, #lock{holder = Pid} = L} ->
             {reply, ok, Locks#{Key := add_reader(Pid, L)}};
-        {ok, #lock{holder = undefined, waiters = W} = L} ->
+        {ok, #lock{holder = undefined, waiters = W, readers = Readers} = L} ->
             %% A queued exclusive request (an edit or rename waiting for the
-            %% readers to leave) is not starved by newly arriving readers.
-            case queue:is_empty(W) of
+            %% readers to leave) is not starved by newly arriving readers; a
+            %% process that already reads the key may re-enter. A waiter that
+            %% died while queued does not count.
+            case no_live_waiter(W) orelse is_map_key(Pid, Readers) of
                 true -> {reply, ok, Locks#{Key := add_reader(Pid, L)}};
                 false -> {reply, busy, Locks}
             end;
@@ -510,6 +512,10 @@ grant(Pid, L) ->
 -spec queue_waiter(binary(), gen_server:from(), pid(), #lock{}, map()) -> map().
 queue_waiter(Key, From, Pid, #lock{waiters = W} = L, Locks) ->
     Locks#{Key := L#lock{waiters = queue:in({From, Pid}, W)}}.
+
+-spec no_live_waiter(queue:queue({gen_server:from(), pid()})) -> boolean().
+no_live_waiter(W) ->
+    not lists:any(fun({_From, WPid}) -> is_process_alive(WPid) end, queue:to_list(W)).
 
 -spec owns_monitor(#lock{}, reference()) -> boolean().
 owns_monitor(#lock{mon = Mon}, Mon) ->

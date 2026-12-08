@@ -483,6 +483,8 @@ reader_down_before_holder_down_keeps_server_alive(Server) ->
         #{<<"S">> := {lock, Pid, HolderMon, _, #{Pid := {ReaderMon, _}}, _}} =
             sys:get_state(Server),
         Server ! {'DOWN', ReaderMon, process, Pid, killed},
+        %% A synchronous call orders the DOWN before the assertion.
+        _ = sys:get_state(Server),
         ?assert(is_process_alive(Server)),
         Server ! {'DOWN', HolderMon, process, Pid, killed},
         exit(Pid, kill),
