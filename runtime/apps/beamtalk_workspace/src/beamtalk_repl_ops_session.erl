@@ -63,10 +63,7 @@ handle_term(<<"close">>, _Params, Msg, SessionPid) ->
             %% BT-5768: on a joined session `close` only disconnects the caller;
             %% the session ends when its last connection does. Any other session
             %% is stopped as before.
-            case beamtalk_repl_shell:leave(SessionPid, self()) of
-                not_joined -> _ = stop_session(SessionPid);
-                _Left -> ok
-            end,
+            _ = leave_or_stop(SessionPid),
             {status, ok};
         TargetSession ->
             case beamtalk_session_table:lookup_alive(TargetSession) of
@@ -193,6 +190,15 @@ connection_count(Pid) ->
         {ok, N} -> N;
         {error, _} -> 0
     end.
+
+-spec leave_or_stop(term()) -> ok | {error, term()}.
+leave_or_stop(SessionPid) when is_pid(SessionPid) ->
+    case beamtalk_repl_shell:leave(SessionPid, self()) of
+        not_joined -> stop_session(SessionPid);
+        _Left -> ok
+    end;
+leave_or_stop(Other) ->
+    stop_session(Other).
 
 -spec stop_session(term()) -> ok | {error, term()}.
 stop_session(SessionPid) when is_pid(SessionPid) ->
