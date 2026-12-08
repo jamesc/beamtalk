@@ -408,8 +408,17 @@ fn selector_rename_refuses_when_an_ancestor_defines_the_old_selector() {
         ("/p/Sub.bt", "Base subclass: Sub\n  si@@ze => 2\n"),
     ]);
     let err = svc.plan_rename(&file, pos, "count").unwrap_err();
-    assert!(err.message.contains("overrides"), "{}", err.message);
-    assert!(err.message.contains("Base"), "{}", err.message);
+    assert_eq!(
+        err.message,
+        refusal_text(
+            "ancestor_override_template",
+            &[
+                ("{old}", "size"),
+                ("{class}", "Sub"),
+                ("{ancestor}", "Base")
+            ]
+        )
+    );
 }
 
 #[test]
@@ -430,7 +439,13 @@ fn selector_rename_refuses_new_name_defined_by_an_ancestor_or_descendant() {
         ("/p/Sub.bt", "Base subclass: Sub\n  fo@@o => 2\n"),
     ]);
     let err = svc.plan_rename(&file, pos, "bar").unwrap_err();
-    assert!(err.message.contains("Base"), "{}", err.message);
+    assert_eq!(
+        err.message,
+        refusal_text(
+            "ancestor_defines_new_template",
+            &[("{old}", "foo"), ("{new}", "bar"), ("{ancestor}", "Base")]
+        )
+    );
 
     let (svc, file, pos) = setup(&[
         ("/p/Base.bt", "Object subclass: Base\n  fo@@o => 1\n"),
@@ -626,6 +641,19 @@ fn selector_rename_refuses_when_a_read_only_descendant_overrides_it() {
 /// (`beamtalk_behaviour_intrinsics_rename_selector_tests`), so a change to
 /// either surface's wording fails the other's test.
 fn read_only_override_refusal(old: &str, class: &str, override_class: &str) -> String {
+    refusal_text(
+        "template",
+        &[
+            ("{old}", old),
+            ("{class}", class),
+            ("{override}", override_class),
+        ],
+    )
+}
+
+/// A refusal template from the shared fixture, with its placeholders filled.
+/// BT-5895 added the ancestor-side templates the live primitive reads too.
+fn refusal_text(key: &str, replacements: &[(&str, &str)]) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../runtime/apps/beamtalk_runtime/test/fixtures/\
          rename_selector_read_only_override_refusal.json",
@@ -633,12 +661,11 @@ fn read_only_override_refusal(old: &str, class: &str, override_class: &str) -> S
     let raw = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
     let fixture: serde_json::Value = serde_json::from_str(&raw).expect("fixture is JSON");
-    fixture["template"]
-        .as_str()
-        .expect("template")
-        .replace("{old}", old)
-        .replace("{class}", class)
-        .replace("{override}", override_class)
+    let mut text = fixture[key].as_str().expect(key).to_string();
+    for (placeholder, value) in replacements {
+        text = text.replace(placeholder, value);
+    }
+    text
 }
 
 /// BT-5188: `overriding: #(#sel)` in a subclass acknowledges that a

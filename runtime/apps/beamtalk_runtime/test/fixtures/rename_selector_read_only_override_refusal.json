@@ -1,1 +1,5 @@
-{"template": "Cannot rename #{old} on {class}: {override} overrides it in the standard library or a dependency, which cannot be edited."}
+{
+  "template": "Cannot rename #{old} on {class}: {override} overrides it in the standard library or a dependency, which cannot be edited.",
+  "ancestor_override_template": "Cannot rename #{old}: {class} overrides #{old} from {ancestor}, and renaming only the override would detach it from {ancestor}'s callers. Rename it on {ancestor} instead.",
+  "ancestor_defines_new_template": "Cannot rename #{old} to #{new}: {ancestor} already defines #{new}, so the rename would create or hide an override."
+}

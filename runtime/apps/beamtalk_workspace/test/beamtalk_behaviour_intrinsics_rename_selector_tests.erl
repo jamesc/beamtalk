@@ -117,13 +117,12 @@ tracked_source(ClassNameBin) ->
     unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(ClassNameBin)).
 
 %%====================================================================
-%% `super` send sited INSIDE the class being renamed itself (review finding
-%% on PR #3529, round 3): `beamtalk_dispatch:super/5` always skips the
-%% sending method's own class and starts at its superclass, so this site
-%% can never dispatch to `ClassName`'s own (just-renamed) implementation —
-%% it targets an ancestor's same-named method (the classic override-then-
-%% call-`super` idiom). Must land in `candidate_sites`, never `sites`,
-%% regardless of override-freedom; only the definition itself is renamed.
+%% The override-then-call-`super` idiom (review finding on PR #3529, round
+%% 3): a `super` send inside the class being renamed reaches an ancestor's
+%% same-named method, so the class overrides it. BT-5895 refuses that rename
+%% (the LSP's rule: renaming only the override would detach it from the
+%% ancestor's callers), so nothing changes. Before BT-5895 the definition was
+%% renamed and the `super` send left as a candidate.
 %%====================================================================
 
 super_in_self_grandbase_source() ->
@@ -155,39 +154,32 @@ teardown_super_in_self(Fixture) ->
     stop_meta().
 
 rename_selector_super_in_self(_Fixture) ->
-    _ = beamtalk_selector_refactor:classRenameSelector(
-        class_object('Bt3279SuperInSelfBase'), bump, boost
-    ),
-    [Entry] = beamtalk_workspace_changelog:entries(),
-    CandidateSourceFiles = [
-        maps:get(source_file, C)
-     || C <- beamtalk_workspace_changelog:entry_candidate_sites(Entry)
-    ],
+    Message = fill_refusal(<<"ancestor_override_template">>, [
+        {<<"{old}">>, <<"bump">>},
+        {<<"{class}">>, <<"Bt3279SuperInSelfBase">>},
+        {<<"{ancestor}">>, <<"Bt3279SuperInSelfGrandBase">>}
+    ]),
     [
-        %% The definition itself IS still renamed — sites[0] is always the
-        %% definition site, unconditionally.
-        ?_assertEqual(
-            <<
-                "Bt3279SuperInSelfGrandBase subclass: Bt3279SuperInSelfBase\n"
-                "  boost -> String => super bump"
-            >>,
-            tracked_source(<<"Bt3279SuperInSelfBase">>)
-        ),
-        %% ...but the `super bump` call inside it is NOT rewritten — it
-        %% cannot possibly target this class's own (just-renamed)
-        %% implementation, so rewriting it to `super boost` would target a
-        %% selector the ancestor never defined.
-        ?_assert(
-            lists:any(
-                fun(F) -> binary:match(F, <<"bt3279_superinself_base">>) =/= nomatch end,
-                CandidateSourceFiles
+        ?_test(
+            ?assertBtErrorMessage(
+                runtime_error,
+                'Bt3279SuperInSelfBase',
+                _,
+                {beamtalk_string, Message},
+                beamtalk_selector_refactor:classRenameSelector(
+                    class_object('Bt3279SuperInSelfBase'), bump, boost
+                )
             )
         ),
-        %% The ancestor is completely untouched.
+        %% Nothing was changed, in either class.
+        ?_assertEqual(
+            super_in_self_base_source(), tracked_source(<<"Bt3279SuperInSelfBase">>)
+        ),
         ?_assertEqual(
             super_in_self_grandbase_source(),
             tracked_source(<<"Bt3279SuperInSelfGrandBase">>)
-        )
+        ),
+        ?_assertEqual([], beamtalk_workspace_changelog:entries())
     ].
 
 %%====================================================================
@@ -587,7 +579,13 @@ rename_selector_read_only_override(_Fixture) ->
     ].
 
 read_only_override_refusal(Old, Class, Override) ->
-    #{<<"template">> := Template} = beamtalk_test_corpus:load_json_fixture([
+    fill_refusal(<<"template">>, [
+        {<<"{old}">>, Old}, {<<"{class}">>, Class}, {<<"{override}">>, Override}
+    ]).
+
+%% A refusal's text from the template shared with the LSP's tests.
+fill_refusal(Key, Replacements) ->
+    #{Key := Template} = beamtalk_test_corpus:load_json_fixture([
         "runtime",
         "apps",
         "beamtalk_runtime",
@@ -596,10 +594,83 @@ read_only_override_refusal(Old, Class, Override) ->
         "rename_selector_read_only_override_refusal.json"
     ]),
     lists:foldl(
-        fun({Key, Value}, Acc) -> binary:replace(Acc, Key, Value) end,
+        fun({K, V}, Acc) -> binary:replace(Acc, K, V, [global]) end,
         Template,
-        [{<<"{old}">>, Old}, {<<"{class}">>, Class}, {<<"{override}">>, Override}]
+        Replacements
     ).
+
+%%====================================================================
+%% Ancestor-side refusals (BT-5895), the LSP's rule: renaming a method that
+%% overrides an ancestor's would detach it, and renaming to a selector an
+%% ancestor already defines would create or hide an override. Both refuse
+%% before anything changes, with the LSP's wording.
+%%====================================================================
+
+ancestor_base_source() ->
+    <<
+        "Value subclass: Bt5895Base\n"
+        "  speak -> String => \"base\"\n"
+        "  talk -> String => \"talk\""
+    >>.
+
+ancestor_sub_source() ->
+    <<
+        "Bt5895Base subclass: Bt5895Sub\n"
+        "  speak -> String => \"sub\"\n"
+        "  other -> String => \"other\""
+    >>.
+
+rename_selector_ancestor_refusals_test_() ->
+    {setup, fun setup_ancestor/0, fun teardown_ancestor/1, fun rename_selector_ancestor_refusals/1}.
+
+setup_ancestor() ->
+    Fixture = start_fixture("bt5895-ancestor", [
+        {"bt5895_base.bt", ancestor_base_source()},
+        {"bt5895_sub.bt", ancestor_sub_source()}
+    ]),
+    start_changelog(Fixture).
+
+teardown_ancestor(Fixture) ->
+    stop_changelog(Fixture),
+    stop_classes(['Bt5895Base', 'Bt5895Sub']),
+    stop_meta().
+
+rename_selector_ancestor_refusals(_Fixture) ->
+    Rename = fun(Old, New) ->
+        beamtalk_selector_refactor:classRenameSelector(class_object('Bt5895Sub'), Old, New)
+    end,
+    OverrideMsg = fill_refusal(<<"ancestor_override_template">>, [
+        {<<"{old}">>, <<"speak">>},
+        {<<"{class}">>, <<"Bt5895Sub">>},
+        {<<"{ancestor}">>, <<"Bt5895Base">>}
+    ]),
+    TakenMsg = fill_refusal(<<"ancestor_defines_new_template">>, [
+        {<<"{old}">>, <<"other">>},
+        {<<"{new}">>, <<"talk">>},
+        {<<"{ancestor}">>, <<"Bt5895Base">>}
+    ]),
+    [
+        %% Renaming the override would detach it from the ancestor's callers.
+        ?_test(
+            ?assertBtErrorMessage(
+                runtime_error, 'Bt5895Sub', _, {beamtalk_string, OverrideMsg}, Rename(speak, boost)
+            )
+        ),
+        %% `talk` is defined by the ancestor: the rename would hide it.
+        ?_test(
+            ?assertBtErrorMessage(
+                selector_already_exists,
+                'Bt5895Sub',
+                _,
+                {beamtalk_string, TakenMsg},
+                Rename(other, talk)
+            )
+        ),
+        %% Nothing was changed.
+        ?_assertEqual(ancestor_sub_source(), tracked_source(<<"Bt5895Sub">>)),
+        ?_assertEqual(ancestor_base_source(), tracked_source(<<"Bt5895Base">>)),
+        ?_assertEqual([], beamtalk_workspace_changelog:entries())
+    ].
 
 %%====================================================================
 %% Collision refusal: `NewSelector` already locally defined raises with

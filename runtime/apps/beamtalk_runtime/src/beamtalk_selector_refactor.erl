@@ -175,6 +175,7 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             ok = ensure_valid_new_selector(ClassName, NewSelector, Sent),
+            ok = refuse_ancestor_side(ClassName, Side, OldSelector, NewSelector),
             ok = ensure_rename_selector_collision_free(Self, NewSelector),
             ok = beamtalk_class_refactor:refuse_if_protocol_provided(
                 ClassName, Side, OldSelector, rename
@@ -293,6 +294,102 @@ ensure_rename_selector_collision_free(Self, NewSelector) ->
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             beamtalk_refactor_support:rename_collision_error(selector, ClassName, NewSelector)
         end
+    ).
+
+%% Ancestor-side refusals, the LSP's rule (BT-5895; ADR 0114 § "The whole
+%% override family is renamed together"): renaming a method that overrides an
+%% ancestor's would detach it from the ancestor's callers, and renaming to a
+%% selector an ancestor already defines would create or hide an override.
+%% Both raise before anything changes, with the wording of
+%% `plan_selector_rename` in `beamtalk-language-service`, shared through
+%% `rename_selector_read_only_override_refusal.json`.
+-spec refuse_ancestor_side(atom(), instance | class, atom(), atom()) -> ok.
+refuse_ancestor_side(ClassName, Side, OldSelector, NewSelector) ->
+    IsClassSide = (Side =:= class),
+    case ancestor_defining(ClassName, IsClassSide, OldSelector) of
+        {ok, OldAncestor} ->
+            beamtalk_error:raise(
+                ancestor_override_error(ClassName, OldSelector, OldAncestor)
+            );
+        none ->
+            case ancestor_defining(ClassName, IsClassSide, NewSelector) of
+                {ok, NewAncestor} ->
+                    beamtalk_error:raise(
+                        ancestor_defines_new_error(
+                            ClassName, OldSelector, NewSelector, NewAncestor
+                        )
+                    );
+                none ->
+                    ok
+            end
+    end.
+
+%% The nearest strict ancestor of `ClassName` that defines `Selector` on the
+%% given side, by the xref method index (stdlib and dependency classes
+%% included), walked with the shared bounded ancestor walk.
+-spec ancestor_defining(atom(), boolean(), atom()) -> {ok, atom()} | none.
+ancestor_defining(ClassName, IsClassSide, Selector) ->
+    Next = fun(Name) ->
+        case beamtalk_class_metadata:lookup_superclass(Name) of
+            {ok, Super} -> {next, Super};
+            not_found -> not_found
+        end
+    end,
+    Step = fun(Name, _Depth) ->
+        case lists:member(Selector, beamtalk_xref:defined_selectors(Name, IsClassSide)) of
+            true -> {found, Name};
+            false -> Next(Name)
+        end
+    end,
+    Start =
+        case beamtalk_class_metadata:lookup_superclass(ClassName) of
+            {ok, Super} -> Super;
+            not_found -> none
+        end,
+    case beamtalk_hierarchy:walk_or_warn(Start, Step, ancestor_defining, #{class => ClassName}) of
+        {found, Ancestor} -> {ok, Ancestor};
+        _ -> none
+    end.
+
+-spec ancestor_override_error(atom(), atom(), atom()) -> #beamtalk_error{}.
+ancestor_override_error(ClassName, OldSelector, Ancestor) ->
+    Old = atom_to_binary(OldSelector, utf8),
+    Anc = atom_to_binary(Ancestor, utf8),
+    beamtalk_error:with_message(
+        beamtalk_error:new(runtime_error, ClassName),
+        iolist_to_binary([
+            <<"Cannot rename #">>,
+            Old,
+            <<": ">>,
+            atom_to_binary(ClassName, utf8),
+            <<" overrides #">>,
+            Old,
+            <<" from ">>,
+            Anc,
+            <<", and renaming only the override would detach it from ">>,
+            Anc,
+            <<"'s callers. Rename it on ">>,
+            Anc,
+            <<" instead.">>
+        ])
+    ).
+
+-spec ancestor_defines_new_error(atom(), atom(), atom(), atom()) -> #beamtalk_error{}.
+ancestor_defines_new_error(ClassName, OldSelector, NewSelector, Ancestor) ->
+    New = atom_to_binary(NewSelector, utf8),
+    beamtalk_error:with_message(
+        beamtalk_error:new(selector_already_exists, ClassName),
+        iolist_to_binary([
+            <<"Cannot rename #">>,
+            atom_to_binary(OldSelector, utf8),
+            <<" to #">>,
+            New,
+            <<": ">>,
+            atom_to_binary(Ancestor, utf8),
+            <<" already defines #">>,
+            New,
+            <<", so the rename would create or hide an override.">>
+        ])
     ).
 
 %% Review finding on PR #3529: refuses BEFORE any mutation when a confirmed
