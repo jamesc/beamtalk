@@ -37,6 +37,8 @@ pub(crate) struct ReplClient {
     /// Message id of the last streaming eval this shell sent (BT-5768): what
     /// `:interrupt` names, so it never reaches a peer's eval on a joined session.
     last_eval_id: Option<String>,
+    /// This shell joined another's session (`--session` / `:join`, BT-5768).
+    joined: bool,
 }
 
 impl ReplClient {
@@ -80,6 +82,7 @@ impl ReplClient {
             cookie: cookie.to_string(),
             raw_mfa: false,
             last_eval_id: None,
+            joined: false,
         })
     }
 
@@ -112,6 +115,7 @@ impl ReplClient {
             cookie: cookie.to_string(),
             raw_mfa: false,
             last_eval_id: None,
+            joined: true,
         })
     }
 
@@ -364,6 +368,12 @@ impl ReplClient {
         Ok(())
     }
 
+    /// Whether this shell shares its session with other shells (BT-5768). There
+    /// `:interrupt` can only cancel this shell's own eval, never a peer's.
+    pub(crate) fn is_joined(&self) -> bool {
+        self.joined
+    }
+
     /// Send an interrupt op, for use from the `:interrupt` meta-command.
     ///
     /// Like the internal [`send_interrupt`] (used by Ctrl-C during eval), this
@@ -463,6 +473,8 @@ impl ReplClient {
         self.close_session();
         self.inner = joined;
         self.session_id = self.inner.session_id().map(String::from);
+        self.joined = true;
+        self.last_eval_id = None;
         Ok(())
     }
 

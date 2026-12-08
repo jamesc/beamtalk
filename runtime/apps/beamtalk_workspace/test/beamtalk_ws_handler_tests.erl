@@ -1145,7 +1145,7 @@ run_entry_unary_selector_accepted_test() ->
     }),
     {ok, State1} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
     ?assertNotEqual(undefined, State1#ws_state.pending_eval),
-    ?awaitMessage({'$gen_cast', {dispatch_async, <<"Greeter">>, <<"run">>, [], _}}, 0).
+    ?awaitMessage({'$gen_cast', {dispatch_async, <<"Greeter">>, <<"run">>, [], _, _}}, 0).
 
 run_entry_single_keyword_selector_accepted_test() ->
     Json = op_json(<<"run-entry">>, #{
@@ -1156,7 +1156,7 @@ run_entry_single_keyword_selector_accepted_test() ->
     {ok, State1} = beamtalk_ws_handler:websocket_handle({text, Json}, authed_state()),
     ?assertNotEqual(undefined, State1#ws_state.pending_eval),
     ?awaitMessage(
-        {'$gen_cast', {dispatch_async, <<"Greeter">>, <<"main:">>, [<<"a">>, <<"b">>], _}}, 0
+        {'$gen_cast', {dispatch_async, <<"Greeter">>, <<"main:">>, [<<"a">>, <<"b">>], _, _}}, 0
     ).
 
 stdin_without_pending_input_errors_test() ->

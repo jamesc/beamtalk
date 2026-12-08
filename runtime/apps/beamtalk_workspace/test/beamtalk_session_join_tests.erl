@@ -29,6 +29,7 @@ join_test_() ->
         fun interrupt_of_queued_eval_leaves_running_eval_alone/1,
         fun interrupt_of_running_eval_starts_the_next_queued/1,
         fun stale_interrupt_target_does_not_kill_a_synchronous_eval/1,
+        fun interrupt_drops_a_queued_entry_run/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
         fun join_to_stopped_session_answers_gone/1,
@@ -288,6 +289,23 @@ stale_interrupt_target_does_not_kill_a_synchronous_eval(_) ->
             after 5000 -> ?assert(false)
             end,
             _ = Caller,
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+interrupt_drops_a_queued_entry_run(_) ->
+    {"a queued `beamtalk run` entry is dropped by an interrupt naming it (BT-5768)",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-17">>),
+            Me = self(),
+            SubB = spawn(fun() -> sub(Me, run) end),
+            ok = beamtalk_repl_shell:dispatch_async(
+                S, <<"Greeter">>, <<"run">>, [], SubB, <<"run1">>
+            ),
+            beamtalk_test_wait:until(fun() -> queue_len(S) =:= 2 end),
+            ok = beamtalk_repl_shell:interrupt(S, <<"run1">>),
+            ?assertMatch({run, error, #beamtalk_error{kind = interrupted}}, recv(run)),
+            ?assertEqual(1, queue_len(S)),
             disconnect(A),
             disconnect(B)
         end}}.

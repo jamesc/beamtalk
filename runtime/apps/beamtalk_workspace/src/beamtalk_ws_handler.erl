@@ -1277,7 +1277,12 @@ handle_run_entry_async(Msg, SessionPid, State = #ws_state{pending_eval = undefin
             case is_process_alive(SessionPid) of
                 true ->
                     beamtalk_repl_shell:dispatch_async(
-                        SessionPid, ClassBin, SelectorBin, Argv, self()
+                        SessionPid,
+                        ClassBin,
+                        SelectorBin,
+                        Argv,
+                        self(),
+                        beamtalk_repl_protocol:get_id(Msg)
                     ),
                     {ok, State#ws_state{pending_eval = Msg}};
                 false ->

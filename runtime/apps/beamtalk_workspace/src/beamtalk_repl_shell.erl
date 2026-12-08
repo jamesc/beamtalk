@@ -30,6 +30,7 @@ bindings while sharing access to actors and loaded modules.
     eval/2,
     eval_async/4,
     dispatch_async/5,
+    dispatch_async/6,
     eval_trace/2,
     interrupt/1,
     interrupt/2,
@@ -181,7 +182,18 @@ connecting client adopts `N` as its process exit status.
 """.
 -spec dispatch_async(pid(), binary(), binary(), [binary()], pid()) -> ok.
 dispatch_async(SessionPid, ClassNameBin, SelectorBin, Argv, Subscriber) ->
-    gen_server:cast(SessionPid, {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber}).
+    dispatch_async(SessionPid, ClassNameBin, SelectorBin, Argv, Subscriber, undefined).
+
+-doc """
+As `dispatch_async/5`, recording `MsgId`, the request's protocol message id, so an
+`interrupt` naming it (`interrupt/2`) can cancel this entry run on a joined
+session, like a streaming eval (BT-5768).
+""".
+-spec dispatch_async(pid(), binary(), binary(), [binary()], pid(), binary() | undefined) -> ok.
+dispatch_async(SessionPid, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId) ->
+    gen_server:cast(
+        SessionPid, {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId}
+    ).
 
 -doc """
 Compile expression and return Core Erlang source.
@@ -810,14 +822,15 @@ handle_cast(
     end,
     {noreply, FullState};
 handle_cast(
-    {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber}, {SessionId, State, undefined}
+    {dispatch_async, ClassNameBin, SelectorBin, Argv, Subscriber, MsgId},
+    {SessionId, State, undefined}
 ) ->
     %% Connected-mode `beamtalk run` entry dispatch. Spawns a worker
     %% exactly like {eval_async, …} but runs `do_dispatch/5` (class entry) instead
     %% of compiling an expression, returning the same `eval_result()` shape so the
     %% existing {eval_result, …} handling (including the connected `Program exit:`
     %% / {script_exit, …} branch) applies unchanged.
-    put(?RUNNING_ID_KEY, undefined),
+    put(?RUNNING_ID_KEY, MsgId),
     Self = self(),
     SessionMeta = beamtalk_repl_state:get_client_meta(State),
     touch_unattached(),
@@ -833,7 +846,7 @@ handle_cast(
     end),
     {noreply, {SessionId, State, {WorkerPid, MonRef, {async, Subscriber}}}};
 handle_cast(
-    {dispatch_async, _ClassNameBin, _SelectorBin, _Argv, Subscriber} = Req,
+    {dispatch_async, _ClassNameBin, _SelectorBin, _Argv, Subscriber, _MsgId} = Req,
     {_SessionId, _State, {_Pid, _Ref, _}} = FullState
 ) ->
     %% Already evaluating — queue on a joined session, else reject (parity with eval_async)
@@ -1142,7 +1155,7 @@ run_queued({cast, Msg}, FullState) ->
 
 %% A queued eval whose shell has since disconnected has nobody to answer: skip it.
 caller_alive({cast, {eval_async, _Expr, Subscriber, _Opts}}) -> is_process_alive(Subscriber);
-caller_alive({cast, {dispatch_async, _C, _S, _A, Subscriber}}) -> is_process_alive(Subscriber).
+caller_alive({cast, {dispatch_async, _C, _S, _A, Subscriber, _Id}}) -> is_process_alive(Subscriber).
 
 %% Drop the queued streaming eval with protocol message id `TargetId` and answer it
 %% `interrupted`; a no-op when it is not queued (it already ran, or never was).
@@ -1152,6 +1165,8 @@ drop_queued(TargetId) ->
         fun
             ({cast, {eval_async, _E, _Sub, Opts}}) ->
                 maps:get(msg_id, Opts, undefined) =:= TargetId;
+            ({cast, {dispatch_async, _C, _S, _A, _Sub, MsgId}}) ->
+                MsgId =:= TargetId;
             (_) ->
                 false
         end,
@@ -1160,7 +1175,10 @@ drop_queued(TargetId) ->
     put(?QUEUE_KEY, queue:from_list(Keep)),
     Err = beamtalk_error:with_message(beamtalk_error:new(interrupted, 'REPL'), <<"Interrupted">>),
     lists:foreach(
-        fun({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []} end,
+        fun
+            ({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []};
+            ({cast, {dispatch_async, _C, _S, _A, Sub, _Id}}) -> Sub ! {eval_error, Err, <<>>, []}
+        end,
         Hit
     ).
 
@@ -1172,7 +1190,7 @@ fail_queue() ->
     lists:foreach(
         fun
             ({cast, {eval_async, _E, Sub, _O}}) -> Sub ! {eval_error, Err, <<>>, []};
-            ({cast, {dispatch_async, _C, _S, _A, Sub}}) -> Sub ! {eval_error, Err, <<>>, []}
+            ({cast, {dispatch_async, _C, _S, _A, Sub, _Id}}) -> Sub ! {eval_error, Err, <<>>, []}
         end,
         queue:to_list(queue_get())
     ),
