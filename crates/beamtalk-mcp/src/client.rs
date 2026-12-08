@@ -772,10 +772,14 @@ impl ReplClient {
     ///
     /// The main connection is held by the in-flight eval for its whole
     /// request, so the interrupt travels on its own short-lived authenticated
-    /// connection (resuming this client's session so the server targets the
-    /// right evaluation), exactly as the CLI REPL does. It never touches the
-    /// main socket's lock and is not retried — a retry could cancel a
-    /// different evaluation that started in the meantime.
+    /// connection, as the CLI REPL does. The request carries this client's
+    /// `session`, which is what routes it; the connection must **not** resume that
+    /// session. A resume would count it as one more shell on a session others have
+    /// joined (BT-5768): it would make an untargeted interrupt look ambiguous and
+    /// announce its departure to the real shells. The probe gets a session of its
+    /// own and closes it. It never touches the main socket's lock and is not
+    /// retried — a retry could cancel a different evaluation that started in the
+    /// meantime.
     pub async fn interrupt(&self) -> Result<ReplResponse, String> {
         let port = self.port.load(Ordering::Relaxed);
         let cookie = self
@@ -794,7 +798,7 @@ impl ReplClient {
             .await
             .map_err(|e| format!("Failed to open interrupt connection to {url}: {e:?}"))?;
         let nonce = expected_nonce(self.workspace_id.as_deref(), port)?;
-        perform_auth_handshake(&mut ws, &cookie, session.as_deref(), nonce.as_deref()).await?;
+        perform_auth_handshake(&mut ws, &cookie, None, nonce.as_deref()).await?;
         verify_server_versions(&mut ws).await?;
 
         let result = async {
@@ -816,6 +820,12 @@ impl ReplClient {
             }
         }
         .await;
+        // End the probe's own session, then the socket.
+        if let Ok(close) = serde_json::to_string(&RequestBuilder::close()) {
+            let _ =
+                tokio::time::timeout(Duration::from_secs(1), ws.send(Message::Text(close.into())))
+                    .await;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(1), ws.close(None)).await;
         result
     }
@@ -1944,6 +1954,8 @@ mod tests {
     struct InterruptNode {
         port: u16,
         interrupt_sessions: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+        /// The `resume` field of every `auth` frame received, in order.
+        auth_resumes: Arc<std::sync::Mutex<Vec<Option<String>>>>,
         accepted: Arc<std::sync::atomic::AtomicUsize>,
         task: tokio::task::JoinHandle<()>,
     }
@@ -1965,23 +1977,35 @@ mod tests {
         let port = listener.local_addr().expect("addr").port();
         let released = Arc::new(tokio::sync::Notify::new());
         let interrupt_sessions = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let auth_resumes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let accepted = Arc::new(AtomicUsize::new(0));
-        let (sessions, count, notify) = (
+        let (sessions, count, notify, resumes) = (
             Arc::clone(&interrupt_sessions),
             Arc::clone(&accepted),
             Arc::clone(&released),
+            Arc::clone(&auth_resumes),
         );
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 count.fetch_add(1, Ordering::SeqCst);
-                let (sessions, notify) = (Arc::clone(&sessions), Arc::clone(&notify));
+                let (sessions, notify, resumes) = (
+                    Arc::clone(&sessions),
+                    Arc::clone(&notify),
+                    Arc::clone(&resumes),
+                );
                 tokio::spawn(async move {
                     let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
                         return;
                     };
                     let send = |v: Value| Message::Text(v.to_string().into());
                     let _ = ws.send(send(json!({"op": "auth-required"}))).await;
-                    let _ = ws.next().await; // client auth frame
+                    if let Some(Ok(Message::Text(auth))) = ws.next().await {
+                        let auth: Value = serde_json::from_str(&auth).unwrap_or(json!({}));
+                        resumes
+                            .lock()
+                            .unwrap()
+                            .push(auth.get("resume").and_then(Value::as_str).map(String::from));
+                    }
                     let _ = ws.send(send(json!({"type": "auth_ok"}))).await;
                     let _ = ws
                         .send(send(json!({"op": "session-started", "session": "sess-1"})))
@@ -2018,6 +2042,7 @@ mod tests {
         InterruptNode {
             port,
             interrupt_sessions,
+            auth_resumes,
             accepted,
             task,
         }
@@ -2064,6 +2089,13 @@ mod tests {
         );
 
         assert_eq!(node.accepted.load(Ordering::SeqCst), 2, "own connection");
+        // The probe must not resume the session: on a joined session it would
+        // count as another shell (BT-5768).
+        assert_eq!(
+            *node.auth_resumes.lock().unwrap(),
+            vec![None, None],
+            "neither the main connection nor the interrupt probe resumes a session"
+        );
         assert_eq!(
             *node.interrupt_sessions.lock().unwrap(),
             vec![Some("sess-1".to_string())],
