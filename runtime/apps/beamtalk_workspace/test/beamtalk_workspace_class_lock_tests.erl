@@ -560,7 +560,12 @@ dead_waiter_does_not_refuse_new_readers(_) ->
             beamtalk_workspace_class_lock:with_class(<<"S">>, fun() -> ok end)
         end),
         wait_queued(Taker),
+        TakerMon = erlang:monitor(process, Taker),
         exit(Taker, kill),
+        receive
+            {'DOWN', TakerMon, process, Taker, _} -> ok
+        after 5000 -> error(taker_not_killed)
+        end,
         ?assertEqual(
             ran,
             beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() -> ran end)
