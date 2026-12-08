@@ -49,10 +49,9 @@ pub(crate) use changes::{
 };
 pub(crate) use class_index::{
     CachedAst, FileIndex, Pass1Index, build_class_index, build_class_module_index,
-    clashing_project_classes, collect_all_alias_infos, collect_all_class_infos,
-    collect_project_alias_infos, collect_sibling_src_alias_infos, dependency_registry_for,
-    flatten_package_class_infos, package_trait_users, reject_package_class_clashes,
-    reject_test_class_clashes, scan_source_file,
+    collect_all_alias_infos, collect_all_class_infos, collect_project_alias_infos,
+    collect_sibling_src_alias_infos, flatten_package_class_infos, package_trait_users,
+    reject_dependency_class_clashes, reject_test_class_clashes, scan_source_file,
 };
 pub(crate) use environment::{
     BuildEnvironment, DependencyContext, lock_check_build, package_identity,

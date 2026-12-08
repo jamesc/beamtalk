@@ -263,8 +263,9 @@ fn test_dependency_class_named_like_its_own_dependencys_class_is_an_error() {
     let msg = err.to_string().replace('\\', "/");
     assert!(
         msg.contains(
-            "Class 'Parser' in json/src/parser.bt is also defined by dependency 'utils' \
-             (utils@Parser, declared in utils/src/parser.bt)"
+            "Class 'Parser' is defined by more than one package in the dependency graph: \
+             'json' (json@Parser, declared in json/src/parser.bt); \
+             'utils' (utils@Parser, declared in utils/src/parser.bt)"
         ),
         "{msg}"
     );
@@ -426,6 +427,36 @@ fn test_editor_and_build_report_the_same_class_name_errors() {
             "build must print `{message}`; it printed:\n{build_msg}"
         );
     }
+}
+
+/// BT-5800 review: the nested graph `app -> json -> utils` (both define
+/// `Parser`) prints the same graph-level text from `build` (where the dependency
+/// compile reports it) and from the shared editor scan.
+#[test]
+fn test_editor_and_build_report_the_same_text_for_a_nested_clash() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    write_path_package(&root, "json", &["utils"], &[("parser.bt", body)]);
+    let app = write_path_package(
+        &root,
+        "app",
+        &["json"],
+        &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
+    );
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("the nested clash must fail the build");
+    };
+    let build_msg = err.to_string().replace('\\', "/");
+    let editor = beamtalk_project::package_class_names::package_class_diagnostics(&app, None);
+    assert_eq!(editor.graph_level.len(), 1, "{:?}", editor.graph_level);
+    let editor_msg = editor.graph_level[0].message.to_string();
+    assert!(
+        build_msg.contains(&editor_msg),
+        "build must print `{editor_msg}`; it printed:\n{build_msg}"
+    );
 }
 
 #[test]

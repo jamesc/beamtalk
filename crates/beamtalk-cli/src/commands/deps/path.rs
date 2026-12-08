@@ -281,25 +281,16 @@ fn dep_compile_class_inputs(
     let (own_class_module_index, class_superclass_index, mut own_class_infos, cached_asts) =
         crate::commands::build::build_class_module_index(source_files, source_root, dep_name)?;
     // BT-5800 (ADR 0070 §3): this dependency's classes must not share a name
-    // with a class of the dependencies it compiles against, nor those with
-    // each other — at runtime one would silently replace the other. Files are
-    // shown as `<package>/<path in the package>`, as for any dependency class.
-    let prior_registry = crate::commands::build::dependency_registry_for(prior_deps);
-    let mut own_classes = crate::commands::build::clashing_project_classes(
+    // with a class of the dependencies it compiles against — at runtime one
+    // would silently replace the other. Reported in the graph-level form the
+    // root build, the REPL and the LSP print for the same graph; this dependency
+    // is one more package of it. Files show as `<package>/<path in the package>`.
+    crate::commands::build::reject_dependency_class_clashes(
         source_files,
         dep_root,
+        dep_name,
         &own_class_module_index,
-        &prior_registry,
-    );
-    for (_, files) in &mut own_classes {
-        for file in files {
-            *file = format!("{dep_name}/{file}");
-        }
-    }
-    crate::commands::build::reject_package_class_clashes(
-        &own_classes,
         prior_deps,
-        &prior_registry,
     )?;
     // Cross-file trait provisions flattened into the infos this dep's own
     // compile and its dependents see (BT-3673), against its own protocols

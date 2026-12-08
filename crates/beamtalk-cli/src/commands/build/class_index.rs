@@ -547,6 +547,56 @@ pub(crate) fn clashing_project_classes(
     declaring_files(files, project_root, &clashing)
 }
 
+/// BT-5800: fails when a dependency `dep_name` (sources `source_files` under
+/// `dep_root`, classes `own_class_module_index`) defines a class named like one
+/// of `prior_deps`' — the dependencies it compiles against. Reports the
+/// graph-level form, as the root check does for the same graph.
+pub(crate) fn reject_dependency_class_clashes(
+    source_files: &[Utf8PathBuf],
+    dep_root: &Utf8Path,
+    dep_name: &str,
+    own_class_module_index: &HashMap<String, String>,
+    prior_deps: &[crate::commands::deps::path::ResolvedDependency],
+) -> Result<()> {
+    let mut registry = dependency_registry_for(prior_deps);
+    // This dependency's own classes join the registry, with the file shown as
+    // the module (its own files are shown the way a root build shows them).
+    let prior_names: HashSet<&str> = registry.all_class_names().into_iter().collect();
+    let clashing: HashSet<&str> = own_class_module_index
+        .keys()
+        .map(String::as_str)
+        .filter(|class| prior_names.contains(class))
+        .collect();
+    if clashing.is_empty() {
+        return Ok(());
+    }
+    for (class, files) in declaring_files(source_files, dep_root, &clashing) {
+        for file in files {
+            registry.register_with_transitivity(
+                &class,
+                dep_name,
+                &format!("{dep_name}/{file}"),
+                false,
+                Vec::new(),
+            );
+        }
+    }
+    let export_file = |export: &beamtalk_core::semantic_analysis::ClassExport, _: &str| {
+        if export.package == dep_name {
+            Some(export.module_name.clone())
+        } else {
+            dependency_export_file(prior_deps, export)
+        }
+    };
+    let mut diags = Vec::new();
+    beamtalk_core::semantic_analysis::check_dependency_collisions(
+        &registry,
+        &export_file,
+        &mut diags,
+    );
+    bail_on_package_errors(&diags)
+}
+
 /// BT-5800: fails when a class declared in `files` — a package's `test/`
 /// sources, which `beamtalk test` compiles into the same node as the package
 /// and its dependencies — shares its name with a class the resolved

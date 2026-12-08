@@ -493,7 +493,8 @@ pub fn check_dependency_collisions(
             .iter()
             .map(|export| format!("'{}'", export.via_chain.first().unwrap_or(&export.package)))
             .collect();
-        removable.dedup();
+        let mut seen = HashSet::new();
+        removable.retain(|r| seen.insert(r.clone()));
         diagnostics.push(
             Diagnostic::error(
                 format!(

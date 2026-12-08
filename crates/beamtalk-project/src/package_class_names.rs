@@ -141,14 +141,17 @@ pub fn diagnostics_for_file(
     };
     let all = package_class_diagnostics(root, batch);
     all.for_file(&relative)
-        .map(|(class, diagnostic)| {
+        .filter_map(|(class, diagnostic)| {
             let mut diagnostic = diagnostic.clone();
-            if let Some(class) = class
-                && let Some(declaration) = module.classes.iter().find(|c| c.name.name == class)
-            {
+            if let Some(class) = class {
+                // The verdict reads the saved files. A buffer that no longer
+                // declares the class (renamed, unsaved) drops its error
+                // rather than leaving it at offset 0; a newly typed clashing
+                // class is reported once saved.
+                let declaration = module.classes.iter().find(|c| c.name.name == class)?;
                 diagnostic.span = declaration.name.span;
             }
-            diagnostic
+            Some(diagnostic)
         })
         .collect()
 }
@@ -205,7 +208,10 @@ struct ProjectScan {
     package: Option<String>,
     manifests: Vec<PathBuf>,
     /// The project's own `src/` and `test/` files.
-    own_files: Vec<Utf8PathBuf>,
+    /// The project's `src/` files (what `beamtalk build` checks).
+    src_files: Vec<Utf8PathBuf>,
+    /// The project's `test/` files (what `beamtalk test` checks).
+    test_files: Vec<Utf8PathBuf>,
     dependencies: Vec<PackageSources>,
 }
 
@@ -261,18 +267,23 @@ impl ProjectScan {
             })
             .collect();
 
-        let mut own_files = collect_project_source_files(root).unwrap_or_default();
-        // `beamtalk test` compiles `test/` into the same node, so its classes
-        // must not clash with a dependency's either.
+        // `build` checks `src/` and `beamtalk test` checks `test/`, each as its
+        // own set, so each is reported here with the text its command prints.
         let test_dir = root.join("test");
+        let mut src_files: Vec<Utf8PathBuf> = collect_project_source_files(root)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|file| !file.starts_with(&test_dir))
+            .collect();
+        src_files.sort();
+        let mut test_files = Vec::new();
         if test_dir.is_dir()
-            && let Ok(test_files) =
+            && let Ok(files) =
                 beamtalk_core::file_walker::FileWalker::source_files().walk(&test_dir)
         {
-            own_files.extend(test_files);
+            test_files = files;
         }
-        own_files.sort();
-        own_files.dedup();
+        test_files.sort();
 
         let mut manifests = vec![manifest_path.into_std_path_buf()];
         manifests.extend(
@@ -285,14 +296,20 @@ impl ProjectScan {
             root: root.to_path_buf(),
             package,
             manifests,
-            own_files,
+            src_files,
+            test_files,
             dependencies,
         }
     }
 
     fn fingerprint(&self) -> Fingerprint {
         let mut paths: Vec<PathBuf> = self.manifests.clone();
-        paths.extend(self.own_files.iter().map(|f| f.as_std_path().to_path_buf()));
+        paths.extend(
+            self.src_files
+                .iter()
+                .chain(&self.test_files)
+                .map(|f| f.as_std_path().to_path_buf()),
+        );
         for dep in &self.dependencies {
             paths.extend(dep.files.iter().map(|f| f.as_std_path().to_path_buf()));
         }
@@ -338,30 +355,37 @@ impl ProjectScan {
         check_stdlib_reservation(&registry, &mut graph_level);
         check_dependency_collisions(&registry, &export_file, &mut graph_level);
 
-        let mut declaring: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for file in &self.own_files {
-            let shown = file.strip_prefix(&self.root).unwrap_or(file).to_string();
-            let shown = shown.replace('\\', "/");
-            for class in declared_class_names(file) {
-                if registry.lookup(&class).is_some() {
-                    let files = declaring.entry(class).or_default();
-                    if !files.contains(&shown) {
-                        files.push(shown.clone());
+        let mut by_file: BTreeMap<String, Vec<(String, Diagnostic)>> = BTreeMap::new();
+        for group in [&self.src_files, &self.test_files] {
+            let mut declaring: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for file in group {
+                let shown = file.strip_prefix(&self.root).unwrap_or(file).to_string();
+                let shown = shown.replace('\\', "/");
+                for class in declared_class_names(file) {
+                    if registry.lookup(&class).is_some() {
+                        let files = declaring.entry(class).or_default();
+                        if !files.contains(&shown) {
+                            files.push(shown.clone());
+                        }
                     }
                 }
             }
-        }
-        let mut by_file: BTreeMap<String, Vec<(String, Diagnostic)>> = BTreeMap::new();
-        for (class, files) in declaring {
-            let mut diagnostics = Vec::new();
-            let own: [DeclaredClass; 1] = [(class.clone(), files.clone())];
-            check_project_dependency_collisions(&own, &registry, &export_file, &mut diagnostics);
-            for file in &files {
-                for diagnostic in &diagnostics {
-                    by_file
-                        .entry(file.clone())
-                        .or_default()
-                        .push((class.clone(), diagnostic.clone()));
+            for (class, files) in declaring {
+                let mut diagnostics = Vec::new();
+                let own: [DeclaredClass; 1] = [(class.clone(), files.clone())];
+                check_project_dependency_collisions(
+                    &own,
+                    &registry,
+                    &export_file,
+                    &mut diagnostics,
+                );
+                for file in &files {
+                    for diagnostic in &diagnostics {
+                        by_file
+                            .entry(file.clone())
+                            .or_default()
+                            .push((class.clone(), diagnostic.clone()));
+                    }
                 }
             }
         }
@@ -599,6 +623,38 @@ mod tests {
             &[("fixture.bt", PARSER)],
         );
         assert!(package_class_diagnostics(&app, None).is_empty());
+    }
+
+    /// `build` checks `src/` and `beamtalk test` checks `test/`, each as its own
+    /// set, so a class declared in both gets one error per set.
+    #[test]
+    fn src_and_test_declarations_are_reported_as_separate_sets() {
+        let (_temp, root) = temp_root();
+        package(&root, "json", &[], &[("parser.bt", PARSER)], &[]);
+        let app = package(
+            &root,
+            "app",
+            &["json"],
+            &[("a.bt", PARSER)],
+            &[("b.bt", PARSER)],
+        );
+        let diagnostics = package_class_diagnostics(&app, None);
+        let text = |file: &str| diagnostics.by_file[file][0].1.message.to_string();
+        assert!(text("src/a.bt").starts_with("Class 'Parser' in src/a.bt is also defined"));
+        assert!(text("test/b.bt").starts_with("Class 'Parser' in test/b.bt is also defined"));
+    }
+
+    /// An unsaved buffer that no longer declares the class drops its error
+    /// instead of leaving it at offset 0.
+    #[test]
+    fn a_buffer_that_no_longer_declares_the_class_drops_its_error() {
+        let (_temp, root) = temp_root();
+        package(&root, "json", &[], &[("parser.bt", PARSER)], &[]);
+        let app = package(&root, "app", &["json"], &[("parser.bt", PARSER)], &[]);
+        let (renamed, _) = beamtalk_core::source_analysis::parse(
+            beamtalk_core::source_analysis::lex_with_eof("Object subclass: Renamed\n"),
+        );
+        assert!(diagnostics_for_file(&app, &app.join("src/parser.bt"), &renamed, None).is_empty());
     }
 
     #[test]
