@@ -88,7 +88,7 @@ concurrent_siblings_all_register_test_() ->
                 end
              || Name <- Names
             ],
-            ?assertEqual([], [R || R <- Results, not (element(1, R) =:= ok)]),
+            ?assertEqual([], [R || R <- Results, not (is_tuple(R) andalso element(1, R) =:= ok)]),
             lists:foreach(
                 fun(Name) ->
                     beamtalk_test_proc:stop(beamtalk_class_registry:whereis_class(Name))
@@ -139,12 +139,27 @@ superclass_edit_waits_for_registration() ->
             Self ! {edited, self()}
         end)
     end),
+    %% Wait until the editor is really queued behind the registration, so the
+    %% ordering below is exercised and the test cannot pass vacuously.
+    ok = wait_queued(<<"BT5858Super">>, Editor, 200),
     receive
         {edited, Editor} -> error(edited_during_registration)
-    after 100 -> ok
+    after 0 -> ok
     end,
     Registering ! release,
     receive
         {edited, Editor} -> ok
     after 5000 -> error(edit_never_ran)
+    end.
+
+wait_queued(Key, _Pid, 0) ->
+    error({not_queued, Key});
+wait_queued(Key, Pid, N) ->
+    case lists:member(Pid, beamtalk_workspace_class_lock:queued(Key)) of
+        true ->
+            ok;
+        false ->
+            %% sleep: polling until the lock server has queued the editor
+            timer:sleep(5),
+            wait_queued(Key, Pid, N - 1)
     end.
