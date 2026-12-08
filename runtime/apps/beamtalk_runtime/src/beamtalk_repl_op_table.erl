@@ -77,7 +77,7 @@ ops() ->
         %% Connected-mode `beamtalk run` (ADR 0099 §3): dispatches a class entry
         %% method with argv. Compile-free, so available in every mode.
         e(<<"run-entry">>, ?WS, [<<"class">>, <<"selector">>], [<<"args">>], always, execute),
-        e(<<"interrupt">>, beamtalk_repl_ops_actors, [], [], always, execute),
+        e(<<"interrupt">>, beamtalk_repl_ops_actors, [], [<<"target">>], always, execute),
         %% --- Editor support ---
         e(<<"complete">>, beamtalk_repl_ops_dev, [<<"code">>], [<<"cursor">>], always, read),
         %% Live-image hover docs; optional `before`/`suffix` resolve keyword

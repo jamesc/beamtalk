@@ -960,6 +960,8 @@ impl Drop for ProcessManager {
 /// Client for communicating with the REPL via WebSocket.
 struct ReplClient {
     ws: WebSocket<TcpStream>,
+    /// The session this connection is bound to (`session-started`), for `join`.
+    session_id: String,
     /// Last warnings from evaluation, each with its hint (for WARNING: assertions)
     last_warnings: Vec<Warning>,
     /// Last loaded path for :reload support (path, `is_directory`)
@@ -981,6 +983,16 @@ impl ReplClient {
     /// comment for why. This is the one caller that exercises the handshake
     /// against a real, live BEAM node (`just test-repl-protocol`).
     fn connect(port: u16) -> Result<Self, std::io::Error> {
+        Self::connect_with(port, None)
+    }
+
+    /// Connect by **joining** the live session `session` (BT-5768). A refusal
+    /// is `Err` carrying the node's `auth_error` message.
+    fn connect_joined(port: u16, session: &str) -> Result<Self, std::io::Error> {
+        Self::connect_with(port, Some(session))
+    }
+
+    fn connect_with(port: u16, join: Option<&str>) -> Result<Self, std::io::Error> {
         let tcp = TcpStream::connect(format!("127.0.0.1:{port}"))?;
         tcp.set_read_timeout(Some(repl_timeout()))?;
         tcp.set_write_timeout(Some(repl_timeout()))?;
@@ -1006,13 +1018,16 @@ impl ReplClient {
         // carry the same origin metadata (`Session current kind` => "repl").
         // Versions come from this test binary's own toolchain build (BT-4327);
         // both sides are built from this checkout, so the gate passes.
-        let auth_msg = handshake::auth_request(
+        let mut auth_msg = handshake::auth_request(
             E2E_COOKIE,
             "repl",
             None,
             handshake::beamtalk_version(),
             handshake::PROTOCOL_VERSION,
         );
+        if let Some(session) = join {
+            auth_msg["join"] = serde_json::Value::String(session.to_string());
+        }
         ws.send(tungstenite::Message::Text(auth_msg.to_string().into()))
             .map_err(std::io::Error::other)?;
 
@@ -1022,10 +1037,10 @@ impl ReplClient {
             let parsed: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             match handshake::parse_auth_ack(&parsed) {
                 Some(handshake::AuthAck::Ok) => {}
-                Some(handshake::AuthAck::Error { .. }) => {
+                Some(handshake::AuthAck::Error { message }) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
-                        "Cookie authentication failed",
+                        message.unwrap_or_else(|| "Cookie authentication failed".to_string()),
                     ));
                 }
                 None => {
@@ -1039,6 +1054,7 @@ impl ReplClient {
 
         // Read session-started message (sent after successful auth)
         let session_started = ws.read().map_err(std::io::Error::other)?;
+        let mut session_id = String::new();
         if let tungstenite::Message::Text(text) = &session_started {
             let parsed: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
             if !handshake::is_session_started(&parsed) {
@@ -1047,10 +1063,12 @@ impl ReplClient {
                     format!("Expected session-started, got: {text}"),
                 ));
             }
+            session_id = handshake::session_id(&parsed).unwrap_or_default();
         }
 
         Ok(Self {
             ws,
+            session_id,
             last_warnings: Vec::new(),
             last_loaded_path: None,
             raw_mfa: false,
@@ -3405,4 +3423,146 @@ Counter spawn
         assert!(!matches_pattern("hello", "hello world"));
         assert!(!matches_pattern("hello world", "hello"));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Joined sessions (BT-5768, ADR 0081 amendment)
+// ---------------------------------------------------------------------------
+
+impl ReplClient {
+    /// The `connections` count the `sessions` op reports for `session`.
+    fn session_connections(&mut self, session: &str) -> Option<u64> {
+        let response = self.send_op(&RequestBuilder::sessions()).ok()?;
+        response
+            .sessions?
+            .into_iter()
+            .find(|s| s.id == session)
+            .and_then(|s| s.connections)
+    }
+
+    /// Block until the next `push` frame on `channel`/`event` arrives, and return
+    /// its `data`. Other pushes (Transcript, actors, …) are skipped.
+    fn next_push(&mut self, channel: &str, event: &str) -> Result<serde_json::Value, String> {
+        loop {
+            match self.ws.read() {
+                Ok(tungstenite::Message::Text(text)) => {
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                    if parsed["type"] == "push"
+                        && parsed["channel"] == channel
+                        && parsed["event"] == event
+                    {
+                        return Ok(parsed["data"].clone());
+                    }
+                }
+                Ok(tungstenite::Message::Close(_)) => return Err("connection closed".into()),
+                Ok(_) => {}
+                Err(e) => return Err(format!("read error: {e}")),
+            }
+        }
+    }
+}
+
+/// A second shell joins the first one's session: bindings are shared, evals are
+/// serialised in arrival order and each shell gets only its own result, the
+/// session is reference-counted by connection (no owner), a peer leaving is
+/// announced, and an unknown, ended or malformed id is refused. Without a join
+/// each shell keeps its own session.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_session_join() {
+    let manager = ProcessManager::start();
+    let port = manager.port;
+
+    let mut a = ReplClient::connect(port).expect("connect A");
+    let session = a.session_id.clone();
+    assert!(!session.is_empty(), "A has a session id");
+
+    // Default: a second plain connection gets its own session and its own locals.
+    let mut plain = ReplClient::connect(port).expect("connect plain");
+    assert_ne!(plain.session_id, session, "no join: a session of its own");
+    a.eval("x := 41").expect("A binds x");
+    assert!(
+        plain.eval("x").is_err(),
+        "a plain shell must not see another session's local"
+    );
+    assert_eq!(a.session_connections(&session), Some(1));
+    drop(plain);
+
+    // Join: same session, shared bindings.
+    let mut b = ReplClient::connect_joined(port, &session).expect("B joins A's session");
+    assert_eq!(b.session_id, session, "B is in A's session");
+    assert_eq!(b.eval("x + 1").expect("B reads x"), "42");
+    b.eval("y := 7").expect("B binds y");
+    assert_eq!(a.eval("y").expect("A reads B's y"), "7");
+    assert_eq!(a.session_connections(&session), Some(2));
+    assert_eq!(b.session_connections(&session), Some(2));
+    assert_eq!(
+        b.eval("(Session current info) at: #connections")
+            .expect("Session info"),
+        "2"
+    );
+
+    // Eval queue: B's eval arrives while A's is running. It is queued (not
+    // refused with eval_busy), runs after A's, and each shell gets its own value.
+    let slow = std::thread::spawn(move || {
+        let r = a
+            .eval("Timer sleep: 600. x := 100. #fromA")
+            .expect("A's slow eval");
+        (a, r)
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let from_b = b.eval("x").expect("B's queued eval must not be refused");
+    let (a, from_a) = slow.join().expect("A's thread");
+    assert_eq!(from_a, "fromA", "A got its own result");
+    assert_eq!(from_b, "100", "B ran after A's eval, in arrival order");
+
+    // A peer leaving is announced; the session lives on without the first shell.
+    drop(a);
+    let left = b.next_push("session", "peer-left").expect("peer-left push");
+    assert_eq!(left["connections"], 1);
+    assert_eq!(b.eval("x").expect("session survives A leaving"), "100");
+
+    // Joined session is reference-counted: B was the last one, so it ends.
+    // A third shell can still join while B is connected, then B leaves first.
+    let mut c = ReplClient::connect_joined(port, &session).expect("C joins");
+    drop(b);
+    let left = c
+        .next_push("session", "peer-left")
+        .expect("peer-left for C");
+    assert_eq!(left["connections"], 1);
+    assert_eq!(c.eval("y").expect("C still sees y"), "7");
+    drop(c);
+
+    // The last shell disconnecting ended the session: its id is now dead.
+    let mut probe = ReplClient::connect(port).expect("connect probe");
+    let mut err = String::new();
+    for _ in 0..50 {
+        match ReplClient::connect_joined(port, &session) {
+            Ok(_) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => {
+                err = e.to_string();
+                break;
+            }
+        }
+    }
+    assert!(err.contains("Session not found"), "ended id: {err}");
+    assert!(err.contains(&session), "names the id: {err}");
+    assert!(err.contains("workspace status"), "suggests status: {err}");
+    assert_eq!(probe.session_connections(&session), None);
+
+    // Unknown and malformed ids are structured refusals, not a fresh session.
+    let err = ReplClient::connect_joined(port, "session_0_deadbeef")
+        .err()
+        .expect("unknown id refused")
+        .to_string();
+    assert!(err.contains("Session not found"), "{err}");
+    assert!(err.contains("session_0_deadbeef"), "{err}");
+    let err = ReplClient::connect_joined(port, "bad id!")
+        .err()
+        .expect("malformed id refused")
+        .to_string();
+    assert!(err.contains("Invalid session id"), "{err}");
+    assert!(err.contains("workspace status"), "{err}");
 }

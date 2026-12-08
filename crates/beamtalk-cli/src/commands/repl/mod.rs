@@ -908,7 +908,11 @@ pub(crate) fn repl_loop(
             }
 
             match handle_repl_command(line, client) {
-                CommandResult::Handled => continue,
+                CommandResult::Handled => {
+                    // `:join` switches sessions; keep completion on the live one.
+                    input.update_session_id(client.session_id());
+                    continue;
+                }
                 CommandResult::Exit => {
                     client.close_session();
                     say_goodbye();

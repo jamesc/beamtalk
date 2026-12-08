@@ -88,6 +88,8 @@ struct HandshakeOpts {
     client_surface: &'static str,
     /// Deadline for the upgrade + auth exchange.
     timeout: Duration,
+    /// The `resume` id is a strict `join` of a live session (BT-5768).
+    join: bool,
 }
 
 /// Whether a handshake failure was the read deadline expiring.
@@ -203,6 +205,35 @@ impl ProtocolClient {
                 verify_versions: true,
                 client_surface: "repl",
                 timeout: handshake_timeout,
+                join: false,
+            },
+        )
+    }
+
+    /// Connect and join the live session `session` as an additional shell
+    /// (BT-5768): it shares that session's bindings and eval queue.
+    ///
+    /// Unlike a resume this never falls back to a fresh session. An unknown,
+    /// ended or malformed id fails with the server's structured refusal, which
+    /// names the id and points at `workspace status`.
+    pub fn connect_join(
+        host: &str,
+        port: u16,
+        cookie: &str,
+        read_timeout: Option<Duration>,
+        session: &str,
+    ) -> Result<Self> {
+        Self::connect_impl(
+            host,
+            port,
+            cookie,
+            read_timeout,
+            Some(session),
+            HandshakeOpts {
+                verify_versions: true,
+                client_surface: "repl",
+                timeout: HANDSHAKE_TIMEOUT,
+                join: true,
             },
         )
     }
@@ -231,6 +262,7 @@ impl ProtocolClient {
                 verify_versions: false,
                 client_surface: "shutdown",
                 timeout: HANDSHAKE_TIMEOUT,
+                join: false,
             },
         )
     }
@@ -249,6 +281,7 @@ impl ProtocolClient {
             verify_versions,
             client_surface,
             timeout: handshake_timeout,
+            join,
         } = opts;
         let addr = format!("{host}:{port}");
         let tcp_stream = TcpStream::connect_timeout(
@@ -288,7 +321,7 @@ impl ProtocolClient {
             print_transcript: true,
         };
 
-        client.perform_auth_handshake(resume).map_err(|e| {
+        client.perform_auth_handshake(resume, join).map_err(|e| {
             if is_timeout_message(&e) {
                 miette!(
                     "Timed out after {}s waiting for the workspace at {addr} to finish authenticating: {e}",
@@ -317,13 +350,16 @@ impl ProtocolClient {
     /// Rust surfaces via `beamtalk_repl_protocol::handshake` — only
     /// the I/O below (sync `tungstenite` reads/writes) is specific to this
     /// client.
-    fn perform_auth_handshake(&mut self, resume: Option<&str>) -> Result<()> {
+    fn perform_auth_handshake(&mut self, resume: Option<&str>, join: bool) -> Result<()> {
         // The step sequence is shared (BT-4682); `client` records the
         // originating surface so `Workspace sessions` can show where a session
         // came from (`repl` for repl/transcript/completion probe, `shutdown`
         // for the version-exempt admin surface).
         let mut auth =
             handshake::AuthHandshake::new(self.cookie.as_str(), self.client_surface, resume);
+        if join {
+            auth = auth.with_join();
+        }
         // BT-5731: the node must prove it is the workspace this cookie
         // belongs to before the cookie is sent — a dead workspace's reused
         // port must not get it. The version-exempt shutdown surface also
@@ -341,6 +377,19 @@ impl ProtocolClient {
                 handshake::AuthStep::Done(session) => break session,
             }
         };
+        // A node that predates `join` ignores the field and starts a fresh
+        // session: refuse that rather than leave the user in a session that
+        // shares nothing with the one they named.
+        if join && resume != self.session_id.as_deref() {
+            // Close the fresh session that node made, so it is not left
+            // resumable until the idle bound.
+            let _ = self.send_raw(&RequestBuilder::close());
+            return Err(miette!(
+                "The workspace did not join session '{}': it may be running an older beamtalk. \
+                 Restart it with `beamtalk workspace stop`.",
+                resume.unwrap_or_default()
+            ));
+        }
 
         // Client side of the version lock (BT-4327): a node predating the
         // server gate ignores the new `auth` fields, so verify its `describe`
@@ -404,6 +453,7 @@ impl ProtocolClient {
                 verify_versions: self.verify_versions,
                 client_surface: self.client_surface,
                 timeout: HANDSHAKE_TIMEOUT,
+                join: false,
             },
         ) {
             Ok(c) => c,
@@ -486,6 +536,23 @@ impl ProtocolClient {
             {
                 eprintln!("warning: failed to write transcript output: {err}");
             }
+        }
+        if self.print_transcript
+            && parsed.get("channel").and_then(|v| v.as_str()) == Some("session")
+            && parsed.get("event").and_then(|v| v.as_str()) == Some("peer-left")
+        {
+            use std::io::Write;
+            let notice = format_peer_left_notice(
+                parsed
+                    .get("data")
+                    .and_then(|d| d.get("connections"))
+                    .and_then(serde_json::Value::as_u64),
+            );
+            let mut out = std::io::stdout().lock();
+            if let Err(err) = writeln!(out, "{notice}").and_then(|()| out.flush()) {
+                eprintln!("warning: failed to write peer-left notice: {err}");
+            }
+            self.transcript_bol = true;
         }
         if self.print_transcript
             && parsed.get("channel").and_then(|v| v.as_str()) == Some("reload_check")
@@ -655,6 +722,16 @@ fn is_too_big_close(frame: Option<&tungstenite::protocol::CloseFrame>) -> bool {
     frame_limit::is_message_too_big(frame.map(|f| u16::from(f.code)))
 }
 
+/// The one-line notice a shell prints when another shell leaves its session
+/// (BT-5768): how many shells are still connected, when the node said.
+fn format_peer_left_notice(connections: Option<u64>) -> String {
+    match connections {
+        Some(1) => "[beamtalk] a peer left this session (you are the only shell connected)".into(),
+        Some(n) => format!("[beamtalk] a peer left this session ({n} shells still connected)"),
+        None => "[beamtalk] a peer left this session".into(),
+    }
+}
+
 /// The error for a close from the workspace: a 1009 names the frame limit.
 fn close_message(frame: Option<&tungstenite::protocol::CloseFrame>) -> String {
     if is_too_big_close(frame) {
@@ -783,6 +860,18 @@ pub fn format_reload_check_notice(data: &serde_json::Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::format_peer_left_notice;
+
+    #[test]
+    fn peer_left_notice_says_how_many_shells_remain() {
+        assert!(format_peer_left_notice(Some(1)).contains("only shell"));
+        assert!(format_peer_left_notice(Some(3)).contains("3 shells still connected"));
+        assert_eq!(
+            format_peer_left_notice(None),
+            "[beamtalk] a peer left this session"
+        );
+    }
+
     /// Every protocol request the CLI sends comes from `RequestBuilder`, whose
     /// ops and params are checked against the server's op table in
     /// `beamtalk-repl-protocol`. A hand-built `{"op": …}` literal in non-test

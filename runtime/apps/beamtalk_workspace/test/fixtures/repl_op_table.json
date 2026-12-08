@@ -2,7 +2,7 @@
   {"access":"execute","capability":"compiler","handler":"beamtalk_repl_ops_eval","op":"eval","optional":["trace"],"params":["code"]},
   {"access":"execute","capability":"always","handler":"beamtalk_ws_handler","op":"stdin","optional":[],"params":["value"]},
   {"access":"execute","capability":"always","handler":"beamtalk_ws_handler","op":"run-entry","optional":["args"],"params":["class","selector"]},
-  {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_actors","op":"interrupt","optional":[],"params":[]},
+  {"access":"execute","capability":"always","handler":"beamtalk_repl_ops_actors","op":"interrupt","optional":["target"],"params":[]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_dev","op":"complete","optional":["cursor"],"params":["code"]},
   {"access":"read","capability":"always","handler":"beamtalk_repl_ops_dev","op":"hover","optional":["before","suffix","class","side"],"params":["code"]},
   {"access":"read","capability":"compiler","handler":"beamtalk_repl_ops_dev","op":"diagnostics","optional":["mode","source_path"],"params":["code"]},

@@ -446,6 +446,9 @@ pub struct AuthHandshake {
     cookie: String,
     client: String,
     resume: Option<String>,
+    /// Send `resume` as a strict `join` (BT-5768): attach to that live session
+    /// or fail, never fall back to a fresh one.
+    join: bool,
     /// `(nonce, challenge)` when the workspace must prove its identity
     /// before the cookie is sent (BT-5188).
     identity: Option<(String, String)>,
@@ -460,6 +463,7 @@ impl std::fmt::Debug for AuthHandshake {
             .field("cookie", &"<redacted>")
             .field("client", &self.client)
             .field("resume", &self.resume.as_ref().map(|_| "<redacted>"))
+            .field("join", &self.join)
             .field("identity_check", &self.identity.is_some())
             .finish()
     }
@@ -476,8 +480,18 @@ impl AuthHandshake {
             cookie: cookie.to_string(),
             client: client.to_string(),
             resume: resume.map(String::from),
+            join: false,
             identity: None,
         }
+    }
+
+    /// Treat the session id given to [`Self::new`] as a `join` rather than a
+    /// `resume` (BT-5768): the server attaches to that live session or
+    /// refuses with a structured `auth_error`, and never creates a new one.
+    #[must_use]
+    pub fn with_join(mut self) -> Self {
+        self.join = true;
+        self
     }
 
     /// Require the workspace to prove it knows `nonce` (its port-file nonce)
@@ -492,13 +506,22 @@ impl AuthHandshake {
     fn send_auth(&mut self) -> Result<AuthStep, String> {
         // The version fields let the node reject a mismatched
         // toolchain (BT-4327) before any session exists.
-        let auth = auth_request(
+        let mut auth = auth_request(
             &self.cookie,
             &self.client,
-            self.resume.as_deref(),
+            if self.join {
+                None
+            } else {
+                self.resume.as_deref()
+            },
             beamtalk_version(),
             PROTOCOL_VERSION,
         );
+        if self.join
+            && let Some(session) = &self.resume
+        {
+            auth["join"] = Value::String(session.clone());
+        }
         let text =
             serde_json::to_string(&auth).map_err(|e| format!("failed to serialise auth: {e}"))?;
         self.phase = AuthPhase::AuthAck;
@@ -1146,6 +1169,44 @@ mod tests {
             }
         }
         (sent, Err("ran out of frames".to_string()))
+    }
+
+    #[test]
+    fn auth_handshake_with_join_sends_join_and_no_resume() {
+        let mut handshake = AuthHandshake::new("cookie-1", "repl", Some("sess-9")).with_join();
+        let Ok(AuthStep::Send(text)) = handshake.on_value(&serde_json::json!({
+            "op": OP_AUTH_REQUIRED
+        })) else {
+            panic!("expected the auth frame");
+        };
+        let auth: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(auth["join"], "sess-9");
+        assert!(auth.get("resume").is_none(), "{auth}");
+    }
+
+    #[test]
+    fn auth_handshake_without_join_never_sends_join() {
+        let (sent, _) = drive(&[serde_json::json!({"op": OP_AUTH_REQUIRED})]);
+        assert_eq!(sent[0]["resume"], "sess-9");
+        assert!(sent[0].get("join").is_none(), "{}", sent[0]);
+    }
+
+    #[test]
+    fn auth_handshake_reports_a_refused_join() {
+        let mut handshake = AuthHandshake::new("cookie-1", "repl", Some("sess-9")).with_join();
+        handshake
+            .on_value(&serde_json::json!({"op": OP_AUTH_REQUIRED}))
+            .unwrap();
+        let err = handshake
+            .on_value(&serde_json::json!({
+                "type": TYPE_AUTH_ERROR,
+                "message": "Session not found: 'sess-9'. Run `beamtalk workspace status` to list session ids.",
+                "kind": "session_not_found",
+                "session": "sess-9"
+            }))
+            .unwrap_err();
+        assert!(err.contains("sess-9"), "{err}");
+        assert!(err.contains("workspace status"), "{err}");
     }
 
     #[test]

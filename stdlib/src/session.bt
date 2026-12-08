@@ -112,7 +112,9 @@ sealed typed Object subclass: Session native: beamtalk_session_primitives
 
   /// Full origin/debug metadata as a Dictionary: `id` plus `kind` and, where
   /// known, `peer` (remote host:port), `node` (calling node), `user`, and
-  /// `connected_at`. The primary "what is this session?" introspection tool.
+  /// `connected_at`, plus `connections`: how many shells are connected to the
+  /// session right now (more than 1 once another shell has joined it, ADR 0081).
+  /// The primary "what is this session?" introspection tool.
   ///
   /// ## Examples
   /// ```beamtalk

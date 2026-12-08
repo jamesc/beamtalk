@@ -30,6 +30,7 @@ The auth message accepts these fields:
 | `cookie` | string | yes | Workspace cookie, validated against `erlang:get_cookie()`. |
 | `client` | string | no | Originating client surface, recorded as the session's `kind` and surfaced by `Workspace sessions` / `Session kind` / `Session info`. Normalised against an allowlist (`repl`, `mcp`, `lsp`, `liveview`, `ide`, `attach`, `vscode`, `shutdown`); any other value collapses to `unknown`. The CLI REPL sends `repl`, the MCP server `mcp`, the LSP `lsp`, the VS Code extension's workspace client `vscode` (protocol-only version gate, see below), `workspace stop` sends `shutdown` (version-exempt, restricted to the `shutdown` op). |
 | `resume` | string | no | Session id to resume. When the id maps to a live session within the grace window the connection re-binds to it; otherwise (unknown, dead, or non-string) a fresh session is created. Resuming does not detach an earlier connection: several sockets can be bound to one session at once. Each streamed `eval` reply (`out` chunks, `need-input`, the final value) goes only to the socket that sent that `eval`; session-wide push frames (`transcript`, actors, classes, …) go to every bound socket. Two sockets should not issue overlapping evals on one session. |
+| `join` | string | no | Session id to **join** (BT-5768, ADR 0081 amendment): attach this connection to that live session as an additional shell, sharing its locals (`:=` bindings) and its eval queue. Unlike `resume` it never falls back: a malformed, unknown or ended id is refused with an `auth_error` carrying `message` (naming the id and pointing at `beamtalk workspace status`), `kind` (`invalid_session_id`, `session_not_found` or `session_unavailable`) and `session` (the id as sent), then the socket closes (code 1008). A `join` wins over `resume`. On success the `session-started` frame also carries `"joined": true` and `"connections"` (this connection included). An older node ignores the field and starts a fresh session; the CLI notices that the answered id differs and reports it. |
 | `beamtalk_version` | string | yes (gated nodes) | Client toolchain version (`BEAMTALK_VERSION`, verbatim). Missing or mismatched values are rejected with `auth_error` — the field is required in practice; only pre-lock nodes accept auth without it. |
 | `protocol_version` | string | yes (gated nodes) | Client wire protocol version (`2.0`). Same required-in-practice status as `beamtalk_version`. |
 | `access` | array of strings | no | The access classes this connection may use: a non-empty list of `"read"`, `"execute"` and `"admin"` (see *Access* in the [Op Reference](#op-reference)). Absent, the connection gets all three. Anything else (an empty list, an unknown name, a non-list) is rejected with `auth_error` and the connection closed, never widened. See [Access classes](#access-classes-bt-5727). |
@@ -372,12 +373,14 @@ List the workspace's live sessions that other clients can reach by id: those reg
 
 **Response:**
 ```json
-{"id": "msg-012", "sessions": [{"id": "session_1234_5678"}, {"id": "session_2345_6789"}], "status": ["done"]}
+{"id": "msg-012", "sessions": [{"id": "session_1234_5678", "connections": 2}, {"id": "session_2345_6789", "connections": 1}], "status": ["done"]}
 ```
+
+`connections` (BT-5768) is how many shells are connected to the session right now: 1 for an ordinary session, more once others `join` it. There is no owner field. `beamtalk workspace status` prints one row per session from this op. `Session info` carries the same count, read live from the session (`Workspace sessions collect: [:s | s info at: #connections]`).
 
 #### `close` — Close Session
 
-Close the current session. Terminates the shell process, removes the session from the workspace, and closes the WebSocket connection (close code 1000). Detached sessions that are not resumed within the idle timeout (default 4 hours) are automatically cleaned up.
+Close the current session. Terminates the shell process, removes the session from the workspace, and closes the WebSocket connection (close code 1000). On a session other shells have **joined** (BT-5768), `close` only disconnects the sender: the session ends when its last connection does. When `close` succeeds the server closes the sender's WebSocket (1000) either way, so a client cannot go on sending into a session that no longer counts it. If the shell is too busy to answer, the session is neither stopped nor left, and `close` answers `session_unavailable`; retry. Detached sessions that are not resumed within the idle timeout (default 4 hours) are automatically cleaned up.
 
 With a `session` field, `close` ends that session instead of the sender's own (BT-5199). VS Code uses this to end the session of a REPL terminal it started once the terminal is gone; the sender's own connection stays open. A `session` that names no live session `sessions` lists closes nothing and is refused with a `session_not_found` error (BT-5807) whose `details.session` is the id — it never falls back to the sender's session. Like `interrupt` with a `session` field, this gives every client that holds the workspace cookie authority over every session of that workspace (`sessions` lists their ids); the cookie is the workspace's single trust boundary.
 
@@ -411,6 +414,12 @@ To target a specific session, include the `session` field:
 ```json
 {"op": "interrupt", "id": "msg-015", "session": "sess-42"}
 ```
+
+On a session other shells have **joined** (BT-5768), name the eval to cancel with `target`, its own request `id`. Without it, an interrupt cancels whatever is running, which may be another shell's eval.
+```json
+{"op": "interrupt", "id": "msg-016", "session": "sess-42", "target": "msg-014"}
+```
+`target` is matched on the request `id`, so ids must be unique among the shells joined to a session: the CLI tags its ids with a random per-process prefix (`msg-<tag>-001`), and a client with its own counter should do the same. `target` is the running eval: it is killed. If it is still queued it is dropped and answered `interrupted`. If it already finished, nothing happens. Another shell's eval is never touched. The CLI sends it on Ctrl-C and sends the interrupt over a throwaway connection that is not part of the session. `:interrupt` names the shell's last eval, so on a joined session it cannot stop a peer's running eval; only that peer's Ctrl-C can. A connected `beamtalk run` entry (`run-entry`) records its request `id` the same way; as for an untargeted interrupt, it cancels the session's worker, and the entry running in its class process may continue (BT-5418). An `interrupt` without `target` is refused with `interrupt_target_required` only when it is ambiguous whose eval it would cancel: several shells are connected to the session and the running eval is a streaming one a shell can name. With one connection left, or while a synchronous `eval` runs, it cancels the running eval as it always has, so the IDE and MCP, which send no `target`, keep working. The connection that carries an `interrupt` must not resume the session (the CLI and MCP probes connect without `resume`, send `session` in the request, and `close` their own session after): a resumed probe would count as one more shell, make an untargeted interrupt look ambiguous, and announce its departure to the real shells. With nothing running, an untargeted `interrupt` is just `ok`. A `target` carried by more than one eval (two shells chose the same message id) is refused with `interrupt_target_ambiguous` rather than guessed. The CLI never sends an untargeted one, and `:interrupt` with nothing of its own to cancel sends nothing.
 
 **Response:**
 ```json
@@ -915,7 +924,7 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `eval` | `code` | `trace` | `compiler` | `execute` | `beamtalk_repl_ops_eval` |
 | `stdin` | `value` | — | `always` | `execute` | `beamtalk_ws_handler` |
 | `run-entry` | `class`, `selector` | `args` | `always` | `execute` | `beamtalk_ws_handler` |
-| `interrupt` | — | — | `always` | `execute` | `beamtalk_repl_ops_actors` |
+| `interrupt` | — | `target` | `always` | `execute` | `beamtalk_repl_ops_actors` |
 | `complete` | `code` | `cursor` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `hover` | `code` | `before`, `suffix`, `class`, `side` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `diagnostics` | `code` | `mode`, `source_path` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
@@ -1089,7 +1098,7 @@ contract; the table gives the shape per operation family.
 | Evaluation | `eval` | `{ok, Value, Output, Warnings}` · `{trace, Steps, Output, Warnings}` · `{script_exit, Code, Output, Warnings}` |
 | Evaluation (other) | `unload`, tracing read ops | `{ok, Value, Output, Warnings}` |
 | Actors | `actors`, `inspect`, `kill`, `interrupt`, `pid-stats` | `{actors, [ActorMeta]}` (over distribution each also has `pid_text`; the wire does not) · `{inspect, FieldMap \| binary()}` · `{status, ok}` · `{value, StatsMap}` |
-| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
+| Sessions | `sessions`, `close`, `health`, `shutdown` | `{sessions, [SessionMeta]}` (`#{id, connections}`, sorted: every live session registered in `beamtalk_session_table`, the ids `resume`, `join` and `close` can act on; a LiveView session is not listed (BT-5807); the wire carries the same `id` and `connections`) · `{status, ok}` · `{health, WorkspaceId, Nonce}` |
 | Loading | `load-source`, `load-project`, `save-section`, `save-native-source`, `save-method`, `save-class`, `revert-method`, `reload-file`, `remove-method`, `remove-class`, `rename-class`, `rename-method` | `{loaded, [LoadedClass], Warnings}` · `{load_project, Classes, Errors, Summary, Warnings}` · `{value, Map}` |
 | Workspace state | `flush`, `changes`, `info` | `{value, Map}`: a `FlushResult` summary · `#{entries, truncated}` (at most 500 ChangeLog entries, oldest first; past 500 pending entries are kept first, then the newest others, and `truncated` is `true`) · `#{version, node, workspace_id, settings}`, wire-shaped (binary keys, `null` for absent) |
 | Git | `git-status`, `git-diff`, `git-log`, `git-stage`, `git-unstage`, `git-commit`, `git-revert-file` | `{value, Map}`, wire-shaped: a status, a diff pair, a commit list, or the path / `committed` echoed back |
@@ -1127,6 +1136,7 @@ every value has the listed type.
 | Shape | Key | Type | Present |
 |-------|-----|------|---------|
 | `SessionMeta` | `id` | `binary()` | always: the protocol session id (see `start_session/2` above for which ids `resume` accepts) |
+| `SessionMeta` | `connections` | `non_neg_integer()` | always: how many shells are connected to the session (BT-5768); 0 when the shell did not answer in time |
 | `ActorMeta` | `pid` | `pid()` | always: the live pid; the wire sends it as text |
 | `ActorMeta` | `class` | `atom()` | always |
 | `ActorMeta` | `module` | `atom()` | always: the class's backing module, `undefined` when the class is not loaded |
@@ -1220,6 +1230,16 @@ Transcript output from the workspace's `Transcript` object.
 ```
 
 Text that is not valid UTF-8 (for example from `asStringUnchecked`) is pushed as its Erlang `~p` rendering rather than closing the connection; the same applies to the `out` chunks of a streamed `eval`.
+
+### Session Channel
+
+A joined session (BT-5768) tells each remaining shell when another leaves. Only a session someone joined sends it; it goes to the shells still connected, not to the one that left.
+
+```json
+{"type": "push", "channel": "session", "event": "peer-left", "data": {"connections": 1}}
+```
+
+`connections` is how many shells remain. The CLI REPL prints it as a one-line notice.
 
 ### Logs Channel
 

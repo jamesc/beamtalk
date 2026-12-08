@@ -108,6 +108,7 @@ Options:
       --port <PORT>      Connect to a workspace at an explicit localhost port
   -v, --verbose...       Increase logging verbosity (-v: debug, -vv+: trace)
       --cookie <COOKIE>  Erlang cookie for authentication (required with --port)
+      --session <ID>     Join an existing session instead of starting a new one: this shell shares the session's bindings and eval queue, and the session ends when its last shell disconnects. Session ids are listed by `beamtalk workspace status`
       --no-color         Disable colored output (also respects `NO_COLOR` environment variable)
   -h, --help             Print help
 

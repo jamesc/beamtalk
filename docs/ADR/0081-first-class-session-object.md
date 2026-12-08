@@ -1,7 +1,7 @@
 # ADR 0081: First-Class Session Object — Walkable Binding Layers
 
 ## Status
-Accepted (2026-06-01), Implemented — all 7 phases shipped (BT-2365–BT-2369); amended 2026-12-02 (BT-5733: shells attached to one workspace keep per-session bindings)
+Accepted (2026-06-01), Implemented — all 7 phases shipped (BT-2365–BT-2369); amended 2026-12-02 (BT-5733: shells attached to one workspace keep per-session bindings); amended 2026-12-08 (BT-5768: `workspace attach --session <id>` joins an existing session)
 
 ## Context
 
@@ -183,7 +183,18 @@ Every shell that connects to a workspace (`beamtalk repl --workspace <name>`, `b
 - **Sharing a value between shells** goes through the workspace-globals layer: `Workspace bind: x as: #name` in one shell, then `name` in any other.
 - **`workspace attach` says so**: it prints one line on connect, and `workspace attach --help` carries the same line (`attach::BINDING_SCOPE_NOTE`, the one source for both). `repl --workspace` does not print it.
 - **Rejected:** sharing session locals across every shell attached to a workspace. It would break the per-session isolation above, and two shells would race each other's evals on one binding map.
-- **Later, separate feature:** an explicit join (`workspace attach --session <id>`, or a `:join` command) that attaches a second shell to an *existing* session and shares its locals and eval queue. Opting in keeps per-session the default.
+- **Later, separate feature:** an explicit join, now decided below (BT-5768). Opting in keeps per-session the default.
+
+### Joining a session (BT-5768, decided 2026-12-08)
+
+`beamtalk workspace attach <name> --session <id>`, or `:join <id>` inside a running REPL, attaches a shell to an **existing** session instead of creating one. Without `--session` nothing changes: each shell still gets its own session.
+
+- **What is shared:** the session's locals (`:=` bindings) and its eval queue. Evals from every connected shell are serialised on the one session process, in arrival order. On a session nobody joined, a concurrent eval is still refused with `eval_busy`; queueing applies only once a shell has joined. Each shell gets back only the results of its own evals, and an `interrupt` names the eval it is for (`target`), so it never reaches another shell's eval. Only streaming evals queue; a synchronous caller still gets `eval_busy`. Transcript output, and the other push streams, go to every shell connected to the session.
+- **Lifetime:** a session is reference-counted by connection. It lives while any shell is connected and ends when the last one disconnects, or on `workspace stop`. No connection is the owner, so the shell that created the session may leave first. A shell that stays connected sees no interruption beyond a one-line notice that a peer left (a `peer-left` push on the `session` channel). `close` (and so `:exit`) from a shell on a joined session only disconnects that shell. A session nobody has joined keeps its earlier lifetime: a disconnected client leaves it resumable until the idle bound.
+- **Visibility:** `workspace status` prints one row per session with its id and connection count. `Session info` and the `sessions` op expose the same `connections` count, so `Workspace sessions collect: [:s | s info at: #connections]` lists it. `Session info` reads it live from the session; it is not stored in the `Session` value, so value equality is unchanged. There is no owner field.
+- **Finding the id:** from `workspace status`, or `Workspace sessions collect: [:s | s id]`.
+- **Errors:** a malformed, unknown or ended id is refused with a structured error (`invalid_session_id`, `session_not_found`) that names the id and suggests `workspace status`. A live session that did not answer in time is `session_unavailable`. Over the wire this is the `join` field of `auth`: a join never falls back to a fresh session the way `resume` does, so the client cannot end up in a session that shares nothing with the one it named. A failed `:join` leaves the shell on its own session.
+- **Not decided here:** per-shell attribution of output within a shared session, and shells joining across workspaces.
 
 ### REPL Examples
 

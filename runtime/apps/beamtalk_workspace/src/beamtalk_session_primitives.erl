@@ -248,7 +248,19 @@ answering "what is this session and where did it come from?".
 -spec info(session() | term()) -> map().
 info(Session) ->
     {Id, Meta} = session_meta(Session, 'info'),
-    Meta#{id => Id}.
+    %% BT-5768: `connections` is live, not the count at mint time — a shell can
+    %% join or leave after the Session value was captured.
+    Meta1 =
+        case Session of
+            #{pid := Pid} when is_pid(Pid) ->
+                case beamtalk_repl_shell:connections(Pid, ?SESSION_ID_LOOKUP_TIMEOUT) of
+                    {ok, N} -> Meta#{connections => N};
+                    {error, _} -> Meta
+                end;
+            _ ->
+                Meta
+        end,
+    Meta1#{id => Id}.
 
 -doc """
 Render a `Session` for display as `Session(<kind>: <id>)`, e.g.

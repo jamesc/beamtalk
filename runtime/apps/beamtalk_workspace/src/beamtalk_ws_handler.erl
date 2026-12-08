@@ -491,6 +491,13 @@ websocket_info(
 websocket_info({log_event, _EventData}, State) ->
     %% Not subscribed or not authenticated — drop silently
     {ok, State};
+%% BT-5768: another shell left the session this one shares. The shell sends this
+%% only to a joined session's remaining connections.
+websocket_info(
+    {session_peer_left, Connections}, State = #ws_state{authenticated = true}
+) ->
+    Data = #{<<"connections">> => Connections},
+    {[{text, push_frame(<<"session">>, <<"peer-left">>, Data)}], State};
 %% Session process ended — clean up ETS entry and close WebSocket. A `normal`
 %% exit is a deliberate stop (the client's `close` op, idle shutdown): close
 %% with 1000. Anything else is an unexpected session death: 1011.
@@ -713,6 +720,10 @@ handle_auth_message(Decoded, State) ->
                         {ok, {ok, Classes}} ->
                             %% Check for session resume request
                             ResumeId = maps:get(<<"resume">>, AuthMsg, undefined),
+                            %% BT-5768: `join` is the strict form of `resume` —
+                            %% it attaches to a live session or fails, never
+                            %% falling back to a fresh one.
+                            JoinId = maps:get(<<"join">>, AuthMsg, undefined),
                             %% Origin/debug metadata for a freshly-created session: the
                             %% client surface it declared (`repl`/`mcp`/`lsp`/`shutdown`/…,
                             %% normalised downstream) plus the connecting peer. Surfaced by
@@ -723,7 +734,7 @@ handle_auth_message(Decoded, State) ->
                                 connected_at => erlang:system_time(microsecond)
                             },
                             admit_and_start(
-                                ResumeId, Meta, State#ws_state{
+                                admit_target(JoinId, ResumeId), Meta, State#ws_state{
                                     shutdown_only = ShutdownOnly, grant = Classes
                                 }
                             );
@@ -774,11 +785,15 @@ never starts a session. A socket evicted from the pre-auth budget while this
 auth was in flight is still admitted (BT-5744); the eviction notice that
 follows finds it authenticated and is ignored.
 """.
--spec admit_and_start(binary() | undefined, map(), #ws_state{}) -> {list(), #ws_state{}}.
-admit_and_start(ResumeId, Meta, State) ->
+-spec admit_and_start({join, term()} | {resume, term()}, map(), #ws_state{}) ->
+    {list(), #ws_state{}}.
+admit_and_start(Target, Meta, State) ->
     case beamtalk_ws_conn_cap:promote() of
         ok ->
-            start_or_resume_session(ResumeId, Meta, State);
+            case Target of
+                {join, JoinId} -> join_session(JoinId, State);
+                {resume, ResumeId} -> start_or_resume_session(ResumeId, Meta, State)
+            end;
         {error, at_capacity} ->
             ?LOG_WARNING("WebSocket refused after auth: authenticated connection cap reached", #{
                 peer => State#ws_state.peer,
@@ -988,9 +1003,54 @@ dispatch_protocol_op(<<"subscribe-logs">>, Msg, _SessionPid, State) ->
 dispatch_protocol_op(<<"unsubscribe-logs">>, Msg, _SessionPid, State) ->
     %% Unsubscribe from log streaming
     handle_unsubscribe_logs(Msg, State);
+dispatch_protocol_op(<<"close">>, Msg, SessionPid, State) ->
+    case beamtalk_repl_protocol:get_session(Msg) of
+        undefined -> close_own_session(Msg, SessionPid, State);
+        _Other -> default_protocol_op(Msg, SessionPid, State)
+    end;
 dispatch_protocol_op(_Op, Msg, SessionPid, State) ->
+    default_protocol_op(Msg, SessionPid, State).
+
+default_protocol_op(Msg, SessionPid, State) ->
     Response = beamtalk_repl_server:handle_protocol_request(Msg, SessionPid),
     {[{text, Response}], State}.
+
+-doc """
+`close` of this connection's own session. When it succeeds this socket is done with
+the session, so it is closed (1000): stopping the shell used to do that through its
+`'DOWN'`, but on a session other shells share `close` only disconnects the caller
+and the shell lives on (BT-5768). A socket left bound there could keep evaluating
+in a session that no longer counts it as a connection.
+""".
+close_own_session(Msg, SessionPid, State) ->
+    try
+        beamtalk_repl_ops:dispatch(
+            <<"close">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
+        )
+    of
+        {status, ok} = Result ->
+            {
+                [
+                    {text, beamtalk_repl_ops:encode(Result, Msg)},
+                    {close, 1000, <<"Session closed">>}
+                ],
+                State
+            };
+        Result ->
+            {[{text, beamtalk_repl_ops:encode(Result, Msg)}], State}
+    catch
+        Class:Reason:Stack ->
+            %% Not re-dispatched: `close` is not idempotent, and a second run would
+            %% hide this crash behind its own result.
+            ?LOG_ERROR("REPL close handler crash", #{
+                class => Class,
+                reason => Reason,
+                stack => lists:sublist(Stack, 5),
+                domain => [beamtalk, runtime]
+            }),
+            Err = beamtalk_repl_errors:ensure_structured_error(Reason, Class),
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
+    end.
 
 -doc """
 Run `Handle` only if this node may perform `Op`
@@ -1004,6 +1064,86 @@ with_capability(Op, Msg, State, Handle) ->
         {error, Err} ->
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
     end.
+
+%% A present `join` wins over `resume`; `null`/absent means no join.
+-spec admit_target(term(), term()) -> {join, term()} | {resume, term()}.
+admit_target(undefined, ResumeId) -> {resume, ResumeId};
+admit_target(null, ResumeId) -> {resume, ResumeId};
+admit_target(JoinId, _ResumeId) -> {join, JoinId}.
+
+-doc """
+Join an existing live session as an additional connection (BT-5768, ADR 0081
+amendment). Unlike `start_or_resume_session/3` it never creates a session: an id
+that is malformed, unknown or ended is refused with a structured `auth_error`
+naming the id and pointing at `workspace status`, and the socket is closed.
+""".
+-spec join_session(term(), #ws_state{}) -> {list(), #ws_state{}}.
+join_session(JoinId, State) ->
+    case beamtalk_session_table:valid_id(JoinId) of
+        false ->
+            join_refused(invalid_session_id, JoinId, State);
+        true ->
+            case beamtalk_session_table:lookup_alive(JoinId) of
+                error ->
+                    join_refused(session_not_found, JoinId, State);
+                {ok, Pid} ->
+                    case beamtalk_repl_shell:join(Pid, self()) of
+                        {ok, Connections} ->
+                            joined_session(JoinId, Pid, Connections, State);
+                        gone ->
+                            join_refused(session_not_found, JoinId, State);
+                        timeout ->
+                            join_refused(session_unavailable, JoinId, State)
+                    end
+            end
+    end.
+
+-spec joined_session(binary(), pid(), pos_integer(), #ws_state{}) -> {list(), #ws_state{}}.
+joined_session(SessionId, Pid, Connections, State) ->
+    MonRef = erlang:monitor(process, Pid),
+    ?LOG_INFO("WebSocket joined session", #{
+        session => SessionId,
+        session_pid => Pid,
+        connections => Connections,
+        peer => State#ws_state.peer,
+        domain => [beamtalk, runtime]
+    }),
+    beamtalk_workspace_meta:update_activity(),
+    %% Transcript and the other push streams go to every shell on the session.
+    maybe_subscribe_all(State),
+    {InitialActors, ActorFeed} = actor_snapshot_frames(),
+    AuthOk = iolist_to_binary(json:encode(#{<<"type">> => <<"auth_ok">>})),
+    SessionMsg = iolist_to_binary(
+        json:encode(#{
+            <<"op">> => <<"session-started">>,
+            <<"session">> => SessionId,
+            <<"joined">> => true,
+            <<"connections">> => Connections
+        })
+    ),
+    {[{text, AuthOk}, {text, SessionMsg}] ++ InitialActors, State#ws_state{
+        authenticated = true,
+        session_id = SessionId,
+        session_pid = Pid,
+        session_mon = MonRef,
+        actor_feed = ActorFeed
+    }}.
+
+-spec join_refused(atom(), term(), #ws_state{}) -> {list(), #ws_state{}}.
+join_refused(Kind, JoinId, State) ->
+    Err = beamtalk_repl_ops_session:join_error(Kind, JoinId),
+    ?LOG_INFO("WebSocket join refused", #{
+        kind => Kind, peer => State#ws_state.peer, domain => [beamtalk, runtime]
+    }),
+    Reply = iolist_to_binary(
+        json:encode(#{
+            <<"type">> => <<"auth_error">>,
+            <<"message">> => beamtalk_repl_ops_session:join_error_text(Err),
+            <<"kind">> => atom_to_binary(Kind),
+            <<"session">> => beamtalk_session_table:printable_id(JoinId)
+        })
+    ),
+    {[{text, Reply}, {close, 1008, <<"Cannot join session">>}], State}.
 
 -doc "Start a new session or resume an existing one if session ID is provided.".
 start_or_resume_session(undefined, Meta, State) ->
@@ -1182,7 +1322,12 @@ handle_run_entry_async(Msg, SessionPid, State = #ws_state{pending_eval = undefin
             case is_process_alive(SessionPid) of
                 true ->
                     beamtalk_repl_shell:dispatch_async(
-                        SessionPid, ClassBin, SelectorBin, Argv, self()
+                        SessionPid,
+                        ClassBin,
+                        SelectorBin,
+                        Argv,
+                        self(),
+                        beamtalk_repl_protocol:get_id(Msg)
                     ),
                     {ok, State#ws_state{pending_eval = Msg}};
                 false ->

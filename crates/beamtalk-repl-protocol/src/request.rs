@@ -12,14 +12,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Counter for generating unique message IDs.
 static MSG_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// A random tag, fixed for the life of this process, that keeps its message ids
+/// apart from every other client's (BT-5768).
+fn process_tag() -> &'static str {
+    use rand::Rng;
+    static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TAG.get_or_init(|| {
+        let mut bytes = [0u8; 4];
+        rand::rng().fill_bytes(&mut bytes);
+        beamtalk_workspace::hex_encode(&bytes)
+    })
+}
+
 /// Generate a unique, monotonically increasing message ID.
 ///
-/// IDs are formatted as `msg-001`, `msg-002`, etc. The counter is global
-/// and atomic, so IDs are unique across threads and client instances within
-/// a single process.
+/// IDs are formatted as `msg-<tag>-001`, `msg-<tag>-002`, etc. The counter is
+/// global and atomic, so IDs are unique across threads and client instances
+/// within a single process. `<tag>` is random per process, so two shells joined
+/// to one session (ADR 0081, BT-5768) never share an id: an `interrupt` names
+/// the eval it cancels by id, and a plain per-process counter would collide.
 pub fn next_msg_id() -> String {
     let n = MSG_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("msg-{n:03}")
+    format!("msg-{}-{n:03}", process_tag())
 }
 
 /// Builder for REPL protocol JSON requests.
@@ -310,6 +324,17 @@ impl RequestBuilder {
     pub fn interrupt_with_session(session: &str) -> serde_json::Value {
         let mut req = Self::interrupt();
         req["session"] = serde_json::Value::String(session.to_owned());
+        req
+    }
+
+    /// Build an `interrupt` request for the eval with message id `target` in
+    /// session `session` (BT-5768). On a session other shells have joined, only
+    /// that eval is cancelled: the running one is killed, a queued one is
+    /// dropped, and another shell's eval is left alone.
+    #[must_use]
+    pub fn interrupt_eval(session: &str, target: &str) -> serde_json::Value {
+        let mut req = Self::interrupt_with_session(session);
+        req["target"] = serde_json::Value::String(target.to_owned());
         req
     }
 
@@ -992,6 +1017,25 @@ mod tests {
     }
 
     #[test]
+    fn msg_ids_are_unique_within_a_process_and_tagged_per_process() {
+        let a = next_msg_id();
+        let b = next_msg_id();
+        assert_ne!(a, b);
+        let tag = |id: &str| id.split('-').nth(1).map(str::to_string);
+        assert_eq!(tag(&a), tag(&b), "one tag per process");
+        assert_eq!(tag(&a).map(|t| t.len()), Some(8), "{a}");
+        assert!(a.starts_with("msg-"), "{a}");
+    }
+
+    #[test]
+    fn interrupt_eval_names_the_target_eval() {
+        let req = RequestBuilder::interrupt_eval("sess-42", "msg-7");
+        assert_eq!(req["op"], "interrupt");
+        assert_eq!(req["session"], "sess-42");
+        assert_eq!(req["target"], "msg-7");
+    }
+
+    #[test]
     fn save_method_sends_values_not_source() {
         let body = "\"he said {x}\" \\ ^1";
         let req = RequestBuilder::save_method("Counter", "at:put:", body);
@@ -1407,6 +1451,7 @@ mod tests {
             RequestBuilder::kill("a"),
             RequestBuilder::interrupt(),
             RequestBuilder::interrupt_with_session("s"),
+            RequestBuilder::interrupt_eval("s", "msg-1"),
             RequestBuilder::unload("m"),
             RequestBuilder::save_method("C", "s", "1"),
             RequestBuilder::save_class("Object subclass: C", "src/c.bt"),

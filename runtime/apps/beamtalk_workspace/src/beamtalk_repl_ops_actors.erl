@@ -113,7 +113,7 @@ handle_term(<<"kill">>, Params, _Msg, _SessionPid) ->
                     {status, ok}
             end
     end;
-handle_term(<<"interrupt">>, _Params, Msg, SessionPid) ->
+handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
     %% Interrupt a running evaluation.
     %% Session is stripped from Params by the protocol decoder — use get_session(Msg).
     TargetPid =
@@ -133,8 +133,39 @@ handle_term(<<"interrupt">>, _Params, Msg, SessionPid) ->
                 end
         end,
     try
-        ok = beamtalk_repl_shell:interrupt(TargetPid),
-        {status, ok}
+        %% BT-5768: `target` names the eval (its protocol message id) the interrupt is
+        %% for, so on a joined session it never reaches another shell's eval.
+        TargetId =
+            case maps:get(<<"target">>, Params, undefined) of
+                Id when is_binary(Id) -> Id;
+                _ -> undefined
+            end,
+        case beamtalk_repl_shell:interrupt(TargetPid, TargetId) of
+            ok ->
+                {status, ok};
+            {error, target_required} ->
+                {error,
+                    beamtalk_repl_errors:make(
+                        interrupt_target_required,
+                        'REPL',
+                        <<"Name the evaluation to interrupt">>,
+                        <<
+                            "This session is shared by several shells; send `target` "
+                            "with the id of the evaluation to cancel."
+                        >>
+                    )};
+            {error, target_ambiguous} ->
+                {error,
+                    beamtalk_repl_errors:make(
+                        interrupt_target_ambiguous,
+                        'REPL',
+                        <<"More than one evaluation has that id">>,
+                        <<
+                            "Two shells on this session used the same message id; "
+                            "use ids that are unique per client."
+                        >>
+                    )}
+        end
     catch
         exit:{Reason, _} when Reason =:= noproc; Reason =:= normal; Reason =:= shutdown ->
             %% Gone before, or while, the call was in flight: nothing to interrupt.

@@ -65,7 +65,7 @@ leak compiler/runtime internals.
 | value | `{value, JsonValue}` | `nav-query`, `nav-symbols`, `export-traces`, `list-tests`, `reload-findings` |
 | loaded | `{loaded, [LoadedClass], Warnings}` | `load-source` |
 | load_project | `{load_project, Classes, Errors, Summary, Warnings}` | `load-project` |
-| sessions | `{sessions, [SessionMeta]}` (`SessionMeta` = `#{id}`) | `sessions` |
+| sessions | `{sessions, [SessionMeta]}` (`SessionMeta` = `#{id, connections}`) | `sessions` |
 | health | `{health, WorkspaceId, Nonce}` | `health` |
 | completions | `{completions, [binary()]}` | `complete`, `erlang-complete` |
 | diagnostics | `{diagnostics, [map()]}` | `diagnostics` |

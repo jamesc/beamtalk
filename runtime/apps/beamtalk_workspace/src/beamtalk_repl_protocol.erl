@@ -338,7 +338,13 @@ add_system_flag(Json, _Actor) -> Json.
 -doc "Encode a sessions list response.".
 -spec encode_sessions([map()], protocol_msg(), fun((term()) -> term())) -> binary().
 encode_sessions(Sessions, Msg, _TermToJson) ->
-    JsonSessions = [#{<<"id">> => maps:get(id, S)} || S <- Sessions],
+    JsonSessions = [
+        case S of
+            #{connections := N} -> #{<<"id">> => maps:get(id, S), <<"connections">> => N};
+            _ -> #{<<"id">> => maps:get(id, S)}
+        end
+     || S <- Sessions
+    ],
     Base = base_response(Msg),
     iolist_to_binary(
         json:encode(Base#{<<"sessions">> => JsonSessions, <<"status">> => [<<"done">>]})
