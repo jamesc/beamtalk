@@ -775,3 +775,31 @@ fn test_analyse_with_known_vars_handles_reassignment() {
         result.diagnostics
     );
 }
+
+/// BT-5910: one `analyse_full` deep-clones the cached builtin hierarchy at
+/// most once (the hierarchy phase), not once more for a throwaway
+/// `AnalysisResult::new()` placeholder.
+#[test]
+fn test_analyse_full_clones_builtin_hierarchy_at_most_once() {
+    use crate::semantic_analysis::class_hierarchy::BUILTIN_CLONE_COUNT;
+
+    let module = Module::new(vec![], Span::default());
+    // Warm the `OnceLock` so only clones are counted.
+    let _ = ClassHierarchy::with_builtins();
+
+    let before = BUILTIN_CLONE_COUNT.with(std::cell::Cell::get);
+    let _ = analyse(&module);
+    let clones = BUILTIN_CLONE_COUNT.with(std::cell::Cell::get) - before;
+    assert_eq!(
+        clones, 1,
+        "analyse_full must clone the builtins exactly once"
+    );
+
+    let before = BUILTIN_CLONE_COUNT.with(std::cell::Cell::get);
+    let _ = AnalysisResult::new();
+    assert_eq!(
+        BUILTIN_CLONE_COUNT.with(std::cell::Cell::get) - before,
+        0,
+        "AnalysisResult::new() must not clone the builtins"
+    );
+}
