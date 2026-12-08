@@ -211,7 +211,7 @@ session_unavailable_on_close() ->
         session_unavailable,
         'REPL',
         <<"Session could not be closed">>,
-        <<"The session is busy and shared with other shells; try again.">>
+        <<"The session did not answer in time; try again.">>
     ).
 
 -spec stop_session(term()) -> ok | {error, term()}.

@@ -1039,8 +1039,17 @@ close_own_session(Msg, SessionPid, State) ->
         Result ->
             {[{text, beamtalk_repl_ops:encode(Result, Msg)}], State}
     catch
-        _:_ ->
-            default_protocol_op(Msg, SessionPid, State)
+        Class:Reason:Stack ->
+            %% Not re-dispatched: `close` is not idempotent, and a second run would
+            %% hide this crash behind its own result.
+            ?LOG_ERROR("REPL close handler crash", #{
+                class => Class,
+                reason => Reason,
+                stack => lists:sublist(Stack, 5),
+                domain => [beamtalk, runtime]
+            }),
+            Err = beamtalk_repl_errors:ensure_structured_error(Reason, Class),
+            {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State}
     end.
 
 -doc """

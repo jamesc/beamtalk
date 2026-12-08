@@ -354,11 +354,11 @@ leave(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
     try
         gen_server:call(SessionPid, {leave, ClientPid}, 5000)
     catch
-        %% The shell is already gone: nothing is left to leave or stop.
-        exit:{Reason, _} when Reason =:= noproc; Reason =:= normal; Reason =:= shutdown -> gone;
         %% It did not answer (busy in a long call): it is alive, and must not be
         %% stopped as if the caller had asked for that.
-        exit:_ -> {error, unavailable}
+        exit:{timeout, _} -> {error, unavailable};
+        %% Any other exit means the shell is gone: nothing is left to leave or stop.
+        exit:_ -> gone
     end.
 
 -doc """
