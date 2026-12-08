@@ -217,6 +217,11 @@ pub fn compute_project_diagnostics_with_analysis(
             &mut stdlib_shadow_diags,
         );
         diagnostics.extend(stdlib_shadow_diags);
+        // BT-5890: protocol names are reserved the same way.
+        beamtalk_core::semantic_analysis::check_stdlib_protocol_reservation(
+            module,
+            &mut diagnostics,
+        );
     }
 
     // ADR 0070 Phase 3: Cross-package class collision detection
@@ -2404,6 +2409,44 @@ Object subclass: Helper
             "near-miss-divider severity must never be promoted by the \
              `[diagnostics]` table, even when `lint = \"error\"` is set — \
              got: {diagnostics:?}"
+        );
+    }
+
+    /// BT-5890: the LSP reports a reserved protocol name with the same text as
+    /// the build, alongside the class shadowing warning rather than instead.
+    #[test]
+    fn project_diagnostics_reserve_stdlib_protocol_names() {
+        let source = "Protocol define: Printable\n  asString -> String";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        let ctx = ProjectDiagnosticContext {
+            options: beamtalk_core::CompilerOptions {
+                stdlib_mode: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let diagnostics = compute_project_diagnostics(&module, source, parse_diags, &ctx);
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error
+                && d.message == "`Printable` is a stdlib protocol; rename your protocol"),
+            "{diagnostics:?}"
+        );
+
+        // The stdlib itself declares these protocols.
+        let ctx = ProjectDiagnosticContext {
+            options: beamtalk_core::CompilerOptions {
+                stdlib_mode: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        let diagnostics = compute_project_diagnostics(&module, source, parse_diags, &ctx);
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.message.contains("is a stdlib protocol")),
+            "{diagnostics:?}"
         );
     }
 

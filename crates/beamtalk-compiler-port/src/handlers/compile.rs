@@ -143,6 +143,11 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             &mut stdlib_shadow_diags,
         );
         all_diagnostics.extend(stdlib_shadow_diags);
+        // BT-5890: protocol names are reserved the same way.
+        beamtalk_core::semantic_analysis::check_stdlib_protocol_reservation(
+            &module,
+            &mut all_diagnostics,
+        );
     }
 
     let error_diags = filter_error_diagnostics(&all_diagnostics);

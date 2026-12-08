@@ -149,7 +149,7 @@ error: Class name 'Parser' is exported by multiple dependencies
 
 This applies only to classes that are actually **referenced** in the depending package. If `json` and `xml` both export `Parser` but your code never mentions `Parser`, there is no error. The collision is detected lazily at use site, not eagerly at dependency resolution.
 
-Stdlib class names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.) are reserved. A dependency that exports a class with a stdlib name triggers a compile error when depended upon — this extends the existing stdlib shadowing protection (ADR 0031, BT-738).
+Stdlib class names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.) are reserved. A dependency that exports a class with a stdlib name triggers a compile error when depended upon — this extends the existing stdlib shadowing protection (ADR 0031, BT-738). Stdlib *protocol* names (`Printable`, `Comparable`, …) are reserved the same way, for a dependency and for the depending package itself (BT-5890, ADR 0068): checked eagerly, reported with the class reservations, and an error from the first release (no registry package declares one).
 
 **Project class vs. dependency class (BT-5786, amendment accepted by the owner on 2026-12-05).** A class the depending package defines itself must not share its name with a class any dependency (direct or transitive) exports. The runtime class registry is keyed by bare class name, so whichever module loads last would silently replace the other — for the project's code and for the dependency's own references alike. Like the stdlib reservation, this is checked **eagerly** at build time and is an error, whether or not the name is referenced: the clash exists as soon as both classes load.
 

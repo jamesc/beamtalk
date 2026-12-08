@@ -222,8 +222,19 @@ pub(crate) fn build_class_index(
 
     // ADR 0070 Phase 3: Eagerly check stdlib reservation violations.
     // Dependencies must not export classes with stdlib-reserved names.
-    if !dep_registry.is_empty() && !options.stdlib_mode {
-        check_stdlib_reservations(&dep_registry)?;
+    // BT-5890: nor protocols with stdlib protocol names, reported in the
+    // same pass as the class reservations.
+    let dep_protocol_names: Vec<(&str, &str)> = dep_ctx
+        .resolved_deps
+        .iter()
+        .flat_map(|dep| {
+            dep.protocol_infos
+                .iter()
+                .map(move |p| (dep.name.as_str(), p.name.as_str()))
+        })
+        .collect();
+    if (!dep_registry.is_empty() || !dep_protocol_names.is_empty()) && !options.stdlib_mode {
+        check_stdlib_reservations(&dep_registry, dep_protocol_names)?;
         // BT-5786: nor with the project's own class names — at runtime one
         // would silently replace the other.
         if let Some(pkg) = pkg_manifest {
@@ -519,13 +530,19 @@ pub(crate) fn flatten_package_class_infos(
     );
 }
 
-/// Check that no dependency exports classes with stdlib-reserved names.
-fn check_stdlib_reservations(
+/// Check that no dependency exports classes or protocols with stdlib-reserved
+/// names, reporting every violation together.
+fn check_stdlib_reservations<'a>(
     dep_registry: &beamtalk_core::semantic_analysis::DependencyRegistry,
+    dep_protocols: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<()> {
     let mut reservation_diags = Vec::new();
     beamtalk_core::semantic_analysis::check_stdlib_reservation(
         dep_registry,
+        &mut reservation_diags,
+    );
+    beamtalk_core::semantic_analysis::check_stdlib_protocol_reservations_in_dependencies(
+        dep_protocols,
         &mut reservation_diags,
     );
     bail_on_package_errors(&reservation_diags)

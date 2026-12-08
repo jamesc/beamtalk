@@ -574,6 +574,8 @@ Protocol bodies use **class-body style** — method signatures without `=>` impl
 
 Protocol names are **bare identifiers** (uppercase, like class names). Protocols and classes share a single namespace — having both a class and a protocol named `Printable` is a compile error.
 
+**Stdlib protocol names are reserved (BT-5890).** A package must not declare a protocol named like a stdlib protocol (`Printable`, `Comparable`, `Enumerable`, `JsonRepresentable`, `JsonMappable`). It is a compile error on every surface ("`Printable` is a stdlib protocol; rename your protocol"), matching the reservation of stdlib class names (ADR 0070 §3). This reverses BT-5338's rule that a package's own requirements-only protocol replaced the stdlib's inside that package.
+
 #### Protocol Type Syntax
 
 Protocol types use the **same syntax as class types** in type annotations — bare identifiers. The compiler resolves the name and determines whether to perform nominal (class) or structural (protocol) checking:
@@ -659,6 +661,7 @@ The type system — including generics and protocol conformance — **never prod
 | Missing annotation in `typed` class | "untyped parameter in typed class" | Warning |
 | Unparameterized generic return | "someMethod returns unparameterized Result" | Warning + hint |
 | Namespace collision (class + protocol) | "Printable is already defined as a class" | **Error** (structural) |
+| Protocol named like a stdlib protocol (BT-5890) | "`Printable` is a stdlib protocol; rename your protocol" | **Error** |
 | Invalid type param reference | "T is not a type parameter of this class" | **Error** (structural) |
 | Malformed protocol definition | "expected method signature" | **Error** (parse) |
 

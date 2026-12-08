@@ -575,6 +575,42 @@ pub fn check_stdlib_name_shadowing(module: &Module, diagnostics: &mut Vec<Diagno
     }
 }
 
+/// The one diagnostic text for a protocol named like a stdlib protocol
+/// (BT-5890), shared by the module check and the dependency check so every
+/// surface says the same thing.
+pub(crate) fn stdlib_protocol_reservation_diagnostic(
+    name: &str,
+    span: crate::source_analysis::Span,
+) -> Diagnostic {
+    Diagnostic::error(
+        format!("`{name}` is a stdlib protocol; rename your protocol"),
+        span,
+    )
+    .with_hint(format!(
+        "Stdlib protocol names are reserved, like stdlib class names. \
+         Choose a different name than `{name}`."
+    ))
+    .with_category(DiagnosticCategory::Type)
+}
+
+/// Error when a module declares a protocol named like a stdlib protocol
+/// (`Printable`, `Comparable`, …) (BT-5890, reverses BT-5338).
+///
+/// Stdlib protocol names are reserved the way stdlib class names are
+/// (see [`check_stdlib_name_shadowing`]). Must NOT be called for stdlib
+/// compilation (`stdlib_mode = true`): the stdlib declares them.
+pub fn check_stdlib_protocol_reservation(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
+    for protocol in &module.protocols {
+        let name = protocol.name.name.as_str();
+        if crate::semantic_analysis::stdlib_protocols::is_reserved_stdlib_protocol_name(name) {
+            diagnostics.push(stdlib_protocol_reservation_diagnostic(
+                name,
+                protocol.name.span,
+            ));
+        }
+    }
+}
+
 /// ADR 0103: `handleScope:` is only meaningful on `Object`-kind classes, whose
 /// instances may wrap a runtime-backed handle. A declaration on a `Value` or
 /// `Actor` class is an advisory diagnostic — `Value`s are structurally sendable
@@ -1279,6 +1315,50 @@ mod tests {
             "Expected error for class named Self, got: {diagnostics:?}"
         );
         assert!(diagnostics[0].message.contains("reserved"));
+    }
+
+    // ── BT-5890: stdlib protocol names are reserved ────────────────────────────
+
+    /// Every stdlib protocol name is rejected, each with the shared text.
+    #[test]
+    fn every_stdlib_protocol_name_is_reserved() {
+        for name in [
+            "Printable",
+            "Comparable",
+            "JsonRepresentable",
+            "JsonMappable",
+        ] {
+            let module = parse_ok(&format!("Protocol define: {name}\n  size -> Integer"));
+            let mut diagnostics = Vec::new();
+            check_stdlib_protocol_reservation(&module, &mut diagnostics);
+            assert_eq!(diagnostics.len(), 1, "{name}: {diagnostics:?}");
+            assert_eq!(diagnostics[0].severity, Severity::Error);
+            assert_eq!(
+                diagnostics[0].message.as_str(),
+                format!("`{name}` is a stdlib protocol; rename your protocol")
+            );
+        }
+    }
+
+    /// A protocol with an unreserved name is accepted.
+    #[test]
+    fn non_stdlib_protocol_name_is_accepted() {
+        let module = parse_ok("Protocol define: Displayable\n  size -> Integer");
+        let mut diagnostics = Vec::new();
+        check_stdlib_protocol_reservation(&module, &mut diagnostics);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+
+    /// The reservation check does not stop at the first violation.
+    #[test]
+    fn every_reserved_protocol_in_a_module_is_reported() {
+        let module = parse_ok(
+            "Protocol define: Printable\n  size -> Integer\n\n\
+             Protocol define: Comparable\n  size -> Integer",
+        );
+        let mut diagnostics = Vec::new();
+        check_stdlib_protocol_reservation(&module, &mut diagnostics);
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
     }
 
     // ── Value type slot assignment tests ───────────────────────────────────────

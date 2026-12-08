@@ -891,6 +891,19 @@ A project class with the same name as a class a dependency (direct or transitive
 | REPL `load_project` / compile | no | known gap, as for stdlib reservation |
 | LSP diagnostics | no | known gap, as for stdlib reservation |
 
+### Stdlib protocol names are reserved (BT-5890)
+
+A protocol named like a stdlib protocol (`Printable`, `Comparable`, `Enumerable`, `JsonRepresentable`, `JsonMappable`) is an error, the way a class named like a stdlib class is (ADR 0070 §3, ADR 0068). The one text is "`Printable` is a stdlib protocol; rename your protocol". A dependency that declares one fails the build with "Dependency 'pkg' declares protocol `Printable` which conflicts with a stdlib protocol…", reported in the same pass as the stdlib class-reservation errors, not only the first one found. This reverses BT-5338, under which a package's own requirements-only protocol won over the stdlib's.
+
+Registry scan (2026-12-08): every tagged version of every `jamesc/beamtalk-registry` package (11 packages, 69 versions) was searched for a protocol or class with a stdlib protocol name. None has one, so this ships as an error, with no warning release.
+
+| Surface | Wired | How |
+|---|---|---|
+| `build`, `check`, `test` | yes | the module's own protocols via the compile path (`check_stdlib_protocol_reservation`); dependencies' via `build_class_index` (`check_stdlib_protocol_reservations_in_dependencies`); `test` builds each package through `build` |
+| REPL `load_project` / `:load` | yes | the compiler port's whole-file compile runs `check_stdlib_protocol_reservation` beside `check_stdlib_name_shadowing` (not `compile_method`, which never declares a protocol) |
+| LSP diagnostics | yes | `compute_project_diagnostics` runs the same check, so the editor shows the build's text |
+| Dependency-declared protocols in REPL / LSP | no | known gap, as for stdlib class reservation |
+
 ### `classState:` and class-side `self.x` are compile errors (ADR 0153, BT-5152)
 
 `classState:`, `late classState:` and `self.x` (read or write) in a class method are errors, with no deprecation period. The `classState:` error is produced once, by the parser (`class_state_removed_diagnostic` in `crates/beamtalk-core/src/source_analysis/parser/declarations.rs`), which recovers past the declaration; the class-side `self.x` error is produced once by `check_class_side_self_field_access` (`semantic_analysis/validators/class_validators.rs`). Both are ordinary error diagnostics, which no `@expect` directive removes (not even `@expect type` or `@expect all`, BT-5725: `Diagnostic::is_expect_suppressible` keeps every error), so every surface reports identical text: CLI `build`/`check`/`lint`/`test`/`run`, MCP `lint`/`diagnostic_summary`, LSP diagnostics, and the REPL (`Workspace load:`, inline class definitions, the compiler port). The `class_state_removed` diagnostic-parity fixture and `tests/repl-protocol/cases/class_state_removed.btscript` pin it. The ADR 0123 "`migrateFromVN:` may not access class variables" check is gone: class-side `self.x` is rejected everywhere. The `class-state-abroad`, `class-process-ffi` and `class-var-reflection-shadowing` lints are removed on every surface: their `@expect` names and `[diagnostics]` keys are still accepted, and `@expect` reports as stale. Class-side `fieldAt:`, `fieldAt:put:`, `hasField:` and `clearField:` raise `does_not_understand` on every surface (ADR 0153, BT-5155).
@@ -1402,8 +1415,8 @@ flattening implementation):
   protocol. Every carrier applies one rule, `trait_expansion::is_carried_protocol`:
   provision-bearing protocols plus any named like a stdlib trait, so a
   package's own *requirements-only* `Comparable` in another file is carried
-  and shadows the stdlib's (resolving to it, with a "provides no methods"
-  hint) instead of silently falling through to the stdlib's provisions.
+  (and, as a reserved name, rejected: BT-5890) instead of silently falling
+  through to the stdlib's provisions.
   MCP `lint`/`diagnostic_summary` carry the package's own protocols (and
   their sources, `TraitUserCollector::add_source_file`) ahead of the
   dependencies' into each file's analysis, as `beamtalk lint` does, and report
@@ -1415,8 +1428,11 @@ flattening implementation):
   `provision_report_target`). A dependency compiles, and codegen re-flattens
   (`lower_analysed_module_for_codegen`, `AnalysisResult::trait_package`), as
   the package analysis resolved its `uses:` lines as.
-  Only the package being compiled may shadow a stdlib protocol name
-  (Option A): a *dependency's* `Comparable` never wins a bare
+  **Stdlib protocol names are reserved (BT-5890, reverses BT-5338's "the
+  package's own protocol shadows the stdlib's"):** declaring one is an error
+  (see "Stdlib protocol names are reserved" below), so the shadowing below is
+  defence in depth for already-built packages, not a supported way to replace
+  a stdlib protocol. A *dependency's* `Comparable` never wins a bare
   `uses: Comparable` (`trait_expansion::resolve_use_key` /
   `is_dependency_shadow`) and is reached as `dep@Comparable` instead, while
   the dependency's own `uses: Comparable` resolves to its own protocol — also

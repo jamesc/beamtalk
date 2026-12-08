@@ -557,7 +557,7 @@ r := Result ok: 42    // Inferred: Result(Integer, Dynamic)
 **Goal**: Named message sets with automatic structural conformance.
 
 ```beamtalk
-Protocol define: Printable
+Protocol define: Describable
   asString -> String
 
 Protocol define: Collection(E)

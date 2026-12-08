@@ -1873,10 +1873,11 @@ Value subclass: Version
     }
 
     #[test]
-    fn dependency_requirements_only_printable_is_not_replaced_by_seeding() {
-        // BT-5338: a dependency's own requirements-only `Printable` is
-        // registered from the pre-loaded set first, so seeding the baked
-        // stdlib `Printable` must neither replace nor flag it.
+    fn dependency_declared_stdlib_protocol_name_is_reserved() {
+        // BT-5890 replaces BT-5338's "the dependency's requirements-only
+        // `Printable` wins" rule: a package may not declare a stdlib protocol
+        // name at all, so the build reports it (below) before the registry's
+        // seeding precedence matters. Every other baked protocol stays seeded.
         let (module, parse_diags) = crate::source_analysis::parse(
             crate::source_analysis::lex_with_eof("Object subclass: Holder\n"),
         );
@@ -1900,12 +1901,22 @@ Value subclass: Version
             Some("app"),
         );
         assert!(diags.is_empty(), "{diags:?}");
-        let printable = registry.get("Printable").expect("Printable registered");
-        assert_eq!(printable.package.as_deref(), Some("dep"));
-        assert!(printable.methods.is_empty(), "the dependency's wins");
-        assert!(!registry.is_seeded_only("Printable"));
-        // Every other baked protocol is still seeded.
+        assert!(registry.has_protocol("Printable"));
         assert!(registry.has_protocol("JsonRepresentable"));
         assert!(registry.is_seeded_only("JsonRepresentable"));
+
+        // The reservation itself is reported by the dependency check.
+        let mut reservation = Vec::new();
+        crate::semantic_analysis::check_stdlib_protocol_reservations_in_dependencies(
+            [("dep", "Printable"), ("dep", "Fine")],
+            &mut reservation,
+        );
+        assert_eq!(reservation.len(), 1, "{reservation:?}");
+        assert!(reservation[0].message.contains("Dependency 'dep'"));
+        assert!(
+            reservation[0]
+                .message
+                .contains("`Printable` is a stdlib protocol")
+        );
     }
 }

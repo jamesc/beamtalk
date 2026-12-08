@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// E2E tests for reserved stdlib protocol names (BT-5890).
+//
+// A protocol named like a stdlib protocol (`Printable`, `Comparable`, ...)
+// is a compile error on every surface, with the same text as `beamtalk build`.
+
+:load tests/repl-protocol/fixtures/bt5890_reserved_protocol_name.bt
+// => ERROR: `Printable` is a stdlib protocol; rename your protocol
+
+// The stdlib protocol is untouched by the rejected load.
+Protocol isProtocol: #Printable
+// => true
+
+// A protocol with an unreserved name still loads.
+:load tests/repl-protocol/fixtures/protocol_loadable.bt
+// => Loaded: LoadableProtocol

@@ -2753,7 +2753,7 @@ Protocols define named message sets. A class conforms to a protocol if it respon
 ### Defining a Protocol
 
 ```beamtalk
-Protocol define: Printable
+Protocol define: Displayable
   /// Return a human-readable string representation.
   asString -> String
   /// Return a developer-oriented representation (for debugging/REPL).
@@ -2774,6 +2774,8 @@ Protocol define: Collection(E)
 ```
 
 Protocol bodies use **class-body style** — method signatures without `=>` implementations. Doc comments are supported on each required method.
+
+**Stdlib protocol names are reserved.** A package cannot declare a protocol named `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` or `JsonMappable`: the build, `check`, `test`, REPL `:load` and the editor all report "`Printable` is a stdlib protocol; rename your protocol". Use the stdlib protocol itself (`x :: Printable`), or pick another name.
 
 A protocol body may also carry **provided** methods — a signature with `=>` and a body, flattened into every class that names the protocol in a `uses:` line. That is a **trait**, covered in full in [§ Traits](#traits-adr-0127) below. The stdlib's own `Comparable` (`stdlib/src/comparable.bt`) is one: it requires only `<`, and provides `>`, `<=`, `>=`, `between:and:`, `min:`, `max:`.
 
