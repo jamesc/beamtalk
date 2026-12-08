@@ -808,11 +808,11 @@ fn handle_show_codegen(code: &str, client: &mut ReplClient) {
 /// interrupt that fires during `eval_interruptible`.
 fn handle_interrupt(client: &mut ReplClient) {
     match client.interrupt() {
-        Ok(()) if client.is_joined() => println!(
-            "Interrupt sent for your last evaluation. On a joined session `:interrupt` never \
-             cancels a peer's evaluation; Ctrl-C in the shell that is running it does."
+        Ok(true) => println!("Interrupt sent for your last evaluation."),
+        Ok(false) => println!(
+            "Nothing of yours to interrupt. `:interrupt` never cancels another shell's \
+             evaluation; Ctrl-C in the shell that is running it does."
         ),
-        Ok(()) => println!("Interrupt sent."),
         Err(e) => eprintln!("Error: {e}"),
     }
 }

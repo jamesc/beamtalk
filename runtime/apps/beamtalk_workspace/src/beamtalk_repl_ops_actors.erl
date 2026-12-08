@@ -140,8 +140,21 @@ handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
                 Id when is_binary(Id) -> Id;
                 _ -> undefined
             end,
-        ok = beamtalk_repl_shell:interrupt(TargetPid, TargetId),
-        {status, ok}
+        case beamtalk_repl_shell:interrupt(TargetPid, TargetId) of
+            ok ->
+                {status, ok};
+            {error, target_required} ->
+                {error,
+                    beamtalk_repl_errors:make(
+                        interrupt_target_required,
+                        'REPL',
+                        <<"Name the evaluation to interrupt">>,
+                        <<
+                            "This session is shared by several shells; send `target` "
+                            "with the id of the evaluation to cancel."
+                        >>
+                    )}
+        end
     catch
         exit:{Reason, _} when Reason =:= noproc; Reason =:= normal; Reason =:= shutdown ->
             %% Gone before, or while, the call was in flight: nothing to interrupt.

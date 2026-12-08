@@ -219,9 +219,11 @@ one shell's cancel never reaches another shell's eval: if `TargetId` is the
 running eval it is killed; if it is still queued it is dropped and answered
 `interrupted`; if it already finished nothing happens. `undefined`, or a session
 nobody joined (one shell, one eval at a time), interrupts whatever is running,
-as `interrupt/1` does.
+as `interrupt/1` does. On a joined session an untargeted interrupt is refused
+with `{error, target_required}`: it could only cancel some shell's eval, and
+cannot know whose.
 """.
--spec interrupt(pid(), binary() | undefined) -> ok.
+-spec interrupt(pid(), binary() | undefined) -> ok | {error, target_required}.
 interrupt(SessionPid, TargetId) ->
     gen_server:call(SessionPid, {interrupt, TargetId}, 5000).
 
@@ -615,7 +617,10 @@ handle_call({eval, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = 
     Err = beamtalk_repl_errors:eval_busy(),
     {reply, {error, Err, <<>>, []}, FullState};
 handle_call({interrupt, undefined}, From, FullState) ->
-    handle_call(interrupt, From, FullState);
+    case lifecycle() of
+        #{joined := true} -> {reply, {error, target_required}, FullState};
+        _ -> handle_call(interrupt, From, FullState)
+    end;
 handle_call({interrupt, TargetId}, From, {SessionId, State, Worker} = FullState) ->
     case lifecycle() of
         #{joined := true} when Worker =/= undefined ->

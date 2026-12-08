@@ -37,8 +37,6 @@ pub(crate) struct ReplClient {
     /// Message id of the last streaming eval this shell sent (BT-5768): what
     /// `:interrupt` names, so it never reaches a peer's eval on a joined session.
     last_eval_id: Option<String>,
-    /// This shell joined another's session (`--session` / `:join`, BT-5768).
-    joined: bool,
 }
 
 impl ReplClient {
@@ -82,7 +80,6 @@ impl ReplClient {
             cookie: cookie.to_string(),
             raw_mfa: false,
             last_eval_id: None,
-            joined: false,
         })
     }
 
@@ -115,7 +112,6 @@ impl ReplClient {
             cookie: cookie.to_string(),
             raw_mfa: false,
             last_eval_id: None,
-            joined: true,
         })
     }
 
@@ -145,6 +141,10 @@ impl ReplClient {
                     self.session_id = self.inner.session_id().map(String::from);
                     let resumed = requested_session.is_some()
                         && requested_session.as_deref() == self.session_id.as_deref();
+                    if !resumed {
+                        // A fresh session: the old session's eval ids mean nothing here.
+                        self.last_eval_id = None;
+                    }
                     return Ok(resumed);
                 }
                 Err(e) => {
@@ -368,12 +368,6 @@ impl ReplClient {
         Ok(())
     }
 
-    /// Whether this shell shares its session with other shells (BT-5768). There
-    /// `:interrupt` can only cancel this shell's own eval, never a peer's.
-    pub(crate) fn is_joined(&self) -> bool {
-        self.joined
-    }
-
     /// Send an interrupt op, for use from the `:interrupt` meta-command.
     ///
     /// Like the internal [`send_interrupt`] (used by Ctrl-C during eval), this
@@ -381,10 +375,16 @@ impl ReplClient {
     /// is blocked. Unlike `send_interrupt`, this variant reports errors to the
     /// caller instead of swallowing them (best-effort is fine for Ctrl-C, but
     /// the user typing `:interrupt` deserves feedback).
-    pub(crate) fn interrupt(&self) -> Result<()> {
-        // This shell's last eval only: with the REPL idle, an untargeted interrupt
-        // would cancel whatever a peer is running on a joined session.
-        let interrupt_req = self.interrupt_request(self.last_eval_id.as_deref());
+    ///
+    /// Names this shell's last eval and never sends an untargeted interrupt: on a
+    /// session other shells share, that would cancel whatever a peer is running
+    /// (BT-5768). Returns `Ok(false)` without sending when this shell has not
+    /// evaluated anything on its current session, since it has nothing to cancel.
+    pub(crate) fn interrupt(&self) -> Result<bool> {
+        let Some(target) = self.last_eval_id.as_deref() else {
+            return Ok(false);
+        };
+        let interrupt_req = self.interrupt_request(Some(target));
         match ProtocolClient::connect_with_resume(
             &self.host,
             self.port,
@@ -397,7 +397,7 @@ impl ReplClient {
                     .send_request::<serde_json::Value>(&interrupt_req)
                     .map_err(|e| miette!("Failed to send interrupt: {e}"))?;
                 let _ = int_client.send_raw(&RequestBuilder::close());
-                Ok(())
+                Ok(true)
             }
             Err(e) => Err(miette!("Failed to send interrupt: {e}")),
         }
@@ -473,7 +473,6 @@ impl ReplClient {
         self.close_session();
         self.inner = joined;
         self.session_id = self.inner.session_id().map(String::from);
-        self.joined = true;
         self.last_eval_id = None;
         Ok(())
     }
@@ -744,8 +743,41 @@ mod tests {
                 ));
             }
         });
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        // It names this shell's own eval, so it needs one.
+        client.last_eval_id = Some("msg-ab12cd34-001".to_string());
+        assert!(client.interrupt().expect("interrupt should succeed"));
+    }
+
+    #[test]
+    fn interrupt_with_no_eval_of_its_own_sends_nothing() {
+        // After `:join`, or on a shell that has not evaluated yet, an untargeted
+        // interrupt would cancel a peer's eval on a shared session (BT-5768).
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let port = spawn_auth_ok_server(move |req, _ws| {
+            if let Some(op) = req.get("op").and_then(|v| v.as_str()) {
+                let _ = tx.send(op.to_string());
+            }
+        });
         let client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
-        client.interrupt().expect("interrupt should succeed");
+        assert!(
+            !client.interrupt().expect("no eval is not an error"),
+            "nothing of this shell's to interrupt"
+        );
+        assert!(
+            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "no request may reach the node"
+        );
+    }
+
+    #[test]
+    fn a_resumed_reconnect_keeps_the_eval_id() {
+        let port = spawn_auth_ok_server(|_req, _ws| {});
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        client.last_eval_id = Some("msg-ab12cd34-001".to_string());
+        // Resumed (the fake node keeps one session id): the id still names our eval.
+        assert!(client.reconnect().expect("reconnect"));
+        assert!(client.last_eval_id.is_some());
     }
 
     #[test]

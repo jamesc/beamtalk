@@ -30,6 +30,8 @@ join_test_() ->
         fun interrupt_of_running_eval_starts_the_next_queued/1,
         fun stale_interrupt_target_does_not_kill_a_synchronous_eval/1,
         fun interrupt_drops_a_queued_entry_run/1,
+        fun untargeted_interrupt_on_joined_session_is_refused/1,
+        fun untargeted_interrupt_on_unjoined_session_still_cancels/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
         fun join_to_stopped_session_answers_gone/1,
@@ -308,6 +310,43 @@ interrupt_drops_a_queued_entry_run(_) ->
             ?assertEqual(1, queue_len(S)),
             disconnect(A),
             disconnect(B)
+        end}}.
+
+untargeted_interrupt_on_joined_session_is_refused(_) ->
+    {"without a target a joined session cannot tell whose eval to cancel, so it cancels none",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-18">>),
+            {_, _, {WPid, _, _}} = sys:get_state(S),
+            ?assertEqual({error, target_required}, beamtalk_repl_shell:interrupt(S, undefined)),
+            ?assert(is_process_alive(WPid)),
+            ?assertEqual(1, queue_len(S)),
+            %% The request the op builds is a structured refusal.
+            Msg = beamtalk_test_repl:make_msg(<<"interrupt">>, <<"i-1">>, <<"j-18">>),
+            ?assertMatch(
+                {error, #beamtalk_error{kind = interrupt_target_required}},
+                beamtalk_repl_ops_actors:handle_term(<<"interrupt">>, #{}, Msg, S)
+            ),
+            ?assert(is_process_alive(WPid)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+untargeted_interrupt_on_unjoined_session_still_cancels(_) ->
+    {"a session nobody joined keeps cancelling whatever runs, as before",
+        {timeout, 60, fun() ->
+            S = new_session(<<"j-19">>),
+            A = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            Me = self(),
+            SubA = spawn(fun() -> sub(Me, a) end),
+            ok = beamtalk_repl_shell:eval_async(S, "Timer sleep: 30000. 1", SubA, #{}),
+            beamtalk_test_wait:until(fun() ->
+                {_, _, Worker} = sys:get_state(S),
+                Worker =/= undefined
+            end),
+            ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
+            ?assertMatch({a, error, #beamtalk_error{kind = interrupted}}, recv(a)),
+            disconnect(A)
         end}}.
 
 close_on_joined_session_only_disconnects_caller(_) ->
