@@ -66,10 +66,10 @@ use beamtalk_core::source_analysis::{
 };
 
 /// Maximum retries when connecting to REPL backend.
-const MAX_CONNECT_RETRIES: u32 = 10;
+pub(crate) const MAX_CONNECT_RETRIES: u32 = 10;
 
 /// Delay between connection retries in milliseconds.
-const RETRY_DELAY_MS: u64 = 500;
+pub(crate) const RETRY_DELAY_MS: u64 = 500;
 
 pub(crate) mod client;
 pub(crate) mod color;

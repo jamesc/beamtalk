@@ -70,6 +70,7 @@ impl ReplClient {
             None,
             handshake_timeout,
         )?;
+        let inner = Self::tolerate_restarts(inner);
         let session_id = inner.session_id().map(String::from);
 
         Ok(Self {
@@ -103,6 +104,7 @@ impl ReplClient {
         session: &str,
     ) -> Result<Self> {
         let inner = ProtocolClient::connect_join(host, port, cookie, None, session)?;
+        let inner = Self::tolerate_restarts(inner);
         let session_id = inner.session_id().map(String::from);
         Ok(Self {
             inner,
@@ -137,7 +139,7 @@ impl ReplClient {
                 requested_session.as_deref(),
             ) {
                 Ok(inner) => {
-                    self.inner = inner;
+                    self.inner = Self::tolerate_restarts(inner);
                     self.session_id = self.inner.session_id().map(String::from);
                     let resumed = requested_session.is_some()
                         && requested_session.as_deref() == self.session_id.as_deref();
@@ -165,7 +167,30 @@ impl ReplClient {
     /// reconnect; every other op is sent at most once, and a transport error
     /// is reported as an unknown outcome.
     pub(crate) fn send_request(&mut self, request: &serde_json::Value) -> Result<ReplResponse> {
-        self.inner.send_request::<ReplResponse>(request)
+        let result = self.inner.send_request::<ReplResponse>(request);
+        self.sync_after_reconnect();
+        result
+    }
+
+    /// Ride out a short node restart when `send_request` reconnects, as
+    /// [`reconnect`](Self::reconnect) does.
+    fn tolerate_restarts(mut inner: ProtocolClient) -> ProtocolClient {
+        inner.set_reconnect_policy(
+            super::MAX_CONNECT_RETRIES,
+            Duration::from_millis(super::RETRY_DELAY_MS),
+        );
+        inner
+    }
+
+    /// The inner client may have reconnected inside `send_request`: adopt its
+    /// session id, and forget the last eval id when the session was not
+    /// resumed (the old session's eval ids mean nothing in a fresh one).
+    fn sync_after_reconnect(&mut self) {
+        let current = self.inner.session_id();
+        if current != self.session_id.as_deref() {
+            self.session_id = current.map(String::from);
+            self.last_eval_id = None;
+        }
     }
 
     /// Returns the session ID assigned by the server, if known.
@@ -437,7 +462,7 @@ impl ReplClient {
         // Leave the old session: `close` stops a plain one, and only disconnects
         // this shell from one it shares.
         self.close_session();
-        self.inner = joined;
+        self.inner = Self::tolerate_restarts(joined);
         self.session_id = self.inner.session_id().map(String::from);
         self.last_eval_id = None;
         Ok(())
@@ -751,6 +776,26 @@ mod tests {
             .list_actors()
             .expect("a read op is retried transparently");
         assert_eq!(*seen.lock().expect("log"), ["actors", "actors"]);
+    }
+
+    /// BT-5907 review: when `send_request` reconnects into a fresh session the
+    /// client adopts the new session id and drops the old session's eval id; a
+    /// resumed session keeps both.
+    #[test]
+    fn a_reconnect_inside_send_request_refreshes_session_state() {
+        let port = spawn_auth_ok_server(|_req, _ws| {});
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        client.last_eval_id = Some("msg-ab12cd34-001".to_string());
+        client.sync_after_reconnect();
+        assert!(client.last_eval_id.is_some(), "same session: kept");
+
+        client.session_id = Some("sess-old".to_string());
+        client.sync_after_reconnect();
+        assert_eq!(client.session_id(), Some("sess-test"));
+        assert!(
+            client.last_eval_id.is_none(),
+            "fresh session: eval id dropped"
+        );
     }
 
     #[test]

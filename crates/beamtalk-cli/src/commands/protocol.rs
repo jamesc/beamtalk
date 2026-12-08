@@ -149,6 +149,11 @@ pub struct ProtocolClient {
     /// being printed. Set to `false` for completion-only connections that must
     /// not re-print transcript output already shown on the main connection.
     print_transcript: bool,
+    /// How many times, and how far apart, `send_request` retries the reconnect
+    /// it makes after a transport failure (default: one attempt). A REPL sets
+    /// more so a short node restart is ridden out.
+    reconnect_attempts: u32,
+    reconnect_delay: Duration,
 }
 
 impl ProtocolClient {
@@ -319,6 +324,8 @@ impl ProtocolClient {
             client_surface,
             transcript_bol: true,
             print_transcript: true,
+            reconnect_attempts: 1,
+            reconnect_delay: Duration::ZERO,
         };
 
         client.perform_auth_handshake(resume, join).map_err(|e| {
@@ -425,6 +432,27 @@ impl ProtocolClient {
             handshake::PROTOCOL_VERSION,
         )
         .map_err(|e| miette!("{e}"))
+    }
+
+    /// Let `send_request`'s reconnect after a transport failure make up to
+    /// `attempts` tries, `delay` apart, so a short node restart is ridden out.
+    pub fn set_reconnect_policy(&mut self, attempts: u32, delay: Duration) {
+        self.reconnect_attempts = attempts.max(1);
+        self.reconnect_delay = delay;
+    }
+
+    /// [`reconnect`](Self::reconnect), retried per the reconnect policy.
+    fn reconnect_with_policy(&mut self) -> Result<bool> {
+        let mut attempt = 1;
+        loop {
+            match self.reconnect() {
+                Err(_) if attempt < self.reconnect_attempts => {
+                    attempt += 1;
+                    std::thread::sleep(self.reconnect_delay);
+                }
+                other => return other,
+            }
+        }
     }
 
     /// Attempt to reconnect the underlying WebSocket and resume the session
@@ -684,14 +712,14 @@ impl ProtocolClient {
         };
         if beamtalk_repl_protocol::is_resend_safe(request) {
             tracing::debug!("Read request failed, reconnecting to resend once: {failure}");
-            self.reconnect()?;
+            self.reconnect_with_policy()?;
             return self
                 .exchange::<T>(&request_str)
                 .map_err(Failure::into_report);
         }
         // Best effort: a failed reconnect is reported by the next command's
         // own send.
-        let _ = self.reconnect();
+        let _ = self.reconnect_with_policy();
         let op = request
             .get("op")
             .and_then(|v| v.as_str())
