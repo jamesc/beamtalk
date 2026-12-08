@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5762 fixture for actor_display_string_print_override_test.bt
+
+Actor subclass: DisplayOverrideTicker
+
+  printString => "print"
+
+  displayString => "display"

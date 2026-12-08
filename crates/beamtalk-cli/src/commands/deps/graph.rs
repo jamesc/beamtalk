@@ -123,18 +123,28 @@ pub fn resolve_dependency_graph(
     let otp_specs = super::path::OtpTypeSpecs::default();
     for dep_name in &compilation_order {
         let node = &graph[dep_name];
+        let is_direct = direct_dep_names.contains(dep_name.as_str());
+        let position = super::path::GraphPosition {
+            is_direct,
+            via_chain: if is_direct {
+                Vec::new()
+            } else {
+                compute_via_chain(dep_name, &direct_dep_names, &graph)
+            },
+        };
         let mut compiled = super::path::with_dependency_closure(
             &mut resolved,
             &dependencies,
             dep_name,
             |prior_deps| {
-                super::path::compile_dependency_at(
+                super::path::compile_dependency_in_graph(
                     project_root,
                     &node.root,
                     dep_name,
                     options,
                     prior_deps,
                     &otp_specs,
+                    &position,
                 )
             },
         )?;

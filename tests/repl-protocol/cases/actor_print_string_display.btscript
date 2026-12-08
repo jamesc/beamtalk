@@ -29,6 +29,14 @@ t
 t printString
 // => "Ticker#2"
 
+// BT-5762: displayString and interpolation default to printString, so they
+// show the override too (same text as the REPL display above).
+t displayString
+// => "Ticker#2"
+
+"{t}"
+// => "Ticker#2"
+
 // ---------------------------------------------------------------------------
 // No override: canonical Actor(Class, pid) label
 // ---------------------------------------------------------------------------
@@ -48,6 +56,19 @@ r := RaisingLabelActor spawn
 
 n := NumericLabelActor spawn
 // => Actor(NumericLabelActor, _)
+
+// BT-5762: displayString and interpolation default to printString, so they
+// follow the override exactly like a Value: a raising override raises, and a
+// non-String override answers its value. (The REPL display above degrades to
+// the label instead, because it must never fail on a broken actor.)
+r displayString
+// => ERROR: no label
+
+n displayString
+// => 42
+
+"{n}"
+// => "42"
 
 r stop
 // => ok

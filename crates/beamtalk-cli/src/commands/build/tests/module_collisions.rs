@@ -108,7 +108,8 @@ fn test_project_class_with_a_dependency_class_name_is_a_build_error() {
     let msg = err.to_string().replace('\\', "/");
     assert!(
         msg.contains(
-            "Class 'Thing' in src/thing.bt is also defined by dependency 'other' (other@Thing)"
+            "Class 'Thing' in src/thing.bt is also defined by dependency 'other' \
+             (other@Thing, declared in bt@other@thing)"
         ),
         "{msg}"
     );
@@ -153,10 +154,344 @@ fn test_build_rejects_project_class_with_a_dependency_class_name() {
     assert!(
         msg.contains(
             "Class 'Shared' in src/shared.bt is also defined by dependency 'other_dep' \
-             (other_dep@Shared)"
+             (other_dep@Shared, declared in other_dep/src/shared.bt)"
         ),
         "{msg}"
     );
+}
+
+/// Writes a path package `name` under `root` with `deps` (`name -> ../name`)
+/// and the given `src/` files; returns its directory.
+fn write_path_package(
+    root: &Utf8Path,
+    name: &str,
+    deps: &[&str],
+    files: &[(&str, &str)],
+) -> Utf8PathBuf {
+    let dir = root.join(name);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    let mut manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    if !deps.is_empty() {
+        manifest.push_str("\n[dependencies]\n");
+        manifest.extend(
+            deps.iter()
+                .map(|dep| format!("{dep} = {{ path = \"../{dep}\" }}\n")),
+        );
+    }
+    write_test_file(&dir.join("beamtalk.toml"), &manifest);
+    for (file, body) in files {
+        write_test_file(&dir.join("src").join(file), body);
+    }
+    dir
+}
+
+fn synthetic_dep(
+    temp: &TempDir,
+    name: &str,
+    classes: &[(&str, &str)],
+    is_direct: bool,
+) -> ResolvedDependency {
+    ResolvedDependency {
+        name: name.to_string(),
+        root: Utf8PathBuf::from_path_buf(temp.path().join(name)).unwrap(),
+        ebin_path: Utf8PathBuf::from_path_buf(temp.path().join(name).join("ebin")).unwrap(),
+        class_module_index: classes
+            .iter()
+            .map(|(class, module)| ((*class).to_string(), (*module).to_string()))
+            .collect(),
+        class_infos: Vec::new(),
+        protocol_infos: Vec::new(),
+        protocol_defs: Vec::new(),
+        protocol_sources: HashMap::default(),
+        alias_infos: Vec::new(),
+        is_direct,
+        via_chain: Vec::new(),
+        stubs_dir: None,
+    }
+}
+
+/// BT-5800 point 1: two dependencies defining one class name are a build error
+/// even though the root package never names the class (ADR 0070 §3 was lazy).
+#[test]
+fn test_build_rejects_two_dependencies_defining_one_class_name() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    write_path_package(&root, "json", &[], &[("parser.bt", body)]);
+    write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    let app = write_path_package(
+        &root,
+        "app",
+        &["json", "utils"],
+        &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
+    );
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("two dependencies defining `Parser` must fail the build");
+    };
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains("Class 'Parser' is defined by more than one package in the dependency graph")
+            && msg.contains("'json' (json@Parser, declared in json/src/parser.bt)")
+            && msg.contains("'utils' (utils@Parser, declared in utils/src/parser.bt)"),
+        "{msg}"
+    );
+}
+
+/// BT-5800 point 1: a dependency whose class shares a name with a class of
+/// one of its own dependencies fails when that dependency is compiled
+/// (`compile_dependency_at`), not only at the root.
+#[test]
+fn test_dependency_class_named_like_its_own_dependencys_class_is_an_error() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    let utils_root = write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    let json_root = write_path_package(&root, "json", &["utils"], &[("parser.bt", body)]);
+
+    let mut utils = synthetic_dep_at(&utils_root, "utils", &[("Parser", "bt@utils@parser")]);
+    utils.is_direct = false;
+    let err = compile_dependency_at(
+        &root.join("app"),
+        &json_root,
+        "json",
+        &default_options(),
+        &[utils],
+        &OtpTypeSpecs::default(),
+    )
+    .unwrap_err();
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains(
+            "Class 'Parser' is defined by more than one package in the dependency graph: \
+             'json' (json@Parser, declared in json/src/parser.bt); \
+             'utils' (utils@Parser, declared in utils/src/parser.bt)"
+        ),
+        "{msg}"
+    );
+}
+
+fn synthetic_dep_at(root: &Utf8Path, name: &str, classes: &[(&str, &str)]) -> ResolvedDependency {
+    ResolvedDependency {
+        name: name.to_string(),
+        root: root.to_path_buf(),
+        ebin_path: root.join("ebin"),
+        class_module_index: classes
+            .iter()
+            .map(|(class, module)| ((*class).to_string(), (*module).to_string()))
+            .collect(),
+        class_infos: Vec::new(),
+        protocol_infos: Vec::new(),
+        protocol_defs: Vec::new(),
+        protocol_sources: HashMap::default(),
+        alias_infos: Vec::new(),
+        is_direct: true,
+        via_chain: Vec::new(),
+        stubs_dir: None,
+    }
+}
+
+/// BT-5800 point 3: a stdlib-reservation error no longer hides a clash — one
+/// build reports both.
+#[test]
+fn test_build_reports_reservation_and_clash_errors_together() {
+    let temp = TempDir::new().unwrap();
+    let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
+    let env = setup_build_environment(project.as_str()).unwrap();
+    let dep_ctx = DependencyContext {
+        resolved_deps: vec![
+            synthetic_dep(&temp, "other", &[("Thing", "bt@other@thing")], true),
+            synthetic_dep(
+                &temp,
+                "math_ext",
+                &[("Integer", "bt@math_ext@integer")],
+                true,
+            ),
+        ],
+        has_native_deps: false,
+    };
+    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+        panic!("both errors must fail the build");
+    };
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains("Dependency 'math_ext' exports class `Integer` which conflicts with a stdlib")
+            && msg.contains("Class 'Thing' in src/thing.bt is also defined by dependency 'other'"),
+        "{msg}"
+    );
+}
+
+/// BT-5800 point 4: a project class declared in several files names each.
+#[test]
+fn test_project_class_declared_in_two_files_names_every_file() {
+    let temp = TempDir::new().unwrap();
+    let project = project_with_files(
+        &temp,
+        "mine",
+        &[
+            ("a.bt", "Object subclass: Thing\n"),
+            ("b.bt", "Object subclass: Thing\n"),
+        ],
+    );
+    let env = setup_build_environment(project.as_str()).unwrap();
+    let dep_ctx = DependencyContext {
+        resolved_deps: vec![synthetic_dep(
+            &temp,
+            "other",
+            &[("Thing", "bt@other@thing")],
+            true,
+        )],
+        has_native_deps: false,
+    };
+    let Err(err) = build_class_index(&env, &dep_ctx, &default_options(), true) else {
+        panic!("the clash must fail the build");
+    };
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains(
+            "Class 'Thing' in src/a.bt and src/b.bt is also defined by dependency 'other'"
+        ),
+        "{msg}"
+    );
+}
+
+/// BT-5800 point 2: a class compiled only from `test/` (a `TestCase` subclass
+/// or a fixture) sharing a dependency class's name is an error too.
+#[test]
+fn test_test_class_with_a_dependency_class_name_is_an_error() {
+    let temp = TempDir::new().unwrap();
+    let project = project_with_files(&temp, "mine", &[("thing.bt", "Object subclass: Thing\n")]);
+    fs::create_dir_all(project.join("test/fixtures")).unwrap();
+    let test_file = project.join("test/clash_test.bt");
+    write_test_file(&test_file, "Object subclass: Shared\n");
+    let fixture = project.join("test/fixtures/shared.bt");
+    write_test_file(&fixture, "Object subclass: Shared\n");
+    let deps = vec![synthetic_dep(
+        &temp,
+        "other",
+        &[("Shared", "bt@other@shared")],
+        true,
+    )];
+
+    let err = reject_test_class_clashes(&[test_file.clone(), fixture], &project, &deps)
+        .expect_err("a test/ class named like a dependency's must be rejected");
+    let msg = err.to_string().replace('\\', "/");
+    assert!(
+        msg.contains(
+            "Class 'Shared' in test/clash_test.bt and test/fixtures/shared.bt is also defined \
+             by dependency 'other'"
+        ),
+        "{msg}"
+    );
+
+    // A unique test class is fine.
+    write_test_file(&test_file, "Object subclass: Unique\n");
+    reject_test_class_clashes(&[test_file], &project, &deps).unwrap();
+}
+
+/// BT-5800 point 5: the REPL / LSP verdict (`beamtalk_project`'s shared scan)
+/// and `build` print the same text for the same project.
+#[test]
+fn test_editor_and_build_report_the_same_class_name_errors() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    write_path_package(&root, "json", &[], &[("parser.bt", body)]);
+    write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    let app = write_path_package(&root, "app", &["json", "utils"], &[("parser.bt", body)]);
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("the clashes must fail the build");
+    };
+    let build_msg = err.to_string().replace('\\', "/");
+
+    let editor = beamtalk_project::package_class_names::package_class_diagnostics(&app, None);
+    let mut messages: Vec<String> = editor
+        .graph_level
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect();
+    messages.extend(
+        editor
+            .by_file
+            .values()
+            .flatten()
+            .map(|(_, d)| d.message.to_string()),
+    );
+    // One graph-level error (json vs utils) and one per dependency for the
+    // project's own `Parser`.
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    for message in messages {
+        assert!(
+            build_msg.contains(&message),
+            "build must print `{message}`; it printed:\n{build_msg}"
+        );
+    }
+}
+
+/// BT-5800 review: the nested graph `app -> json -> utils` (both define
+/// `Parser`) prints the same graph-level text from `build` (where the dependency
+/// compile reports it) and from the shared editor scan.
+#[test]
+fn test_editor_and_build_report_the_same_text_for_a_nested_clash() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    write_path_package(&root, "json", &["utils"], &[("parser.bt", body)]);
+    let app = write_path_package(
+        &root,
+        "app",
+        &["json"],
+        &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
+    );
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("the nested clash must fail the build");
+    };
+    let build_msg = err.to_string().replace('\\', "/");
+    let editor = beamtalk_project::package_class_names::package_class_diagnostics(&app, None);
+    assert_eq!(editor.graph_level.len(), 1, "{:?}", editor.graph_level);
+    let editor_msg = editor.graph_level[0].message.to_string();
+    assert!(
+        build_msg.contains(&editor_msg),
+        "build must print `{editor_msg}`; it printed:\n{build_msg}"
+    );
+}
+
+/// BT-5800 review: with the clashing dependency itself transitive
+/// (`app -> lib -> json -> utils`) `build` and the editor scan still print the
+/// same text, via chain and hint included.
+#[test]
+fn test_editor_and_build_report_the_same_text_for_a_three_level_clash() {
+    let temp = TempDir::new().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let body = "Object subclass: Parser\n  class who => \"x\"\n";
+    write_path_package(&root, "utils", &[], &[("parser.bt", body)]);
+    write_path_package(&root, "json", &["utils"], &[("parser.bt", body)]);
+    write_path_package(
+        &root,
+        "lib",
+        &["json"],
+        &[("lib.bt", "Object subclass: Lib\n  class run => 1\n")],
+    );
+    let app = write_path_package(
+        &root,
+        "app",
+        &["lib"],
+        &[("main.bt", "Object subclass: Main\n  class run => 1\n")],
+    );
+
+    let Err(err) = build(app.as_str(), &default_options(), false) else {
+        panic!("the clash must fail the build");
+    };
+    let build_msg = err.to_string().replace('\\', "/");
+    let editor = beamtalk_project::package_class_names::package_class_diagnostics(&app, None);
+    assert_eq!(editor.graph_level.len(), 1, "{:?}", editor.graph_level);
+    let message = editor.graph_level[0].message.to_string();
+    let hint = editor.graph_level[0].hint.clone().unwrap().to_string();
+    assert!(build_msg.contains(&message), "{message}\nvs\n{build_msg}");
+    assert!(build_msg.contains(&hint), "{hint}\nvs\n{build_msg}");
 }
 
 #[test]

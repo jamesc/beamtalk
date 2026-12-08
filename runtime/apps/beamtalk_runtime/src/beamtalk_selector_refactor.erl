@@ -87,12 +87,13 @@ resolves nowhere locally is reported `absent`.
    (there is no existing mechanism to rewrite a dynamic class's own method
    table without source, mirroring `removeSelector:`'s identical existing
    gap for the same shape).
-4. Site discovery (`discover_rename_selector_sites/6`) — read-only: the
-   definition's own selector-token span(s), confirmed self/super reference
-   sites (owner-in-hierarchy AND override-free), and candidate sites
-   (everything else `senders_of/1` finds for this selector) — see that
-   function's own doc for the full override-freedom mechanics (ADR 0114 §
-   "`renameSelector:to:` auto-rewrites only `self`/`super` sends").
+4. Site discovery (`discover_rename_selector_sites/7`) — read-only: the
+   selector-token span(s) of the definition AND of every override in the
+   subclass tree, confirmed self/super reference sites (owner in the
+   subclass tree), and candidate sites (everything else `senders_of/1`
+   finds for this selector). A read-only (stdlib/dependency) override
+   refuses the whole rename, as the LSP's does (ADR 0114 § "The whole
+   override family is renamed together", BT-5888).
 5. Mutate: `rewrite_class_sites/4` (the SAME shared multi-site rewrite
    mechanism `classRenameTo/2` already uses) installs the
    definition + confirmed reference sites transactionally. Unlike class
@@ -178,6 +179,7 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             ok = beamtalk_class_refactor:refuse_if_protocol_provided(
                 ClassName, Side, OldSelector, rename
             ),
+            ok = refuse_protocol_provided_overrides(ClassName, Side, OldSelector),
             ClassNameBin = atom_to_binary(ClassName, utf8),
             OldSelectorBin = atom_to_binary(OldSelector, utf8),
             NewSelectorBin = atom_to_binary(NewSelector, utf8),
@@ -188,7 +190,7 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
             %% diverge) — `renameSelector:to:` never refuses based on
             %% classification alone (ADR 0114 § "Refusal vs flushability").
             %% The COMMON dynamic-class case (no tracked source at all) is
-            %% refused earlier, by `discover_rename_selector_sites/6` itself
+            %% refused earlier, by `discover_rename_selector_sites/7` itself
             %% — see `definition_selector_sites/4`'s own doc for why.
             Classification = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
             %% The sites are found under their classes' locks (BT-5824): the
@@ -216,9 +218,19 @@ rename_selector(Self, OldSelector, NewSelector, Sent) ->
                                 ClassName, OldSelectorBin, NewSelectorBin
                             )
                         );
-                    ({error, dynamic_class_no_source}) ->
+                    ({error, {dynamic_class_no_source, SourceClass}}) ->
                         beamtalk_error:raise(
-                            rename_selector_dynamic_no_source_error(ClassName, OldSelectorBin)
+                            rename_selector_dynamic_no_source_error(SourceClass, OldSelectorBin)
+                        );
+                    ({error, {read_only_override, Override}}) ->
+                        beamtalk_error:raise(
+                            rename_selector_read_only_override_error(
+                                ClassName, OldSelectorBin, Override
+                            )
+                        );
+                    ({error, {classify_failed, Override}}) ->
+                        beamtalk_error:raise(
+                            rename_selector_classify_failed_error(ClassName, Override)
                         );
                     ({error, {target_selector_collision, Collisions}}) ->
                         beamtalk_error:raise(
@@ -285,7 +297,7 @@ ensure_rename_selector_collision_free(Self, NewSelector) ->
 
 %% Review finding on PR #3529: refuses BEFORE any mutation when a confirmed
 %% rewrite site's OWNER already independently defines `NewSelectorBin` on
-%% the same side — see `confirmed_owners_already_defining/3`'s own doc for
+%% the same side — see `family_owners_already_defining/4`'s own doc for
 %% the exact silent-dispatch-redirection failure mode this prevents.
 -spec rename_selector_target_collision_error(atom(), binary(), [atom()]) -> #beamtalk_error{}.
 rename_selector_target_collision_error(ClassName, NewSelectorBin, Collisions) ->
@@ -310,6 +322,40 @@ rename_selector_target_collision_error(ClassName, NewSelectorBin, Collisions) ->
             "Choose a different target name, or removeSelector: it from "
             "the colliding class(es) first"
         >>
+    ).
+
+%% A read-only (stdlib or dependency) override in the family: the rename
+%% renames the whole family, so one it cannot edit refuses the lot. The
+%% wording is the LSP's (`RenameRefusal` in `beamtalk-language-service`'s
+%% `refuse_read_only_override`), so both surfaces refuse alike (BT-5888).
+-spec rename_selector_read_only_override_error(atom(), binary(), atom()) -> #beamtalk_error{}.
+rename_selector_read_only_override_error(ClassName, OldSelectorBin, Override) ->
+    Error0 = beamtalk_error:new(runtime_error, ClassName),
+    beamtalk_error:with_message(
+        Error0,
+        iolist_to_binary([
+            <<"Cannot rename #">>,
+            OldSelectorBin,
+            <<" on ">>,
+            atom_to_binary(ClassName, utf8),
+            <<": ">>,
+            atom_to_binary(Override, utf8),
+            <<" overrides it in the standard library or a dependency, which cannot be edited.">>
+        ])
+    ).
+
+%% The workspace could not classify an override: refuse rather than guess
+%% whether it is read-only, as class rename does.
+-spec rename_selector_classify_failed_error(atom(), atom()) -> #beamtalk_error{}.
+rename_selector_classify_failed_error(ClassName, Override) ->
+    beamtalk_error:with_message(
+        beamtalk_error:new(runtime_error, ClassName),
+        iolist_to_binary([
+            <<"Cannot rename: the workspace failed to classify ">>,
+            atom_to_binary(Override, utf8),
+            <<" (see the log); refusing rather than guessing whether it is a stdlib or ">>,
+            <<"dependency class">>
+        ])
     ).
 
 -spec rename_selector_shape_mismatch_error(atom(), binary(), binary()) -> #beamtalk_error{}.
@@ -368,30 +414,31 @@ rename_selector_rewrite_failed_error(ClassName, OldSelectorBin, Reason) ->
 
 -doc """
 Full site list for a `(ClassName, Side, OldSelector)` rename: the
-definition's own selector-token span(s), every CONFIRMED self/super
+selector-token span(s) of the definition and of each override in the
+family, every CONFIRMED self/super
 reference site, and every CANDIDATE site (reported, never rewritten) —
-see ADR 0114 § Decision for the full override-freedom rule this
+see ADR 0114 § Decision for the override-family rule this
 implements.
 
-## The override-freedom check — the crux of this ADR
+## The override family — renamed together (BT-5888)
 
 `recv_kind: self_recv`/`super_recv` plus `owner`-in-`ClassName`'s-subclass-
-tree narrowing is NECESSARY but not SUFFICIENT: an override anywhere in
-that subclass tree can intercept a same-hierarchy `self`/`super` send
-before it ever reaches `ClassName`'s own implementation (late-bound
-dispatch starts at the runtime receiver's actual class, not at
-`ClassName`). The only structurally sound closure: `beamtalk_xref:
-implementors_of/1` (already shipped, ADR 0087) filtered to this
-rename's own `Side`, intersected with `ClassName`'s subclass closure
-(`beamtalk_class_registry:all_subclasses/1` — the TRANSITIVE closure, unlike
-`classRenameTo/2`'s one-level-only `direct_subclasses/1` use for its
-superclass-header case, a different reference kind entirely), MINUS
-`ClassName` itself. A non-empty intersection means override-freedom FAILS
-for the WHOLE selector: every self/super site — including ones owned by
-`ClassName` itself — becomes a candidate, never just the sites downstream
-of the specific override (a single shared call-site text is executed
-polymorphically across every possible receiver class, so safety must hold
-for ALL of them, not just the common case).
+tree narrowing identifies the sends a rename can rewrite. An override
+anywhere in that tree can intercept a same-hierarchy `self`/`super` send
+before it reaches `ClassName`'s own implementation (late-bound dispatch
+starts at the runtime receiver's actual class), so renaming only
+`ClassName`'s definition would leave the override answering `OldSelector`
+alone. The rename therefore covers the whole family: `ClassName`'s
+definition plus every same-side override in its subclass closure
+(`beamtalk_xref:implementors_of/1` intersected with
+`beamtalk_class_registry:all_subclasses/1`). With every definition renamed,
+dispatch stays consistent and every `self`/`super` send inside the tree is
+confirmed. This is the rule the LSP's `plan_selector_rename` follows.
+
+An override in a stdlib or dependency class cannot be edited, so it refuses
+the WHOLE rename before anything changes (the LSP's wording). A subclass in
+the tree that already defines `NewSelector` refuses it too
+(`selector_already_exists`). Sends from outside the tree remain candidates.
 
 ## Judgment call: keyword selectors and `sites[0]`
 
@@ -446,12 +493,62 @@ on `OldSelector`.
     atom(), binary(), instance | class, atom(), binary(), atom(), binary()
 ) ->
     {ok, map() | undefined, [map()], [map()]}
-    | {error,
-        selector_shape_mismatch | dynamic_class_no_source | {target_selector_collision, [atom()]}}.
+    | {error, term()}.
 discover_rename_selector_sites(
     ClassName, ClassNameBin, Side, OldSelector, OldSelectorBin, NewSelector, NewSelectorBin
 ) ->
-    case definition_selector_sites(ClassNameBin, Side, OldSelectorBin, NewSelectorBin) of
+    IsClassSide = (Side =:= class),
+    HierarchySet = sets:from_list([
+        ClassName | beamtalk_class_registry:all_subclasses(ClassName)
+    ]),
+    Overrides = selector_overrides(OldSelector, IsClassSide, ClassName, HierarchySet),
+    case refuse_read_only_overrides(Overrides) of
+        {error, _} = Refused ->
+            Refused;
+        ok ->
+            discover_family_sites(
+                ClassName,
+                ClassNameBin,
+                Side,
+                Overrides,
+                HierarchySet,
+                OldSelector,
+                OldSelectorBin,
+                NewSelector,
+                NewSelectorBin
+            )
+    end.
+
+%% The family's definitions (the class's own, then each override's), then the
+%% sends. Renaming the whole family keeps every override attached to the
+%% selector, so every self/super send inside the subclass tree is confirmed
+%% (ADR 0114 § "The whole override family is renamed together").
+-spec discover_family_sites(
+    atom(),
+    binary(),
+    instance | class,
+    [atom()],
+    sets:set(atom()),
+    atom(),
+    binary(),
+    atom(),
+    binary()
+) ->
+    {ok, map() | undefined, [map()], [map()]}
+    | {error, term()}.
+discover_family_sites(
+    ClassName,
+    ClassNameBin,
+    Side,
+    Overrides,
+    HierarchySet,
+    OldSelector,
+    OldSelectorBin,
+    NewSelector,
+    NewSelectorBin
+) ->
+    IsClassSide = (Side =:= class),
+    case family_definition_sites([ClassName | Overrides], Side, OldSelectorBin, NewSelectorBin) of
         {error, _Reason} = Err ->
             Err;
         {ok, DefinitionSites} ->
@@ -460,31 +557,17 @@ discover_rename_selector_sites(
                     [] -> {undefined, []};
                     [First | Rest] -> {First, Rest}
                 end,
-            IsClassSide = (Side =:= class),
             RawSites = beamtalk_xref:senders_of(OldSelector),
             {SelfSuperSites, OtherSites} = lists:partition(fun is_self_or_super_site/1, RawSites),
-            HierarchySet = sets:from_list([
-                ClassName | beamtalk_class_registry:all_subclasses(ClassName)
-            ]),
-            {InHierarchySelfSuper, OutOfHierarchySelfSuper} = lists:partition(
+            {ConfirmedSelfSuper, CandidateSelfSuper} = lists:partition(
                 fun(#{owner := Owner, class_side := CS} = Site) ->
                     CS =:= IsClassSide andalso sets:is_element(Owner, HierarchySet) andalso
                         not is_unreachable_super_send(Site, ClassName)
                 end,
                 SelfSuperSites
             ),
-            OverrideFree = selector_override_free(
-                OldSelector, IsClassSide, ClassName, HierarchySet
-            ),
-            {ConfirmedSelfSuper, CandidateSelfSuper} =
-                case OverrideFree of
-                    true -> {InHierarchySelfSuper, OutOfHierarchySelfSuper};
-                    false -> {[], SelfSuperSites}
-                end,
             case
-                confirmed_owners_already_defining(
-                    ConfirmedSelfSuper, HierarchySet, ClassName, NewSelector, IsClassSide
-                )
+                family_owners_already_defining(HierarchySet, ClassName, NewSelector, IsClassSide)
             of
                 [] ->
                     ReferenceSites =
@@ -499,38 +582,83 @@ discover_rename_selector_sites(
             end
     end.
 
-%% Review finding on PR #3529 (round 2): a confirmed self/super site is
-%% about to be rewritten to send `NewSelector` instead of `OldSelector` —
-%% but `self`/`super` dispatch is LATE-BOUND to the runtime receiver's
-%% actual class, which can be ANY class in `HierarchySet`, not just the
-%% confirmed site's own textual owner (this is the identical late-binding
-%% fact `selector_override_free/4`'s own doc already relies on for
-%% `OldSelector`). A subclass that merely INHERITS a confirmed self-send
-%% without declaring one of its own — and independently already defines
-%% `NewSelector` — would slip through an owner-scoped check entirely: round
-%% 1's fix (checking only `ConfirmedSelfSuper`'s owners) missed exactly
-%% this case. Fixed by scanning the SAME `HierarchySet` `selector_override_
-%% free/4` scans, not just the sites' owners — mirroring that function
-%% arm-for-arm, applied to `NewSelector` instead of `OldSelector`.
-%%
-%% Gated on `ConfirmedSelfSuper =/= []`: when override-freedom already
-%% failed for `OldSelector` (`ConfirmedSelfSuper = []`), no reference site
-%% will be rewritten at all — only the definition, which `ensure_rename_
-%% selector_collision_free/2` (step 2 of `rename_selector/3`) already
-%% guards against `ClassName` itself — so scanning the whole hierarchy in
-%% that branch would only produce spurious refusals for renames that touch
-%% nothing outside the definition.
-%%
-%% `ClassName` itself is excluded (`Cls =/= ClassName`) for the same reason
-%% `selector_override_free/4` excludes it from its own override scan:
-%% already covered by step 2's check, not this one's job to repeat.
--spec confirmed_owners_already_defining([map()], sets:set(atom()), atom(), atom(), boolean()) ->
-    [atom()].
-confirmed_owners_already_defining([], _HierarchySet, _ClassName, _NewSelector, _IsClassSide) ->
-    [];
-confirmed_owners_already_defining(
-    _ConfirmedSelfSuper, HierarchySet, ClassName, NewSelector, IsClassSide
-) ->
+%% Each family member's definition-token spans, the class's own first. The
+%% first member's first span is the `DefinitionSite`; the rest fold into the
+%% reference sites (see the keyword-selector judgment call above).
+-spec family_definition_sites([atom()], instance | class, binary(), binary()) ->
+    {ok, [map()]} | {error, selector_shape_mismatch | {dynamic_class_no_source, atom()}}.
+family_definition_sites(Members, Side, OldSelectorBin, NewSelectorBin) ->
+    lists:foldl(
+        fun
+            (_Member, {error, _} = Err) ->
+                Err;
+            (Member, {ok, Acc}) ->
+                case
+                    definition_selector_sites(
+                        atom_to_binary(Member, utf8), Side, OldSelectorBin, NewSelectorBin
+                    )
+                of
+                    {ok, Sites} -> {ok, Acc ++ Sites};
+                    {error, dynamic_class_no_source} -> {error, {dynamic_class_no_source, Member}};
+                    {error, _} = Err -> Err
+                end
+        end,
+        {ok, []},
+        Members
+    ).
+
+%% An override that a `uses:` protocol provides has no definition in its own
+%% source, so the family cannot rename it: refuse with the trait error naming
+%% that class, as for the root, rather than the generic "could not be
+%% resolved". Checked before the lock for the message only; discovery inside
+%% the lock still refuses anything it cannot resolve (BT-5888).
+-spec refuse_protocol_provided_overrides(atom(), instance | class, atom()) -> ok.
+refuse_protocol_provided_overrides(ClassName, Side, OldSelector) ->
+    IsClassSide = (Side =:= class),
+    HierarchySet = sets:from_list([
+        ClassName | beamtalk_class_registry:all_subclasses(ClassName)
+    ]),
+    lists:foreach(
+        fun(Override) ->
+            ok = beamtalk_class_refactor:refuse_if_protocol_provided(
+                Override, Side, OldSelector, rename
+            )
+        end,
+        selector_overrides(OldSelector, IsClassSide, ClassName, HierarchySet)
+    ).
+
+%% A stdlib or dependency override cannot be edited, so the family cannot be
+%% renamed together: refuse before anything changes (BT-5888).
+-spec refuse_read_only_overrides([atom()]) ->
+    ok | {error, {read_only_override | classify_failed, atom()}}.
+refuse_read_only_overrides([]) ->
+    ok;
+refuse_read_only_overrides([Override | Rest]) ->
+    case beamtalk_refactor_support:classify_class(atom_to_binary(Override, utf8)) of
+        {ok, #{not_flushable_reason := <<"stdlib">>}} ->
+            {error, {read_only_override, Override}};
+        {ok, #{not_flushable_reason := <<"dependency:", _/binary>>}} ->
+            {error, {read_only_override, Override}};
+        {ok, _} ->
+            refuse_read_only_overrides(Rest);
+        %% No workspace: the override has no tracked source, which the
+        %% definition lookup refuses as a dynamic class.
+        {error, no_workspace} ->
+            refuse_read_only_overrides(Rest);
+        {error, {classify_failed, _}} ->
+            {error, {classify_failed, Override}}
+    end.
+
+%% A renamed family member must not already define `NewSelector`, and neither
+%% may any other class in the subclass tree: `self`/`super` dispatch is
+%% LATE-BOUND to the runtime receiver's actual class, which can be ANY class
+%% in `HierarchySet`, so a subclass that already defines `NewSelector` would
+%% silently take over the renamed sends (or, if it overrides `OldSelector`,
+%% end up with two definitions). `ClassName` itself is excluded: step 2 of
+%% `rename_selector/4` already guards it. Always scanned, since the family's
+%% definitions are always renamed (BT-5888).
+-spec family_owners_already_defining(sets:set(atom()), atom(), atom(), boolean()) -> [atom()].
+family_owners_already_defining(HierarchySet, ClassName, NewSelector, IsClassSide) ->
     Implementors = beamtalk_xref:implementors_of(NewSelector),
     lists:usort([
         Cls
@@ -560,10 +688,10 @@ is_self_or_super_site(_) ->
 %% target a selector the ancestor never defined. Every OTHER owner in
 %% `HierarchySet` (any subclass at any depth) is unaffected: `super`
 %% there starts its walk at that subclass's OWN immediate superclass,
-%% which the override-freedom check already guarantees resolves up to
-%% `ClassName`'s implementation with nothing intervening.
+%% which, with the whole family renamed, resolves up to the renamed
+%% implementation of the nearest ancestor in the family.
 %%
-%% Excluding this shape entirely (regardless of override-freedom) folds it
+%% Excluding this shape entirely folds it
 %% into `candidate_sites` — human/agent review, never auto-rewritten —
 %% exactly like every other structurally-unprovable site this ADR reports.
 -spec is_unreachable_super_send(map(), atom()) -> boolean().
@@ -572,23 +700,20 @@ is_unreachable_super_send(#{owner := Owner, recv_kind := super_recv}, ClassName)
 is_unreachable_super_send(_Site, _ClassName) ->
     false.
 
-%% The override-freedom check (ADR 0114 § Decision): sound iff no class in
-%% `HierarchySet`, other than `ClassName` itself, implements `OldSelector`
-%% on the same side.
--spec selector_override_free(atom(), boolean(), atom(), sets:set(atom())) -> boolean().
-selector_override_free(OldSelector, IsClassSide, ClassName, HierarchySet) ->
-    Implementors = beamtalk_xref:implementors_of(OldSelector),
-    Overrides = [
+%% The overrides of `OldSelector` on the same side in `HierarchySet`, other
+%% than `ClassName` itself: the rest of the family the rename covers.
+-spec selector_overrides(atom(), boolean(), atom(), sets:set(atom())) -> [atom()].
+selector_overrides(OldSelector, IsClassSide, ClassName, HierarchySet) ->
+    lists:usort([
         Cls
-     || {Cls, CS} <- Implementors,
+     || {Cls, CS} <- beamtalk_xref:implementors_of(OldSelector),
         CS =:= IsClassSide,
         Cls =/= ClassName,
         sets:is_element(Cls, HierarchySet)
-    ],
-    Overrides =:= [].
+    ]).
 
 %% Definition-site rewrite target(s) for `(ClassNameBin, Side, OldSelectorBin)`
-%% — see `discover_rename_selector_sites/6`'s own doc for the keyword-selector
+%% — see `discover_rename_selector_sites/7`'s own doc for the keyword-selector
 %% multi-span / resolution-failure-vs-shape-mismatch judgment calls this
 %% implements.
 %%
@@ -943,7 +1068,7 @@ owner_method_rewrite_sites(
 
 %% Every CANDIDATE site (`other`/`erlang_ffi` sends, plus any self/super
 %% site demoted to candidate) reduced to a `candidate_site()`-shaped map —
-%% see `discover_rename_selector_sites/6`'s own doc for why the OWNING
+%% see `discover_rename_selector_sites/7`'s own doc for why the OWNING
 %% METHOD's whole span is used rather than a precise token span. Deduped to
 %% distinct `{Owner, ClassSide, Method}` triples first, same rationale as
 %% `confirmed_reference_rewrite_sites/3` (multiple occurrences in one

@@ -483,20 +483,9 @@ parse: input :: String -> json@Parser =>
   json@Parser parse: input
 ```
 
-### When Qualified Names Are Required
+### Two Packages, One Class Name
 
-If two dependencies export the same class name and your code references that name, the compiler emits an error:
-
-```text
-error: Class name 'Parser' is exported by multiple dependencies
-  --> src/app.bt:5:12
-   |
-   = note: 'Parser' is defined in package 'json' (json@Parser)
-   = note: 'Parser' is defined in package 'xml' (xml@Parser)
-   = help: use qualified name: json@Parser or xml@Parser
-```
-
-The collision is detected lazily — only when you actually reference the ambiguous name. If two dependencies both export `Parser` but your code never uses it, there is no error.
+A qualified name (`json@Parser`) says which package's class you mean, but two packages in one dependency graph cannot both define `Parser`: the build fails (BT-5800), whether or not your code references the name. See [Collision Detection](#collision-detection) for the error and the way out. The older use-site error, `Class name 'Parser' is exported by multiple dependencies`, no longer arises in a package build, because the graph does not build first.
 
 ### Qualifier Validation
 
@@ -513,17 +502,26 @@ A transitive dependency must be declared directly to be named in a qualifier. Si
 
 ## Collision Detection
 
-Beamtalk prevents silent class name shadowing. The compiler checks for collisions at three levels:
+Beamtalk prevents silent class name shadowing. A running system has one class per name, so two packages defining the same name would silently replace one another at runtime, whether or not any code uses the name. All of these are checked **eagerly** (BT-5800), so `beamtalk build`, `check` and `test`, the REPL's `load_project` and the language server report them with the same text:
 
-1. **Cross-package collisions:** Two dependencies exporting the same class name is an error at the use site, resolvable with qualified names.
-2. **Stdlib reservation:** Dependency classes cannot shadow stdlib names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.). A dependency exporting a reserved name triggers a compile error.
-3. **Project vs. dependency:** A class your package defines cannot share its name with a class any dependency (direct or transitive) exports. A running system has one class per name, so one would silently replace the other. This is checked eagerly — `beamtalk build`, `check` and `test` fail even if no code references the name:
+1. **Cross-package collisions:** Two packages in the resolved dependency graph defining the same class name is an error, including a dependency and one of its own dependencies. The error names both packages and the declaring files; remove one dependency, or have the package author rename the class:
 
    ```text
-   error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
-     help: A running system has one class per name, so one 'Parser' would silently
-           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+   error: Class 'Parser' is defined by more than one package in the dependency graph:
+     'json' (json@Parser, declared in json/src/parser.bt);
+     'utils' (utils@Parser, via 'json', declared in utils/src/parser.bt)
    ```
+
+2. **Stdlib reservation:** Dependency classes cannot shadow stdlib names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.). A dependency exporting a reserved name triggers a compile error.
+3. **Project vs. dependency:** A class your package defines (in `src/`, or in `test/` for `beamtalk test`) cannot share its name with a class any dependency (direct or transitive) exports. When the class is declared in several of your files, the error names each:
+
+   ```text
+   error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser, declared in json/src/parser.bt)
+     help: A running system has one class per name, so one 'Parser' would silently
+           replace the other. Rename the 'Parser' in src/parser.bt, or remove the dependency on 'json'.
+   ```
+
+Every error of these checks is reported together, so one build shows all of them.
 
 ## Transitive Dependencies
 

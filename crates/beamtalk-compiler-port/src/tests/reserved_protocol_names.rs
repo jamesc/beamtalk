@@ -48,7 +48,7 @@ fn inline_reserved_protocol_is_rejected() {
 }
 
 #[test]
-fn inline_reserved_protocol_with_a_class_is_never_registered() {
+fn inline_protocol_with_a_class_is_rejected() {
     // A class and a protocol cannot share an input at all (one top-level
     // definition per file), so the protocol never reaches the class path.
     let messages = rejected_messages(

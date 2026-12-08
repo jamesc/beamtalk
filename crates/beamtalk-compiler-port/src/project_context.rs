@@ -311,6 +311,30 @@ fn find_project_root(source_path: &str) -> Option<PathBuf> {
     beamtalk_project::package::find_package_root(&absolute)
 }
 
+/// BT-5800: the package class-name errors (ADR 0070 §3) for the project file at
+/// `source_path`, the same ones `beamtalk build` reports — stdlib reservation,
+/// a class named like a dependency's, two dependencies defining one name. Empty
+/// for a file with no enclosing manifest, which has no package graph.
+///
+/// `batch` is the `load_project` token: the project's graph is scanned once
+/// per batch, not once per file.
+pub(crate) fn package_class_errors(
+    source_path: &str,
+    batch: Option<&str>,
+    module: &beamtalk_core::ast::Module,
+) -> Vec<beamtalk_core::source_analysis::Diagnostic> {
+    let Some(root) = find_project_root(source_path) else {
+        return Vec::new();
+    };
+    let (Ok(root), Ok(file)) = (
+        Utf8PathBuf::from_path_buf(root),
+        Utf8PathBuf::from_path_buf(PathBuf::from(source_path)),
+    ) else {
+        return Vec::new();
+    };
+    beamtalk_project::package_class_names::diagnostics_for_file(&root, &file, module, batch)
+}
+
 /// The project's source files for alias extraction: the one shared
 /// [`collect_project_source_files`](beamtalk_core::file_walker::collect_project_source_files)
 /// rule the build itself uses, so a layout change there applies here too.

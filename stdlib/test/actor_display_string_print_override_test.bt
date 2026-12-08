@@ -1,0 +1,30 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5762: an actor that overrides only printString gets that text from the
+// inherited displayString and from string interpolation (displayString
+// defaults to printString, ADR 0094).
+
+TestCase subclass: ActorDisplayStringPrintOverrideTest
+
+  testDisplayStringUsesPrintStringOverride =>
+    t := PrintOnlyTicker spawn
+    self assert: t displayString equals: "Ticker#1"
+    t stop
+
+  testInterpolationUsesPrintStringOverride =>
+    t := PrintOnlyTicker spawn
+    self assert: "{t}" equals: "Ticker#1"
+    t stop
+
+  testOwnDisplayStringOverrideWins =>
+    t := DisplayOverrideTicker spawn
+    self assert: t displayString equals: "display"
+    self assert: t printString equals: "print"
+    t stop
+
+  testNoOverrideKeepsActorLabel =>
+    t := PlainTicker spawn
+    self assert: (t displayString startsWith: "Actor(PlainTicker, ")
+    self assert: t displayString equals: t printString
+    t stop
