@@ -797,7 +797,7 @@ class_flag(ClassPid, Flag, CallMsg) ->
 
 init({ClassName, ClassInfo}) ->
     ok = beamtalk_logging_config:set_domain(runtime),
-    ok = join_class_registry(),
+    ok = ensure_registry_tables(),
     Superclass = maps:get(superclass, ClassInfo, none),
     Module = maps:get(module, ClassInfo, ClassName),
     Meta = class_meta(Module, ClassInfo),
@@ -810,9 +810,7 @@ init({ClassName, ClassInfo}) ->
         maps:get(class_method_info, Meta, undefined),
         maps:get(class_methods, ClassInfo, #{})
     ),
-    publish_init_identity(ClassName, Module, Superclass, IsAbstract, ClassMethods, Meta),
-    FieldDefaults = cache_self_dispatch_state(ClassInfo, InstanceMethods),
-    register_class_indexes(ClassName, Meta),
+    FieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
     %% is_constructible may be set by the compiler via ClassBuilder.
     %% If not set (undefined), it will be computed lazily on first new call.
     %% ADR 0032 Phase 1: No flattened method tables — dispatch walks the chain directly.
@@ -847,17 +845,32 @@ init({ClassName, ClassInfo}) ->
         is_internal = init_is_internal(Meta, ClassInfo),
         shape_version = maps:get(shape_version, Meta, maps:get(shape_version, ClassInfo, 1))
     },
+    %% BT-5908: the class's whole metadata row lands in one insert, *before* the
+    %% class joins the registry's name indexes, so nothing that finds the class
+    %% by pid, pg group or loaded-class index can see it without a row. (The
+    %% gen_server's own registered name exists from before `init/1`; a reader
+    %% that resolves it early gets `not_found` from the row lookups, the same as
+    %% for a class that does not exist yet, and falls back to a call that waits
+    %% for `init/1` to return.)
+    publish_init_identity(ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta),
+    ok = join_class_registry(),
+    register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
     {ok, State}.
 
-%% Create the shared registry tables and join the class pg group.
--spec join_class_registry() -> ok.
-join_class_registry() ->
+%% Create the shared registry tables (idempotent).
+-spec ensure_registry_tables() -> ok.
+ensure_registry_tables() ->
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
     beamtalk_class_registry:ensure_pid_table(),
     beamtalk_class_registry:ensure_loaded_classes_table(),
     beamtalk_class_registry:ensure_backing_module_index_table(),
+    ok.
+
+%% Join the class pg group, once the class's row is published.
+-spec join_class_registry() -> ok.
+join_class_registry() ->
     ok = beamtalk_local_pg:join(beamtalk_classes, self()).
 
 %% The class's `__beamtalk_meta/0` map, preferring the one the compiler baked into
@@ -882,66 +895,35 @@ init_is_internal(Meta, ClassInfo) ->
         _ -> maps:get(is_internal, Meta, maps:get(is_internal, ClassInfo, false))
     end.
 
-%% Write the class's identity and the meta-derived facts to the process dictionary
-%% and the unified metadata row (init/1's first publication step).
--spec publish_init_identity(
-    class_name(), atom(), class_name() | none, boolean(), map(), map()
-) -> ok.
-publish_init_identity(ClassName, Module, Superclass, IsAbstract, ClassMethods, Meta) ->
-    %% Store class metadata in process dictionary so class_send can
-    %% bypass gen_server for self-calls (new/spawn from within class methods).
-    put(beamtalk_class_name, ClassName),
-    %% One unified metadata row carries hierarchy + module +
-    %% class-method selectors, written together with the matching PD caches by
-    %% sync_identity/6. The module name enables deadlock-free lookup during
-    %% supervisor init; the selector set lets the inherited
-    %% class-method chain walk in beamtalk_class_dispatch avoid gen_server hops.
-    %% ADR 0109 amendment: is_abstract rides along so
-    %% instantiation intrinsics can look it up by class name too, without a
-    %% gen_server hop.
-    beamtalk_class_publish:sync_identity(
-        ClassName, Module, Superclass, IsAbstract, maps:keys(ClassMethods), create
-    ),
-    beamtalk_class_publish:sync_direct_constructors(ClassName, Meta),
-    beamtalk_class_publish:sync_constant_class_methods(ClassName, Meta),
-    beamtalk_class_publish:sync_caller_safe_primitives(ClassName, Meta),
-    beamtalk_class_publish:sync_process_bound_selectors(ClassName, Meta),
-    %% Clear any runtime class-method funs left behind by a crash of the
-    %% previous incarnation of this class process — a crash keeps the class's
-    %% metadata (an untrappable kill skips terminate/2, and terminate/2 keeps
-    %% it for a callback exception; see module_name_safe/1's doc), so the funs
-    %% table rows from before the crash can otherwise survive into the
-    %% restarted process even though sync_identity/6 above just created a
-    %% fresh row with the gate off. Mirrors the reload path in apply_class_info/2. A no-op for a class
-    %% that never crashed (nothing to clear).
-    %% A module-less (ClassBuilder) class never reaches here after a crash:
-    %% `beamtalk_class_registry:restart_class/1` removes it instead (BT-4646),
-    %% so this clear can no longer drop the funs of a class being restarted.
-    beamtalk_class_metadata:delete_class_method_funs(ClassName),
-    %% ADR 0084: Seed the runtime class-method fun retrieval store for
-    %% any builder-supplied class methods that arrived as funs (#{block, arity}).
-    %% Compile-time-only classes seed nothing and keep the gate flag false, so
-    %% their dispatch never reads the funs table.
-    beamtalk_class_publish:seed_runtime_class_methods(ClassName, ClassMethods).
-
-%% Cache, in the process dictionary, what self-dispatch inside this gen_server
-%% needs without a `gen_server:call` to self. Returns the field defaults.
+%% Cache the class's identity and self-dispatch state in the process dictionary,
+%% then publish its whole metadata row in one insert (init/1's publication step).
 %%
-%% Field defaults let the `self new` self-instantiation path build a generic
-%% instance for a module-less class. The local instance-method map lets fun-backed
-%% instance dispatch that happens *inside* this gen_server (e.g. a class method
-%% does `Inst := self new` then `Inst someMethod`) resolve the block fun. It holds
-%% the local (non-inherited) methods only; inherited methods live in ancestor
-%% processes and are reachable without deadlock. Kept in sync by the
-%% {put_method, ...} handler so hot-patched methods stay visible to self-dispatch.
--spec cache_self_dispatch_state(map(), map()) -> map().
-cache_self_dispatch_state(ClassInfo, InstanceMethods) ->
-    FieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
-    put(beamtalk_class_field_defaults, FieldDefaults),
-    %% BT-5161: mirrored into the row for a `self new` running in the caller.
-    beamtalk_class_metadata:put_field_defaults(get(beamtalk_class_name), FieldDefaults),
+%% The PD caches serve self-dispatch inside this gen_server without a
+%% `gen_server:call` to self: the module/superclass/is_abstract self-view
+%% (`class_send` bypass for `new`/`spawn` from within class methods), the field
+%% defaults (so the `self new` path builds a generic instance for a module-less
+%% class) and the local instance-method map (so fun-backed instance dispatch
+%% inside this gen_server, e.g. a class method doing `Inst := self new` then
+%% `Inst someMethod`, resolves the block fun; local methods only, inherited ones
+%% live in ancestor processes and are reachable without deadlock; kept in sync
+%% by the {put_method, ...} handler).
+%%
+%% A crash of a previous incarnation keeps the class's metadata (an untrappable
+%% kill skips terminate/2, and terminate/2 keeps it for a callback exception; see
+%% module_name_safe/1's doc), so funs and records it left behind are not this
+%% class's: `beamtalk_class_metadata:publish/3` in `create` mode drops every
+%% entry another owner stamped. A module-less (ClassBuilder) class never reaches
+%% here after a crash: `beamtalk_class_registry:restart_class/1` removes it
+%% instead (BT-4646).
+-spec publish_init_identity(
+    class_name(), atom(), class_name() | none, boolean(), map(), #class_state{}, map()
+) -> ok.
+publish_init_identity(ClassName, Module, Superclass, IsAbstract, InstanceMethods, State, Meta) ->
+    put(beamtalk_class_name, ClassName),
+    beamtalk_class_publish:cache_identity(Module, Superclass, IsAbstract),
+    put(beamtalk_class_field_defaults, State#class_state.field_defaults),
     put(beamtalk_class_instance_methods, InstanceMethods),
-    FieldDefaults.
+    beamtalk_class_publish:publish_class(create, reflection_view(State), Meta).
 
 %% Record this class in the registry's reverse and index tables and tell the
 %% compiler server about it.
@@ -971,12 +953,12 @@ register_class_indexes(ClassName, Meta) ->
             ok
     end.
 
-%% Publish the freshly built state to the readers outside this process: the
-%% reflection rows, the xref index, the protocol registry
-%% and the system bus. The order is the init/1 contract.
+%% Publish the rest of the freshly built state to the readers outside this
+%% process: the xref index, the protocol registry and the system bus (the
+%% metadata row itself was published by publish_init_identity/7). The order is
+%% the init/1 contract.
 -spec publish_init_state(#class_state{}, map(), map()) -> ok.
-publish_init_state(#class_state{name = ClassName} = State, ClassInfo, Meta) ->
-    ok = beamtalk_class_publish:publish_reflection(reflection_view(State)),
+publish_init_state(#class_state{name = ClassName}, ClassInfo, Meta) ->
     %% ADR 0087 Phase 2: Forward the per-method cross-reference index
     %% to beamtalk_xref synchronously, before init returns. Running inside init/1
     %% means the rows are registered before start/2 yields {ok, Pid}, so the
@@ -1402,8 +1384,8 @@ call_update_class(ClassInfo, #class_state{name = ClassName} = State) ->
         {error, Error} ->
             {reply, {error, Error}, State};
         ok ->
+            %% apply_class_info/2 publishes the whole row, reflection included.
             NewState = apply_class_info(State, ClassInfo),
-            ok = beamtalk_class_publish:publish_reflection(reflection_view(NewState)),
             %% ADR 0050 Phase 3: Notify compiler server of class redefinition.
             %% The new module is already loaded, so __beamtalk_meta/0 is fresh.
             NewModule = NewState#class_state.module,
@@ -1838,6 +1820,7 @@ reflection_view(#class_state{} = S) ->
         shape_version => S#class_state.shape_version,
         doc => S#class_state.doc,
         fields => S#class_state.fields,
+        field_defaults => S#class_state.field_defaults,
         instance_methods => S#class_state.instance_methods,
         class_methods => S#class_state.class_methods,
         method_return_types => S#class_state.method_return_types,
@@ -2001,28 +1984,20 @@ ADR 0050 Phase 5: Static metadata read from __beamtalk_meta/0 on the new module.
 """.
 -spec apply_class_info(#class_state{}, map()) -> #class_state{}.
 apply_class_info(State, ClassInfo) ->
-    %% ADR 0142 §2 (BT-4299): a reload is a class-metadata write, so the
-    %% derived direct-call flag is erased (under its per-tag lock); the next
-    %% send re-derives it. The erase does not keep the in-caller fast path off
-    %% during the writes below: a concurrent send re-derives from the raw
-    %% flags at once. The raw input that bars it is raised before the writes
-    %% (`runtime_fun`, by `seed_runtime_class_methods/2` before its funs are
-    %% visible); the class-method owner memo (BT-4300) is
-    %% kept consistent by the derived-fact cache's generation counter.
-    beamtalk_class_shadow_flags:invalidate(State#class_state.name),
-    %% NewModule/NewIsAbstract/NewSuperclass are written to the process
-    %% dictionary together with the ETS metadata row, in one place, by
-    %% sync_identity/6 below — not here.
+    %% ADR 0142 §2 (BT-4299): a reload is a class-metadata write; the publish
+    %% below erases the derived direct-call flag (under its per-tag lock) once
+    %% the new row is visible, and the next send re-derives it. The raw input
+    %% that bars the in-caller fast path (`runtime_fun`) is raised before the
+    %% row's gate opens; the class-method owner memo (BT-4300) is kept
+    %% consistent by the derived-fact cache's generation counter.
+    %% NewModule/NewIsAbstract/NewSuperclass are cached in the process
+    %% dictionary and published in the ETS row below, by one publish.
     NewModule = maps:get(module, ClassInfo, State#class_state.module),
 
     %% ADR 0050 Phase 5: Prefer meta from ClassInfo when available (same reason as init/1:
     %% erlang:function_exported/3 returns false during on_load, so read_meta/1 returns #{}).
     %% Falls back to read_meta for explicit hot-reload calls made outside on_load.
     Meta = class_meta(NewModule, ClassInfo),
-    %% ADR 0153 §5: the generated process-bound selector list, the one input
-    %% to where a class method runs, published before the reloaded methods'
-    %% metadata.
-    beamtalk_class_publish:sync_process_bound_selectors(State#class_state.name, Meta),
     NewIsAbstract = maps:get(
         is_abstract,
         Meta,
@@ -2035,7 +2010,6 @@ apply_class_info(State, ClassInfo) ->
     %% and they are re-cached. Keep the process-dict cache in sync for self new.
     NewFieldDefaults = maps:get(field_defaults, ClassInfo, #{}),
     put(beamtalk_class_field_defaults, NewFieldDefaults),
-    beamtalk_class_metadata:put_field_defaults(State#class_state.name, NewFieldDefaults),
 
     %% ADR 0071 Phase 5: Recompute is_internal on reload/redefinition.
     %% Same logic as init/1 — keeps visibility in sync after hot-reload.
@@ -2079,64 +2053,10 @@ apply_class_info(State, ClassInfo) ->
     %% Reconcile the self-dispatch instance-method cache on reload,
     %% mirroring the field-defaults handling above so fun-backed instance
     %% dispatch from inside the class process resolves against the current
-    %% method set. (Superclass/module/is_abstract PD caches are written by
-    %% sync_identity/6 below, together with the ETS row.)
+    %% method set. The module/superclass/is_abstract PD caches follow.
     put(beamtalk_class_instance_methods, NewInstanceMethods),
-    %% One call writes module + superclass + is_abstract +
-    %% selectors to both the process dictionary and the unified metadata row,
-    %% so dispatch/reflection never observe them at different points mid-reload
-    %% (all four may change: new superclass, recompiled module, added class
-    %% methods).
-    %%
-    %% ADR 0084: reload is memory-vs-disk reconciliation (ADR 0082) —
-    %% disk wins. A pure compiled reload purges the runtime class-method funs
-    %% and explicitly resets the gate (no longer an implicit side effect of a
-    %% full-row overwrite — merge_identity/5 below leaves it alone); a builder
-    %% re-register that supplies funs seeds them before dropping the stale
-    %% ones, so an in-caller send never sees the gap (BT-5161).
-    beamtalk_class_publish:replace_runtime_class_methods(
-        State#class_state.name, NewClassMethods
-    ),
-    beamtalk_class_publish:sync_identity(
-        State#class_state.name,
-        NewModule,
-        NewSuperclass,
-        NewIsAbstract,
-        maps:keys(NewClassMethods),
-        merge
-    ),
-    %% BT-4301: the derived direct-call flag of this class and of every
-    %% descendant folds in the published superclass links (ADR 0142 §1 rule 2
-    %% over the chain), so erase them again now that a re-parent is visible: an
-    %% install that read the old superclass between the first erase and
-    %% `sync_identity/6` does not survive.
-    beamtalk_class_shadow_flags:invalidate(State#class_state.name),
-    %% Reconcile the backing-module reverse index on reload too — a
-    %% recompile can add, change, or drop a class's `native:` backing module
-    %% (ADR 0056), and `record_backing_module_entry/3` unconditionally clears
-    %% any stale row for this class name before writing the current one (or
-    %% none). Mirrors sync_identity/6 immediately above.
-    beamtalk_class_registry:record_backing_module_entry(State#class_state.name, Meta, self()),
-    %% Refresh the direct-construction verdicts from the fresh meta (e.g. a
-    %% reload adding a custom `new` drops it from the baked set immediately).
-    beamtalk_class_publish:sync_direct_constructors(State#class_state.name, Meta),
-    %% BT-4363: publish the new module's certified constants (erasing the
-    %% class's static call keys on a change), so a constant-value key never
-    %% certifies a literal from the old code still current during `-on_load`.
-    beamtalk_class_publish:sync_constant_class_methods(State#class_state.name, Meta),
-    %% BT-4493: likewise the caller-safe raise primitives.
-    beamtalk_class_publish:sync_caller_safe_primitives(State#class_state.name, Meta),
-    %% BT-4126: the sync above re-bakes only this class's own row; say so when
-    %% the reload leaves descendants' baked `direct_constructors` behind their
-    %% ancestors (informational: their dynamic `new:` re-checks the chain at
-    %% run time, BT-4409). Static class-method call sites are guarded by
-    %% `direct_call_ok/2` (ADR 0142 §2, BT-4301), so they cannot go stale and
-    %% need no warning.
-    beamtalk_class_publish:warn_stale_subclass_constructors(
-        State#class_state.name, State#class_state.class_methods, NewClassMethods
-    ),
-
-    State#class_state{
+    beamtalk_class_publish:cache_identity(NewModule, NewSuperclass, NewIsAbstract),
+    NewState = State#class_state{
         module = NewModule,
         superclass = NewSuperclass,
         instance_methods = NewInstanceMethods,
@@ -2191,4 +2111,33 @@ apply_class_info(State, ClassInfo) ->
         shape_version = maps:get(
             shape_version, Meta, maps:get(shape_version, ClassInfo, State#class_state.shape_version)
         )
-    }.
+    },
+    %% ADR 0084: reload is memory-vs-disk reconciliation (ADR 0082) — disk
+    %% wins. The one publish below writes the reloaded identity, selectors,
+    %% constructor/constant/process-bound facts, field defaults, reflection,
+    %% flags and doc in a single `ets:insert`, so dispatch and reflection never
+    %% observe some of them old and some new mid-reload (all may change: new
+    %% superclass, recompiled module, added class methods). It also reconciles
+    %% the runtime class-method funs (a pure compiled reload purges them and
+    %% closes the gate; a builder re-register seeds its funs before dropping the
+    %% stale ones, so an in-caller send never sees the gap, BT-5161), reconciles
+    %% the per-method records, and erases the derived direct-call flag of this
+    %% class and every descendant once the row is visible (ADR 0142 §2, BT-4299,
+    %% BT-4301: that flag folds in the published superclass links).
+    beamtalk_class_publish:publish_class(reload, reflection_view(NewState), Meta),
+    %% Reconcile the backing-module reverse index on reload too — a
+    %% recompile can add, change, or drop a class's `native:` backing module
+    %% (ADR 0056), and `record_backing_module_entry/3` unconditionally clears
+    %% any stale row for this class name before writing the current one (or
+    %% none).
+    beamtalk_class_registry:record_backing_module_entry(State#class_state.name, Meta, self()),
+    %% BT-4126: the publish above re-bakes only this class's own row; say so when
+    %% the reload leaves descendants' baked `direct_constructors` behind their
+    %% ancestors (informational: their dynamic `new:` re-checks the chain at
+    %% run time, BT-4409). Static class-method call sites are guarded by
+    %% `direct_call_ok/2` (ADR 0142 §2, BT-4301), so they cannot go stale and
+    %% need no warning.
+    beamtalk_class_publish:warn_stale_subclass_constructors(
+        State#class_state.name, State#class_state.class_methods, NewClassMethods
+    ),
+    NewState.

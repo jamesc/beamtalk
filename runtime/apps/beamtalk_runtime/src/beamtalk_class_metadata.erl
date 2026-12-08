@@ -44,6 +44,15 @@ absence of the others.
   as `{heir, ...}`. The table therefore survives both a class-process crash
   and an app-master swap.
 
+## Publishing a row
+
+`publish/3` writes a class's whole row with one `ets:insert/2` (BT-5908): `init/1`
+and the reload path build the complete row in memory first, so a concurrent
+reader sees the previous row or the new one, never a mix. The per-method records
+and runtime class-method funs sit in their own tables and are ordered around the
+insert (written first, stale entries dropped after). The finer `put_*` writers
+below remain for the changes that touch one fact (a hot-patched method, a doc).
+
 ## Reverse subclass index
 
 `match_subclasses/1` is answered from a second table,
@@ -91,6 +100,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
 -export([
     new/0,
     insert/5,
+    publish/3,
     merge_identity/5,
     delete/1,
     delete_if_owner/2,
@@ -327,6 +337,34 @@ a table deleted between an existence check and the op (teardown/shutdown).
 }.
 -export_type([side/0, method_record/0]).
 
+%% Everything `publish/3` writes into a class's row (BT-5908), plus the two
+%% side tables ordered around it.
+-type publish_facts() :: #{
+    module := module() | undefined,
+    selectors := [selector()],
+    superclass := superclass(),
+    is_abstract := boolean(),
+    instance_methods := [selector()],
+    instance_variables := [atom()],
+    method_return_types := map(),
+    class_method_return_types := map(),
+    is_sealed := boolean(),
+    is_typed := boolean(),
+    is_internal := boolean(),
+    shape_version := pos_integer(),
+    direct_constructors := [selector()],
+    defines_user_class_new1 := boolean() | undefined,
+    defines_user_class_new0 := boolean() | undefined,
+    process_bound_selectors := [selector()] | undefined,
+    constant_class_methods := #{selector() => constant_value()},
+    caller_safe_primitives := #{selector() => atom()},
+    doc := term(),
+    field_defaults := map(),
+    method_records := #{side() => #{selector() => method_record()}},
+    runtime_funs := #{selector() => class_method_fun_info()}
+}.
+-export_type([publish_facts/0]).
+
 %%====================================================================
 %% Table lifecycle
 %%====================================================================
@@ -471,6 +509,125 @@ insert(Name, Module, Selectors, Superclass, IsAbstract) ->
     beamtalk_class_shadow_flags:invalidate(Name),
     %% BT-4064: only after the row has landed (see beamtalk_class_derived_cache).
     beamtalk_class_derived_cache:invalidate().
+
+-doc """
+Publish a class's complete metadata row with **one** `ets:insert/2` (BT-5908).
+
+`Facts` carries every field the class publishes: identity, class-method
+selectors, the constructor/constant/process-bound facts, field defaults, the
+reflection state, flags and doc. The row is built in memory and lands whole, so
+a concurrent reader sees the previous row or this one, never a mix of the two,
+and never a row whose reflection fields are still `undefined`.
+
+`Mode`:
+
+* `create` — `init/1`. A full fresh row owned by the caller (like `insert/5`).
+* `reload` — `apply_class_info/2`. Starts from the class's existing row, so the
+  owner survives; every published field is replaced from `Facts`. A missing row
+  is created.
+
+The per-method records (`method_records`) and the runtime class-method funs
+(`runtime_funs`) live in their own ETS tables, one row per selector, so they
+cannot ride in the same insert. They are ordered around it instead: the new
+records and funs are written *before* the row (nothing reads them until the row
+names them), and what the new row no longer lists is dropped *after* it.
+
+The derived-fact cache and the class's static call keys are invalidated once,
+after the row has landed.
+""".
+-spec publish(class_name(), create | reload, publish_facts()) -> ok.
+publish(Name, Mode, #{method_records := Records, runtime_funs := Funs} = Facts) ->
+    new(),
+    InstanceRecords = maps:get(instance, Records),
+    ClassRecords = maps:get(class, Records),
+    %% BT-4473: a watched selector is raised before its record can be seen.
+    beamtalk_default_method:note_overrides(Name, InstanceRecords),
+    ok = write_method_records(Name, instance, InstanceRecords, keep_stale),
+    ok = write_method_records(Name, class, ClassRecords, keep_stale),
+    maps:foreach(fun(Sel, Info) -> put_class_method_fun(Name, Sel, Info) end, Funs),
+    OldSuperclass = field(Name, #class_metadata.superclass),
+    Row = publish_row(Name, Mode, Facts, map_size(Funs) > 0),
+    %% BT-3669: raise the compiled-fast-path shadow flag before the gate opens.
+    case Row#class_metadata.has_runtime_class_methods of
+        true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
+        false -> ok
+    end,
+    insert_row(Row),
+    Superclass = Row#class_metadata.superclass,
+    case Mode of
+        create ->
+            claim_subclass_edge(Name, OldSuperclass, Superclass),
+            %% BT-4808: entries stamped by an earlier (dead) owner are not this
+            %% class's; the new class's own were written above.
+            drop_entries_not_owned_by(Name, self());
+        reload ->
+            sync_subclass_index(Name, OldSuperclass, Superclass)
+    end,
+    %% Clear the flag only after the gate is closed (a stale true is safe).
+    case Row#class_metadata.has_runtime_class_methods of
+        false -> beamtalk_class_shadow_flags:clear(runtime_fun, Name);
+        true -> ok
+    end,
+    %% The row no longer names these: drop them after it landed.
+    drop_stale_method_records(Name, instance, InstanceRecords),
+    drop_stale_method_records(Name, class, ClassRecords),
+    case Mode of
+        reload -> drop_class_method_funs_except(Name, maps:keys(Funs));
+        create -> ok
+    end,
+    %% Flush the memo before erasing the keys (a key install re-reads the
+    %% memoised verdicts), both only after the row has landed.
+    beamtalk_class_derived_cache:invalidate(),
+    beamtalk_class_shadow_flags:invalidate(Name).
+
+-spec publish_row(class_name(), create | reload, publish_facts(), boolean()) -> #class_metadata{}.
+publish_row(Name, Mode, Facts, HasFuns) ->
+    Base =
+        case Mode of
+            create ->
+                #class_metadata{name = Name, owner = self()};
+            reload ->
+                case row(Name) of
+                    {ok, Existing} -> Existing;
+                    not_found -> #class_metadata{name = Name, owner = self()}
+                end
+        end,
+    Base#class_metadata{
+        module = maps:get(module, Facts),
+        selectors = maps:get(selectors, Facts),
+        superclass = maps:get(superclass, Facts),
+        is_abstract = maps:get(is_abstract, Facts),
+        has_runtime_class_methods = HasFuns,
+        instance_methods = maps:get(instance_methods, Facts),
+        instance_variables = maps:get(instance_variables, Facts),
+        method_return_types = maps:get(method_return_types, Facts),
+        class_method_return_types = maps:get(class_method_return_types, Facts),
+        is_sealed = maps:get(is_sealed, Facts),
+        is_typed = maps:get(is_typed, Facts),
+        is_internal = maps:get(is_internal, Facts),
+        shape_version = maps:get(shape_version, Facts),
+        direct_constructors = maps:get(direct_constructors, Facts),
+        defines_user_class_new1 = maps:get(defines_user_class_new1, Facts),
+        defines_user_class_new0 = maps:get(defines_user_class_new0, Facts),
+        process_bound_selectors = maps:get(process_bound_selectors, Facts),
+        constant_class_methods = maps:get(constant_class_methods, Facts),
+        caller_safe_primitives = maps:get(caller_safe_primitives, Facts),
+        doc = maps:get(doc, Facts),
+        field_defaults = maps:get(field_defaults, Facts)
+    }.
+
+-spec insert_row(#class_metadata{}) -> ok.
+insert_row(Row) ->
+    try
+        ets:insert(?TABLE, Row),
+        ok
+    catch
+        error:badarg ->
+            %% Table vanished between new/0 and ets:insert/2 — recreate and retry once.
+            new(),
+            ets:insert(?TABLE, Row),
+            ok
+    end.
 
 -doc """
 Merge identity fields into an **existing** metadata row — row *update*.
@@ -839,7 +996,7 @@ put_method_records(Name, Side, Records) ->
         instance -> beamtalk_default_method:note_overrides(Name, Records);
         class -> ok
     end,
-    write_method_records(Name, Side, Records),
+    write_method_records(Name, Side, Records, drop_stale),
     %% BT-4071: `beamtalk_method_resolver:instance_method_info/2` memoises
     %% instance-side resolution from these records; invalidate after the write
     %% lands. Class-side records feed no cached fact, so they don't flush it.
@@ -848,20 +1005,19 @@ put_method_records(Name, Side, Records) ->
         class -> ok
     end.
 
--spec write_method_records(class_name(), side(), #{selector() => method_record()}) -> ok.
-write_method_records(Name, Side, Records) ->
+-spec write_method_records(
+    class_name(), side(), #{selector() => method_record()}, drop_stale | keep_stale
+) -> ok.
+write_method_records(Name, Side, Records, Stale) ->
     try
         ets:insert(
             ?METHOD_RECORDS,
             [{{Name, Side, Sel}, Rec, self()} || Sel := Rec <- Records]
         ),
-        Stale = [
-            Sel
-         || [Sel] <- ets:match(?METHOD_RECORDS, {{Name, Side, '$1'}, '_', '_'}),
-            not is_map_key(Sel, Records)
-        ],
-        lists:foreach(fun(Sel) -> ets:delete(?METHOD_RECORDS, {Name, Side, Sel}) end, Stale),
-        ok
+        case Stale of
+            drop_stale -> drop_stale_method_records(Name, Side, Records);
+            keep_stale -> ok
+        end
     catch
         error:badarg ->
             %% Table not created yet (or torn down): create it and retry once.
@@ -875,6 +1031,21 @@ write_method_records(Name, Side, Records) ->
             catch
                 error:badarg -> ok
             end
+    end.
+
+%% Delete the rows of `Name`'s `Side` whose selector is not in `Records`.
+-spec drop_stale_method_records(class_name(), side(), #{selector() => method_record()}) -> ok.
+drop_stale_method_records(Name, Side, Records) ->
+    try
+        Stale = [
+            Sel
+         || [Sel] <- ets:match(?METHOD_RECORDS, {{Name, Side, '$1'}, '_', '_'}),
+            not is_map_key(Sel, Records)
+        ],
+        lists:foreach(fun(Sel) -> ets:delete(?METHOD_RECORDS, {Name, Side, Sel}) end, Stale),
+        ok
+    catch
+        error:badarg -> ok
     end.
 
 -doc "Look up one method record; `not_found` when `Name` has no such local method.".
@@ -1718,6 +1889,11 @@ reads as missing (ADR 0153 §5, BT-5161), and only the stale ones go.
 """.
 -spec delete_class_method_funs_except(class_name(), [selector()]) -> ok.
 delete_class_method_funs_except(Name, Keep) ->
+    drop_class_method_funs_except(Name, Keep),
+    beamtalk_class_derived_cache:invalidate().
+
+-spec drop_class_method_funs_except(class_name(), [selector()]) -> ok.
+drop_class_method_funs_except(Name, Keep) ->
     try
         lists:foreach(
             fun([Selector]) ->
@@ -1730,8 +1906,7 @@ delete_class_method_funs_except(Name, Keep) ->
         )
     catch
         error:badarg -> ok
-    end,
-    beamtalk_class_derived_cache:invalidate().
+    end.
 
 -spec drop_class_method_funs(class_name(), owner_scope()) -> ok.
 drop_class_method_funs(Name, Owner) ->
