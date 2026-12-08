@@ -252,7 +252,7 @@ fn cascade_messages_are_found() {
 }
 
 #[test]
-fn override_in_subclass_confirms_no_self_or_super_site() {
+fn override_in_subclass_is_renamed_with_the_family_and_its_self_and_super_sends() {
     let (svc, file, pos) = setup(&[
         (
             "/p/Base.bt",
@@ -264,14 +264,41 @@ fn override_in_subclass_confirms_no_self_or_super_site() {
         ),
     ]);
     let plan = svc.plan_rename(&file, pos, "salute").expect("plan");
-    // Only the definition is confirmed.
-    assert_eq!(plan.confirmed.len(), 1);
     assert_eq!(
         apply(&svc, "/p/Base.bt", &plan.confirmed),
-        "Object subclass: Base\n  salute => 1\n  hello => self greet\n"
+        "Object subclass: Base\n  salute => 1\n  hello => self salute\n"
     );
-    // Every send, self/super included, moves to the candidates.
-    assert_eq!(plan.candidates.len(), 3);
+    assert_eq!(
+        apply(&svc, "/p/Sub.bt", &plan.confirmed),
+        "Base subclass: Sub\n  salute => super salute\n  hi => self salute\n"
+    );
+    assert!(plan.candidates.is_empty());
+}
+
+/// BT-5879: the UAT repro. Renaming `speak` on the declaring class edits the
+/// declaration, the subclass override and the `self speak` send.
+#[test]
+fn renaming_a_declaration_edits_the_override_and_the_send() {
+    let (svc, file, pos) = setup(&[
+        (
+            "/w/src/animal.bt",
+            "Actor subclass: Animal\n  @@speak -> String => \"...\"\n  describe -> String => self speak\n",
+        ),
+        (
+            "/w/src/dog.bt",
+            "Animal subclass: Dog\n  speak -> String => \"woof\"\n",
+        ),
+    ]);
+    let plan = svc.plan_rename(&file, pos, "talk").expect("plan");
+    assert_eq!(
+        apply(&svc, "/w/src/animal.bt", &plan.confirmed),
+        "Actor subclass: Animal\n  talk -> String => \"...\"\n  describe -> String => self talk\n"
+    );
+    assert_eq!(
+        apply(&svc, "/w/src/dog.bt", &plan.confirmed),
+        "Animal subclass: Dog\n  talk -> String => \"woof\"\n"
+    );
+    assert!(plan.candidates.is_empty());
 }
 
 #[test]
@@ -281,8 +308,8 @@ fn self_send_in_superclass_is_a_candidate_and_unrelated_class_is_untouched() {
         ("/p/B.bt", "A subclass: B\n  go => 2\n  run => self go\n"),
         ("/p/T.bt", "Object subclass: T\n  tick => self go\n"),
     ]);
-    // Renaming A>>go: only A's definition is confirmed. B overrides it, so
-    // B's definition and `self go` are left alone; T is unrelated.
+    // Renaming A>>go renames B's override and B's `self go` with it; T is
+    // unrelated, so its send is only a candidate.
     let plan = svc.plan_rename(&file, pos, "walk").expect("plan");
     assert_eq!(
         apply(&svc, "/p/A.bt", &plan.confirmed),
@@ -290,13 +317,13 @@ fn self_send_in_superclass_is_a_candidate_and_unrelated_class_is_untouched() {
     );
     assert_eq!(
         apply(&svc, "/p/B.bt", &plan.confirmed),
-        "A subclass: B\n  go => 2\n  run => self go\n"
+        "A subclass: B\n  walk => 2\n  run => self walk\n"
     );
     assert_eq!(
         apply(&svc, "/p/T.bt", &plan.confirmed),
         "Object subclass: T\n  tick => self go\n"
     );
-    assert_eq!(plan.candidates.len(), 2);
+    assert_eq!(plan.candidates.len(), 1);
 }
 
 #[test]
