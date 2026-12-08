@@ -32,7 +32,6 @@ mod actor_state_abroad;
 mod cascade_candidate;
 mod dead_block_assignment;
 mod dead_returned_assignment;
-mod effect_free_statement;
 mod inspect_in_string_position;
 mod redundant_sealed;
 mod scope;
@@ -129,7 +128,6 @@ fn all_passes() -> Vec<Box<dyn LintPass>> {
         Box::new(cascade_candidate::CascadeCandidatePass),
         Box::new(dead_block_assignment::DeadBlockAssignmentPass),
         Box::new(dead_returned_assignment::DeadReturnedAssignmentPass),
-        Box::new(effect_free_statement::EffectFreeStatementPass),
         Box::new(inspect_in_string_position::InspectInStringPositionPass),
         Box::new(redundant_sealed::RedundantSealedPass),
         Box::new(shadowed_block_param::ShadowedBlockParamPass),
