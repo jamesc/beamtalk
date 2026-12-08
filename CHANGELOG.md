@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Fix: a tuple pattern nested inside a tuple, list or constructor pattern no longer matches a String or an actor reference (BT-5855, #6141).** `{1, aString} match: [{_, {_, _}} -> ...]` and `#("hi") match: [#({a, b}) -> ...]` used to take the String's internal fields; the arm now falls through, as a top-level tuple pattern does (BT-5853). A nested `{#ok, v}` pattern, and a plain nested tuple, still match.
+
+- **Fix: the REPL announces only the assignments that ran when a `^` ends a multi-statement eval (BT-5852, #6142).** Variables assigned only by statements the `^` skipped no longer get a spurious `BindingChanged` with an unchanged value.
+
+- **Runtime: a workspace node gets a fresh cookie on every start (BT-5431, #6140).** Each start that boots a stopped workspace generates a new random cookie and writes it to the owner-only cookie file, instead of reusing the one created with the workspace. A client holding the old cookie must read the file again after a restart.
+
+- **Tooling: nodes started by the CLI, the desktop broker and the release launchers no longer write `erl_crash.dump` into the project directory (BT-5432, #6137).** They run with `ERL_CRASH_DUMP_SECONDS=0`. See `docs/development/environment-variables.md`.
+
+- **Tooling: `beamtalk doctor` and the install docs point Intel macOS users to asdf for Erlang/OTP (BT-5876, #6138).** Homebrew publishes no `erlang` bottles for Intel Macs, so `brew install erlang@28` fails there.
+
+- **Fix: REPL flush staging stays under `_build` when the project root is spelled differently, such as a Windows 8.3 short name (BT-5878, #6139).** Before, a hard-killed node could leave `*.bt-staging.*.tmp` files in `src/`.
+
 - **Standard Library: `TranscriptStream` is a plain Beamtalk actor, and `subscribe` / `unsubscribe` take the subscriber (BT-5862, #6118).** `Transcript subscribe: aPid` and `Transcript unsubscribe: aPid` replace the zero-argument `subscribe` / `unsubscribe`, because the actor cannot see its caller; Erlang callers pass `self()`. Subscribers still get `{transcript_output, Bytes}` (raw UTF-8), a subscriber that goes down is dropped, and a `maxBuffer` below 1 is refused when the stream starts. The ring buffer still holds 1000 entries. Output through the `Transcript` facade is about 2x slower per `show:` (100,000 lines still take under a second).
 
 - **Runtime: an actor's `initialize` records the spawning session's author, including on a remote spawn (BT-5856, BT-5861, BT-5863, #6113, #6114, #6116).** A ChangeLog entry made in `initialize`, or in the `continueWith:` steps it queues, now records the session that spawned the actor, not `repl`. The first message the actor handles drops it. `spawnOn:`, `spawnAs:on:` and `spawnWith:on:` carry the author to the target node; a child a `Supervisor` starts does not (its `initialize` records `repl`). A new origin retries a remote spawn without the author only when the peer does not export the new function, so an `undef` raised inside a spawn is not run twice. See `docs/repl-protocol.md`.
@@ -26,7 +38,7 @@
 
 - **Runtime: a class load whose protocol recheck cannot recompile its classes reports a warning on every surface (BT-5776, #6088).** The load still succeeds; the reply now names the classes that kept the old provisions and tells you to reload.
 
-- **Fix: a tuple pattern no longer matches an actor reference, a String, a future or a supervisor handle (BT-5853).** `{a, b, c, d} := anActor` and an `a match: [{_, _, _, _} -> ...]` arm used to take the record's fields, because those values are tuples of a reserved tag underneath. A whole-arm or destructure tuple pattern now rejects them like `x :: Tuple` does: the destructure raises `#pattern_mismatch` and the `match:` arm falls through. An arm written against the internals, such as `{#beamtalk_string, b}`, stops matching. Tuple patterns nested inside another pattern are unchanged (BT-5855).
+- **Fix: a tuple pattern no longer matches an actor reference, a String, a future or a supervisor handle (BT-5853).** `{a, b, c, d} := anActor` and an `a match: [{_, _, _, _} -> ...]` arm used to take the record's fields, because those values are tuples of a reserved tag underneath. A whole-arm or destructure tuple pattern now rejects them like `x :: Tuple` does: the destructure raises `#pattern_mismatch` and the `match:` arm falls through. An arm written against the internals, such as `{#beamtalk_string, b}`, stops matching. Tuple patterns nested inside another pattern got the same guard in BT-5855 (#6141).
 
 - **Tooling: the REPL's `:remove-method`, `:remove-class`, `:rename-class` and `:rename-method`, and the LSP's `beamtalk.removeMethod`, send the structured refactor ops (BT-5802).** The class and selector names travel as op params and are looked up, never spliced into Beamtalk source, so text after a selector is part of the selector rather than a second statement. On success the REPL prints one line naming the change (`Removed Counter>>#increment`, `Renamed Old to New in memory`) instead of the evaluated method's return value, and `:remove-class` takes exactly one class name. The LSP records its removals as author `lsp`, and a successful `beamtalk.removeMethod` now answers the op's `{class, selector, side}` map rather than the class. Every wire error reply now carries `error_kind` (for example `selector_not_found`), so MCP `remove_method` with `if_absent` and the LSP's `ifAbsent` argument send `remove-method` too and run the fallback code only on `selector_not_found`. See `docs/repl-protocol.md` § Error Handling.
 
