@@ -72,6 +72,13 @@ pub enum WorkspaceCommand {
         #[arg(long, requires = "port")]
         cookie: Option<String>,
 
+        /// Join an existing session instead of starting a new one: this shell
+        /// shares the session's bindings and eval queue, and the session ends
+        /// when its last shell disconnects. Session ids are listed by
+        /// `beamtalk workspace status`.
+        #[arg(long, value_name = "ID")]
+        session: Option<String>,
+
         /// Disable colored output (also respects `NO_COLOR` environment variable)
         #[arg(long)]
         no_color: bool,
@@ -195,8 +202,15 @@ pub fn run(command: WorkspaceCommand) -> Result<()> {
             name,
             port,
             cookie,
+            session,
             no_color,
-        } => attach::run(name.as_deref(), port, cookie.as_deref(), no_color),
+        } => attach::run(
+            name.as_deref(),
+            port,
+            cookie.as_deref(),
+            session.as_deref(),
+            no_color,
+        ),
         WorkspaceCommand::Transcript { name, recent } => transcript::run(name.as_deref(), recent),
         WorkspaceCommand::Logs {
             name,
@@ -648,7 +662,67 @@ fn run_status(name: Option<&str>) -> Result<()> {
     let minutes = (age_secs % 3600) / 60;
     println!("Age:       {hours}h {minutes}m");
 
+    // BT-5768: one row per session with its id and connection count, so a second
+    // shell can `workspace attach --session <id>`. Only a running node can answer.
+    if detail.status == super::lifecycle::WorkspaceStatus::Running
+        && let Some(port) = detail.port
+    {
+        match list_sessions(&detail.workspace_id, port) {
+            Ok(sessions) => print_sessions(&sessions),
+            Err(e) => println!("Sessions:  (unavailable: {e})"),
+        }
+    }
+
     Ok(())
+}
+
+/// Ask a running workspace which sessions it has (BT-5768).
+///
+/// Connects like any shell, which gives the probe a session of its own; that
+/// session is closed before returning and left out of the answer.
+fn list_sessions(
+    workspace_id: &str,
+    port: u16,
+) -> Result<Vec<beamtalk_repl_protocol::SessionInfo>> {
+    use crate::commands::repl::client::ReplClient;
+
+    let node_info = super::get_node_info(workspace_id)?
+        .ok_or_else(|| miette::miette!("no node info for workspace '{workspace_id}'"))?;
+    let cookie = super::read_workspace_cookie(workspace_id)?;
+    let mut client = ReplClient::connect(node_info.connect_host(), port, &cookie)?;
+    let own = client.session_id().map(String::from);
+    let response = client.send_request(&beamtalk_repl_protocol::RequestBuilder::sessions());
+    client.close_session();
+    let sessions = response?.sessions.unwrap_or_default();
+    Ok(sessions
+        .into_iter()
+        .filter(|s| Some(&s.id) != own.as_ref())
+        .collect())
+}
+
+/// The `Sessions:` block of `workspace status`: one row per session with its id
+/// and connection count (BT-5768). There is no owner column: no shell owns a session.
+fn session_rows(sessions: &[beamtalk_repl_protocol::SessionInfo]) -> Vec<String> {
+    sessions
+        .iter()
+        .map(|s| match s.connections {
+            Some(1) => format!("  {}  1 connection", s.id),
+            Some(n) => format!("  {}  {n} connections", s.id),
+            None => format!("  {}", s.id),
+        })
+        .collect()
+}
+
+fn print_sessions(sessions: &[beamtalk_repl_protocol::SessionInfo]) {
+    if sessions.is_empty() {
+        println!("Sessions:  none");
+        return;
+    }
+    println!("Sessions:  {}", sessions.len());
+    for row in session_rows(sessions) {
+        println!("{row}");
+    }
+    println!("           (join one with `beamtalk workspace attach <name> --session <id>`)");
 }
 
 /// Create a new workspace.
@@ -777,6 +851,54 @@ fn run_create_background(
 mod tests {
     use super::super::lifecycle::WorkspaceStatus as ListStatus;
     use super::*;
+
+    fn session(id: &str, connections: Option<u64>) -> beamtalk_repl_protocol::SessionInfo {
+        beamtalk_repl_protocol::SessionInfo {
+            id: id.to_string(),
+            connections,
+        }
+    }
+
+    #[test]
+    fn session_rows_show_id_and_connection_count_but_no_owner() {
+        let rows = session_rows(&[
+            session("session_1_aa", Some(2)),
+            session("session_2_bb", Some(1)),
+            session("session_3_cc", None),
+        ]);
+        assert_eq!(
+            rows,
+            vec![
+                "  session_1_aa  2 connections",
+                "  session_2_bb  1 connection",
+                "  session_3_cc",
+            ]
+        );
+        assert!(rows.iter().all(|r| !r.contains("owner")), "{rows:?}");
+    }
+
+    #[test]
+    fn attach_accepts_a_session_flag() {
+        use clap::Parser as _;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: WorkspaceCommand,
+        }
+        let cli = Cli::try_parse_from(["t", "attach", "ws", "--session", "session_1_ab"])
+            .expect("--session parses");
+        let WorkspaceCommand::Attach { session, name, .. } = cli.command else {
+            panic!("expected attach");
+        };
+        assert_eq!(session.as_deref(), Some("session_1_ab"));
+        assert_eq!(name.as_deref(), Some("ws"));
+        // Without the flag nothing changes: no session means a session of its own.
+        let plain = Cli::try_parse_from(["t", "attach", "ws"]).unwrap();
+        let WorkspaceCommand::Attach { session, .. } = plain.command else {
+            panic!("expected attach");
+        };
+        assert_eq!(session, None);
+    }
     use crate::commands::test_support::{BeamtalkHomeOverride, WorkspaceFixture};
     use crate::commands::workspace::workspace_exists;
 

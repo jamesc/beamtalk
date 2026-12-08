@@ -492,11 +492,25 @@ pub struct ClassInfo {
 pub struct SessionInfo {
     /// Unique session identifier.
     pub id: String,
+    /// How many shells are connected to the session (BT-5768). Absent from a
+    /// node that predates joining.
+    #[serde(default)]
+    pub connections: Option<u64>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_info_reads_the_connection_count() {
+        let with: SessionInfo =
+            serde_json::from_str(r#"{"id":"session_1_ab","connections":2}"#).unwrap();
+        assert_eq!(with.connections, Some(2));
+        // A node that predates joining sends no count.
+        let without: SessionInfo = serde_json::from_str(r#"{"id":"session_1_ab"}"#).unwrap();
+        assert_eq!(without.connections, None);
+    }
 
     #[test]
     fn deserialize_success_response() {

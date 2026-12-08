@@ -89,6 +89,27 @@ impl ReplClient {
         self.raw_mfa = on;
     }
 
+    /// Connect by joining the live session `session` (BT-5768): this shell
+    /// shares that session's bindings and eval queue instead of getting its own.
+    /// An unknown, ended or malformed id is a structured error from the node.
+    pub(crate) fn connect_joined(
+        host: &str,
+        port: u16,
+        cookie: &str,
+        session: &str,
+    ) -> Result<Self> {
+        let inner = ProtocolClient::connect_join(host, port, cookie, None, session)?;
+        let session_id = inner.session_id().map(String::from);
+        Ok(Self {
+            inner,
+            session_id,
+            host: host.to_string(),
+            port,
+            cookie: cookie.to_string(),
+            raw_mfa: false,
+        })
+    }
+
     /// Reconnect to the REPL backend, attempting to resume the previous session if possible.
     ///
     /// Returns `true` if the previous session was resumed, `false` if a fresh
@@ -404,6 +425,26 @@ impl ReplClient {
             "Session current bindings keys",
             false,
         ))
+    }
+
+    /// Join the live session `session` as an additional shell (BT-5768), then
+    /// let go of the session this shell had (`:join`).
+    ///
+    /// The new connection is made first, so a refused join — an unknown, ended
+    /// or malformed id — leaves this client on its own session. A shell that
+    /// joins its own session is a no-op.
+    pub(crate) fn join_session(&mut self, session: &str) -> Result<()> {
+        if self.session_id.as_deref() == Some(session) {
+            return Ok(());
+        }
+        let joined =
+            ProtocolClient::connect_join(&self.host, self.port, &self.cookie, None, session)?;
+        // Leave the old session: `close` stops a plain one, and only disconnects
+        // this shell from one it shares.
+        self.close_session();
+        self.inner = joined;
+        self.session_id = self.inner.session_id().map(String::from);
+        Ok(())
     }
 
     /// End this client's session on the node (`close`), for `:exit` and Ctrl-D

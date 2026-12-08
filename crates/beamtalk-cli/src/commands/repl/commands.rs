@@ -84,6 +84,13 @@ pub(crate) const CLEAR: ReplCommandSpec = ReplCommandSpec {
     takes_class_expr_arg: false,
 };
 
+pub(crate) const JOIN: ReplCommandSpec = ReplCommandSpec {
+    name: ":join",
+    aliases: &[],
+    help: "Join another shell's session, sharing its bindings and eval queue: `:join <session-id>` (ids: `beamtalk workspace status`)",
+    takes_class_expr_arg: false,
+};
+
 pub(crate) const BINDINGS: ReplCommandSpec = ReplCommandSpec {
     name: ":bindings",
     aliases: &[":b"],
@@ -197,6 +204,7 @@ pub(crate) const REPL_COMMAND_TABLE: &[&ReplCommandSpec] = &[
     &HELP,
     &EXIT,
     &CLEAR,
+    &JOIN,
     &RAW_MFA,
     &BINDINGS,
     &SYNC,

@@ -44,6 +44,8 @@ enum CommandAction<'a> {
     Help,
     HelpTopic(&'a str),
     Clear,
+    JoinUsage,
+    Join(&'a str),
     RawMfa(&'a str),
     Bindings,
     Sync,
@@ -92,6 +94,13 @@ fn classify_command(line: &str) -> Option<CommandAction<'_>> {
     }
     if commands::CLEAR.is_form(word) {
         return bare.then_some(CommandAction::Clear);
+    }
+    if commands::JOIN.is_form(word) {
+        return Some(if bare {
+            CommandAction::JoinUsage
+        } else {
+            CommandAction::Join(commands::JOIN.arg(line)?)
+        });
     }
     if commands::RAW_MFA.is_form(word) {
         return Some(if bare {
@@ -216,6 +225,8 @@ pub(super) fn handle_repl_command(line: &str, client: &mut ReplClient) -> Comman
         CommandAction::Help => print_help(),
         CommandAction::HelpTopic(args) => handle_help_topic(args, client),
         CommandAction::Clear => handle_clear(client),
+        CommandAction::JoinUsage => eprintln!("{JOIN_USAGE}"),
+        CommandAction::Join(id) => handle_join(id, client),
         CommandAction::RawMfa(arg) => handle_raw_mfa(arg, client),
         CommandAction::Bindings => handle_bindings(client),
         CommandAction::Sync => handle_sync(client),
@@ -588,6 +599,25 @@ fn handle_raw_mfa(arg: &str, client: &mut ReplClient) {
 ///
 /// ADR 0081 Phase 6: the `clear` op was removed; this evaluates
 /// `Session current clear`.
+/// Usage line for `:join`.
+const JOIN_USAGE: &str = "Usage: :join <session-id>  (ids: `beamtalk workspace status`)";
+
+/// Handle `:join <id>` (BT-5768): attach this shell to an existing session so it
+/// shares that session's bindings and eval queue. An unknown, ended or malformed
+/// id is reported and this shell keeps its own session.
+fn handle_join(id: &str, client: &mut ReplClient) {
+    if id.is_empty() || id.contains(char::is_whitespace) {
+        eprintln!("{JOIN_USAGE}");
+        return;
+    }
+    match client.join_session(id) {
+        Ok(()) => println!(
+            "Joined session {id}. Its bindings and eval queue are shared with its other shells."
+        ),
+        Err(e) => eprintln!("Error: {e}"),
+    }
+}
+
 fn handle_clear(client: &mut ReplClient) {
     match client.clear_bindings() {
         Ok(response) if response.is_error() => {
@@ -1361,6 +1391,15 @@ mod tests {
         assert_eq!(
             classify_command(":raw-mfa off"),
             Some(CommandAction::RawMfa("off"))
+        );
+    }
+
+    #[test]
+    fn classify_command_join_takes_a_session_id() {
+        assert_eq!(classify_command(":join"), Some(CommandAction::JoinUsage));
+        assert_eq!(
+            classify_command(":join session_1_ab"),
+            Some(CommandAction::Join("session_1_ab"))
         );
     }
 

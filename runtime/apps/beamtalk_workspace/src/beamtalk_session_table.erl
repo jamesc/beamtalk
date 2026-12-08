@@ -25,8 +25,11 @@ delete, and lookup operations go through this module so that:
     lookup/1,
     lookup_alive/1,
     resolve_pid/2,
-    list_alive/0
+    list_alive/0,
+    valid_id/1
 ]).
+
+-define(MAX_ID_BYTES, 128).
 
 -doc """
 Create the session ETS table if it does not already exist.
@@ -114,6 +117,24 @@ lookup_alive(SessionId) when is_binary(SessionId) ->
     catch
         _:_ -> error
     end.
+
+-doc """
+Whether `Id` is well-formed as a session id a client may name (BT-5768): a
+non-empty binary of at most 128 bytes of letters, digits and `_ - . :`.
+Generated ids (`session_<timestamp>_<hex>`) always pass. This is a shape check,
+not a lookup: a well-formed id may still be unknown.
+""".
+-spec valid_id(term()) -> boolean().
+valid_id(Id) when is_binary(Id), byte_size(Id) > 0, byte_size(Id) =< ?MAX_ID_BYTES ->
+    lists:all(fun id_byte/1, binary_to_list(Id));
+valid_id(_) ->
+    false.
+
+-spec id_byte(byte()) -> boolean().
+id_byte(C) when C >= $a, C =< $z -> true;
+id_byte(C) when C >= $A, C =< $Z -> true;
+id_byte(C) when C >= $0, C =< $9 -> true;
+id_byte(C) -> lists:member(C, "_-.:").
 
 -doc """
 Every registered session whose process is alive, as `{SessionId, Pid}` sorted

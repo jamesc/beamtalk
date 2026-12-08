@@ -1,0 +1,349 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_session_join_tests).
+
+%%% **DDD Context:** REPL Session Context
+
+-moduledoc """
+Joined sessions (BT-5768, ADR 0081 amendment): a second shell attaches to an
+existing session and shares its locals and eval queue. The session is
+reference-counted by connection (no owner), each remaining shell is told when a
+peer leaves, and `connections` is visible through `sessions` and `Session info`.
+An unknown, ended or malformed id is refused with a structured error. A session
+nobody joined keeps its old behaviour.
+""".
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+join_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        fun join_counts_connections/1,
+        fun joined_session_ends_when_last_connection_leaves/1,
+        fun joined_session_survives_first_leaving_and_notifies_peer/1,
+        fun leaving_order_does_not_matter/1,
+        fun unjoined_session_keeps_detach_behaviour/1,
+        fun busy_unjoined_session_refuses_second_eval/1,
+        fun joined_session_queues_evals_in_arrival_order/1,
+        fun queued_eval_of_a_departed_shell_is_skipped/1,
+        fun close_on_joined_session_only_disconnects_caller/1,
+        fun close_on_unjoined_session_stops_it/1,
+        fun join_to_stopped_session_answers_gone/1,
+        fun sessions_op_reports_connections/1,
+        fun session_meta_reports_connections/1,
+        fun join_error_is_structured_and_names_the_id/1,
+        fun valid_id_shape/1
+    ]}.
+
+setup() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_session_table:new(),
+    {ok, SupPid} = beamtalk_session_sup:start_link(),
+    unlink(SupPid),
+    SupPid.
+
+cleanup(SupPid) ->
+    exit(SupPid, shutdown),
+    beamtalk_test_wait:dead(SupPid),
+    ets:delete_all_objects(beamtalk_sessions),
+    ok.
+
+new_session(Id) ->
+    {ok, Pid} = beamtalk_session_sup:start_session(Id, #{kind => <<"repl">>}),
+    true = beamtalk_session_table:insert(Id, Pid),
+    Pid.
+
+%% A stand-in for a WebSocket handler: it forwards what it receives to its owner.
+new_client() ->
+    Owner = self(),
+    spawn(fun() -> client_loop(Owner) end).
+
+client_loop(Owner) ->
+    receive
+        stop -> ok;
+        Msg -> Owner ! {client_got, self(), Msg}, client_loop(Owner)
+    end.
+
+disconnect(Client) ->
+    Client ! stop,
+    beamtalk_test_wait:dead(Client).
+
+fake_worker(Session) ->
+    Worker = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    sys:replace_state(Session, fun({SId, State, _}) ->
+        {SId, State, {Worker, make_ref(), {async, self()}}}
+    end),
+    Worker.
+
+join_counts_connections(_) ->
+    {"join returns the connection count, attach is idempotent per client", fun() ->
+        S = new_session(<<"j-1">>),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
+        ?assertEqual({ok, 2}, beamtalk_repl_shell:join(S, B)),
+        ?assertEqual({ok, 2}, beamtalk_repl_shell:join(S, B)),
+        ?assertEqual({ok, 2}, beamtalk_repl_shell:connections(S)),
+        disconnect(A),
+        disconnect(B)
+    end}.
+
+joined_session_ends_when_last_connection_leaves(_) ->
+    {"a joined session ends, and its row goes, when the last connection leaves", fun() ->
+        S = new_session(<<"j-2">>),
+        Mon = erlang:monitor(process, S),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        disconnect(A),
+        beamtalk_test_wait:until(fun() -> beamtalk_repl_shell:connections(S) =:= {ok, 1} end),
+        ?assert(is_process_alive(S)),
+        disconnect(B),
+        receive
+            {'DOWN', Mon, process, S, normal} -> ok
+        after 5000 -> ?assert(false)
+        end,
+        ?assertEqual(error, beamtalk_session_table:lookup(<<"j-2">>))
+    end}.
+
+joined_session_survives_first_leaving_and_notifies_peer(_) ->
+    {"the first shell may leave: the session lives and the peer gets a notice", fun() ->
+        S = new_session(<<"j-3">>),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        disconnect(A),
+        receive
+            {client_got, B, {session_peer_left, 1}} -> ok
+        after 5000 -> ?assert(false)
+        end,
+        ?assert(is_process_alive(S)),
+        ?assertEqual({ok, S}, beamtalk_session_table:lookup_alive(<<"j-3">>)),
+        disconnect(B)
+    end}.
+
+leaving_order_does_not_matter(_) ->
+    {"there is no owner: the joiner leaving first leaves the creator's session up", fun() ->
+        S = new_session(<<"j-4">>),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        disconnect(B),
+        receive
+            {client_got, A, {session_peer_left, 1}} -> ok
+        after 5000 -> ?assert(false)
+        end,
+        ?assert(is_process_alive(S)),
+        Mon = erlang:monitor(process, S),
+        disconnect(A),
+        receive
+            {'DOWN', Mon, process, S, normal} -> ok
+        after 5000 -> ?assert(false)
+        end
+    end}.
+
+unjoined_session_keeps_detach_behaviour(_) ->
+    {"without a join the last disconnect only detaches (still resumable)", fun() ->
+        S = new_session(<<"j-5">>),
+        A = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        disconnect(A),
+        beamtalk_test_wait:until(fun() ->
+            beamtalk_repl_shell:lifecycle_state(S) =:= detached
+        end),
+        ?assert(is_process_alive(S)),
+        ?assertMatch({ok, S}, beamtalk_session_table:lookup_alive(<<"j-5">>))
+    end}.
+
+busy_unjoined_session_refuses_second_eval(_) ->
+    {"an unjoined session still answers eval_busy to a concurrent eval", fun() ->
+        S = new_session(<<"j-6">>),
+        W = fake_worker(S),
+        ?assertMatch({error, #beamtalk_error{kind = eval_busy}, _, _}, beamtalk_repl_shell:eval(S, <<"1">>)),
+        W ! stop
+    end}.
+
+joined_session_queues_evals_in_arrival_order(_) ->
+    {"a joined session queues evals mid-eval and runs them in arrival order",
+        {timeout, 60, fun() ->
+            S = new_session(<<"j-7">>),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            _W = fake_worker(S),
+            Me = self(),
+            %% Each shell's eval is its own subscriber, so it gets its own result only.
+            SubA = spawn(fun() -> sub(Me, a) end),
+            SubB = spawn(fun() -> sub(Me, b) end),
+            ok = beamtalk_repl_shell:eval_async(S, <<"x := 1">>, SubA, #{}),
+            ok = beamtalk_repl_shell:eval_async(S, <<"x + 1">>, SubB, #{}),
+            %% Nothing is refused: both are queued behind the running worker.
+            beamtalk_test_wait:until(fun() -> queue_len(S) =:= 2 end),
+            %% Let the fake worker finish: the shell sees its DOWN and drains the queue.
+            {_, _, {WPid, _, _}} = sys:get_state(S),
+            exit(WPid, kill),
+            ?assertEqual({a, ok, 1}, recv(a)),
+            ?assertEqual({b, ok, 2}, recv(b)),
+            %% Both ran against the one session's bindings: B saw A's `x`.
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+sub(Me, Who) ->
+    receive
+        {eval_done, Value, _Output, _Warnings} -> Me ! {Who, ok, Value};
+        {eval_error, Err, _, _} -> Me ! {Who, error, Err};
+        _ -> sub(Me, Who)
+    end.
+
+recv(Who) ->
+    receive
+        {Who, Tag, V} -> {Who, Tag, V}
+    after 15000 -> timeout
+    end.
+
+queue_len(S) ->
+    %% The queue lives in the shell's process dictionary.
+    {dictionary, Dict} = erlang:process_info(S, dictionary),
+    case lists:keyfind(beamtalk_session_eval_queue, 1, Dict) of
+        {_, Q} -> queue:len(Q);
+        false -> 0
+    end.
+
+queued_eval_of_a_departed_shell_is_skipped(_) ->
+    {"a queued eval whose shell has gone is dropped, not run", fun() ->
+        S = new_session(<<"j-8">>),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        W = fake_worker(S),
+        Gone = spawn(fun() -> ok end),
+        beamtalk_test_wait:dead(Gone),
+        ok = beamtalk_repl_shell:eval_async(S, <<"1">>, Gone, #{}),
+        beamtalk_test_wait:until(fun() -> queue_len(S) =:= 1 end),
+        {_, _, {WPid, _, _}} = sys:get_state(S),
+        exit(WPid, kill),
+        beamtalk_test_wait:until(fun() ->
+            {_, _, Worker} = sys:get_state(S),
+            Worker =:= undefined andalso queue_len(S) =:= 0
+        end),
+        _ = W,
+        disconnect(A),
+        disconnect(B)
+    end}.
+
+close_on_joined_session_only_disconnects_caller(_) ->
+    {"`close` from one shell of a joined session leaves; the last one ends it", fun() ->
+        S = new_session(<<"j-9">>),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        ?assertEqual(left, beamtalk_repl_shell:leave(S, A)),
+        ?assert(is_process_alive(S)),
+        ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
+        Mon = erlang:monitor(process, S),
+        ?assertEqual(ended, beamtalk_repl_shell:leave(S, B)),
+        receive
+            {'DOWN', Mon, process, S, normal} -> ok
+        after 5000 -> ?assert(false)
+        end,
+        disconnect(A),
+        disconnect(B)
+    end}.
+
+close_on_unjoined_session_stops_it(_) ->
+    {"leave on an unjoined session is `not_joined`, so `close` stops it as before", fun() ->
+        S = new_session(<<"j-10">>),
+        A = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        ?assertEqual(not_joined, beamtalk_repl_shell:leave(S, A)),
+        ?assert(is_process_alive(S)),
+        disconnect(A)
+    end}.
+
+join_to_stopped_session_answers_gone(_) ->
+    {"joining a shell that has stopped answers `gone`", fun() ->
+        S = new_session(<<"j-11">>),
+        ok = beamtalk_repl_shell:stop(S),
+        beamtalk_test_wait:dead(S),
+        C = new_client(),
+        ?assertEqual(gone, beamtalk_repl_shell:join(S, C)),
+        disconnect(C)
+    end}.
+
+sessions_op_reports_connections(_) ->
+    {"the `sessions` op lists one row per session with its connection count", fun() ->
+        S = new_session(<<"j-12">>),
+        A = new_client(),
+        B = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        {sessions, Rows} = beamtalk_repl_ops_session:handle_term(
+            <<"sessions">>, #{}, #{}, self()
+        ),
+        ?assertEqual([#{id => <<"j-12">>, connections => 2}], Rows),
+        disconnect(A),
+        disconnect(B)
+    end}.
+
+session_meta_reports_connections(_) ->
+    {"get_session_meta carries the live count; Session info reads it live", fun() ->
+        S = new_session(<<"j-13">>),
+        A = new_client(),
+        ok = beamtalk_repl_shell:attach(S, A),
+        {ok, <<"j-13">>, Meta1} = beamtalk_repl_shell:get_session_meta(S),
+        ?assertEqual(1, maps:get(connections, Meta1)),
+        Session = #{
+            ?BT_CLASS_TAG_KEY => 'Session', id => <<"j-13">>, pid => S, meta => Meta1
+        },
+        B = new_client(),
+        {ok, 2} = beamtalk_repl_shell:join(S, B),
+        Info = beamtalk_session_primitives:info(Session),
+        ?assertEqual(2, maps:get(connections, Info)),
+        ?assertEqual(<<"j-13">>, maps:get(id, Info)),
+        disconnect(A),
+        disconnect(B)
+    end}.
+
+join_error_is_structured_and_names_the_id(_) ->
+    {"unknown / ended / malformed ids give structured errors naming the id", fun() ->
+        lists:foreach(
+            fun({Kind, Id}) ->
+                Err = beamtalk_repl_ops_session:join_error(Kind, Id),
+                ?assertMatch(#beamtalk_error{kind = Kind}, Err),
+                Text = beamtalk_repl_ops_session:join_error_text(Err),
+                ?assertNotEqual(nomatch, binary:match(Text, <<"workspace status">>)),
+                case is_binary(Id) of
+                    true -> ?assertNotEqual(nomatch, binary:match(Text, Id));
+                    false -> ok
+                end
+            end,
+            [
+                {session_not_found, <<"session_123_deadbeef">>},
+                {invalid_session_id, <<"bad id!">>},
+                {invalid_session_id, 42}
+            ]
+        )
+    end}.
+
+valid_id_shape(_) ->
+    {"only well-formed ids pass the shape check", fun() ->
+        ?assert(beamtalk_session_table:valid_id(<<"session_1700000000_abcdef0123456789">>)),
+        ?assertNot(beamtalk_session_table:valid_id(<<>>)),
+        ?assertNot(beamtalk_session_table:valid_id(<<"has space">>)),
+        ?assertNot(beamtalk_session_table:valid_id(<<"a/b">>)),
+        ?assertNot(beamtalk_session_table:valid_id(binary:copy(<<"a">>, 129))),
+        ?assertNot(beamtalk_session_table:valid_id(undefined)),
+        ?assertNot(beamtalk_session_table:valid_id(42))
+    end}.
