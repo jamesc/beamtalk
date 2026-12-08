@@ -362,9 +362,8 @@ pub fn check_stdlib_protocol_reservations_in_dependencies<'a>(
                 Span::new(0, 0),
             );
             diag.message = format!(
-                "Dependency '{package}' declares protocol `{protocol_name}` which conflicts \
-                 with a stdlib protocol; `{protocol_name}` is a stdlib protocol, so the \
-                 dependency must rename its protocol"
+                "Dependency '{package}' declares protocol `{protocol_name}`, \
+                 but `{protocol_name}` is a stdlib protocol; the dependency must rename it"
             )
             .into();
             diagnostics.push(diag);

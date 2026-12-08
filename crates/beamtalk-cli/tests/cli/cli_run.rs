@@ -589,7 +589,7 @@ fn dependency_declaring_a_stdlib_protocol_name_fails_the_build_bt_5890() {
         .assert()
         .failure()
         .code(predicates::prelude::predicate::ne(42))
-        .stderr(contains("Comparable"));
+        .stderr(contains("`Comparable` is a stdlib"));
 }
 
 /// BT-4821: `beamtalk run --raw-mfa` follows an uncaught error with the whole

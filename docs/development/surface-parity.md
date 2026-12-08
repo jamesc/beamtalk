@@ -900,7 +900,7 @@ Registry scan (2026-12-08): every tagged version of every `jamesc/beamtalk-regis
 | Surface | Wired | How |
 |---|---|---|
 | `build`, `check`, `test` | yes | the module's own protocols via the compile path (`check_stdlib_protocol_reservation`); dependencies' via `build_class_index` (`check_stdlib_protocol_reservations_in_dependencies`); `test` builds each package through `build` |
-| REPL `load_project` / `:load` | yes | the compiler port's whole-file compile runs `check_stdlib_protocol_reservation` beside `check_stdlib_name_shadowing` (not `compile_method`, which never declares a protocol) |
+| REPL `load_project` / `:load` | yes | the compiler port's whole-file compile runs `check_stdlib_protocol_reservation` beside `check_stdlib_name_shadowing` and an inline `Protocol define: …` typed at the REPL / MCP eval (`parse_and_check_expression`); not `compile_method`, which never declares a protocol |
 | LSP diagnostics | yes | `compute_project_diagnostics` runs the same check, so the editor shows the build's text |
 | Dependency-declared protocols in REPL / LSP | no | known gap, as for stdlib class reservation |
 

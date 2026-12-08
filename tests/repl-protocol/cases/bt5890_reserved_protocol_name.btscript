@@ -9,6 +9,10 @@
 :load tests/repl-protocol/fixtures/bt5890_reserved_protocol_name.bt
 // => ERROR: `Printable` is a stdlib protocol; rename your protocol
 
+// Typed straight into the REPL, the same name is rejected too.
+Protocol define: Comparable
+// => ERROR: `Comparable` is a stdlib protocol; rename your protocol
+
 // The stdlib protocol is untouched by the rejected load.
 Protocol isProtocol: #Printable
 // => true

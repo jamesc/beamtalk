@@ -595,7 +595,7 @@ fn package_declaring_a_stdlib_protocol_name_fails_the_build_bt_5890() {
 
 /// BT-5890 (replaces BT-3915's "a dependency's protocol never shadows the
 /// stdlib's"): a dependency declaring a stdlib-named protocol fails the
-/// consumer's `build`, naming the dependency.
+/// consumer's `build` with the shared reservation text.
 #[test]
 fn dependency_declaring_a_stdlib_protocol_name_fails_the_consumer_build_bt_5890() {
     let root = tempfile::tempdir().unwrap();
@@ -640,7 +640,12 @@ fn dependency_declaring_a_stdlib_protocol_name_fails_the_consumer_build_bt_5890(
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{output:?}");
-    assert!(stderr.contains("Comparable"), "got:\n{stderr}");
+    // The dependency's own compile fails on the per-file check first, so the
+    // shared reservation text is what the consumer's build shows.
+    assert!(
+        stderr.contains("`Comparable` is a stdlib"),
+        "got:\n{stderr}"
+    );
 }
 
 /// BT-3673: a path dependency whose own classes use a cross-file trait must
