@@ -106,6 +106,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
+    // BT-5893: decide what the file tools are confined to *before* anything
+    // else touches the machine. A directory with no project marker (the home
+    // directory) is refused here, so `--start` never launches a workspace
+    // there and leaves state behind in a directory we then refuse to serve.
+    let path_policy = if args.allow_outside_project {
+        server::PathPolicy::Unconfined
+    } else {
+        server::PathPolicy::project_root_of_cwd()?
+    };
+
     // Resolve REPL port, cookie, and workspace ID
     let (port, cookie, workspace_id) = resolve_port_and_cookie(&args).await?;
     tracing::info!(port, workspace_id = ?workspace_id, "Connecting to beamtalk REPL");
@@ -138,11 +148,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Create MCP server and serve on stdio
-    let path_policy = if args.allow_outside_project {
-        server::PathPolicy::Unconfined
-    } else {
-        server::PathPolicy::project_root_of_cwd()?
-    };
     let repl_client = Arc::new(repl_client);
     let mcp_server = server::BeamtalkMcp::new(Arc::clone(&repl_client), path_policy);
     let service = mcp_server.serve(stdio()).await.inspect_err(|e| {
