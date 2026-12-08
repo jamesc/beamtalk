@@ -688,6 +688,28 @@ impl LintGate {
 mod tests {
     use super::*;
 
+    /// BT-5905: the effect-free-statement lint has one owner (`analyse_full`),
+    /// so the full lint pipeline (analysis + lint passes) reports it once.
+    #[test]
+    fn effect_free_statement_reported_once_by_full_pipeline() {
+        let source = "Object subclass: Foo\n  answer =>\n    42\n    7\n";
+        let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
+        let (module, parse_diags) = beamtalk_core::source_analysis::parse(tokens);
+        assert!(parse_diags.is_empty(), "parse failed: {parse_diags:?}");
+
+        let (diags, _) = analyse_file(&module, source, parse_diags, FileContext::default());
+
+        let effect_free: Vec<_> = diags
+            .iter()
+            .filter(|d| d.message.contains("has no effect"))
+            .collect();
+        assert_eq!(
+            effect_free.len(),
+            1,
+            "expected one effect-free lint, got: {effect_free:?}"
+        );
+    }
+
     #[test]
     fn find_package_root_from_subdir() {
         let temp = tempfile::TempDir::new().unwrap();

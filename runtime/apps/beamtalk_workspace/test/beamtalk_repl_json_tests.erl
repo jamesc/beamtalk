@@ -1139,7 +1139,7 @@ term_to_json_list_of_wedged_actors_shares_one_budget_test() ->
     [?assertMatch(<<"Actor(WedgedCounter, ", _/binary>>, R) || R <- Result],
     ?assert(Elapsed < 1500),
     %% The budget never leaks into the next result.
-    ?assertEqual(undefined, erlang:get('$beamtalk_repl_json_print_deadline')),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline')),
     [P ! stop || P <- Pids].
 
 term_to_json_spent_budget_sends_no_further_messages_test() ->
@@ -1190,7 +1190,7 @@ looping_value_object_print_string_is_bounded_test_() ->
                         ?assertEqual(false, is_process_alive(W))
                      || W <- Workers
                     ],
-                    ?assertEqual(undefined, erlang:get('$beamtalk_repl_json_print_deadline'))
+                    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline'))
                 end}
             ]
         end}.

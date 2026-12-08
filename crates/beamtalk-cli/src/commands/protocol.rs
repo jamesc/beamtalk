@@ -149,6 +149,11 @@ pub struct ProtocolClient {
     /// being printed. Set to `false` for completion-only connections that must
     /// not re-print transcript output already shown on the main connection.
     print_transcript: bool,
+    /// How many times, and how far apart, `send_request` retries the reconnect
+    /// it makes after a transport failure (default: one attempt). A REPL sets
+    /// more so a short node restart is ridden out.
+    reconnect_attempts: u32,
+    reconnect_delay: Duration,
 }
 
 impl ProtocolClient {
@@ -319,6 +324,8 @@ impl ProtocolClient {
             client_surface,
             transcript_bol: true,
             print_transcript: true,
+            reconnect_attempts: 1,
+            reconnect_delay: Duration::ZERO,
         };
 
         client.perform_auth_handshake(resume, join).map_err(|e| {
@@ -425,6 +432,27 @@ impl ProtocolClient {
             handshake::PROTOCOL_VERSION,
         )
         .map_err(|e| miette!("{e}"))
+    }
+
+    /// Let `send_request`'s reconnect after a transport failure make up to
+    /// `attempts` tries, `delay` apart, so a short node restart is ridden out.
+    pub fn set_reconnect_policy(&mut self, attempts: u32, delay: Duration) {
+        self.reconnect_attempts = attempts.max(1);
+        self.reconnect_delay = delay;
+    }
+
+    /// [`reconnect`](Self::reconnect), retried per the reconnect policy.
+    fn reconnect_with_policy(&mut self) -> Result<bool> {
+        let mut attempt = 1;
+        loop {
+            match self.reconnect() {
+                Err(_) if attempt < self.reconnect_attempts => {
+                    attempt += 1;
+                    std::thread::sleep(self.reconnect_delay);
+                }
+                other => return other,
+            }
+        }
     }
 
     /// Attempt to reconnect the underlying WebSocket and resume the session
@@ -657,62 +685,106 @@ impl ProtocolClient {
 
     /// Send a JSON request and deserialize the response into a typed struct.
     ///
-    /// On communication failure (send or read), attempts to reconnect and retry
-    /// the request once. **Caution:** if the server processed the request before
-    /// the read failed, retrying will re-execute it. Callers should be aware of
-    /// duplicate-execution risk for mutating operations.
+    /// This is the only retry layer. The policy comes from the op's access
+    /// class ([`beamtalk_repl_protocol::is_resend_safe`]), not from the caller
+    /// (BT-5907):
+    ///
+    /// * a `read` op that hits a transport failure reconnects (resuming the
+    ///   session) and is sent once more;
+    /// * any other op is sent **at most once**. The server may already have run
+    ///   it, so after a transport failure the connection is re-established for
+    ///   the next command (best effort) and this returns an error saying the
+    ///   outcome is unknown.
+    ///
+    /// A response that does not parse, a protocol error, and a request over the
+    /// frame limit are never retried.
     pub fn send_request<T: serde::de::DeserializeOwned>(
         &mut self,
         request: &serde_json::Value,
     ) -> Result<T> {
-        // Refused before the loop: a request over the frame limit would fail
+        // Refused before any send: a request over the frame limit would fail
         // the same way after a reconnect.
         let request_str = serialize_request(request)?;
-        // Attempt once, and on transport failure try reconnect + retry once.
-        for attempt in 0..2 {
-            if let Err(e) = self.send_text(request_str.clone()) {
-                if attempt == 0 {
-                    tracing::debug!("Send failed, attempting reconnect: {e}");
-                    self.reconnect()?;
-                    continue;
+        let failure = match self.exchange::<T>(&request_str) {
+            Ok(value) => return Ok(value),
+            Err(Failure::Fatal(e)) => return Err(e),
+            Err(Failure::Transport(e)) => e,
+        };
+        if beamtalk_repl_protocol::is_resend_safe(request) {
+            tracing::debug!("Read request failed, reconnecting to resend once: {failure}");
+            self.reconnect_with_policy()?;
+            return self
+                .exchange::<T>(&request_str)
+                .map_err(Failure::into_report);
+        }
+        // Best effort: a failed reconnect is reported by the next command's
+        // own send.
+        let _ = self.reconnect_with_policy();
+        let op = request
+            .get("op")
+            .and_then(|v| v.as_str())
+            .unwrap_or("request");
+        Err(miette!(
+            "Connection lost while running `{op}` ({failure}). The result is unknown: \
+             the node may or may not have processed it. It was not resent; check the \
+             workspace state before running it again."
+        ))
+    }
+
+    /// One send and read of `request_str`, no retry.
+    fn exchange<T: serde::de::DeserializeOwned>(
+        &mut self,
+        request_str: &str,
+    ) -> std::result::Result<T, Failure> {
+        self.send_text(request_str.to_owned())
+            .map_err(Failure::Transport)?;
+        loop {
+            match self.ws.read() {
+                Ok(Message::Text(text)) => {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
+                        && self.handle_push(&parsed)
+                    {
+                        continue;
+                    }
+                    return serde_json::from_str(&text).map_err(|e| {
+                        Failure::Fatal(miette!("Failed to parse response: {e}\nRaw: {text}"))
+                    });
                 }
-                return Err(e);
-            }
-            loop {
-                match self.ws.read() {
-                    Ok(Message::Text(text)) => {
-                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
-                            && self.handle_push(&parsed)
-                        {
-                            continue;
-                        }
-                        return serde_json::from_str(&text)
-                            .map_err(|e| miette!("Failed to parse response: {e}\nRaw: {text}"));
-                    }
-                    Ok(Message::Close(frame)) => {
-                        // A 1009 would refuse the same request again: no retry.
-                        if attempt == 0 && !is_too_big_close(frame.as_ref()) {
-                            self.reconnect()?;
-                            break; // retry outer loop
-                        }
-                        return Err(miette!("{}", close_message(frame.as_ref())));
-                    }
-                    Ok(_) => {}
-                    Err(e) if is_transport_error(&e) => {
-                        if attempt == 0 {
-                            self.reconnect()?;
-                            break; // retry outer loop
-                        }
-                        return Err(miette!("WebSocket transport error: {e}"));
-                    }
-                    Err(e) => {
-                        // Non-transport error (protocol, UTF-8, etc.) — no retry
-                        return Err(miette!("WebSocket error: {e}"));
-                    }
+                Ok(Message::Close(frame)) => {
+                    let message = miette!("{}", close_message(frame.as_ref()));
+                    // A 1009 would refuse the same request again: no retry.
+                    return Err(if is_too_big_close(frame.as_ref()) {
+                        Failure::Fatal(message)
+                    } else {
+                        Failure::Transport(message)
+                    });
                 }
+                Ok(_) => {}
+                Err(e) if is_transport_error(&e) => {
+                    return Err(Failure::Transport(miette!(
+                        "WebSocket transport error: {e}"
+                    )));
+                }
+                // Non-transport error (protocol, UTF-8, etc.): no retry.
+                Err(e) => return Err(Failure::Fatal(miette!("WebSocket error: {e}"))),
             }
         }
-        unreachable!("send_request loop always returns")
+    }
+}
+
+/// Why one [`ProtocolClient::exchange`] failed.
+enum Failure {
+    /// The connection broke; whether the server ran the request is unknown.
+    Transport(miette::Report),
+    /// Resending cannot help: a bad response, protocol error or oversized frame.
+    Fatal(miette::Report),
+}
+
+impl Failure {
+    fn into_report(self) -> miette::Report {
+        match self {
+            Self::Transport(e) | Self::Fatal(e) => e,
+        }
     }
 }
 
@@ -1067,8 +1139,8 @@ mod tests {
         #[test]
         fn send_request_reconnects_and_retries_once_after_server_closes_connection() {
             // First connection: reply to auth, then close without answering
-            // `ping` at all (the client's read sees `Message::Close`).
-            // Second connection (post-reconnect): answers `ping` for real.
+            // `health` at all (the client's read sees `Message::Close`).
+            // Second connection (post-reconnect): answers `health` for real.
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("local_addr").port();
             std::thread::spawn(move || {
@@ -1082,7 +1154,7 @@ mod tests {
                         };
                         if i == 0 {
                             // Answer the connect-time `describe` version
-                            // check, then read (and discard) the ping and
+                            // check, then read (and discard) the health request and
                             // close without ever replying to it — the
                             // client's `send_request` sees this as a
                             // transport failure and retries.
@@ -1094,7 +1166,7 @@ mod tests {
                         } else {
                             while let Some(req) = read_json(&mut ws) {
                                 if !answer_describe(&mut ws, &req, Some(&versions))
-                                    && req.get("op").and_then(|v| v.as_str()) == Some("ping")
+                                    && req.get("op").and_then(|v| v.as_str()) == Some("health")
                                 {
                                     send_json(&mut ws, &serde_json::json!({"pong": true}));
                                 }
@@ -1109,16 +1181,82 @@ mod tests {
             let mut client =
                 ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
             let resp: serde_json::Value = client
-                .send_request(&serde_json::json!({"op": "ping"}))
+                .send_request(&serde_json::json!({"op": "health"}))
                 .expect("send_request should transparently reconnect and retry");
             assert_eq!(resp, serde_json::json!({"pong": true}));
+        }
+
+        /// Spawns a node whose first connection reads one request after the
+        /// handshake and then drops without answering; any later connection
+        /// answers every request. Returns the port and a log of every
+        /// non-handshake op the node received.
+        fn spawn_node_that_drops_first_request()
+        -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let port = listener.local_addr().expect("local_addr").port();
+            let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let log = std::sync::Arc::clone(&seen);
+            std::thread::spawn(move || {
+                for (i, stream) in listener.incoming().flatten().enumerate() {
+                    let log = std::sync::Arc::clone(&log);
+                    std::thread::spawn(move || {
+                        let Ok(mut ws) = tungstenite::accept(stream) else {
+                            return;
+                        };
+                        let Some(versions) = fake_node_handshake(&mut ws) else {
+                            return;
+                        };
+                        let answers = i > 0;
+                        while let Some(req) = read_json(&mut ws) {
+                            if answer_describe(&mut ws, &req, Some(&versions)) {
+                                continue;
+                            }
+                            let op = req["op"].as_str().unwrap_or_default().to_owned();
+                            log.lock().expect("log").push(op);
+                            if answers {
+                                send_json(&mut ws, &serde_json::json!({"status": ["done"]}));
+                            } else {
+                                // Received, never answered: the node may have run it.
+                                let _ = ws.close(None);
+                                return;
+                            }
+                        }
+                    });
+                }
+            });
+            (port, seen)
+        }
+
+        #[test]
+        fn a_mutating_request_is_sent_once_and_reports_an_unknown_outcome() {
+            let (port, seen) = spawn_node_that_drops_first_request();
+            let mut client =
+                ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
+            let err = client
+                .send_request::<serde_json::Value>(&beamtalk_repl_protocol::RequestBuilder::eval(
+                    "Transcript show: 'x'",
+                ))
+                .expect_err("a dropped eval must not be resent");
+            let msg = err.to_string();
+            assert!(msg.contains("result is unknown"), "got: {msg}");
+            assert!(msg.contains("not resent"), "got: {msg}");
+            assert_eq!(
+                *seen.lock().expect("log"),
+                vec!["eval".to_string()],
+                "the node must see exactly one eval"
+            );
+            // The connection was re-established for the next command.
+            let next: serde_json::Value = client
+                .send_request(&beamtalk_repl_protocol::RequestBuilder::health())
+                .expect("next command uses the fresh connection");
+            assert_eq!(next["status"], serde_json::json!(["done"]));
         }
 
         #[test]
         fn send_request_fails_when_reconnect_hits_version_mismatch() {
             // The node restarts at a stale toolchain between connections:
             // the first connection verifies fine, then the server drops the
-            // ping; on reconnect the `describe` check reports stale versions
+            // health; on reconnect the `describe` check reports stale versions
             // and the version error must surface (not retry, not eval).
             let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
             let port = listener.local_addr().expect("local_addr").port();
@@ -1139,7 +1277,7 @@ mod tests {
                             answer_describe(&mut ws, &req, Some(&versions));
                         }
                         if i == 0 {
-                            // Drop the ping without replying: forces the
+                            // Drop the health without replying: forces the
                             // client onto its reconnect path.
                             let _ = ws.read();
                             let _ = ws.close(None);
@@ -1153,7 +1291,7 @@ mod tests {
             let mut client =
                 ProtocolClient::connect("127.0.0.1", port, "cookie", None).expect("connect");
             let Err(err) = client.send_request::<serde_json::Value>(&serde_json::json!({
-                "op": "ping"
+                "op": "health"
             })) else {
                 panic!("send_request against a stale restarted node should fail");
             };
