@@ -866,3 +866,118 @@ fn registered_dependency_checkout_uses_its_own_set() {
 
     assert_eq!(unknown_package_messages(&service, &file).len(), 1);
 }
+
+// -----------------------------------------------------------------------
+// ADR 0070 §3 (BT-5800): package class-name clashes in the LSP, with the
+// same text `beamtalk build` prints
+// -----------------------------------------------------------------------
+
+fn write_path_package(root: &std::path::Path, name: &str, deps: &[&str], files: &[(&str, &str)]) {
+    let dir = root.join(name);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let mut manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    if !deps.is_empty() {
+        manifest.push_str("\n[dependencies]\n");
+        manifest.extend(
+            deps.iter()
+                .map(|dep| format!("{dep} = {{ path = \"../{dep}\" }}\n")),
+        );
+    }
+    std::fs::write(dir.join("beamtalk.toml"), manifest).unwrap();
+    for (file, body) in files {
+        std::fs::write(dir.join("src").join(file), body).unwrap();
+    }
+}
+
+fn class_name_errors(service: &SimpleLanguageService, file: &Utf8PathBuf) -> Vec<String> {
+    service
+        .diagnostics(file)
+        .into_iter()
+        .map(|d| d.message.to_string())
+        .filter(|m| m.starts_with("Class '"))
+        .collect()
+}
+
+#[test]
+fn project_class_named_like_a_dependency_class_is_reported_in_the_editor() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let parser = "Object subclass: Parser\n  class who => 1\n";
+    write_path_package(temp.path(), "json", &[], &[("parser.bt", parser)]);
+    write_path_package(temp.path(), "app", &["json"], &[("parser.bt", parser)]);
+    let root = Utf8PathBuf::from_path_buf(temp.path().canonicalize().unwrap())
+        .unwrap()
+        .join("app");
+
+    let mut service = SimpleLanguageService::new();
+    service.set_root_qualifier_packages(vec![(
+        root.clone(),
+        beamtalk_core::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]),
+    )]);
+    let file = root.join("src").join("parser.bt");
+    service.update_file(file.clone(), parser.to_string());
+
+    // The message `beamtalk build` prints (the CLI's
+    // `test_build_rejects_project_class_with_a_dependency_class_name`).
+    assert_eq!(
+        class_name_errors(&service, &file),
+        [
+            "Class 'Parser' in src/parser.bt is also defined by dependency 'json' \
+             (json@Parser, declared in json/src/parser.bt)"
+        ]
+    );
+}
+
+#[test]
+fn dependency_vs_dependency_class_clash_is_reported_on_every_project_file() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let parser = "Object subclass: Parser\n  class who => 1\n";
+    let main = "Object subclass: Main\n  class run => 1\n";
+    write_path_package(temp.path(), "json", &[], &[("parser.bt", parser)]);
+    write_path_package(temp.path(), "utils", &[], &[("parser.bt", parser)]);
+    write_path_package(temp.path(), "app", &["json", "utils"], &[("main.bt", main)]);
+    let root = Utf8PathBuf::from_path_buf(temp.path().canonicalize().unwrap())
+        .unwrap()
+        .join("app");
+
+    let mut service = SimpleLanguageService::new();
+    service.set_root_qualifier_packages(vec![(
+        root.clone(),
+        beamtalk_core::semantic_analysis::known_qualifier_packages(Some("app"), ["json", "utils"]),
+    )]);
+    let file = root.join("src").join("main.bt");
+    service.update_file(file.clone(), main.to_string());
+
+    assert_eq!(
+        class_name_errors(&service, &file),
+        [
+            "Class 'Parser' is defined by more than one package in the dependency graph: \
+             'json' (json@Parser, declared in json/src/parser.bt); \
+             'utils' (utils@Parser, declared in utils/src/parser.bt)"
+        ]
+    );
+}
+
+#[test]
+fn a_project_without_class_name_clashes_has_no_class_name_errors_in_the_editor() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let main = "Object subclass: Main\n  class run => 1\n";
+    write_path_package(
+        temp.path(),
+        "json",
+        &[],
+        &[("parser.bt", "Object subclass: Parser\n")],
+    );
+    write_path_package(temp.path(), "app", &["json"], &[("main.bt", main)]);
+    let root = Utf8PathBuf::from_path_buf(temp.path().canonicalize().unwrap())
+        .unwrap()
+        .join("app");
+
+    let mut service = SimpleLanguageService::new();
+    service.set_root_qualifier_packages(vec![(
+        root.clone(),
+        beamtalk_core::semantic_analysis::known_qualifier_packages(Some("app"), ["json"]),
+    )]);
+    let file = root.join("src").join("main.bt");
+    service.update_file(file.clone(), main.to_string());
+    assert!(class_name_errors(&service, &file).is_empty());
+}

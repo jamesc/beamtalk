@@ -274,11 +274,33 @@ struct DepCompileClassInputs {
 fn dep_compile_class_inputs(
     source_files: &[Utf8PathBuf],
     source_root: Option<&Utf8Path>,
+    dep_root: &Utf8Path,
     dep_name: &str,
     prior_deps: &[ResolvedDependency],
 ) -> Result<DepCompileClassInputs> {
     let (own_class_module_index, class_superclass_index, mut own_class_infos, cached_asts) =
         crate::commands::build::build_class_module_index(source_files, source_root, dep_name)?;
+    // BT-5800 (ADR 0070 §3): this dependency's classes must not share a name
+    // with a class of the dependencies it compiles against, nor those with
+    // each other — at runtime one would silently replace the other. Files are
+    // shown as `<package>/<path in the package>`, as for any dependency class.
+    let prior_registry = crate::commands::build::dependency_registry_for(prior_deps);
+    let mut own_classes = crate::commands::build::clashing_project_classes(
+        source_files,
+        dep_root,
+        &own_class_module_index,
+        &prior_registry,
+    );
+    for (_, files) in &mut own_classes {
+        for file in files {
+            *file = format!("{dep_name}/{file}");
+        }
+    }
+    crate::commands::build::reject_package_class_clashes(
+        &own_classes,
+        prior_deps,
+        &prior_registry,
+    )?;
     // Cross-file trait provisions flattened into the infos this dep's own
     // compile and its dependents see (BT-3673), against its own protocols
     // first and then those of the dependencies it compiles against (BT-3678).
@@ -358,7 +380,13 @@ fn compile_dependency_with_context(
         own_class_infos,
         all_class_infos,
         cached_asts,
-    } = dep_compile_class_inputs(&source_files, source_root.as_deref(), dep_name, prior_deps)?;
+    } = dep_compile_class_inputs(
+        &source_files,
+        source_root.as_deref(),
+        dep_root,
+        dep_name,
+        prior_deps,
+    )?;
 
     // Build a compilation index that includes this dep's own classes plus
     // classes from the dependencies it compiles against, so cross-dependency
@@ -1476,6 +1504,7 @@ mod tests {
         } = dep_compile_class_inputs(
             &source_files,
             Some(source_root.as_path()),
+            &child_root,
             "dep_child",
             &[base_dep],
         )

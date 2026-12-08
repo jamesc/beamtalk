@@ -9,6 +9,8 @@ Implemented (2026-03-24). Supersedes [ADR 0031](0031-flat-namespace-for-v01.md) 
 
 **Note (2026-11-23, BT-5113):** this ADR was written when the REPL had `:load` and `:reload` commands. They no longer exist (`:load path` is a parse error). Today use `Workspace load: "path"` for one file (a directory raises `eisdir`), `ClassName reload` for one class, and `:sync` for the whole project. The decision text below is unchanged.
 
+**Note (2026-12-08, BT-5800):** amended in §3: a class-name clash anywhere in the resolved graph (two dependencies, a dependency and one of its own dependencies, or the project and a dependency) is an eager build error, replacing "lazy at use site". The owner decided this on 2026-12-08; the REPL and LSP report the same errors.
+
 **Note (2026-12-05, BT-5786):** amended in the dependency-resolution rules: a class the project defines may not share its name with a class any dependency exports. The build reports it as an error. The owner accepted the amendment on 2026-12-05; see "Project class vs. dependency class" below.
 
 ## Context
@@ -136,27 +138,29 @@ When `strict-deps = true`, referencing a transitive dependency's class is a comp
 
 ### 3. Collision Detection: Error, Not Shadowing
 
-If two dependencies export the same class name, the compiler emits an **error** — not a warning, not silent shadowing:
+If two packages in the resolved dependency graph define the same bare class name, the compiler emits an **error** — not a warning, not silent shadowing. **Amended 2026-12-08 (BT-5800, owner decision): the check is eager, whether or not any code names the class.** The earlier rule, "lazy at use site", is replaced by this one: *any two packages in the resolved graph that define the same bare class name is a build error, naming both packages and the declaring files.* It covers two dependencies, a dependency and one of its own dependencies, and (below) the project and a dependency.
 
 ```text
-error: Class name 'Parser' is exported by multiple dependencies
-  --> src/app.bt:5:12
-   |
-   = note: 'Parser' is defined in package 'json' (json@Parser)
-   = note: 'Parser' is defined in package 'xml' (xml@Parser)
-   = help: use qualified name: json@Parser or xml@Parser
+error: Class 'Parser' is defined by more than one package in the dependency graph:
+  'json' (json@Parser, declared in json/src/parser.bt);
+  'utils' (utils@Parser, via 'json', declared in utils/src/parser.bt)
+   = help: A running system has one class per name, so one 'Parser' would silently
+           replace the other, even where no code names it. Remove the
+           dependency on 'json', or ask the package author to rename the class.
 ```
 
-This applies only to classes that are actually **referenced** in the depending package. If `json` and `xml` both export `Parser` but your code never mentions `Parser`, there is no error. The collision is detected lazily at use site, not eagerly at dependency resolution.
+The reason is the runtime, not the reference. The runtime class registry is keyed by bare class name and the module loaded last wins, so `app → json → utils` with a `Parser` in both `json` and `utils` replaces one with the other *inside `json`* even when `app` never writes `Parser`. A lazy check cannot see that. The check runs wherever the graph is known: when a dependency is compiled against its own dependencies (`compile_dependency_at`), for the whole graph at the root build, and for a package's `test/` classes under `beamtalk test`. The language server and the REPL's `load_project` read the same graph from disk and report the same text (`beamtalk_core::semantic_analysis::check_package_class_names` is the one check; `docs/development/surface-parity.md` § Package class-name clashes lists the surfaces). All errors of the check (stdlib reservation and every clash) are collected before the build fails.
+
+The qualified form `json@Parser` still names a package's class explicitly, but it no longer lets two same-named classes coexist in one graph: a graph with such a pair does not build. The use-site check (`Class name 'Parser' is exported by multiple dependencies`, with its qualified-name suggestion) remains for a caller that holds only a dependency registry and not the graph.
 
 Stdlib class names (`Integer`, `String`, `Actor`, `Object`, `Value`, etc.) are reserved. A dependency that exports a class with a stdlib name triggers a compile error when depended upon — this extends the existing stdlib shadowing protection (ADR 0031, BT-738).
 
 **Project class vs. dependency class (BT-5786, amendment accepted by the owner on 2026-12-05).** A class the depending package defines itself must not share its name with a class any dependency (direct or transitive) exports. The runtime class registry is keyed by bare class name, so whichever module loads last would silently replace the other — for the project's code and for the dependency's own references alike. Like the stdlib reservation, this is checked **eagerly** at build time and is an error, whether or not the name is referenced: the clash exists as soon as both classes load.
 
 ```text
-error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)
+error: Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser, declared in json/src/parser.bt)
    = help: A running system has one class per name, so one 'Parser' would silently
-           replace the other. Rename the project's 'Parser', or remove the dependency on 'json'.
+           replace the other. Rename the 'Parser' in src/parser.bt, or remove the dependency on 'json'.
 ```
 
 ### 4. Qualified Names: `package@Class`
@@ -704,7 +708,7 @@ json = "1.0"
 
 - **"Where does this class come from?"** — without per-file imports, a reader must consult `beamtalk.toml` or the LSP to know which dependency provides a class. This is a real discoverability cost.
 - **No visibility control** — library authors cannot hide internal classes. Naming conventions are the only guardrail until the visibility follow-up (Section 9).
-- **Lazy collision detection** means you discover collisions when you use the name, not when you add the dependency. This could surprise users who add a dependency and find existing code breaks.
+- **Eager collision detection** (BT-5800) means adding a dependency whose class name matches one already in the graph fails the build at once, even if no code uses the name. This is the intent: the alternative was a silent runtime replacement. The cost is that a user cannot keep two same-named packages in one graph, qualified names or not.
 - **Git dependencies are brittle** — repositories can be deleted, force-pushed, or made private. The lockfile mitigates this but doesn't eliminate it. A registry is the long-term answer.
 - **No aliasing** — qualified names can be verbose for heavily-used collision cases. This is a known trade-off, deferring aliases until real usage patterns emerge.
 - **Dependency upgrades can break your code** — if a dependency adds a new class that collides with one of your class names, upgrading that dependency introduces a compile error. The fix (switching to a qualified name) may require changing your public API. This is more severe than a mere "discovery" issue — it's a breaking change imposed by a dependency update.

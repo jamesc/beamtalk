@@ -143,6 +143,16 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             &mut stdlib_shadow_diags,
         );
         all_diagnostics.extend(stdlib_shadow_diags);
+        // BT-5800 (ADR 0070 §3): the same package class-name errors
+        // `beamtalk build` reports, so `load_project` rejects what the build
+        // rejects. Whole-file compiles only, as the shadowing check above.
+        if let Some(path) = scope_path.as_deref() {
+            all_diagnostics.extend(crate::project_context::package_class_errors(
+                path,
+                batch.as_deref(),
+                &module,
+            ));
+        }
     }
 
     let error_diags = filter_error_diagnostics(&all_diagnostics);

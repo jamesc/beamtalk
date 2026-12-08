@@ -167,18 +167,7 @@ pub(crate) fn build_class_index(
     // so cross-package class references resolve during compilation.
     // Also build a DependencyRegistry for collision detection (Phase 3).
     // Track direct vs transitive dependencies for W0302 warnings.
-    let dep_infos: Vec<beamtalk_core::semantic_analysis::DepInfo> = dep_ctx
-        .resolved_deps
-        .iter()
-        .map(|dep| beamtalk_core::semantic_analysis::DepInfo {
-            name: dep.name.clone(),
-            class_module_index: dep.class_module_index.clone(),
-            is_direct: dep.is_direct,
-            via_chain: dep.via_chain.clone(),
-        })
-        .collect();
-    let dep_registry =
-        beamtalk_core::semantic_analysis::build_dependency_registry_with_graph(&dep_infos);
+    let dep_registry = dependency_registry_for(&dep_ctx.resolved_deps);
 
     // Collect dependency ClassInfo/ProtocolInfo/AliasInfo separately, then
     // merge with source-side infos via the collect_all_* helpers.
@@ -220,20 +209,18 @@ pub(crate) fn build_class_index(
     let own_class_count = source_class_infos.len();
     let mut all_class_infos = collect_all_class_infos(&[&source_class_infos, &dep_class_infos]);
 
-    // ADR 0070 Phase 3: Eagerly check stdlib reservation violations.
-    // Dependencies must not export classes with stdlib-reserved names.
+    // ADR 0070 Section 3 (BT-5800): every class-name clash in the resolved
+    // graph is an eager error — stdlib reservation, a project class named like
+    // a dependency's, and two packages of the graph defining one name — all
+    // collected before the build fails.
     if !dep_registry.is_empty() && !options.stdlib_mode {
-        check_stdlib_reservations(&dep_registry)?;
-        // BT-5786: nor with the project's own class names — at runtime one
-        // would silently replace the other.
-        if let Some(pkg) = pkg_manifest {
-            check_project_dependency_collisions(
-                env,
-                &pkg.name,
-                &project_class_module_index,
-                &dep_registry,
-            )?;
-        }
+        let own_classes = clashing_project_classes(
+            &env.source_files,
+            &env.project_root,
+            &project_class_module_index,
+            &dep_registry,
+        );
+        reject_package_class_clashes(&own_classes, &dep_ctx.resolved_deps, &dep_registry)?;
     }
 
     // Same-package cross-file protocol and type-alias
@@ -519,62 +506,142 @@ pub(crate) fn flatten_package_class_infos(
     );
 }
 
-/// Check that no dependency exports classes with stdlib-reserved names.
-fn check_stdlib_reservations(
-    dep_registry: &beamtalk_core::semantic_analysis::DependencyRegistry,
-) -> Result<()> {
-    let mut reservation_diags = Vec::new();
-    beamtalk_core::semantic_analysis::check_stdlib_reservation(
-        dep_registry,
-        &mut reservation_diags,
-    );
-    bail_on_package_errors(&reservation_diags)
+/// The [`DependencyRegistry`](beamtalk_core::semantic_analysis::DependencyRegistry)
+/// of `deps`' exported classes, with each one's transitivity metadata.
+pub(crate) fn dependency_registry_for(
+    deps: &[crate::commands::deps::path::ResolvedDependency],
+) -> beamtalk_core::semantic_analysis::DependencyRegistry {
+    let dep_infos: Vec<beamtalk_core::semantic_analysis::DepInfo> = deps
+        .iter()
+        .map(|dep| beamtalk_core::semantic_analysis::DepInfo {
+            name: dep.name.clone(),
+            class_module_index: dep.class_module_index.clone(),
+            is_direct: dep.is_direct,
+            via_chain: dep.via_chain.clone(),
+        })
+        .collect();
+    beamtalk_core::semantic_analysis::build_dependency_registry_with_graph(&dep_infos)
 }
 
-/// BT-5786: check that no project class shares its name with a dependency's
-/// class, naming the project file that declares it.
+/// BT-5800: the project's classes that share a name with a class the
+/// dependency graph defines, each with **every** project file that declares it.
 ///
-/// `project_class_module_index` maps each project class to the module of the
-/// file that declares it; the file is the source whose module name matches.
-fn check_project_dependency_collisions(
-    env: &BuildEnvironment,
-    pkg_name: &str,
-    project_class_module_index: &HashMap<String, String>,
+/// `project_class_module_index` holds one winning module per class (BT-3679), so
+/// the declaring files come from reading the project's files — done only for the
+/// names that clash, which keeps the common (no-clash) build to a set lookup.
+/// File names are shown relative to `project_root`.
+pub(crate) fn clashing_project_classes(
+    files: &[Utf8PathBuf],
+    project_root: &Utf8Path,
+    class_module_index: &HashMap<String, String>,
     dep_registry: &beamtalk_core::semantic_analysis::DependencyRegistry,
-) -> Result<()> {
-    let clashing: Vec<(&str, &str)> = project_class_module_index
-        .iter()
-        .filter(|(class_name, _)| dep_registry.lookup(class_name).is_some())
-        .map(|(class_name, module)| (class_name.as_str(), module.as_str()))
+) -> Vec<beamtalk_core::semantic_analysis::DeclaredClass> {
+    let clashing: HashSet<&str> = class_module_index
+        .keys()
+        .map(String::as_str)
+        .filter(|class_name| dep_registry.lookup(class_name).is_some())
         .collect();
     if clashing.is_empty() {
+        return Vec::new();
+    }
+    declaring_files(files, project_root, &clashing)
+}
+
+/// BT-5800: fails when a class declared in `files` — a package's `test/`
+/// sources, which `beamtalk test` compiles into the same node as the package
+/// and its dependencies — shares its name with a class the resolved
+/// dependencies `deps` define. The package's `src/` classes are checked by
+/// `build`.
+pub(crate) fn reject_test_class_clashes(
+    files: &[Utf8PathBuf],
+    project_root: &Utf8Path,
+    deps: &[crate::commands::deps::path::ResolvedDependency],
+) -> Result<()> {
+    let dep_registry = dependency_registry_for(deps);
+    if dep_registry.is_empty() {
         return Ok(());
     }
-    let file_of_module: HashMap<String, String> = env
-        .source_files
-        .iter()
-        .filter_map(|file| {
-            let module =
-                super::sources::package_module_name(file, env.source_root.as_deref(), pkg_name)
-                    .ok()?;
-            let shown = file.strip_prefix(&env.project_root).unwrap_or(file);
-            Some((module, shown.to_string()))
-        })
-        .collect();
-    let own_classes: Vec<(&str, &str)> = clashing
-        .into_iter()
-        .map(|(class_name, module)| {
-            let declared_in = file_of_module.get(module).map_or(module, String::as_str);
-            (class_name, declared_in)
-        })
-        .collect();
+    let dep_class_names: HashSet<&str> = dep_registry.all_class_names().into_iter().collect();
+    let own_classes = declaring_files(files, project_root, &dep_class_names);
+    reject_package_class_clashes(&own_classes, deps, &dep_registry)
+}
+
+/// Every file of `files` that declares one of the class names in `only`, as
+/// `(class name, files)` with files shown relative to `display_root` in path
+/// order. A file that cannot be read declares nothing.
+pub(crate) fn declaring_files(
+    files: &[Utf8PathBuf],
+    display_root: &Utf8Path,
+    only: &HashSet<&str>,
+) -> Vec<beamtalk_core::semantic_analysis::DeclaredClass> {
+    let mut sorted: Vec<&Utf8PathBuf> = files.iter().collect();
+    sorted.sort();
+    let mut declared: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for file in sorted {
+        let Ok(source) = fs::read_to_string(file) else {
+            continue;
+        };
+        let (module, _) = beamtalk_core::source_analysis::parse(
+            beamtalk_core::source_analysis::lex_with_eof(&source),
+        );
+        let shown = file.strip_prefix(display_root).unwrap_or(file).to_string();
+        for class in &module.classes {
+            if only.contains(class.name.name.as_str()) {
+                let files = declared.entry(class.name.name.to_string()).or_default();
+                if !files.contains(&shown) {
+                    files.push(shown.clone());
+                }
+            }
+        }
+    }
+    declared.into_iter().collect()
+}
+
+/// Fails with every package-level class-name error: stdlib reservation, a
+/// class of `own_classes` named like a dependency's, and two packages of the
+/// graph defining one name (BT-5800, ADR 0070 §3). Runs the one core check
+/// every surface shares, [`beamtalk_core::semantic_analysis::check_package_class_names`].
+///
+/// `deps` are the resolved dependencies `dep_registry` was built from; they
+/// name the file a dependency's class is declared in.
+pub(crate) fn reject_package_class_clashes(
+    own_classes: &[beamtalk_core::semantic_analysis::DeclaredClass],
+    deps: &[crate::commands::deps::path::ResolvedDependency],
+    dep_registry: &beamtalk_core::semantic_analysis::DependencyRegistry,
+) -> Result<()> {
+    let export_file = |export: &beamtalk_core::semantic_analysis::ClassExport, _: &str| {
+        dependency_export_file(deps, export)
+    };
     let mut diags = Vec::new();
-    beamtalk_core::semantic_analysis::check_project_dependency_collisions(
+    beamtalk_core::semantic_analysis::check_package_class_names(
         own_classes,
         dep_registry,
+        &export_file,
         &mut diags,
     );
     bail_on_package_errors(&diags)
+}
+
+/// The file of a dependency's source tree that compiles to `export`'s module,
+/// shown as `<package>/<path relative to the dependency root>`. `None` when the
+/// dependency is not among `deps` or no file derives that module.
+fn dependency_export_file(
+    deps: &[crate::commands::deps::path::ResolvedDependency],
+    export: &beamtalk_core::semantic_analysis::ClassExport,
+) -> Option<String> {
+    let dep = deps.iter().find(|dep| dep.name == export.package)?;
+    let src_dir = dep.root.join("src");
+    let source_root = src_dir.is_dir().then_some(src_dir);
+    let files = beamtalk_core::file_walker::collect_project_source_files(&dep.root).ok()?;
+    files.iter().find_map(|file| {
+        let module =
+            super::sources::package_module_name(file, source_root.as_deref(), &dep.name).ok()?;
+        (module == export.module_name).then(|| {
+            let relative = file.strip_prefix(&dep.root).unwrap_or(file);
+            format!("{}/{}", dep.name, relative)
+        })
+    })
 }
 
 /// Fail the build with every error-severity package-level diagnostic (no

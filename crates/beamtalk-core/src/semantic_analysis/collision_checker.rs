@@ -5,15 +5,15 @@
 //!
 //! **DDD Context:** Semantic Analysis
 //!
-//! Detects when two dependencies export the same class name and the
-//! depending package references that name without a package qualifier.
-//! Also enforces stdlib class name reservation for dependencies.
+//! Detects when two packages of the resolved dependency graph define the same
+//! class name, and enforces stdlib class name reservation for dependencies.
 //!
-//! Detection between dependencies is **lazy**: collisions are only reported
-//! at the use site, not eagerly when dependencies are loaded. If two packages
-//! both export `Parser` but the depending code never references `Parser`, no
-//! error is emitted. Two checks are eager: stdlib reservation, and a project
-//! class sharing its name with a dependency's class (BT-5786).
+//! Every clash is **eager** (BT-5800, amending ADR 0070 Section 3): the runtime
+//! class registry is keyed by bare class name, so any two packages defining one
+//! name is a silent replacement at runtime, whether or not code names it.
+//! [`check_package_class_names`] is the one entry point every surface calls.
+//! The use-site check ([`check_collision_at_use_sites`]) remains for callers
+//! that see only a dependency registry, where it adds the qualified-name hint.
 //!
 //! **References:**
 //! - `docs/ADR/0070-package-namespaces-and-dependencies.md` Section 3
@@ -347,45 +347,94 @@ pub fn check_stdlib_reservation(registry: &DependencyRegistry, diagnostics: &mut
     }
 }
 
-/// BT-5786: check that no project class shares its name with a class a
-/// dependency (direct or transitive) exports.
+/// A package's class, with every file that declares it (a class declared in
+/// several files of one package, BT-3679, names each).
+pub type DeclaredClass = (String, Vec<String>);
+
+/// Resolves the file a dependency's export of a class is declared in, for the
+/// message. `None` falls back to the export's module name.
+pub type ExportFileResolver<'a> = &'a dyn Fn(&ClassExport, &str) -> Option<String>;
+
+/// The first export of each package, ordered by package name: a package that
+/// exports one name from two of its own files is one package. The order is the
+/// packages', not the registry's, so every surface — whichever order it walks
+/// the dependency graph in — prints the same text (BT-5800).
+fn first_export_per_package(exports: &[ClassExport]) -> Vec<&ClassExport> {
+    let mut packages: Vec<&ClassExport> = Vec::new();
+    for export in exports {
+        if !packages.iter().any(|p| p.package == export.package) {
+            packages.push(export);
+        }
+    }
+    packages.sort_by(|a, b| a.package.cmp(&b.package));
+    packages
+}
+
+/// `'pkg' (pkg@Class, via 'a' -> 'b', declared in <file>)`'s inner part.
+fn describe_export(export: &ClassExport, class_name: &str, file: Option<&str>) -> String {
+    let package = &export.package;
+    let mut parts = vec![format!("{package}@{class_name}")];
+    if !export.via_chain.is_empty() {
+        parts.push(format!("via '{}'", export.via_chain.join("' -> '")));
+    }
+    parts.push(format!(
+        "declared in {}",
+        file.unwrap_or(export.module_name.as_str())
+    ));
+    parts.join(", ")
+}
+
+/// BT-5800: the one class-name check over a resolved package graph (ADR 0070
+/// Section 3), shared by every surface — `build`/`check`/`test`, a dependency's
+/// own compile, REPL `load_project` and LSP diagnostics — so each reports the
+/// same errors with the same text. It collects, before the caller fails:
+///
+/// 1. stdlib reservation ([`check_stdlib_reservation`]);
+/// 2. a class of `own_classes` sharing its name with a class a dependency
+///    (direct or transitive) exports;
+/// 3. a class name defined by two or more dependencies in the graph —
+///    including a dependency and one of its own dependencies — whether or not
+///    any code names it.
 ///
 /// The runtime class registry is keyed by bare class name and the module
-/// loaded last wins ([`shadowed_class_names`]), so such a pair would let one
-/// package's class silently replace the other's — for the project's own code
-/// and the dependency's alike. Like [`check_stdlib_reservation`], this is
-/// checked eagerly: the clash exists as soon as both classes load, whether or
-/// not any code names the class.
-///
-/// `own_classes` lists each project class with the file that declares it (as
-/// it should appear in the message). Diagnostics carry a synthetic span
-/// (0, 0): the clash is between two packages, not at a point in one file.
+/// loaded last wins ([`shadowed_class_names`]), so each of 2 and 3 is a silent
+/// replacement at runtime. `own_classes` pairs each class with **every** file
+/// that declares it, as it should appear in the message; `export_file` names
+/// the file a dependency's export is declared in. Diagnostics carry a synthetic
+/// span (0, 0): the clash is between packages, not at a point in one file.
 ///
 /// **References:** ADR 0070 Section 3
-pub fn check_project_dependency_collisions<'a>(
-    own_classes: impl IntoIterator<Item = (&'a str, &'a str)>,
+pub fn check_package_class_names(
+    own_classes: &[DeclaredClass],
     registry: &DependencyRegistry,
+    export_file: ExportFileResolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let mut own_classes: Vec<(&str, &str)> = own_classes.into_iter().collect();
+    check_stdlib_reservation(registry, diagnostics);
+    check_project_dependency_collisions(own_classes, registry, export_file, diagnostics);
+    check_dependency_collisions(registry, export_file, diagnostics);
+}
+
+/// BT-5786: check that no project class shares its name with a class a
+/// dependency (direct or transitive) exports. Part of
+/// [`check_package_class_names`].
+pub fn check_project_dependency_collisions(
+    own_classes: &[DeclaredClass],
+    registry: &DependencyRegistry,
+    export_file: ExportFileResolver<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut own_classes: Vec<&DeclaredClass> = own_classes.iter().collect();
     own_classes.sort_unstable();
-    for (class_name, declared_in) in own_classes {
+    for (class_name, files) in own_classes {
         let Some(exports) = registry.lookup(class_name) else {
             continue;
         };
-        let mut packages: Vec<&ClassExport> = Vec::new();
-        for export in exports {
-            if !packages.iter().any(|p| p.package == export.package) {
-                packages.push(export);
-            }
-        }
-        for export in packages {
+        let declared_in = files.join(" and ");
+        for export in first_export_per_package(exports) {
             let package = export.package.as_str();
-            let via = if export.via_chain.is_empty() {
-                String::new()
-            } else {
-                format!(", via '{}'", export.via_chain.join("' -> '"))
-            };
+            let file = export_file(export, class_name);
+            let detail = describe_export(export, class_name, file.as_deref());
             // A transitive dependency is not in the project's manifest: the
             // dependency to remove is the direct one that brings it in.
             let removable = export.via_chain.first().map_or(package, String::as_str);
@@ -393,17 +442,81 @@ pub fn check_project_dependency_collisions<'a>(
                 Diagnostic::error(
                     format!(
                         "Class '{class_name}' in {declared_in} is also defined by \
-                         dependency '{package}' ({package}@{class_name}{via})"
+                         dependency '{package}' ({detail})"
                     ),
                     Span::new(0, 0),
                 )
                 .with_hint(format!(
                     "A running system has one class per name, so one '{class_name}' \
-                     would silently replace the other. Rename the project's \
-                     '{class_name}', or remove the dependency on '{removable}'."
+                     would silently replace the other. Rename the '{class_name}' in \
+                     {declared_in}, or remove the dependency on '{removable}'."
                 )),
             );
         }
+    }
+}
+
+/// BT-5800: check that no two packages of the resolved dependency graph define
+/// the same class name (ADR 0070 Section 3, amended). One error per class name,
+/// naming every package and declaring file. Stdlib-reserved names are left to
+/// [`check_stdlib_reservation`]. Part of [`check_package_class_names`].
+pub fn check_dependency_collisions(
+    registry: &DependencyRegistry,
+    export_file: ExportFileResolver<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for class_name in registry.all_class_names() {
+        if ClassHierarchy::is_runtime_protected_class(class_name) {
+            continue;
+        }
+        let Some(exports) = registry.lookup(class_name) else {
+            continue;
+        };
+        let packages = first_export_per_package(exports);
+        if packages.len() < 2 {
+            continue;
+        }
+        let described: Vec<String> = packages
+            .iter()
+            .map(|export| {
+                let file = export_file(export, class_name);
+                format!(
+                    "'{}' ({})",
+                    export.package,
+                    describe_export(export, class_name, file.as_deref())
+                )
+            })
+            .collect();
+        // Removing one dependency is the way out; for a transitive one that is
+        // the direct dependency bringing it in.
+        let mut removable: Vec<String> = packages
+            .iter()
+            .map(|export| format!("'{}'", export.via_chain.first().unwrap_or(&export.package)))
+            .collect();
+        removable.dedup();
+        diagnostics.push(
+            Diagnostic::error(
+                format!(
+                    "Class '{class_name}' is defined by more than one package in the \
+                     dependency graph: {}",
+                    described.join("; ")
+                ),
+                Span::new(0, 0),
+            )
+            .with_hint(format!(
+                "A running system has one class per name, so one '{class_name}' \
+                 would silently replace the other, even where no code names it. \
+                 {}, or ask the package author to rename the class.",
+                if let [only] = removable.as_slice() {
+                    format!("Remove the dependency on {only}")
+                } else {
+                    format!(
+                        "Remove one of the dependencies ({})",
+                        removable.join(" or ")
+                    )
+                }
+            )),
+        );
     }
 }
 
@@ -712,16 +825,40 @@ mod tests {
 
     // ── check_project_dependency_collisions (BT-5786) ─────────────────────
 
-    fn project_collisions(own: &[(&str, &str)], registry: &DependencyRegistry) -> Vec<Diagnostic> {
+    fn own(classes: &[(&str, &[&str])]) -> Vec<DeclaredClass> {
+        classes
+            .iter()
+            .map(|(name, files)| {
+                (
+                    (*name).to_string(),
+                    files.iter().map(|f| (*f).to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn project_collisions(
+        own_classes: &[(&str, &[&str])],
+        registry: &DependencyRegistry,
+    ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
-        check_project_dependency_collisions(own.iter().copied(), registry, &mut diagnostics);
+        check_project_dependency_collisions(
+            &own(own_classes),
+            registry,
+            &|_, _| None,
+            &mut diagnostics,
+        );
         diagnostics
+    }
+
+    fn messages(diagnostics: &[Diagnostic]) -> Vec<&str> {
+        diagnostics.iter().map(|d| d.message.as_str()).collect()
     }
 
     #[test]
     fn project_class_named_like_a_direct_dependency_class_is_an_error() {
         let registry = make_registry(&[("Parser", "json", "bt@json@parser")]);
-        let diagnostics = project_collisions(&[("Parser", "src/parser.bt")], &registry);
+        let diagnostics = project_collisions(&[("Parser", &["src/parser.bt"])], &registry);
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics[0].severity,
@@ -729,7 +866,8 @@ mod tests {
         );
         assert_eq!(
             diagnostics[0].message,
-            "Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)"
+            "Class 'Parser' in src/parser.bt is also defined by dependency 'json' \
+             (json@Parser, declared in bt@json@parser)"
         );
         assert!(
             diagnostics[0]
@@ -744,7 +882,7 @@ mod tests {
     #[test]
     fn project_class_with_a_unique_name_is_not_an_error() {
         let registry = make_registry(&[("Parser", "json", "bt@json@parser")]);
-        assert!(project_collisions(&[("Lexer", "src/lexer.bt")], &registry).is_empty());
+        assert!(project_collisions(&[("Lexer", &["src/lexer.bt"])], &registry).is_empty());
     }
 
     #[test]
@@ -756,14 +894,30 @@ mod tests {
             ("Parser", "json", "bt@json@sub@parser"),
             ("Parser", "xml", "bt@xml@parser"),
         ]);
-        let diagnostics = project_collisions(&[("Parser", "src/parser.bt")], &registry);
-        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        let diagnostics = project_collisions(&[("Parser", &["src/parser.bt"])], &registry);
         assert_eq!(
-            messages,
+            messages(&diagnostics),
             [
-                "Class 'Parser' in src/parser.bt is also defined by dependency 'json' (json@Parser)",
-                "Class 'Parser' in src/parser.bt is also defined by dependency 'xml' (xml@Parser)",
+                "Class 'Parser' in src/parser.bt is also defined by dependency 'json' \
+                 (json@Parser, declared in bt@json@parser)",
+                "Class 'Parser' in src/parser.bt is also defined by dependency 'xml' \
+                 (xml@Parser, declared in bt@xml@parser)",
             ]
+        );
+    }
+
+    /// BT-5800 point 4: a project class declared in several files names each.
+    #[test]
+    fn project_class_declared_in_several_files_names_every_file() {
+        let registry = make_registry(&[("Parser", "json", "bt@json@parser")]);
+        let diagnostics = project_collisions(&[("Parser", &["src/a.bt", "src/b.bt"])], &registry);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0]
+                .message
+                .starts_with("Class 'Parser' in src/a.bt and src/b.bt is also defined"),
+            "{}",
+            diagnostics[0].message
         );
     }
 
@@ -778,12 +932,12 @@ mod tests {
             is_direct: false,
             via_chain: vec!["json".to_string()],
         }]);
-        let diagnostics = project_collisions(&[("Parser", "src/parser.bt")], &registry);
+        let diagnostics = project_collisions(&[("Parser", &["src/parser.bt"])], &registry);
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics[0].message,
             "Class 'Parser' in src/parser.bt is also defined by dependency 'utils' \
-             (utils@Parser, via 'json')"
+             (utils@Parser, via 'json', declared in bt@utils@parser)"
         );
         // `utils` is not in the project's manifest; `json` is what to remove.
         assert!(
@@ -803,11 +957,154 @@ mod tests {
             ("Zeta", "json", "bt@json@zeta"),
         ]);
         let diagnostics = project_collisions(
-            &[("Zeta", "src/zeta.bt"), ("Alpha", "src/alpha.bt")],
+            &[("Zeta", &["src/zeta.bt"]), ("Alpha", &["src/alpha.bt"])],
             &registry,
         );
         assert!(diagnostics[0].message.starts_with("Class 'Alpha'"));
         assert!(diagnostics[1].message.starts_with("Class 'Zeta'"));
+    }
+
+    // ── check_dependency_collisions (BT-5800) ─────────────────────────────
+
+    fn dependency_collisions(registry: &DependencyRegistry) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        check_dependency_collisions(registry, &|_, _| None, &mut diagnostics);
+        diagnostics
+    }
+
+    /// BT-5800 point 1: two dependencies defining one class name are an error
+    /// even though no code names the class (it was lazy, ADR 0070 §3).
+    #[test]
+    fn two_dependencies_defining_one_class_name_is_an_eager_error() {
+        let registry = make_registry(&[
+            ("Parser", "json", "bt@json@parser"),
+            ("Parser", "utils", "bt@utils@parser"),
+        ]);
+        let diagnostics = dependency_collisions(&registry);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].severity,
+            crate::source_analysis::Severity::Error
+        );
+        assert_eq!(
+            diagnostics[0].message,
+            "Class 'Parser' is defined by more than one package in the dependency \
+             graph: 'json' (json@Parser, declared in bt@json@parser); \
+             'utils' (utils@Parser, declared in bt@utils@parser)"
+        );
+    }
+
+    #[test]
+    fn dependency_clash_names_the_declaring_files_the_resolver_gives() {
+        let registry = make_registry(&[
+            ("Parser", "json", "bt@json@parser"),
+            ("Parser", "utils", "bt@utils@parser"),
+        ]);
+        let mut diagnostics = Vec::new();
+        check_dependency_collisions(
+            &registry,
+            &|export, _| Some(format!("{}/src/parser.bt", export.package)),
+            &mut diagnostics,
+        );
+        assert!(
+            diagnostics[0]
+                .message
+                .contains("declared in json/src/parser.bt")
+                && diagnostics[0]
+                    .message
+                    .contains("declared in utils/src/parser.bt"),
+            "{}",
+            diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn dependency_clash_through_a_transitive_dependency_names_the_chain() {
+        let registry = build_dependency_registry_with_graph(&[
+            DepInfo {
+                name: "json".to_string(),
+                class_module_index: HashMap::from([(
+                    "Parser".to_string(),
+                    "bt@json@parser".to_string(),
+                )]),
+                is_direct: true,
+                via_chain: Vec::new(),
+            },
+            DepInfo {
+                name: "utils".to_string(),
+                class_module_index: HashMap::from([(
+                    "Parser".to_string(),
+                    "bt@utils@parser".to_string(),
+                )]),
+                is_direct: false,
+                via_chain: vec!["json".to_string()],
+            },
+        ]);
+        let diagnostics = dependency_collisions(&registry);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0].message.contains("via 'json'"),
+            "{}",
+            diagnostics[0].message
+        );
+    }
+
+    #[test]
+    fn one_package_exporting_a_name_twice_is_not_a_dependency_clash() {
+        let registry = make_registry(&[
+            ("Parser", "json", "bt@json@parser"),
+            ("Parser", "json", "bt@json@sub@parser"),
+        ]);
+        assert!(dependency_collisions(&registry).is_empty());
+    }
+
+    #[test]
+    fn dependency_clash_leaves_a_reserved_stdlib_name_to_the_reservation_check() {
+        let registry = make_registry(&[
+            ("String", "pkg_a", "bt@pkg_a@string"),
+            ("String", "pkg_b", "bt@pkg_b@string"),
+        ]);
+        assert!(dependency_collisions(&registry).is_empty());
+    }
+
+    // ── check_package_class_names (BT-5800 point 3) ───────────────────────
+
+    /// A stdlib-reservation error no longer hides a clash: both are collected.
+    #[test]
+    fn package_class_names_collects_reservation_and_clash_errors_together() {
+        let registry = make_registry(&[
+            ("Integer", "math_ext", "bt@math_ext@integer"),
+            ("Parser", "json", "bt@json@parser"),
+            ("Parser", "utils", "bt@utils@parser"),
+        ]);
+        let mut diagnostics = Vec::new();
+        check_package_class_names(
+            &own(&[("Parser", &["src/parser.bt"])]),
+            &registry,
+            &|_, _| None,
+            &mut diagnostics,
+        );
+        let messages = messages(&diagnostics);
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("conflicts with a stdlib class name")),
+            "{messages:?}"
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m.starts_with("Class 'Parser' in src/parser.bt is also defined"))
+                .count(),
+            2,
+            "{messages:?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.starts_with("Class 'Parser' is defined by more than one package")),
+            "{messages:?}"
+        );
     }
 
     // ── build_dependency_registry ─────────────────────────────────────────

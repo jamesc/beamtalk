@@ -1135,6 +1135,7 @@ impl LanguageService for SimpleLanguageService {
                 if self.project_index.is_stdlib_file(file) {
                     options.stdlib_mode = true;
                 }
+                let options_stdlib_mode = options.stdlib_mode;
                 // After a full-coverage workspace preload the
                 // ProjectIndex holds every project file's classes, so the
                 // injected knowledge is project-complete.
@@ -1240,6 +1241,23 @@ impl LanguageService for SimpleLanguageService {
                             )),
                         );
                     }
+                }
+                // BT-5800 (ADR 0070 §3): the package class-name errors
+                // `beamtalk build` reports — stdlib reservation, a class named
+                // like a dependency's, two dependencies defining one name.
+                // Dependency checkouts and stdlib sources are not the
+                // project's own classes.
+                if !options_stdlib_mode
+                    && !project_index::is_dependency_checkout_file(file)
+                    && let Some((root, _)) =
+                        project_index::most_specific_root(&self.root_qualifier_packages, file)
+                {
+                    diags.extend(beamtalk_project::package_class_names::diagnostics_for_file(
+                        root,
+                        file,
+                        &data.module,
+                        None,
+                    ));
                 }
                 diags
             })
