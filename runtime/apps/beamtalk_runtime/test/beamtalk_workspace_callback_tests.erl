@@ -38,6 +38,7 @@ wrapper fails the test.
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
+    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -57,6 +58,7 @@ emit_remove_class_change_entry(A, B, C, D) ->
 report_late_hot_reload_failure(A, B, C) -> {echo, report_late_hot_reload_failure, [A, B, C]}.
 with_class_edit_lock(C, F) -> {echo, with_class_edit_lock, [C, F()]}.
 with_free_class_edit_lock(C, F) -> {echo, with_free_class_edit_lock, [C, F()]}.
+with_free_class_edit_lock(C, S, F) -> {echo, with_free_class_edit_lock, [C, S, F()]}.
 with_discovered_classes_edit_lock(D, F) ->
     {Cs, Payload} = D(),
     {echo, with_discovered_classes_edit_lock, [Cs, F(Payload)]}.
@@ -154,6 +156,24 @@ with_free_class_edit_lock_forwards_to_registered_module_test() ->
         ?assertEqual(
             {echo, with_free_class_edit_lock, [['Foo'], ran]},
             beamtalk_workspace_callback:with_free_class_edit_lock(['Foo'], fun() -> ran end)
+        )
+    end).
+
+%% BT-5858: the shared-mode variant runs the fun with no workspace and
+%% forwards otherwise.
+with_free_class_edit_lock_shared_runs_fun_without_workspace_test() ->
+    ok = beamtalk_workspace_callback:unregister(),
+    ?assertEqual(
+        ran,
+        beamtalk_workspace_callback:with_free_class_edit_lock(['Foo'], ['Bar'], fun() -> ran end)
+    ).
+
+with_free_class_edit_lock_shared_forwards_to_registered_module_test() ->
+    with_registration(fun() ->
+        ok = beamtalk_workspace_callback:register(?MODULE),
+        ?assertEqual(
+            {echo, with_free_class_edit_lock, [['Foo'], ['Bar'], ran]},
+            beamtalk_workspace_callback:with_free_class_edit_lock(['Foo'], ['Bar'], fun() -> ran end)
         )
     end).
 

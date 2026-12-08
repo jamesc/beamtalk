@@ -73,6 +73,7 @@ overlap one still in flight (the holder's release just logs).
     with_classes/2,
     with_available/2,
     with_free/2,
+    with_free/3,
     with_discovered/2,
     with_discovered_payload/2,
     held/0,
@@ -82,10 +83,13 @@ overlap one still in flight (the holder's release just logs).
 
 %% Per class: the holder, its monitor, how many times it re-entered, and
 %% the waiters in arrival order.
+%% `holder` is the exclusive holder (`undefined` while only shared holders
+%% remain), `readers` the shared holders: pid => {monitor, re-entry depth}.
 -record(lock, {
-    holder :: pid(),
-    mon :: reference(),
+    holder :: pid() | undefined,
+    mon :: reference() | undefined,
     depth = 1 :: pos_integer(),
+    readers = #{} :: #{pid() => {reference(), pos_integer()}},
     waiters = queue:new() :: queue:queue({gen_server:from(), pid()})
 }).
 
@@ -133,7 +137,7 @@ with_available(ClassNames, Fun) ->
         undefined ->
             Fun();
         _ ->
-            Tried = try_acquire_all(Early, []),
+            Tried = [K || {K, exclusive} <- try_acquire_all([{K, exclusive} || K <- Early], [])],
             mark_held(Tried),
             try
                 run_holding(Late, Fun)
@@ -153,17 +157,43 @@ BT-5844).
 """.
 -spec with_free([binary() | atom() | string()], fun(() -> T)) -> T.
 with_free(ClassNames, Fun) ->
-    Missing = [K || K <- keys(ClassNames), not lists:member(K, held())],
+    with_free(ClassNames, [], Fun).
+
+-doc """
+`with_free/2` that also takes `SharedNames` in shared mode (BT-5858). Any
+number of processes hold one key shared at once; a shared key and an
+exclusive hold of the same key (another process's edit, rename or removal)
+refuse each other. A `ClassBuilder` registration takes its own class
+exclusively and its superclass shared: two subclasses of one superclass
+register side by side, while a rename or removal of the superclass (which
+holds its key exclusively) still runs wholly before or after the registration.
+A key named in both lists is taken exclusively. A key the caller already holds
+exclusively is kept (it covers a shared request).
+""".
+-spec with_free(
+    [binary() | atom() | string()], [binary() | atom() | string()], fun(() -> T)
+) -> T.
+with_free(ClassNames, SharedNames, Fun) ->
+    Held = held(),
+    Exclusive = [K || K <- keys(ClassNames), not lists:member(K, Held)],
+    Shared = [
+        K
+     || K <- keys(SharedNames), not lists:member(K, Held), not lists:member(K, Exclusive)
+    ],
+    Wanted = lists:sort(
+        [{K, exclusive} || K <- Exclusive] ++ [{K, shared} || K <- Shared]
+    ),
     case whereis(?MODULE) of
         undefined ->
             Fun();
         _ ->
-            Tried = try_acquire_all(lists:sort(Missing), []),
-            mark_held(Tried),
+            Tried = try_acquire_all(Wanted, []),
+            ExclusiveTaken = [K || {K, exclusive} <- Tried],
+            mark_held(ExclusiveTaken),
             try
                 Fun()
             after
-                unmark_held(Tried),
+                unmark_held(ExclusiveTaken),
                 lists:foreach(fun release/1, Tried)
             end
     end.
@@ -238,8 +268,13 @@ handle_call({acquire, Key}, {Pid, _} = From, Locks) ->
             {reply, ok, Locks#{Key => new_lock(Pid)}};
         {ok, #lock{holder = Pid, depth = D} = L} ->
             {reply, ok, Locks#{Key := L#lock{depth = D + 1}}};
-        {ok, #lock{waiters = W} = L} ->
-            {noreply, Locks#{Key := L#lock{waiters = queue:in({From, Pid}, W)}}}
+        {ok, #lock{holder = undefined} = L} ->
+            case readers_only(L, Pid) of
+                true -> {reply, ok, Locks#{Key := grant(Pid, L)}};
+                false -> {noreply, queue_waiter(Key, From, Pid, L, Locks)}
+            end;
+        {ok, L} ->
+            {noreply, queue_waiter(Key, From, Pid, L, Locks)}
     end;
 handle_call({try_acquire, Key}, {Pid, _}, Locks) ->
     case maps:find(Key, Locks) of
@@ -247,6 +282,20 @@ handle_call({try_acquire, Key}, {Pid, _}, Locks) ->
             {reply, ok, Locks#{Key => new_lock(Pid)}};
         {ok, #lock{holder = Pid, depth = D} = L} ->
             {reply, ok, Locks#{Key := L#lock{depth = D + 1}}};
+        {ok, #lock{holder = undefined} = L} ->
+            case readers_only(L, Pid) of
+                true -> {reply, ok, Locks#{Key := grant(Pid, L)}};
+                false -> {reply, busy, Locks}
+            end;
+        {ok, _Held} ->
+            {reply, busy, Locks}
+    end;
+handle_call({try_acquire_shared, Key}, {Pid, _}, Locks) ->
+    case maps:find(Key, Locks) of
+        error ->
+            {reply, ok, Locks#{Key => add_reader(Pid, #lock{holder = undefined})}};
+        {ok, #lock{holder = Holder} = L} when Holder =:= undefined; Holder =:= Pid ->
+            {reply, ok, Locks#{Key := add_reader(Pid, L)}};
         {ok, _Held} ->
             {reply, busy, Locks}
     end;
@@ -254,9 +303,22 @@ handle_call({release, Key}, {Pid, _}, Locks) ->
     case maps:find(Key, Locks) of
         {ok, #lock{holder = Pid, depth = D} = L} when D > 1 ->
             {reply, ok, Locks#{Key := L#lock{depth = D - 1}}};
-        {ok, #lock{holder = Pid, mon = Mon, waiters = W}} ->
+        {ok, #lock{holder = Pid, mon = Mon} = L} ->
             erlang:demonitor(Mon, [flush]),
-            {reply, ok, hand_over(Key, W, Locks)};
+            {reply, ok, settle(Key, L#lock{holder = undefined, mon = undefined, depth = 1}, Locks)};
+        _ ->
+            {reply, {error, not_held}, Locks}
+    end;
+handle_call({release_shared, Key}, {Pid, _}, Locks) ->
+    case maps:find(Key, Locks) of
+        {ok, #lock{readers = #{Pid := {Mon, D}} = Readers} = L} ->
+            case D > 1 of
+                true ->
+                    {reply, ok, Locks#{Key := L#lock{readers = Readers#{Pid := {Mon, D - 1}}}}};
+                false ->
+                    erlang:demonitor(Mon, [flush]),
+                    {reply, ok, settle(Key, L#lock{readers = maps:remove(Pid, Readers)}, Locks)}
+            end;
         _ ->
             {reply, {error, not_held}, Locks}
     end;
@@ -270,11 +332,13 @@ handle_cast(_Msg, Locks) ->
 -spec handle_info(term(), map()) -> {noreply, map()}.
 handle_info({'DOWN', Mon, process, _Pid, _}, Locks) ->
     %% A holder died: hand its lock on. A dead waiter is skipped when its
-    %% turn comes (`hand_over/3`).
-    case [K || K := #lock{mon = M} <- Locks, M =:= Mon] of
-        [Key] ->
-            #lock{waiters = W} = maps:get(Key, Locks),
-            {noreply, hand_over(Key, W, Locks)};
+    %% turn comes (`settle/3`).
+    case [{K, L} || K := #lock{} = L <- Locks, owns_monitor(L, Mon)] of
+        [{Key, #lock{mon = Mon} = L}] ->
+            {noreply, settle(Key, L#lock{holder = undefined, mon = undefined, depth = 1}, Locks)};
+        [{Key, #lock{readers = Readers} = L}] ->
+            Rest = maps:filter(fun(_, {M, _}) -> M =/= Mon end, Readers),
+            {noreply, settle(Key, L#lock{readers = Rest}, Locks)};
         [] ->
             {noreply, Locks}
     end;
@@ -361,15 +425,21 @@ key(Name) when is_atom(Name) -> atom_to_binary(Name, utf8);
 key(Name) when is_binary(Name) -> Name;
 key(Name) when is_list(Name) -> unicode:characters_to_binary(Name).
 
-%% Take each of `Keys` only if it is free now; on the first busy one release
-%% what was taken and raise.
--spec try_acquire_all([binary()], [binary()]) -> [binary()].
+%% Take each of `Wanted` (`{Key, exclusive | shared}`, sorted) only if it is
+%% free now; on the first busy one release what was taken and raise.
+-spec try_acquire_all([{binary(), exclusive | shared}], [{binary(), exclusive | shared}]) ->
+    [{binary(), exclusive | shared}].
 try_acquire_all([], Taken) ->
     Taken;
-try_acquire_all([Key | Rest], Taken) ->
-    case gen_server:call(?MODULE, {try_acquire, Key}, infinity) of
+try_acquire_all([{Key, Mode} = Want | Rest], Taken) ->
+    Request =
+        case Mode of
+            exclusive -> try_acquire;
+            shared -> try_acquire_shared
+        end,
+    case gen_server:call(?MODULE, {Request, Key}, infinity) of
         ok ->
-            try_acquire_all(Rest, [Key | Taken]);
+            try_acquire_all(Rest, [Want | Taken]);
         busy ->
             lists:foreach(fun release/1, Taken),
             erlang:error({class_lock_busy, Key})
@@ -387,10 +457,18 @@ acquire_all([Key | Rest], Taken) ->
             erlang:raise(Class, Reason, Stack)
     end.
 
--spec release(binary()) -> ok.
+-spec release(binary() | {binary(), exclusive | shared}) -> ok.
+release({Key, shared}) ->
+    release_request(release_shared, Key);
+release({Key, exclusive}) ->
+    release(Key);
 release(Key) ->
+    release_request(release, Key).
+
+-spec release_request(release | release_shared, binary()) -> ok.
+release_request(Request, Key) ->
     try
-        _ = gen_server:call(?MODULE, {release, Key}, infinity),
+        _ = gen_server:call(?MODULE, {Request, Key}, infinity),
         ok
     catch
         exit:Reason ->
@@ -403,19 +481,52 @@ release(Key) ->
 new_lock(Pid) ->
     #lock{holder = Pid, mon = erlang:monitor(process, Pid)}.
 
-%% Give `Key` to the first live waiter in `W`, or free it.
--spec hand_over(binary(), queue:queue(), map()) -> map().
-hand_over(Key, W, Locks) ->
+-spec add_reader(pid(), #lock{}) -> #lock{}.
+add_reader(Pid, #lock{readers = Readers} = L) ->
+    case Readers of
+        #{Pid := {Mon, D}} -> L#lock{readers = Readers#{Pid := {Mon, D + 1}}};
+        _ -> L#lock{readers = Readers#{Pid => {erlang:monitor(process, Pid), 1}}}
+    end.
+
+%% True when no process other than `Pid` holds `L` shared.
+-spec readers_only(#lock{}, pid()) -> boolean().
+readers_only(#lock{readers = Readers}, Pid) ->
+    maps:keys(Readers) -- [Pid] =:= [].
+
+-spec grant(pid(), #lock{}) -> #lock{}.
+grant(Pid, L) ->
+    L#lock{holder = Pid, mon = erlang:monitor(process, Pid), depth = 1}.
+
+-spec queue_waiter(binary(), gen_server:from(), pid(), #lock{}, map()) -> map().
+queue_waiter(Key, From, Pid, #lock{waiters = W} = L, Locks) ->
+    Locks#{Key := L#lock{waiters = queue:in({From, Pid}, W)}}.
+
+-spec owns_monitor(#lock{}, reference()) -> boolean().
+owns_monitor(#lock{mon = Mon}, Mon) ->
+    true;
+owns_monitor(#lock{readers = Readers}, Mon) ->
+    lists:any(fun({M, _}) -> M =:= Mon end, maps:values(Readers)).
+
+%% `L` has no exclusive holder: give it to the first live waiter once no other
+%% process holds it shared, or free the key when nothing holds or waits.
+-spec settle(binary(), #lock{}, map()) -> map().
+settle(Key, #lock{holder = undefined, waiters = W, readers = Readers} = L, Locks) ->
     case queue:out(W) of
-        {empty, _} ->
+        {empty, _} when map_size(Readers) =:= 0 ->
             maps:remove(Key, Locks);
+        {empty, _} ->
+            Locks#{Key := L};
         {{value, {From, Pid}}, Rest} ->
             case is_process_alive(Pid) of
-                true ->
-                    gen_server:reply(From, ok),
-                    L = new_lock(Pid),
-                    Locks#{Key => L#lock{waiters = Rest}};
                 false ->
-                    hand_over(Key, Rest, Locks)
+                    settle(Key, L#lock{waiters = Rest}, Locks);
+                true ->
+                    case readers_only(L, Pid) of
+                        true ->
+                            gen_server:reply(From, ok),
+                            Locks#{Key => (grant(Pid, L))#lock{waiters = Rest}};
+                        false ->
+                            Locks#{Key => L}
+                    end
             end
     end.

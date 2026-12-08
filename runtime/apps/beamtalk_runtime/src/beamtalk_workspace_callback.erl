@@ -48,6 +48,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
+    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -83,6 +84,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
 -callback with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
+-callback with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
 -callback with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)
 ) -> T.
@@ -233,6 +235,23 @@ runs.
 with_free_class_edit_lock(ClassNames, Fun) when is_list(ClassNames) ->
     case registered_module() of
         {ok, Module} -> Module:with_free_class_edit_lock(ClassNames, Fun);
+        none -> Fun()
+    end.
+
+-doc """
+`with_free_class_edit_lock/2` that also holds `SharedClassNames` in shared mode
+(BT-5858): any number of such holders share a class, while an edit, rename or
+removal of it (which hold it exclusively) refuses them and is refused by them.
+A `ClassBuilder` registration holds its superclass this way, so two subclasses
+of one superclass register side by side. With no workspace registered `Fun`
+just runs.
+""".
+-spec with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
+with_free_class_edit_lock(ClassNames, SharedClassNames, Fun) when
+    is_list(ClassNames), is_list(SharedClassNames)
+->
+    case registered_module() of
+        {ok, Module} -> Module:with_free_class_edit_lock(ClassNames, SharedClassNames, Fun);
         none -> Fun()
     end.
 

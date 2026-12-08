@@ -33,7 +33,7 @@ Tests:
 -include("beamtalk.hrl").
 
 %% Stub workspace callback (BT-5850).
--export([with_free_class_edit_lock/2]).
+-export([with_free_class_edit_lock/2, with_free_class_edit_lock/3]).
 
 %%====================================================================
 %% Setup / Teardown
@@ -964,7 +964,10 @@ classbuilder_methods_appear_in_xref_test_() ->
 %% superclass is removed after `register/1` resolved it and before the
 %% registration runs, as a `removeFromSystem` of the superclass would.
 with_free_class_edit_lock(ClassNames, Fun) ->
-    persistent_term:put({?MODULE, bt5850_locked}, ClassNames),
+    with_free_class_edit_lock(ClassNames, [], Fun).
+
+with_free_class_edit_lock(ClassNames, SharedNames, Fun) ->
+    persistent_term:put({?MODULE, bt5850_locked}, {ClassNames, SharedNames}),
     case persistent_term:get({?MODULE, bt5850_remove}, undefined) of
         undefined ->
             ok;
@@ -1025,10 +1028,11 @@ register_succeeds_when_superclass_unchanged_under_lock_test_() ->
                     builderPid => self()
                 })
             ),
-            %% The superclass's lock is taken with the class's, so a rename or
-            %% removal of the superclass cannot land between check and install.
+            %% The superclass's lock is taken with the class's (shared, BT-5858,
+            %% so sibling registrations do not refuse each other), so a rename
+            %% or removal of the superclass cannot land between check and install.
             ?assertEqual(
-                ['BT5850Child2', 'BT5850Super2'],
+                {['BT5850Child2'], ['BT5850Super2']},
                 persistent_term:get({?MODULE, bt5850_locked})
             ),
             persistent_term:erase({?MODULE, bt5850_locked})
