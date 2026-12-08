@@ -70,6 +70,7 @@ impl ReplClient {
             None,
             handshake_timeout,
         )?;
+        let inner = Self::tolerate_restarts(inner);
         let session_id = inner.session_id().map(String::from);
 
         Ok(Self {
@@ -103,6 +104,7 @@ impl ReplClient {
         session: &str,
     ) -> Result<Self> {
         let inner = ProtocolClient::connect_join(host, port, cookie, None, session)?;
+        let inner = Self::tolerate_restarts(inner);
         let session_id = inner.session_id().map(String::from);
         Ok(Self {
             inner,
@@ -137,7 +139,7 @@ impl ReplClient {
                 requested_session.as_deref(),
             ) {
                 Ok(inner) => {
-                    self.inner = inner;
+                    self.inner = Self::tolerate_restarts(inner);
                     self.session_id = self.inner.session_id().map(String::from);
                     let resumed = requested_session.is_some()
                         && requested_session.as_deref() == self.session_id.as_deref();
@@ -159,46 +161,35 @@ impl ReplClient {
     }
 
     /// Send a protocol request and receive the response.
-    /// On transport error, attempt to reconnect and retry once (session resume).
-    /// Parse/protocol errors are returned immediately without retry.
+    ///
+    /// Retry policy lives in [`ProtocolClient::send_request`] and follows the
+    /// op's access class (BT-5907): a read-only op is resent once after a
+    /// reconnect; every other op is sent at most once, and a transport error
+    /// is reported as an unknown outcome.
     pub(crate) fn send_request(&mut self, request: &serde_json::Value) -> Result<ReplResponse> {
-        match self.inner.send_request::<ReplResponse>(request) {
-            Ok(resp) => Ok(resp),
-            Err(e) => {
-                // Only retry on transport errors, not parse/protocol errors.
-                // ProtocolClient::send_request produces "Failed to parse response"
-                // for JSON errors — no "Failed to deserialize" at this layer.
-                let msg = e.to_string();
-                if msg.contains("Failed to parse") {
-                    return Err(e);
-                }
-                self.reconnect()?;
-                self.inner.send_request::<ReplResponse>(request)
-            }
-        }
+        let result = self.inner.send_request::<ReplResponse>(request);
+        self.sync_after_reconnect();
+        result
     }
 
-    /// Send a request that must not be resent (BT-5802): a structural refactor
-    /// (`remove-method`, `rename-class`, …) that may already have landed when
-    /// the connection dropped, so a resend could answer, say, `class_not_found`
-    /// for a rename that succeeded. MCP's `send_once` has the same rule. After
-    /// a transport error the connection is re-established (the request is not
-    /// sent again), so the next command, refactor or not, has a live socket;
-    /// the original error is what this returns.
-    pub(crate) fn send_request_once(
-        &mut self,
-        request: &serde_json::Value,
-    ) -> Result<ReplResponse> {
-        match self.inner.send_request::<ReplResponse>(request) {
-            Ok(resp) => Ok(resp),
-            Err(e) => {
-                if !e.to_string().contains("Failed to parse") {
-                    // Best effort: a failed reconnect is reported by the next
-                    // command's own send.
-                    let _ = self.reconnect();
-                }
-                Err(e)
-            }
+    /// Ride out a short node restart when `send_request` reconnects, as
+    /// [`reconnect`](Self::reconnect) does.
+    fn tolerate_restarts(mut inner: ProtocolClient) -> ProtocolClient {
+        inner.set_reconnect_policy(
+            super::MAX_CONNECT_RETRIES,
+            Duration::from_millis(super::RETRY_DELAY_MS),
+        );
+        inner
+    }
+
+    /// The inner client may have reconnected inside `send_request`: adopt its
+    /// session id, and forget the last eval id when the session was not
+    /// resumed (the old session's eval ids mean nothing in a fresh one).
+    fn sync_after_reconnect(&mut self) {
+        let current = self.inner.session_id();
+        if current != self.session_id.as_deref() {
+            self.session_id = current.map(String::from);
+            self.last_eval_id = None;
         }
     }
 
@@ -471,7 +462,7 @@ impl ReplClient {
         // Leave the old session: `close` stops a plain one, and only disconnects
         // this shell from one it shares.
         self.close_session();
-        self.inner = joined;
+        self.inner = Self::tolerate_restarts(joined);
         self.session_id = self.inner.session_id().map(String::from);
         self.last_eval_id = None;
         Ok(())
@@ -716,6 +707,94 @@ mod tests {
             started.elapsed() < CLOSE_REPLY_TIMEOUT + Duration::from_secs(3),
             "close_session waited {:?}",
             started.elapsed()
+        );
+    }
+
+    /// BT-5907: a node that receives an `eval`, `unload` or `flush` and then drops
+    /// the connection sees it exactly once. The user gets an unknown-outcome
+    /// error, and the next command still works on the fresh connection.
+    #[test]
+    fn mutating_ops_are_never_resent_after_a_dropped_connection() {
+        for op in ["eval", "unload", "flush"] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let log = Arc::clone(&seen);
+            let first = Arc::new(AtomicBool::new(true));
+            let port = spawn_auth_ok_server(move |req, ws| {
+                let name = req["op"].as_str().unwrap_or_default().to_owned();
+                log.lock().expect("log").push(name);
+                if first.swap(false, Ordering::SeqCst) {
+                    let _ = ws.close(None); // received, never answered
+                } else {
+                    let _ = ws.send(Message::Text(
+                        serde_json::json!({"status": ["done"], "value": 1})
+                            .to_string()
+                            .into(),
+                    ));
+                }
+            });
+            let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+            let result = match op {
+                "eval" => client.eval("Counter increment"),
+                "unload" => client.unload("Counter"),
+                _ => client.flush(beamtalk_repl_protocol::FlushScope::All, false),
+            };
+            let msg = result
+                .expect_err("a dropped request is an error")
+                .to_string();
+            assert!(msg.contains("result is unknown"), "{op}: {msg}");
+            assert_eq!(*seen.lock().expect("log"), vec![op.to_string()], "{op}");
+            client
+                .list_actors()
+                .expect("the next command reconnects and runs");
+            assert_eq!(
+                seen.lock().expect("log").len(),
+                2,
+                "{op}: only `actors` followed"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_ops_are_resent_once_after_a_dropped_connection() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = Arc::clone(&seen);
+        let first = Arc::new(AtomicBool::new(true));
+        let port = spawn_auth_ok_server(move |req, ws| {
+            log.lock()
+                .expect("log")
+                .push(req["op"].as_str().unwrap_or_default().to_owned());
+            if first.swap(false, Ordering::SeqCst) {
+                let _ = ws.close(None);
+            } else {
+                let _ = ws.send(Message::Text(
+                    serde_json::json!({"status": ["done"]}).to_string().into(),
+                ));
+            }
+        });
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        client
+            .list_actors()
+            .expect("a read op is retried transparently");
+        assert_eq!(*seen.lock().expect("log"), ["actors", "actors"]);
+    }
+
+    /// BT-5907 review: when `send_request` reconnects into a fresh session the
+    /// client adopts the new session id and drops the old session's eval id; a
+    /// resumed session keeps both.
+    #[test]
+    fn a_reconnect_inside_send_request_refreshes_session_state() {
+        let port = spawn_auth_ok_server(|_req, _ws| {});
+        let mut client = ReplClient::connect("127.0.0.1", port, "cookie").expect("connect");
+        client.last_eval_id = Some("msg-ab12cd34-001".to_string());
+        client.sync_after_reconnect();
+        assert!(client.last_eval_id.is_some(), "same session: kept");
+
+        client.session_id = Some("sess-old".to_string());
+        client.sync_after_reconnect();
+        assert_eq!(client.session_id(), Some("sess-test"));
+        assert!(
+            client.last_eval_id.is_none(),
+            "fresh session: eval id dropped"
         );
     }
 

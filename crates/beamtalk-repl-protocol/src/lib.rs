@@ -34,7 +34,10 @@ pub mod test_versions;
 #[cfg(feature = "ws-client")]
 pub mod ws_client;
 
-pub use request::{Author, AuthorKind, FLUSH_KINDS, FlushScope, RequestBuilder, next_msg_id};
+pub use request::{
+    Author, AuthorKind, FLUSH_KINDS, FlushScope, READ_ONLY_OPS, RequestBuilder, is_resend_safe,
+    next_msg_id,
+};
 pub use response::{
     ActorInfo, ClassInfo, ReplResponse, SessionInfo, StackFrameInfo, Warning, changelog_warnings,
     if_absent_expression, render_raw_frames, render_repl_error_frames, render_run_error_frames,
