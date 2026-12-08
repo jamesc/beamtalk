@@ -314,6 +314,7 @@ callback_compile_failure_is_structured_error_test_() ->
                         <<"tester">>,
                         human
                     ),
+                    ?assertMatch({beamtalk_error, _, _, _, _, _, _}, Err),
                     {beamtalk_string, Msg} = element(5, Err),
                     ?assertEqual(nomatch, binary:match(Msg, <<"{compile_error">>))
                 end)

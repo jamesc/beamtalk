@@ -46,3 +46,22 @@ receiver_class_error_keeps_message_test() ->
         },
         beamtalk_refactor_support:raise_in_context(Err, 'Shape', reload, undefined)
     ).
+
+existing_selector_and_details_are_kept_test() ->
+    Err0 = beamtalk_error:with_message(
+        beamtalk_error:new(reload_failed, 'Shape'), <<"rejected: names users">>
+    ),
+    Err = (beamtalk_error:with_selector(Err0, 'rejectedReload'))#beamtalk_error{
+        message = {beamtalk_string, <<"rejected: names users">>},
+        details = #{receiver => 'Circle', method => area, users => [a, b]}
+    },
+    ?assertError(
+        #{
+            ?BT_CLASS_TAG_KEY := _,
+            error := #beamtalk_error{
+                selector = 'rejectedReload',
+                details = #{receiver := 'Circle', method := area, users := [a, b]}
+            }
+        },
+        beamtalk_refactor_support:raise_in_context(Err, 'Shape', reload, perimeter)
+    ).

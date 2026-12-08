@@ -617,7 +617,8 @@ that kind and readable text, and adds the context: `selector` is the
 operation, `details` gains `receiver` (and `method`, the edited selector, when
 there is one), and a message from another class is prefixed with
 `<Receiver> <operation> failed: `. An error already raised on the receiver
-(e.g. a protocol-reload refusal) keeps its message.
+(e.g. a protocol-reload refusal) keeps its message. A `selector` or a
+`receiver` / `method` detail already on the error is kept, never overwritten.
 """.
 -spec raise_in_context(#beamtalk_error{}, atom(), atom(), atom() | undefined) -> no_return().
 raise_in_context(#beamtalk_error{class = ErrClass} = Err0, ClassName, Operation, Method) ->
@@ -636,11 +637,18 @@ raise_in_context(#beamtalk_error{class = ErrClass} = Err0, ClassName, Operation,
                 ]),
                 beamtalk_error:with_message(Err0, Prefixed)
         end,
-    Details0 = Err1#beamtalk_error.details,
-    Details1 = Details0#{receiver => ClassName},
-    Details =
+    %% Context already on the error wins: a protocol-reload fan-out error
+    %% (BT-3593) may carry its own selector, `receiver` or `method`.
+    Context0 = #{receiver => ClassName},
+    Context =
         case Method of
-            undefined -> Details1;
-            _ -> Details1#{method => Method}
+            undefined -> Context0;
+            _ -> Context0#{method => Method}
         end,
-    beamtalk_error:raise(Err1#beamtalk_error{selector = Operation, details = Details}).
+    Details = maps:merge(Context, Err1#beamtalk_error.details),
+    Selector =
+        case Err1#beamtalk_error.selector of
+            undefined -> Operation;
+            Existing -> Existing
+        end,
+    beamtalk_error:raise(Err1#beamtalk_error{selector = Selector, details = Details}).
