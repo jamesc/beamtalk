@@ -2082,11 +2082,7 @@ race_result(Pid) ->
 
 %% Poll until `Pid` has finished or is queued for class `Key`'s lock.
 wait_done_or_waiting(Pid, Key, Deadline) when Deadline > 0 ->
-    Waiting =
-        case maps:find(Key, sys:get_state(beamtalk_workspace_class_lock)) of
-            {ok, Lock} -> lists:keymember(Pid, 2, queue:to_list(element(5, Lock)));
-            error -> false
-        end,
+    Waiting = lists:member(Pid, beamtalk_workspace_class_lock:queued(Key)),
     case Waiting orelse not is_process_alive(Pid) of
         true ->
             ok;

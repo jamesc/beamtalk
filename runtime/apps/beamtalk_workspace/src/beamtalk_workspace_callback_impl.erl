@@ -36,6 +36,7 @@ removal) forward there.
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
+    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -169,13 +170,18 @@ with_class_edit_lock(ClassName, Fun) ->
 %% by another edit is the loader's structured busy error (BT-5844, BT-5850).
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
 with_free_class_edit_lock(ClassNames, Fun) ->
+    with_free_class_edit_lock(ClassNames, [], Fun).
+
+%% As above, with `SharedClassNames` (and their modules' classes) held shared:
+%% registrations of two subclasses share their superclass, while an edit, rename
+%% or removal of it still refuses them (BT-5858).
+-spec with_free_class_edit_lock([atom()], [atom()], fun(() -> T)) -> T.
+with_free_class_edit_lock(ClassNames, SharedClassNames, Fun) ->
+    Expand = fun(Names) ->
+        lists:usort(lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, Names))
+    end,
     try
-        beamtalk_workspace_class_lock:with_free(
-            lists:usort(
-                lists:flatmap(fun beamtalk_repl_loader_support:module_class_keys/1, ClassNames)
-            ),
-            Fun
-        )
+        beamtalk_workspace_class_lock:with_free(Expand(ClassNames), Expand(SharedClassNames), Fun)
     catch
         error:{class_lock_busy, Key} ->
             beamtalk_error:raise(beamtalk_repl_loader_support:class_busy_error(Key))

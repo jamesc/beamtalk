@@ -177,20 +177,24 @@ register(BuilderState) when is_map(BuilderState) ->
 %% resolution fails later), and is not locked. A superclass restarted under the
 %% same name is still registered, so it is accepted. Another registration or
 %% edit holding the superclass's lock is the same busy refusal as for the
-%% class's own lock ("nothing changed, try again").
+%% class's own lock ("nothing changed, try again"). The superclass's lock is
+%% held shared (BT-5858), so registrations of two subclasses of one superclass
+%% do not refuse each other; a rename, removal or edit of the superclass holds
+%% it exclusively and still excludes them.
 -spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
 register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
     do_register(ClassName, ClassInfo);
 register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
     try
-        LockNames = [ClassName | superclass_lock_names(ClassInfo, SuperclassPid)],
-        beamtalk_workspace_callback:with_free_class_edit_lock(LockNames, fun() ->
-            case superclass_moved(ClassInfo, SuperclassPid) of
-                {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
-                false -> do_register(ClassName, ClassInfo)
+        beamtalk_workspace_callback:with_free_class_edit_lock(
+            [ClassName], superclass_lock_names(ClassInfo, SuperclassPid), fun() ->
+                case superclass_moved(ClassInfo, SuperclassPid) of
+                    {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
+                    false -> do_register(ClassName, ClassInfo)
+                end
             end
-        end)
+        )
     catch
         %% The busy refusal is answered, like every refusal here, as
         %% `{error, _}`. `do_register` returns its own errors, so nothing else
