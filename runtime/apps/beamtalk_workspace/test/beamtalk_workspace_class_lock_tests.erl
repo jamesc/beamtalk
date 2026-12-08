@@ -486,15 +486,15 @@ is_comment(_) -> false.
 reader_down_before_holder_down_keeps_server_alive(Server) ->
     fun() ->
         Self = self(),
+        %% The public API refuses this nesting (BT-5896), so reach the state
+        %% with raw server calls: the server must still survive it.
         Pid = spawn(fun() ->
-            beamtalk_workspace_class_lock:with_free([], [<<"S">>], fun() ->
-                beamtalk_workspace_class_lock:with_class(<<"S">>, fun() ->
-                    Self ! {holding, self()},
-                    receive
-                        release -> ok
-                    end
-                end)
-            end)
+            ok = gen_server:call(beamtalk_workspace_class_lock, {try_acquire_shared, <<"S">>}),
+            ok = gen_server:call(beamtalk_workspace_class_lock, {acquire, <<"S">>}),
+            Self ! {holding, self()},
+            receive
+                release -> ok
+            end
         end),
         receive
             {holding, Pid} -> ok
