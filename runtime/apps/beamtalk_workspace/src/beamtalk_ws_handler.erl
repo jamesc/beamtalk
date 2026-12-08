@@ -1003,9 +1003,45 @@ dispatch_protocol_op(<<"subscribe-logs">>, Msg, _SessionPid, State) ->
 dispatch_protocol_op(<<"unsubscribe-logs">>, Msg, _SessionPid, State) ->
     %% Unsubscribe from log streaming
     handle_unsubscribe_logs(Msg, State);
+dispatch_protocol_op(<<"close">>, Msg, SessionPid, State) ->
+    case beamtalk_repl_protocol:get_session(Msg) of
+        undefined -> close_own_session(Msg, SessionPid, State);
+        _Other -> default_protocol_op(Msg, SessionPid, State)
+    end;
 dispatch_protocol_op(_Op, Msg, SessionPid, State) ->
+    default_protocol_op(Msg, SessionPid, State).
+
+default_protocol_op(Msg, SessionPid, State) ->
     Response = beamtalk_repl_server:handle_protocol_request(Msg, SessionPid),
     {[{text, Response}], State}.
+
+-doc """
+`close` of this connection's own session. When it succeeds this socket is done with
+the session, so it is closed (1000): stopping the shell used to do that through its
+`'DOWN'`, but on a session other shells share `close` only disconnects the caller
+and the shell lives on (BT-5768). A socket left bound there could keep evaluating
+in a session that no longer counts it as a connection.
+""".
+close_own_session(Msg, SessionPid, State) ->
+    try
+        beamtalk_repl_ops:dispatch(
+            <<"close">>, beamtalk_repl_protocol:get_params(Msg), Msg, SessionPid
+        )
+    of
+        {status, ok} = Result ->
+            {
+                [
+                    {text, beamtalk_repl_ops:encode(Result, Msg)},
+                    {close, 1000, <<"Session closed">>}
+                ],
+                State
+            };
+        Result ->
+            {[{text, beamtalk_repl_ops:encode(Result, Msg)}], State}
+    catch
+        _:_ ->
+            default_protocol_op(Msg, SessionPid, State)
+    end.
 
 -doc """
 Run `Handle` only if this node may perform `Op`

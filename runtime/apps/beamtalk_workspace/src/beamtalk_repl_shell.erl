@@ -225,7 +225,8 @@ eval is one a shell can name: it could only cancel some shell's eval, and cannot
 know whose. With one connection left, or for a synchronous eval (no recorded id),
 it interrupts the running eval as before.
 """.
--spec interrupt(pid(), binary() | undefined) -> ok | {error, target_required}.
+-spec interrupt(pid(), binary() | undefined) ->
+    ok | {error, target_required | target_ambiguous}.
 interrupt(SessionPid, TargetId) ->
     gen_server:call(SessionPid, {interrupt, TargetId}, 5000).
 
@@ -340,16 +341,24 @@ join(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
 -doc """
 Disconnect `ClientPid` from a *joined* session without stopping it (BT-5768): the
 `close` op of a shell that shares a session only leaves it. Returns `left`, or
-`ended` when it was the last connection (the session stops), or `not_joined` for
-a session nobody joined or a pid that is not connected — the caller then stops the
-session as it always did.
+`ended` when it was the last connection (the session stops), `not_connected` when
+the session is joined but `ClientPid` is not one of its connections (it already
+left), or `not_joined` for a session nobody joined — only then does the caller stop
+the session as it always did. `gone` means the shell had already stopped, and
+`{error, unavailable}` that a busy shell did not answer in time; neither may be
+turned into a stop of a session other shells share.
 """.
--spec leave(pid(), pid()) -> left | ended | not_joined.
+-spec leave(pid(), pid()) ->
+    left | ended | not_joined | not_connected | gone | {error, unavailable}.
 leave(SessionPid, ClientPid) when is_pid(SessionPid), is_pid(ClientPid) ->
     try
         gen_server:call(SessionPid, {leave, ClientPid}, 5000)
     catch
-        exit:_ -> not_joined
+        %% The shell is already gone: nothing is left to leave or stop.
+        exit:{Reason, _} when Reason =:= noproc; Reason =:= normal; Reason =:= shutdown -> gone;
+        %% It did not answer (busy in a long call): it is alive, and must not be
+        %% stopped as if the caller had asked for that.
+        exit:_ -> {error, unavailable}
     end.
 
 -doc """
@@ -618,14 +627,17 @@ handle_call({eval, _Expression}, _From, {_SessionId, _State, {_Pid, _Ref, _}} = 
     %% would otherwise have to cover every eval ahead of it.
     Err = beamtalk_repl_errors:eval_busy(),
     {reply, {error, Err, <<>>, []}, FullState};
-handle_call({interrupt, undefined}, From, FullState) ->
+handle_call({interrupt, undefined}, From, {_SessionId, _State, Worker} = FullState) ->
     %% Refuse only when it is ambiguous whose eval this would cancel: several shells
     %% are connected and the running eval belongs to one that can name it. One
     %% connection, or a synchronous / unattributed eval (an IDE or MCP caller that
     %% sends no `target`), keeps the old behaviour (BT-5768).
     case lifecycle() of
         #{joined := true} ->
-            case connection_count() > 1 andalso get(?RUNNING_ID_KEY) =/= undefined of
+            case
+                Worker =/= undefined andalso connection_count() > 1 andalso
+                    get(?RUNNING_ID_KEY) =/= undefined
+            of
                 true -> {reply, {error, target_required}, FullState};
                 false -> handle_call(interrupt, From, FullState)
             end;
@@ -635,8 +647,12 @@ handle_call({interrupt, undefined}, From, FullState) ->
 handle_call({interrupt, TargetId}, From, {SessionId, State, Worker} = FullState) ->
     case lifecycle() of
         #{joined := true} when Worker =/= undefined ->
-            case get(?RUNNING_ID_KEY) of
-                TargetId ->
+            Running = get(?RUNNING_ID_KEY) =:= TargetId,
+            case matching_evals(TargetId, Running) of
+                N when N > 1 ->
+                    %% Two shells chose the same message id: do not guess whose.
+                    {reply, {error, target_ambiguous}, FullState};
+                _ when Running ->
                     handle_call(interrupt, From, FullState);
                 _ ->
                     drop_queued(TargetId),
@@ -700,6 +716,8 @@ handle_call({leave, ClientPid}, _From, FullState) ->
                 last_joined_gone -> {stop, normal, ended, FullState};
                 _ -> {reply, left, FullState}
             end;
+        {true, []} ->
+            {reply, not_connected, FullState};
         _ ->
             {reply, not_joined, FullState}
     end;
@@ -1172,6 +1190,24 @@ run_queued({cast, Msg}, FullState) ->
 %% A queued eval whose shell has since disconnected has nobody to answer: skip it.
 caller_alive({cast, {eval_async, _Expr, Subscriber, _Opts}}) -> is_process_alive(Subscriber);
 caller_alive({cast, {dispatch_async, _C, _S, _A, Subscriber, _Id}}) -> is_process_alive(Subscriber).
+
+%% How many evals (the running one, when `Running`, plus queued ones) carry message
+%% id `TargetId`. More than one means two shells picked the same id.
+-spec matching_evals(binary(), boolean()) -> non_neg_integer().
+matching_evals(TargetId, Running) ->
+    Queued = length([
+        x
+     || Req <- queue:to_list(queue_get()), queued_msg_id(Req) =:= TargetId
+    ]),
+    Queued +
+        case Running of
+            true -> 1;
+            false -> 0
+        end.
+
+queued_msg_id({cast, {eval_async, _E, _Sub, Opts}}) -> maps:get(msg_id, Opts, undefined);
+queued_msg_id({cast, {dispatch_async, _C, _S, _A, _Sub, MsgId}}) -> MsgId;
+queued_msg_id(_) -> undefined.
 
 %% Drop the queued streaming eval with protocol message id `TargetId` and answer it
 %% `interrupted`; a no-op when it is not queued (it already ran, or never was).

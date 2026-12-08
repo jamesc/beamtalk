@@ -153,6 +153,17 @@ handle_term(<<"interrupt">>, Params, Msg, SessionPid) ->
                             "This session is shared by several shells; send `target` "
                             "with the id of the evaluation to cancel."
                         >>
+                    )};
+            {error, target_ambiguous} ->
+                {error,
+                    beamtalk_repl_errors:make(
+                        interrupt_target_ambiguous,
+                        'REPL',
+                        <<"More than one evaluation has that id">>,
+                        <<
+                            "Two shells on this session used the same message id; "
+                            "use ids that are unique per client."
+                        >>
                     )}
         end
     catch

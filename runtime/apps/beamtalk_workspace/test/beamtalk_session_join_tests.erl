@@ -15,6 +15,7 @@ nobody joined keeps its old behaviour.
 """.
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include("beamtalk_ws_state.hrl").
 
 join_test_() ->
     {foreach, fun setup/0, fun cleanup/1, [
@@ -33,6 +34,12 @@ join_test_() ->
         fun untargeted_interrupt_on_joined_session_is_refused/1,
         fun untargeted_interrupt_on_unjoined_session_still_cancels/1,
         fun untargeted_interrupt_works_again_once_the_peer_has_left/1,
+        fun untargeted_interrupt_on_an_idle_joined_session_is_ok/1,
+        fun interrupt_target_shared_by_two_evals_is_refused/1,
+        fun a_second_leave_by_the_same_caller_never_stops_the_session/1,
+        fun close_against_a_busy_joined_shell_does_not_stop_it/1,
+        fun close_op_on_the_websocket_closes_the_socket_of_a_joined_session/1,
+        fun close_op_on_the_websocket_closes_the_socket_of_a_plain_session/1,
         fun untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session/1,
         fun close_on_joined_session_only_disconnects_caller/1,
         fun close_on_unjoined_session_stops_it/1,
@@ -386,6 +393,120 @@ untargeted_interrupt_stops_a_synchronous_eval_on_a_joined_session(_) ->
             disconnect(A),
             disconnect(B)
         end}}.
+
+untargeted_interrupt_on_an_idle_joined_session_is_ok(_) ->
+    {"nothing running (even after a finished streaming eval): an untargeted interrupt is just ok",
+        {timeout, 60, fun() ->
+            S = new_session(<<"j-22">>),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            Me = self(),
+            SubA = spawn(fun() -> sub(Me, a) end),
+            ok = beamtalk_repl_shell:eval_async(S, "1", SubA, #{msg_id => <<"done1">>}),
+            ?assertEqual({a, ok, 1}, recv(a)),
+            ?assertEqual(ok, beamtalk_repl_shell:interrupt(S, undefined)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+interrupt_target_shared_by_two_evals_is_refused(_) ->
+    {"two shells that picked the same message id: the interrupt guesses neither",
+        {timeout, 60, fun() ->
+            {S, A, B} = two_shells_one_running_one_queued(<<"j-23">>),
+            {_, _, {WPid, _, _}} = sys:get_state(S),
+            Me = self(),
+            SubB = spawn(fun() -> sub(Me, dup) end),
+            %% B's eval reuses the id of A's running one.
+            ok = beamtalk_repl_shell:eval_async(S, "3", SubB, #{msg_id => <<"a1">>}),
+            beamtalk_test_wait:until(fun() -> queue_len(S) =:= 2 end),
+            ?assertEqual({error, target_ambiguous}, beamtalk_repl_shell:interrupt(S, <<"a1">>)),
+            ?assert(is_process_alive(WPid)),
+            ?assertEqual(2, queue_len(S)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+a_second_leave_by_the_same_caller_never_stops_the_session(_) ->
+    {"a caller that already left is `not_connected`, which must not stop the others' session",
+        fun() ->
+            S = new_session(<<"j-24">>),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            ?assertEqual(left, beamtalk_repl_shell:leave(S, A)),
+            ?assertEqual(not_connected, beamtalk_repl_shell:leave(S, A)),
+            ?assert(is_process_alive(S)),
+            ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
+            disconnect(A),
+            disconnect(B)
+        end}.
+
+close_against_a_busy_joined_shell_does_not_stop_it(_) ->
+    {"a shell too busy to answer `leave` is alive and shared: `close` reports it, never stops it",
+        {timeout, 60, fun() ->
+            S = new_session(<<"j-25">>),
+            A = new_client(),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, A),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            Msg = beamtalk_test_repl:make_msg(<<"close">>, <<"c-1">>, undefined),
+            ok = sys:suspend(S),
+            Result = beamtalk_repl_ops_session:handle_term(<<"close">>, #{}, Msg, S),
+            ok = sys:resume(S),
+            ?assertMatch({error, #beamtalk_error{kind = session_unavailable}}, Result),
+            ?assert(is_process_alive(S)),
+            ?assertEqual({ok, 2}, beamtalk_repl_shell:connections(S)),
+            disconnect(A),
+            disconnect(B)
+        end}}.
+
+ws_state_for(S, Id) ->
+    #ws_state{
+        authenticated = true,
+        session_id = Id,
+        session_pid = S,
+        session_mon = make_ref(),
+        peer = {{127, 0, 0, 1}, 54321},
+        pending_eval = undefined,
+        io_capture_pid = undefined,
+        stdin_ref = undefined,
+        log_subscribed = false
+    }.
+
+ws_close_frames(S, Id) ->
+    Json = iolist_to_binary(json:encode(#{<<"op">> => <<"close">>, <<"id">> => <<"c-9">>})),
+    {Frames, _State} = beamtalk_ws_handler:websocket_handle({text, Json}, ws_state_for(S, Id)),
+    Frames.
+
+close_op_on_the_websocket_closes_the_socket_of_a_joined_session(_) ->
+    {"`close` on a joined session answers ok, closes this socket, and the session lives on",
+        fun() ->
+            S = new_session(<<"j-26">>),
+            B = new_client(),
+            ok = beamtalk_repl_shell:attach(S, self()),
+            {ok, 2} = beamtalk_repl_shell:join(S, B),
+            Frames = ws_close_frames(S, <<"j-26">>),
+            ?assertMatch([{text, _}, {close, 1000, _}], Frames),
+            ?assert(is_process_alive(S)),
+            ?assertEqual({ok, 1}, beamtalk_repl_shell:connections(S)),
+            disconnect(B)
+        end}.
+
+close_op_on_the_websocket_closes_the_socket_of_a_plain_session(_) ->
+    {"`close` on a session nobody joined still stops it, and closes the socket", fun() ->
+        S = new_session(<<"j-27">>),
+        Mon = erlang:monitor(process, S),
+        ok = beamtalk_repl_shell:attach(S, self()),
+        Frames = ws_close_frames(S, <<"j-27">>),
+        ?assertMatch([{text, _}, {close, 1000, _}], Frames),
+        receive
+            {'DOWN', Mon, process, S, _} -> ok
+        after 5000 -> ?assert(false)
+        end
+    end}.
 
 close_on_joined_session_only_disconnects_caller(_) ->
     {"`close` from one shell of a joined session leaves; the last one ends it", fun() ->

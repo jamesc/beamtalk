@@ -63,8 +63,10 @@ handle_term(<<"close">>, _Params, Msg, SessionPid) ->
             %% BT-5768: on a joined session `close` only disconnects the caller;
             %% the session ends when its last connection does. Any other session
             %% is stopped as before.
-            _ = leave_or_stop(SessionPid),
-            {status, ok};
+            case leave_or_stop(SessionPid) of
+                ok -> {status, ok};
+                {error, unavailable} -> {error, session_unavailable_on_close()}
+            end;
         TargetSession ->
             case beamtalk_session_table:lookup_alive(TargetSession) of
                 {ok, TargetPid} ->
@@ -184,14 +186,33 @@ connection_count(Pid) ->
         {error, _} -> 0
     end.
 
--spec leave_or_stop(term()) -> ok | {error, term()}.
+%% Stop the session only when its shell answered that nobody joined it. A shell
+%% that did not answer in time is alive and maybe shared, so it is neither
+%% stopped nor reported closed; one already `gone`, a caller that already left
+%% (`not_connected`), and a real leave all count as closed (BT-5768).
+-spec leave_or_stop(term()) -> ok | {error, unavailable}.
 leave_or_stop(SessionPid) when is_pid(SessionPid) ->
     case beamtalk_repl_shell:leave(SessionPid, self()) of
-        not_joined -> stop_session(SessionPid);
-        _Left -> ok
+        not_joined ->
+            _ = stop_session(SessionPid),
+            ok;
+        {error, unavailable} = Error ->
+            Error;
+        _LeftGoneOrNotConnected ->
+            ok
     end;
 leave_or_stop(Other) ->
-    stop_session(Other).
+    _ = stop_session(Other),
+    ok.
+
+-spec session_unavailable_on_close() -> #beamtalk_error{}.
+session_unavailable_on_close() ->
+    beamtalk_repl_errors:make(
+        session_unavailable,
+        'REPL',
+        <<"Session could not be closed">>,
+        <<"The session is busy and shared with other shells; try again.">>
+    ).
 
 -spec stop_session(term()) -> ok | {error, term()}.
 stop_session(SessionPid) when is_pid(SessionPid) ->
