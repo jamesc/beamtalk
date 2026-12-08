@@ -15,9 +15,10 @@
 //! `generate_while_loop_hybrid`) matches `<'true'>`/`<'false'>` and ends with
 //! [`super::super::CoreErlangGenerator::case_clause_fallback`] (BT-4202).
 //! The scrutinee can be an inlined pure conditional with a branch that is
-//! provably neither boolean, and on OTP 28 a boolean-only `case` without a
-//! catch-all then crashes `beam_clean` (`undefined_label`). The clause is
-//! behavior-preserving: a non-boolean condition already raised `case_clause`.
+//! provably neither boolean, so a boolean-only `case` without a catch-all is
+//! non-total, which is invalid Core Erlang (erlang/otp#9030; the back end
+//! fails with `undefined_label`). See `case_clause_fallback`'s docs. The
+//! clause is behavior-preserving: a non-boolean condition already raised `case_clause`.
 //! Pinned by `boolean_only_case_with_failing_branch_needs_catch_all`.
 //!
 //! This is a different reason from the `ambiguous_catch_try_state` edge case

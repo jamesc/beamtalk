@@ -334,27 +334,30 @@ impl CoreErlangGenerator {
     /// when they are exhaustive over every shape the value can genuinely
     /// take at runtime.
     ///
-    /// BT-4202: the same clause also sidesteps an OTP 28 `beam_clean` crash
-    /// (`undefined_label` / `{jump,{f,0}}`): a boolean-only `case` with no
-    /// catch-all whose scrutinee has a branch that provably matches neither
-    /// clause (e.g. an inlined pure conditional answering a non-boolean
-    /// literal) leaves a jump to a missing label. Pinned by
-    /// `boolean_only_case_with_failing_branch_needs_catch_all`.
+    /// **This clause is a validity requirement, not a temporary OTP bug
+    /// patch (BT-5902).** OTP
+    /// treats a non-total `case` in Core Erlang (no clause matches every
+    /// value) as invalid code, so every `case` codegen emits must be total.
+    /// The OTP maintainers closed erlang/otp#9030 ("Non-total case in core
+    /// file results in cryptic error message") as *not a bug*: "You haven't
+    /// defined what happens when `V` doesn't match those patterns, so that's
+    /// not valid code." Do not remove it in the hope of a future OTP fix.
     ///
-    /// Without an explicit wildcard, the compiler synthesizes an implicit
-    /// one for the same fallback — but when the `case` sits inside a
-    /// `try`'s protected region, OTP's `beam_validator` rejects the
-    /// resulting BEAM with `ambiguous_catch_try_state` ("Internal
-    /// consistency check failed"), a genuine BEAM-compiler edge case
-    /// (confirmed by bisecting the emitted `.core`: on an otherwise-fixed
-    /// `case`-in-`try` repro, adding vs. omitting only this clause was the
-    /// one difference between a passing and a failing `erlc` run — nesting
-    /// depth, tail position, and clause bodies were not the trigger). Making
-    /// the fallback explicit is behavior-preserving (a non-matching value
-    /// already raises `case_clause` via the compiler's own implicit clause)
-    /// and sidesteps the validator bug unconditionally, so callers don't
-    /// need to know whether a given call site happens to be nested inside a
-    /// `try`.
+    /// A non-total `case` is not rejected cleanly. Depending on the shape the
+    /// back end fails with `Internal consistency check failed … Instruction:
+    /// {jump,{f,0}} … Error: throws_exception:` or `beam_clean`
+    /// `undefined_label` (BT-4202: a boolean-only `case` whose scrutinee has a
+    /// branch matching neither clause, e.g. an inlined pure conditional
+    /// answering a non-boolean literal), or, inside a `try`'s protected
+    /// region, `beam_validator`'s `ambiguous_catch_try_state`. All are the same
+    /// invalid-Core family. Pinned by
+    /// `boolean_only_case_with_failing_branch_needs_catch_all`; the
+    /// reproduction on OTP 27.3.4.9, 28.5 and 29.1.3 is recorded in
+    /// `docs/development/upstream-reports/otp-beam-clean-jump/REPORT.md`.
+    ///
+    /// The explicit clause is behavior-preserving (a non-matching value
+    /// already raises `case_clause`) and callers don't need to know whether a
+    /// given call site is nested inside a `try`.
     pub(super) fn case_clause_fallback(
         &mut self,
         var_prefix: &str,
