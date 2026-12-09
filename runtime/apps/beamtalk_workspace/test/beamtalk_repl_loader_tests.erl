@@ -840,6 +840,11 @@ loader_setup() ->
         undefined -> {ok, _} = beamtalk_workspace_install_job_sup:start_link();
         _ -> ok
     end,
+    %% BT-5952: method save and remove queue in the single-writer executor.
+    case whereis(beamtalk_workspace_edit_executor) of
+        undefined -> {ok, _} = beamtalk_workspace_edit_executor:start_link();
+        _ -> ok
+    end,
     %% ADR 0105 Phase 1: a live signature-generation store lets
     %% capture_signature_generation/1 actually record into the store instead
     %% of taking only its best-effort catch path (`noproc`).
@@ -861,6 +866,7 @@ loader_teardown(Proj) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_signature_store),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_edit_executor),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     %% Stop the compiler app so later test modules in the shared EUnit node see
     %% the baseline "compiler not running" state (noproc error-path tests in

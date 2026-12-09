@@ -69,7 +69,8 @@ children_count_test() ->
     %% BT-5409 / BT-5415: workspace_staging and workspace_class_lock added.
     %% BT-5826: repl_test_stops added.
     %% BT-5923: workspace_install_job_sup added.
-    ?assertEqual(18, length(ChildSpecs)).
+    %% BT-5952: workspace_edit_executor added.
+    ?assertEqual(19, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -315,6 +316,8 @@ all_children_alive_test() ->
             beamtalk_workspace_class_lock,
             %% BT-5923: supervises the install jobs.
             beamtalk_workspace_install_job_sup,
+            %% BT-5952: the single-writer edit executor.
+            beamtalk_workspace_edit_executor,
             beamtalk_workspace_meta,
             beamtalk_workspace_changelog,
             %% ADR 0105 Phase 1.
@@ -527,10 +530,11 @@ workspace_meta_config_test() ->
 %%% from) a mode shows up here.
 
 %% Ids common to every mode, in start order: capability guard, staging,
-%% class lock, install-job supervisor (BT-5923), meta, changelog, bootstrap, test-run stops (BT-5826), actor_sup.
+%% class lock, install-job supervisor (BT-5923), edit executor (BT-5952), meta, changelog, bootstrap, test-run stops (BT-5826), actor_sup.
 base_child_ids() ->
     [beamtalk_workspace_capability_guard, beamtalk_workspace_staging] ++
         [beamtalk_workspace_class_lock, beamtalk_workspace_install_job_sup] ++
+        [beamtalk_workspace_edit_executor] ++
         [beamtalk_workspace_meta, beamtalk_workspace_changelog] ++
         [beamtalk_workspace_bootstrap, beamtalk_repl_test_stops, beamtalk_actor_sup].
 
