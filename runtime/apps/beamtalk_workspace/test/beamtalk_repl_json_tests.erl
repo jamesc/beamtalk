@@ -1221,10 +1221,17 @@ looping_value_object_print_string_is_bounded_test_() ->
                         <<"Dictionary">>,
                         beamtalk_repl_json:term_to_json(#{loop => true, v => Spinner})
                     ),
+                    %% Many plain maps that each hold a looping value cost about
+                    %% one budget in total, not one floor each.
+                    Many = [#{loop => true, v => Spinner} || _ <- lists:seq(1, 200)],
+                    MStart = erlang:monotonic_time(millisecond),
+                    ManyOut = beamtalk_repl_json:term_to_json(Many),
+                    ?assertEqual(200, length(ManyOut)),
+                    ?assert(erlang:monotonic_time(millisecond) - MStart < 2000),
                     %% Every runaway worker is killed, not left spinning.
                     Workers = collect_spinner_workers([]),
                     true = unregister(spinner_collector),
-                    ?assertEqual(6, length(Workers)),
+                    ?assert(length(Workers) >= 6),
                     [?assertEqual(false, is_process_alive(W)) || W <- Workers],
                     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline'))
                 end},
@@ -1317,8 +1324,24 @@ large_collection_of_fast_value_objects_prints_in_full_test_() ->
 %% slow-but-finishing printString is not, so many of them stay bounded.
 credit_is_capped_test() ->
     beamtalk_actor_print:with_budget(fun() ->
-        Before = beamtalk_actor_print:timeout_ms(),
-        beamtalk_actor_print:credit(1000),
-        ?assert(beamtalk_actor_print:timeout_ms() =< Before),
-        ok = beamtalk_actor_print:credit(0)
-    end).
+        D0 = erlang:get('$beamtalk_actor_print_deadline'),
+        ok = beamtalk_actor_print:credit(1000),
+        ?assertEqual(D0, erlang:get('$beamtalk_actor_print_deadline')),
+        ok = beamtalk_actor_print:credit(10),
+        ?assertEqual(D0 + 10, erlang:get('$beamtalk_actor_print_deadline')),
+        [ok = beamtalk_actor_print:credit(25) || _ <- lists:seq(1, 400)],
+        ?assertEqual(D0 + 5000, erlang:get('$beamtalk_actor_print_deadline'))
+    end),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_credit')),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).
+
+%% BT-5906: once the budget is spent only the first render gets the floor; the
+%% rest answer their label at once, so N looping values do not cost N floors.
+bound_ms_floor_is_granted_once_test() ->
+    beamtalk_actor_print:with_budget(fun() ->
+        erlang:put('$beamtalk_actor_print_deadline', erlang:monotonic_time(millisecond) - 1),
+        ?assertEqual(50, beamtalk_actor_print:bound_ms(50)),
+        ?assertEqual(0, beamtalk_actor_print:bound_ms(50)),
+        ?assertEqual(0, beamtalk_actor_print:bound_ms(50))
+    end),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).

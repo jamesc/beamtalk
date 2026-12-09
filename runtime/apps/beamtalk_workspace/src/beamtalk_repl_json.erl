@@ -446,7 +446,7 @@ The worker is a fresh process: a `printString` that reads the caller's process
 dictionary or `self()` sees the worker's. Values draw on the one result budget.
 An answer that took only a few ms is credited back (`beamtalk_actor_print:credit/1`,
 capped per answer and per result), so a very large collection of fast value
-objects prints in full; ones that wedge or answer slowly spend the budget, and
+objects prints in full (up to the credit cap); ones that wedge or answer slowly spend the budget, and
 once it is spent the rest render with the structural label (as actors do).
 """.
 -spec value_object_label_with_fallback(map(), atom()) -> term().
@@ -538,12 +538,15 @@ runs nothing.
 """.
 -spec bounded_print_string(term(), binary()) -> binary().
 bounded_print_string(Term, Fallback) ->
-    Timeout =
-        max(beamtalk_actor_print:timeout_ms(), ?VALUE_LABEL_FLOOR_MS) +
-            erlang:external_size(Term) div 4096,
-    case run_bounded(fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout) of
-        {ok, Text} when is_binary(Text) -> Text;
-        _ -> Fallback
+    case beamtalk_actor_print:bound_ms(?VALUE_LABEL_FLOOR_MS) of
+        0 ->
+            Fallback;
+        Base ->
+            Timeout = Base + erlang:external_size(Term) div 4096,
+            case run_bounded(fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout) of
+                {ok, Text} when is_binary(Text) -> Text;
+                _ -> Fallback
+            end
     end.
 
 -doc """
@@ -554,17 +557,27 @@ the bound.
 """.
 -spec value_object_label(map()) -> binary().
 value_object_label(Value) ->
-    Timeout = max(beamtalk_actor_print:timeout_ms(), ?VALUE_LABEL_FLOOR_MS),
-    case run_bounded(fun() -> beamtalk_object_printer:structural_from_state(Value) end, Timeout) of
-        {ok, Label} when is_binary(Label) ->
-            Label;
-        _ ->
-            case beamtalk_runtime_api:tagged_map_class_of(Value) of
-                ClassName when is_atom(ClassName), ClassName =/= undefined ->
-                    atom_to_binary(ClassName, utf8);
-                _ ->
-                    <<"Object">>
+    case beamtalk_actor_print:bound_ms(?VALUE_LABEL_FLOOR_MS) of
+        0 ->
+            bare_class_label(Value);
+        Timeout ->
+            case
+                run_bounded(
+                    fun() -> beamtalk_object_printer:structural_from_state(Value) end, Timeout
+                )
+            of
+                {ok, Label} when is_binary(Label) -> Label;
+                _ -> bare_class_label(Value)
             end
+    end.
+
+-spec bare_class_label(map()) -> binary().
+bare_class_label(Value) ->
+    case beamtalk_runtime_api:tagged_map_class_of(Value) of
+        ClassName when is_atom(ClassName), ClassName =/= undefined ->
+            atom_to_binary(ClassName, utf8);
+        _ ->
+            <<"Object">>
     end.
 
 -doc """
