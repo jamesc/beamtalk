@@ -215,7 +215,7 @@ move_class_success_updates_source_path(#{tmp := Tmp, unique := U}) ->
         %% The class is still live under the same pid/name.
         ?_assertEqual(
             beamtalk_runtime_api:whereis_class(ClassAtom),
-            erlang:element(4, ClassObj)
+            beamtalk_class_object:pid(ClassObj)
         ),
         ?_assertEqual(EntriesBefore + 1, length(EntriesAfter)),
         ?_assert(MoveEntry =/= undefined),

@@ -261,10 +261,10 @@ beamtalk_all_classes_test() ->
     ?assert(lists:member('False', ClassTags)),
     ?assert(lists:member('Block', ClassTags)),
     ?assert(lists:member('Beamtalk', ClassTags)),
-    ?assert(lists:member('TranscriptStream class', ClassTags)),
-    ?assert(lists:member('ProtoObject class', ClassTags)),
-    ?assert(lists:member('Object class', ClassTags)),
-    ?assert(lists:member('Actor class', ClassTags)).
+    ?assert(lists:member('TranscriptStream', ClassTags)),
+    ?assert(lists:member('ProtoObject', ClassTags)),
+    ?assert(lists:member('Object', ClassTags)),
+    ?assert(lists:member('Actor', ClassTags)).
 
 beamtalk_class_named_found_test() ->
     %% Look up an existing class

@@ -429,7 +429,10 @@ reserved_sample(beamtalk_future) ->
     beamtalk_future:resolve(Future, 42),
     Future;
 reserved_sample(beamtalk_object) ->
-    #beamtalk_object{class = 'Counter', class_mod = counter, pid = self()};
+    %% An actor instance: a live process, so the probe sends it answers.
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    {ok, Pid} = test_counter:start_link(0),
+    #beamtalk_object{class = 'Counter', class_mod = test_counter, pid = Pid};
 reserved_sample(?BT_CLASS_OBJECT_TAG) ->
     beamtalk_class_registry:resolve_class_object('Integer');
 reserved_sample(?BT_METACLASS_OBJECT_TAG) ->

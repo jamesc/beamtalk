@@ -54,8 +54,8 @@ Backs `@primitive "classRenameSelector"` (`Behaviour>>renameSelector:to:`),
 modelled on `classRemoveSelector/2`'s shape immediately above and
 `classRenameTo/2`'s ordering: resolve the target, validate, discover sites,
 mutate, best-effort log, return the receiver. Side follows
-`classIncludesSelector/2`'s own convention (a `Self` tagged `class =
-'Metaclass'` is class-side; any other class object is instance-side).
+`classIncludesSelector/2`'s own convention (a metaclass object is
+class-side; any other class object is instance-side).
 
 ## Local-method-table scope only
 

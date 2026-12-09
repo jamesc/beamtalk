@@ -98,8 +98,8 @@ which checks the new name before it turns it into an atom (BT-5728).
 Remove `Selector` from the receiver, raising if it is not defined locally.
 
 Backs `@primitive "classRemoveSelector"` (`Behaviour>>removeSelector:`). Side
-follows `classIncludesSelector/2`'s own convention: a `Self` tagged
-`class = 'Metaclass'` (i.e. `Counter class removeSelector: #foo`) touches the
+follows `classIncludesSelector/2`'s own convention: a `Self` that is a
+metaclass object (i.e. `Counter class removeSelector: #foo`) touches the
 class-side method table; any other `Self` (`Counter removeSelector: #foo`)
 touches the instance-side table.
 
@@ -315,7 +315,7 @@ protocol_provided_selector_hint(SelectorBin, ProtocolBin, rename) ->
 %% object (`Counter removeSelector: #foo`) is instance-side — the same
 %% branch `classIncludesSelector/2` already makes.
 -spec removal_target(beamtalk_class_object:t()) -> {instance | class, pid()}.
-removal_target(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
+removal_target({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
     {class, ClassPid};
 removal_target(Self) ->
     {instance, beamtalk_class_object:pid(Self)}.

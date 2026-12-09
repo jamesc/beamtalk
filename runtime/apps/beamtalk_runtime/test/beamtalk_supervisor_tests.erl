@@ -2883,8 +2883,10 @@ wrap_child_supervisor_returns_beamtalk_supervisor_test() ->
     %% whichChild returns {beamtalk_supervisor, ...} when the child
     %% class inherits from Supervisor.
     beamtalk_class_metadata:new(),
+    %% The row names this module: a class object carries no module (ADR 0158
+    %% D2), so `whichChild` reads it from here.
     beamtalk_class_metadata:insert(
-        'BT1980WrapSupChildCls', undefined, undefined, 'Supervisor', undefined
+        'BT1980WrapSupChildCls', ?MODULE, undefined, 'Supervisor', undefined
     ),
     Parent = self(),
     ChildSpec = #{
@@ -2911,7 +2913,7 @@ wrap_child_supervisor_returns_beamtalk_supervisor_test() ->
     end),
     try
         Self = make_supervisor_tuple('BT1980WrapSup2', sup2_mod, SupPid),
-        ClassArg = class_arg('BT1980WrapSupChildCls', ?MODULE, FakeClassPid),
+        ClassArg = {?BT_CLASS_OBJECT_TAG, 'BT1980WrapSupChildCls', FakeClassPid},
         Result = beamtalk_supervisor:whichChild(Self, ClassArg),
         ?assertMatch({ok, {beamtalk_supervisor, 'BT1980WrapSupChildCls', ?MODULE, _}}, Result)
     after
