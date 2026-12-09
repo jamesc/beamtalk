@@ -235,7 +235,6 @@ impl CoreErlangGenerator {
         crate::core_erlang::reach::hit("unrun_writing_block");
         let selector = match block.parameters.len() {
             0 => "value".to_string(),
-            1 => "value:".to_string(),
             n => "value:".repeat(n),
         };
         let (header, body) = self.with_closed_fun_scope(|this| {

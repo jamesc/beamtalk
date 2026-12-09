@@ -110,6 +110,14 @@ const HOLDERS: &[(&str, &str)] = &[
     ),
     ("arm-block-paren", "c match: [#a -> ([{w}]); _ -> 0]"),
     (
+        "arm-block-guard",
+        "c match: [x when: [x isNil] -> [{w}]; _ -> 0]",
+    ),
+    (
+        "arm-block-value",
+        "(c match: [#a -> [{w}]; _ -> [0]]) value",
+    ),
+    (
         "arm-block-assigned",
         "r := c match: [#a -> [{w}]; _ -> [{w}]]. r",
     ),
@@ -186,10 +194,15 @@ const REJECTED_HOLDERS: &[&str] = &[
     "passed",
     "passed-block",
     "arm-block-assigned",
+    "arm-block-value",
     "arm-block-returned",
     "arm-block-passed",
     "cond-block-value",
 ];
+
+/// Holders the validator may accept but codegen rejects with a structured error
+/// (a guard that is not a comparison): they never compile, so never lower a block.
+const CODEGEN_REJECTED_HOLDERS: &[&str] = &["arm-block-guard"];
 
 /// Holders that only answer the writing block, never run it: the lowering in
 /// place of BT-5919.
@@ -292,7 +305,9 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
     let mut arm_block_accepted = 0;
     let mut unrun: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     let mut internal: Vec<String> = Vec::new();
-    let mut rejected_by_codegen = 0;
+    let mut rejected: Vec<String> = Vec::new();
+    let mut compiled_by: std::collections::BTreeMap<&str, usize> =
+        std::collections::BTreeMap::new();
     let mut accepted_local: std::collections::BTreeMap<&str, usize> =
         std::collections::BTreeMap::new();
     for host in HOSTS {
@@ -331,14 +346,26 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
                         }
                     }
                     match result {
-                        Ok(()) => compiled += 1,
+                        Ok(()) => {
+                            compiled += 1;
+                            *compiled_by.entry(*holder_label).or_insert(0) += 1;
+                        }
                         Err(CodeGenError::Internal(message)) => {
                             internal.push(format!(
                                 "{host:?}/{write_label}/{holder_label}: {message}\n{src}"
                             ));
                         }
                         // A structured rejection is allowed: it names the construct.
-                        Err(_) => rejected_by_codegen += 1,
+                        Err(error) => {
+                            // A structured rejection names a construct; a block that
+                            // only writes a local is never one, outside the holders
+                            // whose guard codegen cannot lower.
+                            if *write_label == "local"
+                                && !CODEGEN_REJECTED_HOLDERS.contains(holder_label)
+                            {
+                                rejected.push(format!("{host:?}/{holder_label}: {error:?}\n{src}"));
+                            }
+                        }
                     }
                 }
             }
@@ -354,10 +381,15 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
         );
     }
     for (label, _) in HOLDERS {
-        let classified = [RUN_HOLDERS, ANSWERED_HOLDERS, REJECTED_HOLDERS]
-            .iter()
-            .filter(|list| list.contains(label))
-            .count();
+        let classified = [
+            RUN_HOLDERS,
+            ANSWERED_HOLDERS,
+            REJECTED_HOLDERS,
+            CODEGEN_REJECTED_HOLDERS,
+        ]
+        .iter()
+        .filter(|list| list.contains(label))
+        .count();
         assert_eq!(
             classified, 1,
             "holder `{label}` must be in exactly one list"
@@ -381,12 +413,17 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
         internal.join("\n---\n")
     );
     assert!(sources > 3000, "only {sources} sources generated");
-    // Structured rejections (a field write in a closure) are counted apart, so
-    // a rejected source is never mistaken for a compiled one.
     assert!(
-        rejected_by_codegen < accepted,
-        "{rejected_by_codegen} rejected"
+        rejected.is_empty(),
+        "a source that only writes a local was rejected by codegen:\n{}",
+        rejected.join("\n---\n")
     );
+    for holder in CODEGEN_REJECTED_HOLDERS {
+        assert!(
+            !compiled_by.contains_key(holder) && !unrun.contains_key(holder),
+            "`{holder}` is rejected by codegen but compiled: {compiled_by:?} {unrun:?}"
+        );
+    }
     assert!(accepted > 500, "only {accepted} sources accepted");
     assert!(compiled > 400, "only {compiled} sources compiled");
     assert!(
