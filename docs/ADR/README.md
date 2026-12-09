@@ -182,7 +182,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0153](0153-remove-class-variables.md) | Remove Class Variables (`classState:`) | Accepted | 2026-11-24 |
 | [0154](0154-uat-external-acceptance-gate-for-full-environments.md) | beamtalk-uat as the External Acceptance Gate for Full Environments | Accepted (2026-11-26) | 2026-11-26 |
 | [0155](0155-optional-keys-in-map-patterns.md) | Optional Keys in Map Patterns | Accepted | 2026-11-27 |
-| [0158](0158-class-row-as-single-store-for-class-facts.md) | The ETS Class Row as the Single Store for Class Facts, and the Future of the Per-Class Process | Proposed | 2026-12-09 |
+| [0158](0158-class-row-as-single-store-for-class-facts.md) | The ETS Class Row as the Single Store for Class Facts, and the Future of the Per-Class Process | Accepted (partially) | 2026-12-09 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

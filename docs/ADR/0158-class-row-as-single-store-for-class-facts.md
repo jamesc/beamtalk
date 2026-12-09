@@ -1,9 +1,9 @@
 # ADR 0158: The ETS Class Row as the Single Store for Class Facts, and the Future of the Per-Class Process
 
 ## Status
-Proposed (2026-12-09)
+Accepted (stages (ii)-writes and (iv) only; process removal deferred) (2026-12-09)
 
-This ADR does not decide the two questions the issue marks as the owner's: whether removing the per-class process is wanted at all, and whether a class object's identity may change. Review found a third that is also the owner's: who owns the resources a class-side constructor creates (see [§3](#3-how-new-new-and-spawn-run-in-the-caller)). The ADR lays out what the code says about each. Everything under Decision is a proposal; every outcome that depends on an owner answer is marked **(owner)** or described as conditional. See [Questions for the owner](#questions-for-the-owner).
+The owner decided on 2026-12-09 to accept only the parts of this ADR that stand on their own: atomic whole-row class-row writes, and a tagged class-object tuple that keeps the pid. Removal of the per-class process (stage (iii)), class identity without a pid, and moving `new` / `new:` out of the class process are **deferred**, not rejected. Stage (i), the read-clause deletion half of stage (ii), and stage (v) are not accepted by this decision and need their own go-ahead. See [Owner decisions](#owner-decisions-2026-12-09), which governs wherever the proposal text below says otherwise.
 
 ## Context
 
@@ -70,7 +70,35 @@ So the issue's suspicion that the reasons "look incidental" is correct for `spaw
 
 ## Decision
 
-This section is the **proposal**. Status is Proposed; items marked **(owner)** wait on the owner and are not decided here.
+### Owner decisions (2026-12-09)
+
+These are the decisions. The numbered sections below are the analysis and design they draw on; where a section proposes something these decisions do not accept, it is **not decided**.
+
+**D1. Accepted: every class-row write is atomic (stage (ii), writes only).** `rename_class`, `set_doc`, `set_method_doc`, `put_method`, `put_class_method`, `remove_class_method`, and any other per-field or multi-step writer found when the work is done (`update_class` and the lazy `is_constructible` write are checked and either converted or recorded as already whole-row) publish a whole row in one `ets:insert`, built from `reflection_view(State)` plus the module's `__beamtalk_meta/0`, as BT-5908 did for `init/1` and reload (see [§1](#1-the-row-is-the-only-store-it-is-written-by-one-whole-row-insert)). No `publish_reflection/1` + `ets:update_element` field-by-field path remains. This stays inside the per-class process: the process is still the single writer, so no registrar or lock is added. Deleting the `#class_state{}` read clauses, the pdict mirror and moving `shadowed_class_methods` / `is_constructible` are **not** part of D1 (they were the other half of stage (ii)); the writes become atomic first, and that is enough to make the row never torn. Safety net: the BT-5908 concurrent-publish test extended to each writer, with readers asserting whole-row consistency, and `beamtalk_class_publish_pin_tests`.
+
+**D2. Accepted: class and metaclass objects get an explicit tuple tag, keeping the pid (candidate T+, [§8](#8-a-class-objects-own-tuple-tag), stage (iv)).** A class object is `{'$beamtalk_class', Name, Pid}` and a metaclass object is `{'$beamtalk_metaclass', Name, Pid}`. This removes the `" class"` suffix string check (`classify_receiver/1` becomes a tuple-tag match; `is_class_name` / `is_class_object` and the hand-rolled suffix checks go) and names metaclass objects, so metaclass objects cross the wire **by name** like class objects. That fixes the metaclass part of BT-5275. Wire and mixed-version rule:
+
+- Class objects keep the existing wire term `{'$beamtalk_class_ref', Name}`: nothing changes for any peer.
+- Metaclass objects are encoded as the new wire term `{'$beamtalk_metaclass_ref', Name}` and resolved against the receiving node's registry on decode, with `class_not_found` if the receiving node lacks the class, exactly as class refs are.
+- **Accept old, send new** (the BT-5265 precedent). Decoders and `classify_receiver` accept the legacy in-memory shapes (`{beamtalk_object, 'Foo class', Mod, Pid}` and the `'Metaclass'`-tagged tuple) for at least one release, so an old peer's raw-term traffic still classifies. Senders emit only the new shapes.
+- `?BT_WIRE_VERSION` is **not** bumped: the check accepts exactly one version, so a bump would make old and new nodes refuse every envelope from each other. The cost is accepted and documented: a peer on a release without this change decodes `{'$beamtalk_metaclass_ref', Name}` as a plain tuple, which degrades a metaclass object it receives (today it receives a pid that resolves to nothing useful on that node). The CHANGELOG and the BT-5275 limit note in language features are updated to say so.
+- Raw-term paths (FFI, `erpc` results, raw messages) ship the in-memory tuple, so they carry the new tag. `local_class_pid/3` and `ensure_local_class_object` (BT-5274) are extended to patch the pid slot of the new tuples and to patch metaclass objects, which they skip today; they are not deleted, since the pid is still there.
+- The codegen tuple emission and its conformance fixture (`util.rs:89,521`) change in the same PR as the runtime; the fixture, not a comment, enforces that Rust and Erlang agree on the tag.
+- New test: a two-node test that a metaclass object arrives as the receiving node's metaclass; plus a legacy-shape acceptance test.
+
+**D3. Deferred: removal of the per-class process (stage (iii)).** Not done until real code shows the class process is a bottleneck. What would reopen it: measured class-side send, `new` and `spawn` rates on the hot paths of real packages, starting with `beamtalk-exdura` and `beamtalk-symphony`, showing the per-class `gen_server` mailbox (not the work the call does) as a significant share of time or as queue growth, for instance a class process mailbox length that grows under load, or class-side sends on a hot path costing more than an in-caller call by a margin the package owners care about. The `benchmarks/dispatch-overhead` harness gains a class-side `gen_server:call` row so there is a baseline when that happens. Without such a measurement the questions in [Questions for the owner](#questions-for-the-owner) stay closed.
+
+**D4. Deferred with D3: class identity without a pid.** If it is reopened, the owner's preference is an **opaque class id** (candidate O, [§5](#5-class-object-identity)), not the bare name, so that renames and stale references resolve. D2's tag is compatible with it: the pid slot is the one that would change.
+
+**D5. Resource ownership of `new` / `new:`: they stay in the class process for now.** `AtomicCounter new:` and every constructor that creates a process-tied resource keep working as documented. BT-4475's caller-side path for an explicit class-side `new:` continues unchanged. Hybrid G and the shared resource-owner process stay as the candidates if D3 is reopened.
+
+**D6. Benchmarks.** The fixed original `benchmarks/derived-cache/bench_fetch.escript` is kept; there is no duplicate copy (done in this PR).
+
+The rest of this section is the original proposal, kept as the record the decisions were made from.
+
+### Proposal (not decided except as D1-D6 say)
+
+This section is the **proposal**. Items marked **(owner)** are resolved by D1-D6 above or are deferred with D3.
 
 ### 1. The row is the only store. It is written by one whole-row insert
 
@@ -499,13 +527,13 @@ Single-source-of-truth notes for implementers (per `AGENTS.md`):
 
 ## Questions for the owner
 
-Two are the issue's, one came out of review. None is decided here.
+Answered 2026-12-09 (see [Owner decisions](#owner-decisions-2026-12-09)).
 
-1. **Is removing the per-class process wanted at all?** (Note the cost the review found: the registrar is a single point of failure the per-class processes are not.) For: 20 of 33 clauses are already reads, the writers are a known short list, and the reasons ADR 0153 gives for most process-bound selectors do not hold. Against: the lock the process gave for free (and `on_load` cannot take it), losing a containment boundary and the crash-repair path, an API boundary change, and a large stage (iii). Stages (i), (ii) and (v), as scoped, are worth doing either way.
-2. **May a class object's identity change?** Class objects already cross the wire by name, but metaclass objects cross with the pid (BT-5275, parked) and raw-term paths ship the tuple, so a pid-free identity **is** a wire-format change for those, with the mixed-version question BT-5275 recorded. In memory it changes the pid slot, the metaclass shape, rename and package semantics, and what `==` and `hash` mean across a crash restart. If yes, I recommend considering O (opaque id) and T before N. If no, nothing beyond stages (i) and (ii).
-3. **Who owns what a class-side constructor creates?** Today the class process, which is why `new` / `new:` are process-bound and why `AtomicCounter new:` works. Options are in [§3](#3-how-new-new-and-spawn-run-in-the-caller): keep an owner (hybrid G, or a shared resource-owner process), move to the caller and extend the lint, or keep the process.
+1. **Is removing the per-class process wanted at all?** **Deferred (D3).** Not now. Reopen when class-side send / `new` / `spawn` rates on the hot paths of real packages (`beamtalk-exdura`, `beamtalk-symphony`) show the class process is a bottleneck. Stage (ii)'s write half (D1) and stage (iv) (D2) proceed independently.
+2. **May a class object's identity change?** **The tag may change, the pid stays (D2); a pid-free identity is deferred (D4).** If reopened, the owner prefers an opaque class id rather than the bare name. Mixed-version policy for the tag: accept old, send new, no `?BT_WIRE_VERSION` bump (D2).
+3. **Who owns what a class-side constructor creates?** **The class process, as today (D5).** `new` / `new:` stay process-bound; BT-4475's caller-side path for explicit class-side `new:` continues.
 
-Smaller choices for stage (iii) that I did not settle: registrar versus per-class lock (§2; I lean to the registrar); and the order of the class lock and the shadow-flag lock if a lock is used.
+Not settled because stage (iii) is deferred: registrar versus per-class lock (§2), and the order of the class lock and the shadow-flag lock.
 
 ## References
 - Related issues: BT-5916 (this ADR), BT-5908 (atomic class row publish, beamtalk#6172, merged), BT-5850 (`on_load` takes no lock)
