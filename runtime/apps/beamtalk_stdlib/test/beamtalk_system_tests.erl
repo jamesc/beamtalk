@@ -157,6 +157,55 @@ hostname_non_empty_test() ->
     V = beamtalk_system:hostname(),
     ?assert(byte_size(element(2, V)) > 0).
 
+%% `inet:gethostname/0` is specced to always succeed, so the catch branch in
+%% `hostname/0` can only be reached by injecting a failure. Every other `inet`
+%% function passes through to the real module.
+hostname_failure_result_raises_runtime_error_test() ->
+    with_gethostname(fun() -> {error, einval} end, fun() ->
+        %% `{ok, _} = {error, einval}` fails to match, so the reason is a badmatch.
+        ?assertBtErrorWith(
+            runtime_error,
+            'System',
+            hostname,
+            fun(Error) ->
+                ?assertEqual(
+                    {beamtalk_string, <<"Could not resolve hostname from OS">>},
+                    Error#beamtalk_error.hint
+                ),
+                ?assertMatch(
+                    #{class := error, reason := {badmatch, {error, einval}}},
+                    Error#beamtalk_error.details
+                )
+            end,
+            beamtalk_system:hostname()
+        )
+    end).
+
+hostname_failure_throw_raises_runtime_error_test() ->
+    with_gethostname(fun() -> throw(resolver_down) end, fun() ->
+        ?assertBtErrorWith(
+            runtime_error,
+            'System',
+            hostname,
+            fun(Error) ->
+                ?assertMatch(
+                    #{class := throw, reason := resolver_down},
+                    Error#beamtalk_error.details
+                )
+            end,
+            beamtalk_system:hostname()
+        )
+    end).
+
+with_gethostname(Fun, Body) ->
+    ok = meck:new(inet, [unstick, passthrough, no_link]),
+    try
+        ok = meck:expect(inet, gethostname, Fun),
+        Body()
+    after
+        meck:unload(inet)
+    end.
+
 %%% ============================================================================
 %%% erlangVersion/0
 %%% ============================================================================
