@@ -1599,7 +1599,7 @@ already had:
 | Surface | Before | Now |
 |---|---|---|
 | `beamtalk lint`, MCP `lint` | near-miss dividers were appended **before** the `[diagnostics]` table, so `lint = "error"` could promote one | appended after the table, never promoted |
-| `beamtalk lint`, MCP `lint` | stdlib class/protocol name shadowing not reported | reported (warning), as in `build` and the LSP; not for stdlib sources |
+| `beamtalk lint`, MCP `lint` | stdlib class/protocol name shadowing not reported | reported, as in `build` and the LSP; not for stdlib sources. A class named like a stdlib class is a warning; a stdlib protocol-name reservation and a class named `Self` are **errors**, so `lint` now exits non-zero on them, as `build` already rejects them |
 | REPL `load`/`load_project` (compiler port) | `@primitive` validation appended after `@expect` and the table | runs as a pre-check, so `@expect` and the table apply |
 | REPL `load`/`load_project` | stdlib-shadowing warnings and package class-name errors appended after `@expect` and the table | pre-checks, so `@expect` and the table apply |
 | REPL `load`/`load_project` | analysis ignored the request's `stdlib_mode` | the compile handlers pass it (`CompilerOptions`), as `build` does |
