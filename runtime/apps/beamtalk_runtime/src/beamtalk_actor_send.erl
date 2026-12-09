@@ -862,7 +862,7 @@ self_dispatch_cell(#beamtalk_object{pid = Pid} = Self, Selector, Args) ->
         self ->
             State = beamtalk_actor_state:take(),
             ClassMod = maps:get(?BT_CLASS_MOD_KEY, State),
-            unwrap_dispatch_result(keep_cell, ClassMod:dispatch(Selector, Args, Self, State));
+            unwrap_dispatch_result({keep_cell, Selector}, ClassMod:safe_dispatch(Selector, Args, State));
         _AwayOrForeign ->
             %% A closure run away from home: `self` is an ordinary message.
             beamtalk_message_dispatch:send(Self, Selector, Args)
@@ -890,15 +890,21 @@ unwrap_dispatch_result(DispatchResult) ->
 %% `safe_dispatch/3` answer). `keep_cell`: the cell keeps what the callee wrote
 %% (`self_dispatch_cell/3`).
 -spec unwrap_dispatch_result(
-    rewind | keep_cell, {reply, term(), map()} | {noreply, map()} | {error, term(), map()}
+    rewind | {keep_cell, atom()}, {reply, term(), map()} | {noreply, map()} | {error, term(), map()}
 ) -> term().
 unwrap_dispatch_result(_Mode, {error, Nlr, _EntryState}) when ?IS_NLR(Nlr) ->
     throw(Nlr);
-unwrap_dispatch_result(keep_cell, {error, Reason, _EntryState}) ->
+unwrap_dispatch_result({keep_cell, Selector}, {error, {ErlType, ErrorValue, Stacktrace}, _EntryState}) ->
+    %% The send's selector is the breadcrumb, as in the threaded self-send's error clause.
+    Class = beamtalk_actor:lookup_class(self()),
+    beamtalk_exception_handler:reraise(
+        ErlType, ErrorValue, Stacktrace, #{selector => Selector, class => Class}
+    );
+unwrap_dispatch_result({keep_cell, _}, {error, Reason, _EntryState}) ->
     reply_value({error, Reason});
-unwrap_dispatch_result(keep_cell, {reply, _, _} = Reply) ->
+unwrap_dispatch_result({keep_cell, _}, {reply, _, _} = Reply) ->
     reply_value(beamtalk_actor_state:adapt(Reply));
-unwrap_dispatch_result(keep_cell, {noreply, _} = Noreply) ->
+unwrap_dispatch_result({keep_cell, _}, {noreply, _} = Noreply) ->
     reply_value(beamtalk_actor_state:adapt(Noreply));
 unwrap_dispatch_result(rewind, DispatchResult) ->
     reply_value(beamtalk_actor_state:adapt(DispatchResult)).

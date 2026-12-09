@@ -263,7 +263,30 @@ impl CoreErlangGenerator {
                         found
                     })
                 };
-                if receiver.is_self()
+                let returns_in_block = |args: &[Expression]| {
+                    args.iter().any(|a| {
+                        let Expression::Block(block) = a.unwrap_parens() else {
+                            return false;
+                        };
+                        let mut found = false;
+                        for s in &block.body {
+                            beamtalk_core::ast_walker::walk_expression(&s.expression, &mut |x| {
+                                found |= matches!(x, Expression::Return { .. });
+                            });
+                        }
+                        found
+                    })
+                };
+                if matches!(
+                    name.as_str(),
+                    "whileTrue:" | "whileFalse:" | "timesRepeat:" | "to:do:" | "do:" | "repeat"
+                ) && (returns_in_block(arguments) || returns_in_block(std::slice::from_ref(receiver)))
+                {
+                    reason = reason.or(Some(
+                        "a `^` in a loop body (a non-boolean conditional there raises \
+                         stateful_block_dispatch threaded, and runs in cell mode)",
+                    ));
+                } else if receiver.is_self()
                     && matches!(
                         name.as_str(),
                         "fieldAt:put:" | "fieldAt:" | "hasField:" | "clearField:"
