@@ -6,6 +6,7 @@
 //!
 //! **DDD Context:** Code Generation
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::VtBodyExprKind;
 use beamtalk_core::construct_descriptors::Construct;
 
@@ -466,7 +467,7 @@ impl CoreErlangGenerator {
             " in\n    let ",
             leaf::var(result_var.clone()),
             " = ",
-            form::element(1, leaf::var(tuple_var.clone())),
+            CarrierRef::new(tuple_var.clone()).value(),
             " in\n",
         ]);
         if let Some(rebind_doc) = self.extract_vt_loop_family_slot(&tuple_var, &families, span) {

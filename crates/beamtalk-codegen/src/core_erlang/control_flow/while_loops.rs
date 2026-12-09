@@ -26,6 +26,7 @@
 //! `case` is the tail of a `letrec`-bound `fun` entered via `apply`, a separate
 //! BEAM function from any enclosing `try`.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::intrinsics::{STATEFUL_BLOCK_DISPATCH_HINT, validate_block_arity_exact};
 use super::super::threaded_ir::{
     self, BindOp, FrameId, RenderCtx, StateAccFallbackReason, ThreadedStmt, ThreadingMode,
@@ -875,9 +876,9 @@ impl CoreErlangGenerator {
                     " = ",
                     pair,
                     " in {",
-                    form::element(1, leaf::var(pair_var.clone())),
+                    CarrierRef::new(pair_var.clone()).value(),
                     ", ",
-                    form::element(2, leaf::var(pair_var)),
+                    CarrierRef::new(pair_var).state(),
                     ", ",
                     leaf::var(self_var),
                     "}"

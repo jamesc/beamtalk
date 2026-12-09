@@ -19,6 +19,7 @@
 //! [`CoreErlangGenerator::generate_foldl_loop_body`] — no legacy dual
 //! path remains for either family.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::threaded_ir::{
     self, ACC_LIST, AccSlot, BindOp, FoldAccValue, FoldCarry, FrameId, ThreadedStmt, ValueRef,
     VersionPrefix, VersionedVar,
@@ -723,7 +724,7 @@ impl CoreErlangGenerator {
                 stmts.push(ThreadedStmt::Bind {
                     target: VersionedVar::new(VersionPrefix::State, target_version, frame),
                     source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                    op: BindOp::Direct(ValueRef::Doc(form::element(2, leaf::var(tuple_var)))),
+                    op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
                     span,
                 });
             } else {
@@ -975,7 +976,7 @@ impl CoreErlangGenerator {
                 form::let_prefix(leaf::var(tuple_var.clone()), doc),
                 form::let_prefix(
                     leaf::var(new_state),
-                    form::element(2, leaf::var(tuple_var.clone()))
+                    CarrierRef::new(tuple_var.clone()).state()
                 ),
             ],
             span,
@@ -1002,7 +1003,7 @@ impl CoreErlangGenerator {
                         )
                         .with_prelude(form::let_prefix(
                             leaf::var(result_var),
-                            form::element(1, leaf::var(tuple_var)),
+                            CarrierRef::new(tuple_var).value(),
                         )),
                         span,
                     ));
@@ -1023,7 +1024,7 @@ impl CoreErlangGenerator {
                             docvec![
                                 form::let_prefix(
                                     leaf::var(result_var.clone()),
-                                    form::element(1, leaf::var(tuple_var))
+                                    CarrierRef::new(tuple_var).value()
                                 ),
                                 form::let_prefix(leaf::var(pv.clone()), leaf::var(result_var)),
                             ],
@@ -1039,7 +1040,7 @@ impl CoreErlangGenerator {
                         FoldAccValue::opaque(docvec![
                             form::let_prefix(
                                 leaf::var(result_var.clone()),
-                                form::element(1, leaf::var(tuple_var))
+                                CarrierRef::new(tuple_var).value()
                             ),
                             form::tuple([
                                 leaf::var(result_var),
@@ -1264,7 +1265,7 @@ impl CoreErlangGenerator {
                 form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
                 form::let_prefix(
                     leaf::var(new_state),
-                    form::element(2, leaf::var(tuple_var.clone()))
+                    CarrierRef::new(tuple_var.clone()).state()
                 ),
             ],
             span,
@@ -1528,7 +1529,7 @@ impl CoreErlangGenerator {
                     FoldAccValue::tuple(vec![AccSlot::cons(&ir, ACC_LIST)], leaf::var(fs))
                         .with_prelude(form::let_prefix(
                             leaf::var(ir),
-                            form::element(1, leaf::var(tuple_var.to_string())),
+                            CarrierRef::new(tuple_var.to_string()).value(),
                         )),
                     span,
                 ));
@@ -1546,7 +1547,7 @@ impl CoreErlangGenerator {
                     stmts.push(ThreadedStmt::Statement(
                         docvec![form::let_prefix(
                             leaf::var(pv.clone()),
-                            form::element(1, leaf::var(tuple_var.to_string()))
+                            CarrierRef::new(tuple_var.to_string()).value()
                         ),],
                         span,
                     ));
@@ -1560,7 +1561,7 @@ impl CoreErlangGenerator {
                     FoldAccValue::opaque(docvec![
                         form::let_prefix(
                             leaf::var(ar.clone()),
-                            form::element(1, leaf::var(tuple_var.to_string()))
+                            CarrierRef::new(tuple_var.to_string()).value()
                         ),
                         form::tuple([leaf::var(ar), leaf::var(fs)]),
                     ]),

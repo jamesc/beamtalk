@@ -65,6 +65,7 @@
 //! of that function is for an unrelated purpose (conditionals/exception-handling/match-arm
 //! classification), never a second recheck of the same Actor-body-mutation question.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::control_flow::ThreadingPlan;
 use super::threaded_ir::{
     BindOp, FrameId, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
@@ -369,7 +370,7 @@ impl CoreErlangGenerator {
                 " in let ",
                 leaf::var(result_var.clone()),
                 " = ",
-                form::element(1, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).value(),
                 " in ",
             ],
             span,

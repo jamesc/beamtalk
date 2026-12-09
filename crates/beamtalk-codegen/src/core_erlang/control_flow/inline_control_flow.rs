@@ -4,6 +4,7 @@
 //! Inline control-flow lowering and the field / local assignment binds
 //! (split from `conditionals.rs`).
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
     BindOp, FrameId, RebindFrameKind, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix,
@@ -206,7 +207,7 @@ impl CoreErlangGenerator {
                     self.repl_adoption_prelude(&carrier, tuple_doc, &cached, adopt, frame, span)?;
                 return Ok(Some(ThreadedValue {
                     prelude,
-                    value: ValueRef::Doc(docvec![form::element(1, leaf::var(carrier)),]),
+                    value: ValueRef::Doc(docvec![CarrierRef::new(carrier).value(),]),
                 }));
             }
             let frame = self.current_frame();
@@ -560,7 +561,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(t2_tuple.clone())),
+                    CarrierRef::new(t2_tuple.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -632,7 +633,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(cf_tuple.clone())),
+                    CarrierRef::new(cf_tuple.clone()).value(),
                     " in ",
                 ],
                 span,

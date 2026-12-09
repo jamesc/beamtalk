@@ -120,6 +120,7 @@ mod binary_construction;
 mod binary_segments;
 mod block_analysis;
 mod blocks;
+mod carrier;
 mod class_builder_source;
 mod class_meta;
 mod class_method_codegen;

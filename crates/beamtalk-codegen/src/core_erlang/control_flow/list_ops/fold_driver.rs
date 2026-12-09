@@ -19,6 +19,7 @@
 //! per-op [`FoldOp`] spec supplies the label, body kind, leading accumulator
 //! slots and post-fold epilogue.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::super::threaded_ir::{self, KeyedFoldCall};
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::analysis::SELF_THREADING_FOLDS;
@@ -97,9 +98,9 @@ fn bind_detect_found_or_raise_doc(
         "let ",
         leaf::var(found_result.to_owned()),
         " = case ",
-        form::element(2, leaf::var(fold_result.to_owned())),
+        CarrierRef::new(fold_result.to_owned()).state(),
         " of <'true'> when 'true' -> ",
-        form::element(1, leaf::var(fold_result.to_owned())),
+        CarrierRef::new(fold_result.to_owned()).value(),
         " <'false'> when 'true' -> let ",
         leaf::var(class_term.to_owned()),
         " = call 'beamtalk_primitive':'class_of'(",

@@ -4,6 +4,7 @@
 //! Exception / local-threading producer lowering and the REPL producers
 //! (ADR 0131), split from `threaded_expr.rs`.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::threaded_ir::{
     self, BindOp, CarrierSlot, FrameId, RebindFrame, RebindLowering, ThreadedLocalSlot,
     ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
@@ -71,14 +72,13 @@ impl CoreErlangGenerator {
         let source_version = self.state_version();
         let doc = self.exception_producer_tuple_doc(expr)?;
         let carrier = self.fresh_temp_var("ThreadedResult");
-        let element = |k: usize, carrier: &str| form::element(k, leaf::var(carrier.to_string()));
         let mut family_binds = Vec::new();
         if actor && enclosing.kind.extends_state_chain() {
             let _ = self.next_state_var();
             family_binds.push(ThreadedStmt::Bind {
                 target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(element(2, &carrier))),
+                op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
                 span,
             });
         }
@@ -95,7 +95,7 @@ impl CoreErlangGenerator {
         if let Some(rebind) = self.extract_vt_loop_family_slot(&carrier, &self_families, span) {
             prelude.push(ThreadedStmt::Statement(docvec![rebind, " "], span));
         }
-        Ok((prelude, ValueRef::Doc(element(1, &carrier))))
+        Ok((prelude, ValueRef::Doc(CarrierRef::new(carrier.clone()).value())))
     }
 
     /// Lowers the loop or fold `expr` to its construct-tuple prelude (ADR
@@ -238,12 +238,11 @@ impl CoreErlangGenerator {
                 .unwrap_or_default(),
         );
         let carrier = self.fresh_temp_var("ThreadedResult");
-        let element = |k: usize, carrier: &str| form::element(k, leaf::var(carrier.to_string()));
         let _ = self.next_state_var();
         let adopt = ThreadedStmt::Bind {
             target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
             source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-            op: BindOp::Direct(ValueRef::Doc(element(2, &carrier))),
+            op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
             span,
         };
         let adoption =
@@ -251,7 +250,7 @@ impl CoreErlangGenerator {
         let mut prelude = seed_prelude;
         prelude.extend(adoption);
         prelude.extend(self.unseed_repl_params(&seeds, frame, span));
-        Ok((prelude, ValueRef::Doc(element(1, &carrier))))
+        Ok((prelude, ValueRef::Doc(CarrierRef::new(carrier.clone()).value())))
     }
 
     /// BT-4461: the bindings a REPL construct `expr` writes (the REPL's one

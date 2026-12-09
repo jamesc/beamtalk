@@ -4,6 +4,7 @@
 //! `on:do:` tier-1 try, the structural fallbacks and the threaded exception
 //! body lowering (split from `exception_handling.rs`).
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::intrinsics::STATEFUL_BLOCK_DISPATCH_HINT;
@@ -664,7 +665,7 @@ impl CoreErlangGenerator {
                                 form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
                                 form::let_prefix(
                                     leaf::var(rv.clone()),
-                                    form::element(1, leaf::var(tuple_var.clone()))
+                                    CarrierRef::new(tuple_var.clone()).value()
                                 )
                             ],
                             span,

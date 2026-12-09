@@ -42,9 +42,9 @@
 //! Non-mutating calls return `None` here and fall through to the ordinary dispatch
 //! to the `collection.bt` method, preserving existing behaviour.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::{
     Block, BlockParameter, Expression, ExpressionStatement, Identifier, KeywordPart, Literal,
@@ -251,7 +251,7 @@ impl CoreErlangGenerator {
             " = ",
             fold_doc,
             " in {'nil', ",
-            form::element(2, leaf::var(tuple_var)),
+            CarrierRef::new(tuple_var).state(),
             "}",
         ]
     }

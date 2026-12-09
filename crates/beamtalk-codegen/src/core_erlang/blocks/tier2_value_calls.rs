@@ -10,9 +10,9 @@
 //! `{Result, NewState}` tuple-unpacking that such calls need (including the
 //! sequential Tier 2 cascade).
 
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::{Expression, MessageSelector};
 
@@ -344,11 +344,11 @@ impl CoreErlangGenerator {
                 " in let ",
                 leaf::var(this_result.clone()),
                 " = ",
-                form::element(1, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).value(),
                 " in let ",
                 leaf::var(this_state.clone()),
                 " = ",
-                form::element(2, leaf::var(tuple_var)),
+                CarrierRef::new(tuple_var).state(),
                 " in ",
             ]);
             result_var = Some(this_result);

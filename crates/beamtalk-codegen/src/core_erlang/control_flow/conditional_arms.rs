@@ -4,6 +4,7 @@
 //! The conditional arm-statement walker and `render_branch_arm`
 //! (split from `conditionals.rs`).
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::gen_server::BodyExprKind;
 use super::super::statement_kinds::{StmtCx, StmtTail};
 use super::super::threaded_ir::{
@@ -669,7 +670,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(result_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -690,7 +691,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(discard_var),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     "\n in ",
                 ],
                 span,
@@ -744,7 +745,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(result_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -831,7 +832,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(actual_val.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -936,7 +937,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -1017,7 +1018,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     " in ",
                 ],
                 span,

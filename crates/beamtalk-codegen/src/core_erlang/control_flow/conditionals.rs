@@ -59,6 +59,7 @@
 //! that inner state variable names do not conflict with the outer
 //! `State{N}` chain managed by the method body generator.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::synced_call::ActorStateSource;
 use super::super::threaded_expr::ProducerTail;
 use super::super::threaded_ir::{
@@ -70,7 +71,6 @@ use super::analysis::ThreadedFamilies;
 use super::family_slots::{self, FamilyVersionStep};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -980,7 +980,7 @@ impl CoreErlangGenerator {
         producer: bool,
     ) -> Result<ThreadedValue> {
         let carrier = self.fresh_temp_var("CF");
-        let value = ValueRef::Doc(docvec![form::element(1, leaf::var(carrier.clone())),]);
+        let value = ValueRef::Doc(docvec![CarrierRef::new(carrier.clone()).value(),]);
         // The method root and a registered frame (a `BranchArm`, a loop or fold
         // body) lower the construct's `LocalRebind`s.
         let rebinds_locals = self.lowers_as_conditional_producer(frame, producer);

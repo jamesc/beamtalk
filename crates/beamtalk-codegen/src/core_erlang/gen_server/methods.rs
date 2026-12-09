@@ -8,6 +8,7 @@
 //! Generates method dispatch case clauses, method body with state threading
 //! and reply tuples for actor (`gen_server`) methods.
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::method_frame::{MethodBoundary, MethodFrame};
 use super::super::sequencing::PrecompiledScope;
 use super::super::statement_kinds::{StmtCx, StmtTail};
@@ -947,7 +948,7 @@ impl CoreErlangGenerator {
                             form::let_prefix(leaf::var(tuple_var.clone()), rhs_str),
                             form::let_prefix(
                                 leaf::var(val_var.clone()),
-                                form::element(1, leaf::var(tuple_var.clone()))
+                                CarrierRef::new(tuple_var.clone()).value()
                             )
                         ],
                         &tuple_var,
@@ -1145,7 +1146,7 @@ impl CoreErlangGenerator {
                         form::let_prefix(leaf::var(tuple_var.clone()), value_str),
                         form::let_prefix(
                             leaf::var(val_var.clone()),
-                            form::element(1, leaf::var(tuple_var.clone()))
+                            CarrierRef::new(tuple_var.clone()).value()
                         )
                     ],
                     &tuple_var,
@@ -1232,11 +1233,11 @@ impl CoreErlangGenerator {
                     form::let_prefix(leaf::var(tuple_var.clone()), val_code),
                     form::let_prefix(
                         leaf::var(val_var.clone()),
-                        form::element(1, leaf::var(tuple_var.clone()))
+                        CarrierRef::new(tuple_var.clone()).value()
                     ),
                     form::let_prefix(
                         leaf::var(rhs_state.clone()),
-                        form::element(2, leaf::var(tuple_var))
+                        CarrierRef::new(tuple_var).state()
                     )
                 ],
                 span,
@@ -1322,7 +1323,7 @@ impl CoreErlangGenerator {
                     form::let_prefix(leaf::var(tuple_var.clone()), value_str),
                     form::let_prefix(
                         leaf::var(actual_val.clone()),
-                        form::element(1, leaf::var(tuple_var.clone()))
+                        CarrierRef::new(tuple_var.clone()).value()
                     )
                 ],
                 span,
@@ -1397,7 +1398,7 @@ impl CoreErlangGenerator {
                     "let ",
                     leaf::var(core_var),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     "\n in ",
                 ],
                 span,
@@ -1724,7 +1725,7 @@ impl CoreErlangGenerator {
                     "let ",
                     leaf::var(discard_var),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     "\n in ",
                 ],
                 span,
@@ -1938,11 +1939,11 @@ impl CoreErlangGenerator {
             form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
             form::let_prefix(
                 leaf::var("_Result"),
-                form::element(1, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).value(),
             ),
             form::let_prefix(
                 leaf::var("_NewState"),
-                form::element(2, leaf::var(tuple_var)),
+                CarrierRef::new(tuple_var).state(),
             ),
             form::tuple([
                 leaf::atom("reply"),

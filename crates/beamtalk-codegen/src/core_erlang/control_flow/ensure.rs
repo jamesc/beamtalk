@@ -4,6 +4,7 @@
 //! `ensure:` lowering: the plain, mutation-threaded and relay forms
 //! (split from `exception_handling.rs`).
 
+use crate::core_erlang::carrier::CarrierRef;
 use super::super::actor_state_access::{actor_state_call, actor_state_helper};
 use super::super::ensure_nlr_relay::EnsureCatchTriple;
 use super::super::threaded_ir::{
@@ -164,11 +165,11 @@ impl CoreErlangGenerator {
             " -> ",
             form::let_prefix(
                 leaf::var(result_from_try.clone()),
-                form::element(1, leaf::var(state_after_try.clone())),
+                CarrierRef::new(state_after_try.clone()).value(),
             ),
             form::let_prefix(
                 leaf::var("StateAcc"),
-                form::element(2, leaf::var(state_after_try.clone())),
+                CarrierRef::new(state_after_try.clone()).state(),
             ),
         ]);
         let entry = ArmEntry {
