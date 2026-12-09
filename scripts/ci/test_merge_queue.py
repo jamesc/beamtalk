@@ -45,14 +45,15 @@ REVIEW_CHECK = "Claude BeamTalk Review"
 NOT_REQUIRED = {
     "ci-platforms.yml": "label-gated (`ci:all-platforms`) and path-filtered; stays PR-only",
     "core-diff.yml": "label-gated (`ci:core-diff`); compares against the PR base",
-    "corpus.yml": "label-gated (`ci:corpus`) on PRs; runs on every push to main",
+    "corpus.yml": "label-gated (`ci:corpus`) early run on PRs; the queue runs the tier as ci.yml's test-corpus (BT-5915)",
     "uat-pr.yml": "label-gated (`ci:uat`); informational beamtalk-uat edge-fast run, PR-only",
     "liveview-docker.yml": "path-filtered to the LiveView Dockerfile",
     "liveview-e2e.yml": "path-filtered to editors/liveview and the workspace app",
     "liveview.yml": "path-filtered to editors/liveview",
 }
 
-# Every `changes` output a push to main sets to true.
+# Every `changes` output a push to main sets to true. `corpus` is not here: a
+# merge_group run computes it from the entry's diff (CorpusGate).
 FULL_GATES = ["code", "core_diff_modes", "learn", "runtime", "rust", "exec", "vscode",
               "fixture_readers", "cluster"]
 
@@ -156,6 +157,88 @@ class CiWorkflow(unittest.TestCase):
         self.assertTrue(evaluate(str(conc["cancel-in-progress"]), **pr))
         self.assertNotEqual(render(conc["group"], q1), render(conc["group"], q2))
         self.assertNotEqual(render(conc["group"], q1), render(conc["group"], pr))
+
+
+class CorpusGate(unittest.TestCase):
+    """The merge queue runs the corpus tier from corpus-gate.sh (BT-5915)."""
+
+    def setUp(self):
+        self.doc = load(CI_YML)
+
+    def gates(self, base_file, head_file):
+        """Run the gate script as a merge_group event over a two-commit repo whose
+        head commit adds `head_file`; return the `corpus` output ('' if unset)."""
+        git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            origin, work = tmp / "origin", tmp / "work"
+            origin.mkdir()
+            (origin / base_file).parent.mkdir(parents=True, exist_ok=True)
+            (origin / base_file).write_text("a")
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=origin, check=True)
+            subprocess.run(["git", "config", "uploadpack.allowAnySHA1InWant", "true"], cwd=origin, check=True)
+            subprocess.run([*git, "add", "-A"], cwd=origin, check=True)
+            subprocess.run([*git, "commit", "-qm", "base"], cwd=origin, check=True)
+            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=origin, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+            (origin / head_file).parent.mkdir(parents=True, exist_ok=True)
+            (origin / head_file).write_text("b")
+            subprocess.run([*git, "add", "-A"], cwd=origin, check=True)
+            subprocess.run([*git, "commit", "-qm", "head"], cwd=origin, check=True)
+            subprocess.run(["git", "clone", "-q", f"file://{origin}", str(work)], check=True)
+            # The real script runs from the repo root: give it the gate script.
+            (work / "scripts/ci").mkdir(parents=True)
+            (work / "scripts/ci/corpus-gate.sh").write_text((ROOT / "scripts/ci/corpus-gate.sh").read_text())
+            (work / "scripts/ci/corpus-gate.sh").chmod(0o755)
+            out = tmp / "out"
+            out.touch()
+            env = {**os.environ, "EVENT_NAME": "merge_group", "BASE_SHA": "", "QUEUE_BASE_SHA": base,
+                   "GITHUB_OUTPUT": str(out)}
+            proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=work, env=env,
+                                  capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            pairs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+        return pairs.get("corpus", "")
+
+    def test_a_queue_entry_touching_the_compiler_runs_the_tier(self):
+        self.assertEqual(self.gates("README.md", "crates/beamtalk-core/src/x.rs"), "true")
+        self.assertEqual(self.gates("README.md", "stdlib/src/X.bt"), "true")
+
+    def test_a_queue_entry_the_gate_does_not_match_skips_the_tier(self):
+        self.assertEqual(self.gates("README.md", "docs/x.md"), "false")
+        self.assertEqual(self.gates("README.md", "crates/beamtalk-lsp/src/x.rs"), "false")
+
+    def test_an_unreadable_diff_fails_closed(self):
+        # No origin in a scratch dir: the fetch fails, and the tier must run.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.touch()
+            env = {**os.environ, "EVENT_NAME": "merge_group", "BASE_SHA": "", "QUEUE_BASE_SHA": "0" * 40,
+                   "GITHUB_OUTPUT": str(out)}
+            subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
+                           capture_output=True, text=True, check=True)
+            self.assertIn("corpus=true", out.read_text())
+
+    def test_push_and_dispatch_set_corpus_true(self):
+        for event in ("push", "workflow_dispatch"):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                out.touch()
+                env = {**os.environ, "EVENT_NAME": event, "BASE_SHA": "", "GITHUB_OUTPUT": str(out)}
+                subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=tmp, env=env,
+                               capture_output=True, text=True, check=True)
+                self.assertIn("corpus=true", out.read_text(), event)
+
+    def test_the_job_runs_only_in_the_queue_on_the_gate_and_ci_ok_needs_it(self):
+        job = self.doc["jobs"]["test-corpus"]
+        self.assertIn("github.event_name == 'merge_group'", job["if"])
+        self.assertIn("needs.changes.outputs.corpus == 'true'", job["if"])
+        self.assertIn("test-corpus", self.doc["jobs"]["ci-ok"]["needs"])
+
+    def test_both_workflows_run_the_same_composite_action(self):
+        for doc in (self.doc, load(WORKFLOWS / "corpus.yml")):
+            steps = doc["jobs"]["test-corpus"]["steps"]
+            self.assertIn("./.github/actions/corpus-tier", [s.get("uses") for s in steps])
 
 
 def jobs_named(name):

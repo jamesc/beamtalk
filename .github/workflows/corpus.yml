@@ -6,16 +6,15 @@ name: Corpus Tier
 # The Rust corpus tier (ADR 0111/0131 state-threading agreement and corpus
 # proofs): always on a push to main, opt-in on a PR.
 #
-# It used to run in ci.yml on every PR whose paths scripts/ci/corpus-gate.sh
-# matched: about 70% of PRs, at about 33 runner-minutes each (two shards),
-# because most PRs touch the compiler crates or stdlib/. PR wall-clock is
-# dominated by waiting for a free runner, so on a PR it now runs only when
-# the PR carries the `ci:corpus` label (BT-4609). AGENTS.md says when to add
-# it: any change to state-threading codegen or its analysis. Adding the
-# label starts a run; later pushes to a labelled PR re-run it. Main runs it
-# on every merge, and ci-triage.yml triages a red main run, so an unlabelled
-# regression is caught one merge later. Locally, `just ci-changed` still
-# runs the tier whenever corpus-gate.sh matches.
+# On a PR it is an opt-in early run: it starts when the PR carries the
+# `ci:corpus` label (BT-4609) and re-runs on later pushes. The label is not
+# needed for safety. The merge queue runs the same tier from ci.yml's
+# `test-corpus` job whenever scripts/ci/corpus-gate.sh matches the queue
+# entry's combined change, and that job feeds the required `ci-ok` check
+# (BT-5915). Main still runs it on every merge as a backstop, and
+# ci-triage.yml triages a red main run. Locally, `just ci-changed` runs the
+# tier whenever corpus-gate.sh matches. The steps live in
+# .github/actions/corpus-tier, shared with ci.yml.
 on:
   # No path filter on main: a docs-only merge runs it too, which is rare
   # enough not to be worth a second copy of ci.yml's path list.
@@ -62,27 +61,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # erlc: the repl crate's assembler corpora compile generated Core Erlang.
-      - name: Setup Beamtalk toolchain
-        uses: ./.github/actions/setup-beamtalk
+      - uses: ./.github/actions/corpus-tier
         with:
-          rust-cache-shared-key: linux-test
-          erlang-cache: 'true'
-
-      - name: Install cargo-nextest
-        uses: ./.github/actions/install-nextest
-
-      # BT-4634: fold_acc_shape_agreement executes its programs (and compares
-      # them with the ForceStateAccFold oracle) only when the Erlang runtime
-      # and compiled stdlib exist; without them it silently degrades to
-      # compile-only. Build them so the agreement check really runs.
-      - name: Build Erlang runtime and stdlib
-        run: just build-stdlib
-
-      - name: Rust corpus tier (state-threading agreement and corpus proofs)
-        env:
-          # BT-4641: fail, not skip, if erlc or the runtime is missing.
-          BEAMTALK_REQUIRE_RUNTIME: "1"
-          # BT-5034: same for the shared erlc/erl skip-or-fail helper.
-          BEAMTALK_REQUIRE_ERLANG: "1"
-        run: just test-corpus count:${{ matrix.shard }}/2
+          shard: ${{ matrix.shard }}
