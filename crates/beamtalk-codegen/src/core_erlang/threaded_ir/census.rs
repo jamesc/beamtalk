@@ -16,6 +16,7 @@
 
 use super::ir::{StateAccFallbackReason, ThreadedStmt, ThreadingMode};
 use super::verify::ScopeKind;
+use std::fmt::Write as _;
 use std::io::Write;
 
 /// Environment variable naming the census file (append-only).
@@ -33,7 +34,10 @@ fn mode_label(mode: &ThreadingMode) -> String {
                 StateAccFallbackReason::None => "None".to_string(),
                 other => format!("{other:?}"),
             };
-            format!("StateAcc:{}", reason.split(['(', ' ', '{']).next().unwrap_or(""))
+            format!(
+                "StateAcc:{}",
+                reason.split(['(', ' ', '{']).next().unwrap_or("")
+            )
         }
     }
 }
@@ -74,11 +78,12 @@ fn collect(
             ThreadedStmt::Threaded {
                 mode, body, span, ..
             } => {
-                out.push_str(&format!(
-                    "THREADMODE {} scope={scope:?} kind=Threaded mode={}\n",
+                let _ = writeln!(
+                    out,
+                    "THREADMODE {} scope={scope:?} kind=Threaded mode={}",
                     locate(*span),
                     mode_label(mode)
-                ));
+                );
                 collect(body, scope, locate, out);
             }
             ThreadedStmt::ConditionalLoop {
@@ -88,11 +93,12 @@ fn collect(
                 span,
                 ..
             } => {
-                out.push_str(&format!(
-                    "THREADMODE {} scope={scope:?} kind=ConditionalLoop mode={}\n",
+                let _ = writeln!(
+                    out,
+                    "THREADMODE {} scope={scope:?} kind=ConditionalLoop mode={}",
                     locate(*span),
                     mode_label(mode)
-                ));
+                );
                 collect(condition, scope, locate, out);
                 collect(body, scope, locate, out);
             }
