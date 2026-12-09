@@ -286,6 +286,7 @@ fn compile(host: Host, src: &str) -> Option<Result<(), CodeGenError>> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
     let (mut sources, mut accepted, mut compiled, mut writing_accepted) = (0, 0, 0, 0);
     let mut arm_block_accepted = 0;
