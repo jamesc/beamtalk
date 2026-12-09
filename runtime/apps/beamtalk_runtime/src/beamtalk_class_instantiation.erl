@@ -404,7 +404,7 @@ cached; the `not_found` fallback depends on `BaseState`, so it is
 recomputed every time. Every input of the walk is written by a path that
 invalidates the cache — `module`/`superclass` by `insert/5` and
 `merge_identity/5` (load, hot reload, redefinition), `instance_variables`
-by `put_reflection/2` — so a reload is seen on the next call. A level's
+by `publish/3` and `publish_update/2` — so a reload is seen on the next call. A level's
 compiled `__beamtalk_meta/0` is read only when it has published no
 instance variables: during a reload's `-on_load` the old code is still
 current, so that read would answer the old `fields` (see

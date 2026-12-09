@@ -403,7 +403,7 @@ put_and_lookup_class_method_fun_test() ->
         Fun = fun(_CS, CV) -> CV end,
         Info = #{block => Fun, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Tally', bump, Info),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Tally', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Tally', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Tally')),
         ?assertEqual({ok, Info}, beamtalk_class_metadata:lookup_class_method_fun('Tally', bump)),
         %% set_runtime_class_methods also published the selector for chain discovery.
@@ -428,7 +428,7 @@ lookup_class_method_fun_missing_selector_test() ->
         ok = beamtalk_class_metadata:insert('Tally', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Tally', bump, Info),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Tally', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Tally', [bump]),
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('Tally', notThere))
     end).
 
@@ -440,9 +440,9 @@ delete_class_method_funs_test() ->
         InfoA = #{block => fun(_, CV) -> CV end, arity => 2},
         InfoB = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('A', f, InfoA),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('A', [f]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('A', [f]),
         ok = beamtalk_class_metadata:put_class_method_fun('B', g, InfoB),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('B', [g]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('B', [g]),
         ok = beamtalk_class_metadata:delete_class_method_funs('A'),
         %% A's fun is gone (flag still set, but the entry was purged).
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('A', f)),
@@ -456,7 +456,7 @@ delete_row_purges_funs_test() ->
         ok = beamtalk_class_metadata:insert('Gone', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Gone', f, Info),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Gone', [f]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Gone', [f]),
         ok = beamtalk_class_metadata:delete('Gone'),
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('Gone')),
         ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('Gone', f))
@@ -486,7 +486,7 @@ merge_identity_preserves_runtime_class_methods_gate_test() ->
         ok = beamtalk_class_metadata:insert('Preserved', m, [], 'Object', undefined),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Preserved', bump, Info),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Preserved', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Preserved', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Preserved')),
         %% Update identity fields only — no re-seed call at all.
         ok = beamtalk_class_metadata:merge_identity('Preserved', m2, [bump], 'Value', false),
@@ -518,7 +518,7 @@ reset_runtime_class_methods_clears_gate_only_test() ->
         ok = beamtalk_class_metadata:insert('Reset', m, [], 'Object', true),
         Info = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Reset', bump, Info),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Reset', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Reset', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Reset')),
         ok = beamtalk_class_metadata:reset_runtime_class_methods('Reset'),
         ?assertNot(beamtalk_class_metadata:has_runtime_class_methods('Reset')),
@@ -544,7 +544,7 @@ reload_sequence_preserves_and_replaces_runtime_class_methods_test() ->
         ok = beamtalk_class_metadata:insert('Live', m, [bump], 'Object', undefined),
         OldInfo = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('Live', bump, OldInfo),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Live', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Live', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Live')),
 
         %% Reload with a *new* runtime fun for the same selector (as
@@ -554,7 +554,7 @@ reload_sequence_preserves_and_replaces_runtime_class_methods_test() ->
         ok = beamtalk_class_metadata:reset_runtime_class_methods('Live'),
         ok = beamtalk_class_metadata:merge_identity('Live', m2, [bump], 'Object', false),
         ok = beamtalk_class_metadata:put_class_method_fun('Live', bump, NewInfo),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('Live', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('Live', [bump]),
 
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('Live')),
         ?assertEqual({ok, NewInfo}, beamtalk_class_metadata:lookup_class_method_fun('Live', bump)),
@@ -569,7 +569,7 @@ reload_sequence_drops_gate_when_no_new_funs_test() ->
         ok = beamtalk_class_metadata:insert('WasRuntime', m, [bump], 'Object', undefined),
         OldInfo = #{block => fun(_, CV) -> CV end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('WasRuntime', bump, OldInfo),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('WasRuntime', [bump]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('WasRuntime', [bump]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('WasRuntime')),
 
         %% Reload with a pure compiled class method (no `block` — not a
@@ -706,7 +706,7 @@ lookup_class_method_fun_when_fun_table_absent_test() ->
         ok = beamtalk_class_metadata:insert('GateClass', m, [], 'Object', undefined),
         Info = #{block => fun(_, V) -> V end, arity => 2},
         ok = beamtalk_class_metadata:put_class_method_fun('GateClass', f, Info),
-        ok = beamtalk_class_metadata:set_runtime_class_methods('GateClass', [f]),
+        ok = beamtalk_test_class_row:set_runtime_class_methods('GateClass', [f]),
         ?assert(beamtalk_class_metadata:has_runtime_class_methods('GateClass')),
         %% Delete the fun table to simulate it being absent.
         ets:delete(?FUN_TABLE),
