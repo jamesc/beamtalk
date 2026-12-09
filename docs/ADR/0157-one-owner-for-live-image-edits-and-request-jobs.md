@@ -478,6 +478,12 @@ Both reserved decisions are resolved; see [Owner decisions](#owner-decisions-202
 1. **Single writer (A2) vs per-class parallel edits:** accepted in principle, gated on the measured p99 and the process-bound-selector audit. A1 and B do not depend on it.
 2. **Protocol-visible ordering:** W6 accepted with an explicit post-commit interrupt notice; W9 is opt-in only; the default ordering is unchanged. The MCP `id`-correlation follow-up is tracked separately.
 
+## Implementation Tracking
+
+**Epic:** BT-5926
+**Issues:** BT-5923 (A1a), BT-5927 (A1b), BT-5928 (post-commit interrupt notice), BT-5929 (A2 gate), BT-5930 (A2 executor, gated), BT-5931 (explicit author/warnings), BT-5932 (derive session state), BT-5933 (Part B1), BT-5934 (Part B2), BT-5935 (MCP id correlation)
+**Status:** Planned
+
 ## Migration Path
 
 No Beamtalk source changes. Wire compatibility is by opt-in (W1) and additive fields (W3, W6, W8); a client that never has two requests in flight sees no difference. Internal callers of the lock API (`with_class`, `with_classes`, `with_available`, `with_free`, `with_discovered*`, `with_module_classes_locked`) migrate to `run/2` during phase 2; each mode is deleted when its last caller goes, so no step needs a flag day. The `beamtalk_workspace_callback` behaviour (`with_class_edit_lock`, `with_free_class_edit_lock`) is a runtime-to-workspace contract and keeps its callbacks until the runtime callers are moved.
