@@ -12,18 +12,18 @@ A class gen_server (`beamtalk_object_class`) owns its state, but several other
 contexts read facts *about* the class without messaging it. This module holds
 the writers for those facts, none of which touch the `#class_state{}` record:
 
-* the unified `beamtalk_class_metadata` ETS row and the process-dictionary
-  caches that mirror it (`sync_identity/6`, `sync_direct_constructors/2`,
-  `sync_constant_class_methods/2`, `sync_caller_safe_primitives/2`,
-  `sync_process_bound_selectors/2`, `seed_runtime_class_methods/2`);
+* the unified `beamtalk_class_metadata` ETS row, published whole in one insert
+  (`publish_class/3`, used by `init/1` and the reload path), and the
+  process-dictionary caches that mirror it (`cache_identity/3`); rename still
+  writes identity with `sync_identity/6` and `seed_runtime_class_methods/2`;
 * the `beamtalk_xref` cross-reference index (`register_xref/2`,
   `register_state_var_xref/2`, `refresh_xref/2`, `put_method_xref/4`);
 * the compiler-server registration (`notify_compiler_server_register/2`) and the
   `ClassLoaded`/`ClassRemoved` system announcements
   (`announce_class_lifecycle/2`).
 
-`sync_identity/6` writes the *calling* process's dictionary, so it must be
-called from the class gen_server itself, as `init/1` and the reload path do.
+`sync_identity/6` and `cache_identity/3` write the *calling* process's
+dictionary, so they must be called from the class gen_server itself.
 
 `publish_reflection/1` and `notify_hot_patch/1` take a `reflection_view()`, a
 plain map of the class fields they read that `beamtalk_object_class` builds with
@@ -40,14 +40,11 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     announce_class_lifecycle/2,
     notify_compiler_server_register/2,
     sync_identity/6,
-    sync_direct_constructors/2,
-    sync_constant_class_methods/2,
-    sync_caller_safe_primitives/2,
-    sync_process_bound_selectors/2,
+    cache_identity/3,
+    publish_class/3,
     warn_stale_subclass_constructors/3,
     is_runtime_fun_info/1,
     seed_runtime_class_methods/2,
-    replace_runtime_class_methods/2,
     publish_reflection/1,
     method_record/4,
     notify_hot_patch/1
@@ -67,6 +64,7 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     shape_version := pos_integer(),
     doc := binary() | none,
     fields := [atom()],
+    field_defaults := map(),
     instance_methods := #{selector() => map()},
     class_methods := #{selector() => map()},
     method_return_types := #{selector() => term()},
@@ -248,16 +246,9 @@ Write a class's identity facts — module, superclass, is_abstract, and local
 class-method selectors — to the process-dictionary caches and the unified
 `beamtalk_class_metadata` ETS row in one place.
 
-`init/1` and `apply_class_info/2` used to each perform these writes via
-several separate `put/2` calls plus a trailing
-`beamtalk_class_metadata:insert/5`, spread across many lines with unrelated
-code in between — a mid-function reader (dispatch, reflection, a hot-patch
-racing the same class process) could observe the PD and ETS copies
-disagreeing. Routing both call sites through this one function collapses that
-window to this call's own internal ordering (PD first — the self-view used by
-self-dispatch inside this gen_server — ETS last, published for other
-processes), so a future edit cannot silently reintroduce "module written
-here, superclass written 40 lines later" drift.
+Now used by the rename path only: `init/1` and `apply_class_info/2` publish the
+whole row with `publish_class/3` (BT-5908). PD first (the self-view used by
+self-dispatch inside this gen_server), ETS last, published for other processes.
 
 `Mode` selects the ETS write:
 
@@ -267,7 +258,7 @@ here, superclass written 40 lines later" drift.
   the gate afterward if needed).
 * `merge` — `beamtalk_class_metadata:merge_identity/5`, a per-field update
   that leaves `has_runtime_class_methods` untouched. Used by
-  `apply_class_info/2`'s reload path; a caller that needs to drop the gate
+  a reload-style update; a caller that needs to drop the gate
   (e.g. because it just purged the funs table) must call
   `beamtalk_class_metadata:reset_runtime_class_methods/1` explicitly rather
   than relying on this call's side effect.
@@ -276,9 +267,7 @@ here, superclass written 40 lines later" drift.
     class_name(), atom(), class_name() | none, boolean(), [selector()], create | merge
 ) -> ok.
 sync_identity(ClassName, Module, Superclass, IsAbstract, Selectors, Mode) ->
-    put(beamtalk_class_module, Module),
-    put(beamtalk_class_is_abstract, IsAbstract),
-    put(beamtalk_class_superclass, Superclass),
+    cache_identity(Module, Superclass, IsAbstract),
     case Mode of
         create ->
             beamtalk_class_metadata:insert(ClassName, Module, Selectors, Superclass, IsAbstract);
@@ -289,98 +278,128 @@ sync_identity(ClassName, Module, Superclass, IsAbstract, Selectors, Mode) ->
     end.
 
 -doc """
-Publish the compiled `direct_constructors` eligibility set.
-
-Copies `direct_constructors` from `Meta` into the unified metadata row, where
-`beamtalk_class_dispatch:class_send/3` reads it without a gen_server hop. Meta
-without the key (dynamic classes, older modules) clears the set, so a reload
-that makes a class ineligible takes effect immediately. Only `new`/`new:`
-atoms are kept; anything else in the list is dropped defensively.
-
-Also publishes the class's own `defines_user_class_new0` (BT-4479) and
-`defines_user_class_new1` facts (BT-4409),
-which descendants' dynamic `new:` reads through
-`beamtalk_class_metadata:chain_has_user_new1/1`; Meta without it stores
-`undefined` (unknown), so the chain walk fails closed.
+Cache the class's identity in the *calling* process's dictionary — the
+self-view self-dispatch inside the class gen_server reads without an ETS hop.
 """.
--spec sync_direct_constructors(class_name(), map()) -> ok.
-sync_direct_constructors(ClassName, Meta) ->
-    Ctors =
-        case maps:get(direct_constructors, Meta, []) of
-            L when is_list(L) -> [S || S <- L, S =:= new orelse S =:= 'new:'];
-            _ -> []
-        end,
-    DefinesNew1 =
-        case maps:get(defines_user_class_new1, Meta, undefined) of
+-spec cache_identity(atom(), class_name() | none, boolean()) -> ok.
+cache_identity(Module, Superclass, IsAbstract) ->
+    put(beamtalk_class_module, Module),
+    put(beamtalk_class_is_abstract, IsAbstract),
+    put(beamtalk_class_superclass, Superclass),
+    ok.
+
+-doc """
+Publish the class's whole metadata row in one `ets:insert` (BT-5908): identity,
+selectors, the facts derived from `Meta` (direct constructors, constants,
+caller-safe primitives, process-bound selectors), field defaults, reflection,
+flags, doc, plus the per-method records and runtime class-method funs that sit
+in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
+row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
+
+A concurrent reader sees the previous row or the new one whole. The derived
+cache and the class's static call keys are invalidated once, after the row
+lands.
+""".
+-spec publish_class(create | reload, reflection_view(), map()) -> ok.
+publish_class(Mode, #{name := ClassName} = View, Meta) ->
+    #{
+        module := Module,
+        superclass := Superclass,
+        is_abstract := IsAbstract,
+        instance_methods := InstanceMethods,
+        class_methods := ClassMethods,
+        fields := Fields
+    } = View,
+    {DefinesNew1, DefinesNew0} = defines_user_class_new_facts(Meta),
+    beamtalk_class_metadata:publish(ClassName, Mode, #{
+        module => Module,
+        selectors => maps:keys(ClassMethods),
+        superclass => Superclass,
+        is_abstract => IsAbstract,
+        instance_methods => maps:keys(InstanceMethods),
+        instance_variables => Fields,
+        method_return_types => maps:get(method_return_types, View),
+        class_method_return_types => maps:get(class_method_return_types, View),
+        is_sealed => maps:get(is_sealed, View),
+        is_typed => maps:get(is_typed, View),
+        is_internal => maps:get(is_internal, View),
+        shape_version => maps:get(shape_version, View),
+        direct_constructors => direct_constructors_fact(Meta),
+        defines_user_class_new1 => DefinesNew1,
+        defines_user_class_new0 => DefinesNew0,
+        process_bound_selectors => process_bound_selectors_fact(Meta),
+        constant_class_methods => constant_class_methods_fact(Meta),
+        caller_safe_primitives => caller_safe_primitives_fact(Meta),
+        doc => maps:get(doc, View),
+        field_defaults => maps:get(field_defaults, View),
+        method_records => #{
+            instance => method_records(instance, InstanceMethods, View),
+            class => method_records(class, ClassMethods, View)
+        },
+        runtime_funs => maps:filter(
+            fun(_Selector, Info) -> is_runtime_fun_info(Info) end, ClassMethods
+        )
+    }).
+
+%% The compiled `direct_constructors` eligibility set: only `new`/`new:` are
+%% kept. Meta without the key (dynamic classes, older modules) is `[]`, so a
+%% reload that makes a class ineligible takes effect immediately.
+-spec direct_constructors_fact(map()) -> [selector()].
+direct_constructors_fact(Meta) ->
+    case maps:get(direct_constructors, Meta, []) of
+        L when is_list(L) -> [S || S <- L, S =:= new orelse S =:= 'new:'];
+        _ -> []
+    end.
+
+%% The class's own `defines_user_class_new1` (BT-4409) and
+%% `defines_user_class_new0` (BT-4479) facts; Meta without a key is `undefined`
+%% (unknown), so `chain_has_user_new1/1` fails closed.
+-spec defines_user_class_new_facts(map()) ->
+    {boolean() | undefined, boolean() | undefined}.
+defines_user_class_new_facts(Meta) ->
+    Fact = fun(Key) ->
+        case maps:get(Key, Meta, undefined) of
             B when is_boolean(B) -> B;
             _ -> undefined
-        end,
-    beamtalk_class_metadata:put_defines_user_class_new1(ClassName, DefinesNew1),
-    %% BT-4479: the unary counterpart; absent reads as unknown (fail-open).
-    DefinesNew0 =
-        case maps:get(defines_user_class_new0, Meta, undefined) of
-            B0 when is_boolean(B0) -> B0;
-            _ -> undefined
-        end,
-    beamtalk_class_metadata:put_defines_user_class_new0(ClassName, DefinesNew0),
-    beamtalk_class_metadata:put_direct_constructors(ClassName, Ctors).
+        end
+    end,
+    {Fact(defines_user_class_new1), Fact(defines_user_class_new0)}.
 
--doc """
-Publish the class's certified literal class-side bodies (BT-4363, BT-4504):
-`constant_class_methods` from its `__beamtalk_meta/0`, keeping only
-`Selector => constant_value()` entries
-(`beamtalk_class_metadata:is_constant_value/1`); `#{}` when absent (a ClassBuilder class, an
-older module). A constant-value static call key is certified against it.
-""".
--spec sync_constant_class_methods(class_name(), map()) -> ok.
-sync_constant_class_methods(ClassName, Meta) ->
-    Constants =
-        case maps:get(constant_class_methods, Meta, #{}) of
-            M when is_map(M) ->
-                maps:filter(
-                    fun(K, V) ->
-                        is_atom(K) andalso beamtalk_class_metadata:is_constant_value(V)
-                    end,
-                    M
-                );
-            _ ->
-                #{}
-        end,
-    beamtalk_class_metadata:put_constant_class_methods(ClassName, Constants).
+%% The class's certified literal class-side bodies (BT-4363, BT-4504): only
+%% `Selector => constant_value()` entries; `#{}` when absent.
+-spec constant_class_methods_fact(map()) ->
+    #{selector() => beamtalk_class_metadata:constant_value()}.
+constant_class_methods_fact(Meta) ->
+    case maps:get(constant_class_methods, Meta, #{}) of
+        M when is_map(M) ->
+            maps:filter(
+                fun(K, V) -> is_atom(K) andalso beamtalk_class_metadata:is_constant_value(V) end,
+                M
+            );
+        _ ->
+            #{}
+    end.
 
--doc """
-Publish the class's caller-safe signal primitives (BT-4493):
-`caller_safe_class_primitives` from its `__beamtalk_meta/0`, keeping only
-`Selector => Primitive` atom entries; `#{}` when absent. A caller-safe raise
-static call key is certified against it, not against the module's own meta,
-which is the old code during a reload's `-on_load`.
-""".
--spec sync_caller_safe_primitives(class_name(), map()) -> ok.
-sync_caller_safe_primitives(ClassName, Meta) ->
-    Primitives =
-        case maps:get(caller_safe_class_primitives, Meta, #{}) of
-            M when is_map(M) ->
-                maps:filter(fun(K, V) -> is_atom(K) andalso is_atom(V) end, M);
-            _ ->
-                #{}
-        end,
-    beamtalk_class_metadata:put_caller_safe_primitives(ClassName, Primitives).
+%% The class's caller-safe signal primitives (BT-4493): only `Selector =>
+%% Primitive` atom entries; `#{}` when absent.
+-spec caller_safe_primitives_fact(map()) -> #{selector() => atom()}.
+caller_safe_primitives_fact(Meta) ->
+    case maps:get(caller_safe_class_primitives, Meta, #{}) of
+        M when is_map(M) ->
+            maps:filter(fun(K, V) -> is_atom(K) andalso is_atom(V) end, M);
+        _ ->
+            #{}
+    end.
 
--doc """
-Publish the process-bound selector list (ADR 0142 §1 rule 3, ADR 0153 §5)
-into the unified metadata row: the one input to where a class method runs.
-
-`process_bound_class_selectors` is the generated list Rust owns; a module
-without the key stores `undefined` (unknown), never a runtime copy.
-""".
--spec sync_process_bound_selectors(class_name(), map()) -> ok.
-sync_process_bound_selectors(ClassName, Meta) ->
-    ProcessBound =
-        case maps:get(process_bound_class_selectors, Meta, undefined) of
-            L when is_list(L) -> [S || S <- L, is_atom(S)];
-            _ -> undefined
-        end,
-    beamtalk_class_metadata:put_process_bound_selectors(ClassName, ProcessBound).
+%% The generated process-bound selector list (ADR 0142 §1 rule 3, ADR 0153 §5):
+%% the one input to where a class method runs. `undefined` (unknown) when the
+%% module carries none, never a runtime copy.
+-spec process_bound_selectors_fact(map()) -> [selector()] | undefined.
+process_bound_selectors_fact(Meta) ->
+    case maps:get(process_bound_class_selectors, Meta, undefined) of
+        L when is_list(L) -> [S || S <- L, is_atom(S)];
+        _ -> undefined
+    end.
 
 -doc """
 Warn when `ClassName` has just gained a class-side `new:` that its subclasses'
@@ -439,29 +458,6 @@ warn_stale_subclass_constructors(ClassName, OldClassMethods, NewClassMethods) ->
 -spec is_runtime_fun_info(term()) -> boolean().
 is_runtime_fun_info(Info) ->
     is_map(Info) andalso maps:is_key(block, Info).
-
--doc """
-The reload path's reconciliation of the fun store with the incoming class
-methods (ADR 0082: disk wins). With no incoming funs (a compiled reload) every
-runtime fun is purged and the gate reset. With incoming funs (a `ClassBuilder`
-re-register) they are seeded first and only then are the stale ones dropped, so
-the gate never closes and a selector defined before and after the reload never
-reads as missing to an in-caller send that resolved it (ADR 0153 §5, BT-5161).
-A selector that was a fun and becomes a compiled method answers with the old
-fun until its row is dropped: the same lock-free window as any reload, with
-disk winning once the drop lands (ADR 0082).
-""".
--spec replace_runtime_class_methods(class_name(), map()) -> ok.
-replace_runtime_class_methods(ClassName, ClassMethods) ->
-    Funs = maps:filter(fun(_Selector, Info) -> is_runtime_fun_info(Info) end, ClassMethods),
-    case maps:size(Funs) of
-        0 ->
-            beamtalk_class_metadata:delete_class_method_funs(ClassName),
-            beamtalk_class_metadata:reset_runtime_class_methods(ClassName);
-        _ ->
-            ok = seed_runtime_class_methods(ClassName, ClassMethods),
-            beamtalk_class_metadata:delete_class_method_funs_except(ClassName, maps:keys(Funs))
-    end.
 
 -doc """
 Seed the runtime class-method fun retrieval store from a class_methods map.

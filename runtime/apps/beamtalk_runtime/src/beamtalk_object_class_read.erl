@@ -86,8 +86,8 @@ Mirrors `beamtalk_object_class:module_name_safe/1`: resolves via
 `beamtalk_class_registry:class_name_for_pid/1` (a pure ETS reverse lookup, no
 message send) followed by `beamtalk_class_metadata:lookup_superclass/1` — the
 same ETS row `beamtalk_class_dispatch` reads on the dispatch hot path, kept in
-sync with the process dictionary by `sync_identity/6` at every `init/1` and
-`beamtalk_object_class:apply_class_info/2`. Falls back to `beamtalk_object_class:superclass/1`'s `gen_server:call` only if
+sync with the process dictionary by `beamtalk_class_publish:publish_class/3` at
+every `init/1` and `beamtalk_object_class:apply_class_info/2`. Falls back to `beamtalk_object_class:superclass/1`'s `gen_server:call` only if
 either lookup misses.
 
 Without this, `beamtalk_behaviour_intrinsics` would read the superclass via
