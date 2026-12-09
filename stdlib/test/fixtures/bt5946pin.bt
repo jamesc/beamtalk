@@ -1,0 +1,116 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5946 (ADR 0156 C1, C2): actors that pin the exception and
+// evaluation-order rules for actor state. See
+// bt5946actor_state_rules_test.bt and docs/development/actor-state-cell.md § 10.
+
+Actor subclass: Bt5946Pin
+  state: x = 0
+
+  x => self.x
+
+  setX: v => self.x := v
+
+  // --- helpers ---
+  writeThenRaise =>
+    self.x := 9
+    self error: "boom"
+
+  writeThenRaiseInSend =>
+    self.x := 9
+    #(1) do: [:v | v perform: #foo]
+
+  bumpX =>
+    self.x := self.x + 10
+    self.x
+
+  // --- on:do: rollback ---
+  onDoLexical =>
+    [
+      self.x := 5
+      1 / 0
+    ] on: Error do: [:e | self.x]
+
+  onDoViaSelfSend => [self writeThenRaise] on: Error do: [:e | self.x]
+
+  onDoViaDoBlock => [self writeThenRaiseInSend] on: Error do: [:e | self.x]
+
+  // The handler continues from the pre-block state, and its own write commits.
+  onDoHandlerWrites =>
+    [self writeThenRaise] on: Error do: [:e | self.x := self.x + 1]
+    self.x
+
+  // A protected block that does not raise keeps its writes.
+  onDoNoError =>
+    [self.x := 5] on: Error do: [:e | self.x := 99]
+    self.x
+
+  // --- ensure: (ADR 0156 § Semantics) ---
+  lexical: sink =>
+    [
+      [
+        self.x := 7
+        1 / 0
+      ] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
+  viaSelfSend: sink =>
+    [
+      [self writeThenRaise] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
+  viaDoBlock: sink =>
+    [
+      [self writeThenRaiseInSend] ensure: [sink record: self.x]
+    ] on: Error do: [:e | nil]
+
+  // --- an error escaping a callback ---
+  escapes =>
+    self.x := 5
+    self error: "boom"
+
+  escapesViaSelfSend =>
+    self.x := 5
+    self writeThenRaise
+
+  // --- ^ from inside a protected block ---
+  nlrInOnDo =>
+    [
+      self.x := 4
+      ^self.x
+    ] on: Error do: [:e | 0]
+    77
+
+  nlrInEnsure =>
+    [
+      self.x := 4
+      ^1
+    ] ensure: [self.x := self.x + 10]
+    77
+
+  nlrViaSelfSendThenWrite =>
+    [
+      self setX: 6
+      ^self.x
+    ] ensure: [self.x := self.x + 1]
+    77
+
+  // --- C2: a field read relative to a send in one expression ---
+  readThenSend =>
+    self.x := 1
+    self.x + (self bumpX)
+
+  sendThenRead =>
+    self.x := 1
+    (self bumpX) + self.x
+
+  readThenSendKeyword =>
+    self.x := 1
+    self pair: self.x with: (self bumpX)
+
+  sendThenReadKeyword =>
+    self.x := 1
+    self pair: (self bumpX) with: self.x
+
+  pair: a with: b => (a * 1000) + b

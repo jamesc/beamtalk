@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5946 (ADR 0156 C1, C2): actors that pin the exception and
+// evaluation-order rules for actor state. See
+// bt5946actor_state_rules_test.bt and docs/development/actor-state-cell.md § 10.
+
+Actor subclass: Bt5946Sink
+  state: last = nil
+
+  record: v => self.last := v
+
+  last => self.last
