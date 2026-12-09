@@ -309,22 +309,22 @@ impl CoreErlangGenerator {
             Some(WellKnownSelector::OnDo) => {
                 debug_assert_eq!(arguments.len(), 2);
                 let doc = self.generate_on_do(receiver, &arguments[0], &arguments[1])?;
-                return Ok(Some(doc.into()));
+                return Ok(Some(doc));
             }
             Some(WellKnownSelector::WhileTrue) => {
                 debug_assert_eq!(arguments.len(), 1);
                 let doc = self.generate_while_true(receiver, &arguments[0])?;
-                return Ok(Some(doc.into()));
+                return Ok(Some(doc));
             }
             Some(WellKnownSelector::WhileFalse) => {
                 debug_assert_eq!(arguments.len(), 1);
                 let doc = self.generate_while_false(receiver, &arguments[0])?;
-                return Ok(Some(doc.into()));
+                return Ok(Some(doc));
             }
             Some(WellKnownSelector::Ensure) => {
                 debug_assert_eq!(arguments.len(), 1);
                 let doc = self.generate_ensure(receiver, &arguments[0])?;
-                return Ok(Some(doc.into()));
+                return Ok(Some(doc));
             }
             _ => {}
         }
@@ -608,36 +608,36 @@ impl CoreErlangGenerator {
                 match Construct::from_selector(&selector_name) {
                     Some(Construct::Do) if arguments.len() == 1 => {
                         let doc = self.generate_list_do(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Collect) if arguments.len() == 1 => {
                         let doc = self.generate_list_collect(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Select) if arguments.len() == 1 => {
                         let doc = self.generate_list_select(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Reject) if arguments.len() == 1 => {
                         let doc = self.generate_list_reject(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::AnySatisfy) if arguments.len() == 1 => {
                         let doc = self.generate_list_any_satisfy(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::AllSatisfy) if arguments.len() == 1 => {
                         let doc = self.generate_list_all_satisfy(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::InjectInto) if arguments.len() == 2 => {
                         let doc =
                             self.generate_list_inject(receiver, &arguments[0], &arguments[1])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Detect) if arguments.len() == 1 => {
                         let doc = self.generate_list_detect(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::DetectIfNone) if arguments.len() == 2 => {
                         let doc = self.generate_list_detect_if_none(
@@ -645,36 +645,36 @@ impl CoreErlangGenerator {
                             &arguments[0],
                             &arguments[1],
                         )?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Count) if arguments.len() == 1 => {
                         let doc = self.generate_list_count(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::FlatMap) if arguments.len() == 1 => {
                         let doc = self.generate_list_flat_map(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     // Medium-risk list selectors
                     Some(Construct::TakeWhile) if arguments.len() == 1 => {
                         let doc = self.generate_list_take_while(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::DropWhile) if arguments.len() == 1 => {
                         let doc = self.generate_list_drop_while(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::GroupBy) if arguments.len() == 1 => {
                         let doc = self.generate_list_group_by(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Partition) if arguments.len() == 1 => {
                         let doc = self.generate_list_partition(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     Some(Construct::Sort) if arguments.len() == 1 => {
                         let doc = self.generate_list_sort(receiver, &arguments[0])?;
-                        Ok(Some(doc.into()))
+                        Ok(Some(doc))
                     }
                     // `eachWithIndex:`/`do:separatedBy:` are self-hosted in
                     // collection.bt. In an actor method that mutates state, desugar to a
@@ -733,7 +733,7 @@ impl CoreErlangGenerator {
                         if matches!(doc, Lowered::Value(Document::Nil)) {
                             Ok(None)
                         } else {
-                            Ok(Some(doc.into()))
+                            Ok(Some(doc))
                         }
                     }
                     Some(Construct::DoWithKey | Construct::KeysAndValuesDo)
@@ -747,7 +747,7 @@ impl CoreErlangGenerator {
                         if matches!(doc, Lowered::Value(Document::Nil)) {
                             Ok(None)
                         } else {
-                            Ok(Some(doc.into()))
+                            Ok(Some(doc))
                         }
                     }
                     _ => Ok(None),

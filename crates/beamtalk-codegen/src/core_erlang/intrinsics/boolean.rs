@@ -47,7 +47,7 @@ impl CoreErlangGenerator {
         if let Some(doc) =
             self.try_generate_pure_boolean_conditional(receiver, selector, arguments)?
         {
-            return Ok(Some(doc.into()));
+            return Ok(Some(doc));
         }
 
         // Only applies in actor context, REPL context, or when inside a loop body
