@@ -15,7 +15,7 @@
 //! BT-3771 audited every other closed-`fun` lowering for the same shape. A closed `fun`
 //! restores the enclosing `state_version` in one of two shared places, never per call site:
 //! `CoreErlangGenerator::with_closed_fun_scope` (a Tier 1 block, the inlined `inject:into:`
-//! fold fun), or the `BranchContextGuard` of `with_branch_context` (a Tier 2 block; every
+//! fold fun), or the `BranchContextGuard` of `with_branch_context` (every
 //! fold lambda through `generate_foldl_loop_body`, now including the `sort:` comparator;
 //! every loop `letrec` fun through `generate_letrec_body_ir`; every loop condition fun).
 //! A `ClassBuilder` class-method fun is a method top frame: it resets the version on entry
@@ -269,10 +269,6 @@ const EMITTERS: &[(&str, &str)] = &[
         "#{#a => 1} keysAndValuesDo: [:k :e | BODY e]",
     ),
     ("tier1_block", "blk := [:e | BODY e]. blk value: 1"),
-    (
-        "tier2_block",
-        "c := 0. blk := [:e | c := c + e. BODY e]. blk value: 1",
-    ),
     ("to_do", "1 to: 2 do: [:e | BODY e]"),
     ("times_repeat", "e := 1. 2 timesRepeat: [BODY e]"),
     (

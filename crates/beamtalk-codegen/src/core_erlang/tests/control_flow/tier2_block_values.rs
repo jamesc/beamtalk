@@ -1,10 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tier 2 stored/invoked block-value-call codegen: immediately-
-//! invoked blocks, field- and local-var-stored blocks invoked
-//! across methods, and their state-threading and tuple-unpacking
-//! fixtures.
+//! Stored/invoked block-value-call codegen: immediately-invoked blocks,
+//! field- and local-var-stored blocks invoked across methods, and the
+//! shapes a block that writes a captured local has no lowering for.
 
 use super::*;
 
@@ -96,95 +95,23 @@ fn test_escaping_field_writing_actor_block_compiles_against_the_cell_in_every_sh
 }
 
 #[test]
-fn test_block_with_mixed_local_and_field_mutation_stored_then_invoked_compiles() {
-    // PR review follow-up: a block with BOTH a captured-local
-    // mutation and a field write — e.g. `[:x | outerCount := outerCount + x.
-    // self.total := self.total + outerCount]` stored in a var and invoked
-    // later — used to bypass the field-write check entirely: captured_mutations
-    // is non-empty (from `outerCount`), so generate_block routed straight to
-    // Tier 2 for the local mutation, never reaching validate_stored_closure.
-    // That produced Core Erlang that *compiled* (passed erlc) but crashed at
-    // runtime: the resulting block is a 2-arity stateful fun (params + State),
-    // but generate_block_value_call and friends called it with only its
-    // declared params (no State argument) — `badarity`. That gap is now
-    // closed by making it a compile-time error instead.
+fn test_block_with_mixed_local_and_field_mutation_stored_then_invoked_is_not_lowered() {
+    // A block with BOTH a captured-local mutation and a field write, stored in
+    // a local and invoked later (`blk value: item`), has no closure lowering:
+    // ADR 0133 rejects it (`Escape::Stored`, the `adr0132stored_value_*.bt.rejected`
+    // fixtures), and codegen refuses it rather than emitting a stateful `fun`
+    // that no call site could thread (it used to compile to a 2-arity fun that a
+    // call with only the declared parameters crashed on with `badarity`).
     //
-    // For exactly this shape, though, a real fix applies instead of the
-    // compile-time error: `blk`'s only use in the rest of the method is the
-    // `value:` call below, which `prescan_tier2_local_vars` proves is safe,
-    // so the block is compiled via `generate_block_stateful` and invoked
-    // through the Tier 2 calling convention (`apply Fun(Args, State)`,
-    // unpacking the `{Result, NewState}` tuple) — see
-    // `test_bt2797_same_method_tier2_local_var_threads_state_correctly` below
-    // for a check of the generated Core Erlang shape itself.
+    // (The stored-closure check refuses it first, naming the local.)
     //
     // `outerCount := outerCount + x` is deliberately the block's first use of
     // `outerCount`: block_analysis classifies a name as a *captured* mutation
-    // only when it's read before being locally defined *within the block*,
-    // and `outerCount + x` on the assignment's right-hand side reads the
-    // name before this statement (the block's only mention of it) defines
-    // it. Writing the block as `outerCount := 0. outerCount := outerCount +
-    // x` instead would make `outerCount` a fresh block-local, not a captured
-    // one, and the mixed local+field shape this test targets wouldn't
-    // reproduce. The outer method's own `outerCount := 0` — appearing after
-    // `blk`'s definition in program order — only needs to exist so the
-    // source parses as a valid Beamtalk program; it has no bearing on the
-    // capture classification itself.
+    // only when it's read before being locally defined *within the block*.
     let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: item =>\n    blk := [:x | outerCount := outerCount + x. self.total := self.total + outerCount]\n    outerCount := 0\n    blk value: item\n";
-    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
-    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
-    let result = crate::core_erlang::generate_module(
-        &module,
-        crate::core_erlang::CodegenOptions::new("test"),
-    );
-    assert!(
-        result.is_ok(),
-        "A block with both a local and a field mutation, stored then invoked \
-         via `value:` later in the same method, must compile now that the \
-         compiler can prove the call site threads state correctly (BT-2797). \
-         Got: {result:?}"
-    );
-}
-
-#[test]
-fn test_bt2797_same_method_tier2_local_var_threads_state_correctly() {
-    // verifies the *shape* of the generated Core Erlang for the
-    // scenario above, not just that codegen returns Ok(..). `blk` must be a
-    // 2-arity fun taking a trailing state accumulator and returning a
-    // `{Result, NewState}` tuple, and the call site must `apply` it with the
-    // outer method's State and unpack the tuple — not naively `apply Fun
-    // (Arg)` (which would compile but badarity-crash at runtime).
-    let src = "Actor subclass: Ctr\n  state: total = 0\n\n  run: item =>\n    blk := [:x | outerCount := outerCount + x. self.total := self.total + outerCount]\n    outerCount := 0\n    blk value: item\n";
-    let code = codegen(src);
-
-    // Structural checks (not hardcoded fresh-variable counter values, which
-    // shift whenever unrelated codegen changes the counter sequence before
-    // this point).
-    assert!(
-        regex::Regex::new(r"let Blk@ = fun \(_[\w@]+, StateAcc\) ->")
-            .unwrap()
-            .is_match(&code),
-        "blk must compile to a 2-arity Tier 2 fun (block param + trailing \
-         state accumulator). Got: {code}"
-    );
-    assert!(
-        regex::Regex::new(r"apply _Fun[\w@]* \(_item[\w@]*, State\)")
-            .unwrap()
-            .is_match(&code),
-        "the `blk value: item` call site must apply the block with the \
-         outer method's State as a trailing argument. Got: {code}"
-    );
-    assert!(
-        regex::Regex::new(r"call 'erlang':'element'\(1, _T2Tuple[\w@]*\)")
-            .unwrap()
-            .is_match(&code)
-            && regex::Regex::new(r"call 'erlang':'element'\(2, _T2Tuple[\w@]*\)")
-                .unwrap()
-                .is_match(&code),
-        "the call site must unpack the returned {{Result, NewState}} tuple \
-         rather than treating the raw apply result as the method's return \
-         value. Got: {code}"
-    );
+    let error = crate::core_erlang::tests::compile(src)
+        .expect_err("a stored block writing a captured local is not lowered");
+    assert!(error.contains("outerCount"), "Got: {error}");
 }
 
 #[test]
@@ -428,101 +355,12 @@ fn test_bt2803_no_regression_pure_local_var_value_with_arguments_fast_path() {
 }
 
 #[test]
-fn test_bt2814_local_var_tier2_value_call_in_argument_position_unpacks_result() {
-    // a Tier 2 block held in a local var, invoked via `value:` in
-    // *argument* (sub-expression) position. Before the fix,
-    // `try_generate_block_value_keyword` intercepted this receiver shape
-    // (tier2_local_vars) and called `generate_block_value_call_stateful`
-    // directly, returning the raw {Result, NewState} tuple straight into the
-    // arithmetic — `10 + {Result, NewState}` crashes with badarith at
-    // runtime. `close_tier2_value_subexpr_doc` now unpacks element(1) so the
-    // arithmetic sees a plain value. Structural check only (see
-    // the former stdlib/test/tier2stored_block_matrix_test.bt, removed by BT-3922 for the runtime
-    // end-to-end check).
-    let src = "Actor subclass: Ctr\n  state: dummy = 0\n\n  run: x =>\n    r := 0\n    blk := [:n | r := r + n]\n    10 + (blk value: x)\n";
-    let code = codegen(src);
-
-    // ADR 0116: the right operand (`blk value: x`) is not statically
-    // numeric, so this call site let-binds it to `_BinRight<N>` before
-    // wrapping the addition in the number-on-the-left coercion try/catch —
-    // the underlying unwrap (the block's `{Result, NewState}` tuple is
-    // unpacked to a plain value via `element(1, ...)`, never leaked raw into
-    // the arithmetic) still holds; it's just bound to a variable ahead of
-    // the `try` now instead of inlined directly as `erlang:'+'`'s 2nd arg.
-    assert!(
-        regex::Regex::new(
-            r"let _Synced[\w@]* = let _T2SubTuple[\w@]* = .*apply.*in call 'erlang':'element'\(1, _T2SubTuple[\w@]*\) in .*let _BinRight[\w@]* = _Synced[\w@]* in try call 'erlang':'\+'\("
-        )
-        .unwrap()
-        .is_match(&code),
-        "the local-var Tier2 block's value: call in argument position must \
-         be let-bound to a self-contained let-chain that extracts element(1) \
-         of the returned tuple before the addition, not the raw tuple. \
-         Got: {code}"
-    );
-}
-
-#[test]
-fn test_bt2815_named_local_var_captured_mutation_rebinds_after_call() {
-    // a block assigned to a LOCAL variable (not a field) whose only
-    // mutation is a captured outer local, invoked later via `value:` in the
-    // same method. `get_inline_block_captured_mutations` recognizes only an
-    // INLINE block literal receiver — a NAMED `tier2_local_vars` identifier
-    // receiver needs `prescan_tier2_local_vars` instead, which records the
-    // captured-mutation var names keyed by variable name
-    // (`tier2_local_var_captured_mutations`) so the call site can rebind
-    // them the same way it already does for an inline literal; otherwise
-    // the caller's own `outer` variable would silently keep its stale
-    // pre-call value even though the call itself succeeded and internally
-    // computed the right value. Structural
-    // check only (see the former stdlib/test/tier2stored_block_matrix_test.bt, removed by BT-3922 for the
-    // runtime end-to-end check).
-    let src = "Actor subclass: Ctr\n  state: dummy = 0\n\n  run =>\n    outer := 0\n    blk := [:n | outer := outer + n]\n    blk value: 5\n    outer\n";
-    let code = codegen(src);
-
-    assert!(
-        regex::Regex::new(
-            r"let State1 = call 'erlang':'element'\(2, _T2Tuple[\w@]*\) in let Outer[\w@]* = call 'maps':'get'\('__local__outer', State1\)"
-        )
-        .unwrap()
-        .is_match(&code),
-        "after the named-local-var Tier2 block's value: call, the caller's \
-         own `outer` binding must be rebound from '__local__outer' in the \
-         call's returned NewState, mirroring the inline-block-literal case. \
-         Got: {code}"
-    );
-}
-
-#[test]
-fn test_bt2815_named_local_var_cascade_captured_mutation_rebinds_after_call() {
-    // Verify the cascade variant too —
-    // `blk value: x; value: x` (cascade codegen) invoked twice
-    // must also rebind the caller's `outer` var from the cascade's final
-    // NewState, not just the single-send case above.
-    let src = "Actor subclass: Ctr\n  state: dummy = 0\n\n  run =>\n    outer := 0\n    blk := [:n | outer := outer + n]\n    blk value: 4; value: 4\n    outer\n";
-    let code = codegen(src);
-
-    assert!(
-        regex::Regex::new(
-            r"let Outer[\w@]* = call 'maps':'get'\('__local__outer', State[\w@]*\) in let _Result = Outer"
-        )
-        .unwrap()
-        .is_match(&code),
-        "after the named-local-var Tier2 block's cascade (value: x; value: \
-         x), the caller's own `outer` binding must be rebound from \
-         '__local__outer' in the cascade's final NewState. Got: {code}"
-    );
-}
-
-#[test]
 fn test_bt3755_self_send_does_not_promote_a_writing_block() {
-    // ADR 0137 Phase 3 (BT-4010): the Tier 2 self-send promotion
-    // (`scan_class_for_tier2_blocks` / `detect_tier2_self_send`) is deleted.
-    // A block that writes a captured local and is passed to a self-send is
-    // an escaping-block compile error (ADR 0133), so no callee shape gets
-    // the Tier 2 pack/extract around the send, whatever the callee does
-    // with the block. (Codegen tests skip validation, so this shape still
-    // compiles here; the validator rejects it.)
+    // ADR 0137 Phase 3 (BT-4010) deleted the Tier 2 self-send promotion
+    // (`scan_class_for_tier2_blocks` / `detect_tier2_self_send`). A block that
+    // writes a captured local and is passed to a self-send is an escaping-block
+    // compile error (ADR 0133), so no callee shape gets a lowering for it,
+    // whatever the callee does with the block: codegen refuses it.
     for callee in [
         "sealed ap: b => b value",
         "sealed ap: b => #(1) do: [:x | b value]",
@@ -531,10 +369,11 @@ fn test_bt3755_self_send_does_not_promote_a_writing_block() {
         let src = format!(
             "Actor subclass: Ctr\n  {callee}\n\n  run =>\n    t := 0\n    self ap: [t := t + 1]\n    t\n"
         );
-        let code = codegen(&src);
+        let error = crate::core_erlang::tests::compile(&src)
+            .expect_err("a writing block passed to a self-send is not lowered");
         assert!(
-            !code.contains("'maps':'put'('__local__t', T, State"),
-            "`{callee}`: no Tier 2 pack/extract around the self-send. Got:\n{code}"
+            error.contains("reached closure lowering"),
+            "`{callee}`: Got: {error}"
         );
     }
 }

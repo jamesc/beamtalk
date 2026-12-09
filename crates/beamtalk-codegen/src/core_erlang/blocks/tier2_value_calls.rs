@@ -10,11 +10,9 @@
 //! `{Result, NewState}` tuple-unpacking that such calls need (including the
 //! sequential Tier 2 cascade).
 
-use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
-use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
-use beamtalk_cerl_doc::{Document, leaf};
-use beamtalk_core::ast::{Expression, MessageSelector};
+use crate::core_erlang::{CoreErlangGenerator, Result};
+use beamtalk_cerl_doc::Document;
+use beamtalk_core::ast::Expression;
 
 impl CoreErlangGenerator {
     /// Checks if an expression is a `value:` call on a Tier 2 block parameter.
@@ -46,15 +44,6 @@ impl CoreErlangGenerator {
             {
                 return false;
             }
-            if selector.is_block_invocation() {
-                // A local variable this method itself assigned a Tier 2
-                // block literal to earlier in its own body (tier2_local_vars).
-                if let Expression::Identifier(id) = receiver.as_ref()
-                    && self.tier2_local_vars.contains(id.name.as_str())
-                {
-                    return true;
-                }
-            }
             // Literal-block-with-mutations receivers stay scoped to the
             // positional value/value:/... selectors — generate_block_value_inline_with_mutations
             // binds `arguments` directly to the block's own parameters, which
@@ -74,31 +63,6 @@ impl CoreErlangGenerator {
                 {
                     return true;
                 }
-            }
-        }
-        // `blk value: x; value: y` — a cascade where every message
-        // (including the one the parser folds into `receiver` — see
-        // `normalize_cascade`) is itself a safe value-family send on a receiver
-        // that (by the same rules as the single-send case above) may hold a
-        // Tier 2 block. Each message needs the same tuple-unpacking treatment
-        // as a single Tier2ValueCall, sequenced through
-        // `generate_tier2_cascade_doc`.
-        if let Expression::Cascade {
-            receiver, messages, ..
-        } = expr
-        {
-            let (underlying_receiver, all_messages) = Self::normalize_cascade(receiver, messages);
-            let all_safe_value_sends = !all_messages.is_empty()
-                && all_messages.iter().all(|(sel, _)| {
-                    beamtalk_core::semantic_analysis::block_facts::is_safe_value_family_selector(
-                        sel,
-                    )
-                });
-            if all_safe_value_sends
-                && let Expression::Identifier(id) = underlying_receiver
-                && self.tier2_local_vars.contains(id.name.as_str())
-            {
-                return true;
             }
         }
         false
@@ -132,62 +96,7 @@ impl CoreErlangGenerator {
         &self,
         expr: &Expression,
     ) -> Option<Vec<String>> {
-        let receiver = match expr {
-            Expression::MessageSend { receiver, .. } => receiver.as_ref(),
-            Expression::Cascade {
-                receiver, messages, ..
-            } => Self::normalize_cascade(receiver, messages).0,
-            _ => return None,
-        };
-        if let Expression::Identifier(id) = receiver
-            && let Some(mutations) = self
-                .tier2_local_var_captured_mutations
-                .get(id.name.as_str())
-        {
-            return Some(mutations.clone());
-        }
         Self::inline_block_captured_mutations(expr)
-    }
-
-    /// Whether an operand-position Tier 2 call on the local `name` merges
-    /// into its bracket (BT-4122): a may-write Tier 2 local outside a
-    /// cell closure (no bracket wraps there) and outside the two faults
-    /// (test-only; the no-brackets fault wraps nothing, and the legacy
-    /// fault compiles the legacy `fun`, whose fields live in the return
-    /// the merge would drop — full legacy behavior instead). The single
-    /// source `close_tier2_value_subexpr_doc` (tuple through vs legacy
-    /// drop) and `synced_call_value` (unpack element 1 + rebind locals vs
-    /// plain value) both read, so the two cannot disagree.
-    pub(in crate::core_erlang) fn tier2_operand_merges(&self, name: &str) -> bool {
-        let faulted = fault!(NoBrackets) || fault!(LegacyTier2);
-        !faulted
-            && !self.in_cell_closure()
-            && self.tier2_local_vars.contains(name)
-            && self.tier2_local_var_may_write_state.contains(name)
-    }
-
-    /// The receiver name when `expr` is a Tier 2 `value`-family send on a
-    /// recorded Tier 2 local (BT-4122): `None` for an inline literal
-    /// (inlined, no `fun`), a cascade that normalizes to one, or anything
-    /// else. No selector check: promotion proved every use of the var is
-    /// a `value`-family send, so the name suffices. The wrap-side half of
-    /// [`Self::tier2_operand_merges`].
-    pub(in crate::core_erlang) fn tier2_merge_call_name(expr: &Expression) -> Option<&str> {
-        let inner = expr.unwrap_parens();
-        let receiver = match inner {
-            Expression::MessageSend { receiver, .. } => receiver.as_ref(),
-            Expression::Cascade {
-                receiver, messages, ..
-            } => {
-                beamtalk_core::semantic_analysis::block_facts::normalize_cascade(receiver, messages)
-                    .0
-            }
-            _ => return None,
-        };
-        match receiver.unwrap_parens() {
-            Expression::Identifier(id) => Some(id.name.as_str()),
-            _ => None,
-        }
     }
 
     // BT-4122: no caller-unpack arm — a legacy Tier 2 statement unpack
@@ -234,45 +143,7 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
     ) -> Result<Document<'static>> {
-        if let Expression::MessageSend {
-            receiver,
-            selector,
-            arguments,
-            ..
-        } = expr
-        {
-            if selector.name() == "valueWithArguments:" {
-                // The parser always gives a keyword message at least one
-                // argument, so `arguments` is never empty here — but fail
-                // loudly instead of silently falling through to the
-                // positional-value branch below, which would emit a
-                // malformed 0-arity value call for this selector.
-                let args_expr = arguments.first().ok_or_else(|| {
-                    CodeGenError::Internal(
-                        "valueWithArguments: with no argument expression".to_string(),
-                    )
-                })?;
-                // The non-fun fallback is a dynamic site (BT-4596).
-                self.report_block_value_fallback(receiver, selector);
-                return self.generate_block_value_with_arguments_call_runtime_discriminated(
-                    receiver, args_expr,
-                );
-            }
-            // `tier2_local_vars` receivers must
-            // also bypass `expression_doc` below — since `try_generate_block_value_unary`/
-            // `try_generate_block_value_keyword` now intercept this same
-            // receiver shape from the generic sub-expression dispatch and
-            // (correctly, for THAT position) close the tuple down to just
-            // `Result`. Calling `generate_block_value_call_stateful` directly
-            // here, exactly like the `self.field` case above, keeps this
-            // TOP-LEVEL statement path getting the raw `{Result, NewState}`
-            // tuple its callers (`BodyExprKind::Tier2ValueCall` handling in
-            // this file, `conditionals.rs`, `control_flow/mod.rs`) unpack.
-            if let Expression::Identifier(id) = receiver.as_ref()
-                && self.tier2_local_vars.contains(id.name.as_str())
-            {
-                return self.generate_block_value_call_stateful(receiver, arguments);
-            }
+        if let Expression::MessageSend { receiver, .. } = expr {
             // BT-3982: a literal block receiver is inlined by
             // `generate_block_value_inline_with_mutations`, whose raw tuple
             // this statement's caller unpacks: the one consumed site. Only a
@@ -288,84 +159,7 @@ impl CoreErlangGenerator {
                 return doc;
             }
         }
-        // `blk value: x; value: y` — proved safe by `is_tier2_value_call`'s
-        // Cascade branch. Unlike the single-send case, `expression_doc` has no
-        // generic Tier 2 cascade handling to fall through to, so this must be
-        // generated directly regardless of receiver kind.
-        if let Expression::Cascade {
-            receiver, messages, ..
-        } = expr
-        {
-            let (underlying_receiver, all_messages) = Self::normalize_cascade(receiver, messages);
-            return self.generate_tier2_cascade_doc(underlying_receiver, &all_messages);
-        }
         self.expression_doc(expr)
-    }
-
-    /// Generates a sequential Tier 2 tuple-unpacking cascade
-    /// (`blk value: x; value: y`), reached only for a `Cascade` expression that
-    /// `is_tier2_value_call` already proved is entirely safe `value`-family
-    /// sends on a receiver that may hold a Tier 2 block.
-    ///
-    /// The receiver is evaluated once per message rather than hoisted into a
-    /// single shared binding — harmless here since a `tier2_local_vars`
-    /// receiver is always a pure variable read, never an
-    /// expression with side effects. Each message is
-    /// generated with the *current* threaded state (via
-    /// `generate_block_value_call_stateful`, which reads
-    /// `self.current_state_var()` internally), then its
-    /// returned `{Result, NewState}` tuple is unpacked and `NewState` becomes
-    /// the current state for the next message — mirroring the sequencing the
-    /// bare (non-cascade) `Tier2ValueCall`/`LocalAssignTier2` call sites already
-    /// use between statements.
-    ///
-    /// Matching ordinary (non-Tier-2) cascade semantics, the overall value is
-    /// the result of the LAST message. Returns a `{Result, NewState}` tuple
-    /// with that contract — callers unpack it exactly like a single
-    /// `Tier2ValueCall` (see `generate_tier2_value_call_doc`'s own callers).
-    fn generate_tier2_cascade_doc(
-        &mut self,
-        receiver: &Expression,
-        all_messages: &[(&MessageSelector, &[Expression])],
-    ) -> Result<Document<'static>> {
-        let mut parts: Vec<Document<'static>> = Vec::with_capacity(all_messages.len() + 1);
-        let mut result_var: Option<String> = None;
-        let mut state_var: Option<String> = None;
-        for (_, args) in all_messages {
-            let call_doc = self.generate_block_value_call_stateful(receiver, args)?;
-            let tuple_var = self.fresh_temp_var("CascTuple");
-            let this_result = self.fresh_temp_var("CascResult");
-            let this_state = self.next_state_var();
-            parts.push(docvec![
-                "let ",
-                leaf::var(tuple_var.clone()),
-                " = ",
-                call_doc,
-                " in let ",
-                leaf::var(this_result.clone()),
-                " = ",
-                form::element(1, leaf::var(tuple_var.clone())),
-                " in let ",
-                leaf::var(this_state.clone()),
-                " = ",
-                form::element(2, leaf::var(tuple_var)),
-                " in ",
-            ]);
-            result_var = Some(this_result);
-            state_var = Some(this_state);
-        }
-        // is_tier2_value_call requires a non-empty message list before ever
-        // routing here, so both are always populated by the loop above.
-        let result_var = result_var.expect("cascade must have at least one message");
-        let state_var = state_var.expect("cascade must have at least one message");
-        parts.push(docvec![
-            "{",
-            leaf::var(result_var),
-            ", ",
-            leaf::var(state_var),
-            "}"
-        ]);
-        Ok(Document::Vec(parts))
     }
 
     /// Checks if a control flow expression actually threads state through mutations.

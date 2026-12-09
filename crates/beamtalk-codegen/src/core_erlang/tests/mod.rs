@@ -287,6 +287,27 @@ pub(crate) fn codegen(src: &str) -> String {
     codegen_named(src, "test")
 }
 
+/// Like [`codegen`], but through the driver path every real compile takes:
+/// semantic analysis (`analyse_full`), the lowering for codegen, then codegen
+/// with the analysis handed off. Use it for a shape whose lowering depends on
+/// analysis facts: a source the validator rejects (ADR 0133) is not lowered
+/// without them, so a test of one has to run them.
+pub(crate) fn codegen_analysed(src: &str) -> String {
+    use beamtalk_core::semantic_analysis::{
+        AnalysisContext, analyse_full, lower_analysed_module_for_codegen,
+    };
+    let (module, _) =
+        beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(src));
+    let analysis = analyse_full(&module, AnalysisContext::default());
+    let mut lowered = module.clone();
+    lower_analysed_module_for_codegen(&mut lowered, &analysis);
+    crate::core_erlang::generate_module(
+        &lowered,
+        crate::core_erlang::CodegenOptions::new("test").with_analysis(analysis),
+    )
+    .expect("codegen should succeed")
+}
+
 /// BT-4244: asserts that every runtime send of `selector` in `code` (outside the
 /// `methodXref` metadata line) is an inline boolean conditional's non-Boolean
 /// fallback: the body of its `CondNoMatch` wildcard clause, sent to the
@@ -455,9 +476,6 @@ mod synced_call_sites_corpus;
 mod synced_calls;
 mod threaded_locals;
 mod threaded_locals_agreement;
-mod tier2_block_local_corpus;
-mod tier2_block_local_inner_loop;
-mod tier2_merge;
 mod trait_flattening;
 mod tuple_acc_state_read_corpus;
 mod typed_protocol;

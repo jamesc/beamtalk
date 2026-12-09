@@ -307,9 +307,9 @@ fn test_codegen_rejects_stored_closure_with_field_assignment() {
 }
 
 #[test]
-fn test_codegen_allows_stored_closure_with_local_mutation() {
-    // Integration test: verify the full codegen pipeline successfully handles local mutations
-    // in stored closures via the Tier 2 protocol (i.e., codegen is allowed and succeeds).
+fn test_codegen_rejects_stored_closure_with_local_mutation() {
+    // A closure that writes a captured local has no lowering: semantic analysis
+    // rejects it (ADR 0133 `Escape::Stored`), so codegen must not emit one.
     // Build a module with: test := [ count := 0. myBlock := [count := count + 1]. myBlock ]
     let module = Module {
         pipeline_sends: beamtalk_core::ast::PipelineSends::default(),
@@ -389,10 +389,9 @@ fn test_codegen_allows_stored_closure_with_local_mutation() {
         file_trailing_comments: Vec::new(),
     };
 
-    // Stored closures with local mutations are now allowed via Tier 2 protocol.
     let result = generate(&module);
     assert!(
-        result.is_ok(),
-        "Local mutation in stored closure should now be allowed via Tier 2 protocol. Got: {result:?}"
+        matches!(&result, Err(CodeGenError::Internal(message)) if message.contains("reached closure lowering")),
+        "A stored closure that writes a captured local must not be lowered (ADR 0133). Got: {result:?}"
     );
 }

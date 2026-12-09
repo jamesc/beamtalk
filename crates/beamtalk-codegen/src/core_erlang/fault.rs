@@ -118,10 +118,6 @@ mod registry {
         /// No call is bracketed (every user-code call is a gap), so the
         /// invariant probe can be shown to see a missing bracket.
         NoBrackets,
-        /// BT-4122: Tier 2 threads the legacy way (fields through
-        /// `StateAcc`, callers rebinding `State` from its return), so the
-        /// `FieldReadFromStateAcc` rule can be shown to fire on it.
-        LegacyTier2,
         /// BT-4179: inside a loop that brackets guarded operators, an
         /// `on:do:` stores the threaded `State` (`Snapshot` only in an actor
         /// closure) and a nested `StateAcc` producer seeds from it, as before
@@ -234,11 +230,6 @@ mod registry {
         /// answers `false`, so the assignment reaches the value-only lowering
         /// (`UnthreadedLocalAssignment`).
         NotAProducer,
-        /// BT-3939: a Tier 2 block body registers no producer sites, so a loop
-        /// or fold statement of it is lowered inside an opaque `let _ = ( ... )`
-        /// instead of as a producer (`ProducerSiteNotThreaded`): the shape that
-        /// answered the pre-loop value of a block-local the loop rebinds.
-        Tier2OpaqueProducers,
         /// BT-3949: the arm of a construct that is not a local-threading
         /// producer (`generate_plain_arm`: a conditional, `match:` or
         /// `detect:ifNone:` arm) registers no producer sites, as before

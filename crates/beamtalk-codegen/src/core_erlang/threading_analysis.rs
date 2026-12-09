@@ -26,8 +26,6 @@ pub(in crate::core_erlang) enum ThreadedConstruct {
     /// A construct `beamtalk_core`'s [`local_threading_construct`]
     /// recognizes, by family.
     Inline(LocalThreadingFamily),
-    /// A `value`-family send to a Tier 2 block-valued local.
-    Tier2Value,
 }
 
 /// ADR 0131 §1: the threaded outer locals of one local-threading construct,
@@ -675,8 +673,7 @@ impl CoreErlangGenerator {
         expr: &Expression,
     ) -> Option<ThreadedLocals> {
         let expr = expr.unwrap_parens();
-        let set = self.tier2_threaded_locals(expr).or_else(|| {
-            let construct = local_threading_construct(expr)?;
+        let set = local_threading_construct(expr).and_then(|construct| {
             let lowered_blocks = self.lowered_construct_blocks(&construct, expr);
             self.threaded_locals_of_blocks(
                 ThreadedConstruct::Inline(construct.family),
@@ -972,51 +969,6 @@ impl CoreErlangGenerator {
             LocalThreadingFamily::Lookup => lookup_arm_blocks(expr).unwrap_or_default(),
             LocalThreadingFamily::BlockValue => Vec::new(),
         }
-    }
-
-    /// The Tier 2 shape of [`Self::threaded_locals_of`]: a `value`-family
-    /// send to a Tier 2 block-valued local. Its set is the block's captured
-    /// mutations, recorded by `prescan_tier2_local_vars`. Today's tuple
-    /// builders pack nothing for it (the Tier 2 protocol threads it), so
-    /// [`ThreadedLocals::lowered`] is empty.
-    ///
-    /// An ADR 0128 opaque-callable fold over such a local (`#(1) do: blk`) is
-    /// not a construct here: `prescan_tier2_local_vars` promotes a stored
-    /// block only when every later use is a `value`-family send, so passing
-    /// it to a collection HOM keeps it a plain closure, and ADR 0131 §6
-    /// rejects that site if the block writes an outer local (BT-3798).
-    fn tier2_threaded_locals(&self, expr: &Expression) -> Option<ThreadedLocals> {
-        let Expression::MessageSend {
-            receiver, selector, ..
-        } = expr
-        else {
-            return None;
-        };
-        if !selector.is_block_invocation() {
-            return None;
-        }
-        let Expression::Identifier(id) = receiver.as_ref() else {
-            return None;
-        };
-        let local = id.name.as_str();
-        if !self.tier2_local_vars.contains(local) {
-            return None;
-        }
-        let mut names = self
-            .tier2_local_var_captured_mutations
-            .get(local)
-            .cloned()
-            .unwrap_or_default();
-        if names.is_empty() {
-            return None;
-        }
-        names.sort();
-        names.dedup();
-        Some(ThreadedLocals {
-            construct: ThreadedConstruct::Tier2Value,
-            names,
-            lowered: Vec::new(),
-        })
     }
 
     /// The sorted, deduplicated names of `writes`.

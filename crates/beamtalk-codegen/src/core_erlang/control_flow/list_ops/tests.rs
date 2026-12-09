@@ -2497,7 +2497,9 @@ fn test_actor_match_in_direct_params_loop_keeps_scratch_private() {
         "    ]\n",
         "    count\n",
     );
-    let code = codegen(src);
+    // Through analysis: its arm blocks write `count`, which only a lowering
+    // with analysis facts handles in place (ADR 0133).
+    let code = crate::core_erlang::tests::codegen_analysed(src);
     // The loop really is direct-params (it rebuilds StateAcc once at exit).
     assert_has(
         "Outer loop should be direct-params (rebuild StateAcc at exit)",

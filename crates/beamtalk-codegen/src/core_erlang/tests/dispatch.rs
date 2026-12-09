@@ -3325,13 +3325,12 @@ fn test_logger_intrinsic_bodies_route_through_runtime_string_unwrap() {
 }
 
 #[test]
-fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
-    // A self-send passing a stateful block argument — one that captures
-    // and mutates an outer local, e.g. a user-defined HOM invocation like
-    // `self eachItem: [:x | count := count + x]` — had no breadcrumb
-    // coverage at all. (ADR 0133 rejects this shape; codegen tests skip
-    // validation, so it still compiles here, as a plain self-send of a
-    // Tier 2 fun.)
+fn test_self_call_error_branch_block_argument_self_send_breadcrumb() {
+    // A self-send passing a block argument — a user-defined HOM invocation
+    // like `self eachItem: [:x | x + 1]` — gets the same error-branch
+    // breadcrumb as any other self-send. (A block argument that assigns a
+    // captured local is an escaping-block compile error, ADR 0133, so the
+    // block here only reads.)
     let src = concat!(
         "Actor subclass: Srv\n",
         "  state: value = 0\n\n",
@@ -3340,19 +3339,10 @@ fn test_self_call_error_branch_tier2_self_send_breadcrumb() {
         "    #(1, 2, 3) do: [:each | last := aBlock value: each]\n",
         "    last\n\n",
         "  doWork =>\n",
-        "    count := 0\n",
-        "    self eachItem: [:x | count := count + x]\n",
-        "    count\n",
+        "    self eachItem: [:x | x + 1]\n",
     );
     let code = codegen_source(src);
 
-    // Sanity: the Tier 2 stateful-block argument (StateAcc threading) is
-    // present.
-    assert_has(
-        "Test setup must pass a Tier 2 stateful block argument.",
-        &code,
-        &["StateAcc"],
-    );
     assert_has(
         "The self-send's error branch must resolve the \
          breadcrumb 'class' via a runtime lookup_class(self()) call",

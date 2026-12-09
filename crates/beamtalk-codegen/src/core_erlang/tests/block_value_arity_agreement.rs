@@ -16,9 +16,10 @@
 //!   It raises `arity_mismatch`, so the analyser reports no write for it, in
 //!   any position;
 //! - compiled as a closure (a selector codegen does not inline): the ADR 0133
-//!   escaping-block check reports the block.
+//!   escaping-block check reports the block, and codegen, which has no closure
+//!   lowering for a block that writes a captured local, refuses it.
 
-use super::codegen;
+use super::{codegen, compile};
 use beamtalk_core::ast::{Expression, WellKnownSelector};
 use beamtalk_core::semantic_analysis::block_facts::{
     LocalThreadingFamily, block_literal_of_other_arity, local_threading_construct,
@@ -174,12 +175,24 @@ fn analyser_view_of_a_block_literal_send_agrees_with_codegen_lowering() {
             assert_eq!(view, expected, "{src}: the analyser's view");
             for &(kind, header) in KINDS {
                 let method = format!("{header}    t := 0\n    {src}\n    t\n");
-                let code = codegen(&method);
-                assert_eq!(
-                    lowering(&code),
-                    view,
-                    "{kind}: {src}: codegen's lowering is the analyser's view\n{code}"
-                );
+                if view == Lowering::Closure {
+                    // Codegen has no closure lowering for a block that writes a
+                    // captured local: it refuses one the analyser did not
+                    // reject, and the analyser rejects this one (below).
+                    let error = compile(&method)
+                        .expect_err(&format!("{kind}: {src}: a writing closure is not lowered"));
+                    assert!(
+                        error.contains("reached closure lowering"),
+                        "{kind}: {src}: {error}"
+                    );
+                } else {
+                    let code = codegen(&method);
+                    assert_eq!(
+                        lowering(&code),
+                        view,
+                        "{kind}: {src}: codegen's lowering is the analyser's view\n{code}"
+                    );
+                }
                 // The escape-check arm: the block is reported as escaping
                 // exactly when codegen compiles it as a closure, never when it
                 // is inlined or applied.

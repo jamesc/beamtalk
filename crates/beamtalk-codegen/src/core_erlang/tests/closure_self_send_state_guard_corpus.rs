@@ -177,32 +177,9 @@ fn value_types_and_class_methods_have_no_guard() {
 }
 
 #[test]
-fn a_tier2_closure_carries_state_back_and_no_closure_is_guarded() {
-    // A block stored in a local that writes a captured local is a Tier 2 `fun`
-    // (`StateAcc` in, `{Result, StateAccN}` out): the self-send's new `State`
-    // is returned to the caller, so the guard (which exists for closures that
-    // cannot hand it back) must not fire. (BT-3986: the host was a block an
-    // actor self-send promoted; passing a writing block to a self-send is now
-    // a compile error, so the stored-local host is used.)
-    let tier2 = |body: &str| {
-        format!(
-            "Actor subclass: P
-  state: hits = 0
-  peek: x => self.hits + x
-  sums =>
-    c := 0
-    blk := [:xs | c := c + 1. {body}]
-    blk value: #(1, 2)
-"
-        )
-    };
-    assert_eq!(
-        guards(&tier2("self peek: 1")),
-        guards(&tier2("1")),
-        "a Tier 2 closure carries State back; no guard"
-    );
-    // The same self-send in a plain Tier 1 closure is not guarded either: the
-    // closure runs on the actor-state cell (ADR 0137).
+fn no_closure_is_guarded() {
+    // A self-send in a plain closure is not guarded: the closure runs on the
+    // actor-state cell (ADR 0137).
     let tier1 = "Actor subclass: P
   state: total = 0
   each: blk => #(1, 2) collect: blk

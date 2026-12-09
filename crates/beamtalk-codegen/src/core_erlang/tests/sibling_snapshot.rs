@@ -67,19 +67,6 @@ fn a_construct_nested_as_the_receiver_of_the_right_operand_snapshots_the_left() 
 }
 
 #[test]
-fn a_write_inside_a_closure_of_the_right_operand_does_not_snapshot_the_left() {
-    // A non-construct block argument is a closure: its write is not the
-    // right operand's threaded set (ADR 0131 §6 deals with it).
-    let body = method_body(
-        "    t := 0\n    r := t + (self id: (self id: [t := t + 1. 1]) value)\n    r\n",
-    );
-    assert!(
-        !body.contains("let _Tmp"),
-        "a closure's write must not trigger the snapshot: {body}"
-    );
-}
-
-#[test]
 fn a_left_operand_the_right_operand_does_not_thread_stays_in_place() {
     let body = method_body(
         "    t := 0\n    u := 5\n    r := u + (flag ifTrue: [t := t + 1. 1] ifFalse: [0])\n    r\n",
