@@ -755,7 +755,7 @@ pub fn send_user_code(
     let name = name.as_str();
     if matches!(
         name,
-        "asType:" | "yourself" | "spawn" | "spawnWith:" | "await" | "awaitForever" | "await:"
+        "asType:" | "yourself" | "spawn" | "spawnWith:"
     ) {
         return SendUserCode::Never;
     }

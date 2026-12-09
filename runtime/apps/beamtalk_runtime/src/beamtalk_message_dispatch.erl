@@ -93,9 +93,8 @@ See: ADR 0006 (Unified Method Dispatch), ADR 0043 (Sync-by-Default Actor Messagi
 -dialyzer({nowarn_function, [send/3, send/4, cast/3]}).
 
 -doc """
-Send a message to any receiver (actor, class object, primitive, or future).
+Send a message to any receiver (actor, class object, supervisor, or primitive).
 
-For futures, auto-awaits the value and re-dispatches.
 For supervisors, dispatches via hierarchy walk (ADR 0059 — not gen_server).
 For actors, sends synchronously via gen_server:call (ADR 0043).
 For class objects, dispatches synchronously via class_send.
@@ -112,11 +111,6 @@ send(Receiver, 'perform:withArguments:timeout:', [TargetSelector, ArgList, Timeo
     %% custom timeout rather than the default 5s timeout that sending
     %% perform:withArguments:timeout: as a regular message would use.
     send(Receiver, TargetSelector, ArgList, Timeout);
-send({beamtalk_future, _} = Future, Selector, Args) ->
-    %% Auto-await futures in chained message sends: any residual future
-    %% is awaited before re-dispatching.
-    Value = beamtalk_future:await(Future),
-    send(Value, Selector, Args);
 send({beamtalk_supervisor, _ClassName, _Module, _Pid} = Self, isAlive, []) ->
     %% ADR 0059: Supervisor lifecycle — answered without a hierarchy walk, so
     %% it works on any handle. `isAlive` and `stop` are sealed on Supervisor
@@ -187,10 +181,6 @@ and metaclasses, timeout is ignored and dispatch falls through to the
 normal synchronous path.
 """.
 -spec send(term(), atom(), list(), timeout()) -> term().
-send({beamtalk_future, _} = Future, Selector, Args, Timeout) ->
-    %% Auto-await futures before re-dispatching with the given timeout.
-    Value = beamtalk_future:await(Future),
-    send(Value, Selector, Args, Timeout);
 send({beamtalk_supervisor, _, _, _} = Sup, Selector, Args, _Timeout) ->
     %% Supervisors dispatch via hierarchy walk (in-process, not gen_server:call),
     %% so timeout is irrelevant. Delegate to send/3.
@@ -218,12 +208,8 @@ Fire-and-forget cast to an actor receiver.
 For actors, extracts the PID and calls beamtalk_actor:cast_send_known/4.
 Returns ok regardless of receiver type — non-actors are silently ignored
 since cast has no meaningful semantics for primitives.
-Auto-awaits futures before dispatching.
 """.
 -spec cast(term(), atom(), list()) -> ok.
-cast({beamtalk_future, _} = Future, Selector, Args) ->
-    Value = beamtalk_future:await(Future),
-    cast(Value, Selector, Args);
 cast(Receiver, Selector, Args) ->
     case classify_receiver(Receiver) of
         primitive ->

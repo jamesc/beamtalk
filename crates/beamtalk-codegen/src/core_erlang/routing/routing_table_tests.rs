@@ -349,8 +349,8 @@ fn builtin_send_routes_are_the_closed_table() {
 /// BT-4390: every special selector of a built-in row stays dynamic, naming
 /// itself, read from the fixture rather than a copied list. Among the rows a
 /// typed send can route (the supervisor rows' `isAlive`/`stop` belong to
-/// the supervisor family, which never routes), only `String` and `Pid` have
-/// any, and both are routed for every other selector.
+/// the supervisor family, which never routes), only `String` has
+/// any, and it is routed for every other selector.
 #[test]
 fn special_selectors_stay_dynamic_one_by_one() {
     use super::{NoBuiltinRoute, builtin_send_route, is_non_tagged_map_class};
@@ -363,7 +363,7 @@ fn special_selectors_stay_dynamic_one_by_one() {
         .filter(|row| !row.special_selectors.is_empty())
         .map(|row| row.class)
         .collect();
-    assert_eq!(with_specials, vec!["String", "Pid"]);
+    assert_eq!(with_specials, vec!["String"]);
     for row in routable() {
         for special in row.special_selectors {
             assert_eq!(
@@ -374,9 +374,8 @@ fn special_selectors_stay_dynamic_one_by_one() {
             );
         }
     }
-    // Another row's special selector is ordinary here: `await` on a String
-    // reaches bt@stdlib@string like any other selector.
-    assert!(matches!(builtin_send_route("String", "await"), Some(Ok(_))));
+    // Another row's special selector is ordinary here: `asBase64` on a Pid
+    // reaches bt@stdlib@pid like any other selector.
     assert!(matches!(builtin_send_route("Pid", "asBase64"), Some(Ok(_))));
 }
 

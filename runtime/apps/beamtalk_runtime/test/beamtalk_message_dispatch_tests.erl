@@ -337,38 +337,6 @@ send4_metaclass_ignores_timeout() ->
     ?assertEqual('Object class', Result).
 
 %% ============================================================================
-%% Future auto-await dispatch paths
-%% ============================================================================
-
-future_autoawait_test_() ->
-    {setup, fun actor_setup/0, fun actor_teardown/1, [
-        {"send/3 auto-awaits future and redispatches", fun send3_future_autoawait/0},
-        {"send/4 auto-awaits future and redispatches", fun send4_future_autoawait/0},
-        {"cast/3 auto-awaits future and redispatches", fun cast_future_autoawait/0}
-    ]}.
-
-send3_future_autoawait() ->
-    %% A {beamtalk_future, Pid} tagged future is auto-awaited before
-    %% redispatching. Resolve the future to an integer and verify that the
-    %% redispatch routes through primitive dispatch to produce the sum.
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 7),
-    Result = beamtalk_message_dispatch:send(Future, '+', [3]),
-    ?assertEqual(10, Result).
-
-send4_future_autoawait() ->
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 7),
-    Result = beamtalk_message_dispatch:send(Future, '+', [3], 5000),
-    ?assertEqual(10, Result).
-
-cast_future_autoawait() ->
-    %% cast/3 auto-awaits a future then silently ignores for primitive receivers.
-    Future = beamtalk_future:new(),
-    beamtalk_future:resolve(Future, 42),
-    ?assertEqual(ok, beamtalk_message_dispatch:cast(Future, anySelector, [])).
-
-%% ============================================================================
 %% send/4 class object dispatch path
 %% ============================================================================
 

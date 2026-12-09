@@ -109,7 +109,8 @@ pub(in crate::core_erlang) fn is_supervisor_spawn_selector(
 }
 
 impl CoreErlangGenerator {
-    /// Handles spawn, spawnWith:, await, awaitForever, and await: intrinsics.
+    /// Handles the spawn-family intrinsics. (The name predates BT-5909, which
+    /// removed the `await` intrinsics; ADR 0135 refers to it.)
     ///
     /// Returns `Some(())` if the message was handled, `None` if it should
     /// fall through to the next dispatch strategy.
@@ -160,28 +161,6 @@ impl CoreErlangGenerator {
                 arguments.first(),
                 variant,
             )?;
-            return Ok(Some(doc));
-        }
-
-        // Unary await messages
-        if let MessageSelector::Unary(name) = selector {
-            if name == "await" && arguments.is_empty() {
-                let doc = self.generate_await(receiver)?;
-                return Ok(Some(doc));
-            }
-            if name == "awaitForever" && arguments.is_empty() {
-                let doc = self.generate_await_forever(receiver)?;
-                return Ok(Some(doc));
-            }
-        }
-
-        // Keyword await: messages
-        if let MessageSelector::Keyword(parts) = selector
-            && parts.len() == 1
-            && parts[0].keyword == "await:"
-            && arguments.len() == 1
-        {
-            let doc = self.generate_await_with_timeout(receiver, &arguments[0])?;
             return Ok(Some(doc));
         }
 

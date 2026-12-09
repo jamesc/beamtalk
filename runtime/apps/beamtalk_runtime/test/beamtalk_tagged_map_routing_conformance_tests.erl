@@ -73,9 +73,7 @@ routing_conformance_test_() ->
             fun string_special_selectors_match_runtime/0},
         {"String special selectors bypass the String module",
             fun string_special_selectors_bypass_target/0},
-        {"Pid special selectors equal the runtime's future protocol",
-            fun pid_special_selectors_match_runtime/0},
-        {"Pid special selectors bypass the Pid module", fun pid_special_selectors_bypass_target/0},
+        {"the Pid row has no special selectors (BT-5909)", fun pid_has_no_special_selectors/0},
         {"supervisor special selectors skip the hierarchy walk",
             fun supervisor_special_selectors_skip_lookup/0},
         {"observable dynamic_only reasons still hold", fun dynamic_only_reasons_hold/0},
@@ -532,29 +530,10 @@ string_special_selectors_bypass_target() ->
         special_selectors(Row)
     ).
 
-pid_special_selectors_match_runtime() ->
-    ?assertEqual(
-        lists:sort(special_selectors(row(<<"Pid">>))),
-        lists:sort(beamtalk_primitive:future_selectors())
-    ).
-
-%% `await` and `awaitForever` on a bare pid block until it answers, so only
-%% the selectors that return on a pid that is not a future are sent.
-pid_special_selectors_bypass_target() ->
-    Pid = spawn(fun() -> ok end),
-    Block = fun(_) -> ok end,
-    Sends = [{'await:', [0]}, {'whenResolved:', [Block]}, {'whenRejected:', [Block]}],
-    ?assertEqual([], [S || {S, _} <- Sends, not lists:member(S, special_selectors(row(<<"Pid">>)))]),
-    lists:foreach(
-        fun({Selector, Args}) ->
-            Calls = traced_calls(
-                [{'bt@stdlib@pid', dispatch, 3}],
-                fun() -> beamtalk_message_dispatch:send(Pid, Selector, Args) end
-            ),
-            ?assertEqual([], Calls, Selector)
-        end,
-        Sends
-    ).
+%% BT-5909: a bare pid answers no Future protocol, so `Pid` has no selector
+%% that bypasses `bt@stdlib@pid`.
+pid_has_no_special_selectors() ->
+    ?assertEqual([], special_selectors(row(<<"Pid">>))).
 
 supervisor_special_selectors_skip_lookup() ->
     lists:foreach(
