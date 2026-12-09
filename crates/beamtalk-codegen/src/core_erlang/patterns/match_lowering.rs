@@ -675,7 +675,9 @@ impl CoreErlangGenerator {
             && !self.evaluated_block_is_producer(body)
             && !self.is_construct_with_sequenced_operand(body)
         {
-            return Ok(self.generate_carrier_expression(body)?.into_doc());
+            // Either shape: a REPL `match:` nested here lowers to a plain value
+            // although `control_flow_has_mutations` holds (BT-5972).
+            return self.lower_expression(body).map(Lowered::into_doc);
         }
         // ADR 0118 phase 4: an arm body that is plain AST-directed
         // code but contains a (possibly nested, hoistable) actor self-send —
