@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+Actor subclass: RbGate1
+  state: a :: Integer = 1
+  state: b :: Integer = 2
+  state: c :: Integer = 3
+  state: d :: Integer = 4
+
+  body =>
+    self.a := self.b + self.c - self.a
+    self.b := self.a + self.c - self.b + self.d
+    self.c := self.a + self.b - self.c - self.d
+    self.c

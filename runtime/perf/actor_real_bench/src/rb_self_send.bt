@@ -1,0 +1,27 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+Actor subclass: RbSelfSend
+  state: hits :: Integer = 0
+  state: total :: Integer = 0
+  state: peak :: Integer = 0
+  state: last :: Integer = 0
+
+  bumpHits =>
+    self.hits := self.hits + 1
+
+  addTotal: n :: Integer =>
+    self.total := self.total + n
+
+  notePeak: n :: Integer =>
+    n > self.peak ifTrue: [self.peak := n]
+
+  recordLast: n :: Integer =>
+    self.last := n
+
+  process: n :: Integer =>
+    self bumpHits
+    self addTotal: n
+    self notePeak: n
+    self recordLast: n
+    self.total
