@@ -42,3 +42,19 @@ use std::path::Path;
 pub(crate) fn read_path(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
 }
+
+/// Truncate `s` to at most `limit` bytes (on a char boundary) for failure
+/// messages, appending a `...[truncated]` marker when anything was cut.
+pub fn truncate(s: &str, limit: usize) -> String {
+    if s.len() <= limit {
+        return s.to_string();
+    }
+    // Walk back to a valid char boundary so multi-byte UTF-8 can't panic.
+    let mut end = limit;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut t = s[..end].to_string();
+    t.push_str("...[truncated]");
+    t
+}
