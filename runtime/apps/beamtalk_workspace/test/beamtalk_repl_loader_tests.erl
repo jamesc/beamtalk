@@ -2657,20 +2657,25 @@ t_kill_job_during_hot_reload(Proj) ->
         selector => <<"doubled">>,
         method_source => <<"doubled => self.v * 2">>
     },
-    kill_at(hot_reload, job, NameBin, NameAtom, fun() ->
-        beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+    try
+        kill_at(hot_reload, job, NameBin, NameAtom, fun() ->
+            beamtalk_repl_loader:reload_method_definition(
+                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            )
+        end),
+        ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+        ?assertEqual(1, length(class_changelog_entries(NameBin))),
+        lists:foreach(
+            fun(Actor) ->
+                ?assertEqual(6, beamtalk_message_dispatch:send(Actor, doubled, [])),
+                ?assertEqual(3, beamtalk_message_dispatch:send(Actor, value, []))
+            end,
+            Actors
         )
-    end),
-    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
-    ?assertEqual(1, length(class_changelog_entries(NameBin))),
-    lists:foreach(
-        fun(Actor) ->
-            ?assertEqual(6, beamtalk_message_dispatch:send(Actor, doubled, [])),
-            ?assertEqual(3, beamtalk_message_dispatch:send(Actor, value, []))
-        end,
-        Actors
-    ).
+    after
+        %% Leave no live actors behind for the suites that list them.
+        lists:foreach(fun(#beamtalk_object{pid = Pid}) -> beamtalk_test_proc:stop(Pid) end, Actors)
+    end.
 
 %% Killed before `code:load_binary/3` returns: nothing took effect, so the
 %% journal entry is dropped and the signature generation rolled back.
