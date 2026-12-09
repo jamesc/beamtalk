@@ -212,22 +212,35 @@ hierarchy_test_() ->
         end},
 
         %% Metaclass ("ClassName class") variant tests
-        {"'RuntimeError class' catches does_not_understand", fun() ->
+        {"class object RuntimeError catches does_not_understand", fun() ->
             Error = beamtalk_error:new(does_not_understand, 'Integer'),
             Wrapped = beamtalk_exception_handler:wrap(Error),
             ?assertEqual(
-                true, beamtalk_exception_handler:matches_class('RuntimeError class', Wrapped)
+                true,
+                beamtalk_exception_handler:matches_class(
+                    {?BT_CLASS_OBJECT_TAG, 'RuntimeError', self()}, Wrapped
+                )
             )
         end},
-        {"'TypeError class' catches type_error", fun() ->
+        {"class object TypeError catches type_error", fun() ->
             Error = beamtalk_error:new(type_error, 'String'),
             Wrapped = beamtalk_exception_handler:wrap(Error),
-            ?assertEqual(true, beamtalk_exception_handler:matches_class('TypeError class', Wrapped))
+            ?assertEqual(
+                true,
+                beamtalk_exception_handler:matches_class(
+                    {?BT_CLASS_OBJECT_TAG, 'TypeError', self()}, Wrapped
+                )
+            )
         end},
-        {"'Exception class' catches everything", fun() ->
+        {"class object Exception catches everything", fun() ->
             Error = beamtalk_error:new(does_not_understand, 'Integer'),
             Wrapped = beamtalk_exception_handler:wrap(Error),
-            ?assertEqual(true, beamtalk_exception_handler:matches_class('Exception class', Wrapped))
+            ?assertEqual(
+                true,
+                beamtalk_exception_handler:matches_class(
+                    {?BT_CLASS_OBJECT_TAG, 'Exception', self()}, Wrapped
+                )
+            )
         end},
 
         %% User-defined error subclasses
@@ -1103,11 +1116,7 @@ signal_atom_kind_test() ->
 %%% ===================================================================
 
 class_signal_message_with_beamtalk_object_test() ->
-    ClassSelf = #beamtalk_object{
-        class = 'MyCustomError class',
-        class_mod = 'bt@stdlib@my_custom_error',
-        pid = self()
-    },
+    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'MyCustomError', self()},
     ?assertBtErrorMessage(
         signal,
         'MyCustomError',
@@ -1142,11 +1151,7 @@ class_signal_message_fallback_test() ->
     ).
 
 class_signal_with_beamtalk_object_test() ->
-    ClassSelf = #beamtalk_object{
-        class = 'RuntimeError class',
-        class_mod = 'bt@stdlib@runtime_error',
-        pid = self()
-    },
+    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'RuntimeError', self()},
     ?assertBtErrorMessage(
         signal,
         'RuntimeError',
@@ -1167,9 +1172,7 @@ class_signal_fallback_test() ->
 %% BT-4115: a class-literal send (`Error signal: m`) raises in the caller and
 %% passes the class-name atom; the error matches the class-object path.
 class_signal_message_class_name_atom_matches_object_test() ->
-    ClassSelf = #beamtalk_object{
-        class = 'RuntimeError class', class_mod = 'bt@stdlib@runtime_error', pid = self()
-    },
+    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'RuntimeError', self()},
     ?assertEqual(
         caught_error(fun() ->
             beamtalk_exception_handler:class_signal_message(<<"m">>, ClassSelf)
@@ -1393,9 +1396,7 @@ teardown_class_system(_) ->
 %%% BT-4159: class_signal_message_reason/3
 
 class_signal_message_reason_records_reason_test() ->
-    ClassSelf = #beamtalk_object{
-        class = 'MyErr class', class_mod = 'bt@stdlib@my_err', pid = self()
-    },
+    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'MyErr', self()},
     try
         beamtalk_exception_handler:class_signal_message_reason(
             <<"closed">>, {tls, closed}, ClassSelf
@@ -1411,9 +1412,7 @@ class_signal_message_reason_records_reason_test() ->
     end.
 
 class_signal_message_reason_string_and_details_test() ->
-    ClassSelf = #beamtalk_object{
-        class = 'MyErr class', class_mod = 'bt@stdlib@my_err', pid = self()
-    },
+    ClassSelf = {?BT_CLASS_OBJECT_TAG, 'MyErr', self()},
     try
         beamtalk_exception_handler:class_signal_message_reason(
             <<"x">>, {beamtalk_string, <<"disk full">>}, ClassSelf

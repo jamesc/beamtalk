@@ -17,6 +17,7 @@ use super::{
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use crate::core_erlang::dispatch_codegen::{runtime_send_args, runtime_send_doc};
 use crate::core_erlang::errors::{BeamtalkErrorChain, ErrorBinding};
+use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::form::{self, Layout};
 
 /// The `beamtalk_behaviour_intrinsics` functions the `isKindOf:` lowerings
@@ -1324,13 +1325,9 @@ impl CoreErlangGenerator {
             leaf::var(name_var.clone()),
             " = ",
             name_doc,
-            " in case case call 'erlang':'is_tuple'(",
-            leaf::var(receiver_var.clone()),
-            ") of <'true'> when 'true' -> case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            leaf::var(receiver_var.clone()),
-            "), 4) of <'true'> when 'true' -> call 'erlang':'=='(",
-            form::element(1, leaf::var(receiver_var.clone())),
-            ", 'beamtalk_object') <_> when 'true' -> 'false' end <_> when 'true' -> 'false' end of ",
+            " in case ",
+            object_reference_test_doc(&receiver_var),
+            " of ",
             "<'true'> when 'true' -> ",
             dispatch_call,
             // Non-actor: delegate map receivers to beamtalk_primitive:send
@@ -1449,13 +1446,9 @@ impl CoreErlangGenerator {
             leaf::var(value_var.clone()),
             " = ",
             value_doc,
-            " in case case call 'erlang':'is_tuple'(",
-            leaf::var(receiver_var.clone()),
-            ") of <'true'> when 'true' -> case call 'erlang':'=='(call 'erlang':'tuple_size'(",
-            leaf::var(receiver_var.clone()),
-            "), 4) of <'true'> when 'true' -> call 'erlang':'=='(",
-            form::element(1, leaf::var(receiver_var.clone())),
-            ", 'beamtalk_object') <_> when 'true' -> 'false' end <_> when 'true' -> 'false' end of ",
+            " in case ",
+            object_reference_test_doc(&receiver_var),
+            " of ",
             "<'true'> when 'true' -> ",
             dispatch_call,
             " <_> when 'true' -> let ",
@@ -1597,4 +1590,43 @@ impl CoreErlangGenerator {
         })
         .map(Some)
     }
+}
+
+/// `'true'` when the receiver is a `#beamtalk_object{}` actor reference
+/// (`{'beamtalk_object', _, _, _}`) or a class / metaclass object
+/// (`{'$beamtalk_class' | '$beamtalk_metaclass', _, _}`, ADR 0158 D2): the
+/// shapes `fieldAt:` / `fieldAt:put:` hand to the runtime send, whose
+/// `classify_receiver` tells an actor from a class object (a class object
+/// answers `does_not_understand`, not `immutable_value`).
+fn object_reference_test_doc(receiver_var: &str) -> Document<'static> {
+    let var = || leaf::var(receiver_var.to_string());
+    let tag_is = |tags: &[&'static str]| {
+        let mut arms: Vec<Document<'static>> = tags
+            .iter()
+            .map(|tag| docvec!["<", leaf::atom(*tag), "> when 'true' -> 'true' "])
+            .collect();
+        arms.push(docvec!["<_> when 'true' -> 'false' "]);
+        docvec![
+            "case ",
+            form::element(1, var()),
+            " of ",
+            Document::Vec(arms),
+            "end"
+        ]
+    };
+    docvec![
+        "case call 'erlang':'is_tuple'(",
+        var(),
+        ") of <'true'> when 'true' -> case call 'erlang':'tuple_size'(",
+        var(),
+        ") of <",
+        leaf::int_lit(3),
+        "> when 'true' -> ",
+        tag_is(&[sentinel_tags::CLASS_OBJECT, sentinel_tags::METACLASS_OBJECT]),
+        " <",
+        leaf::int_lit(4),
+        "> when 'true' -> ",
+        tag_is(&["beamtalk_object"]),
+        " <_> when 'true' -> 'false' end <_> when 'true' -> 'false' end",
+    ]
 }

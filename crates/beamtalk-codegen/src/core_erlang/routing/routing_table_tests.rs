@@ -212,6 +212,25 @@ fn routing_table_reserved_tags_are_distinct() {
     }
 }
 
+/// ADR 0158 D2: the class and metaclass object tuples are reserved at size 3
+/// under the atoms in `sentinel_tags`, so the fixture (which the Erlang half
+/// reads) and codegen cannot disagree on the tags or leave `x :: Tuple`
+/// matching a class object.
+#[test]
+fn routing_table_reserves_the_class_and_metaclass_object_tags() {
+    for tag in [
+        super::super::sentinel_tags::CLASS_OBJECT,
+        super::super::sentinel_tags::METACLASS_OBJECT,
+    ] {
+        assert!(
+            table::RESERVED_TUPLE_TAGS
+                .iter()
+                .any(|reserved| reserved.tag == tag && reserved.size == 3),
+            "the routing fixture must reserve `{tag}` at size 3"
+        );
+    }
+}
+
 /// A row that names a target module but also a `dynamic_only` reason, or a
 /// guard-less row without a reason, would leave a later guarded-send consumer
 /// (BT-4294) to guess; every row says which it is.

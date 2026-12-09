@@ -156,9 +156,9 @@ for dynamic classes created via beamtalk_class_builder — the same
 ETS source `beamtalk_class_dispatch` reads, instead of a separate
 `gen_server:call` that could disagree with it mid-reload.
 """.
--spec classSuperclass(#beamtalk_object{}) -> #beamtalk_object{} | 'nil'.
+-spec classSuperclass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 classSuperclass(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     SuperclassName =
         case meta_for_module(Module) of
@@ -180,9 +180,9 @@ Return direct subclasses of the receiver as a list of class objects.
 
 Queries the ETS hierarchy table for O(1) lookup per level.
 """.
--spec classSubclasses(#beamtalk_object{}) -> [#beamtalk_object{}].
+-spec classSubclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
 classSubclasses(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     Subclasses = beamtalk_class_registry:direct_subclasses(ClassName),
     lists:filtermap(
@@ -200,9 +200,9 @@ Return all subclasses transitively (breadth-first) as class objects.
 
 Queries the ETS hierarchy table recursively.
 """.
--spec classAllSubclasses(#beamtalk_object{}) -> [#beamtalk_object{}].
+-spec classAllSubclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
 classAllSubclasses(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     AllSubclasses = beamtalk_class_registry:all_subclasses(ClassName),
     lists:filtermap(
@@ -227,12 +227,12 @@ for dynamic classes created via beamtalk_class_builder.
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
 """.
--spec classLocalMethods(#beamtalk_object{}) -> [atom()].
-classLocalMethods(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
+-spec classLocalMethods(beamtalk_class_object:t()) -> [atom()].
+classLocalMethods({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
     %% Metaclass receiver — return user-defined class methods.
     beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid);
 classLocalMethods(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case meta_for_module(Module) of
         {ok, Meta} ->
@@ -253,17 +253,15 @@ Consequence: `Counter class isKindOf: Object` returns `true`, agreeing with
 the dispatch chain (`Counter class respondsTo: #printString` is `true` via
 the same Class/Behaviour/Object protocol).
 """.
--spec classAllSuperclasses(#beamtalk_object{}) -> [#beamtalk_object{}].
-classAllSuperclasses(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
+-spec classAllSuperclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
+classAllSuperclasses({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
     %% walk the parallel metaclass hierarchy (returns metaclass objects).
     %% deadlock-safe metadata lookup, same source dispatch reads.
     SuperName = beamtalk_object_class_read:superclass_safe(ClassPid),
     MetaSupers = walk_hierarchy(
         SuperName,
-        fun(_CN, CPid, Acc) ->
-            MetaObj = #beamtalk_object{
-                class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = CPid
-            },
+        fun(CN, CPid, Acc) ->
+            MetaObj = beamtalk_class_object:new_meta(CN, CPid),
             {cont, [MetaObj | Acc]}
         end,
         []
@@ -275,24 +273,20 @@ classAllSuperclasses(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
     InstanceSupers = walk_hierarchy(
         'Class',
         fun(CN, CPid, Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            Tag = beamtalk_class_registry:class_object_tag(CN),
-            ClassObj = #beamtalk_object{class = Tag, class_mod = Module, pid = CPid},
+            ClassObj = beamtalk_class_object:new(CN, CPid),
             {cont, [ClassObj | Acc]}
         end,
         []
     ),
     lists:reverse(MetaSupers) ++ lists:reverse(InstanceSupers);
 classAllSuperclasses(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     %% deadlock-safe metadata lookup, same source dispatch reads.
     SuperName = beamtalk_object_class_read:superclass_safe(ClassPid),
     Supers = walk_hierarchy(
         SuperName,
         fun(CN, CPid, Acc) ->
-            Module = beamtalk_object_class:module_name_safe(CPid),
-            Tag = beamtalk_class_registry:class_object_tag(CN),
-            ClassObj = #beamtalk_object{class = Tag, class_mod = Module, pid = CPid},
+            ClassObj = beamtalk_class_object:new(CN, CPid),
             {cont, [ClassObj | Acc]}
         end,
         []
@@ -309,8 +303,8 @@ When called on a metaclass object (Foo class allMethods), walks
 the hierarchy collecting user-defined class methods at each level instead
 of instance methods.
 """.
--spec classMethods(#beamtalk_object{}) -> [atom()].
-classMethods(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
+-spec classMethods(beamtalk_class_object:t()) -> [atom()].
+classMethods({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
     %% Metaclass receiver — collect class methods up the hierarchy.
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     Acc = walk_hierarchy(
@@ -323,7 +317,7 @@ classMethods(#beamtalk_object{class = 'Metaclass', pid = ClassPid}) ->
     ),
     ordsets:to_list(Acc);
 classMethods(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     Acc = walk_hierarchy(
         ClassName,
@@ -603,9 +597,9 @@ Return all field names including inherited, in slot order.
 Uses __beamtalk_meta/0 at each hierarchy level when available;
 falls back to the published class metadata for dynamic classes (BT-3826).
 """.
--spec classAllFieldNames(#beamtalk_object{}) -> [atom()].
+-spec classAllFieldNames(beamtalk_class_object:t()) -> [atom()].
 classAllFieldNames(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     classAllFieldNamesByName(ClassName).
 
@@ -710,9 +704,9 @@ so they answer `'eager'` for every field they report — ClassBuilder has no
 `late`-slot concept — via the same
 `beamtalk_object_class_read:instance_variables_safe/1` fallback `classFieldNames/1` uses.
 """.
--spec classFieldKinds(#beamtalk_object{}) -> #{atom() => eager | late}.
+-spec classFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classFieldKinds(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case meta_for_module(Module) of
         {ok, Meta} ->
@@ -730,9 +724,9 @@ Backs `@primitive "classAllFieldKinds"` (`Behaviour>>allFieldKinds`) — the
 instance-side counterpart to `classAllFieldNames/1`. Delegates to
 `classAllFieldKindsByName/1` for the actual hierarchy walk.
 """.
--spec classAllFieldKinds(#beamtalk_object{}) -> #{atom() => eager | late}.
+-spec classAllFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classAllFieldKinds(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     classAllFieldKindsByName(ClassName).
 
@@ -788,8 +782,8 @@ round-trip per call, which matters for the bulk iteration done by
 `SystemNavigation implementorsOf:`. Falls back to the published class metadata for dynamic
 classes built via ClassBuilder.
 """.
--spec classIncludesSelector(#beamtalk_object{}, atom()) -> boolean().
-classIncludesSelector(#beamtalk_object{class = 'Metaclass', pid = ClassPid} = Self, Selector) ->
+-spec classIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
+classIncludesSelector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid} = Self, Selector) ->
     %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too
     %% (and `removeSelector:` removes it), even when the compiled module has
     %% no method of that name.
@@ -804,8 +798,8 @@ classIncludesSelector(Self, Selector) ->
 %% published it): `__beamtalk_meta/0` when available, else the published
 %% selectors. Excludes a class-side runtime fun installed over a compiled
 %% class -- `classIncludesSelector/2` adds that.
--spec compiled_includes_selector(#beamtalk_object{}, atom()) -> boolean().
-compiled_includes_selector(#beamtalk_object{class = 'Metaclass', pid = ClassPid}, Selector) ->
+-spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
+compiled_includes_selector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
     %% Metaclass receiver — check class methods.
     %% Use __beamtalk_meta/0 fast path when available, matching the
     %% instance-side clause below. Avoids per-call gen_server hops during the
@@ -819,7 +813,7 @@ compiled_includes_selector(#beamtalk_object{class = 'Metaclass', pid = ClassPid}
             lists:member(Selector, ClassMethods)
     end;
 compiled_includes_selector(Self, Selector) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case meta_for_module(Module) of
         {ok, Meta} ->
@@ -835,9 +829,9 @@ Return the names of fields declared in this class (not inherited).
 Uses __beamtalk_meta/0 when available; falls back to the published class metadata (BT-3826)
 for dynamic classes created via beamtalk_class_builder.
 """.
--spec classFieldNames(#beamtalk_object{}) -> [atom()].
+-spec classFieldNames(beamtalk_class_object:t()) -> [atom()].
 classFieldNames(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case meta_for_module(Module) of
         {ok, Meta} ->
@@ -847,27 +841,26 @@ classFieldNames(Self) ->
     end.
 
 -doc "Return the name of the class as a Symbol (atom).".
--spec className(#beamtalk_object{}) -> atom().
+-spec className(beamtalk_class_object:t()) -> atom().
 className(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     beamtalk_object_class_read:class_name_safe(ClassPid).
 
 -doc """
 Return the metaclass object for the receiver.
 
-ADR 0036: Replaces the sentinel atom with a real `#beamtalk_object{}`.
-Wraps the same class pid but dispatches through the 'Metaclass' chain.
-No new gen_server process — virtual tag approach from ADR 0013 continues.
+ADR 0036: Replaces the sentinel atom with a real metaclass object
+(`{'$beamtalk_metaclass', Name, Pid}`). Wraps the same class pid but dispatches
+through the 'Metaclass' chain. No new gen_server process — virtual tag approach
+from ADR 0013 continues.
 
-Idempotent: when called on a `class='Metaclass'`-tagged object (i.e.,
-`Metaclass class class`), extracts pid and returns a new structurally
-identical record. This enables `Metaclass class class == Metaclass class`
-(Erlang structural `==` compares all three fields: class, class_mod, pid).
+Idempotent: on a metaclass object (i.e., `Metaclass class class`) it returns the
+same metaclass object. This enables `Metaclass class class == Metaclass class`
+(Erlang structural `==` compares the tag, name and pid).
 """.
--spec classClass(#beamtalk_object{}) -> #beamtalk_object{}.
+-spec classClass(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classClass(Self) ->
-    Pid = erlang:element(4, Self),
-    #beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid}.
+    beamtalk_class_object:to_meta(Self).
 
 -doc """
 `Object>>isKindOf:` — answer `Receiver class includesBehaviour: Behaviour`
@@ -968,7 +961,9 @@ unpublished chain, an argument that is not a canonical class or metaclass
 object — takes the ordinary primitive send.
 """.
 -spec primitiveIsKindOf(term(), term()) -> term().
-primitiveIsKindOf(Receiver, #beamtalk_object{pid = BPid} = Behaviour) when is_pid(BPid) ->
+primitiveIsKindOf(Receiver, Behaviour) when
+    ?IS_CLASS_OBJECT(Behaviour); ?IS_METACLASS_OBJECT(Behaviour)
+->
     C = beamtalk_primitive:class_of(Receiver),
     case
         beamtalk_class_derived_cache:fetch(
@@ -1088,6 +1083,11 @@ isKindOfNamed({beamtalk_future, _}, _Name, _NamePid) ->
     %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
     %% only for this FFI-only value.
     undecided;
+isKindOfNamed(Receiver, _Name, _NamePid) when
+    ?IS_CLASS_OBJECT(Receiver); ?IS_METACLASS_OBJECT(Receiver)
+->
+    %% A class or metaclass receiver's class is a metaclass: decided by a send.
+    undecided;
 isKindOfNamed(#beamtalk_object{pid = Pid} = Receiver, Name, NamePid) ->
     case receiver_class_side(Receiver) of
         {instance, C} ->
@@ -1164,7 +1164,13 @@ kind_of_builtin(Receiver, Behaviour, TestAnswer, Overridden) ->
 %% `beamtalk_tagged_map_routing_conformance_tests`.
 -spec plain_value(term()) -> boolean().
 plain_value(Tuple) when is_tuple(Tuple), tuple_size(Tuple) >= 1 ->
-    not lists:member(element(1, Tuple), [beamtalk_object, beamtalk_supervisor, beamtalk_future]);
+    not lists:member(element(1, Tuple), [
+        beamtalk_object,
+        beamtalk_supervisor,
+        beamtalk_future,
+        ?BT_CLASS_OBJECT_TAG,
+        ?BT_METACLASS_OBJECT_TAG
+    ]);
 plain_value(Map) when is_map(Map) ->
     not beamtalk_tagged_map:is_tagged(Map);
 plain_value(_) ->
@@ -1172,7 +1178,7 @@ plain_value(_) ->
 
 %% `objectIsKindOf/2`'s decided answer for an instance of `C`, when `C` runs
 %% `Object>>isKindOf:`; `overridden` (cached: the next class write flushes it) when something on the chain overrides it.
--spec decide_primitive_is_kind_of(atom(), #beamtalk_object{}) ->
+-spec decide_primitive_is_kind_of(atom(), beamtalk_class_object:t()) ->
     {cache, {kind_of, boolean(), pid(), pid()} | overridden} | {nocache, undecided}.
 decide_primitive_is_kind_of(C, Behaviour) ->
     case beamtalk_default_method:owner(C, 'isKindOf:') of
@@ -1188,7 +1194,9 @@ primitive_kind_of_valid(Decided) -> kind_of_pids_alive(Decided).
 %% The memoised decision for an instance of class `C` (see the doc above):
 %% the `class C` rows of the table.
 -spec instance_is_kind_of(atom(), term(), term()) -> term().
-instance_is_kind_of(C, Receiver, #beamtalk_object{pid = BPid} = Behaviour) when is_pid(BPid) ->
+instance_is_kind_of(C, Receiver, Behaviour) when
+    ?IS_CLASS_OBJECT(Behaviour); ?IS_METACLASS_OBJECT(Behaviour)
+->
     case
         beamtalk_class_derived_cache:fetch(
             {is_kind_of, C, Behaviour},
@@ -1204,13 +1212,14 @@ instance_is_kind_of(_C, Receiver, Behaviour) ->
 
 %% Decided (and cacheable) only when `C` is a live registered class and
 %% `Behaviour` is a canonical class or metaclass object.
--spec decide_instance_is_kind_of(atom(), #beamtalk_object{}) ->
+-spec decide_instance_is_kind_of(atom(), beamtalk_class_object:t()) ->
     {cache, {kind_of, boolean(), pid(), pid()}} | {nocache, undecided}.
-decide_instance_is_kind_of(C, #beamtalk_object{pid = BPid} = Behaviour) ->
+decide_instance_is_kind_of(C, Behaviour) ->
+    BPid = beamtalk_class_object:pid(Behaviour),
     case {canonical_class_object(C), behaviour_side(Behaviour)} of
-        {#beamtalk_object{pid = CPid}, {class, A}} ->
+        {{?BT_CLASS_OBJECT_TAG, _, CPid}, {class, A}} ->
             {cache, {kind_of, beamtalk_class_derived_cache:inherits_from(C, A), CPid, BPid}};
-        {#beamtalk_object{pid = CPid}, {meta, _}} ->
+        {{?BT_CLASS_OBJECT_TAG, _, CPid}, {meta, _}} ->
             {cache, {kind_of, false, CPid, BPid}};
         _ ->
             {nocache, undecided}
@@ -1235,52 +1244,38 @@ is_kind_of_by_send(Receiver, Behaviour) ->
 -spec receiver_class_side(term()) -> {instance | meta, atom()} | other.
 receiver_class_side({beamtalk_future, _}) ->
     other;
-receiver_class_side(#beamtalk_object{
-    class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid
-}) ->
+receiver_class_side({?BT_METACLASS_OBJECT_TAG, Name, Pid}) ->
     %% class_of_object/1 of a metaclass is the metaclass itself.
-    canonical_meta(Pid);
-receiver_class_side(#beamtalk_object{class = 'Metaclass'}) ->
-    other;
-receiver_class_side(#beamtalk_object{class = Tag, pid = Pid}) ->
-    case beamtalk_class_registry:is_class_name(Tag) of
-        %% A class object: its class is the metaclass on the same pid.
-        true -> canonical_meta(Pid);
-        false -> {instance, Tag}
-    end;
+    canonical_meta(Name, Pid);
+receiver_class_side({?BT_CLASS_OBJECT_TAG, Name, Pid}) ->
+    %% A class object: its class is the metaclass on the same pid.
+    canonical_meta(Name, Pid);
+receiver_class_side(#beamtalk_object{class = Tag}) ->
+    {instance, Tag};
 receiver_class_side(Receiver) ->
     {instance, beamtalk_primitive:class_of(Receiver)}.
 
 %% `{class, Name}` when `Behaviour` is `==` to the registry's class object
 %% for its name, `{meta, Name}` when it is that class's metaclass object.
 -spec behaviour_side(term()) -> {class | meta, atom()} | other.
-behaviour_side(#beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid}) ->
-    canonical_meta(Pid);
-behaviour_side(#beamtalk_object{pid = Pid} = Behaviour) when is_pid(Pid) ->
-    case beamtalk_class_registry:class_name_for_pid(Pid) of
-        {ok, Name} ->
-            case canonical_class_object(Name) of
-                Behaviour -> {class, Name};
-                _ -> other
-            end;
-        not_found ->
-            other
+behaviour_side({?BT_METACLASS_OBJECT_TAG, Name, Pid}) ->
+    canonical_meta(Name, Pid);
+behaviour_side({?BT_CLASS_OBJECT_TAG, Name, _Pid} = Behaviour) ->
+    case canonical_class_object(Name) of
+        Behaviour -> {class, Name};
+        _ -> other
     end;
 behaviour_side(_) ->
     other.
 
--spec canonical_meta(term()) -> {meta, atom()} | other.
-canonical_meta(Pid) when is_pid(Pid) ->
-    case beamtalk_class_registry:class_name_for_pid(Pid) of
-        {ok, Name} ->
-            case canonical_class_object(Name) of
-                #beamtalk_object{pid = Pid} -> {meta, Name};
-                _ -> other
-            end;
-        not_found ->
-            other
+%% `{meta, Name}` when `Pid` is the live class `Name`'s process.
+-spec canonical_meta(atom(), term()) -> {meta, atom()} | other.
+canonical_meta(Name, Pid) when is_atom(Name), is_pid(Pid) ->
+    case canonical_class_object(Name) of
+        {?BT_CLASS_OBJECT_TAG, Name, Pid} -> {meta, Name};
+        _ -> other
     end;
-canonical_meta(_) ->
+canonical_meta(_, _) ->
     other.
 
 %% `beamtalk_class_registry:resolve_class_object/1` — the tuple a class
@@ -1288,7 +1283,7 @@ canonical_meta(_) ->
 %% memoised. A class (re)start rewrites its metadata row, which invalidates
 %% the entry; the liveness check covers a class process killed without a
 %% restart (its registered name is gone, so the registry answers `undefined`).
--spec canonical_class_object(atom()) -> #beamtalk_object{} | undefined.
+-spec canonical_class_object(atom()) -> beamtalk_class_object:t() | undefined.
 canonical_class_object(Name) ->
     beamtalk_class_derived_cache:fetch(
         {class_object, Name},
@@ -1298,7 +1293,7 @@ canonical_class_object(Name) ->
                 Obj -> {cache, Obj}
             end
         end,
-        fun(#beamtalk_object{pid = Pid}) -> is_process_alive(Pid) end
+        fun({?BT_CLASS_OBJECT_TAG, _Name, Pid}) -> is_process_alive(Pid) end
     ).
 
 -doc """
@@ -1307,9 +1302,9 @@ Return the class documentation string, or nil if none set.
 ADR 0033: Runtime-embedded documentation.
 The class gen_server stores `none` internally; we return `nil` for Beamtalk.
 """.
--spec classDoc(#beamtalk_object{}) -> beamtalk_string:t() | 'nil'.
+-spec classDoc(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classDoc(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     case class_doc(ClassPid) of
         %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
         none -> nil;
@@ -1344,9 +1339,9 @@ Set the class documentation string.
 
 ADR 0033: Post-hoc setter for class-level doc.
 """.
--spec classSetDoc(#beamtalk_object{}, binary()) -> #beamtalk_object{}.
+-spec classSetDoc(beamtalk_class_object:t(), binary()) -> beamtalk_class_object:t().
 classSetDoc(Self, DocBinary) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'doc:'),
     ok = gen_server:call(ClassPid, {set_doc, DocBinary}),
     Self.
@@ -1356,9 +1351,9 @@ Set the documentation string for a specific method selector.
 
 ADR 0033: Post-hoc setter for method-level doc.
 """.
--spec classSetMethodDoc(#beamtalk_object{}, atom(), binary()) -> #beamtalk_object{}.
+-spec classSetMethodDoc(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
 classSetMethodDoc(Self, Selector, DocBinary) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'setDocForMethod:to:'),
     ok = gen_server:call(ClassPid, {set_method_doc, Selector, DocBinary}),
     Self.
@@ -1370,9 +1365,9 @@ Completes the documentation API symmetry on Behaviour.
 Returns the doc binary if set, nil if the method does not exist or has no
 documentation. Walks the superclass chain via beamtalk_method_resolver.
 """.
--spec classDocForMethod(#beamtalk_object{}, atom()) -> beamtalk_string:t() | 'nil'.
+-spec classDocForMethod(beamtalk_class_object:t(), atom()) -> beamtalk_string:t() | 'nil'.
 classDocForMethod(Self, Selector) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     case beamtalk_method_resolver:resolve(ClassPid, Selector) of
         nil ->
             nil;
@@ -1393,7 +1388,7 @@ Implements `removeFromSystem` for class objects (Smalltalk convention).
 Delegates to `remove_class_recorded/1`, which runs the by-name removal after
 extracting the class name.
 """.
--spec classRemoveFromSystem(#beamtalk_object{}) -> 'nil'.
+-spec classRemoveFromSystem(beamtalk_class_object:t()) -> 'nil'.
 classRemoveFromSystem(Self) ->
     _ = remove_class_recorded(Self),
     nil.
@@ -1405,9 +1400,9 @@ workspace, a failed append, or a class whose pending entries were retired
 instead). The `remove-class` op reads that entry's `flushable` flag by this
 seq, so it never reads another session's entry (BT-5819).
 """.
--spec remove_class_recorded(#beamtalk_object{}) -> non_neg_integer() | undefined.
+-spec remove_class_recorded(beamtalk_class_object:t()) -> non_neg_integer() | undefined.
 remove_class_recorded(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, removeFromSystem),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     remove_class_by_name_recorded(ClassName).
@@ -1592,9 +1587,9 @@ Reads `beamtalk_source` module attribute embedded at compile time.
 This is the definitive source-of-truth (survives workspace restarts).
 Returns nil for stdlib/bootstrap/ClassBuilder-created classes.
 """.
--spec classSourceFile(#beamtalk_object{}) -> beamtalk_string:t() | 'nil'.
+-spec classSourceFile(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classSourceFile(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ModuleName = beamtalk_object_class:module_name_safe(ClassPid),
     %% BT-4173: the source path is text — answer a String (other
     %% `source_file_from_module/1` callers keep the raw bytes they need).
@@ -1641,9 +1636,9 @@ protocol_or_class_module(ClassName, ClassPid) ->
             beamtalk_object_class:module_name_safe(ClassPid)
     end.
 
--spec classReload(#beamtalk_object{}) -> #beamtalk_object{}.
+-spec classReload(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classReload(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
@@ -1731,9 +1726,9 @@ class process seeds it at registration from meta-then-ClassInfo (see
 correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
 with no `__beamtalk_meta/0` at all.
 """.
--spec classShapeVersion(#beamtalk_object{}) -> pos_integer().
+-spec classShapeVersion(beamtalk_class_object:t()) -> pos_integer().
 classShapeVersion(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     beamtalk_object_class:shape_version(ClassPid).
 
 -doc """
@@ -1745,11 +1740,11 @@ on hot reload, so a chain is testable at the REPL before any live instance
 depends on it. Raises the underlying `#beamtalk_error{}` (`class_not_found`
 or `shape_migration_failed`) on failure.
 """.
--spec classMigrateShapeFrom(#beamtalk_object{}, map(), pos_integer()) -> map().
+-spec classMigrateShapeFrom(beamtalk_class_object:t(), map(), pos_integer()) -> map().
 classMigrateShapeFrom(Self, Fields, FromVersion) when
     is_map(Fields), is_integer(FromVersion), FromVersion > 0
 ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     case beamtalk_shape_migration:migrate(ClassName, FromVersion, Fields) of
         {ok, NewFields, _ToVersion} -> NewFields;
@@ -1769,9 +1764,9 @@ selectors of the protocol.
 
 The protocol argument is expected to be a Symbol (atom) naming the protocol.
 """.
--spec classConformsTo(#beamtalk_object{}, atom()) -> boolean().
+-spec classConformsTo(beamtalk_class_object:t(), atom()) -> boolean().
 classConformsTo(Self, ProtocolName) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     beamtalk_protocol_registry:conforms_to(ClassName, ProtocolName).
 
@@ -1781,9 +1776,9 @@ Return the list of protocols the receiver class conforms to.
 ADR 0068 Phase 2c: Backs `@primitive "classProtocols"` in behaviour.bt.
 Returns a list of protocol name atoms, sorted alphabetically.
 """.
--spec classProtocols(#beamtalk_object{}) -> [atom()].
+-spec classProtocols(beamtalk_class_object:t()) -> [atom()].
 classProtocols(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     beamtalk_protocol_registry:protocols_for_class(ClassName).
 
@@ -1797,9 +1792,9 @@ conformance (ADR 0068) — this answers only the trait composition this class
 itself declared. `allUsedProtocols` (transitive, including superclasses') is
 pure Beamtalk composed on top of this primitive plus `allSuperclasses`.
 """.
--spec classUsedProtocols(#beamtalk_object{}) -> [atom()].
+-spec classUsedProtocols(beamtalk_class_object:t()) -> [atom()].
 classUsedProtocols(Self) ->
-    ClassPid = erlang:element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     beamtalk_protocol_registry:used_protocols(ClassName).
 
@@ -1814,11 +1809,9 @@ ADR 0036: Backs `@primitive "metaclassThisClass"` in metaclass.bt.
 A metaclass object carries the class pid; we retrieve its name and return
 the class object. Example: `Counter class class thisClass == Counter`.
 """.
--spec metaclassThisClass(#beamtalk_object{}) -> #beamtalk_object{} | 'nil'.
+-spec metaclassThisClass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 metaclassThisClass(Self) ->
-    Pid = erlang:element(4, Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(Pid),
-    atom_to_class_object(ClassName).
+    atom_to_class_object(beamtalk_class_object:name(Self)).
 
 -doc """
 Return the superclass of the metaclass parallel hierarchy.
@@ -1843,9 +1836,9 @@ the regular instance-side dispatch (`classSuperclass`), unfolding
 may be absent during early bootstrap; `atom_to_class_object/1` returns `nil`
 in that case, preserving the pre-grounding behaviour.
 """.
--spec metaclassSuperclass(#beamtalk_object{}) -> #beamtalk_object{} | 'nil'.
+-spec metaclassSuperclass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 metaclassSuperclass(Self) ->
-    Pid = erlang:element(4, Self),
+    Pid = beamtalk_class_object:pid(Self),
     case beamtalk_object_class_read:superclass_safe(Pid) of
         none ->
             atom_to_class_object('Class');
@@ -1871,7 +1864,7 @@ Now uses walk_hierarchy/3 directly, since apply_class_info/2 updates the
 gen_server superclass from __beamtalk_meta/0, so walk_hierarchy/3
 correctly traverses Class → Behaviour → Object.
 """.
--spec metaclassAllMethods(#beamtalk_object{}) -> [atom()].
+-spec metaclassAllMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassAllMethods(Self) ->
     ClassMethods = metaclassClassMethods(Self),
     BehaviourMethodsOrdset = walk_hierarchy(
@@ -1899,9 +1892,9 @@ Return all class-side method selectors (full inheritance chain).
 ADR 0036: Backs `@primitive "metaclassClassMethods"` in metaclass.bt.
 Walks the superclass chain collecting all class-side selectors.
 """.
--spec metaclassClassMethods(#beamtalk_object{}) -> [atom()].
+-spec metaclassClassMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassClassMethods(Self) ->
-    Pid = erlang:element(4, Self),
+    Pid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(Pid),
     Acc = walk_hierarchy(
         ClassName,
@@ -1919,9 +1912,9 @@ Return local class-side method selectors (non-inherited).
 ADR 0036: Backs `@primitive "metaclassLocalClassMethods"` in metaclass.bt.
 Returns only class methods defined directly on this class.
 """.
--spec metaclassLocalClassMethods(#beamtalk_object{}) -> [atom()].
+-spec metaclassLocalClassMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassLocalClassMethods(Self) ->
-    Pid = erlang:element(4, Self),
+    Pid = beamtalk_class_object:pid(Self),
     beamtalk_object_class_read:local_class_method_selectors_safe(Pid).
 
 -doc """
@@ -1930,9 +1923,9 @@ Test whether the selector is defined as a class-side method.
 ADR 0036: Backs `@primitive "metaclassIncludesSelector"` in metaclass.bt.
 Does NOT check superclasses — local containment only.
 """.
--spec metaclassIncludesSelector(#beamtalk_object{}, atom()) -> boolean().
+-spec metaclassIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
 metaclassIncludesSelector(Self, Selector) ->
-    Pid = erlang:element(4, Self),
+    Pid = beamtalk_class_object:pid(Self),
     lists:member(Selector, beamtalk_object_class_read:local_class_method_selectors_safe(Pid)).
 
 -doc """
@@ -2040,7 +2033,7 @@ there per ADR 0126 Phase 0.5 finding (e) — see that function's doc), mapping
 its `undefined` to the Beamtalk `nil` sentinel this function has always
 returned for an unregistered class (safe during bootstrap window).
 """.
--spec atom_to_class_object(atom()) -> #beamtalk_object{} | 'nil'.
+-spec atom_to_class_object(atom()) -> beamtalk_class_object:t() | 'nil'.
 atom_to_class_object(ClassName) ->
     case beamtalk_class_registry:resolve_class_object(ClassName) of
         undefined ->

@@ -38,7 +38,7 @@ Resolve a compiled method from a class reference.
 Accepts:
 - Class process pid
 - Class name atom (e.g., 'Counter')
-- Class object tuple ({beamtalk_object, 'Counter class', Module, Pid})
+- Class object tuple ({'$beamtalk_class', 'Counter', Pid})
 
 Returns a CompiledMethod map or nil if the method is not found.
 Raises beamtalk_error for invalid class references.
@@ -48,30 +48,27 @@ Raises beamtalk_error for invalid class references.
 resolve(ClassPid, Selector) when is_pid(ClassPid) ->
     resolve_with_hierarchy(ClassPid, Selector);
 %% Metaclass receiver — look up class-side methods of the described
-%% class. The 'Metaclass'-tagged beamtalk_object holds the *described* class's
-%% pid in its `pid` field (see beamtalk_behaviour_intrinsics:classClass/1); we
+%% class. The metaclass object holds the *described* class's
+%% pid (see beamtalk_behaviour_intrinsics:classClass/1); we
 %% read that class's class methods (which walks the metaclass
 %% parallel hierarchy via find_inherited_class_method/2).
-resolve(#beamtalk_object{class = 'Metaclass', pid = ClassPid}, Selector) when
+resolve({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) when
     is_pid(ClassPid)
 ->
     resolve_class_side(ClassPid, Selector);
-resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, Selector) when
+resolve({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}, Selector) when is_pid(ClassPid) ->
+    resolve_with_hierarchy(ClassPid, Selector);
+resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) when
     is_atom(ClassTag), is_pid(ClassPid)
 ->
-    case beamtalk_class_registry:is_class_name(ClassTag) of
-        true ->
-            resolve_with_hierarchy(ClassPid, Selector);
-        false ->
-            Error1 = beamtalk_error:new(type_error, ClassTag, '>>'),
-            Error2 = beamtalk_error:with_hint(
-                Error1,
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(">> expects a class, got instance ~tp", [Obj])
-                )
-            ),
-            beamtalk_error:raise(Error2)
-    end;
+    Error1 = beamtalk_error:new(type_error, ClassTag, '>>'),
+    Error2 = beamtalk_error:with_hint(
+        Error1,
+        beamtalk_error:chars_to_binary(
+            io_lib:format(">> expects a class, got instance ~tp", [Obj])
+        )
+    ),
+    beamtalk_error:raise(Error2);
 resolve(ClassName, Selector) when is_atom(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->

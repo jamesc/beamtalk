@@ -515,14 +515,14 @@ An inherited class method's `self` carries the *defining* class's module
 `supervisionSpec` would otherwise record `bt@stdlib@supervisor` as the
 child's module and the spec's `actorClass` would not equal the class.
 """.
--spec classObject(beamtalk_object()) -> beamtalk_object().
+-spec classObject(beamtalk_class_object:class_object()) -> beamtalk_class_object:class_object().
 classObject(Self) ->
-    beamtalk_class_registry:class_object_from_pid(element(4, Self)).
+    beamtalk_class_registry:class_object_from_pid(beamtalk_class_object:pid(Self)).
 
 %% `{ClassName, Module}` of a class object passed to an FFI shim.
--spec class_identity(beamtalk_object()) -> {atom(), module()}.
+-spec class_identity(beamtalk_class_object:class_object()) -> {atom(), module()}.
 class_identity(Self) ->
-    ClassPid = element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     {
         beamtalk_object_class_read:class_name_safe(ClassPid),
         beamtalk_object_class:module_name_safe(ClassPid)
@@ -1124,11 +1124,11 @@ dictionary_info({{dictionary, _Key}, Value}) -> {ok, Value}.
 Return the running supervisor instance, or nil if not started.
 
 Called from `class current` on Supervisor and DynamicSupervisor subclasses.
-Self is the class object {beamtalk_object, 'ClassName class', Module, ClassPid}.
+Self is the class object {'$beamtalk_class', 'ClassName', ClassPid}.
 """.
--spec current(beamtalk_object()) -> term() | nil.
+-spec current(beamtalk_class_object:class_object()) -> term() | nil.
 current(Self) ->
-    ClassPid = element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case whereis(Module) of
@@ -1472,7 +1472,8 @@ dynamicChildren(Self) ->
 Return the running child object for the given class, or nil.
 
 Called from `which: aClass` on Supervisor instances.
-ClassArg is a class object {beamtalk_object, 'ClassName class', Module, ClassPid}.
+ClassArg is a class object {'$beamtalk_class', 'ClassName', ClassPid}; its
+module comes from the class row (`beamtalk_class_object:module/1`).
 Matches by child module (position 4 in which_children tuples) rather than child id
 so that custom ids set via `withId:` in SupervisionSpec still resolve correctly.
 
@@ -1490,8 +1491,8 @@ dead.
 whichChild(Self, ClassArg) ->
     SupPid = element(4, Self),
     ClassName = element(2, Self),
-    ChildModule = element(3, ClassArg),
-    ChildClassPid = element(4, ClassArg),
+    ChildModule = beamtalk_class_object:module(ClassArg),
+    ChildClassPid = beamtalk_class_object:pid(ClassArg),
     with_live_supervisor(Self, 'which:', fun() ->
         case
             beamtalk_supervisor_children:children_for_module(
@@ -1562,10 +1563,10 @@ terminateChild(Self, Arg) ->
     SupPid = element(4, Self),
     SupClass = element(2, Self),
     with_live_supervisor(Self, 'terminateChild:', fun() ->
-        case beamtalk_class_registry:is_class_object(Arg) of
+        case beamtalk_class_object:is_class(Arg) of
             true ->
                 %% Supervisor case: resolve the child id by module (BT-3966).
-                ChildModule = element(3, Arg),
+                ChildModule = beamtalk_class_object:module(Arg),
                 case
                     beamtalk_supervisor_children:children_for_module(
                         supervisor:which_children(SupPid), ChildModule

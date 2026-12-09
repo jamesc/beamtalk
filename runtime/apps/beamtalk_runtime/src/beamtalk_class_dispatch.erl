@@ -318,7 +318,7 @@ in_caller_or(ClassPid, Selector, Args, Alive, Timeout, Otherwise) ->
     %% Alive before the memo is consulted: a send to a dead incarnation takes
     %% the crash recovery path and never derives a memo from a class mid-init.
     case Alive andalso class_method_owner(ClassPid, Selector) of
-        {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName, DefiningTag} ->
+        {owner, ClassName, _Tag, _Module, DefiningClass, DefiningModule, FunName, DefiningTag} ->
             case beamtalk_class_shadow_flags:body_route(DefiningTag, DefiningClass) of
                 not_ready ->
                     in_caller_declined(ClassPid, Selector, Args, Alive, Timeout, Otherwise);
@@ -331,7 +331,7 @@ in_caller_or(ClassPid, Selector, Args, Alive, Timeout, Otherwise) ->
                     %% `body_route/2`'s derived-flag answer that none does
                     %% (BT-5267), `lookup` means the raw `runtime_fun` flag is
                     %% raised, so ask the fun store directly.
-                    ClassSelf = #beamtalk_object{class = Tag, class_mod = Module, pid = ClassPid},
+                    ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
                     Outcome =
                         case Route of
                             compiled ->
@@ -716,9 +716,8 @@ class_send_from_own_process_lookup(Selector, Args) ->
     case class_chain_only_send(self(), Selector) of
         {ok, ClassName, Module} ->
             %% This is the class's own process, so `self()` is its pid.
-            ClassSelf = #beamtalk_object{
-                class = receiver_tag(ClassName), class_mod = Module, pid = self()
-            },
+            _ = Module,
+            ClassSelf = beamtalk_class_object:new(ClassName, self()),
             beamtalk_class_dispatch_self:class_self_protocol_fallthrough(
                 ClassName, Selector, Args, ClassSelf
             );
@@ -793,9 +792,10 @@ When no ancestor defines `Selector`, the class-object protocol answers
 (`class_self_protocol_fallthrough/4`, BT-4252), else a structured
 `does_not_understand` is raised.
 """.
--spec class_super_dispatch(class_name(), selector(), list(), #beamtalk_object{}) ->
+-spec class_super_dispatch(class_name(), selector(), list(), beamtalk_class_object:class_object()) ->
     term() | no_return().
-class_super_dispatch(ClassName, Selector, Args, #beamtalk_object{} = ClassSelf) when
+class_super_dispatch(ClassName, Selector, Args, ClassSelf) when
+    ?IS_CLASS_OBJECT(ClassSelf),
     is_list(Args)
 ->
     class_side_dispatch_found(
@@ -831,7 +831,7 @@ self-send, a builder self-send or a `super` send: a class method through
 protocol there.
 """.
 -spec class_side_dispatch_found(
-    class_name(), selector(), list(), class_side_found(), #beamtalk_object{}
+    class_name(), selector(), list(), class_side_found(), beamtalk_class_object:class_object()
 ) -> term() | no_return().
 class_side_dispatch_found(ClassName, Selector, Args, Found, ClassSelf) ->
     class_side_dispatch_found(ClassName, Selector, Args, Found, ClassSelf, true).
@@ -841,7 +841,12 @@ class_side_dispatch_found(ClassName, Selector, Args, Found, ClassSelf) ->
 `beamtalk_class_dispatch_self:class_self_dispatch_chain/6`.
 """.
 -spec class_side_dispatch_found(
-    class_name(), selector(), list(), class_side_found(), #beamtalk_object{}, boolean()
+    class_name(),
+    selector(),
+    list(),
+    class_side_found(),
+    beamtalk_class_object:class_object(),
+    boolean()
 ) -> term() | no_return().
 class_side_dispatch_found(ClassName, Selector, Args, {method, Owner, Module}, ClassSelf, Forward) ->
     beamtalk_class_dispatch_self:class_self_dispatch_chain(
@@ -909,6 +914,8 @@ find_class_side_method(Selector, StartName, ClassName) ->
         {cycle, _} -> not_found
     end.
 
+%% The class-side *key* the shadow flags and static-call keys use
+%% (`beamtalk_class_registry:class_object_tag/1`); never a receiver test.
 -spec receiver_tag(class_name()) -> atom().
 receiver_tag(ClassName) ->
     beamtalk_class_registry:class_object_tag(ClassName).
@@ -940,9 +947,9 @@ Returns the plain result (ADR 0130 §3). When no class in the chain defines
 (`self name`, `self superclass`: `class_self_protocol_fallthrough/4`,
 BT-4252), else a structured `does_not_understand` is raised.
 """.
--spec class_self_send(#beamtalk_object{}, selector(), list()) -> term() | no_return().
-class_self_send(#beamtalk_object{class = Tag} = ClassSelf, Selector, Args) ->
-    ClassName = beamtalk_primitive:class_name_from_tag(Tag),
+-spec class_self_send(beamtalk_class_object:class_object(), selector(), list()) ->
+    term() | no_return().
+class_self_send({?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassSelf, Selector, Args) ->
     class_side_dispatch_found(
         ClassName, Selector, Args, find_class_side_method_from_class(Selector, ClassName), ClassSelf
     ).
@@ -955,7 +962,8 @@ BT-4301 retired the unguarded sealed form) compiles to
 `case class_self_direct_ok(element(2, ClassSelf), 'Cls class', 'Cls', foo) of
 true -> class_foo(ClassSelf, ...) ; false -> class_self_send(ClassSelf, ...)
 end`. The direct call is only equivalent to the walk when the receiving class
-is exactly the compiling class (`ReceiverTag =:= ClassTag`) AND nothing would
+is exactly the compiling class (`ReceiverName =:= ClassName`: `element(2,
+ClassSelf)` is the class name, ADR 0158 D2) AND nothing would
 shadow the compiled method that the walk honours: a runtime-installed
 class-method fun (ADR 0084, gated by the per-class `has_runtime_class_methods`
 flag). The
@@ -969,7 +977,7 @@ subclass receiver short-circuits on the first clause. It asks
 a self-send runs wherever its calling method already runs.
 """.
 -spec class_self_direct_ok(atom(), atom(), class_name(), selector()) -> boolean().
-class_self_direct_ok(Tag, Tag, ClassName, Selector) ->
+class_self_direct_ok(ClassName, Tag, ClassName, Selector) ->
     case ClassName =:= 'TestCase' andalso is_test_execution_selector(Selector) of
         true ->
             false;
@@ -979,7 +987,7 @@ class_self_direct_ok(Tag, Tag, ClassName, Selector) ->
             %% One persistent_term read of the derived flag (BT-3700).
             beamtalk_class_shadow_flags:shadow_free(Tag, ClassName)
     end;
-class_self_direct_ok(_ReceiverTag, _ClassTag, _ClassName, _Selector) ->
+class_self_direct_ok(_ReceiverName, _ClassTag, _ClassName, _Selector) ->
     false.
 
 -doc """
@@ -1007,9 +1015,12 @@ real reference (BT-4301: passed in, not rebuilt
 from a tag). Like `class_self_send/3` it starts at `ClassName` itself, so it
 is not `super`: a class-side `super` uses `class_super_dispatch/4`.
 """.
--spec class_self_dispatch_local(class_name(), selector(), list(), #beamtalk_object{}) ->
+-spec class_self_dispatch_local(
+    class_name(), selector(), list(), beamtalk_class_object:class_object()
+) ->
     term() | no_return().
-class_self_dispatch_local(ClassName, Selector, Args, #beamtalk_object{} = ClassSelf) when
+class_self_dispatch_local(ClassName, Selector, Args, ClassSelf) when
+    ?IS_CLASS_OBJECT(ClassSelf),
     is_list(Args)
 ->
     beamtalk_class_dispatch_self:class_self_dispatch_local(ClassName, Selector, Args, ClassSelf).
@@ -1086,11 +1097,8 @@ path's `{error, not_found}` reply and the BT-4073 skip.
 class_chain_send(ClassPid, ClassName, Module, Selector, Args) ->
     %% ADR 0032 Phase 0: Class objects are instances of 'Class'; fall through to
     %% Class instance methods before raising does_not_understand.
-    ClassSelf = #beamtalk_object{
-        class = beamtalk_class_registry:class_object_tag(ClassName),
-        class_mod = Module,
-        pid = ClassPid
-    },
+    _ = Module,
+    ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
     case try_class_chain_fallthrough(ClassSelf, Selector, Args) of
         {ok, Result} ->
             Result;
@@ -1273,7 +1281,7 @@ class_method_result(ClassPid, Selector, Args, Reply) ->
 -doc """
 Send a message to a metaclass object (ADR 0036).
 
-Routes messages on metaclass objects (tagged `class='Metaclass'`) through:
+Routes messages on metaclass objects (`{'$beamtalk_metaclass', Name, Pid}`) through:
   1. `{metaclass_method_call, Selector, Args, SessionCtx}` to the class
      gen_server via `gen_server:call/2` — resolves user-defined class methods
      (e.g. `withAll:`) via the superclass chain (ADR-0036 Phase 2). `SessionCtx`
@@ -1283,9 +1291,9 @@ Routes messages on metaclass objects (tagged `class='Metaclass'`) through:
      built-in messages (`new`, `class`, etc.).
 
 The class pid is the same as the described class (virtual tag approach, ADR 0013).
-Self carries `class='Metaclass'` so method dispatch receives the correct receiver.
+Self is the metaclass object, so method dispatch receives the correct receiver.
 """.
--spec metaclass_send(pid(), atom(), list(), #beamtalk_object{}) -> term().
+-spec metaclass_send(pid(), atom(), list(), beamtalk_class_object:metaclass_object()) -> term().
 %% `self class <msg>` inside a class method routes here with
 %% Pid =:= self() (the class gen_server calling itself). A plain
 %% gen_server:call on the instantiation selectors would deadlock; short-circuit
@@ -1297,11 +1305,13 @@ metaclass_send(Pid, Selector, Args, Self) ->
     %% Wrap in crash recovery, same as class_send.
     %% Update Self's pid on recovery so downstream dispatch uses the new process.
     class_send_with_recovery(Pid, Selector, fun(P) ->
-        metaclass_send_dispatch(P, Selector, Args, Self#beamtalk_object{pid = P})
+        metaclass_send_dispatch(P, Selector, Args, beamtalk_class_object:with_pid(Self, P))
     end).
 
 -doc "Dispatch a metaclass method call (the main logic for metaclass_send).".
--spec metaclass_send_dispatch(pid(), atom(), list(), #beamtalk_object{}) -> term().
+-spec metaclass_send_dispatch(
+    pid(), atom(), list(), beamtalk_class_object:metaclass_object()
+) -> term().
 metaclass_send_dispatch(Pid, Selector, Args, Self) ->
     %% ADR-0036 Phase 2: Use metaclass_method_call so that
     %% `self species withAll: x` and similar dynamic class-side sends find
@@ -1495,7 +1505,8 @@ invoke_class_method(Selector, Args, ClassName, Module, DefiningClass, DefiningMo
     %% (`handle_class_method_call/5` runs only inside it), so this is the
     %% class's real reference; no path that may run elsewhere builds one from
     %% `self()`.
-    ClassSelf = #beamtalk_object{class = receiver_tag(ClassName), class_mod = Module, pid = self()},
+    _ = Module,
+    ClassSelf = beamtalk_class_object:new(ClassName, self()),
     case
         apply_class_method_in_context(
             Selector, Args, ClassName, ClassSelf, DefiningClass, DefiningModule
@@ -1562,7 +1573,7 @@ Stacktraces are preserved in the `{raised, ...}` variant so callers
 that need to re-raise (e.g. self-dispatch) get the original trace.
 """.
 -spec apply_class_method_in_context(
-    selector(), list(), class_name(), #beamtalk_object{}, class_name(), atom()
+    selector(), list(), class_name(), beamtalk_class_object:class_object(), class_name(), atom()
 ) -> class_method_outcome().
 apply_class_method_in_context(
     Selector, Args, ClassName, ClassSelf, DefiningClass, DefiningModule
@@ -1592,7 +1603,13 @@ export. Shared by `apply_class_method_in_context/6` and the in-caller path
 (`in_caller_or/6`, ADR 0142).
 """.
 -spec apply_class_method_body(
-    #beamtalk_object{}, list(), class_name(), class_name(), atom(), selector(), atom()
+    beamtalk_class_object:class_object(),
+    list(),
+    class_name(),
+    class_name(),
+    atom(),
+    selector(),
+    atom()
 ) -> class_method_outcome().
 apply_class_method_body(
     ClassSelf, Args, ClassName, DefiningClass, DefiningModule, Selector, FunName
@@ -1611,7 +1628,7 @@ apply_class_method_body(
 %% `apply_class_method_body/7` with the body already chosen.
 -spec apply_class_method_body(
     {runtime_fun, fun()} | compiled,
-    #beamtalk_object{},
+    beamtalk_class_object:class_object(),
     list(),
     class_name(),
     class_name(),
@@ -1671,7 +1688,9 @@ Same calling convention as the compiled path (`fun(ClassSelf, Args...)`,
 ADR 0130 §3). A fun has no module export to mismatch, so an `undef` here is always raised
 from inside the fun body (`undef_in_body`); any other error becomes `{raised,…}`.
 """.
--spec apply_class_method_fun(fun(), #beamtalk_object{}, list(), class_name(), selector()) ->
+-spec apply_class_method_fun(
+    fun(), beamtalk_class_object:class_object(), list(), class_name(), selector()
+) ->
     class_method_outcome().
 apply_class_method_fun(Fun, ClassSelf, Args, ClassName, Selector) ->
     try apply(Fun, [ClassSelf | Args]) of
@@ -1715,7 +1734,13 @@ Apply a compiled `class_<Selector>` export, `FunName`
 (`class_method_fun_name/1` of `Selector`).
 """.
 -spec apply_compiled_class_method(
-    #beamtalk_object{}, list(), class_name(), class_name(), atom(), selector(), atom()
+    beamtalk_class_object:class_object(),
+    list(),
+    class_name(),
+    class_name(),
+    atom(),
+    selector(),
+    atom()
 ) -> class_method_outcome().
 apply_compiled_class_method(
     ClassSelf, Args, ClassName, DefiningClass, DefiningModule, Selector, FunName
@@ -1909,9 +1934,8 @@ class>>error:`) must receive the send instead, so codegen asks this before
 raising when the receiver is not statically known to be an instance.
 """.
 -spec class_object_understands(term(), selector()) -> boolean().
-class_object_understands(#beamtalk_object{class = Tag} = Receiver, Selector) ->
-    beamtalk_class_registry:is_class_object(Receiver) andalso
-        class_understands_class_selector(beamtalk_primitive:class_name_from_tag(Tag), Selector);
+class_object_understands({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Selector) ->
+    class_understands_class_selector(ClassName, Selector);
 class_object_understands(_Receiver, _Selector) ->
     false.
 
@@ -2169,7 +2193,7 @@ NOTE: NewState from Class methods is intentionally dropped. Class has no
 persistent instance state in Phase 0-1; if stateful Class methods are added
 in Phase 2+, this must be revisited.
 """.
--spec try_class_chain_fallthrough(#beamtalk_object{}, atom(), list()) ->
+-spec try_class_chain_fallthrough(beamtalk_class_object:class_object(), atom(), list()) ->
     {ok, term()} | not_found.
 try_class_chain_fallthrough(ClassSelf, Selector, Args) ->
     case beamtalk_object_class:is_field_reflection_selector(Selector) of
@@ -2184,7 +2208,8 @@ try_class_chain_fallthrough(ClassSelf, Selector, Args) ->
             class_chain_lookup(ClassSelf, Selector, Args)
     end.
 
--spec class_chain_lookup(#beamtalk_object{}, atom(), list()) -> {ok, term()} | not_found.
+-spec class_chain_lookup(beamtalk_class_object:class_object(), atom(), list()) ->
+    {ok, term()} | not_found.
 class_chain_lookup(ClassSelf, Selector, Args) ->
     %% Class objects have no mutable instance state; use an empty map.
     %% The Class methods receive ClassSelf (with its metaclass tag) as self.

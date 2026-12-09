@@ -100,9 +100,7 @@ supervisorClass(#{?BT_CLASS_TAG_KEY := 'Package', name := PkgName}) ->
                         undefined ->
                             nil;
                         ClassPid ->
-                            Module = beamtalk_object_class:module_name_safe(ClassPid),
-                            {beamtalk_object, beamtalk_class_registry:class_object_tag(ClassName),
-                                Module, ClassPid}
+                            beamtalk_class_object:new(ClassName, ClassPid)
                     end;
                 _ ->
                     nil

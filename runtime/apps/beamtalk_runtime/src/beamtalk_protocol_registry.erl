@@ -646,7 +646,7 @@ Backs `Protocol conformingClasses:` (declared `List(Behaviour)`). Same set and
 order as `conforming_classes/1`; see `to_class_objects/1` for how a class that
 is no longer registered is handled.
 """.
--spec conforming_class_objects(atom()) -> [#beamtalk_object{}].
+-spec conforming_class_objects(atom()) -> [beamtalk_class_object:class_object()].
 conforming_class_objects(ProtocolName) ->
     to_class_objects(conforming_classes(ProtocolName)).
 
@@ -819,7 +819,7 @@ Return the classes that `uses:` `ProtocolName` as `Behaviour` class objects.
 Backs `Protocol usersOf:` / `SystemNavigation usersOf:` (declared
 `List(Behaviour)`). Same set and order as `users_of/1`.
 """.
--spec user_class_objects(atom()) -> [#beamtalk_object{}].
+-spec user_class_objects(atom()) -> [beamtalk_class_object:class_object()].
 user_class_objects(ProtocolName) ->
     to_class_objects(users_of(ProtocolName)).
 
@@ -832,7 +832,7 @@ Resolve class-name atoms to class objects. A name whose class is no longer
 registered (removed between the index read and the lookup) is dropped rather
 than leaking `nil`/an atom into a `List(Behaviour)`.
 """.
--spec to_class_objects([atom()]) -> [#beamtalk_object{}].
+-spec to_class_objects([atom()]) -> [beamtalk_class_object:class_object()].
 to_class_objects(Names) ->
     [
         Obj
@@ -847,10 +847,19 @@ a `gen_server:call`; a class process that exits in between (removal or hot
 reload) raises `noproc`. Treat that as "no longer registered", as
 `beamtalk_class_registry:live_class_entries/0` does.
 """.
--spec resolve_class_object_safe(atom()) -> #beamtalk_object{} | undefined.
+-spec resolve_class_object_safe(atom()) -> beamtalk_class_object:class_object() | undefined.
 resolve_class_object_safe(Name) ->
     try
-        beamtalk_class_registry:resolve_class_object(Name)
+        case beamtalk_class_registry:resolve_class_object(Name) of
+            undefined ->
+                undefined;
+            {?BT_CLASS_OBJECT_TAG, _, Pid} = Obj ->
+                %% A class object carries no module, so resolving it no longer
+                %% touches the class process. Probe it, so a class that exits
+                %% between the `whereis` and here is still dropped.
+                _ = beamtalk_object_class:module_name_safe(Pid),
+                Obj
+        end
     catch
         %% noproc/timeout, or the class process dying mid-call (exits with its
         %% real termination reason: normal, shutdown, ...).

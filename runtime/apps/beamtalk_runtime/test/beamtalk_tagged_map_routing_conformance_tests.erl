@@ -187,25 +187,30 @@ proxy_routes_exhaustive() ->
         lists:sort(maps:to_list(beamtalk_primitive:proxy_routes()))
     ).
 
-%% BT-4206: a `record` class's values are `#beamtalk_object{}` records, never
-%% tagged maps: the class object of each is a record whose class is its
-%% metaclass.
+%% BT-4206 / ADR 0158 D2: a `record` class's values are class and metaclass
+%% object tuples, never tagged maps: the class object of each is
+%% `{'$beamtalk_class', Name, Pid}` and its class is its metaclass object.
 record_classes() ->
     Rows = rows_of(<<"record">>),
     ?assertNotEqual([], Rows),
     lists:foreach(
         fun(#{<<"class">> := ClassBin} = Row) ->
             ClassObj = beamtalk_class_registry:resolve_class_object(class_atom(Row)),
-            ?assert(is_record(ClassObj, beamtalk_object), ClassBin),
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, ClassObj, ClassBin),
             ?assertNot(is_map(ClassObj), ClassBin),
-            ?assert(beamtalk_class_registry:is_class_object(ClassObj), ClassBin),
+            ?assert(beamtalk_class_object:is_class(ClassObj), ClassBin),
             ?assertEqual(
-                binary_to_atom(<<ClassBin/binary, " class">>, utf8),
-                beamtalk_primitive:class_of(ClassObj)
+                beamtalk_class_object:to_meta(ClassObj),
+                beamtalk_primitive:class_of_object(ClassObj)
             )
         end,
         Rows
-    ).
+    ),
+    %% The Rust and Erlang sides agree on the two tuple tags (the fixture pins
+    %% the Rust side to `sentinel_tags::CLASS_OBJECT` / `METACLASS_OBJECT`).
+    FixtureTags = [T || #{<<"tag">> := T} <- reserved_tuples()],
+    ?assert(lists:member(atom_to_binary(?BT_CLASS_OBJECT_TAG, utf8), FixtureTags)),
+    ?assert(lists:member(atom_to_binary(?BT_METACLASS_OBJECT_TAG, utf8), FixtureTags)).
 
 exception_family_routed() ->
     #{<<"exception_root">> := RootBin} = fixture(),
@@ -424,7 +429,14 @@ reserved_sample(beamtalk_future) ->
     beamtalk_future:resolve(Future, 42),
     Future;
 reserved_sample(beamtalk_object) ->
+    %% An actor instance: a live process, so the probe sends it answers.
+    ok = beamtalk_test_class:ensure_counter_loaded(),
+    {ok, Pid} = test_counter:start_link(0),
+    #beamtalk_object{class = 'Counter', class_mod = test_counter, pid = Pid};
+reserved_sample(?BT_CLASS_OBJECT_TAG) ->
     beamtalk_class_registry:resolve_class_object('Integer');
+reserved_sample(?BT_METACLASS_OBJECT_TAG) ->
+    beamtalk_class_object:new_meta('Integer', beamtalk_class_registry:whereis_class('Integer'));
 reserved_sample(beamtalk_supervisor) ->
     {beamtalk_supervisor, 'Supervisor', 'bt@stdlib@supervisor', beamtalk_test_proc:dead_pid()}.
 

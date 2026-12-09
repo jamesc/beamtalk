@@ -1224,11 +1224,7 @@ test_metaclass_method_not_found() ->
 test_metaclass_dead_pid() ->
     DeadPid = spawn(fun() -> ok end),
     beamtalk_test_wait:dead(DeadPid),
-    Self = #beamtalk_object{
-        class = 'Metaclass',
-        class_mod = beamtalk_class_dispatch_test_helper,
-        pid = DeadPid
-    },
+    Self = beamtalk_class_object:new_meta('Bt5939DeadMeta', DeadPid),
     ?assertBtError(
         class_not_found, beamtalk_class_dispatch:metaclass_send(DeadPid, someMethod, [], Self)
     ).
@@ -1375,9 +1371,7 @@ metaclass_send_self_call_test_() ->
     ].
 
 metaclass_send_self_call_case(Kind, Selector, Args, Pd) ->
-    Self = #beamtalk_object{
-        class = 'Metaclass', class_mod = undefined, pid = self()
-    },
+    Self = beamtalk_class_object:new_meta('Object', self()),
     Old = [
         {Key,
             case Action of
@@ -1475,7 +1469,7 @@ metaclass_send_unregistered_pid_test() ->
     Pid = spawn(fun() -> ok end),
     beamtalk_test_wait:dead(Pid),
     ?assertNot(is_process_alive(Pid)),
-    Self = #beamtalk_object{class = 'Metaclass', class_mod = undefined, pid = Pid},
+    Self = beamtalk_class_object:new_meta('Bt5939UnregisteredMeta', Pid),
     ?assertError(
         #{'$beamtalk_class' := _, error := _},
         beamtalk_class_dispatch:metaclass_send(Pid, anySelector, [], Self)
@@ -1498,7 +1492,7 @@ test_metaclass_fallthrough_dnu() ->
         class_methods => #{}
     },
     {ok, Pid} = beamtalk_object_class:start_link(ClassName, ClassInfo),
-    Self = #beamtalk_object{class = 'Metaclass', class_mod = undefined, pid = Pid},
+    Self = beamtalk_class_object:new_meta('Bt5939UnregisteredMeta', Pid),
     beamtalk_test_class:with_class(Pid, fun() ->
         %% Unknown selector → metaclass_method_call returns {error, not_found}
         %% → falls through to beamtalk_dispatch:lookup(Sel, [], Self, #{}, 'Metaclass')
@@ -1895,7 +1889,7 @@ with_super_parent_child(Prefix, ChildMethods, Body) ->
         class_methods => #{
             shared => #{block => fun(_ClassSelf) -> from_parent_method end, arity => 1},
             tagOf => #{
-                block => fun(ClassSelf) -> ClassSelf#beamtalk_object.class end, arity => 1
+                block => fun(ClassSelf) -> beamtalk_class_object:name(ClassSelf) end, arity => 1
             }
         }
     },
@@ -1928,7 +1922,7 @@ test_class_super_dispatch_passes_receiver_tag() ->
     with_super_parent_child("Bt4001SuperTag", fun(_ParentName, ChildName) ->
         ReceiverTag = 'Bt4001SuperTagGrandchild class',
         ?assertEqual(
-            ReceiverTag,
+            'Bt4001SuperTagGrandchild',
             beamtalk_class_dispatch:class_super_dispatch(
                 ChildName, tagOf, [], tag_self(ReceiverTag)
             )
@@ -1959,11 +1953,12 @@ class_self(ClassName) ->
     end.
 
 tag_self(Tag) ->
-    case
-        beamtalk_class_registry:resolve_class_object(beamtalk_primitive:class_name_from_tag(Tag))
-    of
-        #beamtalk_object{} = ClassSelf -> ClassSelf;
-        undefined -> #beamtalk_object{class = Tag, class_mod = undefined, pid = self()}
+    %% `Tag` is the opaque class-side key (`'Foo class'`); the class object is
+    %% named by the plain class name.
+    {Name, _} = beamtalk_class_registry:class_side_key_parse(Tag),
+    case beamtalk_class_registry:resolve_class_object(Name) of
+        {?BT_CLASS_OBJECT_TAG, _, _} = ClassSelf -> ClassSelf;
+        undefined -> beamtalk_class_object:new(Name, self())
     end.
 
 %%% ============================================================================
@@ -1976,14 +1971,14 @@ class_self_direct_ok_test_() ->
         {"defining-class receiver with no shadowing takes the direct call", fun() ->
             ?assert(
                 beamtalk_class_dispatch:class_self_direct_ok(
-                    'Object class', 'Object class', 'Object', bt3666_no_such_selector
+                    'Object', 'Object class', 'Object', bt3666_no_such_selector
                 )
             )
         end},
         {"subclass receiver declines (walk reaches the override)", fun() ->
             ?assertNot(
                 beamtalk_class_dispatch:class_self_direct_ok(
-                    'Integer class', 'Object class', 'Object', bt3666_no_such_selector
+                    'Integer', 'Object class', 'Object', bt3666_no_such_selector
                 )
             )
         end},
@@ -1993,7 +1988,7 @@ class_self_direct_ok_test_() ->
             try
                 ?assertNot(
                     beamtalk_class_dispatch:class_self_direct_ok(
-                        'Object class', 'Object class', 'Object', Sel
+                        'Object', 'Object class', 'Object', Sel
                     )
                 )
             after
@@ -2003,7 +1998,7 @@ class_self_direct_ok_test_() ->
         {"TestCase run selectors never take the direct call", fun() ->
             ?assertNot(
                 beamtalk_class_dispatch:class_self_direct_ok(
-                    'TestCase class', 'TestCase class', 'TestCase', runAll
+                    'TestCase', 'TestCase class', 'TestCase', runAll
                 )
             )
         end}
@@ -2074,10 +2069,18 @@ class_send_not_found_fallthrough_does_not_message_stalled_class_test_() ->
                         try
                             true = register(RegName, Pid2),
                             ?assertMatch(
-                                #beamtalk_object{
-                                    class_mod = test_stall_after_miss_class, pid = Pid2
-                                },
+                                {?BT_CLASS_OBJECT_TAG, 'StallResolveClass', Pid2},
                                 beamtalk_class_registry:resolve_class_object('StallResolveClass')
+                            ),
+                            %% The module is read from the published row, never
+                            %% by messaging the (suspended) class.
+                            ?assertEqual(
+                                test_stall_after_miss_class,
+                                beamtalk_class_object:module(
+                                    beamtalk_class_registry:resolve_class_object(
+                                        'StallResolveClass'
+                                    )
+                                )
                             )
                         after
                             try
@@ -2394,11 +2397,7 @@ class_object_understands_non_class_values_test_() ->
         %% A class object of an unregistered class has no class-side methods.
         ?_assertNot(
             beamtalk_class_dispatch:class_object_understands(
-                #beamtalk_object{
-                    class = 'BT4075Unregistered class',
-                    class_mod = bt4075_unregistered,
-                    pid = self()
-                },
+                {?BT_CLASS_OBJECT_TAG, 'BT4075Unregistered', self()},
                 'error:'
             )
         )

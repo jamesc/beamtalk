@@ -439,8 +439,8 @@ Flush only the Tier 1 ChangeEntries that match `Filter` (ADR 0082 Phase 2).
 
 `Filter` is one of:
 
-  - a Beamtalk class object (a `#beamtalk_object{}` whose class atom ends in
-    `" class"`) — filter by the class's display name
+  - a Beamtalk class object (`{'$beamtalk_class', Name, Pid}`) — filter by the
+    class's name
   - a class name atom (`'Counter'`) or binary (`<<"Counter">>`) — filter by name
   - a selector atom, including `'new-class'` — filter by entry kind/selector
   - a Beamtalk Dictionary `#{ #file => "..." }` (Symbol-keyed) — filter by
@@ -632,19 +632,15 @@ unknown_kind_error(Unknowns) ->
 %% Pin down the supported shapes here so the rest of the pipeline can pattern
 %% match on a small closed set.
 -spec normalise_filter(term()) -> {ok, filter()} | {error, #beamtalk_error{}}.
-normalise_filter(#beamtalk_object{class = ClassNameAtom}) when is_atom(ClassNameAtom) ->
-    %% `Counter` evaluated at the REPL is a class *object* whose internal class
-    %% atom is `'Counter class'`. Strip the suffix so the filter matches the
-    %% entry's `class` field (the unsuffixed display name).
-    case beamtalk_class_registry:is_class_name(ClassNameAtom) of
-        true ->
-            {ok, {class, beamtalk_class_registry:class_display_name(ClassNameAtom)}};
-        false ->
-            {error,
-                filter_error(
-                    <<"flush: argument is an Object but not a Class; pass a class, a Symbol, or a Dictionary">>
-                )}
-    end;
+normalise_filter({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) ->
+    %% `Counter` evaluated at the REPL is a class *object*; its class name is the
+    %% entry's `class` field.
+    {ok, {class, atom_to_binary(ClassName, utf8)}};
+normalise_filter(#beamtalk_object{}) ->
+    {error,
+        filter_error(
+            <<"flush: argument is an Object but not a Class; pass a class, a Symbol, or a Dictionary">>
+        )};
 normalise_filter(ClassName) when is_atom(ClassName) ->
     %% Distinguish `#new-class` / `#'new-class'` (a selector filter) from class
     %% names. Class names canonically start with uppercase; selectors lowercase.

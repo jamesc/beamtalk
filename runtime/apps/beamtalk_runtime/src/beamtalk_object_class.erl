@@ -449,32 +449,20 @@ Raises beamtalk_error if the receiver is not a class object, or if the
 class does not define the requested method.
 """.
 -spec local_call(term(), atom(), list()) -> term().
-local_call(Receiver = #beamtalk_object{class = Tag}, Selector, Args) when
-    is_atom(Selector), is_list(Args)
+local_call(Receiver, Selector, Args) when
+    ?IS_CLASS_OBJECT(Receiver), is_atom(Selector), is_list(Args)
 ->
-    case beamtalk_class_registry:is_class_object(Receiver) of
-        true ->
-            FunName = beamtalk_class_dispatch:class_method_fun_name(Selector),
-            case local_call_module(Tag, Selector, FunName, length(Args) + 1) of
-                {ok, Module} ->
-                    erlang:apply(Module, FunName, [Receiver | Args]);
-                not_found ->
-                    ClassName = Receiver#beamtalk_object.class,
-                    Error = beamtalk_error:new(
-                        does_not_understand,
-                        ClassName,
-                        Selector,
-                        <<"Class does not understand this message">>
-                    ),
-                    beamtalk_error:raise(Error)
-            end;
-        false ->
-            ClassName = Receiver#beamtalk_object.class,
+    ClassName = beamtalk_class_object:name(Receiver),
+    FunName = beamtalk_class_dispatch:class_method_fun_name(Selector),
+    case local_call_module(ClassName, Selector, FunName, length(Args) + 1) of
+        {ok, Module} ->
+            erlang:apply(Module, FunName, [Receiver | Args]);
+        not_found ->
             Error = beamtalk_error:new(
-                type_error,
+                does_not_understand,
                 ClassName,
                 Selector,
-                <<"Receiver is not a class object">>
+                <<"Class does not understand this message">>
             ),
             beamtalk_error:raise(Error)
     end;
@@ -505,21 +493,16 @@ local_call(Receiver, Selector, _Args) ->
 %% class in the chain defines it or its definition has no compiled export
 %% (an ADR 0084 runtime fun, which `local_call/3` has never applied).
 -spec local_call_module(atom(), atom(), atom(), arity()) -> {ok, module()} | not_found.
-local_call_module(Tag, Selector, FunName, Arity) ->
-    case beamtalk_primitive:class_name_from_tag(Tag) of
-        undefined ->
-            not_found;
-        ClassName ->
-            case beamtalk_class_dispatch:find_class_method_from_class(Selector, ClassName) of
-                {ok, _DefiningClass, Module} ->
-                    _ = code:ensure_loaded(Module),
-                    case erlang:function_exported(Module, FunName, Arity) of
-                        true -> {ok, Module};
-                        false -> not_found
-                    end;
-                not_found ->
-                    not_found
-            end
+local_call_module(ClassName, Selector, FunName, Arity) ->
+    case beamtalk_class_dispatch:find_class_method_from_class(Selector, ClassName) of
+        {ok, _DefiningClass, Module} ->
+            _ = code:ensure_loaded(Module),
+            case erlang:function_exported(Module, FunName, Arity) of
+                true -> {ok, Module};
+                false -> not_found
+            end;
+        not_found ->
+            not_found
     end.
 
 -doc """

@@ -234,7 +234,7 @@ test_class_object_rewrite_round_trip() ->
     %% since beamtalk_behaviour_intrinsics:atom_to_class_object/1, the
     %% pre-existing equivalent, is not exported (the finding's own gap).
     ClassObj = beamtalk_class_registry:resolve_class_object('ShapeHazardWorker'),
-    ?assertMatch(#beamtalk_object{}, ClassObj),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'ShapeHazardWorker', _}, ClassObj),
 
     {ok, Encoded} = beamtalk_wire:encode(ClassObj),
     ?assertEqual({'$beamtalk_class_ref', 'ShapeHazardWorker'}, Encoded),

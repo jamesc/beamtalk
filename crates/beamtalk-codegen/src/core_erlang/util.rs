@@ -51,12 +51,15 @@ pub(super) fn versioned_var(prefix: &str, version: usize) -> String {
     }
 }
 
-/// Builds the metaclass tag string `"{class_name} class"`.
+/// Builds the opaque key atom string `"{class_name} class"`.
 ///
-/// This is the naming convention for metaclass atoms throughout the Beamtalk runtime
-/// (e.g. `'Array class'`, `'Object class'`). Extracted as a named helper so the
-/// convention is documented in one place and callers don't need to remember the
-/// exact suffix.
+/// Since ADR 0158 D2 this is **only** a key: the static-call keys
+/// (`static_calls_key`, `{class_ref, 'Foo class'}`, `{Module, Fn, 'Foo class'}`)
+/// and the `xref` `recv_type` metadata. It is never a receiver test: a class
+/// object is `{'$beamtalk_class', 'Foo', Pid}` and its `element(2)` is the
+/// plain class name. Pinned to the runtime's
+/// `beamtalk_class_registry:class_object_tag/1` by the shared fixture
+/// `class_registered_name_conformance.json`.
 pub(super) fn metaclass_tag(class_name: &str) -> String {
     // " class" is 6 bytes.
     let mut s = String::with_capacity(class_name.len() + 6);

@@ -234,7 +234,7 @@ disableDebug_domain_target_removes() ->
 enableDebug_class_reference_succeeds() ->
     beamtalk_logging_config:disableAllDebug(),
     %% Create a class reference (class object): class name ends with " class"
-    ClassRef = #beamtalk_object{class = 'TestClass class', class_mod = test_class, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass', self()},
     ?assertEqual(nil, beamtalk_logging_config:enableDebug(ClassRef)),
     Active = beamtalk_logging_config:activeDebugTargets(),
     ?assert(lists:member({class, 'TestClass'}, Active)),
@@ -242,7 +242,7 @@ enableDebug_class_reference_succeeds() ->
 
 disableDebug_class_reference_removes() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = #beamtalk_object{class = 'TestClass class', class_mod = test_class, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass', self()},
     beamtalk_logging_config:enableDebug(ClassRef),
     ?assert(lists:member({class, 'TestClass'}, beamtalk_logging_config:activeDebugTargets())),
     beamtalk_logging_config:disableDebug(ClassRef),
@@ -289,7 +289,7 @@ activeDebugTargets_includes_class_and_actor() ->
     beamtalk_logging_config:disableAllDebug(),
     %% Enable a subsystem, a class, and an actor
     beamtalk_logging_config:enableDebug(actor),
-    ClassRef = #beamtalk_object{class = 'MyClass class', class_mod = my_class, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'MyClass', self()},
     beamtalk_logging_config:enableDebug(ClassRef),
     Pid = spawn(fun() ->
         receive
@@ -311,7 +311,7 @@ enableDebug_invalid_type_returns_error() ->
 
 disableAllDebug_clears_class_and_actor() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = #beamtalk_object{class = 'Foo class', class_mod = foo, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Foo', self()},
     beamtalk_logging_config:enableDebug(ClassRef),
     Pid = spawn(fun() ->
         receive
@@ -328,7 +328,7 @@ disableAllDebug_clears_class_and_actor() ->
 
 loggerInfo_includes_class_and_actor() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = #beamtalk_object{class = 'Widget class', class_mod = widget, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'Widget', self()},
     beamtalk_logging_config:enableDebug(ClassRef),
     Pid = spawn(fun() ->
         receive
@@ -670,9 +670,7 @@ disableDebug_actor_not_in_table_succeeds() ->
 
 disableDebug_class_not_in_table_succeeds() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = #beamtalk_object{
-        class = 'NeverEnabled class', class_mod = never_enabled, pid = self()
-    },
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'NeverEnabled', self()},
     ?assertEqual(nil, beamtalk_logging_config:disableDebug(ClassRef)).
 
 %%====================================================================
@@ -745,7 +743,7 @@ domain_filter_ignores_events_without_domain() ->
 
 class_filter_allows_matching_class() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = #beamtalk_object{class = 'TestClass class', class_mod = test_class, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass', self()},
     beamtalk_logging_config:enableDebug(ClassRef),
     {FilterFun, Extra} = get_primary_filter(beamtalk_debug_class_TestClass),
     Event = #{level => debug, msg => {string, "hi"}, meta => #{beamtalk_class => 'TestClass'}},
@@ -754,7 +752,7 @@ class_filter_allows_matching_class() ->
 
 class_filter_ignores_other_class() ->
     beamtalk_logging_config:disableAllDebug(),
-    ClassRef = #beamtalk_object{class = 'TestClass class', class_mod = test_class, pid = self()},
+    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TestClass', self()},
     beamtalk_logging_config:enableDebug(ClassRef),
     {FilterFun, Extra} = get_primary_filter(beamtalk_debug_class_TestClass),
     Event = #{level => debug, msg => {string, "hi"}, meta => #{beamtalk_class => 'OtherClass'}},
@@ -807,9 +805,7 @@ enableDebug_with_registered_class_sets_module_level() ->
     beamtalk_class_metadata:new(),
     beamtalk_class_metadata:insert('RegisteredClass', lists, undefined, undefined, undefined),
     try
-        ClassRef = #beamtalk_object{
-            class = 'RegisteredClass class', class_mod = lists, pid = self()
-        },
+        ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass', self()},
         ?assertEqual(nil, beamtalk_logging_config:enableDebug(ClassRef)),
         %% Module level should now be debug for the registered module
         ?assertEqual([{lists, debug}], logger:get_module_level(lists))
@@ -824,9 +820,7 @@ disableDebug_with_registered_class_unsets_module_level() ->
     beamtalk_class_metadata:new(),
     beamtalk_class_metadata:insert('RegisteredClass2', lists, undefined, undefined, undefined),
     try
-        ClassRef = #beamtalk_object{
-            class = 'RegisteredClass2 class', class_mod = lists, pid = self()
-        },
+        ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass2', self()},
         beamtalk_logging_config:enableDebug(ClassRef),
         ?assertEqual([{lists, debug}], logger:get_module_level(lists)),
         beamtalk_logging_config:disableDebug(ClassRef),
@@ -843,9 +837,7 @@ disableAllDebug_with_registered_class_unsets_module_level() ->
     beamtalk_class_metadata:new(),
     beamtalk_class_metadata:insert('RegisteredClass3', lists, undefined, undefined, undefined),
     try
-        ClassRef = #beamtalk_object{
-            class = 'RegisteredClass3 class', class_mod = lists, pid = self()
-        },
+        ClassRef = {?BT_CLASS_OBJECT_TAG, 'RegisteredClass3', self()},
         beamtalk_logging_config:enableDebug(ClassRef),
         ?assertEqual([{lists, debug}], logger:get_module_level(lists)),
         beamtalk_logging_config:disableAllDebug(),

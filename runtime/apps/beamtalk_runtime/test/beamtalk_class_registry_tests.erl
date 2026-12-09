@@ -89,92 +89,57 @@ class_object_tag_object_test() ->
     ?assertEqual('Object class', beamtalk_class_registry:class_object_tag('Object')).
 
 %%% ============================================================================
-%%% is_class_name tests
+%%% class_side_key_parse tests (the one reader of the opaque `'Foo class'` key)
 %%% ============================================================================
 
-is_class_name_true_test() ->
-    ?assertEqual(true, beamtalk_class_registry:is_class_name('Integer class')).
+class_side_key_parse_atom_test() ->
+    ?assertEqual(
+        {'Integer', true}, beamtalk_class_registry:class_side_key_parse('Integer class')
+    ),
+    ?assertEqual({'Object', true}, beamtalk_class_registry:class_side_key_parse('Object class')),
+    ?assertEqual({'Integer', false}, beamtalk_class_registry:class_side_key_parse('Integer')),
+    ?assertEqual({ab, false}, beamtalk_class_registry:class_side_key_parse(ab)).
 
-is_class_name_false_test() ->
-    ?assertEqual(false, beamtalk_class_registry:is_class_name('Integer')).
+class_side_key_parse_binary_test() ->
+    ?assertEqual(
+        {'Integer', true}, beamtalk_class_registry:class_side_key_parse(<<"Integer class">>)
+    ),
+    ?assertEqual(
+        {'Integer', false}, beamtalk_class_registry:class_side_key_parse(<<"Integer">>)
+    ),
+    %% An unknown name is `error`: a binary never mints an atom.
+    ?assertEqual(
+        error,
+        beamtalk_class_registry:class_side_key_parse(<<"Bt5939NeverInterned class">>)
+    ).
 
-is_class_name_short_atom_test() ->
-    ?assertEqual(false, beamtalk_class_registry:is_class_name('ab')).
-
-is_class_name_binary_true_test() ->
-    ?assertEqual(true, beamtalk_class_registry:is_class_name(<<"Integer class">>)).
-
-is_class_name_binary_false_test() ->
-    ?assertEqual(false, beamtalk_class_registry:is_class_name(<<"Integer">>)).
-
-is_class_name_unsupported_type_test() ->
-    ?assertEqual(false, beamtalk_class_registry:is_class_name(42)).
-
-%% BT-4265: the suffix test is a guard on the binary's last six bytes — pin
-%% the boundaries (the suffix alone, one byte short, the suffix mid-name).
-is_class_name_boundaries_test() ->
-    ?assertEqual(true, beamtalk_class_registry:is_class_name(' class')),
-    ?assertEqual(false, beamtalk_class_registry:is_class_name('class')),
-    ?assertEqual(false, beamtalk_class_registry:is_class_name('Foo classy')),
-    ?assertEqual(false, beamtalk_class_registry:is_class_name('Metaclass')),
-    ?assertEqual(false, beamtalk_class_registry:is_class_name('')),
-    ?assertEqual(true, beamtalk_class_registry:is_class_name(<<" class">>)),
-    ?assertEqual(false, beamtalk_class_registry:is_class_name(<<>>)).
-
-is_class_name_object_class_test() ->
-    ?assertEqual(true, beamtalk_class_registry:is_class_name('Object class')).
+%% BT-4265: pin the boundaries (the suffix alone, one byte short, the suffix
+%% mid-name).
+class_side_key_parse_boundaries_test() ->
+    ?assertEqual({' class', false}, beamtalk_class_registry:class_side_key_parse(' class')),
+    ?assertEqual({class, false}, beamtalk_class_registry:class_side_key_parse(class)),
+    ?assertEqual(
+        {'Foo classy', false}, beamtalk_class_registry:class_side_key_parse('Foo classy')
+    ),
+    ?assertEqual({'Metaclass', false}, beamtalk_class_registry:class_side_key_parse('Metaclass')).
 
 %%% ============================================================================
-%%% is_class_object tests
+%%% class object predicate tests (formerly `is_class_object/1`)
 %%% ============================================================================
 
-is_class_object_true_test() ->
-    Obj = {beamtalk_object, 'Counter class', counter, self()},
-    ?assertEqual(true, beamtalk_class_registry:is_class_object(Obj)).
+class_object_predicate_true_test() ->
+    Obj = {?BT_CLASS_OBJECT_TAG, 'Counter', self()},
+    ?assertEqual(true, beamtalk_class_object:is_class(Obj)).
 
-is_class_object_false_instance_test() ->
+class_object_predicate_false_instance_test() ->
     Obj = {beamtalk_object, 'Counter', counter, self()},
-    ?assertEqual(false, beamtalk_class_registry:is_class_object(Obj)).
+    ?assertEqual(false, beamtalk_class_object:is_class(Obj)).
 
-is_class_object_non_tuple_test() ->
-    ?assertEqual(false, beamtalk_class_registry:is_class_object(42)).
+class_object_predicate_non_tuple_test() ->
+    ?assertEqual(false, beamtalk_class_object:is_class(42)).
 
-is_class_object_wrong_tuple_test() ->
-    ?assertEqual(false, beamtalk_class_registry:is_class_object({wrong, tuple})).
-
-%%% ============================================================================
-%%% class_display_name tests
-%%% ============================================================================
-
-class_display_name_strips_suffix_test() ->
-    ?assertEqual(
-        <<"Counter">>,
-        beamtalk_class_registry:class_display_name('Counter class')
-    ).
-
-class_display_name_no_suffix_test() ->
-    ?assertEqual(
-        <<"Counter">>,
-        beamtalk_class_registry:class_display_name('Counter')
-    ).
-
-class_display_name_object_test() ->
-    ?assertEqual(
-        <<"Object">>,
-        beamtalk_class_registry:class_display_name('Object class')
-    ).
-
-class_display_name_binary_strips_suffix_test() ->
-    ?assertEqual(
-        <<"Counter">>,
-        beamtalk_class_registry:class_display_name(<<"Counter class">>)
-    ).
-
-class_display_name_binary_no_suffix_test() ->
-    ?assertEqual(
-        <<"Counter">>,
-        beamtalk_class_registry:class_display_name(<<"Counter">>)
-    ).
+class_object_predicate_wrong_tuple_test() ->
+    ?assertEqual(false, beamtalk_class_object:is_class({wrong, tuple})).
 
 %%% ============================================================================
 %%% ensure_pg_started tests
@@ -1018,12 +983,11 @@ user_classes_test_() ->
                 Tags = [Tag || {beamtalk_object, Tag, _Mod, _Pid} <- Result],
                 ?assertNot(lists:member('UserClassesTestClass1092 class', Tags))
             end},
-            {"entries are {beamtalk_object, Tag, Mod, Pid} tuples", fun() ->
+            {"entries are {'$beamtalk_class', Name, Pid} class objects", fun() ->
                 Result = beamtalk_class_registry:user_classes(),
                 lists:foreach(
-                    fun({beamtalk_object, Tag, Mod, Pid}) ->
-                        ?assert(is_atom(Tag)),
-                        ?assert(is_atom(Mod)),
+                    fun({?BT_CLASS_OBJECT_TAG, Name, Pid}) ->
+                        ?assert(is_atom(Name)),
                         ?assert(is_pid(Pid))
                     end,
                     Result
@@ -1785,7 +1749,7 @@ bt3826_reflection_no_cross_class_deadlock_test_() ->
         },
         Site = fun(Other) ->
             Obj = beamtalk_class_registry:resolve_class_object(Other),
-            Meta = Obj#beamtalk_object{class = 'Metaclass'},
+            Meta = beamtalk_class_object:to_meta(Obj),
             #{
                 methods => beamtalk_behaviour_intrinsics:classLocalMethods(Obj),
                 fields => beamtalk_behaviour_intrinsics:classFieldNames(Obj),
@@ -1972,7 +1936,7 @@ bt3832_method_resolver_no_cross_class_deadlock_test_() ->
         },
         Site = fun(Other) ->
             Pid = beamtalk_class_registry:whereis_class(Other),
-            Meta = #beamtalk_object{class = 'Metaclass', pid = Pid},
+            Meta = beamtalk_class_object:new_meta(Other, Pid),
             {
                 beamtalk_method_resolver:resolve(Other, bt3832Foo),
                 beamtalk_method_resolver:resolve(Pid, bt3832Missing),

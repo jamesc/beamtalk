@@ -330,6 +330,8 @@ maxEvents(Size) ->
 -spec extract_pid(term()) -> pid().
 extract_pid(#beamtalk_object{pid = Pid}) ->
     Pid;
+extract_pid({?BT_CLASS_OBJECT_TAG, _Name, Pid}) ->
+    Pid;
 extract_pid(Pid) when is_pid(Pid) -> Pid;
 extract_pid(Other) ->
     error(#beamtalk_error{

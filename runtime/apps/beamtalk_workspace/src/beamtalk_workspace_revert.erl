@@ -698,9 +698,7 @@ class_object_for(ClassNameBin) ->
                 undefined ->
                     nil;
                 ClassPid ->
-                    Mod = beamtalk_runtime_api:module_name(ClassPid),
-                    Tag = beamtalk_runtime_api:class_object_tag(Atom),
-                    #beamtalk_object{class = Tag, class_mod = Mod, pid = ClassPid}
+                    beamtalk_class_object:new(Atom, ClassPid)
             end
     end.
 

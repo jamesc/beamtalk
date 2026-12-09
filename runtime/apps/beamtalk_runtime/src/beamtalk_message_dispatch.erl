@@ -69,6 +69,8 @@ call 'beamtalk_message_dispatch':'send_number_comparison'(
 See: ADR 0006 (Unified Method Dispatch), ADR 0043 (Sync-by-Default Actor Messaging)
 """.
 -export([send/3, send/4, cast/3, send_number_coercion/4, send_number_comparison/4]).
+%% Exported for the receiver-classification tests (BT-5939).
+-export([classify_receiver/1]).
 
 %% A receiver whose dynamic send is answered by its class's compiled
 %% `dispatch/3` in the caller: a raw-term primitive or a `String`. The fast
@@ -154,8 +156,9 @@ send(Receiver, Selector, Args) ->
         metaclass ->
             %% ADR 0036: Metaclass objects dispatch synchronously via the
             %% Metaclass → Class → Behaviour chain. They must NOT be treated
-            %% as regular actor instances.
-            beamtalk_primitive:send(Receiver, Selector, Args);
+            %% as regular actor instances. A peer's metaclass object is this
+            %% node's metaclass of the same name first (BT-5939).
+            beamtalk_primitive:send(localise_receiver(Receiver, Selector), Selector, Args);
         {class, ClassPid} ->
             beamtalk_object_class:class_send(
                 local_class_pid(Receiver, ClassPid, Selector), Selector, Args
@@ -191,7 +194,7 @@ send(Receiver, Selector, Args, Timeout) ->
             %% Value types have no timeout semantics — dispatch is synchronous in-process.
             beamtalk_primitive:send(Receiver, Selector, Args);
         metaclass ->
-            beamtalk_primitive:send(Receiver, Selector, Args);
+            beamtalk_primitive:send(localise_receiver(Receiver, Selector), Selector, Args);
         {class, ClassPid} ->
             beamtalk_object_class:class_send(
                 local_class_pid(Receiver, ClassPid, Selector), Selector, Args, Timeout
@@ -326,58 +329,85 @@ hint_preposition(comparison) -> "against".
 
 -doc """
 Classify a receiver for dispatch, shared by send/3, send/4, cast/3.
-`{actor, Ref, ClassName}` covers live actors (Ref: `pid()` or
-`{registered, Name}`, ADR 0079; `ClassName` is the `#beamtalk_object.class`
-field, already at hand here). `{dead, ClassName}` covers an invalid PID slot.
+A class object (`{'$beamtalk_class', Name, Pid}`) and a metaclass object
+(`{'$beamtalk_metaclass', Name, Pid}`) are told apart by their tuple tag, never
+by a name suffix (ADR 0158 D2, BT-5939). `{actor, Ref, ClassName}` covers live
+actors (Ref: `pid()` or `{registered, Name}`, ADR 0079; `ClassName` is the
+`#beamtalk_object.class` field, already at hand here). `{dead, ClassName}` covers
+an invalid PID slot.
+
+An actor-shaped tuple whose pid is on another node can be an older peer's class
+or metaclass object (ADR 0158 D2: legacy shapes are accepted, never sent);
+`classify_remote_actor/2` normalises it. A local pid is never checked, so the
+local actor send pays nothing for it.
 """.
 -spec classify_receiver(term()) ->
     primitive | metaclass | {class, pid()} | {actor, term(), atom()} | {dead, atom()}.
+classify_receiver({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}) ->
+    {class, ClassPid};
+classify_receiver({?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
+    metaclass;
 classify_receiver(Receiver) ->
     case is_actor(Receiver) of
         false ->
             primitive;
         true ->
-            case element(2, Receiver) of
-                'Metaclass' ->
-                    metaclass;
-                ClassName ->
-                    %% `is_class_object/1`'s test, on the class field the
-                    %% record match above already read (BT-4265).
-                    case
-                        is_atom(ClassName) andalso beamtalk_class_registry:is_class_name(ClassName)
-                    of
-                        true ->
-                            {class, element(4, Receiver)};
-                        false ->
-                            Ref = element(4, Receiver),
-                            case is_actor_ref(Ref) of
-                                true ->
-                                    {actor, Ref, ClassName};
-                                false ->
-                                    {dead, ClassName}
-                            end
-                    end
+            ClassName = element(2, Receiver),
+            Ref = element(4, Receiver),
+            case is_actor_ref(Ref) of
+                true when is_pid(Ref), node(Ref) =/= node() ->
+                    classify_remote_actor(Receiver, {actor, Ref, ClassName});
+                true ->
+                    {actor, Ref, ClassName};
+                false ->
+                    {dead, ClassName}
             end
     end.
 
--doc """
-The class process a send to the class object `Receiver` goes to (BT-5274).
+-spec classify_remote_actor(term(), {actor, term(), atom()}) ->
+    metaclass | {class, pid()} | {actor, term(), atom()}.
+classify_remote_actor(#beamtalk_object{class = 'Metaclass'}, _Actor) ->
+    %% A legacy metaclass object classifies as a metaclass whether or not it can be
+    %% named; `localise_receiver/2` then resolves or refuses it.
+    metaclass;
+classify_remote_actor(Receiver, Actor) ->
+    case beamtalk_class_object:from_legacy(Receiver) of
+        {?BT_CLASS_OBJECT_TAG, _Name, ClassPid} -> {class, ClassPid};
+        {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid} -> metaclass;
+        _ -> Actor
+    end.
 
-A class object reached this node through the wire is already this node's
-(`beamtalk_wire:decode/1`), but one that skipped the wire (a raw FFI or
+-doc """
+The receiver a send to the class or metaclass object `Receiver` is dispatched
+on (BT-5274, BT-5939).
+
+A class or metaclass object reached this node through the wire is already this
+node's (`beamtalk_wire:decode/1`), but one that skipped the wire (a raw FFI or
 `rpc`/`erpc` result, a raw message, a ref nested in either) can still carry a
 peer's class pid. Such a ref is resolved by name to this node's class
-(`beamtalk_wire:localise_class_object/1`, ADR 0126 §5.1/§5.5), so the send never
+(`beamtalk_wire:localise_class_object/1`, ADR 0126 §5.1/§5.5), so a send never
 reaches the peer's class process; a class not registered here raises
 `class_not_found`. A local pid (the common case) costs one `node/1` test.
 """.
--spec local_class_pid(#beamtalk_object{}, term(), atom()) -> term().
+-spec localise_receiver(term(), atom()) -> term().
+localise_receiver({_Tag, _Name, ClassPid} = Receiver, _Selector) when
+    not is_pid(ClassPid); node(ClassPid) =:= node()
+->
+    Receiver;
+localise_receiver(Receiver, Selector) ->
+    beamtalk_wire:ensure_local_class_object(Receiver, Selector).
+
+-doc """
+The class process a send to the class object `Receiver` goes to; see
+`localise_receiver/2`.
+""".
+-spec local_class_pid(term(), term(), atom()) -> term().
 local_class_pid(_Receiver, ClassPid, _Selector) when
     not is_pid(ClassPid); node(ClassPid) =:= node()
 ->
     ClassPid;
 local_class_pid(Receiver, _ClassPid, Selector) ->
-    (beamtalk_wire:ensure_local_class_object(Receiver, Selector))#beamtalk_object.pid.
+    beamtalk_class_object:pid(beamtalk_wire:ensure_local_class_object(Receiver, Selector)).
 
 -doc """
 Raise the structured `actor_dead` error, shared by send/3 and send/4 so

@@ -1466,14 +1466,16 @@ instance_self(ClassNameBin, Pid) ->
     ClassAtom = binary_to_atom(ClassNameBin, utf8),
     Tag = beamtalk_class_registry:class_object_tag(ClassAtom),
     Module = beamtalk_object_class:module_name_safe(Pid),
-    #beamtalk_object{class = Tag, class_mod = Module, pid = Pid}.
+    beamtalk_class_object:new(ClassAtom, Pid).
 
 %% The metaclass-tagged #beamtalk_object{} for a class built by
 %% define_project_class/3 / define_stdlib_class/3 — the receiver shape
 %% `classRemoveSelector/2` expects for `Counter class removeSelector: #foo`.
 %% Mirrors `beamtalk_behaviour_intrinsics:classClass/1`'s construction.
 metaclass_self(Pid) ->
-    #beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid}.
+    beamtalk_class_object:new_meta(
+        element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid
+    ).
 
 %% The absolute `.bt` path `define_project_class/3` wrote
 %% `ClassNameBin` to, as the binary a ChangeEntry's `entry_source_file/1`

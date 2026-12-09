@@ -720,7 +720,7 @@ static_new_key_test_() ->
             Pid = beamtalk_test_class:start(Name, class_info(#{direct_constructors => [new]})),
             Tag = beamtalk_class_registry:class_object_tag(Name),
             try
-                Ref = {beamtalk_object, Tag, ?HELPER, Pid},
+                Ref = {?BT_CLASS_OBJECT_TAG, Name, Pid},
                 ?assertEqual(Ref, ctor_target(Name)),
                 ?assertEqual(Ref, ctor_key_value(Name))
             after

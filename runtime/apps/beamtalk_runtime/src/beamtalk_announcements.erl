@@ -1428,13 +1428,12 @@ Called from `Announcer new` via `(Erlang beamtalk_announcements) newAnnouncer: s
 (`Announcer subclass: MyAnnouncer`, BT-4479) gets a handle tagged with its own
 class name: `MyAnnouncer new class` is `MyAnnouncer`.
 """.
--spec 'newAnnouncer'(beamtalk_object() | undefined) -> announcer().
+-spec 'newAnnouncer'(beamtalk_class_object:class_object() | undefined) -> announcer().
 'newAnnouncer'(undefined) ->
     %% `Announcer`'s own compiled `new/0` has no receiver to pass
     %% (`class_new('undefined')`), and is only ever `Announcer new`.
     #{?BT_CLASS_TAG_KEY => 'Announcer', ref => make_ref()};
-'newAnnouncer'(#beamtalk_object{pid = ClassPid}) ->
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+'newAnnouncer'({?BT_CLASS_OBJECT_TAG, ClassName, _ClassPid}) ->
     #{?BT_CLASS_TAG_KEY => ClassName, ref => make_ref()}.
 
 -doc """
@@ -1771,28 +1770,14 @@ ensure_started() ->
 -doc """
 Extract the class name atom from a class reference. A class reference may be:
 - An atom (the class name directly, e.g. from Erlang code or a resolved literal)
-- A beamtalk_object tuple with a `"ClassName class"` tag (a live class object)
-- A beamtalk_object tuple with a 'Metaclass' class tag
+- A class object `{'$beamtalk_class', ClassName, Pid}` (a live class object)
 - A map with `$beamtalk_class` (a tagged map class representation)
 """.
 -spec class_name(term()) -> atom().
 class_name(Class) when is_atom(Class) ->
     Class;
-class_name({beamtalk_object, Tag, _Module, Pid}) when is_atom(Tag), is_pid(Pid) ->
-    %% A class object — the tag is "ClassName class". Extract the class name
-    %% by stripping the " class" suffix, or by querying the class gen_server.
-    TagStr = atom_to_list(Tag),
-    case lists:suffix(" class", TagStr) of
-        true ->
-            NameStr = lists:sublist(TagStr, length(TagStr) - 6),
-            list_to_existing_atom(NameStr);
-        false ->
-            %% Fallback: query the class gen_server
-            case beamtalk_class_registry:class_name_for_pid(Pid) of
-                {ok, Name} -> Name;
-                _ -> Tag
-            end
-    end;
+class_name({?BT_CLASS_OBJECT_TAG, Name, _Pid}) when is_atom(Name) ->
+    Name;
 class_name(#{?BT_CLASS_TAG_KEY := Class}) when is_atom(Class) ->
     Class;
 class_name(_) ->

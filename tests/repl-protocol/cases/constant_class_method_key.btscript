@@ -22,7 +22,7 @@ CckCaller run
 // => 1
 
 // The hit path is taken, not only the fallback: the warmed key is installed.
-key := Erlang erlang list_to_tuple: #(#constant_value, 1, (Erlang erlang element: 3 of: CckTarget), #class_answer, #'CckTarget class')
+key := Erlang erlang list_to_tuple: #(#constant_value, 1, (Erlang beamtalk_class_object module: CckTarget), #class_answer, #'CckTarget class')
 // => _
 
 (Erlang beamtalk_class_shadow_flags static_call_key_value: key) == CckTarget
@@ -114,7 +114,7 @@ Object subclass: CckStrCaller
 
 // The hit path is taken: the warmed key carries the string as the term it
 // compiles to.
-strKey := Erlang erlang list_to_tuple: #(#constant_value, "one", (Erlang erlang element: 3 of: CckStrTarget), #class_answer, #'CckStrTarget class')
+strKey := Erlang erlang list_to_tuple: #(#constant_value, "one", (Erlang beamtalk_class_object module: CckStrTarget), #class_answer, #'CckStrTarget class')
 // => _
 
 (Erlang beamtalk_class_shadow_flags static_call_key_value: strKey) == CckStrTarget
@@ -186,7 +186,7 @@ Object subclass: CckSymCaller
 
 // The hit path is taken: the warmed key carries the symbol as the term it
 // compiles to.
-symKey := Erlang erlang list_to_tuple: #(#constant_value, #one, (Erlang erlang element: 3 of: CckSymTarget), #class_answer, #'CckSymTarget class')
+symKey := Erlang erlang list_to_tuple: #(#constant_value, #one, (Erlang beamtalk_class_object module: CckSymTarget), #class_answer, #'CckSymTarget class')
 // => _
 
 (Erlang beamtalk_class_shadow_flags static_call_key_value: symKey) == CckSymTarget

@@ -248,19 +248,19 @@ live_registry_test_() ->
                 ?assert(is_list(Classes)),
                 ?assert(length(Classes) > 0),
                 lists:foreach(
-                    fun(C) -> ?assertMatch({beamtalk_object, _, _, _}, C) end,
+                    fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, C) end,
                     Classes
                 )
             end},
             {"classNamed by atom returns a class object", fun() ->
                 ?assertMatch(
-                    {beamtalk_object, 'Integer class', _, _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:classNamed('Integer')
                 )
             end},
             {"classNamed by binary returns a class object", fun() ->
                 ?assertMatch(
-                    {beamtalk_object, 'Integer class', _, _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:classNamed(<<"Integer">>)
                 )
             end},
@@ -269,13 +269,13 @@ live_registry_test_() ->
             end},
             {"classNamed metaclass tag returns a metaclass object", fun() ->
                 ?assertMatch(
-                    {beamtalk_object, 'Metaclass', beamtalk_metaclass_bt, _},
+                    {?BT_METACLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:classNamed('Integer class')
                 )
             end},
             {"findClass resolves a known class", fun() ->
                 ?assertMatch(
-                    {beamtalk_object, 'Integer class', _, _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:findClass('Integer')
                 )
             end},
@@ -286,8 +286,8 @@ live_registry_test_() ->
             {"classesNamed drops unregistered names and keeps order", fun() ->
                 ?assertMatch(
                     [
-                        {beamtalk_object, 'Object class', _, _},
-                        {beamtalk_object, 'Integer class', _, _}
+                        {?BT_CLASS_OBJECT_TAG, 'Object', _},
+                        {?BT_CLASS_OBJECT_TAG, 'Integer', _}
                     ],
                     beamtalk_interface:classesNamed(['Object', 'ZzzNoSuchClass', 'Integer', 42])
                 )
@@ -305,7 +305,7 @@ live_registry_test_() ->
                 ?awaitMessage({'DOWN', MRef, process, Dead, _}),
                 ?assertEqual(
                     nil,
-                    beamtalk_interface:liveClassName({beamtalk_object, 'Gone class', gone, Dead})
+                    beamtalk_interface:liveClassName({?BT_CLASS_OBJECT_TAG, 'Gone', Dead})
                 )
             end},
             %% A class killed untrappably keeps its reverse-index row (terminate/2
@@ -319,7 +319,7 @@ live_registry_test_() ->
                     ?assertEqual(
                         'BT4095Crashed',
                         beamtalk_interface:liveClassName(
-                            {beamtalk_object, 'BT4095Crashed class', gone, Dead}
+                            {?BT_CLASS_OBJECT_TAG, 'BT4095Crashed', Dead}
                         )
                     )
                 after
@@ -436,7 +436,7 @@ live_registry_test_() ->
             end},
             {"dispatch classNamed: routes to handle_class_named", fun() ->
                 ?assertMatch(
-                    {beamtalk_object, 'Integer class', _, _},
+                    {?BT_CLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:dispatch(
                         'classNamed:', ['Integer'], beamtalk_test_repl:fake_self(beamtalk, self())
                     )
