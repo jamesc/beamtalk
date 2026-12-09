@@ -5,9 +5,13 @@
 //! validator accepts.
 //!
 //! A block that writes a captured local is lowered in place by the construct
-//! that holds it, never as a `fun` (ADR 0133). Semantic analysis rejects every
-//! other position, and codegen reports an internal error for one that slips
-//! through (`generate_block_fun`). This corpus compiles, through the full
+//! that runs it, never as a closure value (ADR 0133). Semantic analysis rejects
+//! every position that would store, return or pass one, so a block that writes
+//! a captured local and reaches `generate_block_fun` is only answered, never
+//! run, and lowers as a closed `fun` that raises `stateful_block_dispatch`
+//! (`generate_unrun_writing_block`). That lowering cannot tell a validator gap
+//! from an answered block, so this corpus is what pins the line: it compiles,
+//! through the full
 //! pipeline (parse, `analyse_full`, lowering for codegen, codegen with the
 //! analysis handed off), every combination of
 //!
@@ -19,8 +23,11 @@
 //!   arm (which does not run it);
 //! - what the block writes: a local, a field, both,
 //!
-//! and requires that every source the validator accepts compiles without the
-//! internal error, so no accepted source reaches the deleted builders. (Before
+//! and requires that every holder is classified: a holder whose construct runs
+//! the block never takes the unrun lowering, a holder that only answers it does,
+//! and a holder that stores, returns or passes it is rejected by the validator
+//! (so a validator gap fails here, not at run time). Every accepted source
+//! compiles without an internal error. (Before
 //! the deletion the same corpus ran with `reach::hit` markers on the builders
 //! and the prescan promotion: zero hits.)
 
@@ -103,10 +110,6 @@ const HOLDERS: &[(&str, &str)] = &[
     ),
     ("arm-block-paren", "c match: [#a -> ([{w}]); _ -> 0]"),
     (
-        "arm-block-guard",
-        "c match: [x when: [x isNil] -> [{w}]; _ -> 0]",
-    ),
-    (
         "arm-block-assigned",
         "r := c match: [#a -> [{w}]; _ -> [{w}]]. r",
     ),
@@ -171,12 +174,21 @@ const RUN_HOLDERS: &[&str] = &[
     "cleanup",
     "arm-inplace",
     "arm-mixed-value",
+];
+
+/// Holders the validator must reject for a block that writes a local: the block
+/// is stored, returned or passed (ADR 0133).
+const REJECTED_HOLDERS: &[&str] = &[
     "stored",
     "stored-unused",
     "stored-conditional",
     "returned",
     "passed",
     "passed-block",
+    "arm-block-assigned",
+    "arm-block-returned",
+    "arm-block-passed",
+    "cond-block-value",
 ];
 
 /// Holders that only answer the writing block, never run it: the lowering in
@@ -279,6 +291,9 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
     let mut arm_block_accepted = 0;
     let mut unrun: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     let mut internal: Vec<String> = Vec::new();
+    let mut rejected_by_codegen = 0;
+    let mut accepted_local: std::collections::BTreeMap<&str, usize> =
+        std::collections::BTreeMap::new();
     for host in HOSTS {
         for (write_label, write, writes_field) in WRITES {
             // A class has no slots to write and the REPL root has no `self`.
@@ -308,6 +323,7 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
                     accepted += 1;
                     let writes_local = *write_label != "field";
                     if writes_local {
+                        *accepted_local.entry(*holder_label).or_insert(0) += 1;
                         writing_accepted += 1;
                         if holder_label.starts_with("arm-block") {
                             arm_block_accepted += 1;
@@ -321,7 +337,7 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
                             ));
                         }
                         // A structured rejection is allowed: it names the construct.
-                        Err(_) => {}
+                        Err(_) => rejected_by_codegen += 1,
                     }
                 }
             }
@@ -336,6 +352,22 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
             "a block the `{holder}` construct runs was lowered as an unrun closure: {unrun:?}"
         );
     }
+    for (label, _) in HOLDERS {
+        let classified = [RUN_HOLDERS, ANSWERED_HOLDERS, REJECTED_HOLDERS]
+            .iter()
+            .filter(|list| list.contains(label))
+            .count();
+        assert_eq!(
+            classified, 1,
+            "holder `{label}` must be in exactly one list"
+        );
+    }
+    for holder in REJECTED_HOLDERS {
+        assert!(
+            !accepted_local.contains_key(holder),
+            "the validator accepted a block that writes a local in `{holder}`: {accepted_local:?}"
+        );
+    }
     for holder in ANSWERED_HOLDERS {
         assert!(
             unrun.contains_key(holder),
@@ -348,6 +380,12 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
         internal.join("\n---\n")
     );
     assert!(sources > 3000, "only {sources} sources generated");
+    // Structured rejections (a field write in a closure) are counted apart, so
+    // a rejected source is never mistaken for a compiled one.
+    assert!(
+        rejected_by_codegen < accepted,
+        "{rejected_by_codegen} rejected"
+    );
     assert!(accepted > 500, "only {accepted} sources accepted");
     assert!(compiled > 400, "only {compiled} sources compiled");
     assert!(

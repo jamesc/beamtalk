@@ -91,7 +91,7 @@ const EXEMPT: &[&str] = &["beamtalk-core/src/ast/normalize.rs"];
 const CEILINGS: &[(&str, usize)] = &[
     // Statement, assignment-value, return-value, match-arm and construct
     // peels; `(super)` checks; cascade shared receivers
-    // (`tier2_merge_call_name`, `sequence_children` of a cascade receiver).
+    // (`sequence_children` of a cascade receiver).
     ("beamtalk-codegen/src/core_erlang/actor_state_access.rs", 1),
     // A binary construction segment's value (BT-4407: a nested construction
     // needs no `String` unwrap).
@@ -100,7 +100,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("beamtalk-codegen/src/core_erlang/blocks.rs", 1),
     (
         "beamtalk-codegen/src/core_erlang/blocks/tier2_value_calls.rs",
-        3,
+        1,
     ),
     (
         "beamtalk-codegen/src/core_erlang/class_method_codegen.rs",
@@ -142,7 +142,7 @@ const CEILINGS: &[(&str, usize)] = &[
         5,
     ),
     ("beamtalk-codegen/src/core_erlang/sequencing.rs", 4),
-    ("beamtalk-codegen/src/core_erlang/synced_call.rs", 8),
+    ("beamtalk-codegen/src/core_erlang/synced_call.rs", 7),
     ("beamtalk-codegen/src/core_erlang/threaded_expr.rs", 9),
     ("beamtalk-codegen/src/core_erlang/threaded_prelude.rs", 9),
     ("beamtalk-codegen/src/core_erlang/threaded_producers.rs", 1),

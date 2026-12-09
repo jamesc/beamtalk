@@ -5,10 +5,8 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 //!
-//! Classifies `value:`-family sends on Tier 2 (stateful) blocks and
-//! control-flow expressions that mutate threaded state, and lowers the
-//! `{Result, NewState}` tuple-unpacking that such calls need (including the
-//! sequential Tier 2 cascade).
+//! Classifies `value:`-family sends on an inline literal block that mutates
+//! threaded state, and control-flow expressions that mutate threaded state.
 
 use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::{CoreErlangGenerator, Result};
@@ -16,10 +14,9 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::Expression;
 
 impl CoreErlangGenerator {
-    /// Checks if an expression is a `value:` call on a Tier 2 block parameter.
-    ///
-    /// When true, the expression will generate a `{Result, NewState}` tuple via
-    /// `generate_block_value_call_stateful()` and must be unpacked by the caller.
+    /// Checks if an expression is a `value`-family send on an inline literal
+    /// block that mutates threaded state, which the intrinsics inline and which
+    /// yields a `{Result, NewState}` tuple the caller must unpack.
     pub(in crate::core_erlang) fn is_tier2_value_call(&self, expr: &Expression) -> bool {
         // BT-3841 / BT-3982: an evaluated literal block that is a producer here
         // is lowered by the evaluated-block producer (see
@@ -69,24 +66,10 @@ impl CoreErlangGenerator {
         false
     }
 
-    /// Returns captured mutation variable names for a Tier 2
-    /// value-call statement (`expr` already classified/proven
-    /// `BodyExprKind::Tier2ValueCall` by `is_tier2_value_call`) whose receiver
-    /// mutates outer locals, so the caller can rebind them after the call.
-    ///
-    /// Handles both:
-    /// - An inline block literal receiver (`[block] value`/`value:`/... —
-    ///   the original scope), via `captured_mutations_for_block` on
-    ///   the literal directly.
-    /// - A NAMED `tier2_local_vars` identifier receiver (`blk value:
-    ///   x`) whose block literal was assigned earlier in the same method —
-    ///   the call site only has the identifier, not the block AST, so this
-    ///   looks up the mutations `prescan_tier2_local_vars` already recorded
-    ///   for that variable name in `tier2_local_var_captured_mutations`.
-    ///
-    /// Also handles a `Cascade` expression (`blk value: x; value: x`) by
-    /// normalizing to its true underlying receiver first — the same
-    /// receiver-shape checks then apply.
+    /// Returns captured mutation variable names for an inline literal block
+    /// receiver (`[block] value`/`value:`/...) that `is_tier2_value_call`
+    /// proved mutates outer locals, so the caller can rebind them after the
+    /// call. A `Cascade` is normalised to its true underlying receiver first.
     //
     // Widened from private to
     // `pub(in crate::core_erlang)` so `control_flow/conditionals.rs`
@@ -99,41 +82,12 @@ impl CoreErlangGenerator {
         Self::inline_block_captured_mutations(expr)
     }
 
-    // BT-4122: no caller-unpack arm — a legacy Tier 2 statement unpack
-    // rebinds `State` from a return the `fun` threaded self-consistently
-    // from a fresh call-time state, so it is correct, and flagging it
-    // would fire only on correct code. The `FieldReadFromStateAcc`
-    // fun-body arm is the rule's tripwire instead: it forces the
-    // position-robust merged shape (a legacy `fun` drops field writes
-    // in positions that discard its return — operand drops, closure
-    // scratch maps).
-
-    /// Generates the `Document` for an
-    /// expression already classified as `BodyExprKind::Tier2ValueCall` or the
-    /// RHS of `BodyExprKind::LocalAssignTier2` — i.e. a `value`/`value:`/etc.
-    /// send that `is_tier2_value_call` proved needs Tier 2 tuple-unpacking
-    /// treatment.
-    ///
-    /// A `tier2_local_vars` identifier receiver goes
-    /// through `generate_block_value_call_stateful` directly, so the raw
-    /// `{Result, NewState}` tuple reaches the caller, which unpacks it; an
-    /// arbitrary sub-expression reached via plain `expression_doc` would not
-    /// unpack it. Every other `Tier2ValueCall` shape (an inline literal block
-    /// with captured/field mutations) falls through to `expression_doc`, which
-    /// already handles it correctly.
-    ///
-    /// Also called from `control_flow/mod.rs`'s
-    /// `lower_local_var_assignment_bind` (the `is_tier2_value_call`
-    /// branch there) for the same reason: it unpacks a
-    /// `{Result, NewState}` tuple.
-    ///
-    /// `valueWithArguments:` has no compile-time-known-Tier-2
-    /// "stateful" fast path the way `value`/`value:` do
-    /// (`generate_block_value_call_stateful`) — `is_tier2_value_call` only
-    /// ever proves a `valueWithArguments:` send needs Tier 2 handling at
-    /// all, never which arity branch statically applies, so every match
-    /// (`tier2_local_vars`) routes through the
-    /// runtime-discriminated codegen here, unconditionally.
+    /// Generates the `Document` for an expression already classified as
+    /// `BodyExprKind::Tier2ValueCall` or the RHS of
+    /// `BodyExprKind::LocalAssignTier2`: a `value`-family send on an inline
+    /// literal block that mutates state, whose raw `{Result, NewState}` tuple
+    /// the caller unpacks. Also called from `control_flow/mod.rs`'s
+    /// `lower_local_var_assignment_bind` for the same reason.
     ///
     /// A block stored in a field is not a `Tier2ValueCall`: a block that
     /// writes a field or a captured local and is stored in a field is a

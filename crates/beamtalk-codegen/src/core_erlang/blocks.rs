@@ -142,13 +142,11 @@ impl CoreErlangGenerator {
 
     /// Generates code for a block (closure).
     ///
-    /// Automatically selects Tier 1 (plain) or Tier 2 (stateful) codegen
-    /// based on `BlockMutationAnalysis`:
-    ///
-    /// - **Tier 2 (stateful):** blocks with captured variable mutations emit
-    ///   `fun(Params..., StateAcc) -> {Result, NewStateAcc}`
-    /// - **Plain fun:** pure blocks (no captured mutations) emit
-    ///   `fun(Params...) -> Result` — zero overhead for stateless blocks
+    /// - **Plain fun:** a block with no captured local mutations emits
+    ///   `fun(Params...) -> Result`.
+    /// - **Unrun closure:** a block that writes a captured local is never run
+    ///   as a closure (ADR 0133), only answered; it emits a `fun` of its arity
+    ///   that raises `stateful_block_dispatch` (`generate_unrun_writing_block`).
     ///
     /// Captured mutations = variables written inside the block that were also
     /// read from the outer scope (i.e. `local_writes ∩ captured_reads`).

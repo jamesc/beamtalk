@@ -17,7 +17,8 @@
 //!   any position;
 //! - compiled as a closure (a selector codegen does not inline): the ADR 0133
 //!   escaping-block check reports the block, and codegen, which has no closure
-//!   lowering for a block that writes a captured local, refuses it.
+//!   lowering for a block that writes a captured local, lowers it as a closed
+//!   `fun` that raises `stateful_block_dispatch` when applied (BT-5919).
 
 use super::codegen;
 use beamtalk_core::ast::{Expression, WellKnownSelector};
