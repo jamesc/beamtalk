@@ -135,7 +135,6 @@ a table deleted between an existence check and the op (teardown/shutdown).
     put_class_method_fun/3,
     lookup_class_method_fun/2,
     delete_class_method_funs/1,
-    delete_class_method_fun/2,
     has_runtime_class_methods/1,
     reset_runtime_class_methods/1,
     %% ADR 0129 Phase 0b: direct-dispatch eligibility set for dynamic class-side sends.
@@ -1915,29 +1914,6 @@ drop_class_method_funs(Name, Owner) ->
                 error:badarg -> ok
             end
     end.
-
--doc """
-Remove the one runtime class-method fun installed for `{Name, Selector}`
-(BT-4438, `X class removeSelector:`), leaving the class's other funs alone.
-
-The caller publishes the class's new selector set first
-(`publish_update/2`, which also closes the gate when no funs remain). Drops
-derived facts (the class-method owner memo) after the delete, as
-`publish_update/2` does after an install. A no-op if the table or row is absent.
-""".
--spec delete_class_method_fun(class_name(), selector()) -> ok.
-delete_class_method_fun(Name, Selector) ->
-    case ets:info(?FUN_TABLE) of
-        undefined ->
-            ok;
-        _ ->
-            try
-                ets:delete(?FUN_TABLE, {Name, Selector})
-            catch
-                error:badarg -> ok
-            end
-    end,
-    beamtalk_class_derived_cache:invalidate().
 
 -doc """
 Read the per-class "has runtime class methods" gate flag.
