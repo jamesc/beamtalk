@@ -293,6 +293,19 @@ impl CoreErlangGenerator {
         super::threaded_ir::render(std::slice::from_ref(&bind), &mut ctx)
     }
 
+    /// [`Self::lower_message_send`] where the caller reads a value (the unit
+    /// tests): errors on a carrier, like `generate_expression`.
+    #[cfg(test)]
+    pub(in crate::core_erlang) fn generate_message_send(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) -> Result<Document<'static>> {
+        self.lower_message_send(receiver, selector, arguments)?
+            .into_value("generate_message_send")
+    }
+
     /// Generates code for a message send: the **main entry point** for message
     /// compilation, answering a [`Lowered::Value`], or the carrier a state-threading
     /// construct produces as a [`Lowered::Carrier`] (BT-5913).
