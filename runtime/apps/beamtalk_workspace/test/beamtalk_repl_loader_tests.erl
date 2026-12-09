@@ -2349,6 +2349,8 @@ loader_integration_test_() ->
                 {timeout, 120, fun() -> t_kill_job_during_hot_reload(Proj) end}},
             {"a job killed before the load is discarded without a trace (BT-5927)",
                 {timeout, 120, fun() -> t_kill_job_before_load_discards(Proj) end}},
+            {"a job killed after the load is recovered on file load, reload, inline class, protocol, rewrite and save-class (BT-5943)",
+                {timeout, 600, fun() -> t_kill_job_every_install_path(Proj) end}},
             {"a caller killed before the source store cannot lose it at any store site (BT-5923)",
                 {timeout, 300, fun() -> t_kill_before_store_each_site(Proj) end}},
             {"concurrent install_method writers on one class all land (BT-5415)",
@@ -2718,6 +2720,183 @@ t_kill_job_before_load_discards(Proj) ->
             beamtalk_class_registry:whereis_class(NameAtom), tripled
         )
     ).
+
+%% BT-5943 (ADR 0157, A1b): every install path the job runs journals through
+%% `beamtalk_workspace_install_journal:install/2`, so a job killed after the
+%% load is rolled forward the same way. For each path the job is killed at the
+%% two points where the class is live but the install is unfinished:
+%%   loaded      the load returned; activation and everything after is left
+%%   activated   activation ran; the source store and ChangeLog are left
+%% and what is read back is stored source, live class and ChangeLog.
+t_kill_job_every_install_path(Proj) ->
+    lists:foreach(
+        fun(Point) ->
+            kill_path_file_load(Proj, Point),
+            kill_path_reload(Proj, Point),
+            kill_path_inline_class(Proj, Point),
+            kill_path_protocol_load(Proj, Point),
+            kill_path_protocol_reload(Proj, Point),
+            kill_path_rewrite(Proj, Point),
+            kill_path_save_class(Point)
+        end,
+        [{before_mark, activating}, {before_mark, stored}]
+    ).
+
+path_class(Prefix) ->
+    Name = Prefix ++ beamtalk_test_unique:id(),
+    {Name, list_to_binary(Name), list_to_atom(Name)}.
+
+%% The source `Name`'s stored source is, as a binary.
+stored_source(NameBin) ->
+    unicode:characters_to_binary(beamtalk_workspace_meta:get_class_source(NameBin)).
+
+class_def(Name, Methods) ->
+    list_to_binary("Object subclass: " ++ Name ++ "\n" ++ Methods).
+
+%% A loaded file replaced by a loaded newer version of itself.
+kill_path_file_load(Proj, Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillFile"),
+    Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    EntriesBefore = class_changelog_entries(NameBin),
+    New = class_def(Name, "  v => 1\n  w => 2\n"),
+    ok = file:write_file(Path, New),
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader:handle_load(Path, State1)
+    end),
+    assert_recovered(NameBin, NameAtom, w, New),
+    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
+
+kill_path_reload(Proj, Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillReload"),
+    Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    EntriesBefore = class_changelog_entries(NameBin),
+    New = class_def(Name, "  v => 1\n  w => 2\n"),
+    ok = file:write_file(Path, New),
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader_reload:reload_class_file(Path)
+    end),
+    assert_recovered(NameBin, NameAtom, w, New),
+    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
+
+%% The cockpit `:def` tab's redefinition of a loaded class: the install writes a
+%% `class-def` ChangeLog entry, which recovery must write exactly once.
+kill_path_inline_class(Proj, Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillInline"),
+    Path = write_bt_under(Proj, "src", Name ++ ".bt", class_def(Name, "  v => 1\n")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    EntriesBefore = class_changelog_entries(NameBin),
+    New = class_def(Name, "  v => 1\n  w => 2\n"),
+    {ok, Binary, ClassNames, ModuleName} = beamtalk_repl_compiler:compile_file(
+        binary_to_list(New), Path, false, undefined
+    ),
+    ClassInfo = #{binary => Binary, module_name => ModuleName, classes => ClassNames},
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader:load_class_module(ClassInfo, binary_to_list(New), State1)
+    end),
+    assert_recovered(NameBin, NameAtom, w, New),
+    ?assertEqual(
+        [<<"class-def">>],
+        [
+            atom_to_binary(beamtalk_workspace_changelog:entry_kind(E))
+         || E <- class_changelog_entries(NameBin) -- EntriesBefore
+        ]
+    ).
+
+kill_path_protocol_load(Proj, Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillProto"),
+    Source = list_to_binary("Protocol define: " ++ Name ++ "\n  greet -> String\n"),
+    Path = write_bt(Proj, Name ++ ".bt", Source),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader:handle_load(Path, State0)
+    end),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
+    ?assertEqual(
+        Source, unicode:characters_to_binary(beamtalk_workspace_meta:get_protocol_source(NameBin))
+    ),
+    ?assertEqual([], class_changelog_entries(NameBin)).
+
+%% A protocol reload tracks its new source once the module is live (the track
+%% is part of the journaled install); a job killed after the load must still
+%% leave the new source tracked.
+kill_path_protocol_reload(Proj, Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillProtoRe"),
+    Proto = fun(Text) ->
+        list_to_binary("Protocol define: " ++ Name ++ "\n  greet -> String => \"" ++ Text ++ "\"\n")
+    end,
+    Path = write_bt(Proj, Name ++ ".bt", Proto("v0")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    New = Proto("v1"),
+    ok = file:write_file(Path, New),
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader_reload:reload_class_file(Path)
+    end),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    ?assert(is_pid(beamtalk_class_registry:whereis_class(NameAtom))),
+    ?assertEqual(
+        New, unicode:characters_to_binary(beamtalk_workspace_meta:get_protocol_source(NameBin))
+    ).
+
+%% Rename a method through the multi-site rewrite. Its batch ChangeLog entry is
+%% written by the caller once every group installed, never per group (the same
+%% as a partial install failure), so the log stays as it was.
+kill_path_rewrite(Proj, Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillRewrite"),
+    Path = write_bt(Proj, Name ++ ".bt", class_def(Name, "  v => 1\n")),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    EntriesBefore = class_changelog_entries(NameBin),
+    Source = stored_source(NameBin),
+    {Start, _} = binary:match(Source, <<"v =>">>),
+    Site = #{
+        class => NameBin,
+        source_file => list_to_binary(Path),
+        span => #{start => Start, 'end' => Start + 1},
+        new_text => <<"w">>
+    },
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader_rewrite:rewrite_sites(Site, [])
+    end),
+    New = class_def(Name, "  w => 1\n"),
+    assert_recovered(NameBin, NameAtom, w, New),
+    ?assertNot(
+        beamtalk_object_class:has_method_local(beamtalk_class_registry:whereis_class(NameAtom), v)
+    ),
+    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))).
+
+%% `save-class` / `newClass:at:`: the new class's source and its `new-class`
+%% ChangeLog entry both come from the journal.
+kill_path_save_class(Point) ->
+    {Name, NameBin, NameAtom} = path_class("KillSave"),
+    Path = filename:join(live_project_dir(), Name ++ ".bt"),
+    _ = file:delete(Path),
+    Source = class_def(Name, "  v => 1\n"),
+    kill_at(Point, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader_newclass:new_class(Source, list_to_binary(Path))
+    end),
+    assert_recovered(NameBin, NameAtom, v, Source),
+    ?assertEqual(
+        [<<"new-class">>],
+        [
+            atom_to_binary(beamtalk_workspace_changelog:entry_kind(E))
+         || E <- class_changelog_entries(NameBin)
+        ]
+    ).
+
+%% The journal is empty and the live class, stored source agree.
+assert_recovered(NameBin, NameAtom, Selector, ExpectedSource) ->
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
+    ?assert(is_pid(ClassPid)),
+    ?assert(beamtalk_object_class:has_method_local(ClassPid, Selector)),
+    ?assertEqual(ExpectedSource, stored_source(NameBin)).
 
 %% Park the install of `NameBin` at `Point`, kill the caller, let the install
 %% go on, and check what is left.
