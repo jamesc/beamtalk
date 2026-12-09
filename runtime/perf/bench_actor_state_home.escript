@@ -2,6 +2,9 @@
 %% Copyright 2026 James Casey
 %% SPDX-License-Identifier: Apache-2.0
 
+%% Relative to this script (epp resolves it from the script's directory).
+-include("../apps/beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+
 %% BT-5918: what does one home for actor state cost per field access?
 %%
 %% Compares, in one VM, interleaved, on field-heavy loops:
@@ -96,7 +99,7 @@ bump_body() -> [{get, "A", f1}, {put, f1, "add(A, 1)"}].
 initial_state(wide_big_map) ->
     maps:merge(initial_state(wide_rw), maps:from_list([{list_to_atom("g" ++ integer_to_list(I)), I} || I <- lists:seq(1, 40)]));
 initial_state(_) ->
-    #{'__class_mod__' => bench, count => 0, f1 => 1, f2 => 2, f3 => 3, f4 => 4, f5 => 5, f6 => 0, f7 => 0, f8 => 0}.
+    #{?BT_CLASS_MOD_KEY => bench, count => 0, f1 => 1, f2 => 2, f3 => 3, f4 => 4, f5 => 5, f6 => 0, f7 => 0, f8 => 0}.
 
 %%% Source generation ----------------------------------------------------------
 

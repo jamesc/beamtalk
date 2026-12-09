@@ -2,6 +2,9 @@
 %% Copyright 2026 James Casey
 %% SPDX-License-Identifier: Apache-2.0
 
+%% Relative to this script (epp resolves it from the script's directory).
+-include("../apps/beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+
 %% BT-5918: are the Hybrid and TupleAcc loop modes worth their verifier cost?
 %% Times the existing simulations in `bench_block_threading.erl` (hand-written Erlang
 %% of each calling convention) against the always-correct `StateAcc` map fallback and
@@ -72,7 +75,7 @@ main([Dir, BatchesS, HeapS]) ->
 %% Option 1 for a loop that writes one field and one local: the local is a loop
 %% parameter (DirectParams), the field is a cell read and a cell write per iteration.
 cell_field_loop(Kind, N) ->
-    Base = #{'$beamtalk_class' => 'MyActor', '__class_mod__' => test, '__methods__' => #{}, n => 0},
+    Base = #{?BT_CLASS_TAG_KEY => 'MyActor', ?BT_CLASS_MOD_KEY => test, '__methods__' => #{}, n => 0},
     case Kind of
         bare -> erlang:put(cell, Base), cell_bare(1, N, 0), maps:get(n, erlang:get(cell));
         tagged -> erlang:put('$bt_actor_state', {self(), Base}), cell_tagged(1, N, 0), maps:get(n, element(2, erlang:get('$bt_actor_state')))
