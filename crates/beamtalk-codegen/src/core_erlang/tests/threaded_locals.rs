@@ -202,24 +202,6 @@ fn detect_if_none_handler_is_in_the_set_and_lowered() {
 }
 
 #[test]
-fn tier2_value_call_on_a_block_valued_local_is_recognized() {
-    let mut generator = make_generator(CodeGenContext::Actor, &["t", "b"]);
-    generator.tier2_local_vars.insert("b".to_string());
-    generator
-        .tier2_local_var_captured_mutations
-        .insert("b".to_string(), vec!["t".to_string()]);
-    let set = threaded(&generator, "b value").expect("Tier 2 value call");
-    assert_eq!(set.construct, ThreadedConstruct::Tier2Value);
-    assert_eq!(set.names, vec!["t"]);
-    assert!(set.lowered.is_empty());
-    // BT-3798: a collection HOM over a Tier 2 local is not a construct (a
-    // stored block passed to a HOM is never promoted to Tier 2).
-    assert!(threaded(&generator, "#(1) do: b").is_none());
-    // A local that is not a Tier 2 block is not a construct.
-    assert!(threaded(&generator, "c value").is_none());
-}
-
-#[test]
 fn a_construct_that_writes_no_outer_local_has_no_set() {
     let generator = make_generator(CodeGenContext::Actor, &["t"]);
     for src in [

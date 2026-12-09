@@ -174,17 +174,6 @@ impl CoreErlangGenerator {
         if matches!(receiver, Expression::ClassReference { .. }) {
             return Ok(None);
         }
-        // Check if receiver is a local var this method assigned a Tier 2
-        // block literal to (zero-arg value).
-        if let Expression::Identifier(id) = receiver
-            && self.tier2_local_vars.contains(id.name.as_str())
-        {
-            let tuple_doc = self.generate_block_value_call_stateful(receiver, arguments)?;
-            return Ok(Some(
-                self.close_tier2_value_subexpr_doc(receiver, selector, arguments, tuple_doc)
-                    .into(),
-            ));
-        }
         if self.block_value_yields_to_typed_send(receiver, selector) {
             return Ok(None);
         }
@@ -413,17 +402,6 @@ impl CoreErlangGenerator {
         arguments: &[Expression],
         selector_name: &str,
     ) -> Result<Option<Lowered>> {
-        // Check if receiver is a local var this method assigned a Tier 2
-        // block literal to.
-        if let Expression::Identifier(id) = receiver
-            && self.tier2_local_vars.contains(id.name.as_str())
-        {
-            let tuple_doc = self.generate_block_value_call_stateful(receiver, arguments)?;
-            return Ok(Some(
-                self.close_tier2_value_subexpr_doc(receiver, selector, arguments, tuple_doc)
-                    .into(),
-            ));
-        }
         if self.block_value_yields_to_typed_send(receiver, selector) {
             return Ok(None);
         }
@@ -1044,109 +1022,6 @@ impl CoreErlangGenerator {
         Ok(Document::Vec(parts))
     }
 
-    /// Closes a Tier 2 value call's raw `{Result, NewState}` tuple
-    /// doc for use in *sub-expression* position (e.g. `10 + (blk value: x)`,
-    /// `self log: (self.field value)`), where the caller has no place to
-    /// thread `NewState` forward — it can only use a single plain value.
-    /// Extracts and returns just `Result`, in a syntactically self-contained
-    /// (closed) expression: `let T2SubTupleN = <tuple_doc> in
-    /// call 'erlang':'element'(1, T2SubTupleN)`.
-    ///
-    /// This intentionally does NOT thread the block's field/captured-local
-    /// mutation forward to later statements — the same documented,
-    /// pre-existing limitation BT-2797 first called out for
-    /// `self.field value(:...)` in argument position, now also correctly
-    /// computing the right *value* instead of leaking the raw tuple into the
-    /// caller (which crashed with badarith/badarity). A Tier 2
-    /// value call used as a bare STATEMENT (not nested in another
-    /// expression) is unaffected: it's classified as
-    /// `BodyExprKind::Tier2ValueCall` and still gets full state threading via
-    /// `generate_tier2_value_call_doc` at the top-level method-body/
-    /// conditional-branch/loop-body sequencers — this fallback only applies
-    /// where a plain value, not a state-threading statement, is expected.
-    fn close_tier2_value_subexpr_doc(
-        &mut self,
-        receiver: &Expression,
-        selector: &MessageSelector,
-        arguments: &[Expression],
-        tuple_doc: Document<'static>,
-    ) -> Document<'static> {
-        // BT-4122: an operand Tier 2 call is noted like any other
-        // user-code send — a no-op inside its own window (which every
-        // operand Tier 2 call has), the unbracketed gap under the
-        // no-brackets fault, where nothing wraps it.
-        self.note_send(receiver, selector, arguments, false, receiver.span());
-        // A may-write call merges into its bracket: hand the raw tuple
-        // through (the `synced_call_value` wrap binds element 1 as the
-        // value, reloads the merged state the fun's exit stored, and
-        // rebinds the call's locals). Anything else keeps the legacy
-        // drop — a locals-only call, a call in a cell closure (no
-        // bracket wraps there; the fun's exit store still persists its
-        // field writes through the cell), or the no-brackets fault.
-        if let Expression::Identifier(id) = receiver
-            && self.tier2_operand_merges(id.name.as_str())
-        {
-            return tuple_doc;
-        }
-        let tuple_var = self.fresh_temp_var("T2SubTuple");
-        let_in(
-            leaf::var(tuple_var.clone()),
-            tuple_doc,
-            form::call(
-                "erlang",
-                "element",
-                [leaf::int_lit(1), leaf::var(tuple_var)],
-            ),
-            Layout::Flat,
-        )
-    }
-
-    /// Generates a Tier 2 stateful block value call (ADR 0041 Phase 0).
-    ///
-    /// Calls a Tier 2 block using the stateful protocol:
-    /// `apply _Fun(Args..., State) → {Result, NewState}`
-    ///
-    /// Returns a `{Result, NewState}` tuple (like control flow with mutations).
-    /// The method body generator must unpack this tuple to extract the result
-    /// and thread the new state through to the reply tuple.
-    ///
-    /// # Generated Code
-    ///
-    /// ```erlang
-    /// let _Fun = <receiver> in apply _Fun (Arg1, ..., ArgN, State)
-    /// ```
-    ///
-    /// Returns `{Result, NewState}` tuple from the block.
-    pub(in crate::core_erlang) fn generate_block_value_call_stateful(
-        &mut self,
-        receiver: &Expression,
-        arguments: &[Expression],
-    ) -> Result<Document<'static>> {
-        let fun_var = self.fresh_temp_var("Fun");
-        let recv_code = self.expression_doc(receiver)?;
-        let current_state = self.current_state_var();
-
-        let mut arg_docs: Vec<Document<'static>> = Vec::with_capacity(arguments.len() + 1);
-        for arg in arguments {
-            arg_docs.push(self.expression_doc(arg)?);
-        }
-        // Append State as last argument
-        arg_docs.push(leaf::var(current_state));
-        let args_doc = join(arg_docs, &Document::Str(", "));
-
-        // BT-4356: the apply node itself carries the send's line.
-        let apply_doc = self.annotate_call_node_with_line(
-            docvec!["apply ", leaf::var(fun_var.clone()), " (", args_doc, ")"],
-            receiver.span(),
-        );
-        Ok(let_in(
-            leaf::var(fun_var),
-            recv_code,
-            apply_doc,
-            Layout::Flat,
-        ))
-    }
-
     /// Generates the fallback method body for `blockValue`/`blockValue1`/
     /// `blockValue2`/`blockValue3` — Block's `value`/`value:`/`value:value:`/
     /// `value:value:value:`. This body is reached only when something bypasses the
@@ -1399,115 +1274,6 @@ impl CoreErlangGenerator {
         parts.push(case_doc);
 
         Ok(Document::Vec(parts))
-    }
-
-    /// The runtime Tier 1/Tier 2 discriminated `valueWithArguments:` call
-    /// (the argument count is a runtime list length rather than a
-    /// compile-time-known static arity). Reached only from
-    /// `blocks/tier2_value_calls.rs`'s `generate_tier2_value_call_doc` (the tuple
-    /// unpacker), never from generic `expression_doc` dispatch. Always
-    /// returns a raw `{Result, NewState}` tuple:
-    /// - Tier 1 (`is_function(Fun, length(Args))`): synthesizes
-    ///   `{erlang:apply(Fun, Args), State}` — state unchanged.
-    /// - Tier 2 (`is_function(Fun, length(Args) + 1)`): appends the calling
-    ///   method's live state as the trailing element of `Args` and returns
-    ///   the block's own `{Result, NewState}` tuple directly (Tier 2 funs
-    ///   already return this shape).
-    /// - Non-function receiver: falls back to `beamtalk_message_dispatch:send/3`
-    ///   (`beamtalk_primitive:send/3` is wrong here: the receiver may be a
-    ///   live actor), wrapped as `{SendResult, State}`.
-    pub(in crate::core_erlang) fn generate_block_value_with_arguments_call_runtime_discriminated(
-        &mut self,
-        receiver: &Expression,
-        args_expr: &Expression,
-    ) -> Result<Document<'static>> {
-        let fun_var = self.fresh_temp_var("Fun");
-        let recv_code = self.expression_doc(receiver)?;
-        let args_var = self.fresh_temp_var("Args");
-        let args_code = self.expression_doc(args_expr)?;
-        let current_state = self.current_state_var();
-        let tier1_arity_var = self.fresh_temp_var("ArgsLen");
-        let tier2_arity_var = self.fresh_temp_var("ArgsLenPlusOne");
-
-        let preamble = let_in(
-            leaf::var(fun_var.clone()),
-            recv_code,
-            let_in(
-                leaf::var(args_var.clone()),
-                args_code,
-                let_in(
-                    leaf::var(tier1_arity_var.clone()),
-                    form::call("erlang", "length", [leaf::var(args_var.clone())]),
-                    let_in(
-                        leaf::var(tier2_arity_var.clone()),
-                        form::call(
-                            "erlang",
-                            "+",
-                            [leaf::var(tier1_arity_var.clone()), leaf::int_lit(1)],
-                        ),
-                        Document::Nil,
-                        Layout::Flat,
-                    ),
-                    Layout::Flat,
-                ),
-                Layout::Flat,
-            ),
-            Layout::Flat,
-        );
-
-        // BT-4356: each control-transferring node carries the send's line.
-        let at = receiver.span();
-        let tier1_apply = self.annotate_call_node_with_line(
-            form::call(
-                "erlang",
-                "apply",
-                [leaf::var(fun_var.clone()), leaf::var(args_var.clone())],
-            ),
-            at,
-        );
-        let tier2_apply = self.annotate_call_node_with_line(
-            form::call(
-                "erlang",
-                "apply",
-                [
-                    leaf::var(fun_var.clone()),
-                    form::call(
-                        "erlang",
-                        "++",
-                        [
-                            leaf::var(args_var.clone()),
-                            docvec!["[", leaf::var(current_state.clone()), "]"],
-                        ],
-                    ),
-                ],
-            ),
-            at,
-        );
-        let send_doc = self.annotate_call_node_with_line(
-            runtime_send_doc(
-                leaf::var(fun_var.clone()),
-                leaf::atom("valueWithArguments:"),
-                docvec!["[", leaf::var(args_var), "]"],
-                None,
-            ),
-            at,
-        );
-        let result_pair = |result: Document<'static>, state: String| {
-            docvec!["{", result, ", ", leaf::var(state), "}"]
-        };
-        let case_doc = is_function_case(
-            [leaf::var(fun_var.clone()), leaf::var(tier1_arity_var)],
-            result_pair(tier1_apply, current_state.clone()),
-            is_function_case(
-                [leaf::var(fun_var), leaf::var(tier2_arity_var)],
-                tier2_apply,
-                result_pair(send_doc, current_state),
-                ClauseSpelling::Bare,
-            ),
-            ClauseSpelling::Bare,
-        );
-
-        Ok(docvec![preamble, case_doc])
     }
 
     /// The `let <param> = <argument> in` bindings of an inlined block's
