@@ -358,6 +358,8 @@ untrack_job(Caller, JobPid) ->
             ok;
         _ ->
             ets:match_delete(?COMMITS, {Caller, JobPid, '_'}),
+            %% A job that died before it filled in its pid leaves its `starting` row.
+            ets:match_delete(?COMMITS, {Caller, starting, '_'}),
             ok
     end.
 
@@ -370,6 +372,7 @@ untrack_caller(Caller) ->
             ets:delete(?COMMITS, Caller),
             ok
     end.
+
 -spec inline() -> boolean().
 inline() ->
     in_job() orelse

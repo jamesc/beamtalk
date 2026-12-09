@@ -720,11 +720,6 @@ fn attempt_reconnect_and_retry(
     }
 }
 
-/// Display the output, warnings, errors, and value from an eval response.
-///
-/// `raw_mfa` is the session's `:raw-mfa` render option (BT-4821): an error
-/// reply is followed by its complete stack, each frame's display name beside
-/// its raw MFA. Without it, a reply that carries frames names the switch.
 /// Whether an error reply answers an `interrupt`: printed as a plain line, not
 /// as a diagnostic. The BT-5928 "edit landed despite the interrupt" notice is
 /// one.
@@ -732,6 +727,11 @@ fn is_interrupt_notice(response: &ReplResponse) -> bool {
     response.error_message() == Some("Interrupted") || response.error_kind() == Some("interrupted")
 }
 
+/// Display the output, warnings, errors, and value from an eval response.
+///
+/// `raw_mfa` is the session's `:raw-mfa` render option (BT-4821): an error
+/// reply is followed by its complete stack, each frame's display name beside
+/// its raw MFA. Without it, a reply that carries frames names the switch.
 fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     // Print captured stdout before value/error
     if let Some(ref output) = response.output
