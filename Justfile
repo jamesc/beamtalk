@@ -1930,6 +1930,9 @@ test-perf-smoke: build-stdlib
     export ERL_FLAGS="+S 1 -pa $root/runtime/_build/default/lib/beamtalk_runtime/ebin"
     TMPDIR="$tmp" escript "$root/runtime/perf/bench_adr0137_gates.escript" "$tmp/bench" 3 200 >/dev/null
     escript "$root/runtime/perf/bench_telemetry_facade.escript" 3 2000 >/dev/null
+    escript "$root/runtime/perf/bench_actor_state_home.escript" "$root/runtime/_build/default/lib/beamtalk_runtime/ebin" 2 200 >/dev/null
+    erlc -I "$root/runtime/apps" -o "$tmp" "$root/runtime/perf/bench_block_threading.erl"
+    escript "$root/runtime/perf/bench_loop_modes.escript" "$tmp" 1 >/dev/null
     echo "✅ Perf-script smoke complete"
 
 [windows]
@@ -2194,7 +2197,26 @@ test-hermetic-home:
 # since those already exercise this exact corpus under debug_assertions —
 # a third invocation there would recompile it for zero new detection.
 verify-threaded-ir: test-stdlib test-bunit
-    @echo "✅ ThreadedIr verifier: no invariant violations across stdlib + bootstrap-test corpus"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "✅ ThreadedIr verifier: no invariant violations across stdlib + bootstrap-test corpus"
+    # BT-5947 (ADR 0156 C3): ThreadingMode histogram. A compile-only pass over
+    # the same corpus (`BEAMTALK_CORE_SNAPSHOT_ONLY` stops each command once
+    # its `.core` is written: no .beam, no test run) with the codegen census
+    # on, so the loop-mode counts are reproducible rather than a local probe.
+    CENSUS="$(pwd)/target/threading-mode-census.txt"
+    mkdir -p target
+    rm -f "$CENSUS"
+    SNAP="$(mktemp -d)"
+    trap 'rm -rf "$SNAP"' EXIT
+    export BEAMTALK_THREADING_MODE_CENSUS="$CENSUS" BEAMTALK_CORE_SNAPSHOT_ONLY=1
+    BEAMTALK_CORE_SNAPSHOT_DIR="$SNAP" \
+        cargo run --bin beamtalk --quiet -- build-stdlib --quiet
+    (cd stdlib && BEAMTALK_CORE_SNAPSHOT_DIR="$SNAP" \
+        cargo run --bin beamtalk --quiet -- test-stdlib --quiet)
+    (cd stdlib && BEAMTALK_CORE_SNAPSHOT_DIR="$SNAP" \
+        cargo run --bin beamtalk --quiet -- test --quiet)
+    python3 scripts/ci/threading-mode-histogram.py "$CENSUS"
 
 # BT-3509 (ADR 0122 Phase 0): corpus `.core` diff harness. Compiles
 # stdlib/src/*.bt, stdlib/test/*.bt + stdlib/test/fixtures/*.bt (via the

@@ -151,7 +151,7 @@ with_class_edit_lock(ClassName, Fun) ->
             %% orders the drop: a slow server must not fail the edit that ran.
             try
                 beamtalk_workspace_meta:get_class_source(
-                    beamtalk_workspace_class_lock:key(ClassName)
+                    beamtalk_workspace_edit_executor:key(ClassName)
                 )
             catch
                 exit:Reason ->

@@ -21,6 +21,7 @@ Architecture (from ADR 0004):
 ```
 beamtalk_workspace_sup
   ├─ beamtalk_workspace_install_job_sup % Install jobs: class-locked edits (ADR 0157)
+  ├─ beamtalk_workspace_edit_executor % Single writer: queues edits, runs each in a job (ADR 0157 A2)
   ├─ beamtalk_workspace_meta      % Metadata (project path, created_at)
   ├─ beamtalk_workspace_changelog % Append-only ChangeLog (ADR 0082)
   ├─ beamtalk_workspace_bootstrap % Class var bootstrap (ADR 0019)
@@ -261,6 +262,19 @@ init(Config) ->
                 shutdown => infinity,
                 type => supervisor,
                 modules => [beamtalk_workspace_install_job_sup]
+            },
+
+            %% Edit executor (ADR 0157 A2, BT-5952): the single writer. Method
+            %% save and remove queue here and run one at a time, each in an
+            %% install job. After the job supervisor, whose jobs it starts a
+            %% restart waits for.
+            #{
+                id => beamtalk_workspace_edit_executor,
+                start => {beamtalk_workspace_edit_executor, start_link, []},
+                restart => permanent,
+                shutdown => 5000,
+                type => worker,
+                modules => [beamtalk_workspace_edit_executor]
             },
 
             %% Workspace metadata (must start first among the stores - others may query it)

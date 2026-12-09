@@ -2830,7 +2830,21 @@ impl CoreErlangGenerator {
         &self,
         ir: &[ThreadedStmt],
     ) -> Vec<VerifyError> {
+        self.record_threading_mode_census(ir);
         verify_in_scope(ir, self.threaded_scope())
+    }
+
+    /// BT-5947: feeds `just verify-threaded-ir`'s `ThreadingMode` histogram
+    /// (see `census`); a no-op unless `BEAMTALK_THREADING_MODE_CENSUS` is set.
+    fn record_threading_mode_census(&self, ir: &[ThreadedStmt]) {
+        if std::env::var_os(super::census::CENSUS_ENV).is_none() {
+            return;
+        }
+        let file = self.source_path.clone().unwrap_or_else(|| "<none>".into());
+        super::census::record(ir, self.threaded_scope(), &|span| {
+            let line = self.span_to_line(span).unwrap_or(0);
+            format!("{file}:{line}@{}", span.start())
+        });
     }
 
     /// BT-4612: [`Self::verify_threaded_ir`] for a slice rendered mid-frame,

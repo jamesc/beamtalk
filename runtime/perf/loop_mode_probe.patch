@@ -1,0 +1,69 @@
+diff --git a/crates/beamtalk-codegen/src/core_erlang/control_flow/plan.rs b/crates/beamtalk-codegen/src/core_erlang/control_flow/plan.rs
+index 62af4b2..bf007eb 100644
+--- a/crates/beamtalk-codegen/src/core_erlang/control_flow/plan.rs
++++ b/crates/beamtalk-codegen/src/core_erlang/control_flow/plan.rs
+@@ -711,6 +711,29 @@ impl ThreadingPlan {
+     /// disagree. Exactly one of `use_tuple_acc` (a fold), `use_direct_params`
+     /// and `use_hybrid_params` (a letrec loop) is ever set.
+     pub(in crate::core_erlang) fn threading_mode(&self) -> ThreadingMode {
++        let mode = self.threading_mode_inner();
++        // BT-5918 measurement probe (local, not shipped): one line per call.
++        if std::env::var_os("BEAMTALK_LOOP_MODE_PROBE").is_some() {
++            let (file, line) = crate::core_erlang::driver::probe_locate(self.span.start() as usize);
++            let line_out = format!(
++                "LOOPMODE {file}:{line} ctx={:?} mode={:?} mut={} ro={} locals={}",
++                self.context,
++                mode,
++                self.mutated_fields.len(),
++                self.readonly_fields.len(),
++                self.threaded_locals.len()
++            );
++            if let Some(path) = std::env::var_os("BEAMTALK_LOOP_MODE_PROBE") {
++                use std::io::Write;
++                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++                    let _ = writeln!(f, "{line_out}");
++                }
++            }
++        }
++        mode
++    }
++
++    fn threading_mode_inner(&self) -> ThreadingMode {
+         if self.use_tuple_acc {
+             ThreadingMode::TupleAcc(self.tuple_acc_gate_slots, self.fold_acc_shape)
+         } else if self.use_direct_params {
+diff --git a/crates/beamtalk-codegen/src/core_erlang/driver.rs b/crates/beamtalk-codegen/src/core_erlang/driver.rs
+index 3069075..f9c0f71 100644
+--- a/crates/beamtalk-codegen/src/core_erlang/driver.rs
++++ b/crates/beamtalk-codegen/src/core_erlang/driver.rs
+@@ -89,11 +89,30 @@ pub fn generate_module_surfacing_verifier(
+ /// - Code generation encounters an internal error
+ /// - Formatting fails
+ /// - A class defines the same method twice (BT-4811)
++thread_local! {
++    static PROBE_SRC: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
++}
++
++/// BT-5918 probe (local): file and 1-based line of a byte offset in the module being generated.
++pub(in crate::core_erlang) fn probe_locate(off: usize) -> (String, usize) {
++    PROBE_SRC.with(|c| {
++        let (path, text) = &*c.borrow();
++        let line = text.get(..off.min(text.len())).map_or(0, |t| t.matches('\n').count() + 1);
++        (path.clone(), line)
++    })
++}
++
+ pub fn generate_module_with_warnings(
+     module: &Module,
+     options: CodegenOptions,
+ ) -> Result<GeneratedModule> {
+     let mut options = options;
++    PROBE_SRC.with(|c| {
++        *c.borrow_mut() = (
++            options.source_path.clone().unwrap_or_else(|| "<none>".into()),
++            options.source_text.clone().unwrap_or_default(),
++        );
++    });
+     let (canonical, peeled_parens) = canonical_module(module)?;
+     let module: &Module = &canonical;
+     let mut generator = configured_generator(module, &mut options, peeled_parens);

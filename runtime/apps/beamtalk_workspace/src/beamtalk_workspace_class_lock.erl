@@ -90,8 +90,7 @@ overlap one still in flight (the holder's release just logs).
     with_discovered_payload/2,
     held/0,
     held_shared/0,
-    queued/1,
-    key/1
+    queued/1
 ]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
@@ -286,7 +285,7 @@ queued(ClassName) ->
     %% whenever it is not running, so catch the exit instead of guarding.
     try sys:get_state(?MODULE) of
         Locks ->
-            case maps:find(key(ClassName), Locks) of
+            case maps:find(beamtalk_workspace_edit_executor:key(ClassName), Locks) of
                 {ok, #lock{waiters = W}} -> [Pid || {_From, Pid} <- queue:to_list(W)];
                 error -> []
             end
@@ -449,7 +448,7 @@ in_order(ToTake, Held) -> lists:min(ToTake) > lists:max(Held).
 
 -spec keys([binary() | atom() | string()]) -> [binary()].
 keys(ClassNames) ->
-    lists:usort([key(N) || N <- ClassNames]).
+    lists:usort([beamtalk_workspace_edit_executor:key(N) || N <- ClassNames]).
 
 -spec held_map() -> #{binary() => true}.
 held_map() ->
@@ -526,16 +525,6 @@ unmark_held(Keys) ->
         Rest -> erlang:put(?HELD_KEY, Rest)
     end,
     ok.
-
--doc """
-The lock key, and stored-source key, for a class name given as an atom, a
-binary or a string: its UTF-8 binary. The one normaliser
-(`beamtalk_repl_loader_support:normalize_class_source_key/1` delegates here).
-""".
--spec key(binary() | atom() | string()) -> binary().
-key(Name) when is_atom(Name) -> atom_to_binary(Name, utf8);
-key(Name) when is_binary(Name) -> Name;
-key(Name) when is_list(Name) -> unicode:characters_to_binary(Name).
 
 %% Take each of `Wanted` (`{Key, exclusive | shared}`, sorted) only if it is
 %% free now; on the first busy one release what was taken and raise.
