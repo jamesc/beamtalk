@@ -1,0 +1,103 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5946 (ADR 0156 C1, C2): pins the actor-state exception rules and the
+// evaluation order of a field read relative to a send, ahead of the cell-only
+// change (BT-5948). Fixture: fixtures/bt5946pin.bt and bt5946sink.bt. Rules:
+// docs/development/actor-state-cell.md § 10.
+//
+// Tests marked KEPT pass today and must pass unchanged under cell-only mode.
+// The BUnit runner has no known-red or expected-failure mechanism (only the
+// unconditional `skip:`, which would stop the test running), so the one
+// assertion whose answer changes (`viaSelfSend`) pins today's value (0) and
+// names BT-5948, which flips it to 9.
+
+TestCase subclass: Bt5946ActorStateRulesTest
+
+  // --- on:do: rollback (KEPT) ---
+  testOnDoLexicalHandlerSeesPreBlockState =>
+    self assert: Bt5946Pin spawn onDoLexical equals: 0
+
+  testOnDoViaSelfSendHandlerSeesPreBlockState =>
+    self assert: Bt5946Pin spawn onDoViaSelfSend equals: 0
+
+  testOnDoViaDoBlockHandlerSeesPreBlockState =>
+    self assert: Bt5946Pin spawn onDoViaDoBlock equals: 0
+
+  testOnDoHandlerWriteCommitsOverRolledBackState =>
+    self assert: Bt5946Pin spawn onDoHandlerWrites equals: 1
+
+  testOnDoWithoutErrorKeepsBodyWrites =>
+    self assert: Bt5946Pin spawn onDoNoError equals: 5
+
+  testOnDoRollbackKeepsEarlierCommittedState =>
+    a := Bt5946Pin spawn
+    a setX: 3
+    self assert: a onDoViaSelfSend equals: 3
+    self assert: a x equals: 3
+
+  // --- ensure: (ADR 0156 owner decision 3: intended 7, 9, 9) ---
+  testEnsureLexicalCleanupSeesBodyWrite =>
+    sink := Bt5946Sink spawn
+    Bt5946Pin spawn lexical: sink
+    self assert: sink last equals: 7
+
+  // CHANGES in BT-5948 (Phase 1, cell mode): intended result is 9. Today the
+  // callee held its write in its locals when it raised, so the cleanup sees
+  // the entry state, 0. BT-5948 flips this assertion to 9.
+  testEnsureViaSelfSendCleanup =>
+    sink := Bt5946Sink spawn
+    Bt5946Pin spawn viaSelfSend: sink
+    self assert: sink last equals: 0
+
+  testEnsureViaDoBlockCleanupSeesCalleeWrite =>
+    sink := Bt5946Sink spawn
+    Bt5946Pin spawn viaDoBlock: sink
+    self assert: sink last equals: 9
+
+  // --- error escaping a callback discards its writes (KEPT) ---
+  testEscapingErrorDiscardsLexicalWrites =>
+    a := Bt5946Pin spawn
+    a setX: 2
+    self assert: ([a escapes] on: Error do: [:e | -1]) equals: -1
+    self assert: a x equals: 2
+
+  testEscapingErrorDiscardsCalleeWrites =>
+    a := Bt5946Pin spawn
+    a setX: 2
+    self assert: ([a escapesViaSelfSend] on: Error do: [:e | -1]) equals: -1
+    self assert: a x equals: 2
+
+  // --- ^ from inside a protected block commits (KEPT) ---
+  testNlrInOnDoCommitsBodyWrite =>
+    a := Bt5946Pin spawn
+    self assert: a nlrInOnDo equals: 4
+    self assert: a x equals: 4
+
+  testNlrInEnsureCommitsBodyAndCleanupWrites =>
+    a := Bt5946Pin spawn
+    self assert: a nlrInEnsure equals: 1
+    self assert: a x equals: 14
+
+  testNlrAfterSelfSendCommitsCleanupWrite =>
+    a := Bt5946Pin spawn
+    self assert: a nlrViaSelfSendThenWrite equals: 6
+    self assert: a x equals: 7
+
+  // --- C2: operands evaluate left to right; a field read takes its value
+  // at its position (KEPT) ---
+  testFieldReadBeforeSendSeesPreSendValue =>
+    // 1 + 11
+    self assert: Bt5946Pin spawn readThenSend equals: 12
+
+  testFieldReadAfterSendSeesPostSendValue =>
+    // 11 + 11
+    self assert: Bt5946Pin spawn sendThenRead equals: 22
+
+  testFieldReadBeforeSendInKeywordArgs =>
+    // 1 * 1000 + 11
+    self assert: Bt5946Pin spawn readThenSendKeyword equals: 1011
+
+  testFieldReadAfterSendInKeywordArgs =>
+    // 11 * 1000 + 11
+    self assert: Bt5946Pin spawn sendThenReadKeyword equals: 11011
