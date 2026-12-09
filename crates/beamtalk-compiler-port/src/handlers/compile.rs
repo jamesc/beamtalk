@@ -118,7 +118,17 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     // `@primitive` validation. The full `AnalysisResult` is threaded into
     // codegen below via `CodegenOptions::with_analysis` so it doesn't re-derive
     // the class hierarchy, semantic facts and inferred return types.
-    let (mut all_diagnostics, analysis) = analyse_module(
+    // BT-5800 (ADR 0070 §3): the same package class-name errors `beamtalk
+    // build` reports, so `load_project` rejects what the build rejects.
+    // Whole-file compiles of user code only; finalized with the other
+    // diagnostics, as are stdlib-shadowing and `@primitive` validation.
+    let package_errors = match scope_path.as_deref() {
+        Some(path) if !stdlib_mode => {
+            crate::project_context::package_class_errors(path, batch.as_deref(), &module)
+        }
+        _ => Vec::new(),
+    };
+    let (all_diagnostics, analysis) = analyse_module(
         &module,
         parse_diagnostics,
         AmbientContext {
@@ -129,36 +139,11 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             aliases: pre_loaded_aliases.clone(),
             scope: &scope,
             stdlib_mode,
+            stdlib_shadowing: !stdlib_mode,
+            extra: package_errors,
         },
     );
     let referenced_aliases = analysis.referenced_aliases.clone();
-
-    // Warn when user code shadows a stdlib class name (not for stdlib itself).
-    // Whole-file compiles only: see the `analysis_prelude` module doc for why
-    // `compile_method` does not repeat it.
-    if !stdlib_mode {
-        let mut stdlib_shadow_diags = Vec::new();
-        beamtalk_core::semantic_analysis::check_stdlib_name_shadowing(
-            &module,
-            &mut stdlib_shadow_diags,
-        );
-        all_diagnostics.extend(stdlib_shadow_diags);
-        // BT-5890: protocol names are reserved the same way.
-        beamtalk_core::semantic_analysis::check_stdlib_protocol_reservation(
-            &module,
-            &mut all_diagnostics,
-        );
-        // BT-5800 (ADR 0070 §3): the same package class-name errors
-        // `beamtalk build` reports, so `load_project` rejects what the build
-        // rejects. Whole-file compiles only, as the shadowing check above.
-        if let Some(path) = scope_path.as_deref() {
-            all_diagnostics.extend(crate::project_context::package_class_errors(
-                path,
-                batch.as_deref(),
-                &module,
-            ));
-        }
-    }
 
     let error_diags = filter_error_diagnostics(&all_diagnostics);
     let (_, warnings) = partition_diagnostics(&all_diagnostics);

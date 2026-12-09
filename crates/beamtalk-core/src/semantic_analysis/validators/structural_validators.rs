@@ -20,7 +20,7 @@ use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::is_generic_type_param;
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::EcoString;
 
 // ── Unresolved class references ──────────────────────────────────────────────
@@ -140,6 +140,7 @@ pub(super) fn unresolved_class_diagnostic(class_name: &str, span: Span) -> Diagn
              Suppress with @expect unresolved_class if it exists at runtime.",
         )
         .with_category(DiagnosticCategory::UnresolvedClass)
+        .with_subject(DiagnosticSubject::UnresolvedClass(class_name.into()))
 }
 
 // ── Unresolved type-alias references (ADR 0108) ────────────────────────────

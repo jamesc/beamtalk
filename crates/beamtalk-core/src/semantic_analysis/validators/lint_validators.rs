@@ -1122,6 +1122,15 @@ mod tests {
         assert!(diagnostics[0].message.contains("map literal"));
     }
 
+    /// A lone module-level expression is the REPL result, not discarded — no lint.
+    #[test]
+    fn single_module_level_expression_not_flagged() {
+        let module = parse_ok("1 + 2");
+        let mut diagnostics = Vec::new();
+        check_effect_free_statements(&module, &mut diagnostics, false);
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
+    }
+
     /// A lone literal in a method body is its return value — no lint warning.
     #[test]
     fn single_literal_in_method_no_lint() {

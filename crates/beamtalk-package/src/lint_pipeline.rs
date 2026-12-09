@@ -42,6 +42,9 @@ use std::sync::Arc;
 
 use beamtalk_core::ast::{Module, ProtocolDefinition};
 use beamtalk_core::compilation::diagnostics_policy::{self, DiagnosticsTable};
+use beamtalk_core::compilation::project_diagnostics::{
+    ProjectDiagnosticContext, analyse_with_context, finalize_with_context,
+};
 use beamtalk_core::file_walker::FileWalker;
 use beamtalk_core::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
@@ -52,9 +55,11 @@ use beamtalk_core::semantic_analysis::protocol_source::{
 use beamtalk_core::semantic_analysis::trait_expansion::TraitUserCollector;
 use beamtalk_core::semantic_analysis::type_checker::NativeTypeRegistry;
 use beamtalk_core::semantic_analysis::{
-    AnalysisContext, ClassHierarchy, KnowledgeScope, ProtocolSourceMap, TypeMap,
+    ClassHierarchy, KnowledgeScope, ProtocolSourceMap, TypeMap,
 };
-use beamtalk_core::source_analysis::{Diagnostic, Severity, Span, lex_with_eof, parse};
+use beamtalk_core::source_analysis::{
+    Diagnostic, DiagnosticSubject, Severity, Span, lex_with_eof, parse,
+};
 use beamtalk_project::package;
 use camino::{Utf8Path, Utf8PathBuf};
 use tracing::warn;
@@ -331,64 +336,21 @@ pub fn parse_package_sources(
     }
 }
 
-/// The cross-file context one file is analysed against ([`analyse_file`]).
-/// The defaults are an isolated module: no cross-file knowledge, the
-/// `ModuleOnly` scope, no package.
-#[derive(Debug, Default)]
-pub struct FileContext<'a> {
-    /// Classes defined in other files
-    /// ([`ClassHierarchy::cross_file_class_infos`]).
-    pub cross_file_classes: Vec<ClassInfo>,
-    /// Protocols declared in other files and dependencies.
-    pub pre_loaded_protocols: Vec<ProtocolInfo>,
-    /// Carried protocol ASTs: the package's own, then the dependencies'.
-    pub pre_loaded_protocol_defs: Vec<ProtocolDefinition>,
-    /// The source identity of each carried protocol.
-    pub protocol_sources: ProtocolSourceMap,
-    /// Type aliases declared in other files and dependencies.
-    pub pre_loaded_aliases: Vec<AliasInfo>,
-    /// The FFI type registry, so `(Erlang m) f:` calls are typed the way
-    /// `build` types them.
-    pub native_type_registry: Option<Arc<NativeTypeRegistry>>,
-    /// `ProjectComplete` inside a package.
-    pub knowledge_scope: KnowledgeScope,
-    /// The package name; E0401/E0402/E0403 only run when it is set.
-    pub current_package: Option<&'a str>,
-    /// The package names a `pkg@Class` qualifier may name (ADR 0070 Phase 2);
-    /// `None` skips the check.
-    pub known_packages: Option<HashSet<String>>,
-    /// Whether the file lives under the package's `stubs/`, where `declare
-    /// native:` blocks are legal.
-    pub is_stub_file: bool,
-    /// The file's basename without extension, for the file-name/class-name
-    /// agreement check; `None` skips it.
-    pub file_stem: Option<&'a str>,
-    /// Whether the file is stdlib source, which may override sealed methods
-    /// the way `beamtalk build-stdlib` allows.
-    pub stdlib_mode: bool,
-    /// The package's hex-dep/native Erlang modules, for `unresolved_ffi`
-    /// (BT-4022).
-    pub known_erlang_modules: beamtalk_core::ffi_type_specs::KnownErlangModules,
-    /// The package's `[diagnostics]` table (BT-4377); `None` for none.
-    pub diagnostics_overrides: Option<&'a DiagnosticsTable>,
-}
-
 /// Analyse one parsed module the way `beamtalk lint` does.
 ///
 /// Keeps the parser's `Error`, `Warning` and `Lint` diagnostics, then runs
-/// the shared post-analysis lint pipeline
-/// ([`run_post_analysis_lint_pipeline`](beamtalk_language_service::queries::diagnostic_provider::run_post_analysis_lint_pipeline)):
-/// semantic analysis against `ctx` (categorised diagnostics only), the lint
-/// passes against its cross-file hierarchy (BT-4183), the file-name check,
-/// `@expect` directives, near-miss section dividers and the `[diagnostics]`
-/// table. Returns the diagnostics and the class hierarchy (for type
+/// [`analyse_with_context`]: semantic analysis against `ctx` (categorised
+/// diagnostics only), then the lint passes against its cross-file hierarchy
+/// (BT-4183), then the shared finalizer
+/// ([`finalize_with_context`]): the file-name check, `@expect`
+/// directives, the `[diagnostics]` table and near-miss section dividers. Returns the diagnostics and the class hierarchy (for type
 /// inference).
 #[must_use]
 pub fn analyse_file(
     module: &Module,
     source: &str,
     parse_diagnostics: Vec<Diagnostic>,
-    ctx: FileContext<'_>,
+    ctx: ProjectDiagnosticContext<'_>,
 ) -> (Vec<Diagnostic>, ClassHierarchy) {
     let (diags, hierarchy, _) = analyse_file_with_types(module, source, parse_diagnostics, ctx);
     (diags, hierarchy)
@@ -396,11 +358,12 @@ pub fn analyse_file(
 
 /// [`analyse_file`], also returning the file's `TypeMap` (BT-4718).
 #[must_use]
+#[allow(clippy::needless_pass_by_value)] // callers hand over a context they build per file
 pub fn analyse_file_with_types(
     module: &Module,
     source: &str,
     parse_diagnostics: Vec<Diagnostic>,
-    ctx: FileContext<'_>,
+    ctx: ProjectDiagnosticContext<'_>,
 ) -> (Vec<Diagnostic>, ClassHierarchy, TypeMap) {
     let mut diags: Vec<_> = parse_diagnostics
         .into_iter()
@@ -412,35 +375,26 @@ pub fn analyse_file_with_types(
         })
         .collect();
 
-    let options = beamtalk_core::CompilerOptions {
-        knowledge_scope: ctx.knowledge_scope,
-        current_package: ctx.current_package.map(str::to_string),
-        known_packages: ctx.known_packages,
-        stdlib_mode: ctx.stdlib_mode,
-        known_erlang_modules: ctx.known_erlang_modules,
-        ..Default::default()
-    };
-    let no_overrides = DiagnosticsTable::new();
-    let analysis_ctx = AnalysisContext::default()
-        .with_options(&options)
-        .with_pre_loaded_classes(ctx.cross_file_classes)
-        .with_pre_loaded_protocols(ctx.pre_loaded_protocols)
-        .with_pre_loaded_protocol_defs(ctx.pre_loaded_protocol_defs)
-        .with_protocol_sources(ctx.protocol_sources)
-        .with_pre_loaded_aliases(ctx.pre_loaded_aliases)
-        .with_native_type_registry(ctx.native_type_registry)
-        .with_is_stub_file(ctx.is_stub_file);
-    let (hierarchy, type_map) =
-        beamtalk_language_service::queries::diagnostic_provider::run_post_analysis_lint_pipeline_with_types(
-            module,
-            source,
-            analysis_ctx,
-            ctx.file_stem,
-            ctx.diagnostics_overrides.unwrap_or(&no_overrides),
-            &mut diags,
-            |hierarchy| beamtalk_lint::run_lint_passes_with_hierarchy(module, hierarchy),
-        );
-    (diags, hierarchy, type_map)
+    // Analysis, then the dedicated lint passes against its cross-file
+    // hierarchy (BT-4183), then the one finalizer every surface shares.
+    // Lint-pass diagnostics go ahead of the analysis ones, the order the
+    // surfaces reported them in before the finalizer existed. Analysis keeps
+    // categorised diagnostics plus every `Error` (an uncategorised structural
+    // error fails `build` and a REPL load, so a lint gate that dropped it
+    // would pass a file neither accepts — BT-4377).
+    let mut analysis = analyse_with_context(module, &ctx);
+    let unresolved_ffi_checked = analysis.unresolved_ffi_checked;
+    diags.extend(beamtalk_lint::run_lint_passes_with_hierarchy(
+        module,
+        &analysis.class_hierarchy,
+    ));
+    diags.extend(
+        std::mem::take(&mut analysis.diagnostics)
+            .into_iter()
+            .filter(|d| d.category.is_some() || d.severity == Severity::Error),
+    );
+    let diags = finalize_with_context(module, source, diags, unresolved_ffi_checked, true, &ctx);
+    (diags, analysis.class_hierarchy, analysis.type_map)
 }
 
 /// Decides whether a diagnostic should be kept, deduplicating repeat
@@ -450,15 +404,16 @@ pub fn analyse_file_with_types(
 /// package-wide alias list, so a genuine collision between two of its
 /// entries is rediscovered — with byte-identical message and span, since
 /// neither depends on the file being analysed — once per file. `seen` keeps
-/// only the first sighting. The `"Pre-loaded type alias "` prefix is shared
-/// by all three of `AliasRegistry::add_pre_loaded`'s collision messages and
-/// no other diagnostic, so every other (file-specific) diagnostic passes
+/// only the first sighting. The
+/// [`DiagnosticSubject::PreLoadedAliasCollision`] subject is carried by
+/// `AliasRegistry::add_pre_loaded`'s collision diagnostics and no other, so
+/// every other (file-specific) diagnostic passes
 /// through unfiltered.
 pub fn dedup_pre_loaded_alias_collision<S: std::hash::BuildHasher>(
     diag: &Diagnostic,
     seen: &mut HashSet<(String, Span), S>,
 ) -> bool {
-    if diag.message.starts_with("Pre-loaded type alias ") {
+    if diag.subject == Some(DiagnosticSubject::PreLoadedAliasCollision) {
         seen.insert((diag.message.to_string(), diag.span))
     } else {
         true
@@ -503,6 +458,7 @@ pub struct ProvisionDiagnostic {
 /// the CLI can stream them. Diagnostics raised inside a flattened trait
 /// provision are held back, merged across the using classes and returned,
 /// each routed to its protocol's file.
+#[allow(clippy::too_many_lines)] // one pass over the targets; the per-file context is the bulk
 pub fn analyse_package(
     sources: PackageSources,
     dependencies: DependencyMetadata,
@@ -583,21 +539,25 @@ pub fn analyse_package(
             &target.module,
             &target.source,
             target.parse_diagnostics,
-            FileContext {
+            ProjectDiagnosticContext {
+                options: beamtalk_core::CompilerOptions {
+                    knowledge_scope: scope.knowledge_scope,
+                    current_package: current_package.map(str::to_string),
+                    known_packages: scope.known_packages.clone(),
+                    stdlib_mode: package::is_under_stdlib_src_dir(target.path.as_std_path()),
+                    known_erlang_modules: file_known_modules,
+                    ..Default::default()
+                },
                 cross_file_classes,
                 pre_loaded_protocols: protocol_infos.clone(),
                 pre_loaded_protocol_defs: protocol_defs.clone(),
-                protocol_sources: protocol_sources.clone(),
+                pre_loaded_protocol_sources: protocol_sources.clone(),
                 pre_loaded_aliases: alias_infos.clone(),
                 native_type_registry: native_type_registry.cloned(),
-                knowledge_scope: scope.knowledge_scope,
-                current_package,
-                known_packages: scope.known_packages.clone(),
+                diagnostics_overrides: diagnostics_overrides.clone(),
                 is_stub_file,
-                file_stem: target.path.file_stem(),
-                stdlib_mode: package::is_under_stdlib_src_dir(target.path.as_std_path()),
-                known_erlang_modules: file_known_modules,
-                diagnostics_overrides: Some(&diagnostics_overrides),
+                source_file_stem: target.path.file_stem().map(str::to_string),
+                ..Default::default()
             },
         );
 
@@ -697,7 +657,12 @@ mod tests {
         let (module, parse_diags) = beamtalk_core::source_analysis::parse(tokens);
         assert!(parse_diags.is_empty(), "parse failed: {parse_diags:?}");
 
-        let (diags, _) = analyse_file(&module, source, parse_diags, FileContext::default());
+        let (diags, _) = analyse_file(
+            &module,
+            source,
+            parse_diags,
+            ProjectDiagnosticContext::default(),
+        );
 
         let effect_free: Vec<_> = diags
             .iter()

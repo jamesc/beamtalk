@@ -84,12 +84,11 @@ use crate::source_analysis::{Diagnostic, Span, parse_divider_name};
 /// own, so only a source-text scan can give an accurate, comment-sized span.
 ///
 /// Every lint pass proper lives in the standalone `beamtalk-lint` crate and
-/// is reachable through its `run_lint_passes`. This one check instead has
-/// two direct callers within `queries::diagnostic_provider` —
-/// `compute_project_diagnostics_with_analysis` (so it also reaches the LSP's
-/// `publishDiagnostics`) and `run_post_analysis_lint_pipeline` (shared by
-/// `beamtalk lint` and the MCP lint tool) — because a silently-mis-parsed
-/// section divider is cheap to fix the moment it's written and easy to miss
+/// is reachable through its `run_lint_passes`. This one check instead runs in
+/// [`finalize_diagnostics`](crate::compilation::diagnostics_policy::finalize_diagnostics),
+/// the one finalizer `beamtalk build`, the LSP's `publishDiagnostics` and
+/// `beamtalk lint` / the MCP lint tool all share, as its last stage — a
+/// silently-mis-parsed section divider is cheap to fix the moment it's written and easy to miss
 /// later, and every surface should point at the comment's own line rather
 /// than the AST's imprecise span. It stays out of `beamtalk build`'s output:
 /// `beam_compiler.rs` filters every `Severity::Lint` diagnostic there,

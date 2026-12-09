@@ -1,0 +1,12 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# Diagnostic-parity fixture (BT-5911): a user class named like a stdlib class must
+# be reported by every surface, `beamtalk lint` and MCP `lint` included.
+
+[package]
+name = "parity_stdlib_shadow"
+version = "0.1.0"
+description = "Stdlib name shadowing parity fixture"
+
+[dependencies]

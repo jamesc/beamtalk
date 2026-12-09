@@ -144,8 +144,8 @@ fn all_passes() -> Vec<Box<dyn LintPass>> {
 ///
 /// `hierarchy` resolves class names for the passes that need it (see
 /// [`LintContext`]): the lint surfaces pass the cross-file hierarchy
-/// `analyse_full` built for this file, through the hook of
-/// `run_post_analysis_lint_pipeline` (BT-4183).
+/// `analyse_full` built for this file, through
+/// `beamtalk_package::lint_pipeline::analyse_file` (BT-4183).
 ///
 /// Each pass reads the tree its [`LintPass::tree`] names: the operand-
 /// normalised module (computed once, BT-4238) unless it inspects the

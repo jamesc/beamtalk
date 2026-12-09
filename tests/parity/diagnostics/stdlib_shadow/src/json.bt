@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A user class named like a stdlib class (`Json`) must warn on every surface.
+Object subclass: Json
+
+  zero -> Integer => 0
