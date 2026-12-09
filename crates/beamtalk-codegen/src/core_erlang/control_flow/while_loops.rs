@@ -35,8 +35,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
 use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
 use super::{LocalWrite, ThreadingPlan};
-use crate::core_erlang::carrier::CarrierRef;
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{Block, Expression};
@@ -104,7 +103,7 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_while_block_arities(condition, body, Construct::WhileTrue.selector())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
@@ -128,12 +127,14 @@ impl CoreErlangGenerator {
             if self.while_loop_threads(condition, body_block) {
                 return self
                     .generate_while_true_with_mutations(condition, body_block)
-                    .map(ThreadedCarrier::into_doc);
+                    .map(ThreadedCarrier::into_doc)
+                    .map(Lowered::Value);
             }
         }
 
         // Simple case: no mutations
         self.generate_while_true_simple(condition, body)
+            .map(Lowered::Value)
     }
 
     pub(in crate::core_erlang) fn generate_while_true_simple(
@@ -156,7 +157,7 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_while_block_arities(condition, body, Construct::WhileFalse.selector())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
@@ -172,12 +173,14 @@ impl CoreErlangGenerator {
             if self.while_loop_threads(condition, body_block) {
                 return self
                     .generate_while_false_with_mutations(condition, body_block)
-                    .map(ThreadedCarrier::into_doc);
+                    .map(ThreadedCarrier::into_doc)
+                    .map(Lowered::Value);
             }
         }
 
         // Simple case: no mutations
         self.generate_while_false_simple(condition, body)
+            .map(Lowered::Value)
     }
 
     pub(in crate::core_erlang) fn generate_while_false_simple(

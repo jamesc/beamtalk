@@ -6,8 +6,7 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
-use crate::core_erlang::carrier::ThreadedCarrier;
-use beamtalk_cerl_doc::Document;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
@@ -18,7 +17,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 1-arg)
         validate_block_arity_exact(
             body,
@@ -32,18 +31,20 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_filter_with_mutations(receiver, body_block, false)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // Simple case: no mutations, use standard lists:filter
         self.generate_simple_list_op(receiver, body, "filter")
+            .map(Lowered::Value)
     }
 
     pub(in crate::core_erlang) fn generate_list_reject(
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 1-arg)
         validate_block_arity_exact(
             body,
@@ -57,7 +58,8 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_filter_with_mutations(receiver, body_block, true)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // list reject: is opposite of filter - we need to negate the predicate
@@ -68,7 +70,7 @@ impl CoreErlangGenerator {
         let body_code = self.list_op_callable_doc(body, Construct::Reject.selector(), 1)?;
         let wrapper_var = self.fresh_temp_var("temp");
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             "let ",
             leaf::var(list_var.clone()),
             " = ",
@@ -98,7 +100,7 @@ impl CoreErlangGenerator {
                 vec![leaf::var(body_var)]
             ),
             " end",
-        ])
+        ]))
     }
 
     /// Generates stateful `select:`/`reject:` using `lists:foldl` with state threading.

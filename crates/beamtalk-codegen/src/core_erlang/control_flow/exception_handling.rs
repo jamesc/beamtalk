@@ -58,7 +58,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::family_slots;
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -573,7 +573,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         ex_class: &Expression,
         handler: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         let handler_takes_arg = Self::validate_on_do_blocks(receiver, handler)?;
 
         if self.exception_construct_inlines(receiver, handler)
@@ -584,7 +584,8 @@ impl CoreErlangGenerator {
         {
             return self
                 .generate_on_do_with_mutations(recv_block, ex_class, handler_block, false)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // Simple case: no mutations, use closure-based approach
@@ -636,12 +637,12 @@ impl CoreErlangGenerator {
             handler_apply,
         );
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var.clone()), receiver_code),
             form::let_prefix(leaf::var(ex_class_term.clone()), ex_class_code),
             form::let_prefix(leaf::var(handler_var), handler_code),
             catch_boundary
-        ])
+        ]))
     }
 
     /// The `on:do:` class filter. A literal class is passed by name

@@ -301,13 +301,16 @@ impl CoreErlangGenerator {
         // One walk for both, so a literal-block `ifFalse:ifTrue:` the
         // conditional lowering declines reaches the later handlers and the
         // Character dispatch under the selector as written (BT-4991).
-        Ok(Some(self.dispatch_send_through_handlers(
-            receiver,
-            selector,
-            arguments,
-            Some("character_typed"),
-            Self::generate_character_typed_dispatch,
-        )?))
+        Ok(Some(
+            self.dispatch_send_through_handlers(
+                receiver,
+                selector,
+                arguments,
+                Some("character_typed"),
+                Self::generate_character_typed_dispatch,
+            )?
+            .into_value("typed re-dispatch")?,
+        ))
     }
 
     /// Routes a non-binary message to the Character module's

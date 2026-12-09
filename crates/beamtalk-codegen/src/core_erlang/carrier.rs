@@ -11,6 +11,10 @@
 //! * [`ThreadedCarrier`] is that tuple *expression*. Only the construct
 //!   builders make one, so a builder's signature says it answers a carrier
 //!   and not a plain value `Document`.
+//! * [`Lowered`] is what lowering one expression answers: a plain value or a
+//!   carrier. `generate_expression` accepts only a value and errors on a
+//!   carrier; `generate_carrier_expression` is the entry for a position that
+//!   unpacks one.
 //! * [`CarrierRef`] is that tuple once bound to a variable. Read a carrier's
 //!   slots through it (`element(1, …)`, `element(2, …)`, …) rather than
 //!   spelling a raw `element(N, leaf::var(..))`. The conversion covers the
@@ -81,5 +85,56 @@ impl CarrierRef {
     /// `element(index, T)` for a family slot past the value (ADR 0122).
     pub(in crate::core_erlang) fn family_slot(&self, index: usize) -> Document<'static> {
         self.slot(index)
+    }
+}
+
+/// What lowering one expression produced: a plain value, or a threading
+/// construct's carrier tuple. `generate_expression` accepts only a value;
+/// a caller that expects a carrier asks `generate_carrier_expression`.
+#[must_use = "a Lowered carrier carries state; unpack it with `CarrierRef`"]
+#[derive(Debug, Clone)]
+pub(in crate::core_erlang) enum Lowered {
+    Value(Document<'static>),
+    Carrier(ThreadedCarrier),
+}
+
+impl From<Document<'static>> for Lowered {
+    fn from(doc: Document<'static>) -> Self {
+        Self::Value(doc)
+    }
+}
+
+impl From<ThreadedCarrier> for Lowered {
+    fn from(carrier: ThreadedCarrier) -> Self {
+        Self::Carrier(carrier)
+    }
+}
+
+impl Lowered {
+    /// The value, or an internal error when a construct answered a carrier at
+    /// a position that reads a value (the state it carries would be dropped).
+    pub(in crate::core_erlang) fn into_value(
+        self,
+        what: &str,
+    ) -> super::error::Result<Document<'static>> {
+        match self {
+            Self::Value(doc) => Ok(doc),
+            Self::Carrier(_) => Err(super::error::CodeGenError::Internal(format!(
+                "{what}: a state-threading construct answered a carrier where a value is read {}", std::backtrace::Backtrace::force_capture().to_string().lines().filter(|l| l.contains("at ./src")).take(3).collect::<Vec<_>>().join(" | ")
+            ))),
+        }
+    }
+
+    /// The carrier, or an internal error when the construct answered a plain value.
+    pub(in crate::core_erlang) fn into_carrier(
+        self,
+        what: &str,
+    ) -> super::error::Result<ThreadedCarrier> {
+        match self {
+            Self::Carrier(carrier) => Ok(carrier),
+            Self::Value(_) => Err(super::error::CodeGenError::Internal(format!(
+                "{what}: expected a state-threading carrier, got a plain value"
+            ))),
+        }
     }
 }

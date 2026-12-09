@@ -12,7 +12,7 @@
 use super::super::intrinsics::validate_block_arity_exact;
 use super::super::{CoreErlangGenerator, Result};
 use super::list_ops::fold_driver::DoSource;
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -26,7 +26,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
@@ -38,11 +38,12 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_dict_do_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // No mutations: delegate to runtime helper
-        Ok(Document::Nil)
+        Ok(Lowered::Value(Document::Nil))
     }
 
     /// Generates stateful `dictionary do:` using `lists:foldl` over `maps:values`.
@@ -64,7 +65,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Expression,
         selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             2,
@@ -79,11 +80,12 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_dict_do_with_key_mutations(receiver, body_block, selector)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // No mutations: delegate to runtime helper
-        Ok(Document::Nil)
+        Ok(Lowered::Value(Document::Nil))
     }
 
     /// Generates stateful `dictionary doWithKey:` using `lists:foldl` over the

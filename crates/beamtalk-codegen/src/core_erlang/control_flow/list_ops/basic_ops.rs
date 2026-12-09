@@ -8,7 +8,7 @@ use super::super::super::{CoreErlangGenerator, Result};
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use super::fold_driver::{FoldHead, FoldOp};
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -24,7 +24,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 1-arg)
         validate_block_arity_exact(
             body,
@@ -38,11 +38,13 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_do_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // Simple case: no mutations, use standard lists:foreach
         self.generate_simple_list_op(receiver, body, "foreach")
+            .map(Lowered::Value)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -229,7 +231,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 1-arg)
         validate_block_arity_exact(
             body,
@@ -243,11 +245,13 @@ impl CoreErlangGenerator {
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
             return self
                 .generate_list_collect_with_mutations(receiver, body_block)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // Simple case: no mutations, use standard lists:map
         self.generate_simple_list_op(receiver, body, "map")
+            .map(Lowered::Value)
     }
 
     /// Generates stateful `collect:` using `lists:foldl` with state threading.

@@ -14,8 +14,7 @@ use super::super::{CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm, ExceptionOuterState};
-use crate::core_erlang::carrier::CarrierRef;
-use crate::core_erlang::carrier::ThreadedCarrier;
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -31,7 +30,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         cleanup: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         Self::validate_ensure_cleanup(cleanup)?;
 
         if self.exception_construct_inlines(receiver, cleanup)
@@ -42,7 +41,8 @@ impl CoreErlangGenerator {
         {
             return self
                 .generate_ensure_with_mutations(recv_block, cleanup_block, false)
-                .map(ThreadedCarrier::into_doc);
+                .map(ThreadedCarrier::into_doc)
+                .map(Lowered::Value);
         }
 
         // Simple case: no mutations
@@ -109,7 +109,7 @@ impl CoreErlangGenerator {
             receiver.span(),
         );
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var.clone()), receiver_code),
             form::let_prefix(leaf::var(cleanup_var.clone()), cleanup_code),
             // Not `form::try_of_catch`: `of R` is the bare spelling (not
@@ -134,7 +134,7 @@ impl CoreErlangGenerator {
             leaf::var(result_var),
             " ",
             catch,
-        ])
+        ]))
     }
 
     /// The success path of `ensure:`'s `try ... of`: the cleanup runs after the

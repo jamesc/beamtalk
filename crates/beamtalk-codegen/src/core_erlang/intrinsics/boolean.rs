@@ -10,9 +10,10 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use super::{
-    Block, CodeGenContext, CoreErlangGenerator, Document, Expression, MessageSelector, PureArm,
+    Block, CodeGenContext, CoreErlangGenerator, Expression, MessageSelector, PureArm,
     PureBooleanShape, Result, SoloAnswer, SoloBoolean, WellKnownSelector,
 };
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
@@ -22,7 +23,7 @@ impl CoreErlangGenerator {
     /// Handles `ifTrue:`, `ifFalse:`, and `ifTrue:ifFalse:` in actor context when at
     /// least one block argument contains field mutations (`self.slot :=`).
     ///
-    /// - Returns `Ok(Some(doc))` generating `{Result, NewState}` tuple when mutations detected
+    /// - Returns `Ok(Some(doc.into()))` generating `{Result, NewState}` tuple when mutations detected
     /// - Returns `Ok(None)` otherwise (fall through to `beamtalk_message_dispatch:send`)
     #[allow(
         clippy::too_many_lines,
@@ -33,7 +34,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         use super::super::CodeGenContext;
 
         // BT-4070: pure-inline for literal, non-mutating blocks — BEFORE the
@@ -46,7 +47,7 @@ impl CoreErlangGenerator {
         if let Some(doc) =
             self.try_generate_pure_boolean_conditional(receiver, selector, arguments)?
         {
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
 
         // Only applies in actor context, REPL context, or when inside a loop body
@@ -110,7 +111,7 @@ impl CoreErlangGenerator {
                         self.conditional_scratch(self.current_frame()),
                         false,
                     )?;
-                    return Ok(Some(doc.into_doc()));
+                    return Ok(Some(doc.into_doc().into()));
                 }
             }
         }
@@ -147,7 +148,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc.into_doc()));
+                        return Ok(Some(doc.into_doc().into()));
                     }
                 }
             }
@@ -169,7 +170,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc.into_doc()));
+                        return Ok(Some(doc.into_doc().into()));
                     }
                 }
             }
@@ -194,7 +195,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc.into_doc()));
+                        return Ok(Some(doc.into_doc().into()));
                     }
                 }
             }
@@ -244,7 +245,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         let Some(shape) = self.pure_boolean_shape(receiver, selector, arguments) else {
             return Ok(None);
         };
@@ -263,7 +264,7 @@ impl CoreErlangGenerator {
                 self.generate_if_true_if_false_pure(receiver, true_block, false_block)?
             }
         };
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// The gates of [`Self::try_generate_pure_boolean_conditional`]: the shape

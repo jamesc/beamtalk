@@ -218,13 +218,72 @@ impl CoreErlangGenerator {
         &mut self,
         expr: &Expression,
     ) -> Result<Document<'static>> {
+        self.lower_expression(expr)?
+            .into_value("generate_expression")
+    }
+
+    /// [`Self::generate_expression`] for a position that unpacks a threading
+    /// construct's carrier (BT-5913): errors when `expr` answers a plain value.
+    pub(in crate::core_erlang) fn generate_carrier_expression(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<carrier::ThreadedCarrier> {
+        self.lower_expression(expr)?
+            .into_carrier("generate_carrier_expression")
+    }
+
+    /// Lowers an expression to a value or, for a threading construct, its
+    /// carrier. The only entry that can answer a carrier.
+    pub(in crate::core_erlang) fn lower_expression(
+        &mut self,
+        expr: &Expression,
+    ) -> Result<carrier::Lowered> {
         // BT-4366: the innermost expression being lowered names the line of
         // the call nodes it nests inside a `let`/`case` (see
         // `current_send_span`); a `MessageSend` sets its own below.
         let outer_span = self.current_send_span.replace(expr.span());
-        let result = self.generate_expression_inner(expr);
+        let result = self.lower_expression_inner(expr);
         self.current_send_span = outer_span;
         result
+    }
+
+    fn lower_expression_inner(&mut self, expr: &Expression) -> Result<carrier::Lowered> {
+        if let Some(doc) = self.take_precompiled_subexpr(expr) {
+            return Ok(doc.into());
+        }
+        match expr {
+            Expression::Parenthesized { expression, .. } => self.lower_expression(expression),
+            Expression::MessageSend {
+                receiver,
+                selector,
+                arguments,
+                span,
+                is_cast,
+                ..
+            } => {
+                let repl_try_do = if *is_cast {
+                    None
+                } else {
+                    self.repl_try_do_tier2_send(expr)?
+                };
+                let lowered = if let Some(doc) = repl_try_do {
+                    doc.into()
+                } else if *is_cast {
+                    self.generate_cast_send(receiver, selector, arguments)?
+                        .into()
+                } else {
+                    self.lower_message_send(receiver, selector, arguments)?
+                };
+                Ok(match lowered {
+                    carrier::Lowered::Value(doc) => self.annotate_send_with_line(doc, *span).into(),
+                    carrier::Lowered::Carrier(c) => carrier::ThreadedCarrier::new(
+                        self.annotate_send_with_line(c.into_doc(), *span),
+                    )
+                    .into(),
+                })
+            }
+            _ => self.generate_expression_inner(expr).map(Into::into),
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -258,30 +317,9 @@ impl CoreErlangGenerator {
                 })
             }
             Expression::Block(block) => self.generate_block(block),
-            Expression::MessageSend {
-                receiver,
-                selector,
-                arguments,
-                span,
-                is_cast,
-                ..
-            } => {
-                // ADR 0131 §5 (Phase 4): `Result tryDo: [...]` writing a REPL
-                // binding compiles to its `{Value, Bindings}` construct tuple.
-                let repl_try_do = if *is_cast {
-                    None
-                } else {
-                    self.repl_try_do_tier2_send(expr)?
-                };
-                let doc = if let Some(doc) = repl_try_do {
-                    doc
-                } else if *is_cast {
-                    self.generate_cast_send(receiver, selector, arguments)?
-                } else {
-                    self.generate_message_send(receiver, selector, arguments)?
-                };
-                Ok(self.annotate_send_with_line(doc, *span))
-            }
+            Expression::MessageSend { .. } => self
+                .lower_expression_inner(expr)?
+                .into_value("message send"),
             Expression::Assignment { target, value, .. } => {
                 // Tier 2 only ever supported captured-local mutations, not
                 // field writes — a stored block with `self.field :=` is rejected by
