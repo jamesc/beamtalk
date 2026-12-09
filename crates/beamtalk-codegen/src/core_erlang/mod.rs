@@ -282,7 +282,6 @@ impl CoreErlangGenerator {
                     .into(),
                 })
             }
-            Expression::Match { value, arms, .. } => self.generate_match(value, arms),
             _ => self.generate_expression_inner(expr).map(Into::into),
         }
     }
@@ -512,10 +511,13 @@ impl CoreErlangGenerator {
                 span,
                 ..
             } => self.generate_primitive(name, *is_quoted, *span),
-            Expression::Match { .. } => Err(CodeGenError::Internal(
-                "a match: is lowered by lower_expression, not generate_expression_inner"
-                    .to_string(),
-            )),
+            // BT-5960 (BT-5922 slice 3): the generic expression path still
+            // answers a `match:` in whichever shape it has (`into_doc`), as the
+            // destructuring-assignment RHS needs; the typed answer is
+            // `generate_match`'s `Lowered`, which the producers read.
+            Expression::Match { value, arms, .. } => self
+                .generate_match(value, arms)
+                .map(carrier::Lowered::into_doc),
             Expression::StringInterpolation { segments, .. } => {
                 self.generate_string_interpolation(segments)
             }
