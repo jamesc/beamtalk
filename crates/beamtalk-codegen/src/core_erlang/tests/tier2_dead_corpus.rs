@@ -309,7 +309,8 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
     let mut unrun: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     let mut internal: Vec<String> = Vec::new();
     let mut rejected: Vec<String> = Vec::new();
-    let mut guard_rejected = 0;
+    let mut codegen_rejected: std::collections::BTreeMap<&str, usize> =
+        std::collections::BTreeMap::new();
     let mut compiled_by: std::collections::BTreeMap<&str, usize> =
         std::collections::BTreeMap::new();
     let mut accepted_local: std::collections::BTreeMap<&str, usize> =
@@ -365,7 +366,7 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
                             // only writes a local is never one, outside the holders
                             // whose guard codegen cannot lower.
                             if CODEGEN_REJECTED_HOLDERS.contains(holder_label) {
-                                guard_rejected += 1;
+                                *codegen_rejected.entry(*holder_label).or_insert(0) += 1;
                             }
                             if *write_label == "local"
                                 && !CODEGEN_REJECTED_HOLDERS.contains(holder_label)
@@ -425,11 +426,11 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
         "a source that only writes a local was rejected by codegen:\n{}",
         rejected.join("\n---\n")
     );
-    assert!(
-        guard_rejected > 0,
-        "no source of a codegen-rejected holder reached codegen: the holder tests nothing"
-    );
     for holder in CODEGEN_REJECTED_HOLDERS {
+        assert!(
+            codegen_rejected.contains_key(holder),
+            "no source of `{holder}` reached codegen: the holder tests nothing"
+        );
         assert!(
             !compiled_by.contains_key(holder) && !unrun.contains_key(holder),
             "`{holder}` is rejected by codegen but compiled: {compiled_by:?} {unrun:?}"

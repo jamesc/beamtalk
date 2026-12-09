@@ -156,7 +156,7 @@ impl CoreErlangGenerator {
         self.with_actor_closure(block.span, |this| this.generate_block_fun(block))
     }
 
-    /// The `fun` of [`Self::generate_block`], selecting Tier 1 or Tier 2.
+    /// The `fun` of [`Self::generate_block`], a plain `fun` or the unrun closure of a writing block.
     fn generate_block_fun(&mut self, block: &Block) -> Result<Document<'static>> {
         use crate::core_erlang::block_analysis::analyze_block;
         let analysis = analyze_block(block);
@@ -175,7 +175,7 @@ impl CoreErlangGenerator {
             return Ok(self.generate_unrun_writing_block(block));
         }
 
-        // Pure block: plain fun (no mutations to thread via Tier 2)
+        // Pure block: plain fun (no captured mutations)
         //
         // `with_closed_fun_scope` saves and restores `state_version` (BT-3737
         // made this the one shared discipline for every closed `fun`). A pure
@@ -269,24 +269,18 @@ impl CoreErlangGenerator {
     ) -> Result<()> {
         // `self.field :=` inside a block that reaches this generic
         // fallback can't correctly thread state — see `validate_stored_closure`
-        // for why. Lifting this once stored/opaque blocks get proper Tier 2
-        // support is tracked separately. Checked (by `generate_block_fun`) *before* the
-        // captured-local-mutation promotion below: a block with both a field
-        // write and a captured-local mutation (e.g. `[:x | outerCount :=
-        // outerCount + x. self.total := self.total + outerCount]`) would
-        // otherwise be routed to Tier 2 for the local mutation alone, which
-        // fixes nothing — `generate_block_value_call` and friends still call
-        // the resulting 2-arity stateful fun with only its declared params
-        // (no `StateAcc` argument), producing a `badarity` crash at runtime
-        // instead of the erlc-time failure this check exists to catch.
+        // for why. Checked (by `generate_block_fun`) *before* the
+        // captured-local-mutation lowering: a block with both a field write and
+        // a captured-local mutation (e.g. `[:x | outerCount := outerCount + x.
+        // self.total := self.total + outerCount]`) must report the field write,
+        // which has no lowering as a closure.
         // Location is a lazy thunk: format!/span_to_line only run on the
         // (rare) error path, not on every block that reaches this line.
         //
         // Guarded on field_writes specifically (not a bare call to
         // validate_stored_closure) so a block with *only* captured-local
-        // mutations — the legitimate Tier 2 case handled below — doesn't
-        // spuriously trip validate_stored_closure's separate local-mutation
-        // branch, which only applies to blocks that never reach Tier 2 at all.
+        // mutations, which lowers as the unrun closure, doesn't spuriously trip
+        // validate_stored_closure's separate local-mutation branch.
         //
         // Not in a class method, where `self.x :=` is a compile error (a class
         // has no slots, ADR 0153), so there is no field write to thread.
@@ -309,8 +303,8 @@ impl CoreErlangGenerator {
     /// Generates a block literal handed to an Erlang call site (an FFI
     /// argument, or the callable of `lists:foreach/map/filter`).
     ///
-    /// Erlang calls the block as a plain fun and cannot carry the Tier 2
-    /// `StateAcc` protocol back, so only a Tier 1 block may cross. A block
+    /// Erlang calls the block as a plain fun and cannot thread a captured
+    /// local back, so only a block that writes none may cross. A block
     /// literal that writes a captured local is rejected at compile time by
     /// semantic analysis (ADR 0133 `Escape::Ffi`, BT-3917) and the list ops
     /// route a mutating block down their `_with_mutations` path first, so a
@@ -531,8 +525,8 @@ impl CoreErlangGenerator {
             return Ok(Document::Nil);
         };
 
-        // Stored blocks with mutations are supported via Tier 2.
-        // generate_block() handles stateful emission; no validation needed here.
+        // A stored block that writes a captured local is rejected by semantic
+        // analysis (ADR 0133 `Escape::Stored`); nothing to validate here.
 
         let var_name = &id.name;
         // Determine the Core Erlang variable name:
