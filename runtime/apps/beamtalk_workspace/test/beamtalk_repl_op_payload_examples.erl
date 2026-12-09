@@ -90,6 +90,9 @@ examples() ->
             {encode_error, <<"Error: boom">>, <<"out\n">>, [Warning], #{
                 <<"line">> => 3, <<"hint">> => <<"check the receiver">>, <<"frames">> => Frames
             }}},
+        %% BT-5928: an interrupt that arrives after the install committed.
+        {<<"eval/interrupted_edit_landed_error">>, <<"eval">>,
+            {error, beamtalk_repl_shell:interrupted_error(true)}},
         {<<"get-traces/error">>, <<"get-traces">>, {error, ClassNotFound}},
         %% BT-5802: an error reply names its kind, which is how MCP and the LSP
         %% tell an absent selector (their `ifAbsent` fallback) from a refusal.

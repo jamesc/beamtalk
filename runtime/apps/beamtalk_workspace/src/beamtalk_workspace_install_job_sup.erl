@@ -32,6 +32,8 @@ start_job(Job) ->
 
 -spec init([]) -> {ok, {supervisor:sup_flags(), [supervisor:child_spec()]}}.
 init([]) ->
+    %% The commit rows of running jobs (`beamtalk_workspace_install_job`).
+    _ = ets:new(beamtalk_install_job_commits, [named_table, public, set]),
     %% The journal outlives this supervisor: its heir is the workspace
     %% supervisor (ADR 0157, A1b).
     ok = beamtalk_workspace_install_journal:ensure_table(parent_pid()),

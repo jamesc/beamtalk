@@ -49,6 +49,15 @@ acquisition included, run in a job started by
   (activation, source store, ChangeLog), one that died before it is
   discarded. The journal format and the rule live in that module.
 
+**Interrupt after commit (BT-5928, ADR 0157 owner decision 1(b)).** A job
+claims its commit with `claim_commit/0` immediately before `code:load_binary/3`.
+`interrupt/1` is what the shell asks about the interrupted worker before it
+kills it: a job that has not claimed is cancelled (it raises at its claim, so
+nothing is installed), one that has claimed is past the point of no return and
+the answer is `committed`, so the interrupt reply can say the edit landed
+anyway. The claim and the cancel are one atomic ETS replace, so exactly one wins.
+Only a job started under the supervisor is tracked.
+
 A caller that already holds class locks (a nested edit inside a job, or a
 test holding a lock), holds a shared lock (`with_free/3`), or runs in a job
 already, runs the region inline: the lock module keys re-entry and its
@@ -68,13 +77,19 @@ not running but the lock server is, the job is started unsupervised.
     with_discovered_payload/2,
     run/1,
     in_job/0,
-    context_keys/0
+    context_keys/0,
+    claim_commit/0,
+    interrupt/1
 ]).
 -export([start_link/1, wrapper_main/1, job_main/1]).
 
 -export_type([job/0]).
 
 -define(IN_JOB_KEY, '$beamtalk_install_job').
+-define(CALLER_KEY, '$beamtalk_install_job_caller').
+%% One row per running job, keyed by its caller: `{Caller, Job, pending |
+%% committed | cancelled}`. Owned by `beamtalk_workspace_install_job_sup`.
+-define(COMMITS, beamtalk_install_job_commits).
 -define(WARNINGS_KEY, '$beamtalk_changelog_warnings').
 -define(DEFAULT_MAX_HEAP_MB, 512).
 -define(DEFAULT_DEADLINE_MS, 300000).
@@ -153,6 +168,66 @@ run(Fun) ->
         false -> run_in_job(Fun)
     end.
 
+-doc """
+Claim the commit of the job the caller runs in: call it immediately before
+`code:load_binary/3`. Answers `ok` outside a job, and for a job that already
+claimed (a module of several classes loads more than once). Raises
+`install_interrupted` when the caller was interrupted before the claim, so the
+install stops with nothing loaded.
+""".
+-spec claim_commit() -> ok.
+claim_commit() ->
+    case in_job() andalso ets:whereis(?COMMITS) =/= undefined of
+        false ->
+            ok;
+        true ->
+            Caller = erlang:get(?CALLER_KEY),
+            Spec = [{{Caller, '$2', pending}, [], [{{{const, Caller}, '$2', committed}}]}],
+            case ets:select_replace(?COMMITS, Spec) of
+                1 -> ok;
+                0 -> claimed_or_cancelled()
+            end
+    end.
+
+-spec claimed_or_cancelled() -> ok.
+claimed_or_cancelled() ->
+    case erlang:get(?CALLER_KEY) of
+        undefined ->
+            ok;
+        Caller ->
+            case ets:lookup(?COMMITS, Caller) of
+                [{Caller, _, cancelled}] -> erlang:error(install_interrupted);
+                _ -> ok
+            end
+    end.
+
+-doc """
+Interrupt the install job `Caller` is waiting on. `cancelled`: the job had not
+claimed its commit and will install nothing. `committed`: it had, so the edit
+lands despite the interrupt. `none`: `Caller` waits on no tracked job.
+""".
+-spec interrupt(pid()) -> cancelled | committed | none.
+interrupt(Caller) ->
+    case ets:whereis(?COMMITS) of
+        undefined ->
+            none;
+        _ ->
+            Spec = [{{Caller, '$2', pending}, [], [{{{const, Caller}, '$2', cancelled}}]}],
+            case ets:select_replace(?COMMITS, Spec) of
+                1 ->
+                    cancelled;
+                0 ->
+                    case ets:lookup(?COMMITS, Caller) of
+                        [{Caller, _Job, committed}] ->
+                            %% The wrapper drops the row once it has replied, so a
+                            %% row that is still here is an edit that has landed.
+                            committed;
+                        _ ->
+                            none
+                    end
+            end
+    end.
+
 %%% Job process
 
 -doc false.
@@ -185,6 +260,8 @@ wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
         end,
     Outcomes = recover_job(JobPid, Job),
     Caller ! forward(Ref, Reply, Outcomes),
+    %% After the reply: an interrupt in between still finds the committed row.
+    untrack_job(Caller, JobPid),
     ok.
 
 -spec forward(reference(), {result, term(), [binary()]} | {died, term()}, [term()]) ->
@@ -221,6 +298,7 @@ recover_job(JobPid, #{context := Context, group_leader := GroupLeader}) ->
 -spec job_main(job()) -> ok.
 job_main(
     #{
+        caller := Caller,
         wrapper := Wrapper,
         ref := Ref,
         fun_ := Fun,
@@ -235,6 +313,8 @@ job_main(
     erlang:group_leader(GroupLeader, self()),
     lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Context),
     erlang:put(?IN_JOB_KEY, true),
+    erlang:put(?CALLER_KEY, Caller),
+    track(Caller),
     ok = start_watchdog(Deadline),
     Result =
         try
@@ -246,6 +326,52 @@ job_main(
     ok.
 
 %%% Internal
+
+%% The caller inserts the row before the job starts, so an `interrupt` that
+%% arrives while the job is still starting already finds it and cancels it.
+-spec track_caller(pid()) -> ok.
+track_caller(Caller) ->
+    case ets:whereis(?COMMITS) of
+        undefined ->
+            ok;
+        _ ->
+            ets:insert(?COMMITS, {Caller, starting, pending}),
+            ok
+    end.
+
+%% The job fills in its own pid, for `interrupt/1`'s liveness check.
+-spec track(pid()) -> ok.
+track(Caller) ->
+    case ets:whereis(?COMMITS) of
+        undefined ->
+            ok;
+        _ ->
+            ets:update_element(?COMMITS, Caller, {2, self()}),
+            ok
+    end.
+
+%% Only this job's row: a newer job of the same caller owns its own. A row a job
+%% left in `starting` (it died before `track/1`) is not touched here, so it can
+%% never be a newer job's: the caller's next job overwrites it.
+-spec untrack_job(pid(), pid()) -> ok.
+untrack_job(Caller, JobPid) ->
+    case ets:whereis(?COMMITS) of
+        undefined ->
+            ok;
+        _ ->
+            ets:match_delete(?COMMITS, {Caller, JobPid, '_'}),
+            ok
+    end.
+
+-spec untrack_caller(pid()) -> ok.
+untrack_caller(Caller) ->
+    case ets:whereis(?COMMITS) of
+        undefined ->
+            ok;
+        _ ->
+            ets:delete(?COMMITS, Caller),
+            ok
+    end.
 
 -spec inline() -> boolean().
 inline() ->
@@ -266,6 +392,7 @@ run_in_job(Fun) ->
         max_heap_mb => env(install_job_max_heap_mb, ?DEFAULT_MAX_HEAP_MB),
         deadline => env_deadline()
     },
+    track_caller(self()),
     Pid = proc_lib:spawn(?MODULE, wrapper_main, [Job]),
     Mon = erlang:monitor(process, Pid),
     receive
@@ -280,6 +407,7 @@ run_in_job(Fun) ->
                 {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
             end;
         {'DOWN', Mon, process, Pid, Reason} ->
+            untrack_caller(self()),
             erlang:error(job_died_error(Reason, []))
     end.
 

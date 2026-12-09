@@ -423,6 +423,13 @@ On a session other shells have **joined** (BT-5768), name the eval to cancel wit
 
 An `interrupt` does not stop an install in progress (BT-5923, ADR 0157). A method save (`Class >> sel => ...`, MCP `save_method`), a file or inline load, a reload, a protocol install and a rename or rewrite run their class-locked section (read of the stored source, compile, load, activate, store, ChangeLog entry) in a job that the eval worker, the shell and the WebSocket handler do not own. Killing the eval worker, the eval heap limit, `cancel-tests` and a closing session cannot stop it part-way: the edit either does not start or it lands whole, so loaded code, stored source and the ChangeLog agree. The cost is that Ctrl-C no longer cuts short a slow compile of such an edit; the job ends at the compiler's 30 s budget, at its own deadline (`install_job_deadline_ms`, five minutes) or at its own memory bound (`install_job_max_heap_mb`, 512 MB), and answers a `load_error` when it does. A job stopped by either bound can leave the class loaded without its source stored; the journal that repairs that is a follow-up (BT-5927).
 
+**An interrupt that arrives after the install committed says so (BT-5928, ADR 0157).** An install job claims its commit immediately before `code:load_binary/3`. When `interrupt` reaches an eval worker that is waiting on an install job:
+
+- *Before the claim* the job is cancelled and installs nothing. The eval answers the plain `interrupted` error (`Interrupted`).
+- *After the claim* the edit lands whole, as above. The eval answers `interrupted` with the error text `Interrupted, but the edit had already been installed and stays in place` and the additive top-level field `"edit_landed": true`. The field is absent from every other reply, including a plain interrupt, so a client that ignores it keeps working; `error_kind` stays `interrupted`. The CLI REPL prints the text as a plain line and MCP returns it as the tool error text, so the user does not take the interrupt for a cancelled edit.
+
+The default ordering is unchanged: `interrupt` still goes over its own connection (an immediate same-connection interrupt is the opt-in W9 of ADR 0157 and is not part of this). The notice covers an install run by the interrupted eval worker itself (a REPL `Class >> sel => ...`); an edit another process runs for the worker, or `load_file`/`load_source` run by the shell, is not tracked against the interrupt and gets the plain reply.
+
 **Response:**
 ```json
 {"id": "msg-015", "value": "ok", "status": ["done"]}

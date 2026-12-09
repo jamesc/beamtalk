@@ -7,6 +7,7 @@
     "completions",
     "core_erlang",
     "docs",
+    "edit_landed",
     "error",
     "error_kind",
     "errors",

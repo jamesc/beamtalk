@@ -2339,6 +2339,10 @@ loader_integration_test_() ->
             end},
             {"a caller killed after the load (before activation, or before the source store) cannot split the install (BT-5923)",
                 {timeout, 120, fun() -> t_kill_mid_install_consistent(Proj) end}},
+            {"an interrupt after the install committed says the edit landed (BT-5928)",
+                {timeout, 120, fun() -> t_interrupt_after_commit_reports_landed(Proj) end}},
+            {"an interrupt before the install committed installs nothing (BT-5928)",
+                {timeout, 120, fun() -> t_interrupt_before_commit_installs_nothing(Proj) end}},
             {"a job killed after the load, at each journal marker, is recovered (BT-5927)",
                 {timeout, 300, fun() -> t_kill_job_mid_install_recovers(Proj) end}},
             {"a job killed during hot reload with live actors is recovered, instances intact (BT-5927)",
@@ -2904,6 +2908,123 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                 after 60000 -> error(install_job_did_not_finish)
                 end
         end
+    after
+        meck:unload(GateModule)
+    end.
+
+%% BT-5928 (ADR 0157 owner decision 1(b)): `interrupt` reaches the shell while an
+%% eval worker waits on an install job. The worker stands in as a shell eval
+%% worker; the shell answers its eval. Parked just after the commit claim
+%% (`landed`: the source store) the edit lands and the reply says so; parked just
+%% before it (`before`: the load-error scrub that precedes the claim) the job is
+%% cancelled and nothing is installed.
+t_interrupt_after_commit_reports_landed(Proj) ->
+    {Err, NameAtom} = interrupt_install(Proj, landed),
+    ?assertMatch(#beamtalk_error{kind = interrupted, details = #{edit_landed := true}}, Err),
+    {beamtalk_string, Msg} = Err#beamtalk_error.message,
+    ?assertNotEqual(nomatch, string:find(Msg, <<"already been installed">>)),
+    ?assert(
+        beamtalk_object_class:has_method_local(
+            beamtalk_class_registry:whereis_class(NameAtom), doubled
+        )
+    ).
+
+t_interrupt_before_commit_installs_nothing(Proj) ->
+    {Err, NameAtom} = interrupt_install(Proj, before),
+    ?assertMatch(
+        #beamtalk_error{kind = interrupted, message = {beamtalk_string, <<"Interrupted">>}}, Err
+    ),
+    ?assertEqual(#{}, Err#beamtalk_error.details),
+    ?assertNot(
+        beamtalk_object_class:has_method_local(
+            beamtalk_class_registry:whereis_class(NameAtom), doubled
+        )
+    ).
+
+interrupt_install(Proj, Point) ->
+    Name = "IntrCommit" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    NameAtom = list_to_atom(Name),
+    Path = write_bt(
+        Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    MethodInfo = #{
+        class_name => NameBin,
+        selector => <<"doubled">>,
+        method_source => <<"doubled => self.v * 2">>
+    },
+    Test = self(),
+    Armed = atomics:new(1, []),
+    Park = fun() ->
+        case atomics:compare_exchange(Armed, 1, 0, 1) of
+            ok ->
+                Test ! {parked, self()},
+                receive
+                    release -> ok
+                end;
+            _ ->
+                ok
+        end
+    end,
+    {GateModule, GateFun} =
+        case Point of
+            landed -> {beamtalk_workspace_meta, set_class_source};
+            before -> {beamtalk_runtime_api, clear_pending_load_errors_by_names}
+        end,
+    ok = meck:new(GateModule, [passthrough]),
+    try
+        case Point of
+            landed ->
+                ok = meck:expect(GateModule, GateFun, fun
+                    (Key, Src) when Key =:= NameBin ->
+                        Park(),
+                        meck:passthrough([Key, Src]);
+                    (Key, Src) ->
+                        meck:passthrough([Key, Src])
+                end);
+            before ->
+                ok = meck:expect(GateModule, GateFun, fun(Names) ->
+                    case lists:member(NameAtom, Names) of
+                        true -> Park();
+                        false -> ok
+                    end,
+                    meck:passthrough([Names])
+                end)
+        end,
+        Worker = spawn(fun() ->
+            _ = beamtalk_repl_loader:reload_method_definition(
+                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            ),
+            receive
+                done -> ok
+            end
+        end),
+        Job =
+            receive
+                {parked, J} -> J
+            after 60000 -> error(install_did_not_park)
+            end,
+        ?assertNotEqual(Worker, Job),
+        {ok, Shell} = beamtalk_repl_shell:start_link(list_to_binary("intr-" ++ Name)),
+        sys:replace_state(Shell, fun({SId, St, undefined}) ->
+            {SId, St, {Worker, make_ref(), {async, Test}}}
+        end),
+        ok = beamtalk_repl_shell:interrupt(Shell),
+        Err =
+            receive
+                {eval_error, E, _, _} -> E
+            after 5000 -> error(no_interrupt_reply)
+            end,
+        JobMon = erlang:monitor(process, Job),
+        Job ! release,
+        receive
+            {'DOWN', JobMon, process, Job, _} -> ok
+        after 60000 -> error(install_job_did_not_finish)
+        end,
+        beamtalk_repl_shell:stop(Shell),
+        {Err, NameAtom}
     after
         meck:unload(GateModule)
     end.
