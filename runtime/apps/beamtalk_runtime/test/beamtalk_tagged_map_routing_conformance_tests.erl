@@ -228,7 +228,14 @@ reserved_tuples_are_not_tuples() ->
             Tag = binary_to_atom(TagBin, utf8),
             Sample = reserved_sample(Tag),
             ?assertEqual(Size, tuple_size(Sample)),
-            ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
+            %% BT-5909: a future handle is an FFI-only value with no class; the
+            %% runtime no longer awaits it to find one, so `class_of/1` sees a
+            %% plain 2-tuple. The tag stays reserved so the compiler's guards
+            %% and `isKindOf:` still keep it out of the lowered Tuple tests.
+            case Tag of
+                beamtalk_future -> ok;
+                _ -> ?assertNotEqual('Tuple', beamtalk_primitive:class_of(Sample), TagBin)
+            end
         end,
         Tags
     ).
@@ -356,9 +363,8 @@ guard_disagreements(Rows) ->
 %% Every routed sample, plus values the fixture has no row for: empty
 %% containers, every reserved tuple head, a class object.
 agreement_samples() ->
-    %% A future is awaited before `isKindOf:` runs (the send answers for its
-    %% value) and `plain_value/1` keeps it out of the lowered test, so it is no
-    %% sample here.
+    %% A future handle is FFI-only (BT-5909) and `plain_value/1` keeps it out of
+    %% the lowered test, so it is no sample here.
     Reserved = [
         reserved_sample(binary_to_atom(T, utf8))
      || #{<<"tag">> := T} <- reserved_tuples(), T =/= <<"beamtalk_future">>

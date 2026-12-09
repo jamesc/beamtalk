@@ -40,7 +40,7 @@
   ],
   "reserved_tuple_tags": [
     {"tag": "beamtalk_string", "size": 2, "sample": "{beamtalk_string, <<\"s\">>}", "denotes": "a String"},
-    {"tag": "beamtalk_future", "size": 2, "sample": null, "denotes": "a future, awaited before dispatch"},
+    {"tag": "beamtalk_future", "size": 2, "sample": null, "denotes": "an FFI-only future handle (BT-5909); no dispatcher awaits it"},
     {"tag": "beamtalk_object", "size": 4, "sample": null, "denotes": "an actor instance or a class object (#beamtalk_object{})"},
     {"tag": "beamtalk_supervisor", "size": 4, "sample": null, "denotes": "a supervisor handle"}
   ],
