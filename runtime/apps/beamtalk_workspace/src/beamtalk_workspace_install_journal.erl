@@ -30,12 +30,16 @@ This module is the one place that knows the journal format and the rule:
 * `recover/1` applies the rule from what is live, not from what was
   intended (see `rule/1`).
 
-Only the method-save path (`beamtalk_repl_loader_methods`) journals so far; the
-other sites that store source after a load share the shape and take the same
-`open/1` once their post-load steps are expressed as a `step()`.
+Every install path the job runs journals through this module (BT-5943): the
+method save (`beamtalk_repl_loader_methods`) drives `open/1`/`mark/2` itself;
+file load, inline class load, protocol load, reload, rewrite, `newClass:at:`
+and `save-class` (`beamtalk_repl_loader_{,reload,rewrite,newclass}`) call
+`install/2`, which runs the same sequence of markers and the same rule for a
+step that carries its own post-load work (`sources`, `track`, `log`).
 """.
 
 -include_lib("kernel/include/logger.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([
     ensure_table/1,
@@ -46,6 +50,8 @@ other sites that store source after a load share the shape and take the same
     recover/1,
     entries/0,
     has_entries/1,
+    note/3,
+    install/2,
     store_sources/1,
     log_change/1
 ]).
@@ -73,14 +79,30 @@ other sites that store source after a load share the shape and take the same
     %% The merged class sources to store: `{ClassKey, Source}`.
     sources := [{binary(), string() | binary()}],
     %% What the ChangeLog entry is written from, and what the signature
-    %% generation is rolled back from.
-    method_info := map(),
+    %% generation is rolled back from (the method-save path).
+    method_info => map(),
+    %% `activate_module/4`'s third and fourth arguments for a module the
+    %% install path loads with them (`beamtalk_repl_loader_support:load_class_binary/5`
+    %% notes the second one before it loads).
+    source_path => string() | undefined,
+    newly_non_leaf => [binary()],
+    %% Other source bookkeeping that follows the store and that recovery must
+    %% repeat (the protocol sources `beamtalk_workspace_meta` tracks).
+    track => fun(() -> ok),
+    %% The ChangeLog entry of a path that is not a method save: `emit` writes
+    %% it, `class` and `kind` find it again (so a job killed between writing it
+    %% and marking `logged` does not write it twice).
+    log => #{
+        emit := fun(() -> beamtalk_repl_loader_changelog_entries:emit_result()),
+        class := binary(),
+        kind := atom()
+    },
     %% ChangeLog entries for the class and selector when the step was opened:
     %% a job killed between writing its entry and marking `logged` must not
     %% have it written twice.
     logged_before => non_neg_integer(),
-    capture := term(),
-    side := instance | class
+    capture => term(),
+    side => instance | class
 }.
 
 -type outcome() ::
@@ -162,6 +184,59 @@ has_entries(Owner) ->
     ets:whereis(?TABLE) =/= undefined andalso
         ets:match_object(?TABLE, {'_', Owner, '_', '_'}, 1) =/= '$end_of_table'.
 
+-doc "Add `Key` to a journaled step (a value only known once the load has started).".
+-spec note(id(), atom(), term()) -> ok.
+note(undefined, _Key, _Value) ->
+    ok;
+note(Id, Key, Value) ->
+    case ets:lookup(?TABLE, Id) of
+        [{Id, Owner, Marker, Step}] ->
+            _ = ets:insert(?TABLE, {Id, Owner, Marker, maps:put(Key, Value, Step)}),
+            ok;
+        [] ->
+            ok
+    end.
+
+-doc """
+Run one install the way every path except the method save runs it: journal
+`Step`, call `Load(Journal)` (which loads the module and answers `{ok,
+NewlyNonLeafSuperclasses}` or `{error, Reason}`), activate, store the step's
+sources, write its ChangeLog entry, and mark each point as it is reached.
+`Load` is given the journal id so a load that learns something recovery needs
+(`note/3`) before the module is live can record it.
+
+Answers `{ok, Warnings}`, `{load_error, Reason}` (nothing took effect) or
+`{activation_failed, {error, Reason}}` (the module is live but its activation
+failed: no store and no ChangeLog entry, as `rule/2` does for a recovered one).
+""".
+-spec install(step(), fun((id()) -> {ok, [binary()]} | {error, term()})) ->
+    {ok, [binary()]} | {load_error, term()} | {activation_failed, {error, term()}}.
+install(Step0, Load) ->
+    Journal = open(Step0),
+    try
+        case Load(Journal) of
+            {ok, NewlyNonLeaf} ->
+                Step = maps:put(newly_non_leaf, NewlyNonLeaf, Step0),
+                ?MODULE:mark(Journal, loaded),
+                ?MODULE:mark(Journal, activating),
+                case activate(Step) of
+                    ok ->
+                        ?MODULE:mark(Journal, activated),
+                        ok = store_sources(Step),
+                        ?MODULE:mark(Journal, stored),
+                        Warnings = log_change(Step),
+                        ?MODULE:mark(Journal, logged),
+                        {ok, Warnings};
+                    {error, _} = ActivateError ->
+                        {activation_failed, ActivateError}
+                end;
+            {error, Reason} ->
+                {load_error, Reason}
+        end
+    after
+        close(Journal)
+    end.
+
 -doc """
 Apply the recovery rule to every entry the (now dead) `Owner` job left, oldest
 marker last, and drop them. Never raises: a failing recovery is logged and
@@ -182,11 +257,15 @@ Store the step's merged class sources. The forward path and recovery both call
 this, so the two cannot disagree on what "stored" means.
 """.
 -spec store_sources(step()) -> ok.
-store_sources(#{sources := Sources}) ->
+store_sources(#{sources := Sources} = Step) ->
     lists:foreach(
         fun({Key, Source}) -> beamtalk_repl_loader_support:store_class_source(Key, Source) end,
         Sources
-    ).
+    ),
+    case Step of
+        #{track := Track} -> Track();
+        _ -> ok
+    end.
 
 -doc """
 Write the step's ChangeLog entry (best effort, as in the forward path). Returns
@@ -196,7 +275,11 @@ the reply warnings for an entry that was not recorded.
 log_change(#{method_info := MethodInfo}) ->
     beamtalk_repl_loader_methods:changelog_warnings(
         beamtalk_repl_loader_changelog_entries:emit_change_entry(MethodInfo)
-    ).
+    );
+log_change(#{log := #{emit := Emit}}) ->
+    beamtalk_repl_loader_methods:changelog_warnings(Emit());
+log_change(_Step) ->
+    [].
 
 %%% The recovery rule
 
@@ -262,10 +345,10 @@ rule(journaled, #{module := Module, md5 := Md5} = Step) ->
         Md5 -> rule(loaded, Step);
         _ -> discard(Step)
     end;
-rule(Marker, #{module := Module, classes := Classes} = Step) when
+rule(Marker, #{module := Module} = Step) when
     Marker =:= loaded; Marker =:= activating
 ->
-    case beamtalk_repl_loader_activate:activate_module(Module, Classes) of
+    case activate(Step) of
         ok ->
             rule(activated, Step);
         {error, Reason} ->
@@ -279,8 +362,8 @@ rule(Marker, #{module := Module, classes := Classes} = Step) when
 rule(activated, Step) ->
     ok = store_sources(Step),
     rule(stored, Step);
-rule(stored, #{method_info := MethodInfo, logged_before := Before} = Step) ->
-    case logged_count(MethodInfo) > Before of
+rule(stored, #{logged_before := Before} = Step) ->
+    case logged_count(Step) > Before of
         %% The job died between writing the entry and marking it.
         true -> rolled_forward;
         false -> log_recovered(Step)
@@ -289,6 +372,17 @@ rule(stored, Step) ->
     log_recovered(Step);
 rule(logged, _Step) ->
     rolled_forward.
+
+%% `activate_module/4` as the install path called it: the one place that knows
+%% the arguments, so the forward path and recovery cannot differ.
+-spec activate(step()) -> ok | {error, #beamtalk_error{}}.
+activate(#{module := Module, classes := Classes} = Step) ->
+    beamtalk_repl_loader_activate:activate_module(
+        Module,
+        Classes,
+        maps:get(source_path, Step, undefined),
+        maps:get(newly_non_leaf, Step, [])
+    ).
 
 -spec log_recovered(step()) -> outcome().
 log_recovered(Step) ->
@@ -328,18 +422,29 @@ with_md5(Step) ->
     Step.
 
 -spec with_logged_before(step()) -> step().
-with_logged_before(#{method_info := MethodInfo} = Step) ->
-    maps:put(logged_before, logged_count(MethodInfo), Step).
+with_logged_before(Step) ->
+    maps:put(logged_before, logged_count(Step), Step).
 
--spec logged_count(map()) -> non_neg_integer().
-logged_count(#{class_name := ClassNameBin, selector := SelectorBin}) ->
-    try
-        length([
-            E
-         || E <- beamtalk_workspace_changelog:active_entries(),
-            beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin,
+%% The step's ChangeLog entries already written: by class and selector for a
+%% method save, by class and kind for the other paths.
+-spec logged_count(step()) -> non_neg_integer().
+logged_count(#{method_info := #{class_name := ClassNameBin, selector := SelectorBin}}) ->
+    count_entries(fun(E) ->
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin andalso
             beamtalk_workspace_changelog:entry_selector(E) =:= SelectorBin
-        ])
+    end);
+logged_count(#{log := #{class := ClassNameBin, kind := Kind}}) ->
+    count_entries(fun(E) ->
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassNameBin andalso
+            beamtalk_workspace_changelog:entry_kind(E) =:= Kind
+    end);
+logged_count(_Step) ->
+    0.
+
+-spec count_entries(fun((term()) -> boolean())) -> non_neg_integer().
+count_entries(Match) ->
+    try
+        length([E || E <- beamtalk_workspace_changelog:active_entries(), Match(E)])
     catch
         _:_ -> 0
     end.
