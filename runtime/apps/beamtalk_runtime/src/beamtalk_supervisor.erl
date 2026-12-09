@@ -1472,7 +1472,8 @@ dynamicChildren(Self) ->
 Return the running child object for the given class, or nil.
 
 Called from `which: aClass` on Supervisor instances.
-ClassArg is a class object {beamtalk_object, 'ClassName class', Module, ClassPid}.
+ClassArg is a class object {'$beamtalk_class', 'ClassName', ClassPid}; its
+module comes from the class row (`beamtalk_class_object:module/1`).
 Matches by child module (position 4 in which_children tuples) rather than child id
 so that custom ids set via `withId:` in SupervisionSpec still resolve correctly.
 

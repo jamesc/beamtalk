@@ -439,8 +439,8 @@ Flush only the Tier 1 ChangeEntries that match `Filter` (ADR 0082 Phase 2).
 
 `Filter` is one of:
 
-  - a Beamtalk class object (a `#beamtalk_object{}` whose class atom ends in
-    `" class"`) — filter by the class's display name
+  - a Beamtalk class object (`{'$beamtalk_class', Name, Pid}`) — filter by the
+    class's name
   - a class name atom (`'Counter'`) or binary (`<<"Counter">>`) — filter by name
   - a selector atom, including `'new-class'` — filter by entry kind/selector
   - a Beamtalk Dictionary `#{ #file => "..." }` (Symbol-keyed) — filter by

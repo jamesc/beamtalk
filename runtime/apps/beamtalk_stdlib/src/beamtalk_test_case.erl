@@ -1522,9 +1522,25 @@ suiteFixture(_Self) ->
 %% Extract the bare class name atom from a class object `{'$beamtalk_class',
 %% Name, Pid}` (ADR 0158 D2): the name is element 2.
 -spec ffi_extract_class_name(beamtalk_class_object:class_object() | term()) -> atom().
-ffi_extract_class_name({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
-    ClassName;
+ffi_extract_class_name({?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassRef) when
+    is_atom(ClassName)
+->
+    %% A class object names its class, but the runner works from the class's
+    %% compiled module: refuse a name that is neither registered nor loadable.
+    Module = resolve_module(ClassName),
+    case
+        beamtalk_class_registry:whereis_class(ClassName) =/= undefined orelse
+            code:is_loaded(Module) =/= false orelse
+            element(1, code:ensure_loaded(Module)) =:= module
+    of
+        true -> ClassName;
+        false -> ffi_unknown_class(ClassRef)
+    end;
 ffi_extract_class_name(ClassRef) ->
+    ffi_unknown_class(ClassRef).
+
+-spec ffi_unknown_class(term()) -> no_return().
+ffi_unknown_class(ClassRef) ->
     Err0 = beamtalk_error:new(does_not_understand, 'TestCase'),
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format("Unknown TestCase class: ~tp", [ClassRef])

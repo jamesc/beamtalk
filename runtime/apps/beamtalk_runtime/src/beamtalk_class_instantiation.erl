@@ -948,7 +948,7 @@ Resolve a class's own compiled module for a class-method self-send
 Codegen calls this from the instantiation intrinsics with a `ClassName` derived
 from `ClassSelf` (closure-captured, correct even inside a block executing in a
 foreign class's process). Deliberately does **not** read `ClassSelf.class_mod`
-(`element(3, ClassSelf)`) — that field is not reliably "the calling class's own
+(a class object carries none since ADR 0158 D2; `element(3)` is its pid) — that field is not reliably "the calling class's own
 module": at the inherited-class-method dispatch site
 (`beamtalk_class_dispatch:apply_class_method_in_context/6`), `ClassSelf` is
 constructed with `class_mod = DefiningModule` (the ancestor whose code is

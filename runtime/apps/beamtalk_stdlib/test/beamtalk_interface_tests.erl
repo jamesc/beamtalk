@@ -248,7 +248,7 @@ live_registry_test_() ->
                 ?assert(is_list(Classes)),
                 ?assert(length(Classes) > 0),
                 lists:foreach(
-                    fun(C) -> ?assertMatch({beamtalk_object, _, _, _}, C) end,
+                    fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, C) end,
                     Classes
                 )
             end},
@@ -269,7 +269,7 @@ live_registry_test_() ->
             end},
             {"classNamed metaclass tag returns a metaclass object", fun() ->
                 ?assertMatch(
-                    {beamtalk_object, 'Metaclass', beamtalk_metaclass_bt, _},
+                    {?BT_METACLASS_OBJECT_TAG, 'Integer', _},
                     beamtalk_interface:classNamed('Integer class')
                 )
             end},
