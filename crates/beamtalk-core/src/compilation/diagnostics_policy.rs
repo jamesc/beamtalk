@@ -460,8 +460,8 @@ pub fn apply_diagnostics_table(
 }
 
 /// Checks the finalizer runs over the assembled diagnostics, before the
-/// default-off drop (see [`finalize_diagnostics`]). Each is a pure function of
-/// the module, so a caller names the ones that apply instead of running them.
+/// default-off drop (see [`finalize_diagnostics`]). The flags name checks the
+/// finalizer runs itself; `extra` carries diagnostics a caller already computed.
 #[derive(Debug, Default)]
 pub struct PreChecks<'a> {
     /// The file's basename without extension, for the file-name/class-name

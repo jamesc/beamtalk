@@ -97,6 +97,8 @@ pub fn compute_diagnostics_with_native_types(
         unresolved_ffi_checked,
         &DiagnosticsTable::new(),
         PreChecks::default(),
+        // Every `@expect` category stays validated on this path, as before.
+        true,
     )
 }
 
@@ -108,13 +110,14 @@ fn finalize_repl_diagnostics(
     unresolved_ffi_checked: bool,
     diagnostics_overrides: &DiagnosticsTable,
     pre_checks: PreChecks<'_>,
+    validate_lint_pass_expects: bool,
 ) -> Vec<Diagnostic> {
     finalize_diagnostics(
         module,
         diagnostics,
         FinalizeOptions {
             overrides: diagnostics_overrides,
-            validate_lint_pass_expects: false,
+            validate_lint_pass_expects,
             unresolved_ffi_checked,
             source: None,
             pre_checks,
@@ -158,6 +161,7 @@ pub fn compute_diagnostics_with_known_vars_and_classes(
         analysis_result.unresolved_ffi_checked,
         diagnostics_overrides,
         PreChecks::default(),
+        false,
     )
 }
 
@@ -191,6 +195,7 @@ pub fn compute_diagnostics_with_known_vars_classes_and_aliases(
         analysis_result.unresolved_ffi_checked,
         diagnostics_overrides,
         PreChecks::default(),
+        false,
     )
 }
 
@@ -263,6 +268,7 @@ pub fn compute_diagnostics_and_analysis(
         unresolved_ffi_checked,
         diagnostics_overrides,
         pre_checks,
+        false,
     );
     (diagnostics, analysis_result)
 }
