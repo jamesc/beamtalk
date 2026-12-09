@@ -27,6 +27,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     is_stdlib_path/1,
     load_binary_scoped/4,
     load_class_binary/4,
+    load_class_binary/5,
     store_class_source/2,
     class_lock_keys/1,
     module_class_keys/1,
@@ -73,9 +74,22 @@ re-check) otherwise.
 -spec load_class_binary(atom(), string(), binary(), [map()]) ->
     {ok, [binary()]} | {error, term()}.
 load_class_binary(ModuleName, LoadPath, Binary, Classes) ->
+    load_class_binary(ModuleName, LoadPath, Binary, Classes, undefined).
+
+-doc """
+`load_class_binary/4` for an install journalled by
+`beamtalk_workspace_install_journal`: the superclasses losing leaf status are
+noted in the journal entry before the load, so recovery activates with the
+same `activate_module/4` argument the forward path would have used.
+""".
+-spec load_class_binary(
+    atom(), string(), binary(), [map()], beamtalk_workspace_install_journal:id()
+) -> {ok, [binary()]} | {error, term()}.
+load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     NewlyNonLeafSuperclasses = beamtalk_repl_loader_recheck:superclasses_losing_leaf_status(
         Classes
     ),
+    beamtalk_workspace_install_journal:note(Journal, newly_non_leaf, NewlyNonLeafSuperclasses),
     case load_binary_scoped(ModuleName, LoadPath, Binary, Classes) of
         {module, ModuleName} -> {ok, NewlyNonLeafSuperclasses};
         {error, Reason} -> {error, Reason}

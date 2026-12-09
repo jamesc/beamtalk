@@ -189,36 +189,42 @@ load_class_module_locked(ClassInfo, Expression, State) ->
     %% bakes the "superclasses_losing_leaf_status/1 before code:load_binary/3"
     %% ordering requirement into one call — see its own doc and
     %% activate_module/4's doc for why.
-    case beamtalk_repl_loader_support:load_class_binary(ClassModName, "", Binary, Classes) of
-        {ok, NewlyNonLeafSuperclasses} ->
-            %% BT-5015: a failed `register_class/0` fails the load.
-            case
-                beamtalk_repl_loader_activate:activate_module(
-                    ClassModName, Classes, undefined, NewlyNonLeafSuperclasses
+    %% ADR 0157 A1b: the load, activation, source store and ChangeLog entry are
+    %% one journaled install (BT-5015: a failed `register_class/0` fails it).
+    {Sources, ClassName} = class_source_entries(Classes, ClassModName, Expression),
+    Step = #{
+        module => ClassModName,
+        classes => Classes,
+        binary => Binary,
+        source_path => undefined,
+        sources => Sources
+    },
+    case
+        beamtalk_workspace_install_journal:install(
+            with_class_def_log(Step, Classes, Expression, PrevSources),
+            fun(Journal) ->
+                beamtalk_repl_loader_support:load_class_binary(
+                    ClassModName, "", Binary, Classes, Journal
                 )
-            of
-                ok ->
-                    NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(
-                        ClassModName, State
-                    ),
-                    {ClassName, NewState2} = store_class_sources(
-                        Classes, ClassModName, Expression, NewState1
-                    ),
-                    %% Log a pending 'class-def' ChangeLog entry for each
-                    %% class in this eval that redefined an already-loaded class (the
-                    %% cockpit `:def` tab's "Compile" action against an *existing*
-                    %% class). Best-effort: a ChangeLog write must never fail or undo
-                    %% the in-memory install, which already succeeded above.
-                    case emit_class_def_entries(Classes, Expression, PrevSources) of
-                        true -> beamtalk_repl_loader_methods:maybe_autoflush(durable);
-                        false -> ok
-                    end,
-                    TrailingInfo = extract_trailing_info(ClassInfo),
-                    {ok, ClassName, TrailingInfo, NewState2};
-                {error, ActivateError} ->
-                    {error, ActivateError, State}
-            end;
-        {error, Reason} ->
+            end
+        )
+    of
+        {ok, _Warnings} ->
+            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ClassModName, State),
+            %% Log a pending 'class-def' ChangeLog entry for each
+            %% class in this eval that redefined an already-loaded class (the
+            %% cockpit `:def` tab's "Compile" action against an *existing*
+            %% class). Best-effort: a ChangeLog write must never fail or undo
+            %% the in-memory install, which already succeeded above.
+            case class_def_log_target(Classes, PrevSources) of
+                none -> ok;
+                _ -> beamtalk_repl_loader_methods:maybe_autoflush(durable)
+            end,
+            TrailingInfo = extract_trailing_info(ClassInfo),
+            {ok, ClassName, TrailingInfo, NewState1};
+        {activation_failed, {error, ActivateError}} ->
+            {error, ActivateError, State};
+        {load_error, Reason} ->
             ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(Classes),
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
@@ -366,27 +372,31 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
         end,
     %% ADR 0105 Phase 2: see load_class_module/3's identical comment.
     beamtalk_repl_loader_recheck:prime_shape_capture(ClassNames),
-    %% ADR 0107 Phase A: see load_class_binary/4's doc.
-    case beamtalk_repl_loader_support:load_class_binary(ModuleName, LoadPath, Binary, ClassNames) of
-        {ok, NewlyNonLeafSuperclasses} ->
-            case
-                beamtalk_repl_loader_activate:activate_module(
-                    ModuleName, ClassNames, SourcePath, NewlyNonLeafSuperclasses
-                )
-            of
-                ok ->
-                    NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(
-                        ModuleName, State
-                    ),
-                    NewState2 = beamtalk_repl_loader_support:track_module_source(
-                        ModuleName, SourcePath, NewState1
-                    ),
-                    store_file_class_sources(ClassNames, Source, NewState2),
-                    {ok, ClassNames, NewState2};
-                {error, ActivateError} ->
-                    {error, ActivateError, State}
-            end;
-        {error, Reason} ->
+    %% ADR 0107 Phase A: see load_class_binary/4's doc. ADR 0157 A1b: the load,
+    %% activation and source store are one journaled install.
+    Step = #{
+        module => ModuleName,
+        classes => ClassNames,
+        binary => Binary,
+        source_path => SourcePath,
+        sources => file_source_entries(ClassNames, Source)
+    },
+    case
+        beamtalk_workspace_install_journal:install(Step, fun(Journal) ->
+            beamtalk_repl_loader_support:load_class_binary(
+                ModuleName, LoadPath, Binary, ClassNames, Journal
+            )
+        end)
+    of
+        {ok, _Warnings} ->
+            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ModuleName, State),
+            NewState2 = beamtalk_repl_loader_support:track_module_source(
+                ModuleName, SourcePath, NewState1
+            ),
+            {ok, ClassNames, NewState2};
+        {activation_failed, {error, ActivateError}} ->
+            {error, ActivateError, State};
+        {load_error, Reason} ->
             ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ClassNames),
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
@@ -422,28 +432,37 @@ load_protocol_module(ProtocolInfo, Path, State) ->
             undefined -> "";
             _ -> Path
         end,
+    %% ADR 0157 A1b: the load and activation are one journaled install (its
+    %% protocol source is tracked before it, by `install_protocol_source/4`).
+    %% activate_module calls register_class/0 which registers the protocol.
+    Step = #{
+        module => ModuleName,
+        classes => ProtocolClassNames,
+        binary => Binary,
+        source_path => Path,
+        sources => []
+    },
     case
-        beamtalk_repl_loader_support:load_binary_scoped(
-            ModuleName, LoadPath, Binary, ProtocolClassNames
-        )
-    of
-        {module, ModuleName} ->
-            %% activate_module calls register_class/0 which registers the protocol
+        beamtalk_workspace_install_journal:install(Step, fun(_Journal) ->
             case
-                beamtalk_repl_loader_activate:activate_module(ModuleName, ProtocolClassNames, Path)
+                beamtalk_repl_loader_support:load_binary_scoped(
+                    ModuleName, LoadPath, Binary, ProtocolClassNames
+                )
             of
-                ok ->
-                    NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(
-                        ModuleName, State
-                    ),
-                    NewState2 = beamtalk_repl_loader_support:track_module_source(
-                        ModuleName, Path, NewState1
-                    ),
-                    {ok, ProtocolClassNames, NewState2};
-                {error, ActivateError} ->
-                    {error, ActivateError, State}
-            end;
-        {error, Reason} ->
+                {module, ModuleName} -> {ok, []};
+                {error, _} = LoadError -> LoadError
+            end
+        end)
+    of
+        {ok, _Warnings} ->
+            NewState1 = beamtalk_repl_loader_support:maybe_add_loaded_module(ModuleName, State),
+            NewState2 = beamtalk_repl_loader_support:track_module_source(
+                ModuleName, Path, NewState1
+            ),
+            {ok, ProtocolClassNames, NewState2};
+        {activation_failed, {error, ActivateError}} ->
+            {error, ActivateError, State};
+        {load_error, Reason} ->
             ClassAtoms = beamtalk_repl_loader_support:class_name_atoms(ProtocolClassNames),
             case beamtalk_runtime_api:drain_pending_load_errors_by_names(ClassAtoms) of
                 [{_ClassName, StructuredError} | _] ->
@@ -453,36 +472,53 @@ load_protocol_module(ProtocolInfo, Path, State) ->
             end
     end.
 
-%% Store class source for later method patching (file load case).
-%% Writes to workspace_meta; State is returned unchanged.
+%% The sources a file load stores for later method patching. The install journal
+%% stores them (`beamtalk_workspace_install_journal:store_sources/1`); recovery
+%% takes the same list.
+-spec file_source_entries([map()], string()) -> [{binary(), string()}].
+file_source_entries(ClassNames, Source) ->
+    [
+        {beamtalk_repl_loader_support:normalize_class_source_key(Name), Source}
+     || #{name := Name} <- ClassNames
+    ].
+
+%% The sources an inline class definition stores for later method patching,
+%% and the class name its reply carries. The install journal stores them
+%% (`beamtalk_workspace_install_journal:store_sources/1`); recovery takes the
+%% same list.
+-spec class_source_entries([map()], atom(), string()) ->
+    {[{binary(), string()}], term()}.
+class_source_entries([], ClassModName, Expression) ->
+    FallbackName = atom_to_binary(ClassModName, utf8),
+    {[{FallbackName, Expression}], FallbackName};
+class_source_entries([#{name := FirstName} | _] = Classes, _ClassModName, Expression) ->
+    {
+        [
+            {beamtalk_repl_loader_support:normalize_class_source_key(Name), Expression}
+         || #{name := Name} <- Classes
+        ],
+        beamtalk_repl_loader_support:normalize_class_source_key(FirstName)
+    }.
+
+-ifdef(TEST).
+%% Test-only: the stores the install journal runs for a file load and an inline
+%% class definition, without an install. Writes to workspace_meta; State is
+%% returned unchanged.
 -spec store_file_class_sources([map()], string(), beamtalk_repl_state:state()) ->
     beamtalk_repl_state:state().
 store_file_class_sources(ClassNames, Source, State) ->
-    lists:foreach(
-        fun(#{name := Name}) ->
-            beamtalk_repl_loader_support:store_class_source(Name, Source)
-        end,
-        ClassNames
-    ),
+    ok = beamtalk_workspace_install_journal:store_sources(#{
+        sources => file_source_entries(ClassNames, Source)
+    }),
     State.
 
-%% Store class source for later method patching (inline class definition case).
-%% Writes to workspace_meta; State is returned unchanged.
 -spec store_class_sources([map()], atom(), string(), beamtalk_repl_state:state()) ->
     {term(), beamtalk_repl_state:state()}.
-store_class_sources([], ClassModName, Expression, State) ->
-    FallbackName = atom_to_binary(ClassModName, utf8),
-    beamtalk_repl_loader_support:store_class_source(FallbackName, Expression),
-    {FallbackName, State};
-store_class_sources(Classes, _ClassModName, Expression, State) ->
-    lists:foreach(
-        fun(#{name := Name}) ->
-            beamtalk_repl_loader_support:store_class_source(Name, Expression)
-        end,
-        Classes
-    ),
-    [#{name := FirstName} | _] = Classes,
-    {beamtalk_repl_loader_support:normalize_class_source_key(FirstName), State}.
+store_class_sources(Classes, ClassModName, Expression, State) ->
+    {Sources, ClassName} = class_source_entries(Classes, ClassModName, Expression),
+    ok = beamtalk_workspace_install_journal:store_sources(#{sources => Sources}),
+    {ClassName, State}.
+-endif.
 
 %%% ----------------------------------------------------------------------------
 %%% Class-redefinition ChangeLog entry (ADR 0082 extension)
@@ -539,19 +575,50 @@ Returns `true` iff at least one entry was appended, so the caller knows
 whether an autoflush pass is worth triggering.
 """.
 -spec emit_class_def_entries([map()], string(), #{binary() => string() | undefined}) -> boolean().
-emit_class_def_entries([#{name := Name}], Expression, PrevSources) ->
-    NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
-    case maps:get(NameBin, PrevSources, undefined) of
-        undefined ->
+emit_class_def_entries(Classes, Expression, PrevSources) ->
+    case class_def_log_target(Classes, PrevSources) of
+        none ->
             false;
-        PrevSource ->
+        {NameBin, PrevSource} ->
             beamtalk_refactor_support:note_changelog_result(
                 ?ENTRIES:emit_class_def_entry(NameBin, Expression, PrevSource)
             ),
             true
+    end.
+
+%% The one class an inline install logs a `'class-def'` entry for and its prior
+%% source, or `none` (see `emit_class_def_entries/3`'s doc for which installs
+%% log nothing). Shared by the entry writer and the journal step.
+-spec class_def_log_target([map()], #{binary() => string() | undefined}) ->
+    none | {binary(), string()}.
+class_def_log_target([#{name := Name}], PrevSources) ->
+    NameBin = beamtalk_repl_loader_support:normalize_class_source_key(Name),
+    case maps:get(NameBin, PrevSources, undefined) of
+        undefined -> none;
+        PrevSource -> {NameBin, PrevSource}
     end;
-emit_class_def_entries(_MultipleOrNoClasses, _Expression, _PrevSources) ->
-    false.
+class_def_log_target(_MultipleOrNoClasses, _PrevSources) ->
+    none.
+
+%% The journal step's ChangeLog entry for an inline class install: the entry
+%% `emit_class_def_entries/3` writes, found again by class and kind.
+-spec with_class_def_log(map(), [map()], string(), #{binary() => string() | undefined}) -> map().
+with_class_def_log(Step, Classes, Expression, PrevSources) ->
+    case class_def_log_target(Classes, PrevSources) of
+        none ->
+            Step;
+        {NameBin, _PrevSource} ->
+            Step#{
+                log => #{
+                    emit => fun() ->
+                        _ = emit_class_def_entries(Classes, Expression, PrevSources),
+                        ok
+                    end,
+                    class => NameBin,
+                    kind => 'class-def'
+                }
+            }
+    end.
 
 %% Extract trailing expression info from a class definition result.
 -spec extract_trailing_info(map()) ->
