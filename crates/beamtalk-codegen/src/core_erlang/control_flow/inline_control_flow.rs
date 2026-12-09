@@ -13,7 +13,6 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::construct_descriptors::Construct;
@@ -578,10 +577,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(t2_tuple)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(t2_tuple).state(),])),
                 span,
             });
             self.push_local_slot_put_from(
@@ -650,10 +646,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(cf_tuple)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(cf_tuple).state(),])),
                 span,
             });
             self.push_local_slot_put_from(

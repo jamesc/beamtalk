@@ -38,7 +38,6 @@ use super::{LocalWrite, ThreadingPlan};
 use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -537,10 +536,9 @@ impl CoreErlangGenerator {
                     condition_stmts.push(ThreadedStmt::Bind {
                         target: target.clone(),
                         source: seed,
-                        op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                            3,
-                            leaf::var(pair.clone())
-                        )])),
+                        op: BindOp::Direct(ValueRef::Doc(docvec![
+                            CarrierRef::new(pair.clone()).self_slot()
+                        ])),
                         span: condition.span(),
                     });
                     target

@@ -72,7 +72,6 @@ use super::threaded_ir::{
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::CarrierRef;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Expression;
 use beamtalk_core::source_analysis::Span;
@@ -378,10 +377,7 @@ impl CoreErlangGenerator {
         stmts.push(ThreadedStmt::Bind {
             target: VersionedVar::new(VersionPrefix::State, target_version, FrameId::ROOT),
             source: VersionedVar::new(VersionPrefix::State, source_version, FrameId::ROOT),
-            op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                2,
-                leaf::var(tuple_var)
-            ),])),
+            op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(tuple_var).state(),])),
             span,
         });
         stmts.push(ThreadedStmt::Statement(

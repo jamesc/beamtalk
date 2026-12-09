@@ -11,9 +11,14 @@
 //! * [`ThreadedCarrier`] is that tuple *expression*. Only the construct
 //!   builders make one, so a builder's signature says it answers a carrier
 //!   and not a plain value `Document`.
-//! * [`CarrierRef`] is that tuple once bound to a variable. It is the one
-//!   place the slot positions (`element(1, …)`, `element(2, …)`, …) are
-//!   written, so no lowering code spells a raw `element(2, …)` unpack.
+//! * [`CarrierRef`] is that tuple once bound to a variable. Read a carrier's
+//!   slots through it (`element(1, …)`, `element(2, …)`, …) rather than
+//!   spelling a raw `element(N, leaf::var(..))`. The conversion covers the
+//!   lowering code's carrier unpacks; the tuples that are not carriers (a
+//!   `{reply, Result, State}` dispatch result, `ClassSelf`, the IR's own
+//!   `render_carrier_read`) keep their raw reads, and a few carrier reads in
+//!   `fold_driver.rs`/`gen_server/methods.rs` use a computed index. Part 2
+//!   (BT-5913) adds the check that enforces it.
 
 use beamtalk_cerl_doc::{Document, form, leaf};
 

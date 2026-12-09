@@ -899,7 +899,7 @@ impl CoreErlangGenerator {
             "let ",
             leaf::var(state_out.clone()),
             " = ",
-            form::element(state_index, leaf::var(fold_result)),
+            CarrierRef::new(fold_result).family_slot(state_index),
             " in ",
             extract_doc,
             tail,

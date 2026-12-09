@@ -866,8 +866,7 @@ impl CoreErlangGenerator {
             return Ok(None);
         }
         self.exception_producer_tuple_doc(expr)
-            .map(Some)
-            .map(|o| o.map(ThreadedCarrier::into_doc))
+            .map(|carrier| Some(carrier.into_doc()))
     }
 
     /// the real value to seed this construct's `StateAcc` scratch

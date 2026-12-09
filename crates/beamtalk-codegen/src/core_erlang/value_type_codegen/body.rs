@@ -17,7 +17,6 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, NlrBoundary, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, MessageSelector, MethodDefinition, WellKnownSelector,
@@ -425,7 +424,7 @@ impl CoreErlangGenerator {
         span: beamtalk_core::source_analysis::Span,
     ) -> Option<Document<'static>> {
         let prefix = families.as_slice().first()?;
-        let value_doc = docvec![form::element(3, leaf::var(tuple_var.to_string()))];
+        let value_doc = docvec![CarrierRef::new(tuple_var.to_string()).self_slot()];
         Some(match prefix {
             VersionPrefix::SelfVt => self.rebind_value_self_from_doc(value_doc, span),
             other => unreachable!(
