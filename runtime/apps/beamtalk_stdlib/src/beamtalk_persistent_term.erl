@@ -165,8 +165,12 @@ build_locked(Key, Block, Miss) ->
 refuse_process_identity(Key, Value) ->
     case Value of
         _ when is_pid(Value) -> refuse(Key, <<"a pid">>);
-        #beamtalk_object{} -> refuse(Key, <<"an actor or a class">>);
-        _ -> ok
+        #beamtalk_object{} ->
+            refuse(Key, <<"an actor or a class">>);
+        {Tag, _, _} when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
+            refuse(Key, <<"an actor or a class">>);
+        _ ->
+            ok
     end.
 
 -spec refuse(term(), binary()) -> no_return().

@@ -822,6 +822,8 @@ responds_to({?BT_CLASS_OBJECT_TAG, Name, _Pid}, Selector) ->
     %% methods (class_understands_class_selector/2), since those
     %% are not reachable via the generic 'Class' walk.
     class_responds_to(Name, Selector);
+responds_to({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}, Selector) ->
+    beamtalk_dispatch:responds_to(Selector, 'Metaclass');
 responds_to(#beamtalk_object{class = ClassName}, Selector) ->
     beamtalk_dispatch:responds_to(Selector, ClassName);
 responds_to(X, Selector) when is_tuple(X) ->

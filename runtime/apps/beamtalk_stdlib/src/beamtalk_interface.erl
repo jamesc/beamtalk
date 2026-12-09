@@ -134,7 +134,7 @@ since the partition was taken is skipped instead of raising. Order follows
 %% The argument is specced `term()`, not `[atom()]`: the FFI type checker's
 %% unary `[T] -> [T]` heuristic would otherwise copy the caller's
 %% `List(Symbol)` onto this function's result type.
--spec classesNamed(term()) -> [beamtalk_object()].
+-spec classesNamed(term()) -> [beamtalk_class_object:class_object()].
 classesNamed(Names) when is_list(Names) ->
     lists:filtermap(
         fun
@@ -193,7 +193,11 @@ pid never belongs to it; calling into a peer's class process would block the
 walk for the call timeout while that peer is silently partitioned.
 """.
 -spec liveClassName(term()) -> atom() | nil.
-liveClassName(#beamtalk_object{pid = Pid}) when is_pid(Pid), node(Pid) =:= node() ->
+liveClassName({Tag, _Name, Pid}) when
+    (Tag =:= ?BT_CLASS_OBJECT_TAG orelse Tag =:= ?BT_METACLASS_OBJECT_TAG),
+    is_pid(Pid),
+    node(Pid) =:= node()
+->
     case beamtalk_class_registry:class_name_for_pid(Pid) of
         {ok, Name} -> Name;
         not_found -> nil
@@ -824,7 +828,7 @@ convention, the base class is resolved, and its metaclass object is returned
 Accepts an atom or binary. A binary is parsed without interning the full
 `'Foo class'` atom.
 """.
--spec resolve_metaclass_tag(atom() | binary()) -> beamtalk_object() | 'nil'.
+-spec resolve_metaclass_tag(atom() | binary()) -> beamtalk_class_object:metaclass_object() | 'nil'.
 resolve_metaclass_tag(Tag) ->
     case beamtalk_class_registry:class_side_key_parse(Tag) of
         {BaseClass, true} ->
@@ -973,7 +977,7 @@ handle_metaclass_help_selector(SelectorAtom) ->
 
 -doc "Resolve a class argument to an atom class name.".
 -spec resolve_class_name(term()) -> {ok, atom()} | {error, #beamtalk_error{}}.
-resolve_class_name(#beamtalk_object{pid = ClassPid}) when is_pid(ClassPid) ->
+resolve_class_name({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}) when is_pid(ClassPid) ->
     %% BT-3832: deliberately the blocking `class_name/1`, not `class_name_safe/1`
     %% -- the `noproc`/`timeout` exits it raises are how this reports a dead or
     %% unresponsive class below, and `class_name_safe/1`'s retained reverse

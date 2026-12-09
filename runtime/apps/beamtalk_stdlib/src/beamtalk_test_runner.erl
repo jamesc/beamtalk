@@ -823,35 +823,21 @@ structured_to_test_result(#{
     make_test_result(T, P, F, S, D, Tests).
 
 -doc """
-Extract class name from a class reference tuple.
-
-Class references have element 2 = 'ClassName class' atom.
-Strip the trailing " class" (6 chars) to get the bare class name.
+Extract class name from a class reference: a class object
+`{'$beamtalk_class', ClassName, Pid}` names its class in element 2.
 """.
--spec extract_class_name(beamtalk_object()) -> atom().
-extract_class_name(ClassRef) when is_tuple(ClassRef) ->
-    Tag = element(2, ClassRef),
-    case is_atom(Tag) of
-        true ->
-            TagStr = atom_to_list(Tag),
-            Len = length(TagStr),
-            case Len > 6 andalso lists:suffix(" class", TagStr) of
-                true ->
-                    NameStr = lists:sublist(TagStr, Len - 6),
-                    list_to_existing_atom(NameStr);
-                false ->
-                    raise_invalid_class_ref(ClassRef)
-            end;
-        false ->
-            raise_invalid_class_ref(ClassRef)
-    end.
+-spec extract_class_name(beamtalk_class_object:class_object()) -> atom().
+extract_class_name({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
+    ClassName;
+extract_class_name(ClassRef) ->
+    raise_invalid_class_ref(ClassRef).
 
 -doc "Raise a structured error for an invalid class reference tuple.".
 -spec raise_invalid_class_ref(term()) -> no_return().
 raise_invalid_class_ref(ClassRef) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
-            "expected a class reference (element 2 must be a 'ClassName class' atom), got: ~tp",
+            "expected a class reference (a class object), got: ~tp",
             [ClassRef]
         )
     ),

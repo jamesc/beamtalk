@@ -1428,13 +1428,12 @@ Called from `Announcer new` via `(Erlang beamtalk_announcements) newAnnouncer: s
 (`Announcer subclass: MyAnnouncer`, BT-4479) gets a handle tagged with its own
 class name: `MyAnnouncer new class` is `MyAnnouncer`.
 """.
--spec 'newAnnouncer'(beamtalk_object() | undefined) -> announcer().
+-spec 'newAnnouncer'(beamtalk_class_object:class_object() | undefined) -> announcer().
 'newAnnouncer'(undefined) ->
     %% `Announcer`'s own compiled `new/0` has no receiver to pass
     %% (`class_new('undefined')`), and is only ever `Announcer new`.
     #{?BT_CLASS_TAG_KEY => 'Announcer', ref => make_ref()};
-'newAnnouncer'(#beamtalk_object{pid = ClassPid}) ->
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+'newAnnouncer'({?BT_CLASS_OBJECT_TAG, ClassName, _ClassPid}) ->
     #{?BT_CLASS_TAG_KEY => ClassName, ref => make_ref()}.
 
 -doc """

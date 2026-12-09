@@ -1519,22 +1519,14 @@ suiteFixture(Self) when is_map(Self) ->
 suiteFixture(_Self) ->
     nil.
 
-%% Extract the bare class name atom from a class reference tuple.
-%% Element 2 of the tuple is 'ClassName class'; strip trailing " class" (6 chars).
-%% Uses list_to_existing_atom/1 to avoid leaking atoms from malformed input.
--spec ffi_extract_class_name(tuple()) -> atom().
-ffi_extract_class_name(ClassRef) when is_tuple(ClassRef) ->
-    Tag = element(2, ClassRef),
-    TagStr = atom_to_list(Tag),
-    Len = length(TagStr),
-    NameStr = lists:sublist(TagStr, Len - 6),
-    try
-        list_to_existing_atom(NameStr)
-    catch
-        error:badarg ->
-            Err0 = beamtalk_error:new(does_not_understand, 'TestCase'),
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Unknown TestCase class: ~ts", [NameStr])
-            ),
-            beamtalk_error:raise(beamtalk_error:with_message(Err0, Msg))
-    end.
+%% Extract the bare class name atom from a class object `{'$beamtalk_class',
+%% Name, Pid}` (ADR 0158 D2): the name is element 2.
+-spec ffi_extract_class_name(beamtalk_class_object:class_object() | term()) -> atom().
+ffi_extract_class_name({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}) when is_atom(ClassName) ->
+    ClassName;
+ffi_extract_class_name(ClassRef) ->
+    Err0 = beamtalk_error:new(does_not_understand, 'TestCase'),
+    Msg = beamtalk_error:chars_to_binary(
+        io_lib:format("Unknown TestCase class: ~tp", [ClassRef])
+    ),
+    beamtalk_error:raise(beamtalk_error:with_message(Err0, Msg)).

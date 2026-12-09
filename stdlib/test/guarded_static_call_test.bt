@@ -113,16 +113,16 @@ TestCase subclass: GuardedStaticCallTest
   testRestartedClassProcessIsTheNewClassSelf =>
     oldPid := Erlang beamtalk_class_registry whereis_class: #GscRestart
     stale := self lookUp: #GscRestart
-    self assert: (Erlang erlang element: 4 of: GscRestart me) equals: oldPid
+    self assert: (Erlang beamtalk_class_object pid: GscRestart me) equals: oldPid
     Erlang erlang exit: oldPid with: #kill
     newPid := self
       pidOf: #GscRestart
       other: oldPid
       tries: 500
     self deny: newPid =:= oldPid
-    self assert: (Erlang erlang element: 4 of: GscRestart me) equals: newPid
-    self assert: (Erlang erlang element: 4 of: (self lookUp: #GscRestart) me) equals: newPid
-    self assert: (Erlang erlang element: 4 of: stale) equals: oldPid
+    self assert: (Erlang beamtalk_class_object pid: GscRestart me) equals: newPid
+    self assert: (Erlang beamtalk_class_object pid: (self lookUp: #GscRestart) me) equals: newPid
+    self assert: (Erlang beamtalk_class_object pid: stale) equals: oldPid
     self assert: stale name equals: #GscRestart
 
   // The registered pid of class `name` once it is a live pid other than
