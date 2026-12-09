@@ -79,7 +79,7 @@ as one" or "a read took the wrong home".
 | `on:do:`, `ensure:`, NLR under each option | Cell write persists on an exception; threaded state rolls back. Option 1 needs a snapshot and restore at every actor `on:do:` | [Semantics](#semantics-on-do-ensure-and-non-local-return) |
 | Value-type `self` and class methods | No cell. They keep threading; the family framework survives all three options | [Class methods and value types](#class-methods-and-value-type-self) |
 | Does the REPL bindings map become a fourth family | It already rides the `State` prefix. The prefix cannot be deleted; rename it to a `Bindings` family | [REPL bindings](#repl-bindings) |
-| What each option retires | Option 1: 16 `VerifyError`, 14 `Fault`. Option 2: 9 + 3 made structural, 6. Option 3: 3 (BT-5913/5922) | [Deletion inventory](#deletion-inventory) |
+| What each option retires | Option 1: 16 `VerifyError`, 14 `Fault`. Option 2: 7 + 3 made structural, 6 `Fault`. BT-5913/5922 retire 3 more under every option | [Deletion inventory](#deletion-inventory) |
 | Why did ADR 0137 not choose cell-only | **It did weigh it**: its Alternatives Considered section has "A cell for every field access" (the first draft), rejected at 3.7x–6.9x. The issue's suspicion is wrong; the measurements here show why the figure was that high | [Prior decisions](#did-adr-0137-weigh-cell-only) |
 | Migration: staged or one switch | Option 3 staged behind `core-diff`. Option 2 and 1 staged by scope kind behind a temporary flag, gated by the agreement corpora, not by `core-diff` | [Migration](#migration) |
 
@@ -127,23 +127,62 @@ bump(_Args, _Self, _State) ->
     C1 = add(C0, 1),                          % guarded `+`; slow path sends, no bracket
     {O, M} = erlang:get('$bt_actor_state'),
     erlang:put('$bt_actor_state', {O, maps:put(count, C1, M)}),
-    %% the callback wrapper takes the cell on exit, as it does today
-    {reply, maps:get(count, element(2, erlang:get('$bt_actor_state'))), unused}.
+    %% each method exit answers the cell: {reply, R, take()}
+    {reply, maps:get(count, element(2, erlang:get('$bt_actor_state'))), take()}.
 ```
 
-This is the lowering actor closures already use (`actor_state_access.rs`
-`cell_field_read_doc`/`cell_field_write_doc`, "cell mode"). Option 1 widens
-cell mode from closures to method bodies and reuses the lowering that class
-methods already use for side-effecting field-like expressions.
+This is **not** the lowering actor closures use today. Closure cell mode
+(`actor_state_access.rs` `cell_field_read_doc`/`cell_field_write_doc`) calls
+`beamtalk_actor_state:get/3` and `put/3`, the API path with its `at_home`
+check and creation-time capture, which is what the benchmarks below call
+`o1_api` (2.3x–4.7x) and which closures must keep because a block can run away
+from home. Option 1 needs a **new inline lowering for method bodies** beside it,
+and the 260-cell closure corpus tests the API path, not the inline one. Cell
+mode does supply the structure (a field write is an expression with a side
+effect, a self-send is an ordinary message), so the work is a second lowering
+of the same shape, not a redesign.
+
+Option 1 also changes contracts the status quo relies on, found by review:
+
+- **Method answer and ABI.** Today the generated `handle_cast`
+  (`gen_server/callbacks/messages.rs`) uninstalls the cell and commits the
+  state the *method answered*; `with_exit_store` merely copies it to the cell.
+  Under Option 1 each method exit must answer `take()` (or the wrapper must
+  take the cell before it uninstalls). `beamtalk_actor_state:super_send/5`
+  raises `actor_state_unreachable` when an away method answers a state other
+  than the one it was given (`{reply, _, _Changed}`), `call_foreign/3`,
+  `reflect_cell/2` and `adapt/1` read the answer, and `invoke_resolved/6`'s
+  direct exit is gated by the `threads_actor_state` meta flag. Each needs
+  rework, the flag changes meaning, and `module_abi` must be bumped (as ADR
+  0137 did) because old code passing `State` to new code that ignores it reads
+  a cell that is behind, silently. The Phase 1 gate must include mixed-mode
+  cells (old superclass with new subclass and the reverse).
+- **Native methods still answer `NewState`.** `native:` methods are hand-written
+  Erlang. `call_foreign/3`'s conflict detection therefore stays.
+- **Operand order becomes observable.** Today `self.x` is `maps:get/2` on a
+  fixed version, so evaluation order does not matter. Under Option 1 it is
+  `erlang:get`, which is impure: in `self f: self.x g: (self incX)` erlc may
+  run `incX` first. `operand_order_check.rs` rates `erlang:get` as READS but
+  only scans list cells and map literals. The sequencer would have to treat
+  every field read as order-sensitive against any sibling that may run code,
+  which is the "may run user code" question again (BT-5339 is the precedent for
+  `late` fields).
+- **No cell, no method.** A compiled method entered with no cell installed
+  would fail with `badarg` rather than a structured error. Today a method with
+  no bracketed call runs without a cell. Every direct entry into `dispatch/4`
+  must install one.
 
 **On the cost axis:** every write pays a pdict put. Reads are cheap. Most
 actor methods write a handful of fields.
 
 **On the compiler axis:** the "may this call run user code" classifier
 (`classify_send`, `classify_inlined`, `classify_loop`, `classify_binary`,
-`is_no_user_code_send`, the `no_user_code` mark on `PrimitiveBindingTable`)
-is no longer needed for actor state. The largest source of conventions-only
-invariants goes away rather than getting a better checker.
+`no_user_code`) is no longer a *correctness* input for actor-state reads. It is
+not deleted outright: `is_no_user_code_send` also feeds late-field definite
+assignment (`method_frame.rs` → `late_assigned.rs`), and operand ordering (above)
+needs a related question answered. What goes is the largest source of
+conventions-only invariants: call-site brackets whose absence is a silent stale
+read.
 
 ### Option 2: Cell as home, `StateN` as a local cache
 
@@ -173,16 +212,32 @@ ends the region), so a loop with a user-code call keeps its state in the cell
 across iterations and each iteration is a region. A loop with no such call is
 one region and can keep today's `Hybrid` shape as its cache.
 
-**On the cost axis:** straight-line code costs the same as today.
-Self-sends cost more than today unless Option 2 keeps ADR 0137 §2's
-threaded-self-send exception, in which case it keeps the `State` family,
-`{reply, R, NewState}` convention and half of what it set out to delete.
+**On the cost axis:** two models. *Strict regions* (every call that may run
+user code ends a region, loop back edges flush) is what `o2` measures below: it
+costs 1.0x on straight-line code, 1.3x–1.4x on a loop that calls out, 2.3x on a
+self-send. *Option 2 with ADR 0137 §2's threaded-self-send exception and the
+cache carried across loop back edges* is the status quo's code by construction
+(`sq` already stores before a call, takes after it, and threads across the back
+edge), so its run-time cost is about 1.0x and its question is only complexity.
+The strict model is a pessimistic bound, not a prediction. Keeping the
+exception keeps the `State` family and the `{reply, R, NewState}` convention.
 
 **On the compiler axis:** the classifier stays, because the IR builder needs
 it to place region boundaries. What goes is the call-site bracketing, the
 guarded-operator loop markers, the stateless-loop rules and the Hybrid
 bracket checks. The soundness obligation does not change: a call misclassified
 as "no user code" is still a stale read.
+
+A variant of Option 2 I have not measured: **regions bounded syntactically**
+(a region ends at every call that is not a known intrinsic, so no classifier
+and no `no_user_code` marks, sound by construction) with **static dirty
+tracking** (store only if a write happened since the last flush). Gate 1's own
+workload (`wide_rw`, intrinsics only) is one region and would stay at 1.0x. It
+trades a larger number of region boundaries (more stores, fewer proofs) for
+removing the classifier from the correctness path. On the workloads here, where
+every iteration writes before the call, dirty tracking saves nothing, so I did
+not build a variant to measure; a corpus-wide count of boundaries would decide
+it.
 
 ### Option 3: Status quo, with the typed carrier and whole-method IR making the invariants structural
 
@@ -280,19 +335,25 @@ What the table says:
    `erlang:put/2` 13.6 ns, a get-and-retag of the `{Owner, Map}` cell 14.3 ns,
    `beamtalk_actor_state:store/1` 24.8 ns. A `read_only` body (10 reads, 1
    write) costs +12 ns over `sq`; a `wide_rw` body (3 writes) +35 to +72 ns.
-3. **Option 2 is free on straight-line code and costs 1.3x–1.4x on a loop that
-   calls out every iteration**, because a region needs a `take()` at its top
-   and a `store()` at its end that the threaded loop does not.
-4. **Option 2 makes the self-send 2.3x**, because a self-send is a call that
-   may run user code. Option 1 makes it 1.5x–1.6x. The status quo's
-   threaded-self-send exception (ADR 0137 §2) is what keeps `sq` at 1.0x.
-   Option 2 can keep the exception, but only by keeping the `State` family.
+3. **Strict-region Option 2 is free on straight-line code and costs 1.3x–1.4x
+   on a loop that calls out every iteration**, because a region needs a
+   `take()` at its top and a `store()` at its end that the threaded loop does
+   not. This is a pessimistic model: carrying the cache across the back edge,
+   as `sq` does, removes the cost.
+4. **Strict-region Option 2 makes the self-send 2.3x**, because the model
+   brackets the self-send and adds a `take`/`store` inside the callee. Option 1
+   makes it 1.5x–1.7x (1M-word and default heap). Keeping ADR 0137 §2's
+   threaded self-send returns Option 2 to 1.0x at the price of keeping the
+   `State` family. `o2` also uses `beamtalk_actor_state:store/1` (24.8 ns, which
+   reads the owner first) and stores whether or not a write happened.
 5. **The bracket is about three times dearer on this host than ADR 0137 §7
    measured.** `store/1` + `take()` is about 30 ns here against 7.8 ns to
    9.0 ns on the 18-core machine of Phase 0. I did not establish why; candidates are the host, the OTP version and the
-   owner-preserving read `store/1` now does before it writes. The ratios in
-   the table are what carry over; the owner should re-run the
-   script on the target hardware (command below).
+   owner-preserving read `store/1` now does before it writes. The extra
+   cost sits in process-dictionary operations, which are the numerator of every
+   `o1` ratio and absent from `sq`'s intrinsic code, so the ratios may **not**
+   carry over: Option 1 may look better or worse on the target hardware. Re-run
+   the script there before relying on them (command below).
 
 ### Garbage collection moves the answer by more than the mechanism does
 
@@ -313,14 +374,16 @@ change. I did not find the cause. It is not an artefact of my harness:
 `actor_counter_loop_untyped` and `actor_counter_loop_typed` compile to the
 same `StateAcc` loop (the typed one without the `+` slow path) and measured
 20.2–21.6 ns and 61.5–66.9 ns per iteration in six runs, in either order.
-Treat any ratio on a tight field loop as good to a factor of two; the
-straight-line `wide_rw` and `self_send` rows are the stable ones.
+Treat any ratio on a tight field loop as good to a factor of two. `wide_rw`
+is steady across both settings (1.6x–1.9x); `self_send` is not (Option 1 is
+1.5x–1.6x at 1M words and 1.7x–2.0x at the default heap), and `read_only`
+flips from 1.2x to 0.7x.
 
 ### Loop modes
 
 Existing simulations in `runtime/perf/bench_block_threading.erl`, timed by
 `runtime/perf/bench_loop_modes.escript` (21 batches, two runs; the two runs
-agree within 6% on every row; the table is run A, 1M-word heap, ns per
+agree within 12% on every row, most within 5%; the table is run A, 1M-word heap, ns per
 iteration, batch min–max in brackets). Default-heap numbers are in the
 appendix.
 
@@ -330,7 +393,7 @@ appendix.
 | | `DirectParams` | 1.1 [1.1–1.3] | 0.10x |
 | local + 1 field | `StateAcc` (status-quo fallback) | 28.5 [25.0–32.0] | 1.00x |
 | | `Hybrid` (fields as loop params) | 1.7 [1.6–1.8] | 0.06x |
-| | Option 1: cell get/put + `DirectParams` local, bare cell | 24.7 [23.6–28.6] | 0.86x |
+| | Option 1: cell get/put + `DirectParams` local, bare cell | 24.6 [23.6–28.6] | 0.86x |
 | | Option 1: same, tagged cell | 36.1 [34.2–41.6] | 1.27x |
 | `do:` with a local | `StateAcc` | 12.4 [10.8–14.6] | 1.00x |
 | | `TupleAcc` | 7.5 [5.9–10.3] | 0.61x |
@@ -343,8 +406,9 @@ appendix.
   to ADR 0131 and are untouched by all three options; they are worth their
   cost on these numbers.
 - **`Hybrid` is the one mode whose value depends on this decision.** For a
-  loop that writes one field and one local it is 15x–18x faster than either
-  the `StateAcc` fallback or Option 1's cell loop. Option 1 deletes it. Option
+  loop that writes one field and one local it is 15x–18x faster than the
+  `StateAcc` fallback or Option 1's bare-cell loop, and 21x faster than Option
+  1's tagged cell (36.1 against 1.7 ns), the form `super_send/5` needs. Option 1 deletes it. Option
   2 keeps it, as the region cache of a loop with no user-code call.
 - **How many real loops select `Hybrid` is not measured.** Both loops in
   `self_send_bench` fall back to `StateAcc` because their `<` is a guarded
@@ -358,8 +422,8 @@ appendix.
 From `benchmarks/dispatch-overhead/run.sh time 9` on this host, net of the
 bare loop: an actor sync call (`p7`) 1,830 ns, an actor method (`s4`) 1,934
 ns, `on: Error do:` with no raise (`e1`) 51 ns, `ensure:` with no raise
-(`e2`) 2 ns. A method that writes three fields pays +40 ns to +60 ns under
-Option 1, about 2%–3% of the call that runs it. The cost is visible only in
+(`e2`) 2 ns. A method that writes three fields pays about +35 ns to +70 ns under
+Option 1, about 2%–4% of the call that runs it. The cost is visible only in
 code whose time is the field access: tight field loops, and self-send chains.
 
 ## Semantics: `on:do:`, `ensure:` and non-local return
@@ -383,7 +447,7 @@ cell only + on:do: snapshot/restore: handler sees x = 0 (rolled back)
 |---|---|---|---|
 | `on:do:` rollback | The handler continues with the threaded entry `State` version. `OnDoCatch` also stores that version to the cell before the handler runs (`CatchWithoutStateRestore`) | The handler would see the write unless the catch restores. `OnDoCatch` takes a snapshot of the cell at entry (one `get`; maps are immutable so no copy) and restores it on catch (one `put`). `CatchWithoutStateRestore` becomes the *only* rollback mechanism and every actor `on:do:` needs it | As Option 1 at the boundary: store the cache before the protected body, snapshot, restore and reload in the catch arm. The protected body is a region boundary |
 | `ensure:` cleanup | Entry stores `State`; every field write inside the protected body writes through (`ensure_write_through`) so the cleanup, which reads the cell, sees them. After an error it sees the entry state plus the body's *lexical* writes, not a raising callee's | No write-through, no entry store. The cleanup sees every write, including a callee's that then raised. This is a behaviour change at the edge, and it is the more faithful one | Entry store only; the body's own writes reach the cell at the region end. A raising callee's writes are *not* visible (its cache dies with the exception), as today |
-| `^` (NLR) | A `^` stores the current `State` to the cell before the `$bt_nlr` throw (`NlrThrowWithoutCellStore`); the boundary answers `commit(Self, State)`; the 4-tuple's `State` slot is not the state of record | A `^` stores nothing: the cell is always current. The boundary answers the cell. The actor 4-tuple's `State` slot and `ActorNlrCommitBypassesCell` (a copy to bypass) cease to be representable | A `^` ends a region, so the IR inserts the store before the throw. Same rule as today but placed by the builder |
+| `^` (NLR) | A `^` stores the current `State` to the cell before the `$bt_nlr` throw (`NlrThrowWithoutCellStore`); the boundary answers `commit(Self, State)`; the 4-tuple's `State` slot is not the state of record | A `^` stores nothing: the cell is always current. The boundary answers the cell. The actor 4-tuple's `State` slot is not needed at home, but `commit/2` still answers the carried state away from home (an away `super_send/5`) and closures stay on the API path, so the slot and `ActorNlrCommitBypassesCell` remain | A `^` ends a region, so the IR inserts the store before the throw. Same rule as today but placed by the builder |
 | Error escapes a callback | Wrapper returns the pre-call state | Unchanged (the wrapper holds the entry `State`) | Unchanged |
 | Closure `^` / `view/2` | Cell at home, capture away | Unchanged | Unchanged |
 | `sys:get_state`, `code_change`, `hibernate` | Between callbacks the `gen_server` state is the only copy | Unchanged | Unchanged |
@@ -413,7 +477,15 @@ answers `9`, because the write went to the cell when it was made. Under Option 2
 it still answers `0`: the callee's region holds the write in its cache and the
 exception leaves the region before the store.
 
-Option 1's only observable change is the `ensure:`-after-error edge above.
+Option 1 also changes, beyond the `ensure:` edge above (found by review, not
+yet audited):
+
+- erlc's argument evaluation order becomes observable for field reads
+  (see Option 1, operand order);
+- a runtime catcher that carries on after an error without `protect/1` would
+  now see a failed callee's partial writes, which threaded state discarded.
+  Every non-`on:do:` catch site in the runtime needs listing;
+- a method entered with no cell installed fails with `badarg`.
 ADR 0137 §5 documents the present behaviour as a limit ("Writes made by a
 callee that then raised are not guaranteed"), not as a feature.
 
@@ -473,11 +545,17 @@ What has changed since ADR 0137, and why that makes the question fair again:
 
 - ADR 0153 removed class variables, so the cell is now the only such home and
   the ADR 0130 parallel no longer applies.
-- The bracket rules grew a verifier, a fault corpus and twelve follow-up fixes
-  (BT-4121 … BT-5291), which is the maintenance cost 0137 accepted as "a
-  missed sync point stays a build failure, never a stale read".
+- The bracket rules grew a verifier, a fault corpus and a series of follow-up
+  fixes (BT-4121 … BT-5291, listed in References), which is the maintenance
+  cost 0137 accepted as "a missed sync point stays a build failure, never a
+  stale read". They are not all one root cause: some are a call not recognised
+  as user code (BT-4532, BT-4606, BT-4633, BT-5291), some are mode-selection
+  rules (BT-4369, BT-4523), and BT-5210 followed a language change (the ADR 0116
+  addendum). `StalePrestore` (BT-4612) cannot fire on shipped code by its own
+  doc comment. A dated, root-caused count is a Phase 0 task, not a claim here.
 - Closure cell mode (`actor_state_access.rs`) already exists and is tested at
-  260+ generated corpus cells, so Option 1's lowering is not new.
+  260 at-home and 6 away generated cells, but through the API path. Option 1
+  needs an inline method lowering beside it (see Option 1).
 
 What has not changed: ADR 0137's gate 1 ("a method with ten field reads and
 three writes, intrinsics only, at most 1.05x today"). Option 1 fails it at
@@ -513,12 +591,26 @@ delete, and the reverse.
 | `EnsureForeignCleanupNotStored` | retired | kept | kept |
 | `CatchWithoutStateRestore` | narrowed, now the sole rollback | kept | kept |
 | `StaleConstructSeed`, `ConstructFamilyDropped`, `EnsureCleanupLostOnNlr`, `NlrThrowWithoutSlot`, `ActorStateInClassMethod` | narrowed (actor half goes, `Self` and locals half stays) | kept | kept |
-| `ConstructCarrierInPlace`, `UnthreadedEvaluatedBlock`, `ConstructLocalsNotRebound` | kept | kept | **retired by BT-5913/5922** |
-| the other 38 variants (locals, `Self` family, fold result lists, keyed folds, REPL, operand order) | kept | kept | kept (BT-5913 estimates about 5 retire; 3 are named) |
+| `ConstructCarrierInPlace`, `UnthreadedEvaluatedBlock`, `ConstructLocalsNotRebound` | retired by BT-5913/5922 under every option | same | same |
+| `StateEffectEscapesExpression` | candidate (an actor self-send whose `NewState` is dropped: an actor-`State` carrier rule) | kept | kept |
+| the other 39 variants (locals, `Self` family, fold result lists, keyed folds, REPL, operand order) | kept | kept | kept (BT-5913 estimates about 5 retire; 3 are named) |
 
-Totals: Option 1 retires 16 and narrows 6. Option 2 retires 9, makes 3
-structural and adds at least 1 (`UserCodeCallInCacheRegion`). Option 3 retires
-3 to 5, none of them about the state home.
+The three BT-5913/5922 variants retire under every option, because the carrier work
+proceeds regardless, and are not a saving of this decision. Of them,
+`ConstructCarrierInPlace` (an actor fold that hands back the next `State`) and
+`UnthreadedEvaluatedBlock` (a raw `{Value, State}` tuple) are rules about the
+actor-`State` carrier, so Option 1 would have retired them too.
+
+Totals, excluding those three: Option 1 retires 16 and narrows 6, with 1
+candidate. Option 2 retires 7 (`UnbracketedGuardedOperator`,
+`StaleStateSeedInBracketedLoop`, `FieldWriteInBracketedLoop`,
+`StaleReadInBracketedLoop`, `FieldReadFromStateAcc`, `SyncedCallOnPrivateScratch`,
+`NlrThrowInHybridLoop`), makes 3 structural and adds at least 1
+(`UserCodeCallInCacheRegion`). `TupleAccStateReadNotEntryState` and
+`FieldWriteOnPrivateScratch` are uncertain under Option 2: a region cache still
+reads an entry state and a private scratch map can still hold a field. Option 3
+retires none for the state home. Counts: 65 variants = 16 retired + 6 narrowed + 1 candidate + 3 carrier + 39
+others.
 
 ### `Fault` variants (`fault.rs`)
 
@@ -526,7 +618,8 @@ structural and adds at least 1 (`UserCodeCallInCacheRegion`). Option 3 retires
 |---|---|
 | 1 (14) | `NlrCommitCarried`, `NlrThrowWithoutCellStore`, `RelayForeignOnErrorPath`, `NoBrackets`, `LegacyTier2`, `StaleStateInBracketedLoop`, `StatelessFieldWrites`, `EntryStateReads`, `NlrClosuresUnstored`, `HybridAdmitsNlr`, `PrestoreReadsBeforeOperands`, `ComparisonBracketIgnoresRightOperand`, `TupleAccNoEntryCapture`, `InlinedClassScopeBlind` |
 | 2 (6) | `LegacyTier2`, `StaleStateInBracketedLoop`, `StatelessFieldWrites`, `EntryStateReads`, `HybridAdmitsNlr`, `TupleAccNoEntryCapture` |
-| 3 | `EvaluatedBlockNotAProducer` and whichever others BT-5913/5922 list |
+| 3 / all | `EvaluatedBlockNotAProducer` and whichever others BT-5913/5922 list, under every option |
+| candidates under 1, not counted | `SuperSendNotAProducer`, `SuperArgsNotPresequenced`, `FoldOperandFamilyOnlyInPlace`, `UnsequencedOperandInPlace`, `PlainArmOpaqueProducers`, `ReceiverPreludeInTuple`, `SeedBeforeScrutinee`: producer rules that exist because an actor `State` is threaded; each needs a per-variant read |
 
 ### Loop modes and fallback reasons
 
@@ -546,7 +639,7 @@ structural and adds at least 1 (`UserCodeCallInCacheRegion`). Option 3 retires
 | `threaded_ir/emit.rs`: `SyncedCall`, `ensure_write_through`, `with_exit_store` emission | deleted | `SyncedCall` replaced by builder-placed region edges | kept |
 | `control_flow/{loop_mode,plan,while_loops,counted_loops}.rs` | Hybrid selection and bracketed-loop checkout deleted; the rest stays | bracketed-loop checkout deleted | kept |
 | `tests/{synced_calls,synced_call_sites_corpus,guarded_op_loops,stale_read_sites,field_write_sites,nlr_closure_call_corpus,hybrid_field_rebind_corpus,hybrid_loop_nlr_corpus,tuple_acc_state_read_corpus,tier2_merge}.rs` (about 4,100 lines) | deleted or reduced to a cell-mode agreement corpus | about half deleted | kept |
-| `beamtalk_actor_state.erl` | `call_foreign/3` conflict detection, `note_unwound/1`, the `BEAMTALK_CHECK_NLR_COMMIT` check become unnecessary; `store/1`'s owner read goes if the tag goes | unchanged | unchanged |
+| `beamtalk_actor_state.erl` | `note_unwound/1` and the `BEAMTALK_CHECK_NLR_COMMIT` check become unnecessary; `call_foreign/3` conflict detection **stays** (native methods answer `NewState`); `super_send/5`, `reflect_cell/2`, `adapt/1` are reworked; `store/1`'s owner read goes if the tag goes | unchanged | unchanged |
 
 The nine thread-local probes the issue mentions: 4 to 5 belong to the
 bracket machinery (listed above); `dropped_assignment_probe.rs`,
@@ -575,7 +668,7 @@ carriers that Option 1 deletes (the `ThreadedValue` shapes that carry only
 
 ## Recommendation
 
-**Option 1, if the owner accepts the cost; otherwise Option 3. Not Option 2.**
+**Provisional ordering: Option 1 if the owner accepts the cost, Option 3 if gate 1 must hold. Option 2 is not ruled out; the model measured here is a pessimistic strawman for it.** This ordering must be confirmed by the two measurements below before acceptance.
 
 - Option 1 removes the cause, not the symptom. The classifier that decides
   "may run user code" is no longer a correctness input for actor state, so a
@@ -584,32 +677,43 @@ carriers that Option 1 deletes (the `ThreadedValue` shapes that carry only
   of bracket-only tests go, and the closure cell mode that is already tested
   becomes the one lowering.
 - Option 2 keeps the classifier and its soundness obligation (a misclassified
-  call is still a stale read), keeps the `State` family for the cache, loses
-  the threaded-self-send exception (2.3x on self-sends, the most common call
-  in actor code) unless it keeps `State` as an argument, and retires fewer
-  variants (9 against 16). It is the best option only if gate 1 (1.05x on
-  straight-line field code) must hold *and* the owner wants fewer rules than
-  Option 3. I do not see that combination as the likely one.
+  call is still a stale read) and the `State` family for the cache, and
+  retires fewer variants (7 against 16). Measured with strict regions it
+  loses on self-sends (2.3x) and on loops that call out (1.3x–1.4x); with the
+  threaded self-send and a cache carried across back edges it is the status
+  quo's code and about 1.0x. It is the option to take if gate 1 (1.05x) must
+  hold *and* the owner wants the region logic in the IR builder rather than at
+  call sites. The syntactic-region variant (unmeasured, see Option 2) could
+  remove the classifier from its correctness path too, and deserves the same
+  measurement before Option 1 is chosen over it.
 - Option 3 costs nothing at run time and carries no migration risk. It is the
   right choice if gate 1 stays at 1.05x. The bracket rules then remain the
   largest source of conventions in codegen, with better checkers.
 
-Two measurements should come before acceptance, both cheap:
+Three measurements should come before acceptance:
 
 1. A `ThreadingMode` histogram over the stdlib and bootstrap corpus, to
    see how many real loops select `Hybrid` (the 15x–18x case Option 1
    deletes).
 2. `bench_actor_state_home.escript` on the production hardware, because the
    bracket cost differs by about 3x between this host and ADR 0137's Phase 0
-   host.
+   host, and the cost sits in the operations Option 1 adds.
+3. The same workloads through a real, warmed `gen_server` callback, and actor
+   throughput at saturation. Every figure here is a 100,000-iteration loop in a
+   fresh process at one of two heap sizes, not a long-lived actor, so "straight
+   line" means a loop body, and the 2%–4% figure divides by a 1.9 µs call
+   that is not the bound for a busy actor.
 
 ### What the owner decides
 
-1. Is 1.4x–2.0x on straight-line field-heavy actor code acceptable (gate 1
-   of ADR 0137, currently 1.05x)? Under Option 1 that is +2%–3% on a method
-   that writes three fields and a gen_server call is about 1.9 µs.
-2. Is 1.5x–1.6x on a self-send acceptable (+25 ns to +30 ns on a call of
-   about 40 ns)? ADR 0137's gate 3 required the call site to be unchanged.
+1. Is 1.4x–2.0x on field-heavy actor code acceptable (gate 1 of ADR 0137,
+   currently 1.05x)? A method that writes three fields pays about +35 ns to
+   +70 ns, which is 2%–4% of a 1.9 µs `gen_server` call but a larger share of
+   the CPU time of a busy actor.
+2. Is 1.5x–2.0x on a self-send acceptable (+25 ns to +42 ns on a call of about
+   40 ns, across both heap settings)? Most of that is two field writes, not the
+   call: Option 1 passes and rebinds no `State` and brackets nothing. ADR
+   0137's gate 3 was about bracketing the call site.
 3. Is it acceptable to lose `Hybrid` (15x–18x on one loop shape) if the
    histogram shows it is rare?
 4. Accept the `ensure:`-after-error edge change (cleanup sees a raising
@@ -638,7 +742,7 @@ encoding mutation as immutable maps on the BEAM.
 | **Newcomer** | None under any option. They write `self.count := self.count + 1` and it works. Option 1 removes the class of "my block saw an old value" bugs that the bracket rules guard |
 | **Smalltalk developer** | Option 1 matches the Smalltalk model most closely: one home, every access sees the live value. The only observable change is the `ensure:`-after-error edge, towards Smalltalk behaviour |
 | **Erlang/Elixir developer** | `sys:get_state/1`, `format_status/1`, hot reload and supervision are unchanged (state is the `gen_server` state between callbacks). The generated Core reads and writes the process dictionary inside a method; OTP treats pdict context as ordinary. `recon` and `observer` are unaffected |
-| **Production operator** | Option 1 adds +40 ns to +70 ns per method that writes three fields. A tight field loop can be 1.9x slower or 2x faster depending on GC. Nothing changes for hot reload (the cell lives only inside a callback) |
+| **Production operator** | Option 1 adds about +35 ns to +70 ns per method that writes three fields. A tight field loop can be 1.9x slower or 2x faster depending on GC. Nothing changes for hot reload (the cell lives only inside a callback) |
 | **Tooling developer** | Option 1 shrinks `ThreadedIr`: fewer node kinds, fewer verifier states to explain, no bracket-region diagnostics. Option 2 adds region nodes. The LSP is unaffected: it does not read generated Core |
 
 ## Steelman Analysis
@@ -675,15 +779,16 @@ encoding mutation as immutable maps on the BEAM.
 
 ### Tension points
 
-- Operators and BEAM veterans split: operators weigh the 2% on a method call
+- Operators and BEAM veterans split: operators weigh the 2%–4% on a method call
   and prefer Option 1 for safety; BEAM veterans weigh the extra `put` in a tight
   loop and prefer threading.
 - Language designers split between Option 1 (delete the rule) and Option 3
   (type the rule). Option 3's argument is stronger *if* whole-method IR lands;
-  Option 1's is stronger if the rules keep producing fixes at the rate they
-  have (twelve bracket-rule fixes since ADR 0137 landed).
-- Nobody has a strong steelman for Option 2 alone. It buys back straight-line
-  speed and keeps the rule, which is why I do not recommend it.
+  Option 1's is stronger if the rules keep producing fixes (see the root-cause
+  caveat in "Did ADR 0137 weigh cell-only?").
+- Option 2 has a real case (nothing slower, one place that places boundaries)
+  but its measured strict-region model is pessimistic, and its variants are the
+  least measured. That, not a weak steelman, is why it is not ranked first.
 
 ## Alternatives Considered
 
@@ -722,7 +827,7 @@ This is Option 3.
 
 - (Options 1, 2) Fewer rules held by convention in codegen; Option 1 removes
   the classifier from the correctness path.
-- (Option 1) One home, one lowering (closure cell mode), no stale-read class.
+- (Option 1) One home for actor state in methods, no call-site-bracket stale-read class (closures keep the API path).
 - (Option 1) `ensure:` after an error sees a raising callee's writes.
 - (Option 3) No run-time change, no migration risk.
 
@@ -732,6 +837,7 @@ This is Option 3.
   ADR 0137 fail: writes cost ≈ 14 ns each, self-sends +25 ns to +30 ns, tight
   field loops move by a factor of up to 2 either way depending on GC.
 - (Option 1) `Hybrid` goes: 15x–18x on one loop shape, frequency unmeasured.
+- (Option 1) New inline lowering beside closure cell mode; method answer convention, `super_send/5` and `module_abi` change; field-read operand order needs a sequencing rule.
 - (Option 1, 2) Not byte-identical to today's Core Erlang, so the `core-diff`
   harness cannot gate the change. The agreement corpora do.
 - (Option 2) Keeps the classifier and loses the threaded-self-send exception.
@@ -742,8 +848,9 @@ This is Option 3.
 
 - Value types, class methods and the REPL bindings thread under every option.
 - BT-5913 and BT-5922 proceed under every option.
-- The module ABI marker (`module_abi`, ADR 0153) is bumped by Options 1 and 2
-  only if the callee convention changes; the proposal does not change it.
+- The module ABI marker (`module_abi`, ADR 0153) must be bumped by Option 1,
+  and by Option 2 if the callee convention changes: mixed old and new code
+  would read a stale cell silently.
 
 ## Implementation
 
@@ -754,8 +861,8 @@ proposed phases for Option 1 (Option 2 shares 0 and 1):
 |---|---|---|
 | 0 | `ThreadingMode` histogram in `just verify-threaded-ir`; re-run `bench_actor_state_home.escript` on production hardware; decide inline cell form (tagged or bare) | Owner has both numbers |
 | 1 | Temporary compile flag: actor instance method bodies lower in cell mode. Add `OnDoCatch` snapshot/restore for every actor `on:do:`. Whole corpus compiles under both settings | Stdlib BUnit, REPL protocol, generated actor-closure corpus (260 + 6 cells) and `just verify-threaded-ir` agree under both |
-| 2 | Flip the default; delete `SyncedCall`, the classifier and the bracket-only `VerifyError`s with their `Fault`s and corpora, in the order of the tables above | `just ci`, `just test-corpus` |
-| 3 | Delete `Hybrid`; delete `call_foreign/3` conflict detection and `BEAMTALK_CHECK_NLR_COMMIT` | `just ci` |
+| 2 | Flip the default; delete `SyncedCall`, the bracket classification (keep `is_no_user_code_send` for late-field assignment) and the bracket-only `VerifyError`s with their `Fault`s and corpora, in the order of the tables above | `just ci`, `just test-corpus` |
+| 3 | Delete `Hybrid` and `BEAMTALK_CHECK_NLR_COMMIT`; rework `super_send/5`, `reflect_cell/2`, `adapt/1`; bump `module_abi`; change the meaning of the `threads_actor_state` flag | `just ci`, mixed-mode (old superclass/new subclass and reverse) cells |
 | 4 | Rename the REPL prefix to `Bindings`; update `docs/development/actor-state-cell.md`, `docs/agents/expanded.md` § State-Threading Codegen, `docs/development/debugging.md`, ADR 0137 and ADR 0111 amendment notes | Docs |
 
 ## Migration
