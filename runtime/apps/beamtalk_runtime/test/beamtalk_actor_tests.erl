@@ -2746,11 +2746,7 @@ ffi_do_spawn_with_selector_does_not_link_class_process_test() ->
         undefined ->
             ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
         ClassPid when is_pid(ClassPid) ->
-            Self = #beamtalk_object{
-                class = 'Counter class',
-                class_mod = counter,
-                pid = ClassPid
-            },
+            Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
             Name = bt_4017_do_spawn_as_test,
             cleanup_name(Name),
             {ok, #beamtalk_object{pid = Pid}} = beamtalk_actor_ffi:doSpawnAs(Self, Name),
@@ -2778,11 +2774,7 @@ ffi_do_spawn_with_selector_stays_linked_in_supervisor_context_test() ->
         undefined ->
             ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
         ClassPid when is_pid(ClassPid) ->
-            Self = #beamtalk_object{
-                class = 'Counter class',
-                class_mod = counter,
-                pid = ClassPid
-            },
+            Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
             Name = bt_4017_do_spawn_as_supervisor_ctx_test,
             cleanup_name(Name),
             put(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY, true),
@@ -2884,11 +2876,7 @@ ffi_named_not_registered_on_valid_class_test() ->
             %% passing.
             ?assertEqual(undefined, erlang:whereis(beamtalk_class_Counter));
         ClassPid when is_pid(ClassPid) ->
-            Self = #beamtalk_object{
-                class = 'Counter class',
-                class_mod = counter,
-                pid = ClassPid
-            },
+            Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
             Result = beamtalk_actor_ffi:named(Self, 'bt1988_ffi_not_registered'),
             ?assertMatch(
                 {error, #beamtalk_error{kind = name_not_registered}}, Result
@@ -2925,11 +2913,7 @@ ffi_all_registered_filters_non_beamtalk_processes_test() ->
 %% non-nil receiver. Callers that depend on real class lookup (e.g.,
 %% successful `named/2` resolution) must instead use a real class pid.
 dummy_class_self() ->
-    #beamtalk_object{
-        class = 'DummyClass class',
-        class_mod = dummy_mod,
-        pid = self()
-    }.
+    {?BT_CLASS_OBJECT_TAG, 'DummyClass', self()}.
 
 %%% ============================================================================
 %%% doSpawn/1, doSpawnWith/2 — actor.bt's lifted `spawn`/`spawnWith:`
@@ -2946,7 +2930,7 @@ dummy_class_self() ->
 
 ffi_do_spawn_success_test() ->
     ClassPid = ensure_counter_class_pid(),
-    Self = #beamtalk_object{class = 'Counter class', class_mod = counter, pid = ClassPid},
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
     Obj = beamtalk_actor_ffi:doSpawn(Self),
     ?assertMatch(#beamtalk_object{class = 'Counter'}, Obj),
     ?assert(beamtalk_actor_registry:is_beamtalk_actor(Obj#beamtalk_object.pid)),
@@ -2955,7 +2939,7 @@ ffi_do_spawn_success_test() ->
 
 ffi_do_spawn_with_applies_init_args_test() ->
     ClassPid = ensure_counter_class_pid(),
-    Self = #beamtalk_object{class = 'Counter class', class_mod = counter, pid = ClassPid},
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
     Obj = beamtalk_actor_ffi:doSpawnWith(Self, #{value => 9}),
     ?assertMatch(#beamtalk_object{class = 'Counter'}, Obj),
     ?assertEqual({ok, 9}, gen_server:call(Obj#beamtalk_object.pid, {getValue, []})),
@@ -3514,11 +3498,7 @@ bt1990_named_returns_registered_proxy_not_pid_test() ->
         ClassPid when is_pid(ClassPid) ->
             {ok, Pid} = beamtalk_actor_registry:'spawnAs'(Name, test_counter, 0),
             try
-                Self = #beamtalk_object{
-                    class = 'Counter class',
-                    class_mod = counter,
-                    pid = ClassPid
-                },
+                Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
                 {ok, Proxy} = beamtalk_actor_ffi:named(Self, Name),
                 ?assertMatch(
                     #beamtalk_object{pid = {registered, Name}}, Proxy
@@ -3553,11 +3533,7 @@ bt1990_named_lookup_wrong_class_returns_error_test() ->
             end),
             true = erlang:register(Name, Foreign),
             try
-                Self = #beamtalk_object{
-                    class = 'Counter class',
-                    class_mod = counter,
-                    pid = ClassPid
-                },
+                Self = {?BT_CLASS_OBJECT_TAG, 'Counter', ClassPid},
                 Result = beamtalk_actor_ffi:named(Self, Name),
                 ?assertMatch(
                     {error, #beamtalk_error{kind = wrong_class}}, Result

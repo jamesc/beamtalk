@@ -126,7 +126,7 @@ in_caller_test_() ->
                     ?assertEqual(self(), send(Leaf, testSelf, [])),
                     %% `self` is the receiving subclass.
                     ?assertMatch(
-                        #beamtalk_object{class = 'Bt4300Leaf class', pid = Leaf},
+                        {?BT_CLASS_OBJECT_TAG, 'Bt4300Leaf', Leaf},
                         send(Leaf, testClassSelf, [])
                     )
                 after
@@ -212,7 +212,7 @@ runtime_fun_test_() ->
                     ),
                     %% `self` is the class's real reference.
                     ?assertMatch(
-                        {#beamtalk_object{class = 'Bt5161Builder class', pid = Pid}, 3},
+                        {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder', Pid}, 3},
                         send(Pid, 'echo:', [3])
                     ),
                     %% A process-bound selector's fun still runs in the class
@@ -820,9 +820,7 @@ class_in_variable_test_() ->
                     ),
                     ?assertEqual({from_fun, self()}, send(Leaf, testSelf, [])),
                     %% `BtRoot class removeSelector: #testSelf`.
-                    Metaclass = #beamtalk_object{
-                        class = 'Metaclass', class_mod = ?HELPER, pid = RootPid
-                    },
+                    Metaclass = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(RootPid)), RootPid),
                     _ = beamtalk_class_refactor:classRemoveSelector(Metaclass, testSelf),
                     %% The compiled method is back, on the derived-flag route.
                     ?assertEqual(self(), send(Leaf, testSelf, [])),

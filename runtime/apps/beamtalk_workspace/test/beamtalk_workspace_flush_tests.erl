@@ -1288,7 +1288,7 @@ source_file_unreadable_is_conflict(#{proj_dir := ProjDir}) ->
         ?_assertEqual(<<"source_file_unreadable">>, maps:get(reason, hd(Conflicts)))
     ].
 
-%% Filter by a class *object* (`#beamtalk_object{class = 'Counter class'}`):
+%% Filter by a class *object* (`{?BT_CLASS_OBJECT_TAG, 'Counter', _}`):
 %% normalise_filter strips the " class" suffix and matches the entry's class.
 filter_by_class_object(#{proj_dir := ProjDir}) ->
     File1 = filename:join([ProjDir, "src", "counter.bt"]),

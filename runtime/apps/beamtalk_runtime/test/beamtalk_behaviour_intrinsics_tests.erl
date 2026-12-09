@@ -72,7 +72,7 @@ register_class(ClassName, FieldSpecs, MethodSpecs) ->
     {ok, Pid} = beamtalk_class_builder:register(State),
     Tag = beamtalk_class_registry:class_object_tag(ClassName),
     Module = beamtalk_object_class:module_name(Pid),
-    ClassObj = #beamtalk_object{class = Tag, class_mod = Module, pid = Pid},
+    ClassObj = beamtalk_class_object:new(ClassName, Pid),
     {ClassObj, Pid}.
 
 %% Create a class with class methods and return {ClassObj, Pid}.
@@ -87,7 +87,7 @@ register_class_with_class_methods(ClassName, FieldSpecs, MethodSpecs, ClassMetho
     {ok, Pid} = beamtalk_class_builder:register(State),
     Tag = beamtalk_class_registry:class_object_tag(ClassName),
     Module = beamtalk_object_class:module_name(Pid),
-    ClassObj = #beamtalk_object{class = Tag, class_mod = Module, pid = Pid},
+    ClassObj = beamtalk_class_object:new(ClassName, Pid),
     {ClassObj, Pid}.
 
 %% Create a class with a specific superclass and return {ClassObj, Pid}.
@@ -101,7 +101,7 @@ register_class_with_super(ClassName, SuperclassRef, FieldSpecs, MethodSpecs) ->
     {ok, Pid} = beamtalk_class_builder:register(State),
     Tag = beamtalk_class_registry:class_object_tag(ClassName),
     Module = beamtalk_object_class:module_name(Pid),
-    ClassObj = #beamtalk_object{class = Tag, class_mod = Module, pid = Pid},
+    ClassObj = beamtalk_class_object:new(ClassName, Pid),
     {ClassObj, Pid}.
 
 %%% ============================================================================
@@ -121,8 +121,8 @@ class_class_test_() ->
             {ClassObj, Pid} = register_class('BT1088BiClassClass', #{}, #{}),
             beamtalk_test_class:with_class(Pid, fun() ->
                 MetaObj = beamtalk_behaviour_intrinsics:classClass(ClassObj),
-                ?assertEqual('Metaclass', MetaObj#beamtalk_object.class),
-                ?assertEqual(Pid, MetaObj#beamtalk_object.pid)
+                ?assert(beamtalk_class_object:is_metaclass(MetaObj)),
+                ?assertEqual(Pid, beamtalk_class_object:pid(MetaObj))
             end)
         end),
         %%% ============================================================================
@@ -172,11 +172,7 @@ class_class_test_() ->
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
                 %% Build metaclass object: class = 'Metaclass', same pid
-                MetaObj = #beamtalk_object{
-                    class = 'Metaclass',
-                    class_mod = beamtalk_metaclass_bt,
-                    pid = Pid
-                },
+                MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
                 Methods = beamtalk_behaviour_intrinsics:classLocalMethods(MetaObj),
                 ?assert(is_list(Methods)),
                 ?assert(lists:member('myClassMethod', Methods)),
@@ -192,11 +188,7 @@ class_class_test_() ->
                 #{'instanceMethod' => MethodFun}
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
-                MetaObj = #beamtalk_object{
-                    class = 'Metaclass',
-                    class_mod = beamtalk_metaclass_bt,
-                    pid = Pid
-                },
+                MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
                 Methods = beamtalk_behaviour_intrinsics:classLocalMethods(MetaObj),
                 ?assert(is_list(Methods)),
                 ?assertEqual([], Methods),
@@ -214,11 +206,7 @@ class_class_test_() ->
                 #{'myClassMethod' => ClassMethodFun}
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
-                MetaObj = #beamtalk_object{
-                    class = 'Metaclass',
-                    class_mod = beamtalk_metaclass_bt,
-                    pid = Pid
-                },
+                MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
                 ?assert(
                     beamtalk_behaviour_intrinsics:classIncludesSelector(
                         MetaObj, 'myClassMethod'
@@ -346,7 +334,7 @@ class_class_test_() ->
                     undefined ->
                         ?assertEqual(nil, Result);
                     _ ->
-                        ?assertMatch(#beamtalk_object{class = 'Metaclass'}, Result)
+                        ?assert(beamtalk_class_object:is_metaclass(Result))
                 end
             end)
         end),
@@ -359,7 +347,7 @@ class_class_test_() ->
                 MetaObj = beamtalk_behaviour_intrinsics:classClass(ClassObj),
                 Result = beamtalk_behaviour_intrinsics:metaclassSuperclass(MetaObj),
                 %% Should return the metaclass of the parent
-                ?assertMatch(#beamtalk_object{class = 'Metaclass'}, Result)
+                ?assert(beamtalk_class_object:is_metaclass(Result))
             end)
         end),
         %%% ============================================================================
@@ -386,7 +374,7 @@ class_class_test_() ->
                     undefined ->
                         ?assertEqual(nil, Super);
                     _ ->
-                        ?assertMatch(#beamtalk_object{}, Super),
+                        ?assert(beamtalk_class_object:is_class(Super)),
                         ?assertEqual(
                             'Object',
                             beamtalk_behaviour_intrinsics:className(Super)
@@ -401,7 +389,7 @@ class_class_test_() ->
             ),
             beamtalk_test_class:with_class([ChildPid, ParentPid], fun() ->
                 Super = beamtalk_behaviour_intrinsics:classSuperclass(ChildObj),
-                ?assertMatch(#beamtalk_object{}, Super),
+                ?assert(beamtalk_class_object:is_class(Super)),
                 ?assertEqual(
                     'BT1792BiSuperParent',
                     beamtalk_behaviour_intrinsics:className(Super)
@@ -548,7 +536,7 @@ class_all_field_names_test_() ->
             beamtalk_test_class:with_class(Pid, fun() ->
                 MetaObj = beamtalk_behaviour_intrinsics:classClass(ClassObj),
                 ThisClass = beamtalk_behaviour_intrinsics:metaclassThisClass(MetaObj),
-                ?assertMatch(#beamtalk_object{}, ThisClass),
+                ?assert(beamtalk_class_object:is_class(ThisClass)),
                 ?assertEqual(
                     'BT1792BiMetaThisClass',
                     beamtalk_behaviour_intrinsics:className(ThisClass)
@@ -694,10 +682,10 @@ class_all_field_names_test_() ->
                 MetaObj = beamtalk_behaviour_intrinsics:classClass(ClassObj),
                 MetaMetaObj = beamtalk_behaviour_intrinsics:classClass(MetaObj),
                 %% classClass is idempotent — MetaObj == MetaMetaObj
-                ?assertEqual('Metaclass', MetaMetaObj#beamtalk_object.class),
+                ?assert(beamtalk_class_object:is_metaclass(MetaMetaObj)),
                 ?assertEqual(
-                    MetaObj#beamtalk_object.pid,
-                    MetaMetaObj#beamtalk_object.pid
+                    beamtalk_class_object:pid(MetaObj),
+                    beamtalk_class_object:pid(MetaMetaObj)
                 )
             end)
         end),
@@ -751,11 +739,7 @@ class_all_field_names_test_() ->
                 #{'metaFoo' => ClassMethodFun}
             ),
             beamtalk_test_class:with_class(Pid, fun() ->
-                MetaObj = #beamtalk_object{
-                    class = 'Metaclass',
-                    class_mod = beamtalk_metaclass_bt,
-                    pid = Pid
-                },
+                MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
                 Methods = beamtalk_behaviour_intrinsics:classMethods(MetaObj),
                 ?assert(is_list(Methods)),
                 ?assert(lists:member('metaFoo', Methods))
@@ -1039,17 +1023,17 @@ class_remove_from_system_dynamic_class_test_() ->
                 ),
                 %% Same pid
                 ?assertEqual(
-                    ClassObj#beamtalk_object.pid,
-                    ThisClass#beamtalk_object.pid
+                    beamtalk_class_object:pid(ClassObj),
+                    beamtalk_class_object:pid(ThisClass)
                 )
             end)
         end),
-        %%% --- classClass/1 — class_mod is beamtalk_metaclass_bt ---
+        %%% --- classClass/1 — answers the metaclass object of the same class ---
         ?_test(begin
             {ClassObj, Pid} = register_class('BT1959ClassMod', #{}, #{}),
             beamtalk_test_class:with_class(Pid, fun() ->
                 MetaObj = beamtalk_behaviour_intrinsics:classClass(ClassObj),
-                ?assertEqual(beamtalk_metaclass_bt, MetaObj#beamtalk_object.class_mod)
+                ?assertEqual(beamtalk_class_object:new_meta('BT1959ClassMod', Pid), MetaObj)
             end)
         end),
         %%% --- classMethods/1 — deduplication across hierarchy ---
@@ -1099,7 +1083,7 @@ class_remove_from_system_dynamic_class_test_() ->
             ),
             beamtalk_test_class:with_class([ChildPid, GrandPid], fun() ->
                 Super = beamtalk_behaviour_intrinsics:classSuperclass(ChildObj),
-                ?assertMatch(#beamtalk_object{}, Super),
+                ?assert(beamtalk_class_object:is_class(Super)),
                 ?assertEqual(
                     'BT1959SuperChainGrand',
                     beamtalk_behaviour_intrinsics:className(Super)
@@ -1110,7 +1094,7 @@ class_remove_from_system_dynamic_class_test_() ->
                     undefined ->
                         ?assertEqual(nil, GrandSuper);
                     _ ->
-                        ?assertMatch(#beamtalk_object{}, GrandSuper)
+                        ?assert(beamtalk_class_object:is_class(GrandSuper))
                 end
             end)
         end),
@@ -1184,17 +1168,13 @@ class_remove_from_system_dynamic_class_test_() ->
                 end,
             {ok, Pid} = beamtalk_object_class:start('BT1982RootMeta', ClassInfo),
             %% Metaclass receiver — what real metaclass objects look like.
-            MetaObj = #beamtalk_object{
-                class = 'Metaclass',
-                class_mod = beamtalk_metaclass_bt,
-                pid = Pid
-            },
+            MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
             beamtalk_test_class:with_class([Pid | ClassPids], fun() ->
                 Result = beamtalk_behaviour_intrinsics:metaclassSuperclass(MetaObj),
                 %% parallel chain grounds at `Class` — expect the
                 %% instance-side Class class object, not nil.
                 ?assertMatch(
-                    #beamtalk_object{class = 'Class class'},
+                    {?BT_CLASS_OBJECT_TAG, 'Class', _},
                     Result
                 )
             end)
@@ -1212,11 +1192,7 @@ class_remove_from_system_dynamic_class_test_() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start('BT1982SuperRootFB', ClassInfo),
-            ClassObj = #beamtalk_object{
-                class = 'BT1982SuperRootFB class',
-                class_mod = test_class,
-                pid = Pid
-            },
+            ClassObj = {?BT_CLASS_OBJECT_TAG, 'BT1982SuperRootFB', Pid},
             beamtalk_test_class:with_class(Pid, fun() ->
                 ?assertEqual(
                     nil,
@@ -1382,9 +1358,7 @@ meta_fast_path_reflection_test_() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            ClassObj = #beamtalk_object{
-                class = 'BTMetaFixtureA class', class_mod = MetaMod, pid = Pid
-            },
+            ClassObj = {?BT_CLASS_OBJECT_TAG, 'BTMetaFixtureA', Pid},
             try
                 %% classFieldNames -> maps:get(fields, Meta)
                 ?assertEqual(
@@ -1426,9 +1400,7 @@ meta_fast_path_reflection_test_() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            MetaObj = #beamtalk_object{
-                class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = Pid
-            },
+            MetaObj = beamtalk_class_object:new_meta(element(2, beamtalk_class_registry:class_name_for_pid(Pid)), Pid),
             try
                 ?assert(
                     beamtalk_behaviour_intrinsics:classIncludesSelector(MetaObj, 'build')
@@ -1577,9 +1549,7 @@ meta_fast_path_reflection_test_() ->
                 class_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start(ClassName, ClassInfo),
-            ClassObj = #beamtalk_object{
-                class = 'BTCycleSelf class', class_mod = test_class, pid = Pid
-            },
+            ClassObj = {?BT_CLASS_OBJECT_TAG, 'BTCycleSelf', Pid},
             beamtalk_test_class:with_class(Pid, fun() ->
                 %% Must terminate (depth guard) and return a bounded,
                 %% non-empty list: the partial fold collected from the
@@ -1594,7 +1564,7 @@ meta_fast_path_reflection_test_() ->
                 %% the cycle never reaches a different ancestor.
                 ?assert(
                     lists:all(
-                        fun(#beamtalk_object{pid = SuperPid}) -> SuperPid =:= Pid end,
+                        fun(Super) -> beamtalk_class_object:pid(Super) =:= Pid end,
                         Supers
                     )
                 )
@@ -1712,8 +1682,8 @@ classRenameTo_dynamic_class_reregisters_test_() ->
             ClassObj, 'BT3278RenameEUnitRenamed'
         ),
         [
-            ?_assertMatch(#beamtalk_object{class = 'BT3278RenameEUnitRenamed class'}, Result),
-            ?_assertEqual(Pid, erlang:element(4, Result)),
+            ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'BT3278RenameEUnitRenamed', _}, Result),
+            ?_assertEqual(Pid, beamtalk_class_object:pid(Result)),
             ?_assertEqual(
                 undefined, beamtalk_class_registry:whereis_class('BT3278RenameEUnitTarget')
             ),
@@ -2293,7 +2263,7 @@ assert_named_agrees(Receivers, Classes) ->
                 named_is_kind_of(
                     R,
                     A,
-                    element(2, beamtalk_class_registry:class_name_for_pid(A#beamtalk_object.pid))
+                    beamtalk_class_object:name(A)
                 )}
         )
      || R <- Receivers, A <- Classes

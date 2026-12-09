@@ -22,7 +22,7 @@ teardown_runtime(_) ->
     ok.
 
 direct(Tag, Name, Sel) ->
-    beamtalk_class_dispatch:class_self_direct_ok(Tag, Tag, Name, Sel).
+    beamtalk_class_dispatch:class_self_direct_ok(Name, Tag, Name, Sel).
 
 %% A throwaway metadata row for a class under `Object`.
 stateless_row(Name) ->
@@ -280,7 +280,7 @@ class_ref_test_() ->
         {"installs the class object the literal used to build, then serves it", fun() ->
             with_static_class('Bt4756Hit', fun(Pid) ->
                 Tag = 'Bt4756Hit class',
-                Expected = {beamtalk_object, Tag, ?HELPER, Pid},
+                Expected = {?BT_CLASS_OBJECT_TAG, 'Bt4756Hit', Pid},
                 ?assertEqual(false, class_ref_installed('Bt4756Hit')),
                 ?assertEqual(Expected, beamtalk_class_shadow_flags:class_ref('Bt4756Hit')),
                 ?assertEqual(Expected, class_ref_installed('Bt4756Hit')),
@@ -297,7 +297,7 @@ class_ref_test_() ->
         {"a removed class is not served from the map", fun() ->
             Pid = start_static_class('Bt4756Gone', none),
             _ = beamtalk_class_shadow_flags:class_ref('Bt4756Gone'),
-            ?assertMatch({beamtalk_object, _, _, Pid}, class_ref_installed('Bt4756Gone')),
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, _, Pid}, class_ref_installed('Bt4756Gone')),
             stop_static_class(Pid),
             beamtalk_test_wait:until(
                 fun() -> class_ref_installed('Bt4756Gone') =:= false end, 500
@@ -332,20 +332,19 @@ class_ref_test_() ->
             ok = load_constant_module(ModB, #{}),
             Pid = start_static_class(Name, none),
             try
-                Tag = beamtalk_class_registry:class_object_tag(Name),
                 ?assertEqual(
-                    {beamtalk_object, Tag, ?HELPER, Pid},
+                    {?BT_CLASS_OBJECT_TAG, Name, Pid},
                     beamtalk_class_shadow_flags:class_ref(Name)
                 ),
-                ?assertMatch({beamtalk_object, _, ?HELPER, Pid}, class_ref_installed(Name)),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, Pid}, class_ref_installed(Name)),
                 ok = reload_constant_class(Name, ModB, #{}),
                 ?assertEqual(false, class_ref_installed(Name)),
                 ?assertEqual(
-                    {beamtalk_object, Tag, ModB, Pid},
+                    {?BT_CLASS_OBJECT_TAG, Name, Pid},
                     beamtalk_class_shadow_flags:class_ref(Name)
                 ),
                 ?assertEqual(
-                    {beamtalk_object, Tag, ModB, Pid}, class_ref_installed(Name)
+                    {?BT_CLASS_OBJECT_TAG, Name, Pid}, class_ref_installed(Name)
                 )
             after
                 stop_static_class(Pid),
@@ -415,9 +414,9 @@ constant_value_cases({Kind, V1, V2}) ->
                 try
                     Key = {constant_value, V1, M, class_testSelf, T},
                     ?assertMatch(
-                        #beamtalk_object{class = T, pid = Pid}, target(Name, Key, testSelf)
+                        {?BT_CLASS_OBJECT_TAG, Name, Pid}, target(Name, Key, testSelf)
                     ),
-                    ?assertMatch(#beamtalk_object{}, key_value(Key)),
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, key_value(Key)),
                     %% A key naming another value than the body's declines.
                     ?assertNot(target(Name, {constant_value, V2, M, class_testSelf, T}, testSelf)),
                     %% A reload whose body is another literal erases the key,
@@ -426,7 +425,7 @@ constant_value_cases({Kind, V1, V2}) ->
                     ?assertNot(key_value(Key)),
                     ?assertNot(target(Name, Key, testSelf)),
                     ?assertMatch(
-                        #beamtalk_object{},
+                        {?BT_CLASS_OBJECT_TAG, _, _},
                         target(Name, {constant_value, V2, M, class_testSelf, T}, testSelf)
                     ),
                     %% A reload whose body is no longer a literal at all.
@@ -456,7 +455,7 @@ constant_value_cases({Kind, V1, V2}) ->
                 Pid = start_constant_class(Name, M, #{testSelf => V1}),
                 try
                     Old = {constant_value, V1, M, class_testSelf, T},
-                    ?assertMatch(#beamtalk_object{}, target(Name, Old, testSelf)),
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target(Name, Old, testSelf)),
                     ok = beamtalk_class_metadata:put_constant_class_methods(Name, #{
                         testSelf => V2
                     }),
@@ -481,7 +480,7 @@ constant_value_cases({Kind, V1, V2}) ->
                 Pid = start_constant_class(Name, M, #{testSelf => V1}),
                 Key = {constant_value, V1, M, class_testSelf, T},
                 try
-                    ?assertMatch(#beamtalk_object{}, target(Name, Key, testSelf)),
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target(Name, Key, testSelf)),
                     %% `put_class_method` (ADR 0084 runtime fun).
                     ok = beamtalk_object_class:put_class_method(
                         Pid, testSelf, fun(_ClassSelf) -> from_runtime_fun end
@@ -492,7 +491,7 @@ constant_value_cases({Kind, V1, V2}) ->
                         from_runtime_fun, beamtalk_class_dispatch:class_send(Pid, testSelf, [])
                     ),
                     ?assertEqual(removed, beamtalk_object_class:remove_class_method(Pid, testSelf)),
-                    ?assertMatch(#beamtalk_object{}, target(Name, Key, testSelf))
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target(Name, Key, testSelf))
                 after
                     stop_static_class(Pid)
                 end
@@ -511,7 +510,7 @@ constant_value_is_exact() ->
     try
         ?assertNot(target(Name, {constant_value, 1.0, Mod, class_testSelf, Tag}, testSelf)),
         ?assertMatch(
-            #beamtalk_object{},
+            {?BT_CLASS_OBJECT_TAG, _, _},
             target(Name, {constant_value, 1, Mod, class_testSelf, Tag}, testSelf)
         )
     after
@@ -568,8 +567,7 @@ target(Name, Key, Selector) ->
 key_value(Key) -> beamtalk_class_shadow_flags:static_call_key_value(Key).
 
 warm(Name, Pid) ->
-    Tag = beamtalk_class_registry:class_object_tag(Name),
-    Ref = {beamtalk_object, Tag, ?HELPER, Pid},
+    Ref = {?BT_CLASS_OBJECT_TAG, Name, Pid},
     ?assertEqual(Ref, target(Name, static_key(Name, class_testSelf), testSelf)),
     ?assertEqual(Ref, key_value(static_key(Name, class_testSelf))),
     Ref.
@@ -697,7 +695,7 @@ static_call_target_test_() ->
             Pid = start_static_class('Bt4316Stateful', none),
             try
                 ?assertMatch(
-                    #beamtalk_object{pid = Pid},
+                    {?BT_CLASS_OBJECT_TAG, _, Pid},
                     target('Bt4316Stateful', static_key('Bt4316Stateful', class_testSelf), testSelf)
                 )
             after
@@ -744,7 +742,7 @@ static_call_target_test_() ->
                 with_static_class(Name, fun(Pid) ->
                     Self = static_key(Name, class_testSelf),
                     ClassSelf = static_key(Name, class_testClassSelf),
-                    Ref = {beamtalk_object, Tag, ?HELPER, Pid},
+                    Ref = {?BT_CLASS_OBJECT_TAG, Name, Pid},
                     ?assertEqual(Ref, target(Name, Self, testSelf)),
                     ?assertEqual(Ref, target(Name, ClassSelf, testClassSelf)),
                     ?assertEqual(
@@ -780,7 +778,7 @@ static_call_target_test_() ->
             with_static_class(Name, fun(Pid) ->
                 Self = static_key(Name, class_testSelf),
                 ClassSelf = static_key(Name, class_testClassSelf),
-                Ref = {beamtalk_object, Tag, ?HELPER, Pid},
+                Ref = {?BT_CLASS_OBJECT_TAG, Name, Pid},
                 Parent = self(),
                 beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
                     Installers = [
@@ -811,7 +809,7 @@ static_call_target_test_() ->
             try
                 Key = static_key('Bt4270Leaf', class_testClassSelf),
                 Ref = target('Bt4270Leaf', Key, testClassSelf),
-                ?assertMatch(#beamtalk_object{class = 'Bt4270Leaf class', pid = Leaf}, Ref),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt4270Leaf', Leaf}, Ref),
                 ?assertEqual(Ref, key_value(Key)),
                 ?assertEqual(Ref, beamtalk_class_dispatch:class_send(Leaf, testClassSelf, [])),
                 %% An ancestor's write erases it, as a descendant's key.
@@ -832,7 +830,7 @@ static_call_target_test_() ->
             Leaf = start_inheriting_class('Bt4270FunLeaf', 'Bt4270FunRoot'),
             try
                 Key = static_key('Bt4270FunLeaf', class_testClassSelf),
-                ?assertMatch(#beamtalk_object{}, target('Bt4270FunLeaf', Key, testClassSelf)),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4270FunLeaf', Key, testClassSelf)),
                 ok = beamtalk_object_class:put_class_method(
                     Root, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
@@ -855,7 +853,7 @@ static_call_target_test_() ->
             with_static_class(Name, fun(Pid) ->
                 Key = static_key(Name, class_testClassSelf),
                 Ref = target(Name, Key, testClassSelf),
-                ?assertMatch(#beamtalk_object{}, Ref),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, Ref),
                 ok = beamtalk_object_class:put_class_method(
                     Pid, testClassSelf, fun(_ClassSelf) -> from_runtime_fun end
                 ),
@@ -994,10 +992,10 @@ static_call_target_test_() ->
                 Key =
                     {caller_safe_raise, classSignal, Mod, class_testSelf, 'Bt4270RaiseLeaf class'},
                 ?assertMatch(
-                    #beamtalk_object{class = 'Bt4270RaiseLeaf class', pid = Leaf},
+                    {?BT_CLASS_OBJECT_TAG, 'Bt4270RaiseLeaf', Leaf},
                     target('Bt4270RaiseLeaf', Key, testSelf)
                 ),
-                ?assertMatch(#beamtalk_object{}, key_value(Key)),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, key_value(Key)),
                 %% A key naming another primitive than the body's declines.
                 OtherPrimitive =
                     {caller_safe_raise, classSignalOther, Mod, class_testSelf,
@@ -1029,8 +1027,8 @@ static_call_target_test_() ->
                     Key =
                         {caller_safe_raise, classSignal, Mod, class_testSelf,
                             'Bt4493RaiseLeaf class'},
-                    ?assertMatch(#beamtalk_object{}, target('Bt4493RaiseLeaf', Key, testSelf)),
-                    ?assertMatch(#beamtalk_object{}, key_value(Key)),
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, target('Bt4493RaiseLeaf', Key, testSelf)),
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, key_value(Key)),
                     %% The publish erases the descendant's installed key.
                     ok = beamtalk_class_metadata:put_caller_safe_primitives('Bt4493RaiseRoot', #{}),
                     ?assertNot(key_value(Key)),
@@ -1140,7 +1138,7 @@ static_call_target_test_() ->
                 {ok, Pid} = beamtalk_object_class:rename('Bt4316Before', 'Bt4316After'),
                 ?assertNot(key_value(OldKey)),
                 NewRef = warm('Bt4316After', Pid),
-                ?assertEqual('Bt4316After class', NewRef#beamtalk_object.class),
+                ?assertEqual('Bt4316After', beamtalk_class_object:name(NewRef)),
                 ?assertNot(key_value(OldKey)),
                 ?assertNot(target('Bt4316Before', OldKey, testSelf)),
                 ?assertNot(key_value(OldKey)),
@@ -1158,7 +1156,7 @@ static_call_target_test_() ->
                 beamtalk_test_wait:until(fun() -> key_gone('Bt4316Removed') end, 500),
                 with_static_class('Bt4316Reused', fun(New) ->
                     NewRef = warm('Bt4316Reused', New),
-                    ?assertEqual('Bt4316Reused class', NewRef#beamtalk_object.class),
+                    ?assertEqual('Bt4316Reused', beamtalk_class_object:name(NewRef)),
                     ?assertNot(key_value(OldKey)),
                     ?assertNot(target('Bt4316Removed', OldKey, testSelf)),
                     ?assertNot(key_value(OldKey))
@@ -1210,7 +1208,7 @@ static_call_target_test_() ->
                 try
                     ?assertEqual(kept_v1, static_send(Kept, Name, kept)),
                     ?assertEqual(dropped_v1, static_send(Dropped, Name, dropped)),
-                    ?assertMatch(#beamtalk_object{}, key_value(Dropped)),
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, key_value(Dropped)),
                     Parent = self(),
                     Sender = spawn_link(fun() ->
                         static_sender(Dropped, Name, dropped, Parent, [])

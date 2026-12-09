@@ -1178,8 +1178,9 @@ fn test_tuple_arm_with_when_guard_composes_with_the_tuple_guard() {
 }
 
 /// A tuple pattern only excludes the reserved tags of its own size: a
-/// 3-tuple has none, so its arm is unguarded; a 2-tuple excludes the size-2
-/// tags and not the size-4 ones.
+/// 3-tuple excludes the class and metaclass object tags (ADR 0158 D2) and not
+/// the size-2 or size-4 ones; a 2-tuple excludes the size-2 tags and not the
+/// size-3 or size-4 ones.
 #[test]
 fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
     let src = |arm: &str| {
@@ -1189,13 +1190,32 @@ fn test_tuple_arm_guard_is_limited_to_reserved_tags_of_its_size() {
     };
     let three = codegen_named(&src("{a, b, c}"), "foo");
     assert_compiles_through_erlc("foo", &three);
-    assert_lacks("3-tuple", &three, &["is_record"]);
+    assert_has(
+        "3-tuple",
+        &three,
+        &["'$beamtalk_class', 3)", "'$beamtalk_metaclass', 3)"],
+    );
+    assert_lacks(
+        "3-tuple",
+        &three,
+        &[
+            "'beamtalk_string'",
+            "'beamtalk_future'",
+            "'beamtalk_object'",
+            "'beamtalk_supervisor'",
+        ],
+    );
     let two = codegen_named(&src("{a, b}"), "foo");
     assert_compiles_through_erlc("foo", &two);
     assert_has("2-tuple", &two, &["'beamtalk_string'", "'beamtalk_future'"]);
     assert_lacks(
         "2-tuple",
         &two,
-        &["'beamtalk_object'", "'beamtalk_supervisor'"],
+        &[
+            "'beamtalk_object'",
+            "'beamtalk_supervisor'",
+            "'$beamtalk_class', 3)",
+            "'$beamtalk_metaclass', 3)",
+        ],
     );
 }

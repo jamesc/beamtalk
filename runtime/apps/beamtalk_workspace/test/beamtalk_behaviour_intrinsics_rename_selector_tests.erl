@@ -219,7 +219,7 @@ rename_selector_success(_Fixture) ->
     ),
     [
         %% Method rename never changes the class's own identity.
-        ?_assertMatch(#beamtalk_object{class = 'Bt3279HappyBase class'}, Result),
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt3279HappyBase', _}, Result),
         %% Definition site rewritten (own class).
         ?_assertEqual(
             <<

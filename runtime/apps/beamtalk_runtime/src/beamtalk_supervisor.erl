@@ -1124,11 +1124,11 @@ dictionary_info({{dictionary, _Key}, Value}) -> {ok, Value}.
 Return the running supervisor instance, or nil if not started.
 
 Called from `class current` on Supervisor and DynamicSupervisor subclasses.
-Self is the class object {beamtalk_object, 'ClassName class', Module, ClassPid}.
+Self is the class object {'$beamtalk_class', 'ClassName', ClassPid}.
 """.
--spec current(beamtalk_object()) -> term() | nil.
+-spec current(beamtalk_class_object:class_object()) -> term() | nil.
 current(Self) ->
-    ClassPid = element(4, Self),
+    ClassPid = beamtalk_class_object:pid(Self),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     Module = beamtalk_object_class:module_name_safe(ClassPid),
     case whereis(Module) of

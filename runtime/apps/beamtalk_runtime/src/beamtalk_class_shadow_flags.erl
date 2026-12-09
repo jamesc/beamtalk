@@ -781,7 +781,7 @@ install_static_call_locked(Tag, Key, Ref) ->
 %% it, and `in_caller_owner/2` reads readiness only (BT-5267).
 -spec static_call_ref(static_call_key(), atom(), atom(), arity()) ->
     beamtalk_class_object:class_object() | false.
-static_call_ref({Module, new, Tag}, ClassName, new, 0) ->
+static_call_ref({Module, new, _Tag}, ClassName, new, 0) ->
     %% BT-4409: a constructor key. `new` is process-bound, so
     %% `in_caller_owner/2` never names it; the owner predicate is the dynamic
     %% `new` path's own (`lookup_direct_constructor/3`, which also requires

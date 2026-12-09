@@ -304,7 +304,7 @@ validate(_ClassName, nil, _) ->
 validate(_ClassName, SuperclassRef, _) when
     not is_atom(SuperclassRef),
     not is_pid(SuperclassRef),
-    not is_record(SuperclassRef, beamtalk_object)
+    not ?IS_CLASS_OBJECT(SuperclassRef)
 ->
     Error1 = beamtalk_error:new(type_error, 'ClassBuilder', 'superclass:'),
     {error,

@@ -697,29 +697,27 @@ class_of_object_metaclass_sentinel_test() ->
     %% ADR 0036: 'Metaclass' atom is no longer a sentinel.
     %% class_of_object('Metaclass') treats it as a Symbol (atom), returning its class object.
     Result = beamtalk_primitive:class_of_object('Metaclass'),
-    ?assertMatch({beamtalk_object, _, _, _}, Result).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Symbol', _}, Result).
 
 class_of_object_primitive_test_() ->
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
     {setup, fun bootstrap_setup/0, fun noop_cleanup/1, [
         {"class_of_object for integer returns class object", fun() ->
             Result = beamtalk_primitive:class_of_object(42),
-            ?assertMatch({beamtalk_object, _, _, _}, Result)
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, Result)
         end},
         {"class_of_object for string returns class object", fun() ->
             Result = beamtalk_primitive:class_of_object(<<"hello">>),
-            ?assertMatch({beamtalk_object, _, _, _}, Result)
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Binary', _}, Result)
         end},
         {"class_of_object for class object returns real metaclass object", fun() ->
             IntegerPid = beamtalk_class_registry:whereis_class('Integer'),
             %% Class objects have class field ending in " class"
-            ClassObj = #beamtalk_object{
-                class = 'Integer class', class_mod = beamtalk_object_class, pid = IntegerPid
-            },
+            ClassObj = {?BT_CLASS_OBJECT_TAG, 'Integer', IntegerPid},
             Result = beamtalk_primitive:class_of_object(ClassObj),
             %% ADR 0036: Returns real metaclass object (not sentinel atom).
-            ?assertMatch(
-                {beamtalk_object, 'Metaclass', beamtalk_metaclass_bt, IntegerPid}, Result
+            ?assertEqual(
+                beamtalk_class_object:new_meta('Integer', IntegerPid), Result
             )
         end}
     ]}.
@@ -733,7 +731,7 @@ class_of_object_by_name_test_() ->
     {setup, fun bootstrap_setup/0, fun noop_cleanup/1, [
         {"known class returns class object", fun() ->
             Result = beamtalk_primitive:class_of_object_by_name('Integer'),
-            ?assertMatch({beamtalk_object, _, _, _}, Result)
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, Result)
         end},
         {"unknown class returns atom", fun() ->
             Result = beamtalk_primitive:class_of_object_by_name('NonExistentClass'),
@@ -750,9 +748,8 @@ class_of_object_by_name_test_() ->
                 %% send, so no such cycle. Pin that the resolved module actually matches
                 %% the metadata table's row, not just that a result comes back.
                 {ok, ExpectedModule} = beamtalk_class_metadata:lookup_module('Integer'),
-                {beamtalk_object, _, ActualModule, _} =
-                    beamtalk_primitive:class_of_object_by_name('Integer'),
-                ?assertEqual(ExpectedModule, ActualModule)
+                ClassObj = beamtalk_primitive:class_of_object_by_name('Integer'),
+                ?assertEqual(ExpectedModule, beamtalk_class_object:module(ClassObj))
             end},
         {"falls back to gen_server:call when the metadata row is missing (BT-3052)", fun() ->
             %% Flagged by the Claude review bot: the not_found fallback branch (still
@@ -772,7 +769,10 @@ class_of_object_by_name_test_() ->
             try
                 ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Integer')),
                 Result = beamtalk_primitive:class_of_object_by_name('Integer'),
-                ?assertMatch({beamtalk_object, _, SavedModule, _}, Result)
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, Result),
+                %% A class object carries no module (ADR 0158 D2): with the
+                %% row gone the object still resolves and has no module.
+                ?assertEqual(undefined, beamtalk_class_object:module(Result))
             after
                 beamtalk_class_metadata:insert(
                     'Integer', SavedModule, SavedSelectors, SavedSuperclass, SavedIsAbstract
@@ -783,7 +783,7 @@ class_of_object_by_name_test_() ->
             {_, Pid} = beamtalk_test_dynamic_class:register('Bt4117Cached'),
             try
                 First = beamtalk_primitive:class_of_object_by_name('Bt4117Cached'),
-                ?assertMatch({beamtalk_object, 'Bt4117Cached class', _, Pid}, First),
+                ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt4117Cached', Pid}, First),
                 lists:foreach(
                     fun(_) ->
                         ?assertEqual(
@@ -799,28 +799,29 @@ class_of_object_by_name_test_() ->
         {"redefinition is seen by the next call (BT-4117)", fun() ->
             {_, Pid} = beamtalk_test_dynamic_class:register('Bt4117Redefined'),
             try
-                {beamtalk_object, Tag, _, Pid} =
-                    beamtalk_primitive:class_of_object_by_name('Bt4117Redefined'),
+                ?assertMatch(
+                    {?BT_CLASS_OBJECT_TAG, 'Bt4117Redefined', Pid},
+                    beamtalk_primitive:class_of_object_by_name('Bt4117Redefined')
+                ),
                 ok = beamtalk_class_metadata:merge_identity(
                     'Bt4117Redefined', 'bt@redefined@mod', [], 'Object', false
                 ),
-                ?assertEqual(
-                    {beamtalk_object, Tag, 'bt@redefined@mod', Pid},
-                    beamtalk_primitive:class_of_object_by_name('Bt4117Redefined')
-                )
+                Redefined = beamtalk_primitive:class_of_object_by_name('Bt4117Redefined'),
+                ?assertEqual({?BT_CLASS_OBJECT_TAG, 'Bt4117Redefined', Pid}, Redefined),
+                ?assertEqual('bt@redefined@mod', beamtalk_class_object:module(Redefined))
             after
                 stop_named_class('Bt4117Redefined')
             end
         end},
         {"restart with a new pid is seen by the next call (BT-4117)", fun() ->
             {_, Pid1} = beamtalk_test_dynamic_class:register('Bt4117Restarted'),
-            {beamtalk_object, _, _, Pid1} =
+            {?BT_CLASS_OBJECT_TAG, _, Pid1} =
                 beamtalk_primitive:class_of_object_by_name('Bt4117Restarted'),
             ok = stop_named_class('Bt4117Restarted'),
             {_, Pid2} = beamtalk_test_dynamic_class:register('Bt4117Restarted'),
             try
                 ?assertNotEqual(Pid1, Pid2),
-                {beamtalk_object, _, _, Pid2} =
+                {?BT_CLASS_OBJECT_TAG, _, Pid2} =
                     beamtalk_primitive:class_of_object_by_name('Bt4117Restarted')
             after
                 stop_named_class('Bt4117Restarted')
@@ -829,7 +830,7 @@ class_of_object_by_name_test_() ->
         {"untrappable kill is repaired by the next call (BT-4117)", fun() ->
             {_, Pid} = beamtalk_test_dynamic_class:register('Bt4117Killed'),
             Stale = beamtalk_primitive:class_of_object_by_name('Bt4117Killed'),
-            ?assertMatch({beamtalk_object, _, _, Pid}, Stale),
+            ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Bt4117Killed', Pid}, Stale),
             %% Unwatch first: otherwise the class monitor would eagerly
             %% restart the class and the next call could answer the fresh
             %% object instead of the bare atom (both are correct; the atom
@@ -1234,11 +1235,7 @@ print_string_class_object() ->
         undefined ->
             error({class_not_registered, 'Integer'});
         _Pid ->
-            Obj = #beamtalk_object{
-                class = 'Integer class',
-                class_mod = beamtalk_object_class,
-                pid = _Pid
-            },
+            Obj = {?BT_CLASS_OBJECT_TAG, 'Integer', _Pid},
             Result = beamtalk_primitive:print_string(Obj),
             ?assert(is_binary(Result)),
             ?assert(byte_size(Result) > 0)
@@ -1272,11 +1269,7 @@ display_string_class_object() ->
         undefined ->
             error({class_not_registered, 'Integer'});
         _Pid ->
-            Obj = #beamtalk_object{
-                class = 'Integer class',
-                class_mod = beamtalk_object_class,
-                pid = _Pid
-            },
+            Obj = {?BT_CLASS_OBJECT_TAG, 'Integer', _Pid},
             Result = beamtalk_primitive:display_string(Obj),
             ?assert(is_binary(Result)),
             ?assert(byte_size(Result) > 0)
@@ -1344,11 +1337,7 @@ responds_to_port_test_() ->
 
 class_of_object_metaclass_self_grounding_test() ->
     %% A metaclass object's class is itself (idempotent)
-    MetaObj = #beamtalk_object{
-        class = 'Metaclass',
-        class_mod = beamtalk_metaclass_bt,
-        pid = self()
-    },
+    MetaObj = beamtalk_class_object:new_meta('Object', self()),
     Result = beamtalk_primitive:class_of_object(MetaObj),
     ?assertEqual(MetaObj, Result).
 

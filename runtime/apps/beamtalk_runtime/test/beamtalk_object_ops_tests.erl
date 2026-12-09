@@ -445,7 +445,7 @@ test_responds_to_instance_record() ->
 test_responds_to_class_record() ->
     %% is_class_object/1 is pure: returns true when class atom ends with " class".
     %% Exercises responds_to_result/3 true branch (lines 322-325).
-    Self = #beamtalk_object{class = 'Counter class', pid = self(), class_mod = counter},
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter', self()},
     {reply, Result, _} = beamtalk_object_ops:dispatch(
         'respondsTo:', [isNil], Self, counter_state()
     ),
@@ -466,7 +466,7 @@ print_string_class_display_test_() ->
 test_print_string_class_tagged_record() ->
     %% is_class_object returns true for 'Counter class' (pure, no ETS).
     %% Exercises print_string_label/2 line 254 and class_display_name/2 lines 278-279.
-    Self = #beamtalk_object{class = 'Counter class', pid = self(), class_mod = counter},
+    Self = {?BT_CLASS_OBJECT_TAG, 'Counter', self()},
     {reply, Str, _} = beamtalk_object_ops:dispatch('printString', [], Self, #{}),
     ?assertEqual({beamtalk_string, <<"Counter">>}, Str).
 

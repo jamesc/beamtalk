@@ -215,18 +215,17 @@ idempotent_reregistration() ->
 protocol_name_from_class_self_test_() ->
     {setup, fun setup/0, fun cleanup/1, fun({_ProtocolPid, _Created}) ->
         [
-            {"invalid tag without class suffix raises error", fun() ->
+            {"a receiver that is not a class object raises error", fun() ->
                 BadObj = #beamtalk_object{class = 'NoSuffix', class_mod = test, pid = self()},
                 ?assertError(
-                    {invalid_protocol_class_tag, 'NoSuffix'},
+                    {invalid_protocol_class_self, BadObj},
                     beamtalk_protocol_object:class_requiredMethods(BadObj)
                 )
             end},
-            {"short tag raises error", fun() ->
-                BadObj = #beamtalk_object{class = 'ab', class_mod = test, pid = self()},
+            {"a bare atom receiver raises error", fun() ->
                 ?assertError(
-                    {invalid_protocol_class_tag, 'ab'},
-                    beamtalk_protocol_object:class_requiredMethods(BadObj)
+                    {invalid_protocol_class_self, ab},
+                    beamtalk_protocol_object:class_requiredMethods(ab)
                 )
             end},
             {"valid tag dispatches correctly", fun() ->
@@ -238,9 +237,7 @@ protocol_name_from_class_self_test_() ->
                     type_params => []
                 },
                 ok = beamtalk_protocol_registry:register_protocol(Proto),
-                ClassSelf = #beamtalk_object{
-                    class = 'TestProto1 class', class_mod = beamtalk_protocol_object, pid = self()
-                },
+                ClassSelf = {?BT_CLASS_OBJECT_TAG, 'TestProto1', self()},
                 Result = beamtalk_protocol_object:class_requiredMethods(ClassSelf),
                 ?assert(lists:member('foo', Result))
             end},
@@ -252,12 +249,10 @@ protocol_name_from_class_self_test_() ->
                     type_params => []
                 },
                 ok = beamtalk_protocol_registry:register_protocol(Proto),
-                ClassSelf = #beamtalk_object{
-                    class = 'TestProto1 class', class_mod = beamtalk_protocol_object, pid = self()
-                },
+                ClassSelf = {?BT_CLASS_OBJECT_TAG, 'TestProto1', self()},
                 Result = beamtalk_protocol_object:class_conformingClasses(ClassSelf),
                 ?assert(is_list(Result)),
-                ?assert(lists:all(fun(O) -> is_record(O, beamtalk_object) end, Result))
+                ?assert(lists:all(fun beamtalk_class_object:is_class/1, Result))
             end}
         ]
     end}.

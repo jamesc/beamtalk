@@ -369,7 +369,7 @@ start_link_group() ->
                 method_source => MethodSource
             },
             {ok, Pid} = beamtalk_object_class:start_link('ResolverTest', ClassInfo),
-            ClassObj = {beamtalk_object, 'ResolverTest class', resolver_test, Pid},
+            ClassObj = {?BT_CLASS_OBJECT_TAG, 'ResolverTest', Pid},
             MethodObj = beamtalk_method_resolver:resolve(ClassObj, getValue),
             ?assertEqual('CompiledMethod', maps:get('$beamtalk_class', MethodObj)),
             ?assertEqual(getValue, maps:get('__selector__', MethodObj))
@@ -382,7 +382,7 @@ start_link_group() ->
                 instance_methods => #{}
             },
             {ok, Pid} = beamtalk_object_class:start_link('ResolverNilTest', ClassInfo),
-            ClassObj = {beamtalk_object, 'ResolverNilTest class', resolver_nil_test, Pid},
+            ClassObj = {?BT_CLASS_OBJECT_TAG, 'ResolverNilTest', Pid},
             ?assertEqual(nil, beamtalk_method_resolver:resolve(ClassObj, nonexistent))
         end),
         %% Type error for non-class receiver (integer)
@@ -1372,11 +1372,7 @@ test_local_call_success() ->
         class_methods => #{testSuccess => <<>>}
     },
     {ok, Pid} = beamtalk_object_class:start_link('LocalCallTestClass', ClassInfo),
-    ClassObj = #beamtalk_object{
-        class = 'LocalCallTestClass class',
-        class_mod = beamtalk_class_dispatch_test_helper,
-        pid = Pid
-    },
+    ClassObj = {?BT_CLASS_OBJECT_TAG, 'LocalCallTestClass', Pid},
     Result = beamtalk_object_class:local_call(ClassObj, testSuccess, []),
     ?assertEqual(test_success_result, Result).
 
@@ -1388,11 +1384,7 @@ test_local_call_keyword_arg() ->
         class_methods => #{'testWith:' => <<>>}
     },
     {ok, Pid} = beamtalk_object_class:start_link('LocalCallKwTestClass', ClassInfo),
-    ClassObj = #beamtalk_object{
-        class = 'LocalCallKwTestClass class',
-        class_mod = beamtalk_class_dispatch_test_helper,
-        pid = Pid
-    },
+    ClassObj = {?BT_CLASS_OBJECT_TAG, 'LocalCallKwTestClass', Pid},
     Result = beamtalk_object_class:local_call(ClassObj, 'testWith:', [hello]),
     ?assertEqual({with_arg, hello}, Result).
 
@@ -1404,11 +1396,7 @@ test_local_call_method_not_found() ->
         class_methods => #{}
     },
     {ok, Pid} = beamtalk_object_class:start_link('LocalCallDnuTestClass', ClassInfo),
-    ClassObj = #beamtalk_object{
-        class = 'LocalCallDnuTestClass class',
-        class_mod = beamtalk_class_dispatch_test_helper,
-        pid = Pid
-    },
+    ClassObj = {?BT_CLASS_OBJECT_TAG, 'LocalCallDnuTestClass', Pid},
     ?assertBtError(
         does_not_understand, beamtalk_object_class:local_call(ClassObj, nonExistentMethod, [])
     ).
@@ -1451,11 +1439,7 @@ lc_class(Name) ->
         class_methods => #{lcSelf => #{arity => 0}}
     },
     {ok, Pid} = beamtalk_object_class:start_link(Name, ClassInfo),
-    #beamtalk_object{
-        class = beamtalk_class_registry:class_object_tag(Name),
-        class_mod = ?MODULE,
-        pid = Pid
-    }.
+    beamtalk_class_object:new(Name, Pid).
 
 test_local_call_passes_receiver() ->
     Obj = lc_class('BT3708LcSelf'),

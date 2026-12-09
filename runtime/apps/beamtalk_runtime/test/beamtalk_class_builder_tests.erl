@@ -548,11 +548,7 @@ register_missing_classname_key_test_() ->
             },
             {ok, ParentPid} = beamtalk_class_builder:register(ParentState),
             ParentModule = beamtalk_object_class:module_name(ParentPid),
-            ParentObj = #beamtalk_object{
-                class = 'BT1982ObjSuperParent class',
-                class_mod = ParentModule,
-                pid = ParentPid
-            },
+            ParentObj = {?BT_CLASS_OBJECT_TAG, 'BT1982ObjSuperParent', ParentPid},
             ChildState = #{
                 className => 'BT1982ObjSuperChild',
                 superclassRef => ParentObj,
@@ -1044,8 +1040,7 @@ eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
 
 %% What class-method codegen emits for `self new` / `self new:` (the
 %% instantiation intrinsic): `class_self_new/3` with the class name taken from
-%% `ClassSelf`'s tag and the module looked up by that name.
-self_instantiate(#beamtalk_object{class = Tag}, Args) ->
-    ClassName = beamtalk_primitive:class_name_from_tag(Tag),
+%% `ClassSelf`'s name slot and the module looked up by that name.
+self_instantiate({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Args) ->
     Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
     beamtalk_class_instantiation:class_self_new(ClassName, Module, Args).

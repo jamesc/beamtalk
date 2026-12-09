@@ -511,7 +511,7 @@ define_supervisor_class(Tmp, Unique) ->
 class_object_for(ClassAtom, Pid) ->
     Tag = beamtalk_class_registry:class_object_tag(ClassAtom),
     Module = beamtalk_object_class:module_name_safe(Pid),
-    #beamtalk_object{class = Tag, class_mod = Module, pid = Pid}.
+    beamtalk_class_object:new(ClassAtom, Pid).
 
 %% Run `Fun/0` with a bare, locally-registered `beamtalk_workspace_sup`
 %% (mirrors `beamtalk_workspace_interface_primitives_tests:start_bare_workspace_sup/0`)

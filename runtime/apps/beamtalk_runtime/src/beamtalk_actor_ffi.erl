@@ -1059,7 +1059,9 @@ doAllRegisteredOn(_Self, NodeArg) ->
 
 -spec class_self_to_name_and_module(term()) ->
     {ok, atom(), module()} | {error, #beamtalk_error{}}.
-class_self_to_name_and_module(#beamtalk_object{pid = ClassPid}) when is_pid(ClassPid) ->
+class_self_to_name_and_module({?BT_CLASS_OBJECT_TAG, _Name, ClassPid}) when
+    is_pid(ClassPid)
+->
     try
         ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
         Module = beamtalk_object_class:module_name_safe(ClassPid),
