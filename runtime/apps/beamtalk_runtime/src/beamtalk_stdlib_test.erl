@@ -27,6 +27,7 @@ Where:
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% BT-5906: hang guard (ms) for a value object's printString on the test-oracle
 %% formatting path; far above any realistic runtime, never a display budget.
@@ -267,11 +268,10 @@ format_result(V) when is_pid(V) ->
 format_result(V) when
     is_tuple(V),
     tuple_size(V) >= 2,
-    element(1, V) =:= beamtalk_object
+    (element(1, V) =:= beamtalk_object orelse ?IS_CLASS_OBJECT(V) orelse ?IS_METACLASS_OBJECT(V))
 ->
-    %% ADR 0036 / ADR 0094: class objects, Metaclass objects, and
-    %% live actor instances — beamtalk_primitive:print_string/1 pattern-matches
-    %% the #beamtalk_object{} record directly and handles all three shapes.
+    %% ADR 0036 / ADR 0094 / ADR 0158 D2: class objects, metaclass objects and
+    %% live actor instances — beamtalk_primitive:print_string/1 handles all three.
     beamtalk_primitive:print_string(V);
 format_result(V) when is_map(V) ->
     %% Use print_string for Beamtalk display format

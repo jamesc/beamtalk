@@ -37,7 +37,7 @@ Return the required method selectors for this protocol.
 Called when a protocol class object receives `requiredMethods` as a class
 method. Extracts the protocol name from ClassSelf and queries the registry.
 """.
--spec class_requiredMethods(#beamtalk_object{}) -> [atom()].
+-spec class_requiredMethods(beamtalk_class_object:class_object()) -> [atom()].
 class_requiredMethods(ClassSelf) ->
     ProtocolName = protocol_name_from_class_self(ClassSelf),
     beamtalk_protocol_registry:required_methods(ProtocolName).

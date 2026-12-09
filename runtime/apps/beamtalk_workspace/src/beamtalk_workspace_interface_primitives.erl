@@ -257,7 +257,7 @@ Raises a structured `#beamtalk_error{}` for a non-class-object `aClass`, a
 non-String `aNewPath`, or any failure `move_class/2` reports. Returns `aClass`
 unchanged on success.
 """.
--spec moveClass(term(), term()) -> #beamtalk_object{}.
+-spec moveClass(term(), term()) -> beamtalk_class_object:class_object().
 moveClass(ClassArg, NewPath) ->
     ok = beamtalk_capability:require('moveClass:to:', 'Workspace', <<"Workspace moveClass:to:">>),
     case beamtalk_class_object:is_class(ClassArg) of
