@@ -1,0 +1,139 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5894: `Transcript show:` (and the console) render an actor through its
+// printString override, like displayString, interpolation and the REPL do
+// (BT-5762, BT-5763). One rule (beamtalk_actor_print):
+//   - an override's text is shown;
+//   - no override, a wedged / raising override, or a spent budget: the
+//     Actor(Class, pid) label, within a bounded time;
+//   - Transcript show: self inside the actor runs the override in-process
+//     (no self send, so no deadlock).
+//
+// E2E because BUnit runs without a workspace, where Transcript has no
+// stream to read back.
+
+// @load tests/repl-protocol/fixtures/printstring_actor_fixture.bt
+// @load tests/repl-protocol/fixtures/counter.bt
+// @load tests/repl-protocol/fixtures/printstring_actor_raising_fixture.bt
+// @load tests/repl-protocol/fixtures/transcript_wedged_print_fixture.bt
+// @load tests/repl-protocol/fixtures/transcript_self_show_fixture.bt
+
+// ---------------------------------------------------------------------------
+// Override is shown (and tracks live state)
+// ---------------------------------------------------------------------------
+
+t := LabelledTicker spawn
+// => Ticker#1
+
+Transcript clear
+// => nil
+
+Transcript show: t
+// => nil
+
+Transcript recent includes: "Ticker#1"
+// => true
+
+t bump
+// => 2
+
+Transcript clear
+// => nil
+
+Transcript showCr: t
+// => nil
+
+Transcript recent includes: "Ticker#2"
+// => true
+
+// Nested in a collection: the override is shown there too.
+Transcript clear
+// => nil
+
+Transcript show: #(t, 3)
+// => nil
+
+Transcript recent includes: "#(Ticker#2, 3)"
+// => true
+
+// ---------------------------------------------------------------------------
+// No override: the Actor(Class, pid) label
+// ---------------------------------------------------------------------------
+
+c := Counter spawn
+// => Actor(Counter, _)
+
+Transcript clear
+// => nil
+
+Transcript show: c
+// => nil
+
+(Transcript recent detect: [:s | s startsWith: "Actor(Counter, "] ifNone: [nil]) isNil
+// => false
+
+// ---------------------------------------------------------------------------
+// Raising override: the label, never an error
+// ---------------------------------------------------------------------------
+
+r := RaisingLabelActor spawn
+// => Actor(RaisingLabelActor, _)
+
+Transcript clear
+// => nil
+
+Transcript show: r
+// => nil
+
+(Transcript recent detect: [:s | s startsWith: "Actor(RaisingLabelActor, "] ifNone: [nil]) isNil
+// => false
+
+// ---------------------------------------------------------------------------
+// Wedged override: the label within the render budget, never a hang. The
+// healthy actor before it still shows its override; the wedged one spends
+// the shared budget.
+// ---------------------------------------------------------------------------
+
+w := WedgedPrintTicker spawn
+// => Actor(WedgedPrintTicker, _)
+
+Transcript clear
+// => nil
+
+Transcript show: #(t, w)
+// => nil
+
+(Transcript recent detect: [:s | (s startsWith: "#(Ticker#2, Actor(WedgedPrintTicker, ")] ifNone: [nil]) isNil
+// => false
+
+// ---------------------------------------------------------------------------
+// Transcript show: self inside the actor: in-process, no deadlock
+// ---------------------------------------------------------------------------
+
+s := SelfShowTicker spawn
+// => SelfTicker#1
+
+Transcript clear
+// => nil
+
+s showSelf
+// => 1
+
+Transcript recent includes: "SelfTicker#1"
+// => true
+
+t stop
+// => ok
+
+c stop
+// => ok
+
+r stop
+// => ok
+
+w stop
+// => ok
+
+s stop
+// => ok

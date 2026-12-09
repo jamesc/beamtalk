@@ -28,6 +28,7 @@
 //! | `escaping_block_assignment`  | ADR 0133 escaping-block assignment |
 //! | `lint_verdict_parity`        | CLI/MCP lint verdict parity (BT-4585) |
 //! | `lint_verdict_erl`           | `.erl` lint counted on both lint surfaces (BT-4585) |
+//! | `stdlib_shadow`              | stdlib-name shadowing reported by lint too (BT-5911) |
 //!
 //! Each fixture is checked four ways. A minimum diagnostic count is
 //! locked in **per surface** so legitimate-but-bounded divergences (e.g.
@@ -53,7 +54,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicU64;
 
 use beamtalk_parity_tests::drivers::{lsp::LspDriver, mcp::McpDriver};
-use beamtalk_parity_tests::pool::{SharedRepl, beamtalk_binary, shared_repl};
+use beamtalk_parity_tests::pool::{beamtalk_binary, shared_repl};
 
 /// Per-process counter for unique staging directory names.
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -115,7 +116,7 @@ async fn diagnostic_parity_corpus() {
     }
 
     mcp.close().await;
-    stop_parity_workspace(&repl);
+    beamtalk_parity_tests::pool::stop_workspace(&repl);
 
     assert!(
         failures.is_empty(),
@@ -233,6 +234,20 @@ fn corpus_cases() -> Vec<CorpusCase> {
             },
             unreadable_files: &[],
             why: "Sealed-subclass errors must surface on every diagnostic surface",
+        },
+        CorpusCase {
+            name: "stdlib_shadow",
+            lsp_target: "src/json.bt",
+            lint_target: "",
+            expected: ExpectedCounts {
+                cli_lint: 1,
+                mcp_lint: 1,
+                mcp_summary: 1,
+                lsp: 1,
+            },
+            unreadable_files: &[],
+            why: "BT-5911: stdlib-name shadowing is a pre-check of the one finalizer, so lint \
+                  reports it like build and the LSP",
         },
         CorpusCase {
             name: "stdlib_mode",
@@ -673,7 +688,7 @@ async fn run_case(
     let mcp_lint_count = mcp_lint_out.diagnostic_count.ok_or_else(|| {
         format!(
             "mcp lint produced no count (raw={})",
-            truncate(&mcp_lint_out.raw)
+            beamtalk_parity_tests::truncate(&mcp_lint_out.raw, 400)
         )
     })?;
 
@@ -720,7 +735,7 @@ async fn run_case(
         if *got < *want {
             errors.push(format!(
                 "{label}: expected >= {want} diagnostics, got {got} (raw={})",
-                truncate(raw)
+                beamtalk_parity_tests::truncate(raw, 400)
             ));
         }
     }
@@ -852,37 +867,6 @@ async fn drive_lsp(workspace_root: &Path, target: &Path) -> Result<usize, String
         .ok_or_else(|| "lsp returned no diagnostic count".to_string())
 }
 
-/// Stop the parity workspace so its loaded classes don't linger in BEAM
-/// node memory and bleed into other test runs.
-fn stop_parity_workspace(repl: &SharedRepl) {
-    let Ok(bin) = beamtalk_binary("beamtalk") else {
-        return;
-    };
-    let _ = Command::new(bin)
-        .args(["workspace", "stop", &repl.workspace_id])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 fn corpus_root() -> PathBuf {
     beamtalk_workspace::cargo_workspace_root!().join("tests/parity/diagnostics")
-}
-
-fn truncate(s: &str) -> String {
-    const LIMIT: usize = 400;
-    if s.len() <= LIMIT {
-        s.to_string()
-    } else {
-        // Walk backwards from LIMIT to find a valid char boundary so we
-        // don't panic on multi-byte UTF-8 sequences in diagnostic output.
-        let mut end = LIMIT;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        let mut t = s[..end].to_string();
-        t.push_str("...[truncated]");
-        t
-    }
 }

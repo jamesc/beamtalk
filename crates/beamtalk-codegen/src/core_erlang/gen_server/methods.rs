@@ -13,6 +13,8 @@ use super::super::sequencing::PrecompiledScope;
 use super::super::statement_kinds::{StmtCx, StmtTail};
 use super::super::threaded_rebind::{RebindLayout, RebindNaming};
 use super::super::{CodeGenError, CoreErlangGenerator, Result, threaded_ir};
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -398,6 +400,7 @@ impl CoreErlangGenerator {
             // value implicitly escapes as the return value) would vacuously
             // pass "no unsafe use found" and be wrongly promoted.
             if has_safe && !has_unsafe {
+                crate::core_erlang::reach::hit("prescan_tier2_promotion");
                 self.tier2_local_vars.insert(var_name.to_string());
                 // Record which outer locals this var's block captures
                 // and mutates, so a later `value(:...)` call site — which only
@@ -926,7 +929,7 @@ impl CoreErlangGenerator {
                 stmts.push(ThreadedStmt::Statement(reply, span));
             }
             BodyExprKind::ControlFlowWithMutations => {
-                let expr_str = self.expression_doc(value)?;
+                let expr_str = self.lower_expression(value).map(Lowered::into_doc)?;
                 let reply = self.emit_tuple_unpack_reply("Tuple", expr_str);
                 stmts.push(ThreadedStmt::Statement(reply, span));
             }
@@ -947,7 +950,7 @@ impl CoreErlangGenerator {
                             form::let_prefix(leaf::var(tuple_var.clone()), rhs_str),
                             form::let_prefix(
                                 leaf::var(val_var.clone()),
-                                form::element(1, leaf::var(tuple_var.clone()))
+                                CarrierRef::new(tuple_var.clone()).value()
                             )
                         ],
                         &tuple_var,
@@ -1145,7 +1148,7 @@ impl CoreErlangGenerator {
                         form::let_prefix(leaf::var(tuple_var.clone()), value_str),
                         form::let_prefix(
                             leaf::var(val_var.clone()),
-                            form::element(1, leaf::var(tuple_var.clone()))
+                            CarrierRef::new(tuple_var.clone()).value()
                         )
                     ],
                     &tuple_var,
@@ -1232,11 +1235,11 @@ impl CoreErlangGenerator {
                     form::let_prefix(leaf::var(tuple_var.clone()), val_code),
                     form::let_prefix(
                         leaf::var(val_var.clone()),
-                        form::element(1, leaf::var(tuple_var.clone()))
+                        CarrierRef::new(tuple_var.clone()).value()
                     ),
                     form::let_prefix(
                         leaf::var(rhs_state.clone()),
-                        form::element(2, leaf::var(tuple_var))
+                        CarrierRef::new(tuple_var).state()
                     )
                 ],
                 span,
@@ -1315,14 +1318,14 @@ impl CoreErlangGenerator {
             // Evaluate RHS (returns {Value, State} tuple)
             let tuple_var = self.fresh_temp_var("CfTuple");
             let actual_val = self.fresh_temp_var("CfVal");
-            let value_str = self.expression_doc(value)?;
+            let value_str = self.lower_expression(value).map(Lowered::into_doc)?;
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(
                 docvec![
                     form::let_prefix(leaf::var(tuple_var.clone()), value_str),
                     form::let_prefix(
                         leaf::var(actual_val.clone()),
-                        form::element(1, leaf::var(tuple_var.clone()))
+                        CarrierRef::new(tuple_var.clone()).value()
                     )
                 ],
                 span,
@@ -1397,7 +1400,7 @@ impl CoreErlangGenerator {
                     "let ",
                     leaf::var(core_var),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     "\n in ",
                 ],
                 span,
@@ -1724,7 +1727,7 @@ impl CoreErlangGenerator {
                     "let ",
                     leaf::var(discard_var),
                     " = ",
-                    form::element(1, leaf::var(tuple_var.clone())),
+                    CarrierRef::new(tuple_var.clone()).value(),
                     "\n in ",
                 ],
                 span,
@@ -1822,7 +1825,7 @@ impl CoreErlangGenerator {
                 ));
             } else {
                 let tuple_var = self.fresh_temp_var("Tuple");
-                let expr_str = self.expression_doc(expr)?;
+                let expr_str = self.lower_expression(expr)?.into_doc();
                 self.finish_precompiled_scope(scope)?;
                 let source_version = self.state_version();
                 stmts.push(ThreadedStmt::Statement(
@@ -1938,12 +1941,9 @@ impl CoreErlangGenerator {
             form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
             form::let_prefix(
                 leaf::var("_Result"),
-                form::element(1, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).value(),
             ),
-            form::let_prefix(
-                leaf::var("_NewState"),
-                form::element(2, leaf::var(tuple_var)),
-            ),
+            form::let_prefix(leaf::var("_NewState"), CarrierRef::new(tuple_var).state(),),
             form::tuple([
                 leaf::atom("reply"),
                 leaf::var("_Result"),

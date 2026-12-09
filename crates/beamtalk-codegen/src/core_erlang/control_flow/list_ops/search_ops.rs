@@ -6,10 +6,12 @@
 use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::fold_driver::FoldOp;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates code for `list anySatisfy:` with mutation analysis.
@@ -17,25 +19,27 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "anySatisfy:",
+            Construct::AnySatisfy.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list anySatisfy: [:item | item > 0]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_bool_predicate_with_mutations(receiver, body_block, false);
+            return self
+                .generate_list_bool_predicate_with_mutations(receiver, body_block, false)
+                .map(Lowered::Carrier);
         }
         // No mutations: fall through to simple BIF call (lists:any/2)
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "anySatisfy:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::AnySatisfy.selector(), 1)?;
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             "let ",
             leaf::var(list_var.clone()),
             " = ",
@@ -55,11 +59,11 @@ impl CoreErlangGenerator {
             // call node carries the send's line itself.
             self.runtime_send_call(
                 leaf::var(list_var),
-                "anySatisfy:",
+                Construct::AnySatisfy.selector(),
                 vec![leaf::var(body_var)]
             ),
             " end",
-        ])
+        ]))
     }
 
     /// Generates code for `list allSatisfy:` with mutation analysis.
@@ -67,25 +71,27 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "allSatisfy:",
+            Construct::AllSatisfy.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list allSatisfy: [:item | item > 0]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_bool_predicate_with_mutations(receiver, body_block, true);
+            return self
+                .generate_list_bool_predicate_with_mutations(receiver, body_block, true)
+                .map(Lowered::Carrier);
         }
         // No mutations: fall through to simple BIF call (lists:all/2)
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "allSatisfy:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::AllSatisfy.selector(), 1)?;
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             "let ",
             leaf::var(list_var.clone()),
             " = ",
@@ -105,11 +111,11 @@ impl CoreErlangGenerator {
             // call node carries the send's line itself.
             self.runtime_send_call(
                 leaf::var(list_var),
-                "allSatisfy:",
+                Construct::AllSatisfy.selector(),
                 vec![leaf::var(body_var)]
             ),
             " end",
-        ])
+        ]))
     }
 
     /// Generates stateful `anySatisfy:`/`allSatisfy:` using `lists:foldl`
@@ -128,7 +134,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         is_all: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let op = if is_all {
             FoldOp::AllSatisfy
         } else {
@@ -147,25 +153,27 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "detect:",
+            Construct::Detect.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list detect: [:item | item > 0]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_detect_with_mutations(receiver, body_block);
+            return self
+                .generate_list_detect_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
         // No mutations: fall through to BIF call (beamtalk_list:detect/2)
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "detect:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Detect.selector(), 1)?;
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             "let ",
             leaf::var(list_var.clone()),
             " = ",
@@ -183,9 +191,13 @@ impl CoreErlangGenerator {
             ") <'false'> when 'true' -> ",
             // BT-4366: the fallback send is nested in the list-type `case`, so the
             // call node carries the send's line itself.
-            self.runtime_send_call(leaf::var(list_var), "detect:", vec![leaf::var(body_var)]),
+            self.runtime_send_call(
+                leaf::var(list_var),
+                Construct::Detect.selector(),
+                vec![leaf::var(body_var)]
+            ),
             " end",
-        ])
+        ]))
     }
 
     /// ADR 0118 phase 4: compiles `detect:ifNone:`'s `ifNone:`
@@ -211,7 +223,8 @@ impl CoreErlangGenerator {
         state_var: &str,
     ) -> Result<Document<'static>> {
         let Expression::Block(block) = if_none else {
-            let none_code = self.non_literal_callable_doc(if_none, "detect:ifNone:", 0)?;
+            let none_code =
+                self.non_literal_callable_doc(if_none, Construct::DetectIfNone.selector(), 0)?;
             let none_result = self.fresh_temp_var("NoneResult");
             return Ok(docvec![
                 "let ",
@@ -245,24 +258,26 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         predicate: &Expression,
         if_none: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             predicate,
             1,
-            "detect:ifNone:",
+            Construct::DetectIfNone.selector(),
             "Fix: The detect block must take one argument (each element):\n\
              \x20 list detect: [:item | item > 0] ifNone: ['not found']",
         )?;
         validate_block_arity_exact(
             if_none,
             0,
-            "detect:ifNone:",
+            Construct::DetectIfNone.selector(),
             "Fix: The ifNone block must take no arguments:\n\
              \x20 list detect: [:item | item > 0] ifNone: ['not found']",
         )?;
 
         if let Some(pred_block) = self.block_needs_mutation_threading(predicate) {
-            return self.generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none);
+            return self
+                .generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none)
+                .map(Lowered::Carrier);
         }
         // ADR 0118 phase 4: the predicate alone may be mutation-
         // free while the `ifNone:` handler itself contains a self-send or
@@ -291,11 +306,14 @@ impl CoreErlangGenerator {
         if let Expression::Block(pred_block) = predicate
             && (self.block_needs_mutation_threading(if_none).is_some() || packs_handler_writes)
         {
-            return self.generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none);
+            return self
+                .generate_list_detect_if_none_with_mutations(receiver, pred_block, if_none)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: fall through to runtime dispatch
         self.generate_detect_if_none_simple(receiver, predicate, if_none)
+            .map(Lowered::Value)
     }
 
     /// Simple (non-mutating) detect:ifNone: — dispatches to runtime.
@@ -308,9 +326,11 @@ impl CoreErlangGenerator {
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let pred_var = self.fresh_temp_var("temp");
-        let pred_code = self.list_op_callable_doc(predicate, "detect:ifNone:", 1)?;
+        let pred_code =
+            self.list_op_callable_doc(predicate, Construct::DetectIfNone.selector(), 1)?;
         let none_var = self.fresh_temp_var("temp");
-        let none_code = self.list_op_callable_doc(if_none, "detect:ifNone:", 0)?;
+        let none_code =
+            self.list_op_callable_doc(if_none, Construct::DetectIfNone.selector(), 0)?;
 
         Ok(docvec![
             "let ",
@@ -330,7 +350,7 @@ impl CoreErlangGenerator {
             // node carries the send's line itself.
             self.runtime_send_call(
                 leaf::var(list_var),
-                "detect:ifNone:",
+                Construct::DetectIfNone.selector(),
                 vec![leaf::var(pred_var), leaf::var(none_var)],
             ),
         ])
@@ -347,7 +367,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         if_none: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::DetectIfNone { if_none })
     }
 
@@ -363,7 +383,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Detect)
     }
 }

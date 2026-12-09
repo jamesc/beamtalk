@@ -10,10 +10,12 @@ use super::threaded_ir::{
     ThreadedLocalSlot, ThreadedStmt, ThreadedValue, ValueRef, VersionPrefix, VersionedVar,
 };
 use super::{CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
+use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
-use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::Expression;
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 #[cfg(any(test, feature = "test"))]
@@ -53,7 +55,10 @@ impl CoreErlangGenerator {
         else {
             return None;
         };
-        if !matches!(selector.name().as_str(), "do:" | "doWithKey:") {
+        if !matches!(
+            Construct::from_selector(&selector.name()),
+            Some(Construct::Do | Construct::DoWithKey)
+        ) {
             return None;
         }
         match arguments.first() {
@@ -790,12 +795,14 @@ impl CoreErlangGenerator {
         );
         self.loop_mode.discarded_fold_block = discard_block;
         let doc = self.with_fold_self_slot_consumer(expr, |this| {
-            this.with_cleared_direct_params_loop(|this| this.expression_doc(expr))
+            this.with_cleared_direct_params_loop(|this| {
+                this.generate_carrier_expression(expr)
+                    .map(ThreadedCarrier::into_doc)
+            })
         });
         self.loop_mode.discarded_fold_block = None;
         let doc = doc?;
         let carrier = self.fresh_temp_var("ThreadedResult");
-        let element = |k: usize, carrier: &str| form::element(k, leaf::var(carrier.to_string()));
         let mut family_binds = Vec::new();
         // In an actor instance frame the carrier's element 2 is the `State`
         // family's next version (ADR 0131 §2). A direct-params or tuple-acc
@@ -807,7 +814,7 @@ impl CoreErlangGenerator {
             family_binds.push(ThreadedStmt::Bind {
                 target: VersionedVar::new(VersionPrefix::State, self.state_version(), frame),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(element(2, &carrier))),
+                op: BindOp::Direct(ValueRef::Doc(CarrierRef::new(carrier.clone()).state())),
                 span,
             });
         }
@@ -824,7 +831,10 @@ impl CoreErlangGenerator {
         if let Some(rebind) = self.extract_vt_loop_family_slot(&carrier, &self_families, span) {
             prelude.push(ThreadedStmt::Statement(docvec![rebind, " "], span));
         }
-        Ok((prelude, ValueRef::Doc(element(1, &carrier))))
+        Ok((
+            prelude,
+            ValueRef::Doc(CarrierRef::new(carrier.clone()).value()),
+        ))
     }
 
     /// The prelude every local-threading producer ends with (ADR 0131 §1): the

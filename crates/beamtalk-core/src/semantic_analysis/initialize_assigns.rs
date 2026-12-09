@@ -49,6 +49,7 @@ use crate::ast::{
     Pattern, WellKnownSelector,
 };
 use crate::ast_walker::walk_expression;
+use crate::construct_descriptors::Construct;
 use ecow::EcoString;
 use std::collections::BTreeSet;
 
@@ -427,7 +428,7 @@ fn analyze_message_send(
 ) -> FlowResult {
     let selector_name = selector.name();
 
-    if selector_name == "ifTrue:ifFalse:"
+    if selector_name == Construct::IfTrueIfFalse.selector()
         && let (Some(Expression::Block(true_block)), Some(Expression::Block(false_block))) =
             (arguments.first(), arguments.get(1))
     {
@@ -457,7 +458,8 @@ fn analyze_message_send(
         };
     }
 
-    if (selector_name == "ifTrue:" || selector_name == "ifFalse:")
+    if (selector_name == Construct::IfTrue.selector()
+        || selector_name == Construct::IfFalse.selector())
         && let Some(Expression::Block(block)) = arguments.first()
     {
         let recv_result = analyze_expr(receiver, current);
@@ -479,7 +481,7 @@ fn analyze_message_send(
         };
     }
 
-    if selector_name == "on:do:"
+    if selector_name == Construct::OnDo.selector()
         && let (Expression::Block(protected), Some(Expression::Block(handler))) =
             (receiver, arguments.get(1))
     {

@@ -15,9 +15,11 @@ use super::{
     STATEFUL_BLOCK_DISPATCH_HINT, WellKnownSelector, docvec, join, leaf,
     validate_block_arity_exact,
 };
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 
 use crate::core_erlang::dispatch_codegen::runtime_send_doc;
 use beamtalk_cerl_doc::form::{self, Layout, let_in};
+use beamtalk_core::construct_descriptors::Construct;
 
 /// Which clause spelling a call site historically emitted: `<'true'> when 'true' -> …`
 /// or `'true' when 'true' -> …`. The two are the same Core Erlang but not the same
@@ -55,7 +57,7 @@ impl CoreErlangGenerator {
     /// These are structural intrinsics that the compiler generates inline code for.
     /// This function:
     ///
-    /// - Returns `Ok(Some(doc))` if the message was an intrinsic and code was generated
+    /// - Returns `Ok(Some(doc.into()))` if the message was an intrinsic and code was generated
     /// - Returns `Ok(None)` if the message is NOT an intrinsic (caller should continue)
     /// - Returns `Err(...)` on error
     ///
@@ -80,7 +82,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Block unary `value` is a well-known selector — dispatch via the enum.
         if matches!(selector.well_known(), Some(WellKnownSelector::Value)) {
             return self.try_generate_block_value_unary(receiver, selector, arguments);
@@ -89,7 +91,7 @@ impl CoreErlangGenerator {
         // `repeat` is well-known; dispatch via the enum.
         if matches!(selector.well_known(), Some(WellKnownSelector::Repeat)) {
             let doc = self.generate_repeat(receiver)?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
 
         match selector {
@@ -161,7 +163,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // A bare class name as receiver (e.g. `Foo value`) is a
         // class-method send, not block application. Fall through so the
         // class-reference handler routes to `class_send` instead of generating
@@ -178,9 +180,10 @@ impl CoreErlangGenerator {
             && self.tier2_local_vars.contains(id.name.as_str())
         {
             let tuple_doc = self.generate_block_value_call_stateful(receiver, arguments)?;
-            return Ok(Some(self.close_tier2_value_subexpr_doc(
-                receiver, selector, arguments, tuple_doc,
-            )));
+            return Ok(Some(
+                self.close_tier2_value_subexpr_doc(receiver, selector, arguments, tuple_doc)
+                    .into(),
+            ));
         }
         if self.block_value_yields_to_typed_send(receiver, selector) {
             return Ok(None);
@@ -192,7 +195,9 @@ impl CoreErlangGenerator {
                 receiver, selector, 0,
             )
         {
-            return Ok(Some(self.generate_block_arity_mismatch(block, arguments)?));
+            return Ok(Some(
+                self.generate_block_arity_mismatch(block, arguments)?.into(),
+            ));
         }
         // Inline Tier 2 block literal with mutations: one that writes a
         // captured local, writes a field or sends to `self` (actor state
@@ -203,7 +208,7 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, &[])?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         let doc = if matches!(receiver, Expression::Block { .. }) {
             self.generate_block_value_call(receiver, &[])?
@@ -268,7 +273,7 @@ impl CoreErlangGenerator {
             );
             seq.close(self, call_doc, "ValRes")
         };
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// Generates code for keyword block messages (`value:`, `whileTrue:`, `timesRepeat:`, etc.).
@@ -285,7 +290,7 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         arguments: &[Expression],
         selector_name: &str,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Well-known block-application / loop / exception selectors.
         // The classifier handles arity matching — intercept before the FFI path.
         match selector.well_known() {
@@ -324,18 +329,27 @@ impl CoreErlangGenerator {
             _ => {}
         }
 
-        match selector_name {
-            "timesRepeat:" => self.try_generate_times_repeat(receiver, arguments),
+        // valueWithArguments: (call-site-intercepted @intrinsic,
+        // was previously a bare @primitive with no access to the calling
+        // method's state — see stdlib/src/block.bt).
+        if selector_name == "valueWithArguments:" && arguments.len() == 1 {
+            return self.try_generate_block_value_with_arguments_keyword(
+                receiver,
+                selector,
+                &arguments[0],
+            );
+        }
 
-            "to:do:" if arguments.len() == 2 => self.try_generate_to_do(receiver, arguments),
+        match Construct::from_selector(selector_name) {
+            Some(Construct::TimesRepeat) => self.try_generate_times_repeat(receiver, arguments),
 
-            "to:by:do:" if arguments.len() == 3 => self.try_generate_to_by_do(receiver, arguments),
+            Some(Construct::ToDo) if arguments.len() == 2 => {
+                self.try_generate_to_do(receiver, arguments)
+            }
 
-            // valueWithArguments: (call-site-intercepted @intrinsic,
-            // was previously a bare @primitive with no access to the calling
-            // method's state — see stdlib/src/block.bt).
-            "valueWithArguments:" if arguments.len() == 1 => self
-                .try_generate_block_value_with_arguments_keyword(receiver, selector, &arguments[0]),
+            Some(Construct::ToByDo) if arguments.len() == 3 => {
+                self.try_generate_to_by_do(receiver, arguments)
+            }
 
             _ => Ok(None),
         }
@@ -359,7 +373,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         args_expr: &Expression,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // A bare class name as receiver is a class-method send, not
         // block application — fall through (mirrors `value:`'s bypass).
         if matches!(receiver, Expression::ClassReference { .. }) {
@@ -383,12 +397,12 @@ impl CoreErlangGenerator {
                 form::call("erlang", "apply", [leaf::var(fun_var), args_code]),
                 Layout::Flat,
             );
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         // The non-fun fallback is a dynamic site (BT-4596).
         self.report_block_value_fallback(receiver, selector);
         let doc = self.generate_block_value_with_arguments_call(receiver, args_expr)?;
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// Generates code for keyword `value:` variants on a block receiver.
@@ -398,16 +412,17 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         arguments: &[Expression],
         selector_name: &str,
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // Check if receiver is a local var this method assigned a Tier 2
         // block literal to.
         if let Expression::Identifier(id) = receiver
             && self.tier2_local_vars.contains(id.name.as_str())
         {
             let tuple_doc = self.generate_block_value_call_stateful(receiver, arguments)?;
-            return Ok(Some(self.close_tier2_value_subexpr_doc(
-                receiver, selector, arguments, tuple_doc,
-            )));
+            return Ok(Some(
+                self.close_tier2_value_subexpr_doc(receiver, selector, arguments, tuple_doc)
+                    .into(),
+            ));
         }
         if self.block_value_yields_to_typed_send(receiver, selector) {
             return Ok(None);
@@ -421,7 +436,9 @@ impl CoreErlangGenerator {
                 arguments.len(),
             )
         {
-            return Ok(Some(self.generate_block_arity_mismatch(block, arguments)?));
+            return Ok(Some(
+                self.generate_block_arity_mismatch(block, arguments)?.into(),
+            ));
         }
         // Inline Tier 2 block literal with mutations (keyword variant, the
         // same predicate as the unary one).
@@ -429,12 +446,12 @@ impl CoreErlangGenerator {
             && self.evaluated_block_inlines_with_mutations(block)
         {
             let doc = self.generate_block_value_inline_with_mutations(block, arguments)?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         // Fast path: block literal receiver -> fast inline apply
         if matches!(receiver, Expression::Block(_)) {
             let doc = self.generate_block_value_call(receiver, arguments)?;
-            return Ok(Some(doc));
+            return Ok(Some(doc.into()));
         }
         // Compile-time Erlang FFI receiver → fall through
         if Self::is_erlang_ffi_receiver(receiver) {
@@ -453,7 +470,7 @@ impl CoreErlangGenerator {
         // dynamic site (BT-4596).
         self.report_block_value_fallback(receiver, selector);
         let doc = self.generate_value_keyword_guard(receiver, arguments, selector_name)?;
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// Generates code for `timesRepeat:` with mutation threading.
@@ -464,11 +481,11 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         validate_block_arity_exact(
             &arguments[0],
             0,
-            "timesRepeat:",
+            Construct::TimesRepeat.selector(),
             "Fix: Use a zero-arg block. If you need the iteration index, use to:do: instead:\n\
              \x20 3 timesRepeat: [self doSomething]\n\
              \x20 1 to: 3 do: [:i | self doSomethingWith: i]",
@@ -480,7 +497,7 @@ impl CoreErlangGenerator {
             // something to carry.
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc = self.generate_times_repeat_with_mutations(receiver, body_block)?;
-                return Ok(Some(doc));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -494,11 +511,11 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         validate_block_arity_exact(
             &arguments[1],
             1,
-            "to:do:",
+            Construct::ToDo.selector(),
             "Fix: The body block must take one argument (the iteration index):\n\
              \x20 1 to: 10 do: [:i | i printString]",
         )?;
@@ -507,7 +524,7 @@ impl CoreErlangGenerator {
             if self.loop_body_has_carried_mutations(body_block) {
                 let doc =
                     self.generate_to_do_with_mutations(receiver, &arguments[0], body_block)?;
-                return Ok(Some(doc));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -521,11 +538,11 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         validate_block_arity_exact(
             &arguments[2],
             1,
-            "to:by:do:",
+            Construct::ToByDo.selector(),
             "Fix: The body block must take one argument (the iteration index):\n\
              \x20 1 to: 10 by: 2 do: [:i | i printString]",
         )?;
@@ -538,7 +555,7 @@ impl CoreErlangGenerator {
                     &arguments[1],
                     body_block,
                 )?;
-                return Ok(Some(doc));
+                return Ok(Some(doc.into()));
             }
         }
         Ok(None)
@@ -553,7 +570,7 @@ impl CoreErlangGenerator {
     /// String primitive methods. String literals use `@primitive` codegen that delegates
     /// to `beamtalk_string`, not `lists:map/filter`.
     ///
-    /// - Returns `Ok(Some(doc))` if the message was a List method and code was generated
+    /// - Returns `Ok(Some(doc.into()))` if the message was a List method and code was generated
     /// - Returns `Ok(None)` if the message is NOT a List method (caller should continue)
     /// - Returns `Err(...)` on error
     ///
@@ -575,7 +592,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         // String receivers are no longer skipped here. The
         // non-mutating simple-list-op path already falls back to
         // `beamtalk_primitive:send(recv, selector, [Body])` for non-list
@@ -588,41 +605,41 @@ impl CoreErlangGenerator {
             MessageSelector::Keyword(parts) => {
                 let selector_name: String = parts.iter().map(|p| p.keyword.as_str()).collect();
 
-                match selector_name.as_str() {
-                    "do:" if arguments.len() == 1 => {
+                match Construct::from_selector(&selector_name) {
+                    Some(Construct::Do) if arguments.len() == 1 => {
                         let doc = self.generate_list_do(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "collect:" if arguments.len() == 1 => {
+                    Some(Construct::Collect) if arguments.len() == 1 => {
                         let doc = self.generate_list_collect(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "select:" if arguments.len() == 1 => {
+                    Some(Construct::Select) if arguments.len() == 1 => {
                         let doc = self.generate_list_select(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "reject:" if arguments.len() == 1 => {
+                    Some(Construct::Reject) if arguments.len() == 1 => {
                         let doc = self.generate_list_reject(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "anySatisfy:" if arguments.len() == 1 => {
+                    Some(Construct::AnySatisfy) if arguments.len() == 1 => {
                         let doc = self.generate_list_any_satisfy(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "allSatisfy:" if arguments.len() == 1 => {
+                    Some(Construct::AllSatisfy) if arguments.len() == 1 => {
                         let doc = self.generate_list_all_satisfy(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "inject:into:" if arguments.len() == 2 => {
+                    Some(Construct::InjectInto) if arguments.len() == 2 => {
                         let doc =
                             self.generate_list_inject(receiver, &arguments[0], &arguments[1])?;
                         Ok(Some(doc))
                     }
-                    "detect:" if arguments.len() == 1 => {
+                    Some(Construct::Detect) if arguments.len() == 1 => {
                         let doc = self.generate_list_detect(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "detect:ifNone:" if arguments.len() == 2 => {
+                    Some(Construct::DetectIfNone) if arguments.len() == 2 => {
                         let doc = self.generate_list_detect_if_none(
                             receiver,
                             &arguments[0],
@@ -630,32 +647,32 @@ impl CoreErlangGenerator {
                         )?;
                         Ok(Some(doc))
                     }
-                    "count:" if arguments.len() == 1 => {
+                    Some(Construct::Count) if arguments.len() == 1 => {
                         let doc = self.generate_list_count(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "flatMap:" if arguments.len() == 1 => {
+                    Some(Construct::FlatMap) if arguments.len() == 1 => {
                         let doc = self.generate_list_flat_map(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
                     // Medium-risk list selectors
-                    "takeWhile:" if arguments.len() == 1 => {
+                    Some(Construct::TakeWhile) if arguments.len() == 1 => {
                         let doc = self.generate_list_take_while(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "dropWhile:" if arguments.len() == 1 => {
+                    Some(Construct::DropWhile) if arguments.len() == 1 => {
                         let doc = self.generate_list_drop_while(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "groupBy:" if arguments.len() == 1 => {
+                    Some(Construct::GroupBy) if arguments.len() == 1 => {
                         let doc = self.generate_list_group_by(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "partition:" if arguments.len() == 1 => {
+                    Some(Construct::Partition) if arguments.len() == 1 => {
                         let doc = self.generate_list_partition(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
-                    "sort:" if arguments.len() == 1 => {
+                    Some(Construct::Sort) if arguments.len() == 1 => {
                         let doc = self.generate_list_sort(receiver, &arguments[0])?;
                         Ok(Some(doc))
                     }
@@ -664,10 +681,10 @@ impl CoreErlangGenerator {
                     // stateful `inject:into:` fold so the mutation threads; otherwise
                     // return `None` and let the ordinary dispatch reach the collection.bt
                     // method.
-                    "eachWithIndex:" if arguments.len() == 1 => {
+                    Some(Construct::EachWithIndex) if arguments.len() == 1 => {
                         self.try_generate_each_with_index(receiver, selector, arguments)
                     }
-                    "do:separatedBy:" if arguments.len() == 2 => {
+                    Some(Construct::DoSeparatedBy) if arguments.len() == 2 => {
                         self.try_generate_do_separated_by(receiver, selector, arguments)
                     }
                     _ => Ok(None),
@@ -691,41 +708,43 @@ impl CoreErlangGenerator {
     /// For `doWithKey:` and `keysAndValuesDo:`, these are dictionary-specific selectors
     /// that always require dictionary-specific codegen.
     ///
-    /// - Returns `Ok(Some(doc))` if dictionary-specific code was generated
+    /// - Returns `Ok(Some(doc.into()))` if dictionary-specific code was generated
     /// - Returns `Ok(None)` if the message should be handled by another handler
     pub(in crate::core_erlang) fn try_generate_dict_message(
         &mut self,
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         match selector {
             MessageSelector::Keyword(parts) => {
                 let selector_name: String = parts.iter().map(|p| p.keyword.as_str()).collect();
 
-                match selector_name.as_str() {
+                match Construct::from_selector(&selector_name) {
                     // For `do:`, only intercept when receiver is a dictionary literal.
                     // Non-literal receivers are handled by the list `do:` handler.
-                    "do:"
+                    Some(Construct::Do)
                         if arguments.len() == 1
                             && matches!(receiver, Expression::MapLiteral { .. }) =>
                     {
                         let doc = self.generate_dict_do(receiver, &arguments[0])?;
                         // If generate_dict_do returned Nil, no mutations were found;
                         // fall through to runtime dispatch.
-                        if matches!(doc, Document::Nil) {
+                        if matches!(doc, Lowered::Value(Document::Nil)) {
                             Ok(None)
                         } else {
                             Ok(Some(doc))
                         }
                     }
-                    "doWithKey:" | "keysAndValuesDo:" if arguments.len() == 1 => {
+                    Some(Construct::DoWithKey | Construct::KeysAndValuesDo)
+                        if arguments.len() == 1 =>
+                    {
                         let doc = self.generate_dict_do_with_key(
                             receiver,
                             &arguments[0],
                             &selector_name,
                         )?;
-                        if matches!(doc, Document::Nil) {
+                        if matches!(doc, Lowered::Value(Document::Nil)) {
                             Ok(None)
                         } else {
                             Ok(Some(doc))
@@ -1552,7 +1571,7 @@ impl CoreErlangGenerator {
         &mut self,
         block: &Block,
         arguments: &[Expression],
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         // For value: variants, bind block parameters to argument values.
         // Use a scope for parameter bindings so they don't leak.
         if !arguments.is_empty() {
@@ -1615,7 +1634,7 @@ impl CoreErlangGenerator {
             if !arguments.is_empty() {
                 self.pop_scope();
             }
-            return Ok(Document::Vec(parts));
+            return Ok(ThreadedCarrier::new(Document::Vec(parts)));
         }
 
         // BT-3982: for a block the actor producer claims
@@ -1672,6 +1691,6 @@ impl CoreErlangGenerator {
         if self.synced_calls_active() {
             self.set_state_version(version_on_entry);
         }
-        Ok(Document::Vec(parts))
+        Ok(ThreadedCarrier::new(Document::Vec(parts)))
     }
 }

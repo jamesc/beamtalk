@@ -1139,7 +1139,7 @@ term_to_json_list_of_wedged_actors_shares_one_budget_test() ->
     [?assertMatch(<<"Actor(WedgedCounter, ", _/binary>>, R) || R <- Result],
     ?assert(Elapsed < 1500),
     %% The budget never leaks into the next result.
-    ?assertEqual(undefined, erlang:get('$beamtalk_repl_json_print_deadline')),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline')),
     [P ! stop || P <- Pids].
 
 term_to_json_spent_budget_sends_no_further_messages_test() ->
@@ -1150,3 +1150,229 @@ term_to_json_spent_budget_sends_no_further_messages_test() ->
     Queued = [element(2, erlang:process_info(P, message_queue_len)) || P <- Pids],
     ?assertEqual([1, 0, 0], Queued),
     [P ! stop || P <- Pids].
+
+%%% BT-5906: a value object whose printString never returns must not wedge
+%%% the caller; it degrades to the default label within the print budget.
+
+looping_value_object_print_string_is_bounded_test_() ->
+    {setup,
+        fun() ->
+            ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+            ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
+                ('printString', [], _Self, _State, Class) when
+                    Class =:= 'Spinner'; Class =:= 'Holder'
+                ->
+                    notify_spinner_worker(),
+                    spin();
+                (Sel, Args, Self, State, Class) ->
+                    meck:passthrough([Sel, Args, Self, State, Class])
+            end),
+            %% The fallback must never re-dispatch a tagged value's
+            %% printString through print_string/1 (that would re-run the
+            %% override unbounded in the caller).
+            ok = meck:expect(beamtalk_runtime_api, print_string, fun
+                (#{'$beamtalk_class' := _} = V) ->
+                    exit({unbounded_redispatch, V});
+                (#{loop := true}) ->
+                    notify_spinner_worker(),
+                    spin();
+                (Other) ->
+                    meck:passthrough([Other])
+            end),
+            ok = meck:new(beamtalk_object_printer, [passthrough, no_link]),
+            %% A value whose structural render reaches a nested looping
+            %% override (a field holding a collection of such values) loops
+            %% in the fallback too.
+            ok = meck:expect(beamtalk_object_printer, structural_from_state, fun
+                (#{'$beamtalk_class' := 'Holder'}) ->
+                    notify_spinner_worker(),
+                    spin();
+                (State) ->
+                    meck:passthrough([State])
+            end)
+        end,
+        fun(_) ->
+            meck:unload(beamtalk_object_printer),
+            meck:unload(beamtalk_runtime_api)
+        end,
+        fun(_) ->
+            [
+                {timeout, 10, fun() ->
+                    true = register(spinner_collector, self()),
+                    Spinner = #{'$beamtalk_class' => 'Spinner', n => 7},
+                    Start = erlang:monotonic_time(millisecond),
+                    Result = beamtalk_repl_json:term_to_json(Spinner),
+                    ?assertEqual(<<"Spinner(n: 7)">>, Result),
+                    ?assert(erlang:monotonic_time(millisecond) - Start < 1500),
+                    %% Nested in a collection takes the same bounded path.
+                    ?assertEqual([<<"Spinner(n: 7)">>], beamtalk_repl_json:term_to_json([Spinner])),
+                    %% Both the override and its structural fallback loop:
+                    %% the answer is the bare class name, still bounded.
+                    Holder = #{'$beamtalk_class' => 'Holder', items => [Spinner]},
+                    HStart = erlang:monotonic_time(millisecond),
+                    ?assertEqual(<<"Holder">>, beamtalk_repl_json:term_to_json(Holder)),
+                    ?assert(erlang:monotonic_time(millisecond) - HStart < 1500),
+                    %% A tuple holding a looping value, and a plain map whose
+                    %% own print loops: bounded, with a label that runs nothing.
+                    ?assertEqual(
+                        <<"{Spinner(n: 7)}">>, beamtalk_repl_json:term_to_json({Spinner})
+                    ),
+                    ?assertEqual(
+                        <<"Dictionary">>,
+                        beamtalk_repl_json:term_to_json(#{loop => true, v => Spinner})
+                    ),
+                    %% Many plain maps that each hold a looping value cost about
+                    %% one budget in total, not one floor each.
+                    Many = [#{loop => true, v => Spinner} || _ <- lists:seq(1, 200)],
+                    MStart = erlang:monotonic_time(millisecond),
+                    ManyOut = beamtalk_repl_json:term_to_json(Many),
+                    ?assertEqual(200, length(ManyOut)),
+                    ?assert(erlang:monotonic_time(millisecond) - MStart < 2000),
+                    %% Every runaway worker is killed, not left spinning.
+                    Workers = collect_spinner_workers([]),
+                    true = unregister(spinner_collector),
+                    ?assert(length(Workers) >= 6),
+                    [?assertEqual(false, is_process_alive(W)) || W <- Workers],
+                    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline'))
+                end},
+                {timeout, 10, fun() ->
+                    %% A caller that dies mid-render must not leak the worker.
+                    true = register(spinner_collector, self()),
+                    Spinner = #{'$beamtalk_class' => 'Spinner', n => 7},
+                    {Caller, MRef} = spawn_monitor(fun() ->
+                        beamtalk_repl_json:term_to_json(Spinner)
+                    end),
+                    Worker =
+                        receive
+                            {spinner_worker, W} -> W
+                        after 2000 -> error(no_worker)
+                        end,
+                    exit(Caller, kill),
+                    receive
+                        {'DOWN', MRef, process, Caller, _} -> ok
+                    end,
+                    true = unregister(spinner_collector),
+                    ?assertEqual(ok, wait_dead(Worker, 50))
+                end}
+            ]
+        end}.
+
+notify_spinner_worker() ->
+    case whereis(spinner_collector) of
+        undefined -> ok;
+        Collector -> Collector ! {spinner_worker, self()}
+    end.
+
+%% Never returns, like `[true] whileTrue: [nil]`.
+spin() ->
+    spin().
+
+collect_spinner_workers(Acc) ->
+    receive
+        {spinner_worker, W} -> collect_spinner_workers([W | Acc])
+    after 0 -> Acc
+    end.
+
+wait_dead(_Pid, 0) ->
+    still_alive;
+wait_dead(Pid, N) ->
+    case is_process_alive(Pid) of
+        false ->
+            ok;
+        true ->
+            %% sleep: the watchdog kills the worker asynchronously after the caller dies
+            timer:sleep(100),
+            wait_dead(Pid, N - 1)
+    end.
+
+%% BT-5906: a large plain Dictionary / tuple with no value object inside is
+%% not bounded or truncated: it prints in full, as before.
+large_plain_collections_print_in_full_test() ->
+    Big = maps:from_list([{I, I} || I <- lists:seq(1, 60000)]),
+    Expected = beamtalk_runtime_api:print_string(Big),
+    ?assertEqual(Expected, beamtalk_repl_json:term_to_json(Big)),
+    ?assertNotEqual(<<"Dictionary">>, beamtalk_repl_json:term_to_json(Big)),
+    Result = beamtalk_repl_json:term_to_json({Big, [Big], 3}),
+    ?assert(binary:match(Result, <<"Dictionary">>) =:= nomatch).
+
+%% BT-5906: a large collection of ordinary (fast) value objects still prints in
+%% full: each one's printString text, never the structural fallback label, even
+%% though every value object renders in its own bounded worker. Covers a list,
+%% a tuple, a plain Dictionary, and a list nested in a tuple.
+large_collection_of_fast_value_objects_prints_in_full_test_() ->
+    {timeout, 60, fun() ->
+        Sets = [beamtalk_set:from_list([I, I + 1]) || I <- lists:seq(1, 5000)],
+        Expected = [beamtalk_runtime_api:print_string(S) || S <- Sets],
+        ?assertEqual(Expected, beamtalk_repl_json:term_to_json(Sets)),
+        ?assertEqual(
+            iolist_to_binary([<<"{">>, lists:join(<<", ">>, Expected), <<"}">>]),
+            beamtalk_repl_json:term_to_json(list_to_tuple(Sets))
+        ),
+        Dict = maps:from_list(lists:zip(lists:seq(1, 5000), Sets)),
+        ?assertEqual(
+            beamtalk_runtime_api:print_string(Dict), beamtalk_repl_json:term_to_json(Dict)
+        ),
+        ?assertEqual(
+            iolist_to_binary([
+                <<"{">>, beamtalk_runtime_api:print_string(Sets), <<"}">>
+            ]),
+            beamtalk_repl_json:term_to_json({Sets})
+        )
+    end}.
+
+%% BT-5906: an answer that takes a few ms is credited back to the budget, but a
+%% slow-but-finishing printString is not, so many of them stay bounded.
+credit_is_capped_test() ->
+    beamtalk_actor_print:with_budget(fun() ->
+        D0 = erlang:get('$beamtalk_actor_print_deadline'),
+        ok = beamtalk_actor_print:credit(1000),
+        ?assertEqual(D0, erlang:get('$beamtalk_actor_print_deadline')),
+        ok = beamtalk_actor_print:credit(10),
+        ?assertEqual(D0 + 10, erlang:get('$beamtalk_actor_print_deadline')),
+        [ok = beamtalk_actor_print:credit(25) || _ <- lists:seq(1, 400)],
+        ?assertEqual(D0 + 5000, erlang:get('$beamtalk_actor_print_deadline'))
+    end),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_credit')),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).
+
+%% BT-5906: once the budget is spent only the first render gets the floor; the
+%% rest answer their label at once, so N looping values do not cost N floors.
+bound_ms_floor_is_granted_once_test() ->
+    beamtalk_actor_print:with_budget(fun() ->
+        erlang:put('$beamtalk_actor_print_deadline', erlang:monotonic_time(millisecond) - 1),
+        ?assertEqual(50, beamtalk_actor_print:bound_ms(50)),
+        ?assertEqual(0, beamtalk_actor_print:bound_ms(50)),
+        ?assertEqual(0, beamtalk_actor_print:bound_ms(50))
+    end),
+    ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).
+
+%% BT-5906: the test-oracle formatter (beamtalk_stdlib_test:format_result/1)
+%% is not subject to the REPL's 250 ms budget: a value whose printString takes
+%% ~400 ms (slow but terminating) formats in full there, while the REPL path
+%% falls back to the structural label.
+oracle_path_formats_slow_value_in_full_test_() ->
+    {setup,
+        fun() ->
+            ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+            ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
+                ('printString', [], _Self, State, 'SlowPrint') ->
+                    %% sleep: simulates a slow but terminating printString (~400 ms)
+                    timer:sleep(400),
+                    {reply, {beamtalk_string, <<"slow text">>}, State};
+                (Sel, Args, Self, State, Class) ->
+                    meck:passthrough([Sel, Args, Self, State, Class])
+            end)
+        end,
+        fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
+            [
+                {timeout, 20, fun() ->
+                    Slow = #{'$beamtalk_class' => 'SlowPrint', n => 7},
+                    ?assertEqual(
+                        <<"[\"slow text\",\"slow text\"]">>,
+                        beamtalk_stdlib_test:format_result([Slow, Slow])
+                    ),
+                    %% The REPL path stays bounded.
+                    ?assertEqual(<<"SlowPrint(n: 7)">>, beamtalk_repl_json:term_to_json(Slow))
+                end}
+            ]
+        end}.

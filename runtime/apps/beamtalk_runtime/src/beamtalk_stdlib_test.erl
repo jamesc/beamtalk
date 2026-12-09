@@ -28,6 +28,10 @@ Where:
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
+%% BT-5906: hang guard (ms) for a value object's printString on the test-oracle
+%% formatting path; far above any realistic runtime, never a display budget.
+-define(ORACLE_PRINT_HANG_GUARD_MS, 60000).
+
 -export([
     run_and_assert/2,
     report_results/2,
@@ -278,7 +282,17 @@ format_result(V) when is_list(V) ->
             <<"[]">>;
         _ ->
             try
-                iolist_to_binary(json:encode([beamtalk_repl_json:element_to_json(E) || E <- V]))
+                %% BT-5906: the REPL bounds a value object's printString to a short
+                %% result budget; a test oracle must not change with load, so it
+                %% only has a hang guard.
+                iolist_to_binary(
+                    json:encode(
+                        beamtalk_actor_print:with_value_guard(
+                            ?ORACLE_PRINT_HANG_GUARD_MS,
+                            fun() -> [beamtalk_repl_json:element_to_json(E) || E <- V] end
+                        )
+                    )
+                )
             catch
                 _:_ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [V]))
             end

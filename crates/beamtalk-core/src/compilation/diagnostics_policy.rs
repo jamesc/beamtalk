@@ -18,7 +18,7 @@
 use crate::ast::{ExpectCategory, Expression, ExpressionStatement, Module};
 use crate::ast_walker::{expression_contains_block, walk_expression};
 use crate::semantic_analysis::stdlib_protocols::is_stdlib_package;
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Severity, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Severity, Span};
 use ecow::EcoString;
 use std::collections::BTreeMap;
 
@@ -459,6 +459,148 @@ pub fn apply_diagnostics_table(
         .collect()
 }
 
+/// Checks the finalizer runs over the assembled diagnostics, before the
+/// default-off drop (see [`finalize_diagnostics`]). The flags name checks the
+/// finalizer runs itself; `extra` carries diagnostics a caller already computed.
+#[derive(Debug, Default)]
+pub struct PreChecks<'a> {
+    /// The file's basename without extension, for the file-name/class-name
+    /// agreement check; `None` skips it (REPL, in-memory snippets).
+    pub file_stem: Option<&'a str>,
+    /// Warn when the module shadows a stdlib class or protocol name. Callers
+    /// set it for user code analysed as a whole file, never for stdlib itself
+    /// or a single-method patch.
+    pub stdlib_shadowing: bool,
+    /// Dependency registry for the unresolved-class hint, cross-package
+    /// collision detection and transitive-dependency usage warnings.
+    pub dep_registry: Option<&'a crate::semantic_analysis::DependencyRegistry>,
+    /// Promote transitive dependency usage warnings to errors.
+    pub strict_deps: bool,
+    /// Diagnostics a caller computed outside `beamtalk-core` (e.g. package
+    /// class-name errors), appended after the checks above and so subject to
+    /// `@expect` and the `[diagnostics]` table like every other.
+    pub extra: Vec<Diagnostic>,
+}
+
+/// Options for [`finalize_diagnostics`].
+#[derive(Debug)]
+pub struct FinalizeOptions<'a> {
+    /// The package's `[diagnostics]` table; empty is a no-op apart from the
+    /// default-off lints.
+    pub overrides: &'a DiagnosticsTable,
+    /// Whether `@expect` for a lint-pass-only category is validated for
+    /// staleness ([`LINT_PASS_ONLY_CATEGORIES`]). True only where the
+    /// dedicated lint passes (`beamtalk-lint`) ran, since otherwise such a
+    /// directive would always look stale.
+    pub validate_lint_pass_expects: bool,
+    /// Whether the `unresolved_ffi` check ran (`AnalysisResult::unresolved_ffi_checked`).
+    pub unresolved_ffi_checked: bool,
+    /// The module's source text. When `Some`, near-miss section-divider
+    /// diagnostics are appended as the unpromotable tail; `None` skips them.
+    pub source: Option<&'a str>,
+    /// The checks to run first.
+    pub pre_checks: PreChecks<'a>,
+}
+
+/// The one owner of post-analysis diagnostic stage order, shared by
+/// `beamtalk build`, the LSP, `beamtalk lint` and the MCP lint tools, the REPL
+/// and the compiler port:
+///
+/// 1. pre-checks ([`PreChecks`]) append to `diagnostics`;
+/// 2. default-off lints are dropped, so an off lint can neither satisfy nor
+///    hide a stale `@expect`;
+/// 3. `@expect` directives suppress matching diagnostics;
+/// 4. the `[diagnostics]` table re-severities what is left (ADR 0100 Rule 3);
+/// 5. near-miss section dividers are appended **last**.
+///
+/// Stage 5 is after the table on purpose. `@expect` matches a diagnostic by
+/// its target declaration's span, which never contains a divider comment's
+/// own line, so no `@expect` could ever have matched one. The table acts by
+/// [`DiagnosticCategory`], and the dividers share `Lint` with checks that
+/// *do* need the table, so the only way to keep a project's config from
+/// promoting a divider to a build-breaking severity is to append it after.
+///
+/// `diagnostics` is the caller's own list, in the caller's order: parse
+/// diagnostics, earlier passes (`@primitive` validation), lint-pass output and
+/// analysis diagnostics. This function never reorders it, only appends and
+/// removes.
+#[must_use]
+pub fn finalize_diagnostics(
+    module: &Module,
+    mut diagnostics: Vec<Diagnostic>,
+    options: FinalizeOptions<'_>,
+) -> Vec<Diagnostic> {
+    let FinalizeOptions {
+        overrides,
+        validate_lint_pass_expects,
+        unresolved_ffi_checked,
+        source,
+        pre_checks,
+    } = options;
+
+    diagnostics.extend(
+        crate::semantic_analysis::module_validator::check_class_file_name_agreement(
+            module,
+            pre_checks.file_stem,
+        ),
+    );
+    if let Some(registry) = pre_checks.dep_registry {
+        enrich_unresolved_class_hints(&mut diagnostics, registry);
+    }
+    if pre_checks.stdlib_shadowing {
+        crate::semantic_analysis::check_stdlib_name_shadowing(module, &mut diagnostics);
+        // BT-5890: protocol names are reserved the same way.
+        crate::semantic_analysis::check_stdlib_protocol_reservation(module, &mut diagnostics);
+    }
+    if let Some(registry) = pre_checks.dep_registry {
+        // ADR 0070 Phase 3.
+        crate::semantic_analysis::check_collision_at_use_sites(module, registry, &mut diagnostics);
+        crate::semantic_analysis::check_transitive_dep_usage(
+            module,
+            registry,
+            pre_checks.strict_deps,
+            &mut diagnostics,
+        );
+    }
+    diagnostics.extend(pre_checks.extra);
+
+    drop_default_off_diagnostics(&mut diagnostics, overrides);
+    apply_expect_directives_with_ffi_check(
+        module,
+        &mut diagnostics,
+        !validate_lint_pass_expects,
+        unresolved_ffi_checked,
+    );
+    let mut diagnostics = apply_diagnostics_table(diagnostics, overrides);
+    if let Some(source) = source {
+        crate::near_miss_divider::check_near_miss_dividers(source, &mut diagnostics);
+    }
+    diagnostics
+}
+
+/// Adds the "did you mean … from dependency" hint to an unresolved-class
+/// warning whose class a dependency package exports.
+fn enrich_unresolved_class_hints(
+    diagnostics: &mut [Diagnostic],
+    registry: &crate::semantic_analysis::DependencyRegistry,
+) {
+    for diag in diagnostics {
+        if let Some(DiagnosticSubject::UnresolvedClass(class_name)) = &diag.subject
+            && let Some(exports) = registry.lookup(class_name)
+            && let Some(export) = exports.first()
+        {
+            diag.hint = Some(
+                format!(
+                    "Did you mean `{class_name}` from dependency '{}'? \
+                     Ensure the dependency is declared in beamtalk.toml.",
+                    export.package
+                )
+                .into(),
+            );
+        }
+    }
+}
+
 // ADR 0117 Decision step 5: `compute_diagnostics`,
 // `compute_diagnostics_with_known_vars`, `apply_expect_directives`, and its
 // private helpers live here rather than in `beamtalk-language-service`'s
@@ -529,12 +671,19 @@ pub fn compute_diagnostics_with_known_vars(
         crate::semantic_analysis::AnalysisContext::default().with_known_vars(known_vars),
     );
     all_diagnostics.extend(analysis_result.diagnostics);
-    // No `[diagnostics]` table on this path: opt-in lints stay off.
-    drop_default_off_diagnostics(&mut all_diagnostics, &DiagnosticsTable::new());
-
-    apply_expect_directives(module, &mut all_diagnostics);
-
-    all_diagnostics
+    // No `[diagnostics]` table on this path: opt-in lints stay off. Every
+    // `@expect` category is validated, as `apply_expect_directives` does.
+    finalize_diagnostics(
+        module,
+        all_diagnostics,
+        FinalizeOptions {
+            overrides: &DiagnosticsTable::new(),
+            validate_lint_pass_expects: true,
+            unresolved_ffi_checked: true,
+            source: None,
+            pre_checks: PreChecks::default(),
+        },
+    )
 }
 
 /// Diagnostic categories that `beamtalk lint`'s dedicated lint passes
@@ -566,7 +715,7 @@ pub fn compute_diagnostics_with_known_vars(
 /// is the staleness entry point for every pipeline that does not run lint
 /// passes; only `beamtalk lint` itself (and any other caller that actually
 /// runs the lint passes, e.g. the MCP server's own lint-equivalent path —
-/// both through `run_post_analysis_lint_pipeline`'s lint hook) should keep calling plain [`apply_expect_directives`], which
+/// both through `beamtalk_package::lint_pipeline::analyse_file`) should keep calling plain [`apply_expect_directives`], which
 /// validates every category unconditionally.
 ///
 /// [`DiagnosticCategory::Lint`] is here for the same reason: every
@@ -695,7 +844,7 @@ pub fn apply_expect_directives(module: &Module, diagnostics: &mut Vec<Diagnostic
 /// Use this from any pipeline that does not call
 /// `beamtalk_lint::run_lint_passes` before checking staleness: `beamtalk
 /// build`/`beamtalk test` and the LSP (`compute_project_diagnostics_with_analysis`),
-/// and the REPL (`run_diagnostic_pipeline`).
+/// and the REPL (through `finalize_diagnostics`).
 pub fn apply_expect_directives_excluding_lint_only(
     module: &Module,
     diagnostics: &mut Vec<Diagnostic>,
@@ -1165,6 +1314,94 @@ mod tests {
         d.severity = severity;
         d.category = Some(DiagnosticCategory::Dnu);
         d
+    }
+
+    fn finalize_opts<'a>(
+        overrides: &'a DiagnosticsTable,
+        source: Option<&'a str>,
+        pre_checks: PreChecks<'a>,
+    ) -> FinalizeOptions<'a> {
+        FinalizeOptions {
+            overrides,
+            validate_lint_pass_expects: false,
+            unresolved_ffi_checked: true,
+            source,
+            pre_checks,
+        }
+    }
+
+    /// A near-miss divider is appended after the `[diagnostics]` table, so a
+    /// project that promotes the `lint` category cannot turn it into a
+    /// build-breaking error (BT-5911: `beamtalk lint` used to append it
+    /// before the table).
+    #[test]
+    fn finalize_appends_near_miss_dividers_after_the_table() {
+        let source = "// == Short ==\nx := 1\n";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        let mut table = DiagnosticsTable::new();
+        table.insert(DiagnosticCategory::Lint, DiagnosticSeverityOverride::Error);
+        let out = finalize_diagnostics(
+            &module,
+            parse_diags,
+            finalize_opts(&table, Some(source), PreChecks::default()),
+        );
+        let dividers: Vec<_> = out
+            .iter()
+            .filter(|d| d.message.contains("divider"))
+            .collect();
+        assert!(
+            !dividers.is_empty(),
+            "expected a divider diagnostic: {out:?}"
+        );
+        assert!(
+            dividers.iter().all(|d| d.severity != Severity::Error),
+            "a divider must never be promoted: {dividers:?}"
+        );
+    }
+
+    /// Diagnostics in `PreChecks::extra` (`@primitive` validation, package
+    /// class errors in the compiler port) go through the same table as every
+    /// other diagnostic (BT-5911: the port used to append them afterwards).
+    #[test]
+    fn finalize_applies_the_table_to_extra_pre_check_diagnostics() {
+        let (module, _) = parse(lex_with_eof("x := 1"));
+        let mut table = DiagnosticsTable::new();
+        table.insert(DiagnosticCategory::Dnu, DiagnosticSeverityOverride::Off);
+        let out = finalize_diagnostics(
+            &module,
+            Vec::new(),
+            finalize_opts(
+                &table,
+                None,
+                PreChecks {
+                    extra: vec![dnu_diagnostic(Severity::Warning)],
+                    ..Default::default()
+                },
+            ),
+        );
+        assert!(out.is_empty(), "{out:?}");
+    }
+
+    /// Stdlib shadowing is a pre-check, so it is subject to the table too.
+    #[test]
+    fn finalize_runs_stdlib_shadowing_only_when_asked() {
+        let source = "Object subclass: Integer\n  foo => 42";
+        let (module, parse_diags) = parse(lex_with_eof(source));
+        let table = DiagnosticsTable::new();
+        let shadows = |pre_checks: PreChecks<'_>| {
+            finalize_diagnostics(
+                &module,
+                parse_diags.clone(),
+                finalize_opts(&table, None, pre_checks),
+            )
+            .iter()
+            .any(|d| d.message.contains("conflicts with a stdlib class"))
+        };
+        assert!(!shadows(PreChecks::default()));
+        assert!(shadows(PreChecks {
+            stdlib_shadowing: true,
+            ..Default::default()
+        }));
     }
 
     #[test]

@@ -24,11 +24,13 @@ use super::super::super::{CoreErlangGenerator, Result};
 use super::super::analysis::SELF_THREADING_FOLDS;
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 /// The step 1–2 results every fold generator needs.
 pub(super) struct FoldHead {
@@ -96,9 +98,9 @@ fn bind_detect_found_or_raise_doc(
         "let ",
         leaf::var(found_result.to_owned()),
         " = case ",
-        form::element(2, leaf::var(fold_result.to_owned())),
+        CarrierRef::new(fold_result.to_owned()).state(),
         " of <'true'> when 'true' -> ",
-        form::element(1, leaf::var(fold_result.to_owned())),
+        CarrierRef::new(fold_result.to_owned()).value(),
         " <'false'> when 'true' -> let ",
         leaf::var(class_term.to_owned()),
         " = call 'beamtalk_primitive':'class_of'(",
@@ -203,20 +205,20 @@ impl FoldOp<'_> {
     /// The selector: the key [`SELF_THREADING_FOLDS`] is consulted with.
     pub(super) fn label(&self) -> &'static str {
         match self {
-            Self::Collect => "collect:",
-            Self::Select => "select:",
-            Self::Reject => "reject:",
-            Self::Count => "count:",
-            Self::FlatMap => "flatMap:",
-            Self::TakeWhile => "takeWhile:",
-            Self::DropWhile => "dropWhile:",
-            Self::Partition => "partition:",
-            Self::GroupBy => "groupBy:",
-            Self::AnySatisfy => "anySatisfy:",
-            Self::AllSatisfy => "allSatisfy:",
-            Self::Detect => "detect:",
-            Self::DetectIfNone { .. } => "detect:ifNone:",
-            Self::Inject { .. } => "inject:into:",
+            Self::Collect => Construct::Collect.selector(),
+            Self::Select => Construct::Select.selector(),
+            Self::Reject => Construct::Reject.selector(),
+            Self::Count => Construct::Count.selector(),
+            Self::FlatMap => Construct::FlatMap.selector(),
+            Self::TakeWhile => Construct::TakeWhile.selector(),
+            Self::DropWhile => Construct::DropWhile.selector(),
+            Self::Partition => Construct::Partition.selector(),
+            Self::GroupBy => Construct::GroupBy.selector(),
+            Self::AnySatisfy => Construct::AnySatisfy.selector(),
+            Self::AllSatisfy => Construct::AllSatisfy.selector(),
+            Self::Detect => Construct::Detect.selector(),
+            Self::DetectIfNone { .. } => Construct::DetectIfNone.selector(),
+            Self::Inject { .. } => Construct::InjectInto.selector(),
         }
     }
 
@@ -568,7 +570,7 @@ impl CoreErlangGenerator {
             self.begin_fold_plan(body, kind, handler, fold_threads_self(label), guard_discard)?;
         // Add is_list guard for non-list collection types.
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.lower_expression(receiver)?.into_doc();
         let safe_list_var = self.fresh_temp_var("temp");
         let lambda_var = self.fresh_temp_var("temp");
         let item_param = body.parameters.first().map_or("_", |p| p.name.as_str());
@@ -669,7 +671,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         op: FoldOp<'_>,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let label = op.label();
         let (plan, _) = self.begin_fold_plan(
             body,
@@ -679,7 +681,7 @@ impl CoreErlangGenerator {
             false,
         )?;
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.lower_expression(receiver).map(Lowered::into_doc)?;
         let safe_list_var = self.fresh_temp_var("temp");
         // `inject:into:` binds its initial value ahead of the lambda.
         let init = match &op {
@@ -834,7 +836,7 @@ impl CoreErlangGenerator {
                 repack_doc,
                 tail,
             ]);
-            return Ok(Document::Vec(docs));
+            return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
         // Map-accumulator path.
@@ -896,12 +898,12 @@ impl CoreErlangGenerator {
             "let ",
             leaf::var(state_out.clone()),
             " = ",
-            form::element(state_index, leaf::var(fold_result)),
+            CarrierRef::new(fold_result).family_slot(state_index),
             " in ",
             extract_doc,
             tail,
         ]);
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     /// What closes the fold: `{Result, State}` (with the `Self` slots after the
@@ -976,7 +978,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         source: DoSource<'_>,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let (plan, discard) = self.begin_fold_plan(body, ListOpKind::Do, None, false, true)?;
 
         let dict_var = self.fresh_temp_var("temp");
@@ -1084,7 +1086,7 @@ impl CoreErlangGenerator {
                 ThreadingPlan::foldl_call_doc(&lambda_var, init_tuple_doc, &iter_var, &fold_result),
                 tail,
             ]);
-            return Ok(Document::Vec(docs));
+            return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
         // Map-accumulator path (field mutations or complex control flow present).
@@ -1112,7 +1114,7 @@ impl CoreErlangGenerator {
             leaf::var(fold_result),
             "}",
         ]);
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     /// The `{K, V}` pairs of the dictionary bound to `dict_var` that the keyed

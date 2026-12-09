@@ -73,7 +73,7 @@ fn value_arm_blocks(expr: &Expression) -> Vec<&Block> {
         return Vec::new();
     }
     let mut arms = exception_arm_blocks(expr).unwrap_or_default();
-    if construct.selector == "ensure:" {
+    if construct.selector == crate::construct_descriptors::Construct::Ensure.selector() {
         // `ensure:` answers its protected body's value, not the cleanup's.
         arms.truncate(1);
     }

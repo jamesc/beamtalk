@@ -25,12 +25,12 @@
 use crate::commands::OutputFormat;
 use crate::diagnostic::CompileDiagnostic;
 #[cfg(test)]
+use beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext;
+#[cfg(test)]
 use beamtalk_core::source_analysis::{lex_with_eof, parse};
 use beamtalk_package::lint_pipeline::{self, DependencyMetadata, LintGate};
 #[cfg(test)]
-use beamtalk_package::lint_pipeline::{
-    FileContext, analyse_file, dedup_pre_loaded_alias_collision,
-};
+use beamtalk_package::lint_pipeline::{analyse_file, dedup_pre_loaded_alias_collision};
 use camino::{Utf8Path, Utf8PathBuf};
 use miette::Result;
 use tracing::warn;
@@ -340,9 +340,9 @@ fn collect_lint_diagnostics_with_stub_flag(
         &module,
         source,
         parse_diags,
-        FileContext {
+        ProjectDiagnosticContext {
             is_stub_file,
-            ..FileContext::default()
+            ..Default::default()
         },
     )
     .0
@@ -362,9 +362,9 @@ fn collect_lint_diagnostics_with_file_stem(
         &module,
         source,
         parse_diags,
-        FileContext {
-            file_stem,
-            ..FileContext::default()
+        ProjectDiagnosticContext {
+            source_file_stem: file_stem.map(str::to_string),
+            ..Default::default()
         },
     )
     .0
@@ -385,9 +385,12 @@ fn collect_lint_diagnostics_with_stdlib_flag(
         &module,
         source,
         parse_diags,
-        FileContext {
-            stdlib_mode,
-            ..FileContext::default()
+        ProjectDiagnosticContext {
+            options: beamtalk_core::CompilerOptions {
+                stdlib_mode,
+                ..Default::default()
+            },
+            ..Default::default()
         },
     )
     .0
@@ -651,9 +654,9 @@ mod tests {
             &module,
             test_source,
             parse_diags,
-            FileContext {
+            ProjectDiagnosticContext {
                 cross_file_classes,
-                ..FileContext::default()
+                ..Default::default()
             },
         )
         .0;
@@ -839,9 +842,9 @@ mod tests {
             &module,
             &test_source,
             parse_diags,
-            FileContext {
+            ProjectDiagnosticContext {
                 cross_file_classes,
-                ..FileContext::default()
+                ..Default::default()
             },
         )
         .0;
@@ -1048,13 +1051,17 @@ mod tests {
             &module,
             &source,
             parse_diags,
-            FileContext {
+            ProjectDiagnosticContext {
                 pre_loaded_protocols: all_protocol_infos,
                 pre_loaded_protocol_defs: all_protocol_defs,
                 pre_loaded_aliases: all_alias_infos,
-                knowledge_scope: beamtalk_core::semantic_analysis::KnowledgeScope::ProjectComplete,
-                current_package: Some("consumer"),
-                ..FileContext::default()
+                options: beamtalk_core::CompilerOptions {
+                    knowledge_scope:
+                        beamtalk_core::semantic_analysis::KnowledgeScope::ProjectComplete,
+                    current_package: Some("consumer".to_string()),
+                    ..Default::default()
+                },
+                ..Default::default()
             },
         )
         .0;
@@ -1377,7 +1384,9 @@ mod tests {
     /// an N-file project.
     #[test]
     fn dedup_pre_loaded_alias_collision_keeps_only_the_first_sighting_across_simulated_files() {
-        use beamtalk_core::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+        use beamtalk_core::source_analysis::{
+            Diagnostic, DiagnosticCategory, DiagnosticSubject, Span,
+        };
 
         let collision = |span: Span| {
             Diagnostic::error(
@@ -1385,6 +1394,7 @@ mod tests {
                 span,
             )
             .with_category(DiagnosticCategory::Type)
+            .with_subject(DiagnosticSubject::PreLoadedAliasCollision)
         };
 
         let mut seen = std::collections::HashSet::new();
@@ -1476,9 +1486,7 @@ mod tests {
             &module,
             source,
             parse_diags,
-            FileContext {
-                ..FileContext::default()
-            },
+            ProjectDiagnosticContext::default(),
         )
         .0;
 
@@ -1522,9 +1530,9 @@ mod tests {
             &module,
             source,
             parse_diags,
-            FileContext {
+            ProjectDiagnosticContext {
                 native_type_registry: Some(std::sync::Arc::new(registry)),
-                ..FileContext::default()
+                ..Default::default()
             },
         )
         .0;
@@ -1584,9 +1592,9 @@ mod tests {
             &module,
             source,
             parse_diags,
-            FileContext {
+            ProjectDiagnosticContext {
                 native_type_registry: Some(std::sync::Arc::new(registry)),
-                ..FileContext::default()
+                ..Default::default()
             },
         )
         .0;

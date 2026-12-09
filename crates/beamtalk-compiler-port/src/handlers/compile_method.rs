@@ -351,6 +351,8 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             aliases: pre_loaded_aliases.clone(),
             scope: &scope,
             stdlib_mode,
+            stdlib_shadowing: false,
+            extra: Vec::new(),
         },
     );
     let referenced_aliases = analysis.referenced_aliases.clone();

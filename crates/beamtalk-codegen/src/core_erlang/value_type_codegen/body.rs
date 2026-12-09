@@ -7,6 +7,9 @@
 //! **DDD Context:** Code Generation
 
 use super::VtBodyExprKind;
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
+use beamtalk_core::construct_descriptors::Construct;
 
 use super::super::control_flow::analysis::ThreadedFamilies;
 use super::super::method_frame::{MethodBoundary, MethodFrame};
@@ -15,7 +18,6 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenContext, CoreErlangGenerator, NlrBoundary, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{
     Block, ClassDefinition, Expression, MessageSelector, MethodDefinition, WellKnownSelector,
@@ -384,7 +386,7 @@ impl CoreErlangGenerator {
         // ADR 0089: splice the expression Document directly. The typed
         // leaves the expression is built from carry the Core Erlang structure, so
         // there is no raw rendered fragment to re-wrap in `leaf::var`.
-        let expr_doc = self.expression_doc(expr)?;
+        let expr_doc = self.lower_expression(expr)?.into_doc();
         if index > 0 {
             body_parts.push(Document::Str("    "));
         }
@@ -423,7 +425,7 @@ impl CoreErlangGenerator {
         span: beamtalk_core::source_analysis::Span,
     ) -> Option<Document<'static>> {
         let prefix = families.as_slice().first()?;
-        let value_doc = docvec![form::element(3, leaf::var(tuple_var.to_string()))];
+        let value_doc = docvec![CarrierRef::new(tuple_var.to_string()).self_slot()];
         Some(match prefix {
             VersionPrefix::SelfVt => self.rebind_value_self_from_doc(value_doc, span),
             other => unreachable!(
@@ -465,7 +467,7 @@ impl CoreErlangGenerator {
             " in\n    let ",
             leaf::var(result_var.clone()),
             " = ",
-            form::element(1, leaf::var(tuple_var.clone())),
+            CarrierRef::new(tuple_var.clone()).value(),
             " in\n",
         ]);
         if let Some(rebind_doc) = self.extract_vt_loop_family_slot(&tuple_var, &families, span) {
@@ -687,7 +689,7 @@ impl CoreErlangGenerator {
                     {
                         let var_name = &id.name;
                         let core_var = self.resolve_local_core_var(var_name);
-                        let val_doc = self.expression_doc(value)?;
+                        let val_doc = self.lower_expression(value).map(Lowered::into_doc)?;
                         self.bind_var(var_name, &core_var);
                         body_parts.push(docvec![
                             "    let ",
@@ -825,7 +827,7 @@ impl CoreErlangGenerator {
                 } else {
                     // Non-last expressions: wrap in let to sequence side effects
                     let tmp_var = self.fresh_temp_var("seq");
-                    let expr_doc = self.expression_doc(expr)?;
+                    let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                     body_parts.push(docvec![
                         "    let ",
                         leaf::var(tmp_var),
@@ -1069,7 +1071,7 @@ impl CoreErlangGenerator {
         } = expr
         {
             let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-            if sel == "do:"
+            if sel == Construct::Do.selector()
                 && let Some(Expression::Block(body)) = arguments.first()
             {
                 // BT-3827: a `do:` whose only mutation is a field write
@@ -1289,7 +1291,7 @@ impl CoreErlangGenerator {
     /// same open-let extraction applies uniformly.
     pub(super) fn foldl_list_op_body_block(expr: &Expression) -> Option<&Block> {
         let (selector, body) = Self::producer_body(expr)?;
-        (!matches!(selector.as_str(), "whileTrue:" | "whileFalse:")
+        (!beamtalk_core::construct_descriptors::is_while_loop_selector(&selector)
             && !beamtalk_core::state_threading_selectors::is_counted_loop_selector(&selector))
         .then_some(body)
     }
@@ -1337,13 +1339,13 @@ impl CoreErlangGenerator {
         } = expr
         {
             let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-            match sel.as_str() {
-                "ifTrue:" | "ifFalse:" => {
+            match Construct::from_selector(&sel) {
+                Some(Construct::IfTrue | Construct::IfFalse) => {
                     if let Some(Expression::Block(block)) = arguments.first() {
                         return !self.outer_scope_mutations_in_block(block).is_empty();
                     }
                 }
-                "ifTrue:ifFalse:" => {
+                Some(Construct::IfTrueIfFalse) => {
                     let has_mutations = arguments.iter().any(|a| {
                         if let Expression::Block(b) = a {
                             !self.outer_scope_mutations_in_block(b).is_empty()
@@ -1432,7 +1434,10 @@ impl CoreErlangGenerator {
             return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        if !matches!(sel.as_str(), "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:") {
+        if !matches!(
+            Construct::from_selector(&sel),
+            Some(Construct::IfTrue | Construct::IfFalse | Construct::IfTrueIfFalse)
+        ) {
             return false;
         }
         let blocks: Vec<&Block> = arguments

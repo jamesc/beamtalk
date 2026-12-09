@@ -24,6 +24,7 @@
 
 use super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_core::ast::{Expression, Literal, MessageSelector, WellKnownSelector};
+use beamtalk_core::construct_descriptors::Construct;
 use std::collections::HashSet;
 
 /// The small borrowed slice of [`CoreErlangGenerator`] state a shape
@@ -203,8 +204,8 @@ fn single_branch_result_is_character_typed(
         (Some(WellKnownSelector::IfTrue), _) => true,
         (Some(WellKnownSelector::IfFalse), _) => false,
         (None, MessageSelector::Keyword(parts)) => match parts.as_slice() {
-            [part] if part.keyword == "and:" => true,
-            [part] if part.keyword == "or:" => false,
+            [part] if part.keyword == Construct::And.selector() => true,
+            [part] if part.keyword == Construct::Or.selector() => false,
             _ => return false,
         },
         _ => return false,

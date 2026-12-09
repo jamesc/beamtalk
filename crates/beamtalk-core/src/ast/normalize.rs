@@ -124,6 +124,7 @@ use super::{
     MethodDefinition, Module,
 };
 use crate::ast_walker::{walk_expression, walk_expression_mut};
+use crate::construct_descriptors::Construct;
 use crate::span::Span;
 
 /// The reflection unit a peeled operand belongs to: the method whose body
@@ -298,7 +299,10 @@ fn peel_in_scope(expr: &mut Expression, scope: PeelScope, record: &mut PeeledPar
 
 /// The unary loop selectors and the keyword loop each one is
 /// (see the module documentation's "Unary loops").
-const UNARY_LOOPS: [(&str, &str); 2] = [("whileTrue", "whileTrue:"), ("whileFalse", "whileFalse:")];
+const UNARY_LOOPS: [(&str, &str); 2] = [
+    ("whileTrue", Construct::WhileTrue.selector()),
+    ("whileFalse", Construct::WhileFalse.selector()),
+];
 
 /// The unary loop selectors as users write them: `whileTrue`, `whileFalse`
 /// and `repeat`. [`desugar_unary_loops`] rewrites each sent to a
@@ -402,7 +406,7 @@ fn is_literal_if_false_if_true(node: &Expression) -> bool {
     else {
         return false;
     };
-    matches!(parts.as_slice(), [a, b] if a.keyword == "ifFalse:" && b.keyword == "ifTrue:")
+    matches!(parts.as_slice(), [a, b] if a.keyword == Construct::IfFalse.selector() && b.keyword == Construct::IfTrue.selector())
         && matches!(
             arguments.as_slice(),
             [Expression::Block(f), Expression::Block(t)]
@@ -446,8 +450,8 @@ pub fn desugar_if_false_if_true(expr: &mut Expression) {
         {
             let (if_false, if_true) = (parts[0].span, parts[1].span);
             *parts = vec![
-                KeywordPart::new("ifTrue:", if_true),
-                KeywordPart::new("ifFalse:", if_false),
+                KeywordPart::new(Construct::IfTrue.selector(), if_true),
+                KeywordPart::new(Construct::IfFalse.selector(), if_false),
             ];
             arguments.swap(0, 1);
             for argument in arguments.iter_mut() {
@@ -468,7 +472,7 @@ pub fn written_if_false_if_true(selector: &MessageSelector, arguments: &[Express
     matches!(
         selector,
         MessageSelector::Keyword(parts)
-            if matches!(parts.as_slice(), [t, f] if t.keyword == "ifTrue:" && f.keyword == "ifFalse:")
+            if matches!(parts.as_slice(), [t, f] if t.keyword == Construct::IfTrue.selector() && f.keyword == Construct::IfFalse.selector())
     ) && matches!(
         arguments,
         [Expression::Block(t), Expression::Block(f)] if t.if_false_if_true_arm && f.if_false_if_true_arm
@@ -502,8 +506,8 @@ pub fn as_written_if_false_if_true(
     }
     Some((
         MessageSelector::Keyword(vec![
-            KeywordPart::new("ifFalse:", if_false),
-            KeywordPart::new("ifTrue:", if_true),
+            KeywordPart::new(Construct::IfFalse.selector(), if_false),
+            KeywordPart::new(Construct::IfTrue.selector(), if_true),
         ]),
         written,
     ))
@@ -592,7 +596,10 @@ fn desugar_repeat(node: &mut Expression) {
         added,
     ));
     let body = std::mem::replace(receiver.as_mut(), condition);
-    *selector = MessageSelector::Keyword(vec![KeywordPart::new("whileTrue:", added)]);
+    *selector = MessageSelector::Keyword(vec![KeywordPart::new(
+        Construct::WhileTrue.selector(),
+        added,
+    )]);
     arguments.push(body);
 }
 
@@ -614,7 +621,7 @@ pub fn written_repeat(
     let ([part], [_]) = (parts.as_slice(), arguments) else {
         return false;
     };
-    part.keyword == "whileTrue:"
+    part.keyword == Construct::WhileTrue.selector()
         && matches!(
             receiver,
             Expression::Block(b) if b.span.is_empty()

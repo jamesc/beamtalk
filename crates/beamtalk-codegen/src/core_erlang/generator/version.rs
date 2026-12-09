@@ -8,12 +8,12 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::threaded_ir::{
     self, BindOp, FrameId, ThreadedStmt, ValueRef, VersionCounter, VersionPrefix, VersionedVar,
 };
 use crate::core_erlang::util;
-use beamtalk_cerl_doc::{form, leaf};
 use beamtalk_core::source_analysis::Span;
 
 /// Renders a `VersionPrefix::State` counter value, honoring loop context —
@@ -159,7 +159,7 @@ impl CoreErlangGenerator {
             out,
             frame,
             VersionedVar::new(VersionPrefix::State, source_version, frame),
-            BindOp::Direct(ValueRef::Doc(form::element(2, leaf::var(tuple_var)))),
+            BindOp::Direct(ValueRef::Doc(CarrierRef::new(tuple_var).state())),
             span,
         )
     }

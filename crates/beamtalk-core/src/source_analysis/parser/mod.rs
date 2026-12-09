@@ -884,6 +884,24 @@ pub struct Diagnostic {
     /// file being compiled — see [`ProvisionOrigin`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub provision: Option<ProvisionOrigin>,
+    /// What the diagnostic is about, when a later pass needs to act on it
+    /// without parsing [`Self::message`] — see [`DiagnosticSubject`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub subject: Option<DiagnosticSubject>,
+}
+
+/// The typed subject of a diagnostic that a post-analysis pass acts on.
+///
+/// Passes that need to find a diagnostic (the dependency-hint enrichment, the
+/// per-run alias-collision dedup) match on this instead of on message text, so
+/// rewording a message cannot silently disable them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum DiagnosticSubject {
+    /// A reference to a class that is not in scope; carries the class name.
+    UnresolvedClass(EcoString),
+    /// A collision between two pre-loaded (cross-file/package) type aliases.
+    PreLoadedAliasCollision,
 }
 
 /// File identity for a diagnostic raised inside a flattened trait provision
@@ -974,6 +992,7 @@ impl Diagnostic {
             category: None,
             notes: Vec::new(),
             provision: None,
+            subject: None,
         }
     }
 
@@ -988,6 +1007,7 @@ impl Diagnostic {
             category: None,
             notes: Vec::new(),
             provision: None,
+            subject: None,
         }
     }
 
@@ -1002,6 +1022,7 @@ impl Diagnostic {
             category: None,
             notes: Vec::new(),
             provision: None,
+            subject: None,
         }
     }
 
@@ -1016,6 +1037,7 @@ impl Diagnostic {
             category: Some(DiagnosticCategory::Lint),
             notes: Vec::new(),
             provision: None,
+            subject: None,
         }
     }
 
@@ -1041,6 +1063,13 @@ impl Diagnostic {
             && self
                 .category
                 .is_none_or(DiagnosticCategory::is_expect_suppressible)
+    }
+
+    /// Attaches the typed [`DiagnosticSubject`].
+    #[must_use]
+    pub fn with_subject(mut self, subject: DiagnosticSubject) -> Self {
+        self.subject = Some(subject);
+        self
     }
 
     /// Attaches a semantic category for `@expect` suppression.

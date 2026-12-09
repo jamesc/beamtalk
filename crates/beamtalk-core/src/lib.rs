@@ -33,6 +33,7 @@ pub mod ast_walker;
 // compiler port, LSP, MCP and `beamtalk-project` (BT-4884).
 pub mod build_layout;
 pub mod compilation;
+pub mod construct_descriptors;
 // Shared leaf: curated Erlang export/arity table read by the `arity_mismatch`
 // lint and by `beamtalk-language-service` `Erlang <module>` completions (BT-4371).
 pub mod ffi_exports;

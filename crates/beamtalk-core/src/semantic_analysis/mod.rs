@@ -274,11 +274,20 @@ impl AnalysisResult {
     /// Create a new empty analysis result.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_hierarchy(ClassHierarchy::empty())
+    }
+
+    /// Create an analysis result around an existing class hierarchy.
+    ///
+    /// `new()` uses an empty hierarchy because `analyse_full` replaces it in
+    /// the hierarchy phase; building the builtins just to discard them was a
+    /// full deep clone per analysis (BT-5910).
+    fn with_hierarchy(class_hierarchy: ClassHierarchy) -> Self {
         Self {
             diagnostics: Vec::new(),
             unresolved_ffi_checked: false,
             block_info: HashMap::new(),
-            class_hierarchy: ClassHierarchy::with_builtins(),
+            class_hierarchy,
             protocol_registry: ProtocolRegistry::new(),
             alias_registry: AliasRegistry::new(),
             semantic_facts: facts::SemanticFacts::default(),
@@ -295,7 +304,7 @@ impl AnalysisResult {
 
 impl Default for AnalysisResult {
     fn default() -> Self {
-        Self::new()
+        Self::with_hierarchy(ClassHierarchy::with_builtins())
     }
 }
 

@@ -35,10 +35,11 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
 use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
 use super::{LocalWrite, ThreadingPlan};
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::extract_pattern_bindings;
 
 /// Result of pre-extracting hybrid loop fields: pre-extraction docs, readonly params, mutated params.
@@ -60,7 +61,7 @@ fn validate_while_block_arities(
     body: &Expression,
     selector: &str,
 ) -> Result<()> {
-    let example_condition = if selector == "whileFalse:" {
+    let example_condition = if selector == Construct::WhileFalse.selector() {
         "x >= 10"
     } else {
         "x < 10"
@@ -102,8 +103,8 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
-        validate_while_block_arities(condition, body, "whileTrue:")?;
+    ) -> Result<Lowered> {
+        validate_while_block_arities(condition, body, Construct::WhileTrue.selector())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.
@@ -124,12 +125,15 @@ impl CoreErlangGenerator {
             // (see the `bt3414_*_inside_while_true_condition_panics_verifier`
             // tests, `tests/gen_server.rs`).
             if self.while_loop_threads(condition, body_block) {
-                return self.generate_while_true_with_mutations(condition, body_block);
+                return self
+                    .generate_while_true_with_mutations(condition, body_block)
+                    .map(Lowered::Carrier);
             }
         }
 
         // Simple case: no mutations
         self.generate_while_true_simple(condition, body)
+            .map(Lowered::Value)
     }
 
     pub(in crate::core_erlang) fn generate_while_true_simple(
@@ -144,7 +148,7 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_while_loop_with_mutations(condition, body, false)
     }
 
@@ -152,8 +156,8 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
-        validate_while_block_arities(condition, body, "whileFalse:")?;
+    ) -> Result<Lowered> {
+        validate_while_block_arities(condition, body, Construct::WhileFalse.selector())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.
@@ -166,12 +170,15 @@ impl CoreErlangGenerator {
             // ADR 0118 phase 3: see the analogous comment in
             // `generate_while_true`.
             if self.while_loop_threads(condition, body_block) {
-                return self.generate_while_false_with_mutations(condition, body_block);
+                return self
+                    .generate_while_false_with_mutations(condition, body_block)
+                    .map(Lowered::Carrier);
             }
         }
 
         // Simple case: no mutations
         self.generate_while_false_simple(condition, body)
+            .map(Lowered::Value)
     }
 
     pub(in crate::core_erlang) fn generate_while_false_simple(
@@ -279,7 +286,7 @@ impl CoreErlangGenerator {
         &mut self,
         condition: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_while_loop_with_mutations(condition, body, true)
     }
 
@@ -296,15 +303,19 @@ impl CoreErlangGenerator {
         condition: &Expression,
         body: &Block,
         negate: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, Some(condition));
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
         if plan.use_direct_params {
-            return self.generate_while_loop_direct(condition, body, &plan, negate);
+            return self
+                .generate_while_loop_direct(condition, body, &plan, negate)
+                .map(ThreadedCarrier::new);
         }
         if plan.use_hybrid_params {
-            return self.generate_while_loop_hybrid(condition, body, &plan, negate);
+            return self
+                .generate_while_loop_hybrid(condition, body, &plan, negate)
+                .map(ThreadedCarrier::new);
         }
 
         let cond_var = self.fresh_temp_var("CondFun");
@@ -526,10 +537,9 @@ impl CoreErlangGenerator {
                     condition_stmts.push(ThreadedStmt::Bind {
                         target: target.clone(),
                         source: seed,
-                        op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                            3,
-                            leaf::var(pair.clone())
-                        )])),
+                        op: BindOp::Direct(ValueRef::Doc(docvec![
+                            CarrierRef::new(pair.clone()).self_slot()
+                        ])),
                         span: condition.span(),
                     });
                     target
@@ -619,7 +629,7 @@ impl CoreErlangGenerator {
             threaded_ir::render(&ir, &mut ctx)
         };
 
-        Ok(docvec![pack_doc, rendered])
+        Ok(ThreadedCarrier::new(docvec![pack_doc, rendered]))
     }
 
     /// ADR 0118 phase 3: compiles a `whileTrue:`/`whileFalse:` condition
@@ -860,7 +870,7 @@ impl CoreErlangGenerator {
             // promises). No further wrapping needed, unless the condition
             // carries `Self` (BT-4002): then the pair gains the `Self` the
             // statements before the tail left current.
-            let pair = self.generate_expression(tail)?;
+            let pair = self.lower_expression(tail)?.into_doc();
             if !carry_self {
                 stmts.push(ThreadedStmt::Statement(pair, span));
                 return Ok(());
@@ -874,9 +884,9 @@ impl CoreErlangGenerator {
                     " = ",
                     pair,
                     " in {",
-                    form::element(1, leaf::var(pair_var.clone())),
+                    CarrierRef::new(pair_var.clone()).value(),
                     ", ",
-                    form::element(2, leaf::var(pair_var)),
+                    CarrierRef::new(pair_var).state(),
                     ", ",
                     leaf::var(self_var),
                     "}"

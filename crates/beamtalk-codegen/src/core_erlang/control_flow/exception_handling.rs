@@ -58,11 +58,13 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::family_slots;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression, MessageSelector};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::block_facts::LocalThreadingFamily;
 
 /// ADR 0122 / BT-3506: an arm's (or the construct's own) contribution to the
@@ -571,7 +573,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         ex_class: &Expression,
         handler: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         let handler_takes_arg = Self::validate_on_do_blocks(receiver, handler)?;
 
         if self.exception_construct_inlines(receiver, handler)
@@ -580,7 +582,9 @@ impl CoreErlangGenerator {
                     receiver, handler,
                 )
         {
-            return self.generate_on_do_with_mutations(recv_block, ex_class, handler_block, false);
+            return self
+                .generate_on_do_with_mutations(recv_block, ex_class, handler_block, false)
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations, use closure-based approach
@@ -632,12 +636,12 @@ impl CoreErlangGenerator {
             handler_apply,
         );
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var.clone()), receiver_code),
             form::let_prefix(leaf::var(ex_class_term.clone()), ex_class_code),
             form::let_prefix(leaf::var(handler_var), handler_code),
             catch_boundary
-        ])
+        ]))
     }
 
     /// The `on:do:` class filter. A literal class is passed by name
@@ -663,13 +667,13 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             receiver,
             0,
-            "on:do:",
+            Construct::OnDo.selector(),
             "Fix: The protected block must take no arguments:\n\
              \x20 [riskyOperation] on: Exception do: [:e | handle error]",
         )?;
         // Validate handler block arity (must be 0 or 1-arg)
         // Returns true if handler takes an argument, false for 0-arg
-        validate_on_do_handler(handler, "on:do:")
+        validate_on_do_handler(handler, Construct::OnDo.selector())
     }
 
     /// Validates the arity of an `ensure:`'s cleanup block (0). Shared by
@@ -679,7 +683,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             cleanup,
             0,
-            "ensure:",
+            Construct::Ensure.selector(),
             "Fix: The cleanup block must take no arguments:\n\
              \x20 [operation] ensure: [resource close]",
         )
@@ -695,7 +699,7 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn exception_producer_tuple_doc(
         &mut self,
         expr: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let Expression::MessageSend {
             receiver,
             selector: MessageSelector::Keyword(parts),
@@ -708,18 +712,24 @@ impl CoreErlangGenerator {
             ));
         };
         let selector: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        match (selector.as_str(), receiver.as_ref(), arguments.as_slice()) {
+        let is_try_do = beamtalk_core::state_threading_selectors::is_try_do_selector(&selector);
+        match (
+            Construct::from_selector(&selector),
+            receiver.as_ref(),
+            arguments.as_slice(),
+        ) {
             // ADR 0131 §5 (Phase 4, BT-3750): `Result tryDo: [...]` whose block
             // writes an outer local.
-            ("tryDo:", recv @ Expression::ClassReference { .. }, [Expression::Block(body)])
-                if beamtalk_core::semantic_analysis::block_facts::is_result_try_do(
-                    recv, "tryDo:",
-                ) =>
+            (None, recv @ Expression::ClassReference { .. }, [Expression::Block(body)])
+                if is_try_do
+                    && beamtalk_core::semantic_analysis::block_facts::is_result_try_do(
+                        recv, &selector,
+                    ) =>
             {
-                self.try_do_tier2_tuple_doc(body)
+                self.try_do_tier2_tuple_doc(body).map(ThreadedCarrier::new)
             }
             (
-                "on:do:",
+                Some(Construct::OnDo),
                 Expression::Block(protected),
                 [ex_class, handler_expr @ Expression::Block(handler)],
             ) => {
@@ -727,7 +737,7 @@ impl CoreErlangGenerator {
                 self.generate_on_do_with_mutations(protected, ex_class, handler, true)
             }
             (
-                "ensure:",
+                Some(Construct::Ensure),
                 Expression::Block(protected),
                 [cleanup_expr @ Expression::Block(cleanup)],
             ) => {
@@ -737,7 +747,7 @@ impl CoreErlangGenerator {
             // The producer recognizer classified this send as a `tryDo:`
             // producer but `is_result_try_do` rejects its receiver (or its
             // argument is not a block literal): the two disagree.
-            ("tryDo:", _, _) => Err(CodeGenError::Internal(
+            (None, _, _) if is_try_do => Err(CodeGenError::Internal(
                 "exception producer reached `tryDo:` whose receiver is not `Result` \
                  or whose argument is not a block literal (the producer recognizer \
                  and `is_result_try_do` disagree)"
@@ -855,7 +865,8 @@ impl CoreErlangGenerator {
         {
             return Ok(None);
         }
-        self.exception_producer_tuple_doc(expr).map(Some)
+        self.exception_producer_tuple_doc(expr)
+            .map(|carrier| Some(carrier.into_doc()))
     }
 
     /// the real value to seed this construct's `StateAcc` scratch
@@ -959,7 +970,7 @@ impl CoreErlangGenerator {
         ex_class: &Expression,
         handler_block: &Block,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         if self.is_repl_mode() {
             self.set_repl_loop_mutated(true);
         }
@@ -1105,7 +1116,7 @@ impl CoreErlangGenerator {
         // as found.
         self.set_self_version(outer_self);
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 }
 

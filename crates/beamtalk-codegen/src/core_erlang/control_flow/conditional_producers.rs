@@ -13,6 +13,7 @@ use super::super::{CoreErlangGenerator, Result};
 use super::conditionals::{
     FALLBACK_WRITING_BLOCK_HINT, IF_TRUE_IF_FALSE, ProducerSeed, PureArm, ScratchStart, SoloBoolean,
 };
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -72,7 +73,7 @@ impl CoreErlangGenerator {
         let match_doc = self.generate_match_after_scrutinee(arms, &value_doc, Some(&threading))?;
         let tuple_doc = docvec![inline_prelude, seed.doc, match_doc];
         let tv = self.conditional_tuple_to_threaded_value(
-            tuple_doc,
+            ThreadedCarrier::new(tuple_doc),
             frame,
             span,
             &block_refs,
@@ -129,7 +130,7 @@ impl CoreErlangGenerator {
         block: &Block,
         scratch: ScratchStart,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let recv_frame = self.current_frame();
         let recv_tv = self.compile_conditional_receiver(receiver, recv_frame)?;
         let cond_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
@@ -177,7 +178,7 @@ impl CoreErlangGenerator {
             (answer, taken)
         };
 
-        Ok(docvec![
+        Ok(ThreadedCarrier::new(docvec![
             cond_preamble,
             seed_doc,
             "let ",
@@ -192,7 +193,7 @@ impl CoreErlangGenerator {
             false_doc,
             no_match_fallback,
             " end",
-        ])
+        ]))
     }
 
     /// BT-3982: the [`ThreadedValue`] producer for an evaluated literal block
@@ -290,19 +291,19 @@ impl CoreErlangGenerator {
         block: &Block,
         scratch: ScratchStart,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let outer_state = self.current_state_var();
         let (seed_doc, base_state) = self.seed_scratch_locals(&[block], scratch, &outer_state);
         let arm_frame = self.conditional_arm_frame(&[block], producer);
         let (branch_doc, _branch_final) =
             self.with_branch_context(|this| this.conditional_arm(block, arm_frame.as_ref()))?;
-        Ok(docvec![
+        Ok(ThreadedCarrier::new(docvec![
             seed_doc,
             "let StateAcc = ",
             leaf::var(base_state),
             " in ",
             branch_doc,
-        ])
+        ]))
     }
 
     /// ADR 0118 phase 4: the [`ThreadedValue`] producer for `flag
@@ -348,7 +349,7 @@ impl CoreErlangGenerator {
         false_block: &Block,
         scratch: ScratchStart,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let recv_frame = self.current_frame();
         let recv_tv = self.compile_conditional_receiver(receiver, recv_frame)?;
         let cond_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
@@ -395,7 +396,7 @@ impl CoreErlangGenerator {
             )?
         };
 
-        Ok(docvec![
+        Ok(ThreadedCarrier::new(docvec![
             cond_preamble,
             seed_doc,
             "let ",
@@ -415,7 +416,7 @@ impl CoreErlangGenerator {
             false_branch_doc,
             no_match_fallback,
             " end",
-        ])
+        ]))
     }
 
     /// ADR 0118 phase 4: the [`ThreadedValue`] producer for the
@@ -476,7 +477,7 @@ impl CoreErlangGenerator {
         not_nil_block: Option<&Block>,
         scratch: ScratchStart,
         producer: bool,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         // The REPL assembler (and `lower_repl_construct_tuple` for an operand)
         // unpacks the `{Result, Bindings}` tuple this compiles to.
         if self.is_repl_mode() {
@@ -517,7 +518,7 @@ impl CoreErlangGenerator {
             self.conditional_baseline_tuple(leaf::var(obj_var.clone()), &base_state)
         };
 
-        Ok(docvec![
+        Ok(ThreadedCarrier::new(docvec![
             recv_preamble,
             seed_doc,
             "let ",
@@ -531,7 +532,7 @@ impl CoreErlangGenerator {
             " <_> when 'true' -> ",
             not_nil_arm,
             " end",
-        ])
+        ]))
     }
 
     /// BT-4070: the pure-inline producer for a single-block boolean

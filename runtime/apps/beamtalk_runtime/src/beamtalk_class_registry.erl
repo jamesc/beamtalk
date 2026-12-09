@@ -166,9 +166,10 @@ live_class_entries() ->
 %% skipped when:
 %%   * dead but not yet dropped by pg, including one killed untrappably whose
 %%     reverse-index row survives for auto-restart recovery;
-%%   * inside `beamtalk_object_class:init/1`'s window between `pg:join` and the
-%%     identity writes (`sync_identity/6`, then `record_class_pid/2`) -- it
-%%     appears once registration completes.
+%%   * inside `beamtalk_object_class:init/1`'s window before `record_class_pid/2`
+%%     (the metadata row is published whole, by `beamtalk_class_publish:
+%%     publish_class/3`, before the pg join) -- it appears once registration
+%%     completes.
 %% Liveness is best-effort: a class that dies right after the check is still
 %% reported, exactly as a class dying right after the old call-based read.
 %%

@@ -6,9 +6,10 @@
 # state-threading agreement and corpus proofs, ~13 min on 4 cores). Reads
 # changed paths on stdin, one per line, and exits 0 when any of them can change
 # the tier's verdict, 1 otherwise. `just ci-changed` calls it, so the path
-# list lives here and nowhere else. CI no longer gates on it: on a PR the
-# tier runs only with the `ci:corpus` label, and always on main (corpus.yml,
-# BT-4609); AGENTS.md says when to add the label.
+# list lives here and nowhere else. ci.yml's `changes` job calls it too, on the
+# merge queue entry's combined change, and gates the `test-corpus` job on the
+# result (BT-5915). On a PR the tier is an opt-in early run (`ci:corpus`
+# label, corpus.yml), and it always runs on main.
 #
 # The tier's tests call the compiler in-process (beamtalk-core, beamtalk-codegen,
 # beamtalk-repl; the `corpus_tests` filterset in the Justfile is scoped to those
@@ -40,7 +41,7 @@ while IFS= read -r path; do
     crates/beamtalk-core/*|crates/beamtalk-codegen/*|crates/beamtalk-repl/*) hit=0 ;;
     stdlib/*|examples/*|runtime/apps/*/test/fixtures/*) hit=0 ;;
     test-package-compiler/cases/*|tests/repl-protocol/cases/*|tests/repl-protocol/fixtures/*) hit=0 ;;
-    Cargo.toml|Cargo.lock|Justfile|.github/workflows/ci.yml|scripts/ci/corpus-gate.sh) hit=0 ;;
+    Cargo.toml|Cargo.lock|Justfile|.github/workflows/ci.yml|.github/workflows/corpus.yml|.github/actions/corpus-tier/*|scripts/ci/corpus-gate.sh) hit=0 ;;
   esac
 done
 exit "$hit"

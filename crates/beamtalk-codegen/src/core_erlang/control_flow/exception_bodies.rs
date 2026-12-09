@@ -16,11 +16,14 @@ use super::LocalWrite;
 use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::exception_handling::{ArmEntry, ExceptionArm};
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{join, leaf};
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Builds the Tier 1 (pure protected block) `try`/`catch` body for
@@ -46,7 +49,7 @@ impl CoreErlangGenerator {
         // 0-arg handler — same documented ambiguity as Block's blockValue*
         // family (deferred disambiguation); anything else is Tier 2.
         let handler_stateful_error = self.generate_stateful_block_dispatch_error(
-            "on:do:",
+            Construct::OnDo.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -147,7 +150,7 @@ impl CoreErlangGenerator {
             self.generate_on_do_tier1_try(self_var, ex_class_param, handler_param, class_name);
 
         let self_stateful_error = self.generate_stateful_block_dispatch_error(
-            "on:do:",
+            Construct::OnDo.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -266,7 +269,7 @@ impl CoreErlangGenerator {
         ];
 
         let cleanup_stateful_error = self.generate_stateful_block_dispatch_error(
-            "ensure:",
+            Construct::Ensure.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -278,7 +281,7 @@ impl CoreErlangGenerator {
         );
 
         let self_stateful_error = self.generate_stateful_block_dispatch_error(
-            "ensure:",
+            Construct::Ensure.selector(),
             class_name,
             STATEFUL_BLOCK_DISPATCH_HINT,
         );
@@ -656,14 +659,14 @@ impl CoreErlangGenerator {
                         // is unchanged below).
                         let tuple_var = self.fresh_temp_var("Tuple");
                         let rv = self.fresh_temp_var("ExResult");
-                        let expr_doc = self.expression_doc(expr)?;
+                        let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                         let source_version = self.state_version();
                         stmts.push(ThreadedStmt::Statement(
                             docvec![
                                 form::let_prefix(leaf::var(tuple_var.clone()), expr_doc),
                                 form::let_prefix(
                                     leaf::var(rv.clone()),
-                                    form::element(1, leaf::var(tuple_var.clone()))
+                                    CarrierRef::new(tuple_var.clone()).value()
                                 )
                             ],
                             span,
@@ -694,7 +697,7 @@ impl CoreErlangGenerator {
                 // open scope to propagate.
                 // ADR 0118 phase 2a: see the E6 sub-branch above.
                 let hoist_scope = self.thread_ahead(expr, &mut stmts, frame)?;
-                let expr_doc = self.expression_doc(expr)?;
+                let expr_doc = self.lower_expression(expr).map(Lowered::into_doc)?;
                 self.finish_precompiled_scope(hoist_scope)?;
                 stmts.push(ThreadedStmt::Statement(
                     form::let_header(leaf::var("_"), expr_doc),

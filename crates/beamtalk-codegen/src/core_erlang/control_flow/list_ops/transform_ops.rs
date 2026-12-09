@@ -8,10 +8,12 @@ use super::super::super::intrinsics::validate_block_arity_exact;
 use super::super::super::{CoreErlangGenerator, Result};
 use super::super::{BodyKind, ThreadingPlan};
 use super::fold_driver::FoldOp;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// The unthreaded form of a list selector: bind the receiver and the
@@ -60,23 +62,25 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "count:",
+            Construct::Count.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list count: [:item | item > 0]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_count_with_mutations(receiver, body_block);
+            return self
+                .generate_list_count_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
         // No mutations: use lists:filter + erlang:length
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "count:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Count.selector(), 1)?;
         let filtered_var = self.fresh_temp_var("temp");
 
         let list_branch = docvec![
@@ -90,14 +94,14 @@ impl CoreErlangGenerator {
             ),
             form::call("erlang", "length", [leaf::var(filtered_var)]),
         ];
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "count:",
+            Construct::Count.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `count:` using `lists:foldl` with state threading
@@ -108,7 +112,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Count)
     }
 
@@ -121,38 +125,40 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "flatMap:",
+            Construct::FlatMap.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list flatMap: [:item | #(item, item * 2)]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_flat_map_with_mutations(receiver, body_block);
+            return self
+                .generate_list_flat_map_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: use lists:flatmap
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "flatMap:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::FlatMap.selector(), 1)?;
 
         let list_branch = form::call(
             "lists",
             "flatmap",
             [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
         );
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "flatMap:",
+            Construct::FlatMap.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `flatMap:` using `lists:foldl` with state threading.
@@ -165,7 +171,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::FlatMap)
     }
 
@@ -174,8 +180,8 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         initial: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
-        self.generate_list_inject_for(receiver, initial, body, "inject:into:")
+    ) -> Result<Lowered> {
+        self.generate_list_inject_for(receiver, initial, body, Construct::InjectInto.selector())
     }
 
     /// [`Self::generate_list_inject`] for a fold that stands in for
@@ -189,24 +195,21 @@ impl CoreErlangGenerator {
         initial: &Expression,
         body: &Expression,
         guard_selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 2-arg: accumulator and element)
         validate_block_arity_exact(
             body,
             2,
-            "inject:into:",
+            Construct::InjectInto.selector(),
             "Fix: The body block must take two arguments (accumulator and element):\n\
              \x20 list inject: 0 into: [:sum :each | sum + each]",
         )?;
 
         // Check if body is a literal block (enables mutation analysis)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_inject_with_mutations(
-                receiver,
-                initial,
-                body_block,
-                guard_selector,
-            );
+            return self
+                .generate_list_inject_with_mutations(receiver, initial, body_block, guard_selector)
+                .map(Lowered::Carrier);
         }
         // Pure-block fast path — emit inline lists:foldl instead of
         // calling beamtalk_collection:inject_into at runtime.
@@ -267,7 +270,8 @@ impl CoreErlangGenerator {
         } else {
             // Non-literal callable: wrap to swap args at runtime.
             let body_var = self.fresh_temp_var("temp");
-            let body_code = self.non_literal_callable_doc(body, "inject:into:", 2)?;
+            let body_code =
+                self.non_literal_callable_doc(body, Construct::InjectInto.selector(), 2)?;
             docvec![
                 form::let_prefix(leaf::var(body_var.clone()), body_code),
                 form::fun_of(
@@ -282,12 +286,12 @@ impl CoreErlangGenerator {
             ]
         };
 
-        Ok(docvec![
+        Ok(Lowered::Value(docvec![
             super::list_recv_to_safe_list_doc(recv_code, None, list_var, safe_list_var.clone()),
             form::let_prefix(leaf::var(init_var.clone()), init_code),
             form::let_prefix(leaf::var(lambda_var.clone()), foldl_fun_doc),
             ThreadingPlan::foldl_expr_doc(&lambda_var, leaf::var(init_var), &safe_list_var),
-        ])
+        ]))
     }
 
     pub(in crate::core_erlang) fn generate_list_inject_with_mutations(
@@ -296,7 +300,7 @@ impl CoreErlangGenerator {
         initial: &Expression,
         body: &Block,
         guard_selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(
             receiver,
             body,
@@ -318,38 +322,40 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "takeWhile:",
+            Construct::TakeWhile.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list takeWhile: [:item | item < 10]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_take_while_with_mutations(receiver, body_block);
+            return self
+                .generate_list_take_while_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: use lists:takewhile
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "takeWhile:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::TakeWhile.selector(), 1)?;
 
         let list_branch = form::call(
             "lists",
             "takewhile",
             [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
         );
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "takeWhile:",
+            Construct::TakeWhile.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `takeWhile:` using `lists:foldl` with state threading.
@@ -361,7 +367,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::TakeWhile)
     }
 
@@ -374,38 +380,40 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "dropWhile:",
+            Construct::DropWhile.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list dropWhile: [:item | item < 10]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_drop_while_with_mutations(receiver, body_block);
+            return self
+                .generate_list_drop_while_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: use lists:dropwhile
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "dropWhile:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::DropWhile.selector(), 1)?;
 
         let list_branch = form::call(
             "lists",
             "dropwhile",
             [leaf::var(body_var.clone()), leaf::var(list_var.clone())],
         );
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "dropWhile:",
+            Construct::DropWhile.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `dropWhile:` using `lists:foldl` with state threading.
@@ -415,7 +423,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::DropWhile)
     }
 
@@ -427,38 +435,40 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "partition:",
+            Construct::Partition.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list partition: [:item | item > 0]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_partition_with_mutations(receiver, body_block);
+            return self
+                .generate_list_partition_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: use beamtalk_list:partition
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "partition:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Partition.selector(), 1)?;
 
         let list_branch = form::call(
             "beamtalk_list",
             "partition",
             [leaf::var(list_var.clone()), leaf::var(body_var.clone())],
         );
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "partition:",
+            Construct::Partition.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `partition:` using `lists:foldl` with state threading.
@@ -470,7 +480,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Partition)
     }
 
@@ -483,38 +493,40 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "groupBy:",
+            Construct::GroupBy.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list groupBy: [:item | item isEven]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_group_by_with_mutations(receiver, body_block);
+            return self
+                .generate_list_group_by_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: use beamtalk_list:group_by
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "groupBy:", 1)?;
+        let body_code = self.list_op_callable_doc(body, Construct::GroupBy.selector(), 1)?;
 
         let list_branch = form::call(
             "beamtalk_list",
             "group_by",
             [leaf::var(list_var.clone()), leaf::var(body_var.clone())],
         );
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "groupBy:",
+            Construct::GroupBy.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `groupBy:` using `lists:foldl` with state threading.
@@ -525,7 +537,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::GroupBy)
     }
 
@@ -539,38 +551,40 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             2,
-            "sort:",
+            Construct::Sort.selector(),
             "Fix: The body block must take two arguments (elements to compare):\n\
              \x20 list sort: [:a :b | a < b]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_sort_with_mutations(receiver, body_block);
+            return self
+                .generate_list_sort_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: use beamtalk_list:sort_with
         let list_var = self.fresh_temp_var("temp");
         let recv_code = self.expression_doc(receiver)?;
         let body_var = self.fresh_temp_var("temp");
-        let body_code = self.list_op_callable_doc(body, "sort:", 2)?;
+        let body_code = self.list_op_callable_doc(body, Construct::Sort.selector(), 2)?;
 
         let list_branch = form::call(
             "beamtalk_list",
             "sort_with",
             [leaf::var(list_var.clone()), leaf::var(body_var.clone())],
         );
-        Ok(self.list_selector_case_doc(
+        Ok(Lowered::Value(self.list_selector_case_doc(
             list_var,
             recv_code,
             body_var,
             body_code,
-            "sort:",
+            Construct::Sort.selector(),
             list_branch,
-        ))
+        )))
     }
 
     /// Generates stateful `sort:` using process dictionary for state threading.
@@ -599,7 +613,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -626,7 +640,7 @@ impl CoreErlangGenerator {
         docs.push(pack_doc);
         docs.push(super::list_recv_to_safe_list_doc(
             recv_code,
-            Some("sort:"),
+            Some(Construct::Sort.selector()),
             list_var,
             safe_list_var.clone(),
         ));
@@ -733,6 +747,6 @@ impl CoreErlangGenerator {
             ),
         ]);
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 }

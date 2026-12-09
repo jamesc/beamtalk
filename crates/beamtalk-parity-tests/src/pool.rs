@@ -146,6 +146,20 @@ pub fn beamtalk_binary(name: &str) -> Result<PathBuf, String> {
     beamtalk_workspace::resolve_sibling_binary(name)
 }
 
+/// Stop the parity workspace so its loaded classes don't linger in BEAM
+/// node memory and bleed into other test runs. Best-effort: failures are ignored.
+pub fn stop_workspace(repl: &SharedRepl) {
+    let Ok(bin) = beamtalk_binary("beamtalk") else {
+        return;
+    };
+    let _ = Command::new(bin)
+        .args(["workspace", "stop", &repl.workspace_id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 fn wait_for_tcp_ready(port: u16, timeout: Duration) -> Result<(), String> {
     let deadline = std::time::Instant::now() + timeout;
     while std::time::Instant::now() < deadline {

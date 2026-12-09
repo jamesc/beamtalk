@@ -12,6 +12,7 @@ use super::threaded_ir::{
     render, render_value,
 };
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result};
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -509,7 +510,7 @@ impl CoreErlangGenerator {
         prelude: &mut Vec<ThreadedStmt>,
     ) -> Result<ValueRef> {
         self.loop_mode.direct_params_do_open_chain = false;
-        let doc = self.generate_expression(expr)?;
+        let doc = self.lower_expression(expr).map(Lowered::into_doc)?;
         if self.loop_mode.direct_params_do_open_chain {
             self.loop_mode.direct_params_do_open_chain = false;
             prelude.push(ThreadedStmt::Statement(doc, span));

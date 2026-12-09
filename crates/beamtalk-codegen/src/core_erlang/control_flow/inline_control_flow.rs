@@ -11,10 +11,11 @@ use super::super::threaded_ir::{
 };
 use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::conditionals::{Closure, FieldWriteSite, SoloBoolean};
+use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::Span;
 
 impl CoreErlangGenerator {
@@ -52,15 +53,20 @@ impl CoreErlangGenerator {
             return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        match (sel.as_str(), arguments.as_slice()) {
-            ("and:" | "or:", [Expression::Block(block)]) => {
+        match (Construct::from_selector(&sel), arguments.as_slice()) {
+            (Some(Construct::And | Construct::Or), [Expression::Block(block)]) => {
                 self.and_or_needs_mutation_threading(receiver, block)
             }
-            ("ifTrue:" | "ifFalse:" | "ifNotNil:" | "ifNil:", [Expression::Block(block)]) => {
-                self.conditional_needs_mutation_threading(receiver, &[block])
-            }
             (
-                "ifTrue:ifFalse:" | "ifNil:ifNotNil:" | "ifNotNil:ifNil:",
+                Some(
+                    Construct::IfTrue | Construct::IfFalse | Construct::IfNotNil | Construct::IfNil,
+                ),
+                [Expression::Block(block)],
+            ) => self.conditional_needs_mutation_threading(receiver, &[block]),
+            (
+                Some(
+                    Construct::IfTrueIfFalse | Construct::IfNilIfNotNil | Construct::IfNotNilIfNil,
+                ),
                 [Expression::Block(b0), Expression::Block(b1)],
             ) => self.conditional_needs_mutation_threading(receiver, &[b0, b1]),
             _ => false,
@@ -196,18 +202,26 @@ impl CoreErlangGenerator {
                 let tuple_doc = self.generate_match(value, arms)?;
                 let carrier = self.fresh_temp_var("CF");
                 let adopt = self.extract_state_family(&carrier, frame, span);
-                let prelude =
-                    self.repl_adoption_prelude(&carrier, tuple_doc, &cached, adopt, frame, span)?;
+                let prelude = self.repl_adoption_prelude(
+                    &carrier,
+                    ThreadedCarrier::new(tuple_doc),
+                    &cached,
+                    adopt,
+                    frame,
+                    span,
+                )?;
                 return Ok(Some(ThreadedValue {
                     prelude,
-                    value: ValueRef::Doc(docvec![form::element(1, leaf::var(carrier)),]),
+                    value: ValueRef::Doc(docvec![CarrierRef::new(carrier).value(),]),
                 }));
             }
             let frame = self.current_frame();
             let tuple_doc = self.generate_match(value, arms)?;
-            return Ok(Some(
-                self.control_flow_tuple_to_threaded_value(tuple_doc, frame, span)?,
-            ));
+            return Ok(Some(self.control_flow_tuple_to_threaded_value(
+                ThreadedCarrier::new(tuple_doc),
+                frame,
+                span,
+            )?));
         }
         // ADR 0131 Phase 2d (BT-3798): a `Dictionary` lookup whose handler
         // writes an outer local, a producer here (never `needs_threading`).
@@ -255,9 +269,9 @@ impl CoreErlangGenerator {
                 root_producer,
             )?));
         }
-        let tv = match (sel.as_str(), arguments.as_slice()) {
+        let tv = match (Construct::from_selector(&sel), arguments.as_slice()) {
             (
-                "ifTrue:ifFalse:",
+                Some(Construct::IfTrueIfFalse),
                 [
                     Expression::Block(true_block),
                     Expression::Block(false_block),
@@ -269,7 +283,7 @@ impl CoreErlangGenerator {
                 tail,
                 root_producer,
             )?,
-            ("ifNotNil:", [Expression::Block(block)]) => self
+            (Some(Construct::IfNotNil), [Expression::Block(block)]) => self
                 .generate_nil_conditional_with_mutations(
                     receiver,
                     None,
@@ -277,7 +291,7 @@ impl CoreErlangGenerator {
                     tail,
                     root_producer,
                 )?,
-            ("ifNil:", [Expression::Block(block)]) => self
+            (Some(Construct::IfNil), [Expression::Block(block)]) => self
                 .generate_nil_conditional_with_mutations(
                     receiver,
                     Some(block),
@@ -286,14 +300,14 @@ impl CoreErlangGenerator {
                     root_producer,
                 )?,
             (
-                "ifNil:ifNotNil:",
+                Some(Construct::IfNilIfNotNil),
                 [
                     Expression::Block(nil_block),
                     Expression::Block(not_nil_block),
                 ],
             )
             | (
-                "ifNotNil:ifNil:",
+                Some(Construct::IfNotNilIfNil),
                 [
                     Expression::Block(not_nil_block),
                     Expression::Block(nil_block),
@@ -554,7 +568,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(t2_tuple.clone())),
+                    CarrierRef::new(t2_tuple.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -563,10 +577,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(t2_tuple)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(t2_tuple).state(),])),
                 span,
             });
             self.push_local_slot_put_from(
@@ -614,7 +625,7 @@ impl CoreErlangGenerator {
             let cf_tuple = self.fresh_temp_var("CfTuple");
             let cf_state = self.fresh_temp_var("CfSt");
             let thread_scope = self.thread_ahead(value, stmts, frame)?;
-            let value_code = self.expression_doc(value)?;
+            let value_code = self.lower_expression(value).map(Lowered::into_doc)?;
             self.finish_precompiled_scope(thread_scope)?;
             let source_version = self.state_version();
             stmts.push(ThreadedStmt::Statement(
@@ -626,7 +637,7 @@ impl CoreErlangGenerator {
                     " in let ",
                     leaf::var(val_var.clone()),
                     " = ",
-                    form::element(1, leaf::var(cf_tuple.clone())),
+                    CarrierRef::new(cf_tuple.clone()).value(),
                     " in ",
                 ],
                 span,
@@ -635,10 +646,7 @@ impl CoreErlangGenerator {
             stmts.push(ThreadedStmt::Bind {
                 target: gensym_state.clone(),
                 source: VersionedVar::new(VersionPrefix::State, source_version, frame),
-                op: BindOp::Direct(ValueRef::Doc(docvec![form::element(
-                    2,
-                    leaf::var(cf_tuple)
-                ),])),
+                op: BindOp::Direct(ValueRef::Doc(docvec![CarrierRef::new(cf_tuple).state(),])),
                 span,
             });
             self.push_local_slot_put_from(

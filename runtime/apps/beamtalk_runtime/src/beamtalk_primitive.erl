@@ -504,64 +504,77 @@ the `#` prefix. This is the user-facing representation suitable for
 `Transcript show:` and string interpolation.
 """.
 -spec display_string(term()) -> binary().
-display_string(X) when is_integer(X) -> erlang:integer_to_binary(X);
-display_string(X) when is_float(X) -> erlang:float_to_binary(X, [short]);
-display_string({beamtalk_string, Bin}) when is_binary(Bin) ->
+display_string({beamtalk_string, _} = X) ->
+    display_string_1(X);
+display_string(#beamtalk_object{} = X) ->
+    %% A single actor gains nothing from a shared budget.
+    display_string_1(X);
+display_string(X) when is_list(X); is_tuple(X); is_map(X) ->
+    %% BT-5894: one shared render budget for every actor nested in X.
+    beamtalk_actor_print:with_budget(fun() -> display_string_1(X) end);
+display_string(X) ->
+    display_string_1(X).
+
+-spec display_string_1(term()) -> binary().
+display_string_1(X) when is_integer(X) -> erlang:integer_to_binary(X);
+display_string_1(X) when is_float(X) -> erlang:float_to_binary(X, [short]);
+display_string_1({beamtalk_string, Bin}) when is_binary(Bin) ->
     %% Trusted: a String holds valid UTF-8 by construction (boundaries
     %% validate; only asStringUnchecked can smuggle invalid bytes in, and
     %% that is explicitly the caller's responsibility). Downstream
     %% rendering barriers (term_to_json, test error_text) re-check.
     Bin;
-display_string(X) when is_binary(X) ->
+display_string_1(X) when is_binary(X) ->
     case unicode:characters_to_binary(X) of
         Utf8 when is_binary(Utf8) -> Utf8;
         _ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [X]))
     end;
-display_string(X) when is_bitstring(X) ->
+display_string_1(X) when is_bitstring(X) ->
     bitstring_print_string(X);
-display_string(true) ->
+display_string_1(true) ->
     <<"true">>;
-display_string(false) ->
+display_string_1(false) ->
     <<"false">>;
-display_string(nil) ->
+display_string_1(nil) ->
     <<"nil">>;
-display_string(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
-display_string(X) when is_list(X) ->
+display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
+display_string_1(X) when is_list(X) ->
     iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [display_string(E) || E <- X]), <<")">>]);
-display_string(#beamtalk_object{class = 'Metaclass', pid = Pid}) ->
+display_string_1(#beamtalk_object{class = 'Metaclass', pid = Pid}) ->
     ClassName = beamtalk_object_class_read:class_name_safe(Pid),
     iolist_to_binary([atom_to_binary(ClassName, utf8), <<" class">>]);
-display_string(#beamtalk_object{class = ClassName} = Obj) ->
+display_string_1(#beamtalk_object{class = ClassName} = Obj) ->
     case beamtalk_class_registry:is_class_name(ClassName) of
         true ->
             beamtalk_class_registry:class_display_name(ClassName);
         false ->
-            %% ADR 0094: displayString for actors delegates to printString.
-            process_label(Obj)
+            %% ADR 0094: displayString for actors delegates to printString;
+            %% BT-5894: an override is honoured, bounded, label on failure.
+            beamtalk_actor_print:render(Obj)
     end;
-display_string(X) when is_map(X) ->
+display_string_1(X) when is_map(X) ->
     beamtalk_tagged_map:format_for_display(X);
-display_string({beamtalk_supervisor, _, _, _} = Sup) ->
+display_string_1({beamtalk_supervisor, _, _, _} = Sup) ->
     %% See the matching print_string/1 clause.
     process_label(Sup);
-display_string(X) when is_function(X) ->
+display_string_1(X) when is_function(X) ->
     %% See the matching print_string/1 clause.
     block_label(X);
-display_string(X) when is_tuple(X) ->
+display_string_1(X) when is_tuple(X) ->
     %% This clause was missing entirely (unlike print_string/1's),
     %% so a plain tuple fell into the ~p catch-all below instead of recursing
     %% with display_string/1 (no quotes on nested strings, matching the rest
     %% of this function's contract).
     Elements = tuple_to_list(X),
     iolist_to_binary([<<"{">>, lists:join(<<", ">>, [display_string(E) || E <- Elements]), <<"}">>]);
-display_string(X) when is_pid(X) ->
+display_string_1(X) when is_pid(X) ->
     %% This clause was missing entirely (unlike print_string/1's),
     %% so a raw pid fell into the ~p catch-all below and rendered as the bare
     %% Erlang `<0.123.0>` instead of `#Pid<0.123.0>`.
     beamtalk_opaque_ops:pid_to_string(X);
-display_string(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
-display_string(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
-display_string(X) ->
+display_string_1(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
+display_string_1(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
+display_string_1(X) ->
     beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
 
 -doc """

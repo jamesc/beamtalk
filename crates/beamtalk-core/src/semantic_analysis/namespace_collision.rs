@@ -9,7 +9,7 @@
 
 use ecow::EcoString;
 
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
 /// What is being declared (the colliding newcomer).
 #[derive(Debug, Clone, Copy)]
@@ -81,7 +81,12 @@ pub(super) fn namespace_collision(
             ),
         ),
     };
-    Diagnostic::error(message, span)
+    let diagnostic = Diagnostic::error(message, span)
         .with_hint(hint)
-        .with_category(DiagnosticCategory::Type)
+        .with_category(DiagnosticCategory::Type);
+    if matches!((declared, origin), (Declared::TypeAlias, Origin::PreLoaded)) {
+        diagnostic.with_subject(DiagnosticSubject::PreLoadedAliasCollision)
+    } else {
+        diagnostic
+    }
 }

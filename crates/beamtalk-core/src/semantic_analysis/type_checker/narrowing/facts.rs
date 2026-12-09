@@ -232,9 +232,10 @@ impl FactsCtx {
 /// `WellKnownSelector` variants — they are ordinary self-hosted `Boolean`
 /// methods (`boolean.bt`), not type-checker intrinsics.
 fn connective_kind(selector_name: &str) -> Option<bool> {
-    match selector_name {
-        "and:" => Some(true),
-        "or:" => Some(false),
+    use crate::construct_descriptors::Construct;
+    match Construct::from_selector(selector_name) {
+        Some(Construct::And) => Some(true),
+        Some(Construct::Or) => Some(false),
         _ => None,
     }
 }

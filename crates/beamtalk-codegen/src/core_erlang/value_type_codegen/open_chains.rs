@@ -5,6 +5,8 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use crate::core_erlang::control_flow::analysis::ThreadedFamilies;
 use crate::core_erlang::control_flow::family_slots::{self};
 use crate::core_erlang::control_flow::{BodyKind, ListOpKind, ThreadingPlan};
@@ -12,9 +14,9 @@ use crate::core_erlang::intrinsics::validate_block_arity_exact;
 use crate::core_erlang::threaded_rebind::{RebindLayout, RebindNaming};
 use crate::core_erlang::{CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, concat, leaf};
 use beamtalk_core::ast::Expression;
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates an open Self-threading let chain for a non-last field assignment.
@@ -197,7 +199,7 @@ impl CoreErlangGenerator {
         // order.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the while loop expression (returns {'nil', StateAcc} tuple)
-        let loop_doc = self.expression_doc(expr)?;
+        let loop_doc = self.generate_carrier_expression(expr)?.into_doc();
         let threaded_locals = self.get_while_threaded_locals(expr);
         Ok(self.emit_vt_loop_open_extraction(
             loop_doc,
@@ -271,7 +273,7 @@ impl CoreErlangGenerator {
                 "    let ",
                 leaf::var(state_var.clone()),
                 " = ",
-                form::element(2, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).state(),
                 " in\n",
             ]);
 
@@ -308,7 +310,7 @@ impl CoreErlangGenerator {
         // see the analogous comment in `generate_vt_while_open`.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the counted loop expression (returns {'nil', StateAcc} tuple).
-        let loop_doc = self.expression_doc(expr)?;
+        let loop_doc = self.lower_expression(expr)?.into_doc();
         let threaded_locals = Self::counted_loop_body_block(expr)
             .map(|body| self.loop_threaded_locals(body, None))
             .unwrap_or_default();
@@ -342,7 +344,10 @@ impl CoreErlangGenerator {
         // BT-3827: the `Self` family a field-writing fold carries at element 3.
         let families = self.vt_loop_threaded_families(expr);
         // Generate the list-op expression (returns a {value, StateAcc} tuple).
-        let loop_doc = self.with_fold_self_slot_consumer(expr, |this| this.expression_doc(expr))?;
+        let loop_doc = self.with_fold_self_slot_consumer(expr, |this| {
+            this.generate_carrier_expression(expr)
+                .map(ThreadedCarrier::into_doc)
+        })?;
         let threaded_locals = Self::foldl_list_op_body_block(expr)
             .map(|_| self.producer_threaded_locals(expr))
             .unwrap_or_default();
@@ -396,7 +401,7 @@ impl CoreErlangGenerator {
         validate_block_arity_exact(
             block_expr,
             1,
-            "do:",
+            Construct::Do.selector(),
             "The do: block must take exactly one argument: [:each | ...]",
         )?;
 

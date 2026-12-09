@@ -65,7 +65,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::{
     InferredType, is_type_var_placeholder, resolve_declared_type, resolve_type_annotation,
 };
-use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
 /// Information about a type alias in the registry.
 ///
@@ -648,7 +648,8 @@ impl AliasRegistry {
                          local alias under a different name)",
                         info.name
                     ))
-                    .with_category(DiagnosticCategory::Type),
+                    .with_category(DiagnosticCategory::Type)
+                    .with_subject(DiagnosticSubject::PreLoadedAliasCollision),
                 );
                 continue;
             }

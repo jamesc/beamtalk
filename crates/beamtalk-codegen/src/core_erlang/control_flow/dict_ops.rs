@@ -12,8 +12,10 @@
 use super::super::intrinsics::validate_block_arity_exact;
 use super::super::{CoreErlangGenerator, Result};
 use super::list_ops::fold_driver::DoSource;
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates code for `dictionary do:` iteration with state threading.
@@ -24,21 +26,23 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             1,
-            "do:",
+            Construct::Do.selector(),
             "Fix: The body block must take one argument (each value):\n\
              \x20 dict do: [:value | value printString]",
         )?;
 
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_dict_do_with_mutations(receiver, body_block);
+            return self
+                .generate_dict_do_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: delegate to runtime helper
-        Ok(Document::Nil)
+        Ok(Lowered::Value(Document::Nil))
     }
 
     /// Generates stateful `dictionary do:` using `lists:foldl` over `maps:values`.
@@ -46,7 +50,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_do_fold_with_mutations(receiver, body, DoSource::DictValues)
     }
 
@@ -60,11 +64,11 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Expression,
         selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         validate_block_arity_exact(
             body,
             2,
-            "doWithKey:",
+            Construct::DoWithKey.selector(),
             "Fix: The body block must take two arguments (key and value):\n\
              \x20 dict doWithKey: [:key :value | key printString]",
         )?;
@@ -73,11 +77,13 @@ impl CoreErlangGenerator {
         // it also sees a write buried in a nested loop or fold, which a bare
         // `analyze_block` does not propagate out of the nested block.
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_dict_do_with_key_mutations(receiver, body_block, selector);
+            return self
+                .generate_dict_do_with_key_mutations(receiver, body_block, selector)
+                .map(Lowered::Carrier);
         }
 
         // No mutations: delegate to runtime helper
-        Ok(Document::Nil)
+        Ok(Lowered::Value(Document::Nil))
     }
 
     /// Generates stateful `dictionary doWithKey:` using `lists:foldl` over the
@@ -88,7 +94,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         body: &Block,
         selector: &str,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_do_fold_with_mutations(receiver, body, DoSource::DictPairs { selector })
     }
 }

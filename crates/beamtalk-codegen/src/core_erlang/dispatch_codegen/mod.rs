@@ -83,6 +83,7 @@ pub(in crate::core_erlang) use typed_guarded::{is_exception_family, is_represent
 use crate::core_erlang::threaded_ir::{FrameId, ThreadedStmt};
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 
+use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -96,7 +97,16 @@ type SendHandler = fn(
     &Expression,
     &MessageSelector,
     &[Expression],
-) -> Result<Option<Document<'static>>>;
+) -> Result<Option<Lowered>>;
+
+/// Adapts a handler that only ever answers a value to [`SendHandler`].
+macro_rules! value_handler {
+    ($handler:path) => {
+        |generator, receiver, selector, arguments| {
+            Ok($handler(generator, receiver, selector, arguments)?.map(Lowered::Value))
+        }
+    };
+}
 
 /// The arguments of a class-side send: the source expressions, threaded by
 /// the lowering that consumes them, or (BT-4317) already-bound variable
@@ -152,7 +162,7 @@ pub(in crate::core_erlang) const HANDLERS: &[(&str, SendHandler)] = &[
     ),
     (
         "protoobject",
-        CoreErlangGenerator::try_generate_protoobject_message,
+        value_handler!(CoreErlangGenerator::try_generate_protoobject_message),
     ),
     ("object", CoreErlangGenerator::try_generate_object_message),
     ("block", CoreErlangGenerator::try_generate_block_message),
@@ -162,30 +172,33 @@ pub(in crate::core_erlang) const HANDLERS: &[(&str, SendHandler)] = &[
         CONDITIONAL_LOWERING_HANDLER,
         CoreErlangGenerator::try_generate_boolean_protocol,
     ),
-    ("spawn_await", CoreErlangGenerator::try_handle_spawn_await),
+    (
+        "spawn_await",
+        value_handler!(CoreErlangGenerator::try_handle_spawn_await),
+    ),
     (
         "erlang_interop",
-        CoreErlangGenerator::try_handle_erlang_interop,
+        value_handler!(CoreErlangGenerator::try_handle_erlang_interop),
     ),
     (
         "logger_intrinsic",
-        CoreErlangGenerator::try_generate_logger_intrinsic,
+        value_handler!(CoreErlangGenerator::try_generate_logger_intrinsic),
     ),
     (
         "class_reference",
-        CoreErlangGenerator::try_handle_class_reference,
+        value_handler!(CoreErlangGenerator::try_handle_class_reference),
     ),
     (
         "class_method_self_send",
-        CoreErlangGenerator::try_handle_class_method_self_send,
+        value_handler!(CoreErlangGenerator::try_handle_class_method_self_send),
     ),
     (
         "self_dispatch",
-        CoreErlangGenerator::try_handle_self_dispatch,
+        value_handler!(CoreErlangGenerator::try_handle_self_dispatch),
     ),
     (
         "typed_guarded",
-        CoreErlangGenerator::try_handle_typed_guarded_send,
+        value_handler!(CoreErlangGenerator::try_handle_typed_guarded_send),
     ),
 ];
 
@@ -280,35 +293,36 @@ impl CoreErlangGenerator {
         super::threaded_ir::render(std::slice::from_ref(&bind), &mut ctx)
     }
 
-    /// Generates code for a message send.
-    ///
-    /// This is the **main entry point** for message compilation. It dispatches
-    /// to specialized handlers for different message patterns, and falls back
-    /// to runtime dispatch via `beamtalk_message_dispatch:send/3`
-    /// which handles actors, class objects, and primitives uniformly.
-    ///
-    /// # Message Dispatch Strategy (ADR 0007 Phase 4)
-    ///
-    /// 1. **Super sends** → `generate_super_send`
-    /// 2. **Binary operators** → `generate_binary_op` (synchronous Erlang ops)
-    /// 3. **`HANDLERS`** → priority-ordered table; see its doc for
-    ///    the full breakdown (Character-typed dispatch, `ProtoObject`/Object
-    ///    messages, Block/Dictionary/List messages, Boolean conditionals,
-    ///    spawn/await, Erlang interop, Logger intrinsics, class references,
-    ///    class-method and actor self-sends)
-    /// 4. **Default** → Runtime dispatch (actor vs primitive check)
+    /// [`Self::lower_message_send`] where the caller reads a value (the unit
+    /// tests): errors on a carrier, like `generate_expression`.
+    #[cfg(test)]
     pub(in crate::core_erlang) fn generate_message_send(
         &mut self,
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
     ) -> Result<Document<'static>> {
+        self.lower_message_send(receiver, selector, arguments)?
+            .into_value("generate_message_send")
+    }
+
+    /// Generates code for a message send: the **main entry point** for message
+    /// compilation, answering a [`Lowered::Value`], or the carrier a state-threading
+    /// construct produces as a [`Lowered::Carrier`] (BT-5913).
+    pub(in crate::core_erlang) fn lower_message_send(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) -> Result<Lowered> {
         // ADR 0137: note the call for the bracket check (inert unless the flag is on).
         self.note_send(receiver, selector, arguments, false, receiver.span());
         // Special case: super message send
         // Super calls invoke the superclass implementation
         if matches!(receiver, Expression::Super(_)) {
-            return self.generate_super_send(selector, arguments);
+            return self
+                .generate_super_send(selector, arguments)
+                .map(Lowered::Value);
         }
 
         // Compile-time type assertion: `expr asType: SomeClass` (ADR 0025 Phase 2b)
@@ -318,7 +332,7 @@ impl CoreErlangGenerator {
             && parts[0].keyword == "asType:"
             && arguments.len() == 1
         {
-            return self.expression_doc(receiver);
+            return self.expression_doc(receiver).map(Lowered::Value);
         }
 
         // For binary operators, use Erlang's built-in operators (these are synchronous)
@@ -329,10 +343,14 @@ impl CoreErlangGenerator {
                 == Some(super::operators::StructuralBinary::MethodLookup)
             {
                 if let Expression::ClassReference { name, .. } = receiver {
-                    return self.generate_method_lookup(&name.name, arguments);
+                    return self
+                        .generate_method_lookup(&name.name, arguments)
+                        .map(Lowered::Value);
                 }
                 // Runtime fallback: evaluate receiver and call method/2
-                return self.generate_runtime_method_lookup(receiver, arguments);
+                return self
+                    .generate_runtime_method_lookup(receiver, arguments)
+                    .map(Lowered::Value);
             }
 
             // BT-3985: a user-defined binary selector sent to `self` in an
@@ -349,7 +367,7 @@ impl CoreErlangGenerator {
             // `try_handle_class_reference`'s direct class-side call.
             if !super::expr_shape::binary_send_dispatches_to_self(&self.shape_ctx(), receiver, op) {
                 let doc = self.generate_binary_op(op, receiver, arguments)?;
-                return Ok(doc);
+                return Ok(doc.into());
             }
         }
 
@@ -388,7 +406,7 @@ impl CoreErlangGenerator {
             &MessageSelector,
             &[Expression],
         ) -> Result<Document<'static>>,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         let mut written: Option<Option<(MessageSelector, Vec<Expression>)>> = None;
         let mut past_conditional_lowering = false;
         for (name, handler) in HANDLERS {
@@ -425,6 +443,7 @@ impl CoreErlangGenerator {
             Some((selector, arguments)) => fallback(self, receiver, selector, arguments),
             None => fallback(self, receiver, selector, arguments),
         }
+        .map(Lowered::Value)
     }
 
     /// Generates a cast (fire-and-forget) message send.

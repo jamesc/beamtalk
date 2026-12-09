@@ -77,6 +77,7 @@ updates:
     directories:
       - "/"
       - "/.github/actions/claude-triage"
+      - "/.github/actions/corpus-tier"
       - "/.github/actions/install-nextest"
       - "/.github/actions/setup-beamtalk"
       - "/.github/actions/test-desktop"

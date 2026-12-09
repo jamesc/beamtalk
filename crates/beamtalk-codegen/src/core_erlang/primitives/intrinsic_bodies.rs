@@ -15,6 +15,7 @@ use crate::core_erlang::{CodeGenContext, CodeGenError, Result, primitives};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
+use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
 /// Which compiler-generated body [`CoreErlangGenerator::generate_primitive`]
@@ -147,18 +148,18 @@ static INTRINSIC_BODIES: &[(&str, IntrinsicBody)] = &[
         IntrinsicBody::BlockValueWithArguments,
     ),
     (
-        "whileTrue",
+        Construct::WhileTrue.intrinsic_name(),
         IntrinsicBody::While {
             negate: false,
-            real_selector: "whileTrue:",
+            real_selector: Construct::WhileTrue.selector(),
             body: true,
         },
     ),
     (
-        "whileFalse",
+        Construct::WhileFalse.intrinsic_name(),
         IntrinsicBody::While {
             negate: true,
-            real_selector: "whileFalse:",
+            real_selector: Construct::WhileFalse.selector(),
             body: true,
         },
     ),
@@ -179,8 +180,8 @@ static INTRINSIC_BODIES: &[(&str, IntrinsicBody)] = &[
         },
     ),
     ("repeat", IntrinsicBody::Repeat),
-    ("onDo", IntrinsicBody::OnDo),
-    ("ensure", IntrinsicBody::Ensure),
+    (Construct::OnDo.intrinsic_name(), IntrinsicBody::OnDo),
+    (Construct::Ensure.intrinsic_name(), IntrinsicBody::Ensure),
     ("error", IntrinsicBody::Error),
     ("erlangModuleLookup", IntrinsicBody::ErlangModuleLookup),
     (
@@ -312,17 +313,28 @@ impl CoreErlangGenerator {
                 // same guard. `keysAndValuesDo:` is self-hosted as `self
                 // doWithKey: block` (dictionary.bt), so it inherits the fix
                 // once `doWithKey:` itself is guarded.
-                let stateful_guard_block_param = match name {
-                    "do:" | "collect:" | "select:" | "reject:" | "doWithKey:" => params.first(),
-                    "inject:into:" => params.get(1),
-                    _ => None,
-                };
+                let guarded = Construct::from_selector(name).filter(|c| {
+                    matches!(
+                        c,
+                        Construct::Do
+                            | Construct::Collect
+                            | Construct::Select
+                            | Construct::Reject
+                            | Construct::DoWithKey
+                            | Construct::InjectInto
+                    )
+                });
+                // The block parameter is the construct's own block argument.
+                let stateful_guard_block_param = guarded
+                    .and_then(|c| c.descriptor().block_args.first().copied())
+                    .and_then(|i| params.get(i));
                 if let Some(block_param) = stateful_guard_block_param {
-                    let pure_arity = if matches!(name, "inject:into:" | "doWithKey:") {
-                        2
-                    } else {
-                        1
-                    };
+                    let pure_arity =
+                        if matches!(guarded, Some(Construct::InjectInto | Construct::DoWithKey)) {
+                            2
+                        } else {
+                            1
+                        };
                     return Ok(self.generate_stateful_block_guard(
                         block_param,
                         pure_arity,

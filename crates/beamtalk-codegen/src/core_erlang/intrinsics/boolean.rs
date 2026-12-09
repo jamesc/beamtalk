@@ -10,9 +10,11 @@
 //! **DDD Context:** Compilation — Code Generation
 
 use super::{
-    Block, CodeGenContext, CoreErlangGenerator, Document, Expression, MessageSelector, PureArm,
+    Block, CodeGenContext, CoreErlangGenerator, Expression, MessageSelector, PureArm,
     PureBooleanShape, Result, SoloAnswer, SoloBoolean, WellKnownSelector,
 };
+use crate::core_erlang::carrier::Lowered;
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Tries to generate inline code for Boolean conditionals with field mutation
@@ -21,7 +23,7 @@ impl CoreErlangGenerator {
     /// Handles `ifTrue:`, `ifFalse:`, and `ifTrue:ifFalse:` in actor context when at
     /// least one block argument contains field mutations (`self.slot :=`).
     ///
-    /// - Returns `Ok(Some(doc))` generating `{Result, NewState}` tuple when mutations detected
+    /// - Returns `Ok(Some(doc.into()))` generating `{Result, NewState}` tuple when mutations detected
     /// - Returns `Ok(None)` otherwise (fall through to `beamtalk_message_dispatch:send`)
     #[allow(
         clippy::too_many_lines,
@@ -32,7 +34,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         use super::super::CodeGenContext;
 
         // BT-4070: pure-inline for literal, non-mutating blocks — BEFORE the
@@ -84,7 +86,7 @@ impl CoreErlangGenerator {
             && arguments.len() == 1
         {
             let kw = parts[0].keyword.as_str();
-            if (kw == "and:" || kw == "or:")
+            if (kw == Construct::And.selector() || kw == Construct::Or.selector())
                 && let Expression::Block(block) = &arguments[0]
             {
                 // Same threading gate as IfTrue/IfFalse below, shared
@@ -97,7 +99,7 @@ impl CoreErlangGenerator {
                     if self.is_repl_mode() {
                         self.set_repl_loop_mutated(true);
                     }
-                    let sel = if kw == "and:" {
+                    let sel = if kw == Construct::And.selector() {
                         SoloBoolean::And
                     } else {
                         SoloBoolean::Or
@@ -109,7 +111,7 @@ impl CoreErlangGenerator {
                         self.conditional_scratch(self.current_frame()),
                         false,
                     )?;
-                    return Ok(Some(doc));
+                    return Ok(Some(doc.into()));
                 }
             }
         }
@@ -146,7 +148,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc));
+                        return Ok(Some(doc.into()));
                     }
                 }
             }
@@ -168,7 +170,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc));
+                        return Ok(Some(doc.into()));
                     }
                 }
             }
@@ -193,7 +195,7 @@ impl CoreErlangGenerator {
                             self.conditional_scratch(self.current_frame()),
                             false,
                         )?;
-                        return Ok(Some(doc));
+                        return Ok(Some(doc.into()));
                     }
                 }
             }
@@ -243,7 +245,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         let Some(shape) = self.pure_boolean_shape(receiver, selector, arguments) else {
             return Ok(None);
         };
@@ -262,7 +264,7 @@ impl CoreErlangGenerator {
                 self.generate_if_true_if_false_pure(receiver, true_block, false_block)?
             }
         };
-        Ok(Some(doc))
+        Ok(Some(doc.into()))
     }
 
     /// The gates of [`Self::try_generate_pure_boolean_conditional`]: the shape
@@ -297,13 +299,13 @@ impl CoreErlangGenerator {
             && arguments.len() == 1
         {
             let kw = parts[0].keyword.as_str();
-            if (kw == "and:" || kw == "or:")
+            if (kw == Construct::And.selector() || kw == Construct::Or.selector())
                 && let Expression::Block(block) = &arguments[0]
                 && block.parameters.is_empty()
                 && !self.and_or_needs_mutation_threading(receiver, block)
                 && !self.pure_blocks_hold_bracketed_call(&[block])
             {
-                let sel = if kw == "and:" {
+                let sel = if kw == Construct::And.selector() {
                     SoloBoolean::And
                 } else {
                     SoloBoolean::Or

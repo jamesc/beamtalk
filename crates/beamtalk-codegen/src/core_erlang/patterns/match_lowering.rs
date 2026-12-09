@@ -24,6 +24,7 @@ use super::super::{CodeGenError, CoreErlangGenerator, Result};
 use super::binary_patterns::{binary_needs_segmented, nested_split_span, pattern_has_binary};
 use super::optional_map_keys::pattern_has_optional_key;
 use super::type_tests::{NON_SYMBOL_ATOMS, pattern_has_nested_type};
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::operators::{
     OrderingKind, is_arithmetic_operator, is_ordering_comparison, proven_comparison_kind,
 };
@@ -665,7 +666,7 @@ impl CoreErlangGenerator {
             && !self.evaluated_block_is_producer(body)
             && !self.is_construct_with_sequenced_operand(body)
         {
-            return self.expression_doc(body);
+            return self.lower_expression(body).map(Lowered::into_doc);
         }
         // ADR 0118 phase 4: an arm body that is plain AST-directed
         // code but contains a (possibly nested, hoistable) actor self-send —

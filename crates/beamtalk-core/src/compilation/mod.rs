@@ -15,6 +15,7 @@ pub mod dep_order;
 pub mod dependency;
 pub mod diagnostics_policy;
 pub mod ffi_stubs;
+pub mod project_diagnostics;
 pub mod same_file_fold;
 
 pub use dependency::{DependencyMap, DependencySource, DependencySpec, GitReference};

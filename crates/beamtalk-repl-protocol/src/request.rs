@@ -36,6 +36,66 @@ pub fn next_msg_id() -> String {
     format!("msg-{}-{n:03}", process_tag())
 }
 
+/// Ops whose op-table `access` class is `read`: safe to send twice, so a client
+/// may reconnect and resend one after a transport error (BT-5907). Every other
+/// op (`execute`, `admin`, or one not listed here) may already have run when the
+/// connection dropped and must be sent at most once. Pinned to the `access`
+/// column of the shared op-table fixture by
+/// `read_only_ops_match_the_op_table_access_class`.
+pub const READ_ONLY_OPS: [&str; 41] = [
+    "complete",
+    "hover",
+    "diagnostics",
+    "show-codegen",
+    "erlang-help",
+    "erlang-complete",
+    "list-tests",
+    "changes",
+    "info",
+    "git-status",
+    "git-diff",
+    "git-log",
+    "sessions",
+    "health",
+    "actors",
+    "inspect",
+    "pid-stats",
+    "children",
+    "process-info",
+    "process-tree",
+    "nodes",
+    "describe",
+    "methods",
+    "inherited-methods",
+    "list-classes",
+    "reload-findings",
+    "nav-query",
+    "nav-symbols",
+    "get-traces",
+    "actor-stats",
+    "browse-classes",
+    "browse-protocols",
+    "browse-method-source",
+    "browse-class-definition",
+    "browse-categories",
+    "browse-native-source",
+    "browse-native-modules",
+    "browse-type-aliases",
+    "browse-alias-source",
+    "subscribe-logs",
+    "unsubscribe-logs",
+];
+
+/// Whether `request` is safe to resend after a transport error: its `op` is in
+/// [`READ_ONLY_OPS`]. A request with no recognisable `op` is not.
+#[must_use]
+pub fn is_resend_safe(request: &serde_json::Value) -> bool {
+    request
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|op| READ_ONLY_OPS.contains(&op))
+}
+
 /// Builder for REPL protocol JSON requests.
 ///
 /// Provides typed constructors for every REPL operation. All methods return
@@ -1505,6 +1565,37 @@ mod tests {
             ),
             RequestBuilder::stdin("msg-1", "x"),
         ]
+    }
+
+    /// The retry policy is read off the op's `access` class: the client-side
+    /// [`READ_ONLY_OPS`] list must be exactly the op table's `read` ops (BT-5907).
+    #[test]
+    fn read_only_ops_match_the_op_table_access_class() {
+        let path = beamtalk_workspace::cargo_workspace_root!()
+            .join("runtime/apps/beamtalk_workspace/test/fixtures/repl_op_table.json");
+        let raw = std::fs::read_to_string(&path).expect("read op table fixture");
+        let table: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("op table is JSON");
+        let mut from_table: Vec<&str> = table
+            .iter()
+            .filter(|e| e["access"] == "read")
+            .map(|e| e["op"].as_str().expect("op"))
+            .collect();
+        let mut listed = READ_ONLY_OPS.to_vec();
+        from_table.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(
+            listed, from_table,
+            "READ_ONLY_OPS differs from the op table"
+        );
+    }
+
+    #[test]
+    fn only_read_ops_are_resend_safe() {
+        assert!(is_resend_safe(&RequestBuilder::actors()));
+        assert!(!is_resend_safe(&RequestBuilder::eval("1")));
+        assert!(!is_resend_safe(&RequestBuilder::unload("C")));
+        assert!(!is_resend_safe(&serde_json::json!({"op": "no-such-op"})));
+        assert!(!is_resend_safe(&serde_json::json!({})));
     }
 
     /// Every op the builders emit, and every param they send, must exist in the

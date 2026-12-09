@@ -61,6 +61,13 @@ thread_local! {
     /// absolute value would be meaningless under `cargo test`'s concurrency.
     pub static BUILD_CALL_COUNT: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+
+    /// Test-only instrumentation (BT-5910): counts deep clones of the cached
+    /// builtin hierarchy made by [`ClassHierarchy::with_builtins`]. Pins that
+    /// one `analyse_full` clones the builtins at most once. Thread-local for
+    /// the same reason as [`BUILD_CALL_COUNT`].
+    pub static BUILTIN_CLONE_COUNT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 /// Static class hierarchy built during semantic analysis.
 ///
@@ -153,6 +160,25 @@ impl ClassHierarchy {
         }
         (mi, cmi)
     }
+    /// Rebuild the selector indexes of just the named classes (BT-5910).
+    ///
+    /// Use after adding or mutating a bounded set of classes so the builtin
+    /// indexes are not rebuilt. Names no longer in the map have their index
+    /// entries dropped.
+    pub fn reindex_classes<'a>(&mut self, names: impl IntoIterator<Item = &'a EcoString>) {
+        for name in names {
+            if let Some(info) = self.classes.get_unrecorded(name) {
+                let mi = Self::build_selector_index(&info.methods);
+                let cmi = Self::build_selector_index(&info.class_methods);
+                self.method_indexes.insert(name.clone(), mi);
+                self.class_method_indexes.insert(name.clone(), cmi);
+            } else {
+                self.method_indexes.remove(name);
+                self.class_method_indexes.remove(name);
+            }
+        }
+    }
+
     /// Rebuild selector indexes for all classes.
     ///
     /// Call after bulk mutations (e.g. `add_module_classes`, `merge`, `add_from_beam_meta`)
@@ -185,7 +211,17 @@ impl ClassHierarchy {
 
         let mut hierarchy = Self::with_builtins();
         let diagnostics = hierarchy.add_module_classes(module, stdlib_mode);
-        hierarchy.rebuild_all_indexes();
+        // Only the module's own classes changed; the builtin indexes cloned
+        // from the cache are already correct (BT-5910).
+        hierarchy.reindex_classes(module.classes.iter().map(|c| &c.name.name));
+        #[cfg(any(test, feature = "test"))]
+        {
+            let (mi, cmi) = Self::build_all_indexes(&hierarchy.classes);
+            debug_assert!(
+                mi == hierarchy.method_indexes && cmi == hierarchy.class_method_indexes,
+                "incremental reindex diverged from a full rebuild"
+            );
+        }
         (hierarchy, diagnostics)
     }
     /// Register protocol definitions as synthetic class entries.
@@ -269,6 +305,23 @@ impl ClassHierarchy {
             self.rebuild_all_indexes();
         }
     }
+    /// Create a hierarchy with no classes at all — not even the builtins.
+    ///
+    /// A cheap placeholder for slots that are overwritten before being read
+    /// (BT-5910); use [`Self::with_builtins`] for a usable hierarchy.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            classes: class_map::ClassMap::from(HashMap::new()),
+            method_indexes: HashMap::new(),
+            class_method_indexes: HashMap::new(),
+            protocol_classes: HashSet::new(),
+            knowledge_scope: crate::semantic_analysis::receiver_knowledge::KnowledgeScope::default(
+            ),
+            shadowed_class_names: crate::semantic_analysis::ShadowedClassNames::default(),
+        }
+    }
+
     /// Create a hierarchy with only built-in classes.
     ///
     /// The built-in class map is computed once and cached in a `OnceLock`.
@@ -277,6 +330,8 @@ impl ClassHierarchy {
     #[must_use]
     pub fn with_builtins() -> Self {
         static BUILTIN_HIERARCHY: OnceLock<ClassHierarchy> = OnceLock::new();
+        #[cfg(any(test, feature = "test"))]
+        BUILTIN_CLONE_COUNT.with(|c| c.set(c.get() + 1));
         BUILTIN_HIERARCHY
             .get_or_init(|| {
                 let classes = class_map::ClassMap::from(builtins::builtin_classes());
@@ -648,20 +703,19 @@ impl ClassHierarchy {
     /// Returns whether any entry was actually inserted — see
     /// [`Self::add_external_superclasses`]'s doc for why callers care.
     pub fn add_from_beam_meta(&mut self, classes: Vec<ClassInfo>) -> bool {
-        let mut changed = false;
+        let mut inserted: Vec<EcoString> = Vec::new();
         for info in classes {
             if !Self::is_builtin_class(&info.name)
                 && let std::collections::hash_map::Entry::Vacant(e) =
                     self.classes.entry(info.name.clone())
             {
+                inserted.push(info.name.clone());
                 e.insert(info);
-                changed = true;
             }
         }
-        if changed {
-            self.rebuild_all_indexes();
-        }
-        changed
+        // Only the inserted classes need indexing; builtin indexes stay (BT-5910).
+        self.reindex_classes(inserted.iter());
+        !inserted.is_empty()
     }
     /// Set the `package` field on all non-builtin classes that don't already
     /// have a package assigned (ADR 0071).

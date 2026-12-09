@@ -10,9 +10,10 @@
 //! `{Result, NewState}` tuple-unpacking that such calls need (including the
 //! sequential Tier 2 cascade).
 
+use crate::core_erlang::carrier::CarrierRef;
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::{CodeGenError, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::{Expression, MessageSelector};
 
@@ -283,7 +284,7 @@ impl CoreErlangGenerator {
             // path and must not report it.
             if let Expression::Block(block) = receiver.as_ref() {
                 self.tier2_evaluated_block_sites.insert(block.span);
-                let doc = self.expression_doc(expr);
+                let doc = self.lower_expression(expr).map(Lowered::into_doc);
                 self.tier2_evaluated_block_sites.remove(&block.span);
                 return doc;
             }
@@ -344,11 +345,11 @@ impl CoreErlangGenerator {
                 " in let ",
                 leaf::var(this_result.clone()),
                 " = ",
-                form::element(1, leaf::var(tuple_var.clone())),
+                CarrierRef::new(tuple_var.clone()).value(),
                 " in let ",
                 leaf::var(this_state.clone()),
                 " = ",
-                form::element(2, leaf::var(tuple_var)),
+                CarrierRef::new(tuple_var).state(),
                 " in ",
             ]);
             result_var = Some(this_result);
@@ -466,7 +467,7 @@ impl CoreErlangGenerator {
         // statement need `ControlFlowWithMutations` classification" here,
         // "does this loop's own condition need threading" there — cannot
         // disagree.
-        if matches!(sel_str.as_str(), "whileTrue:" | "whileFalse:")
+        if beamtalk_core::construct_descriptors::is_while_loop_selector(&sel_str)
             && super::super::control_flow::condition_has_state_effects(
                 self,
                 receiver,

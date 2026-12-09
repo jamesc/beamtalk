@@ -31,10 +31,9 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use beamtalk_parity_tests::drivers::{lsp::LspDriver, mcp::McpDriver};
-use beamtalk_parity_tests::pool::{SharedRepl, beamtalk_binary, shared_repl};
+use beamtalk_parity_tests::pool::shared_repl;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "lsp parity — run via `just test-parity`"]
@@ -84,7 +83,7 @@ async fn lsp_capability_parity() {
 
     lsp.close().await;
     mcp.close().await;
-    stop_parity_workspace(&repl);
+    beamtalk_parity_tests::pool::stop_workspace(&repl);
 
     assert!(
         failures.is_empty(),
@@ -117,7 +116,7 @@ async fn check_hover_parity(
     if !lsp_hover.contains("Widget") {
         return Err(format!(
             "LSP hover missing class name `Widget`: {}",
-            truncate(&lsp_hover)
+            beamtalk_parity_tests::truncate(&lsp_hover, 240)
         ));
     }
 
@@ -131,7 +130,7 @@ async fn check_hover_parity(
     if !mcp_docs.contains("Widget") {
         return Err(format!(
             "MCP docs missing class name `Widget`: {}",
-            truncate(&mcp_docs)
+            beamtalk_parity_tests::truncate(&mcp_docs, 240)
         ));
     }
 
@@ -141,13 +140,13 @@ async fn check_hover_parity(
     if !lsp_hover.contains("Value") {
         return Err(format!(
             "LSP hover does not reference superclass `Value`: {}",
-            truncate(&lsp_hover)
+            beamtalk_parity_tests::truncate(&lsp_hover, 240)
         ));
     }
     if !mcp_docs.contains("Value") {
         return Err(format!(
             "MCP docs does not reference superclass `Value`: {}",
-            truncate(&mcp_docs)
+            beamtalk_parity_tests::truncate(&mcp_docs, 240)
         ));
     }
     Ok(())
@@ -329,33 +328,4 @@ fn stage_widget_project() -> Result<PathBuf, String> {
     }
     beamtalk_workspace::copy_tree(&src, &dst).map_err(|e| format!("copy_tree: {e}"))?;
     Ok(dst)
-}
-
-/// Stop the parity workspace so its loaded classes don't linger in BEAM
-/// node memory and bleed into other test runs.
-fn stop_parity_workspace(repl: &SharedRepl) {
-    let Ok(bin) = beamtalk_binary("beamtalk") else {
-        return;
-    };
-    let _ = Command::new(bin)
-        .args(["workspace", "stop", &repl.workspace_id])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-fn truncate(s: &str) -> String {
-    const LIMIT: usize = 240;
-    if s.len() <= LIMIT {
-        s.to_string()
-    } else {
-        let mut end = LIMIT;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        let mut t = s[..end].to_string();
-        t.push_str("...[truncated]");
-        t
-    }
 }

@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5906 fixture for value_looping_print_string.btscript: a value object
+// whose printString never returns.
+
+Value subclass: LoopingPrintValue
+  field: n = 7
+
+  printString =>
+    [true] whileTrue: [nil]
+    "never shown"

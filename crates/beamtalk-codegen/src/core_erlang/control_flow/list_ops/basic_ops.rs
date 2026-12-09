@@ -8,10 +8,12 @@ use super::super::super::{CoreErlangGenerator, Result};
 use super::super::family_slots::FoldFamilySlots;
 use super::super::{BodyKind, ListOpKind, ThreadingPlan};
 use super::fold_driver::{FoldHead, FoldOp};
+use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::construct_descriptors::Construct;
 
 impl CoreErlangGenerator {
     /// Generates code for `list do:` iteration.
@@ -22,23 +24,26 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 1-arg)
         validate_block_arity_exact(
             body,
             1,
-            "do:",
+            Construct::Do.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list do: [:item | item printString]",
         )?;
 
         // Check if body is a literal block (enables mutation analysis)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_do_with_mutations(receiver, body_block);
+            return self
+                .generate_list_do_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations, use standard lists:foreach
         self.generate_simple_list_op(receiver, body, "foreach")
+            .map(Lowered::Value)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -46,7 +51,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         // Use tuple accumulator when eligible (no field/self-send mutations).
         let FoldHead {
             plan,
@@ -56,7 +61,14 @@ impl CoreErlangGenerator {
             safe_list_var,
             lambda_var,
             item_var,
-        } = self.begin_list_fold(receiver, body, ListOpKind::Do, "do:", None, true)?;
+        } = self.begin_list_fold(
+            receiver,
+            body,
+            ListOpKind::Do,
+            Construct::Do.selector(),
+            None,
+            true,
+        )?;
 
         if plan.use_tuple_acc {
             // Tuple-accumulator path — no StateAcc map allocation per iteration.
@@ -140,7 +152,7 @@ impl CoreErlangGenerator {
                 ]
             };
             docs.push(result_doc);
-            return Ok(Document::Vec(docs));
+            return Ok(ThreadedCarrier::new(Document::Vec(docs)));
         }
 
         // Map-accumulator path (field mutations or complex control flow present).
@@ -211,30 +223,33 @@ impl CoreErlangGenerator {
         });
         docs.push(Document::Vec(post_docs));
 
-        Ok(Document::Vec(docs))
+        Ok(ThreadedCarrier::new(Document::Vec(docs)))
     }
 
     pub(in crate::core_erlang) fn generate_list_collect(
         &mut self,
         receiver: &Expression,
         body: &Expression,
-    ) -> Result<Document<'static>> {
+    ) -> Result<Lowered> {
         // Validate body block arity (must be 1-arg)
         validate_block_arity_exact(
             body,
             1,
-            "collect:",
+            Construct::Collect.selector(),
             "Fix: The body block must take one argument (each element):\n\
              \x20 list collect: [:item | item * 2]",
         )?;
 
         // Check if body has state-affecting operations (self-sends, field writes)
         if let Some(body_block) = self.block_needs_mutation_threading(body) {
-            return self.generate_list_collect_with_mutations(receiver, body_block);
+            return self
+                .generate_list_collect_with_mutations(receiver, body_block)
+                .map(Lowered::Carrier);
         }
 
         // Simple case: no mutations, use standard lists:map
         self.generate_simple_list_op(receiver, body, "map")
+            .map(Lowered::Value)
     }
 
     /// Generates stateful `collect:` using `lists:foldl` with state threading.
@@ -242,7 +257,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         self.generate_fold_with_mutations(receiver, body, FoldOp::Collect)
     }
 }

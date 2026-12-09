@@ -12,6 +12,7 @@ use super::super::threaded_ir::{StateAccFallbackReason, VersionPrefix, canonical
 use super::super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, block_analysis};
 use super::plan::ThreadingPlan;
 use beamtalk_core::ast::Expression;
+use beamtalk_core::construct_descriptors::{Construct, ThreadingFamily, descriptor_of};
 use beamtalk_core::source_analysis::Span;
 
 // ─── ADR 0122: unified storage-family detector ─────────────────────────────
@@ -69,8 +70,11 @@ impl ThreadedFamilies {
 /// list means opting that kind's emitter into
 /// `ThreadingPlan::with_value_self_slot` and wrapping its accumulator with
 /// `FoldFamilySlots`.
-pub(in crate::core_erlang) const SELF_THREADING_FOLDS: &[&str] =
-    &["do:", "collect:", "inject:into:"];
+pub(in crate::core_erlang) const SELF_THREADING_FOLDS: &[&str] = &[
+    Construct::Do.selector(),
+    Construct::Collect.selector(),
+    Construct::InjectInto.selector(),
+];
 
 /// BT-3510 differential test: one [`super::plan::ThreadingPlan::new_impl`]
 /// call's OLD (still-live, unchanged) `threads_value_self`
@@ -731,7 +735,10 @@ impl CoreErlangGenerator {
         sel: &str,
         arguments: &'a [Expression],
     ) -> Option<&'a beamtalk_core::ast::Block> {
-        if matches!(sel, "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:") {
+        if matches!(
+            Construct::from_selector(sel),
+            Some(Construct::IfTrue | Construct::IfFalse | Construct::IfTrueIfFalse)
+        ) {
             return None;
         }
         arguments.iter().enumerate().find_map(|(idx, arg)| {
@@ -766,11 +773,12 @@ impl CoreErlangGenerator {
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
         let block = Self::block_arg_for_selector(&sel, arguments)?;
-        let shape = match sel.as_str() {
-            "whileTrue:" | "whileFalse:" | "timesRepeat:" | "to:do:" | "to:by:do:" => {
-                NestedLoopShape::Letrec
-            }
-            _ => NestedLoopShape::Foldl,
+        // The loops (`whileTrue:`, `timesRepeat:`, `to:do:`, ...) are a letrec;
+        // every other nested shape is a fold.
+        let shape = if descriptor_of(&sel).is_some_and(|row| row.family == ThreadingFamily::Loop) {
+            NestedLoopShape::Letrec
+        } else {
+            NestedLoopShape::Foldl
         };
         Some((block, shape))
     }
@@ -943,7 +951,7 @@ impl CoreErlangGenerator {
 
         // A `whileTrue:`/`whileFalse:` condition block is part of the loop and
         // writes outer locals like its body does.
-        if matches!(sel.as_str(), "whileTrue:" | "whileFalse:")
+        if beamtalk_core::construct_descriptors::is_while_loop_selector(&sel)
             && let Expression::Block(cond) = receiver.as_ref()
         {
             let cond_analysis = facts
@@ -1085,7 +1093,11 @@ impl CoreErlangGenerator {
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
         let body_block = match Self::block_arg_for_selector(&sel, arguments) {
-            Some(block) if matches!(sel.as_str(), "timesRepeat:" | "to:do:" | "to:by:do:") => block,
+            Some(block)
+                if beamtalk_core::state_threading_selectors::is_counted_loop_selector(&sel) =>
+            {
+                block
+            }
             _ => return false,
         };
 
@@ -1122,14 +1134,16 @@ impl CoreErlangGenerator {
         let body_block = match Self::block_arg_for_selector(&sel, arguments) {
             Some(block)
                 if matches!(
-                    sel.as_str(),
-                    "do:"
-                        | "collect:"
-                        | "select:"
-                        | "reject:"
-                        | "anySatisfy:"
-                        | "allSatisfy:"
-                        | "inject:into:"
+                    Construct::from_selector(&sel),
+                    Some(
+                        Construct::Do
+                            | Construct::Collect
+                            | Construct::Select
+                            | Construct::Reject
+                            | Construct::AnySatisfy
+                            | Construct::AllSatisfy
+                            | Construct::InjectInto
+                    )
                 ) =>
             {
                 block
@@ -1226,12 +1240,14 @@ impl CoreErlangGenerator {
             return false;
         };
         let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-        if !matches!(sel.as_str(), "anySatisfy:" | "allSatisfy:")
-            || beamtalk_core::state_threading_selectors::producer_body_arg_index(
-                &sel,
-                arguments.len(),
-            )
-            .is_some()
+        if !matches!(
+            Construct::from_selector(&sel),
+            Some(Construct::AnySatisfy | Construct::AllSatisfy)
+        ) || beamtalk_core::state_threading_selectors::producer_body_arg_index(
+            &sel,
+            arguments.len(),
+        )
+        .is_some()
         {
             return false;
         }

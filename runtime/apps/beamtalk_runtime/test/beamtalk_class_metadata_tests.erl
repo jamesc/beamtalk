@@ -940,3 +940,160 @@ insert_drops_only_dead_owner_funs_of_that_class_test() ->
             Keys
         )
     end).
+
+%%====================================================================
+%% BT-5908: publish/3 writes a class's whole row in one insert
+%%====================================================================
+
+%% Facts for a class whose every published field depends on `Tag`, so two tags
+%% give two rows that differ in every field.
+publish_facts(Tag) ->
+    Sel = fun(Base) -> list_to_atom(Base ++ "_" ++ integer_to_list(Tag)) end,
+    #{
+        module => Sel("mod"),
+        selectors => [Sel("cm")],
+        superclass => Sel("super"),
+        is_abstract => Tag rem 2 =:= 0,
+        instance_methods => [Sel("im")],
+        instance_variables => [Sel("iv")],
+        method_return_types => #{Sel("im") => Sel("ret")},
+        class_method_return_types => #{Sel("cm") => Sel("cret")},
+        is_sealed => Tag rem 2 =:= 0,
+        is_typed => Tag rem 2 =:= 1,
+        is_internal => Tag rem 2 =:= 0,
+        shape_version => Tag,
+        direct_constructors => [new],
+        defines_user_class_new1 => Tag rem 2 =:= 0,
+        defines_user_class_new0 => Tag rem 2 =:= 1,
+        process_bound_selectors => [Sel("pb")],
+        constant_class_methods => #{Sel("cm") => Tag},
+        caller_safe_primitives => #{Sel("cm") => Sel("prim")},
+        doc => list_to_binary("doc " ++ integer_to_list(Tag)),
+        field_defaults => #{Sel("iv") => Tag},
+        method_records => #{
+            instance => #{
+                Sel("im") => #{
+                    info => #{arity => Tag}, source => <<"s">>, signature => nil, doc => nil
+                }
+            },
+            class => #{}
+        },
+        runtime_funs => #{}
+    }.
+
+publish_create_writes_every_field_test() ->
+    with_clean_tables(fun() ->
+        ok = beamtalk_class_metadata:publish('Bt5908', create, publish_facts(1)),
+        ?assertEqual({ok, mod_1, [cm_1]}, beamtalk_class_metadata:lookup_methods('Bt5908')),
+        ?assertEqual({ok, super_1}, beamtalk_class_metadata:lookup_superclass('Bt5908')),
+        ?assertEqual({ok, false}, beamtalk_class_metadata:lookup_is_abstract('Bt5908')),
+        ?assertEqual({ok, [im_1]}, beamtalk_class_metadata:lookup_instance_methods('Bt5908')),
+        ?assertEqual({ok, [iv_1]}, beamtalk_class_metadata:lookup_instance_variables('Bt5908')),
+        ?assertEqual({ok, 1}, beamtalk_class_metadata:lookup_flag('Bt5908', shape_version)),
+        ?assertEqual({ok, <<"doc 1">>}, beamtalk_class_metadata:lookup_class_doc('Bt5908')),
+        ?assertEqual(
+            {ok, [pb_1]}, beamtalk_class_metadata:lookup_process_bound_selectors('Bt5908')
+        ),
+        ?assertEqual(#{cm_1 => 1}, beamtalk_class_metadata:lookup_constant_class_methods('Bt5908')),
+        ?assertEqual([new], beamtalk_class_metadata:lookup_direct_constructors('Bt5908')),
+        ?assertEqual(#{iv_1 => 1}, beamtalk_class_metadata:lookup_field_defaults('Bt5908')),
+        ?assertEqual({ok, self()}, beamtalk_class_metadata:lookup_owner('Bt5908')),
+        ?assertMatch(
+            {ok, #{source := <<"s">>}},
+            beamtalk_class_metadata:lookup_method_record('Bt5908', instance, im_1)
+        ),
+        ?assertEqual(['Bt5908'], beamtalk_class_metadata:match_subclasses(super_1))
+    end).
+
+publish_reload_replaces_every_field_and_keeps_the_owner_test() ->
+    with_clean_tables(fun() ->
+        Parent = self(),
+        Owner = spawn_link(fun() ->
+            ok = beamtalk_class_metadata:publish('Bt5908', create, publish_facts(1)),
+            Parent ! created,
+            receive
+                stop -> ok
+            end
+        end),
+        ?awaitMessage(created),
+        ok = beamtalk_class_metadata:publish('Bt5908', reload, publish_facts(2)),
+        ?assertEqual({ok, Owner}, beamtalk_class_metadata:lookup_owner('Bt5908')),
+        ?assertEqual({ok, mod_2, [cm_2]}, beamtalk_class_metadata:lookup_methods('Bt5908')),
+        ?assertEqual({ok, [im_2]}, beamtalk_class_metadata:lookup_instance_methods('Bt5908')),
+        ?assertEqual({ok, <<"doc 2">>}, beamtalk_class_metadata:lookup_class_doc('Bt5908')),
+        %% The re-parent moved the reverse edge, and the stale record is gone.
+        ?assertEqual([], beamtalk_class_metadata:match_subclasses(super_1)),
+        ?assertEqual(['Bt5908'], beamtalk_class_metadata:match_subclasses(super_2)),
+        ?assertEqual(
+            not_found, beamtalk_class_metadata:lookup_method_record('Bt5908', instance, im_1)
+        ),
+        Owner ! stop
+    end).
+
+publish_gate_follows_the_runtime_funs_test() ->
+    with_clean_tables(fun() ->
+        Info = #{block => fun() -> ok end, arity => 0},
+        With = (publish_facts(1))#{selectors := [cm_1, built], runtime_funs => #{built => Info}},
+        ok = beamtalk_class_metadata:publish('Bt5908', create, With),
+        ?assertEqual(true, beamtalk_class_metadata:has_runtime_class_methods('Bt5908')),
+        ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_class_method_fun('Bt5908', built)),
+        %% A reload without funs closes the gate and purges them.
+        ok = beamtalk_class_metadata:publish('Bt5908', reload, publish_facts(2)),
+        ?assertEqual(false, beamtalk_class_metadata:has_runtime_class_methods('Bt5908')),
+        ?assertEqual(error, beamtalk_class_metadata:lookup_class_method_fun('Bt5908', built))
+    end).
+
+%% One process republishes a class in a loop, flipping between two rows that
+%% differ in every field, while others read the raw row. A reader must only ever
+%% see one of the two whole rows, never a mix, and never a row with unset
+%% reflection fields (BT-5908).
+publish_reload_is_atomic_for_concurrent_readers_test_() ->
+    {timeout, 60, fun() ->
+        with_clean_tables(fun() ->
+            Name = 'Bt5908Atomic',
+            Parent = self(),
+            %% The writer owns the row, as the class process does; the two
+            %% whole rows are snapshotted from it, owner included.
+            Writer = spawn_link(fun() ->
+                Snapshot = fun(Tag) ->
+                    Mode =
+                        case Tag of
+                            1 -> create;
+                            _ -> reload
+                        end,
+                    ok = beamtalk_class_metadata:publish(Name, Mode, publish_facts(Tag)),
+                    [Row] = ets:lookup(?TABLE, Name),
+                    Row
+                end,
+                RowA = Snapshot(1),
+                RowB = Snapshot(2),
+                Parent ! {rows, RowA, RowB},
+                writer_loop(Name, 1)
+            end),
+            ?awaitMessage({rows, RowA, RowB}),
+            ?assertNotEqual(RowA, RowB),
+            Readers = [
+                spawn_monitor(fun() -> reader_loop(Name, [RowA, RowB], 20000) end)
+             || _ <- lists:seq(1, 4)
+            ],
+            lists:foreach(
+                fun({Pid, Ref}) -> ?awaitMessage({'DOWN', Ref, process, Pid, normal}) end,
+                Readers
+            ),
+            unlink(Writer),
+            exit(Writer, kill)
+        end)
+    end}.
+
+writer_loop(Name, Tag) ->
+    ok = beamtalk_class_metadata:publish(Name, reload, publish_facts(Tag)),
+    writer_loop(Name, 3 - Tag).
+
+reader_loop(_Name, _Allowed, 0) ->
+    ok;
+reader_loop(Name, Allowed, N) ->
+    [Row] = ets:lookup(?TABLE, Name),
+    case lists:member(Row, Allowed) of
+        true -> reader_loop(Name, Allowed, N - 1);
+        false -> exit({torn_row, Row})
+    end.

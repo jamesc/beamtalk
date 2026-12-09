@@ -16,11 +16,13 @@ use super::super::{CoreErlangGenerator, Result};
 use super::family_slots::append_family_slots;
 use super::loop_scope::{DirectParamsKind, DirectParamsLoopScope};
 use super::plan::ThreadingPlan;
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression, Literal};
+use beamtalk_core::construct_descriptors::Construct;
 
 // ─── CountedLoopFrame ─────────────────────────────────────────────────────────
 
@@ -114,7 +116,7 @@ impl CoreErlangGenerator {
         &mut self,
         receiver: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -129,7 +131,8 @@ impl CoreErlangGenerator {
         // for a class with its own `timesRepeat:`) instead of being
         // term-ordered by `=<` (BT-5167 only raised a `type_error` for nil and
         // let a Float count run).
-        let receiver_guard = Self::start_guard_doc(receiver, &n_var, "timesRepeat:");
+        let receiver_guard =
+            Self::start_guard_doc(receiver, &n_var, Construct::TimesRepeat.selector());
 
         let frame = CountedLoopFrame {
             preamble: docvec![
@@ -156,6 +159,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
+            .map(ThreadedCarrier::new)
     }
 
     pub(in crate::core_erlang) fn generate_to_do_with_mutations(
@@ -163,7 +167,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         limit: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -177,7 +181,7 @@ impl CoreErlangGenerator {
         // Bind the block parameter name (e.g. "i" in [:i | ...])
         let body_param = body.parameters.first().map(|p| p.name.to_string());
         // BT-5215: a non-Integer start raises what the pure send raises.
-        let start_guard = Self::start_guard_doc(receiver, &start_var, "to:do:");
+        let start_guard = Self::start_guard_doc(receiver, &start_var, Construct::ToDo.selector());
         // BT-5167: a nil/non-number limit would be term-ordered by `=<` and a
         // writing block would loop forever; raise the same `type_error` as
         // the stdlib `Integer>>to:by:do:`.
@@ -214,6 +218,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
+            .map(ThreadedCarrier::new)
     }
 
     /// BT-5136: `do case is_number(Step) and is_number(Limit) of 'false' ->
@@ -312,7 +317,7 @@ impl CoreErlangGenerator {
         limit: &Expression,
         step: &Expression,
         body: &Block,
-    ) -> Result<Document<'static>> {
+    ) -> Result<ThreadedCarrier> {
         let plan = ThreadingPlan::new_for_letrec(self, body, None);
         self.emit_loop_convention_diagnostic(&plan, body.span);
 
@@ -323,7 +328,7 @@ impl CoreErlangGenerator {
         let step_var = self.fresh_temp_var("temp");
         let step_code = self.expression_doc(step)?;
         // BT-5215: a non-Integer start raises what the pure send raises.
-        let start_guard = Self::start_guard_doc(receiver, &start_var, "to:by:do:");
+        let start_guard = Self::start_guard_doc(receiver, &start_var, Construct::ToByDo.selector());
         // BT-5098: a step of 0 raises, as `Integer>>to:by:do:` does. Checked
         // once here in the preamble (not per iteration).
         let number_guard = self.number_guard_doc(
@@ -395,6 +400,7 @@ impl CoreErlangGenerator {
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
+            .map(ThreadedCarrier::new)
     }
 
     /// Generates a stateful counted loop using a `letrec`.

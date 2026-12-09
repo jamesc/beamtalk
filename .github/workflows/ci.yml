@@ -47,10 +47,10 @@ on:
   # The merge queue's test commit (BT-5247): the PR on top of main and every PR
   # ahead of it in the queue. `ci-ok` is a required check, so it must report on
   # this commit or the queue stalls. The `changes` job treats it like a push to
-  # main: the full Linux suite, every OTP in the window. The corpus tier is
-  # not part of it (corpus.yml runs on main after the merge; only its cheap
-  # fixture-reader subset runs here). Never path-filtered: a required check that
-  # never starts stalls the queue.
+  # main: the full Linux suite, every OTP in the window. The Rust corpus tier
+  # (`test-corpus`) runs here when scripts/ci/corpus-gate.sh matches the entry's
+  # combined change (BT-5915), so a corpus break cannot reach main. Never
+  # path-filtered: a required check that never starts stalls the queue.
   # scripts/ci/test_merge_queue.py pins all of this.
   merge_group:
     types: [checks_requested]
@@ -91,7 +91,9 @@ jobs:
   # `ci:all-platforms` PR label); only the ubuntu desktop leg for a PR touching
   # the desktop app's own paths stays here.
   #
-  # The Rust corpus tier is corpus.yml's (opt-in on PRs, BT-4609).
+  # The Rust corpus tier: `test-corpus` below runs it in the merge queue when
+  # the `corpus` gate matches. On a PR it is corpus.yml's opt-in early run
+  # (BT-4609), and on a push to main corpus.yml's.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -127,6 +129,10 @@ jobs:
       # path changed: test-cluster runs the three-node end-to-end scenario
       # (BT-5143). Always true on a push to main.
       cluster: ${{ steps.filter.outputs.cluster }}
+      # scripts/ci/corpus-gate.sh matches the combined change of a merge-queue
+      # entry (BT-5915): test-corpus runs. Computed only for merge_group; fails
+      # closed (true) if the diff cannot be read. Unused on a PR or a push.
+      corpus: ${{ steps.filter.outputs.corpus }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +143,9 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # The queue entry's base: main's head. The test commit contains every
+          # entry ahead of this one, so base..HEAD is the combined change.
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           case "$EVENT_NAME" in
             pull_request) ;;
@@ -144,9 +153,18 @@ jobs:
               # push (main) / workflow_dispatch / merge_group (the merge
               # queue's test commit, BT-5247): the full Linux suite; no
               # desktop (ci-platforms.yml's).
+              corpus=true
+              if [ "$EVENT_NAME" = merge_group ]; then
+                # Fail closed: any problem reading the diff runs the tier.
+                if git fetch --depth=1 origin "$QUEUE_BASE_SHA" &&
+                   queue_changed="$(git diff --name-only --no-renames "$QUEUE_BASE_SHA" HEAD)"; then
+                  if printf '%s\n' "$queue_changed" | scripts/ci/corpus-gate.sh; then corpus=true; else corpus=false; fi
+                fi
+              fi
               {
                 echo "desktop=false"
                 echo "code=true"
+                echo "corpus=$corpus"
                 for k in core_diff_modes learn runtime rust exec vscode fixture_readers cluster; do echo "$k=true"; done
               } >> "$GITHUB_OUTPUT"
               exit 0
@@ -307,8 +325,30 @@ jobs:
             echo "vscode=$vscode"
             echo "fixture_readers=$fixture_readers"
             echo "cluster=$cluster"
+            echo "corpus=false"
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
+
+  # The Rust corpus tier in the merge queue (BT-5915): runs when the `corpus`
+  # gate matches the entry's combined change, skipped otherwise, and feeds
+  # `ci-ok`. It is skipped on a PR (the `ci:corpus` label's early run is
+  # corpus.yml's) and on a push to main (corpus.yml's). Two shards, as there.
+  test-corpus:
+    needs: changes
+    if: github.event_name == 'merge_group' && needs.changes.outputs.corpus == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/corpus-tier
+        with:
+          shard: ${{ matrix.shard }}
 
   # ─── Linux build, lint and Rust tests, as parallel jobs (BT-4209) ──────
   # These used to be one ubuntu `check` job (~16 min of build, clippy, fmt,
@@ -470,9 +510,9 @@ jobs:
       # fixtures are cheap on this job's build (nextest reuses the test
       # binaries above). Without this step a PR that edits a fixture, or the
       # Rust side of one, passed here and went red on main after the merge.
-      # On a push to main the whole tier runs in corpus.yml. corpus.yml does
-      # not run in the merge queue, so a merge_group run (where every gate is
-      # true) runs this cheap subset instead (BT-5247).
+      # On a push to main the whole tier runs in corpus.yml, and in the merge
+      # queue in `test-corpus` (BT-5915). This subset gives a PR the early
+      # signal without the label (BT-5247).
       - name: Corpus-tier tests that read the shared runtime fixtures
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.fixture_readers == 'true'
         run: just test-fixture-readers
@@ -993,7 +1033,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: ${{ always() }}
-    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration, test-cluster, test-install]
+    needs: [changes, docs-checks, lint, test-rust, test-vscode, test-desktop, check-release-build, check-exec-windows, core-diff-modes, test-corpus, otp-matrix, test-beam, test-runtime, test-dialyzer, test-integration, test-cluster, test-install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
