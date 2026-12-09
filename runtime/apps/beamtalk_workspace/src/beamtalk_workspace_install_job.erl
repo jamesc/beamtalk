@@ -169,7 +169,9 @@ start_link(Job) ->
 %% alive.
 -spec wrapper_main(job()) -> ok.
 wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
-    ok = beamtalk_workspace_install_journal:ensure_table(undefined),
+    %% The journal table belongs to the job supervisor (heir: the workspace
+    %% supervisor). Without one there is no journal: a table owned by this
+    %% short-lived process would vanish under later jobs.
     JobPid = start_job(Job#{wrapper => self()}),
     Mon = erlang:monitor(process, JobPid),
     Reply =
@@ -187,6 +189,13 @@ wrapper_main(#{caller := Caller, ref := Ref} = Job) ->
 
 -spec forward(reference(), {result, term(), [binary()]} | {died, term()}, [term()]) ->
     {reference(), term(), [binary()]}.
+forward(Ref, {result, {raised, Class, Reason, _Stack} = Raised, Warnings}, Outcomes) ->
+    %% A job that raised after the load and was rolled forward: say so, rather
+    %% than hand the caller a failure for an edit that is live.
+    case lists:member(rolled_forward, Outcomes) of
+        true -> {Ref, {died, {raised, Class, Reason}, Outcomes}, []};
+        false -> {Ref, Raised, Warnings}
+    end;
 forward(Ref, {result, Result, Warnings}, _Outcomes) ->
     {Ref, Result, Warnings};
 forward(Ref, {died, Reason}, Outcomes) ->

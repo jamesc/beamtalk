@@ -24,6 +24,8 @@ journal_test_() ->
             {"open is a no-op outside an install job", fun open_outside_job_is_noop/0},
             {"a job's entry is found by its owner and dropped by recovery", fun owner_recovery/0},
             {"a loaded-module md5 mismatch discards the entry", fun md5_mismatch_discards/0},
+            {"a newer edit's module is never finished or rolled back over",
+                fun a_newer_edit_supersedes_the_entry/0},
             {"mark and close accept an undefined id", fun undefined_id_is_noop/0}
         ]}.
 
@@ -46,7 +48,7 @@ owner_recovery() ->
             stop -> ok
         end
     end),
-    Id = insert_as(Owner, journaled, step(lists)),
+    Id = insert_as(Owner, journaled, (step(lists))#{md5_before => live(lists)}),
     ?assert(beamtalk_workspace_install_journal:has_entries(Owner)),
     ?assertNot(beamtalk_workspace_install_journal:has_entries(self())),
     ?assert(lists:keymember(Id, 1, beamtalk_workspace_install_journal:entries())),
@@ -62,12 +64,30 @@ md5_mismatch_discards() ->
     ?assertEqual([discarded], beamtalk_workspace_install_journal:recover(Owner)),
     ?assertEqual([], beamtalk_workspace_install_journal:entries()).
 
+%% The live module is neither the journaled binary nor what it was before the
+%% step (a newer edit loaded it in the gap after the job's lock was released):
+%% every marker, `journaled` included, drops the entry and touches nothing.
+a_newer_edit_supersedes_the_entry() ->
+    Owner = self(),
+    lists:foreach(
+        fun(Marker) ->
+            _ = insert_as(Owner, Marker, (step(lists))#{md5_before => <<"older">>}),
+            ?assertEqual([superseded], beamtalk_workspace_install_journal:recover(Owner))
+        end,
+        beamtalk_workspace_install_journal:markers()
+    ),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()).
+
+live(Module) ->
+    erlang:get_module_info(Module, md5).
+
 %% A step with a bogus md5, so `journaled` recovery takes the "not loaded" branch.
 step(Module) ->
     #{
         module => Module,
         classes => [],
         md5 => <<"not the md5 of anything">>,
+        md5_before => undefined,
         sources => [],
         method_info => #{},
         capture => not_captured,

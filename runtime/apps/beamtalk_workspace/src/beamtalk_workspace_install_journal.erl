@@ -65,6 +65,11 @@ other sites that store source after a load share the shape and take the same
     %% job that died inside `code:load_binary/3` got as far as loading.
     binary => binary(),
     md5 => binary(),
+    %% The module's md5 when the step was opened (`undefined`: not loaded).
+    %% Recovery runs after the job's lock is released, so a newer edit may have
+    %% replaced the module in between: only a live md5 equal to one of these
+    %% two is this step's to finish or undo.
+    md5_before => binary() | undefined,
     %% The merged class sources to store: `{ClassKey, Source}`.
     sources := [{binary(), string() | binary()}],
     %% What the ChangeLog entry is written from, and what the signature
@@ -81,6 +86,7 @@ other sites that store source after a load share the shape and take the same
 -type outcome() ::
     discarded
     | rolled_forward
+    | superseded
     | {activation_failed, term()}
     | {failed, term()}.
 
@@ -198,7 +204,7 @@ log_change(#{method_info := MethodInfo}) ->
 recover_entry({Id, _Owner, Marker, Step}) ->
     Outcome =
         try
-            under_class_lock(Step, fun() -> rule(Marker, Step) end)
+            under_class_lock(Step, fun() -> guarded_rule(Marker, Step) end)
         catch
             Class:Reason:Stack ->
                 ?LOG_ERROR(
@@ -216,6 +222,26 @@ recover_entry({Id, _Owner, Marker, Step}) ->
         end,
     close(Id),
     Outcome.
+
+%% The job's death released its class lock before recovery took it again, so
+%% another edit of the class may have landed in between. What is live decides
+%% whether this entry is still ours: the journaled module (`md5`) means finish
+%% it; the module as it was before the step (`md5_before`) means it never
+%% loaded, so `rule/2` discards it; anything else is a newer edit's code, which
+%% this entry must not overwrite, store over or roll back.
+-spec guarded_rule(marker(), step()) -> outcome().
+guarded_rule(Marker, #{module := Module, md5 := Md5} = Step) ->
+    Live = live_md5(Module),
+    case Live =:= Md5 orelse (Marker =:= journaled andalso Live =:= maps:get(md5_before, Step)) of
+        true ->
+            rule(Marker, Step);
+        false ->
+            ?LOG_WARNING(
+                "Install recovery: the class was changed again; the interrupted edit is dropped",
+                #{module => Module, marker => Marker, domain => [beamtalk, runtime]}
+            ),
+            superseded
+    end.
 
 %% The rule, from what is live:
 %%
@@ -296,7 +322,8 @@ rollback_signature(_Step) ->
 -spec with_md5(step()) -> step().
 with_md5(#{binary := Binary} = Step) ->
     {ok, {_Module, Md5}} = beam_lib:md5(Binary),
-    maps:put(md5, Md5, maps:remove(binary, Step));
+    Before = live_md5(maps:get(module, Step)),
+    maps:put(md5_before, Before, maps:put(md5, Md5, maps:remove(binary, Step)));
 with_md5(Step) ->
     Step.
 
