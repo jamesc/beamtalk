@@ -746,6 +746,96 @@ noise in the same direction twice. That is consistent with the isolated
 `o2` self-send cost (+60 ns per bracketed self-send) and is the price of the
 syntactic rule in self-send-heavy code.
 
+### C3 re-run (BT-5947)
+
+**Result: C3 is not claimed as passed.** Option 1's real self-send latency was
+at or under 1.05x of the status quo in every one of five runs (median 0.99x,
+worst 1.01x), but the noise floor of the measurement exceeds 5% in its worst
+single cells, so by the rule this ADR set for itself ("if the noise floor
+exceeds 5%, say so and do not claim a pass") the 1.05x bound is *consistent
+with* the data and *not demonstrated* by it. Option 2 is not selected on this
+evidence: nothing here refutes Option 1. The decision stays with the owner.
+
+**Method.** `bench_actor_real.escript` (the real, warmed `gen_server`
+harness of section 3; `bench_actor_state_home.escript` is the synthetic one) on
+the same `actor_real_bench` actors, `beamtalk 0.8.0-edge+c4c0a6f`, OTP 28.
+Five independent VM runs, each `ERL_FLAGS="+S 1:1 +sbt db"` under
+`taskset -c 2` (one scheduler, bound, on one pinned CPU), 15 rounds per cell,
+20,000 timed calls per round, 300 ms saturation with one client, variant order
+rotated each round, 20,000 warm-up calls. `ctl` is the control: the compiler's
+output renamed, byte-identical code, so its distance from `sq` is the noise.
+Raw output: all five runs reproduce with `runtime/perf/actor_real_bench/build.sh`
+then the command above (`... 15 20000 300 1 selfsend gate1 orch eventstore`).
+**Environment:** a shared 4-vCPU Xeon container (no dedicated runner exists in
+this repo's CI for it), load average 0.8 to 1.6 during the runs. This is the
+same class of host as the original numbers, not the "production-like" hardware
+C3 asked for; the pinning is the only noise reduction applied.
+
+Median over the five runs [min-max] of each run's median-of-15 latency ratio to
+`sq` (`sq` absolute median in ns in the second column):
+
+| Workload | `sq` ns | `ctl` | `o1` (Option 1) | `o2` (Option 2) |
+|---|--:|---|---|---|
+| selfsend | 1,933 | 0.999x [0.955-1.007] | **0.988x [0.903-1.009]** | 1.153x [1.050-1.181] |
+| gate1 | 1,741 | 0.994x [0.988-1.003] | 1.021x [1.018-1.027] | 0.978x [0.975-0.981] |
+| orch (shaped) | 1,910 | 1.003x [1.002-1.004] | 0.952x [0.951-0.954] | 1.127x [1.119-1.184] |
+| eventstore (shaped) | 2,126 | 0.996x [0.938-1.008] | 0.925x [0.876-0.927] | 1.109x [1.065-1.136] |
+
+Throughput at saturation, same form: `ctl` 0.965x-1.068x over all cells; `o1`
+selfsend 0.992x [0.916-1.101], gate1 0.976x [0.970-1.013].
+
+**Noise floor, stated plainly.** The control's latency ratio over all 20
+cells has standard deviation 1.7%, range 0.938x to 1.008x: 19 of 20 cells are
+within 4.5%, and one (eventstore, run 1) is 6.2% off. Its throughput ratio has
+standard deviation 2.6% and range 0.965x to 1.068x (6.8%). Per workload the
+median of five runs is within 0.6% of 1.00x for `ctl` (latency). So: the
+**median-of-five resolution is about 1%**, the **single-run noise floor is up
+to 6.2% (latency) and 6.8% (throughput)**. The latter is above 5%, which is why
+no pass is claimed. The 5% bound would need a quieter host (a dedicated runner,
+or several hundred rounds) to be shown rather than bounded.
+
+What the data does support: Option 1's `o1` latency is at or under 1.05x
+of `sq` in all 20 workload-runs (worst 1.027x, gate1; selfsend worst 1.009x).
+Its throughput is the weaker evidence: selfsend run 1 was 0.916x (8% fewer
+calls per second), inside the control's own 6.8% range plus a run-to-run
+swing, and the other four runs were 0.99x to 1.10x. The isolated self-send
+primitive is still 1.75x (section "Headline results"), but through the real
+`handle_call` it is diluted to under 2% of a ~1.9 µs call. Option 2
+strict regions are the ones that show a cost: 1.11x to 1.15x on the
+self-send-bearing workloads in every run, beyond the control's spread.
+
+**Inline cell form: tagged `{Owner, Map}`.** `bench_actor_state_home.escript`
+(`+S 1:1`, pinned, 31 batches of 100,000, 16,000,000-word heap, 0 GCs):
+
+| Workload | `o1_tag` ns/iter | `o1_bare` ns/iter | bare saves |
+|---|--:|--:|--:|
+| self_send | 68.5 | 67.5 | 1.0 ns per self-send |
+| wide_live (13 accesses) | 134.8 | 129.0 | 5.8 ns per iteration |
+| counter (3 accesses) | 34.2 | 30.9 | 3.3 ns per iteration |
+| read_only (11 accesses) | 84.6 | 80.7 | 3.9 ns per iteration |
+
+The bare map saves about 0.3 ns to 1 ns per access, 1 ns to 6 ns per call:
+at most 0.3% of a 1.9 µs real call, well under the 1.7% control spread, and
+unmeasurable end to end. The owner tag is what gives the home check (a closure
+running in another process fails loudly instead of reading a stranger's
+state), so **the decision is the tagged cell**, as already listed under
+"A bare map in the cell". The raw `o1_api` path (3x to 4.5x isolated) stays
+rejected for compiled code.
+
+**ThreadingMode histogram.** `just verify-threaded-ir` now ends with
+`scripts/ci/threading-mode-histogram.py` over a compile-only pass of
+`stdlib/src`, the BUnit corpus and bootstrap-test (a census hook in the
+generator, off unless `BEAMTALK_THREADING_MODE_CENSUS` is set; no change to
+generated code). It counts each `Threaded`/`ConditionalLoop` node once, so its
+totals differ slightly from the section 1 probe (which counted loops and folds
+at plan time): 6,130 nodes; actors `DirectParams` 283, `TupleAcc` 1,056,
+**`Hybrid` 4**, `StateAcc` 1,308; non-actor `DirectParams` 767, `TupleAcc` 2,043,
+`Hybrid` 0, `StateAcc` 669. `Hybrid` is still the four `bt4121tally_actor.bt`
+loops. Actor `StateAcc` reasons: `NoThreadedLocals` 596, `ControlFlowMutations`
+283, `ConditionStateEffects` 154, `GuardedOperator` 153, `SelfSendInBody` 58,
+`NestedListOpCrossScope` 36, `Tier2ValueCallOnThreaded` 13,
+`SyncedUserCodeCall` 9, `NonLocalReturn` 5, `NotLetrec` 1.
+
 ## Semantics: `on:do:`, `ensure:` and non-local return
 
 The user-visible rule today (`actor-state-cell.md` §5, ADR 0146): an error that escapes a
