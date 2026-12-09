@@ -439,7 +439,9 @@ reload: `put_method`, `put_class_method`, `remove_class_method`, `set_doc` and
 reader sees the previous row or the new one, never a mix.
 """.
 -spec publish_reflection(reflection_view()) -> ok.
-publish_reflection(#{name := ClassName, instance_methods := InstanceMethods, class_methods := ClassMethods} = View) ->
+publish_reflection(
+    #{name := ClassName, instance_methods := InstanceMethods, class_methods := ClassMethods} = View
+) ->
     %% BT-5938: one whole-row insert (see `beamtalk_class_metadata:publish_update/2`).
     beamtalk_class_metadata:publish_update(ClassName, #{
         selectors => maps:keys(ClassMethods),

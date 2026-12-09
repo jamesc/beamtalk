@@ -243,4 +243,10 @@ rename_publishes_a_whole_row() ->
     ok.
 
 all_names() ->
-    ['RowAtomicPm', 'RowAtomicCm', 'RowAtomicDoc', 'RowAtomicRn' | [list_to_atom("RowAtomicR" ++ integer_to_list(I)) || I <- lists:seq(1, 40)]].
+    [
+        'RowAtomicPm',
+        'RowAtomicCm',
+        'RowAtomicDoc',
+        'RowAtomicRn'
+        | [list_to_atom("RowAtomicR" ++ integer_to_list(I)) || I <- lists:seq(1, 40)]
+    ].

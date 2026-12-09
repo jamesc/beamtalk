@@ -674,7 +674,10 @@ same row at one instant (separate `lookup_*` calls can straddle a write).
 snapshot(Name) ->
     case row(Name) of
         {ok, Row} ->
-            {ok, maps:from_list(lists:zip(record_info(fields, class_metadata), tl(tuple_to_list(Row))))};
+            {ok,
+                maps:from_list(
+                    lists:zip(record_info(fields, class_metadata), tl(tuple_to_list(Row)))
+                )};
         not_found ->
             not_found
     end.
