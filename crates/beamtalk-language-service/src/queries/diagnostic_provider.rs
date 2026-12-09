@@ -103,7 +103,10 @@ pub fn compute_diagnostics_with_native_types(
 }
 
 /// The finalizer call shared by the REPL / compiler-port entry points: no
-/// source text (no near-miss dividers) and no lint passes.
+/// source text (no near-miss dividers) and no lint passes. The REPL/port
+/// callers pass `validate_lint_pass_expects = false`; only
+/// `compute_diagnostics_with_native_types` passes `true`, to keep its
+/// historical validate-every-category `@expect` behaviour.
 fn finalize_repl_diagnostics(
     module: &beamtalk_core::ast::Module,
     diagnostics: Vec<Diagnostic>,
