@@ -2843,7 +2843,7 @@ impl CoreErlangGenerator {
         let file = self.source_path.clone().unwrap_or_else(|| "<none>".into());
         super::census::record(ir, self.threaded_scope(), &|span| {
             let line = self.span_to_line(span).unwrap_or(0);
-            format!("{file}:{line}")
+            format!("{file}:{line}@{}", span.start())
         });
     }
 

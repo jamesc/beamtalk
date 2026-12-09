@@ -828,13 +828,15 @@ rejected for compiled code.
 generator, off unless `BEAMTALK_THREADING_MODE_CENSUS` is set; no change to
 generated code). It counts each `Threaded`/`ConditionalLoop` node once, so its
 totals differ slightly from the section 1 probe (which counted loops and folds
-at plan time): 6,130 nodes; actors `DirectParams` 283, `TupleAcc` 1,056,
-**`Hybrid` 4**, `StateAcc` 1,308; non-actor `DirectParams` 767, `TupleAcc` 2,043,
-`Hybrid` 0, `StateAcc` 669. `Hybrid` is still the four `bt4121tally_actor.bt`
-loops. Actor `StateAcc` reasons: `NoThreadedLocals` 596, `ControlFlowMutations`
-283, `ConditionStateEffects` 154, `GuardedOperator` 153, `SelfSendInBody` 58,
+at plan time, and ran before BT-5946's fixtures): each node is keyed by file,
+line and byte offset. 6,184 nodes; actors `DirectParams` 287, `TupleAcc` 1,057,
+**`Hybrid` 4**, `StateAcc` 1,334; non-actor `DirectParams` 775, `TupleAcc` 2,047,
+`Hybrid` 0, `StateAcc` 680. `Hybrid` is still the four `bt4121tally_actor.bt`
+loops. Actor `StateAcc` reasons: `NoThreadedLocals` 617, `ControlFlowMutations`
+288, `ConditionStateEffects` 154, `GuardedOperator` 153, `SelfSendInBody` 58,
 `NestedListOpCrossScope` 36, `Tier2ValueCallOnThreaded` 13,
-`SyncedUserCodeCall` 9, `NonLocalReturn` 5, `NotLetrec` 1.
+`SyncedUserCodeCall` 9, `NonLocalReturn` 5, `NotLetrec` 1. The script exits
+non-zero if the census file holds no nodes.
 
 ## Semantics: `on:do:`, `ensure:` and non-local return
 

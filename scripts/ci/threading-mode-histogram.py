@@ -5,7 +5,7 @@
 
 Aggregates the `THREADMODE` lines the compiler appends to the file named by
 `BEAMTALK_THREADING_MODE_CENSUS` (crates/beamtalk-codegen/.../threaded_ir/census.rs).
-Each `file:line kind mode scope` node counts once however often the verifier saw it.
+Each `file:line@offset scope kind mode` node counts once however often the verifier saw it.
 
 Usage: threading-mode-histogram.py <census file> [--json <out>]
 """
@@ -25,7 +25,8 @@ def main(argv):
         m = LINE.match(raw)
         if m:
             nodes.add(m.groups())
-    # Normalise absolute checkout paths so the output is host-independent.
+    if not nodes:
+        sys.exit(f"error: no THREADMODE lines in {path}: the census did not run")
     by_mode = collections.Counter()
     by_ctx_mode = collections.Counter()
     reasons = collections.Counter()
@@ -52,7 +53,7 @@ def main(argv):
             "nodes": len(nodes),
             "by_mode": dict(by_mode),
             "by_ctx_mode": {f"{c}/{m}": n for (c, m), n in by_ctx_mode.items()},
-            "statea_reasons": {f"{c}/{r}": n for (c, r), n in reasons.items()},
+            "stateacc_reasons": {f"{c}/{r}": n for (c, r), n in reasons.items()},
         }, indent=2, sort_keys=True) + "\n")
 
 

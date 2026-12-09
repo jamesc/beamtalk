@@ -12,7 +12,7 @@
 //! default) nothing is read, written or allocated beyond the env lookup, so
 //! generated code is unchanged. A node is verified more than once when it is
 //! re-wrapped, so the aggregator (`scripts/ci/threading-mode-histogram.py`)
-//! counts each `file:line:kind:mode` once.
+//! counts each `file:line@offset scope kind mode` once.
 
 use super::ir::{StateAccFallbackReason, ThreadedStmt, ThreadingMode};
 use super::verify::ScopeKind;
@@ -44,7 +44,7 @@ fn mode_label(mode: &ThreadingMode) -> String {
 
 /// Appends one line per mode-carrying node of `ir` (recursively) to the
 /// census file, if `BEAMTALK_THREADING_MODE_CENSUS` is set. `locate` maps a
-/// node's span start to `file:line`.
+/// node's span to `file:line@byte-offset`.
 pub(in crate::core_erlang) fn record(
     ir: &[ThreadedStmt],
     scope: ScopeKind,
