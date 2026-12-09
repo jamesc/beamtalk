@@ -164,7 +164,7 @@ Returns:
     | {error, term(), beamtalk_repl_state:state()}.
 load_class_module(ClassInfo, Expression, State) ->
     %% BT-5724: snapshot, install and source write under the classes' locks.
-    beamtalk_workspace_class_lock:with_classes(
+    beamtalk_workspace_install_job:with_classes(
         beamtalk_repl_loader_support:class_lock_keys(maps:get(classes, ClassInfo)),
         fun() -> load_class_module_locked(ClassInfo, Expression, State) end
     ).
@@ -342,7 +342,7 @@ load_compiled_module(Binary, ClassNames, ModuleName, Source, SourcePath, State) 
     %% under the classes' edit locks, so a concurrent method save either runs
     %% before it (and the file wins) or after it (and merges into the file's
     %% source); it never loads an older merged source over the file's.
-    beamtalk_workspace_class_lock:with_classes(
+    beamtalk_workspace_install_job:with_classes(
         beamtalk_repl_loader_support:class_lock_keys(ClassNames),
         fun() ->
             load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, State)
@@ -402,7 +402,7 @@ load_compiled_module_locked(Binary, ClassNames, ModuleName, Source, SourcePath, 
 -spec install_protocol_source(map(), string(), string() | undefined, beamtalk_repl_state:state()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 install_protocol_source(#{protocols := Protocols} = ProtocolInfo, Source, Path, State) ->
-    beamtalk_workspace_class_lock:with_classes(Protocols, fun() ->
+    beamtalk_workspace_install_job:with_classes(Protocols, fun() ->
         beamtalk_repl_loader_support:track_protocol_source(ProtocolInfo, Source, Path),
         load_protocol_module(ProtocolInfo, Path, State)
     end).
