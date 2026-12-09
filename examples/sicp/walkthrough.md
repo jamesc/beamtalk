@@ -60,8 +60,8 @@ sed -n '18,43p' src/scheme/scheme_env.bt
 ```
 
 ```output
-/// (env define: "x" value: 42) await
-/// (env lookup: "x") await    // => 42
+/// env define: "x" value: 42
+/// env lookup: "x"    // => 42
 /// ```
 Actor subclass: SchemeEnv
   state: bindings = #{}
@@ -72,20 +72,20 @@ Actor subclass: SchemeEnv
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (env lookup: "x") await    // => 42 (if x was defined)
-  /// (env lookup: "z") await    // raises "Unbound variable: z"
+  /// env lookup: "x"    // => 42 (if x was defined)
+  /// env lookup: "z"    // raises "Unbound variable: z"
   /// ```
   lookup: name =>
     (self.bindings includesKey: name) ifTrue: [^self.bindings at: name]
-    self.parent notNil ifTrue: [^(self.parent lookup: name) await]
+    self.parent notNil ifTrue: [^self.parent lookup: name]
     self error: "Unbound variable: " ++ name
 
   /// Bind or rebind `name` to `val` in this frame.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (env define: "x" value: 10) await
-  /// (env lookup: "x") await    // => 10
+  /// env define: "x" value: 10
+  /// env lookup: "x"    // => 10
 ```
 
 ### SchemeLambda — closures as plain data
@@ -193,7 +193,7 @@ Object subclass: SchemePrinter
 ## How Beamtalk Features Help
 
 - **Actors as mutable state** — `SchemeEnv` is an `Actor`, so `define:value:` is a plain message send. The actor owns its `bindings` dictionary; mutation is automatic and safe. No need to return a new environment from every call.
-- **`await` for synchronous actor calls** — `(env lookup: name) await` and `(env extend:values:) await` block until the actor replies, giving synchronous semantics without locks or shared memory.
+- **Synchronous actor calls** — `env lookup: name` and `env extend:values:` block until the actor replies (actor sends are synchronous, ADR 0043), giving synchronous semantics without locks or shared memory.
 - **Blocks as first-class built-ins** — every primitive (`+`, `-`, `car`, `cdr`, …) is stored as a Beamtalk `Block` in the environment dictionary. The `apply:args:in:` method calls `func value: args` directly — no primitive dispatch table required.
 - **`class =:=` type dispatch** — Beamtalk exposes class identity as a value, so `eval:in:` and `print:` use a cascade of `ifTrue:` guards rather than a `typecase` or visitor pattern. New types can be added by appending a guard.
 - **`collect:` and `inject:into:` on lists** — evaluating argument lists (`tail collect: [:a | self eval: a in: env]`) and building environment frames (`params zip: vals inject: #{} into: …`) are single expressions.

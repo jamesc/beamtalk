@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Runtime: `Future` / `async_send` are an FFI-only library; `await`, `awaitForever` and `await:` are no longer messages (BT-5909, #6187).** No send, compiler intrinsic or dispatcher produces or understands a future any more, and a bare pid answers no Future protocol (`await`, `await:`, `awaitForever`, `whenResolved:`, `whenRejected:`). **User-visible:** `x await`, `x awaitForever` and `x await: n` are ordinary sends, so on a non-future they now raise `does_not_understand` (before, `await` returned the value unchanged); drop the `await`, since actor sends are already synchronous. Code that needs a future's value calls the `beamtalk_future` library directly, `(Erlang beamtalk_future) await: f`. `beamtalk_future`, `beamtalk_actor:async_send/4` and the future watcher remain for FFI callers, and the REPL still auto-awaits a future handle it is given.
+
 - **Fix: a tuple pattern nested inside a tuple, list or constructor pattern no longer matches a String or an actor reference (BT-5855, #6141).** `{1, aString} match: [{_, {_, _}} -> ...]` and `#("hi") match: [#({a, b}) -> ...]` used to take the String's internal fields; the arm now falls through, as a top-level tuple pattern does (BT-5853). A nested `{#ok, v}` pattern, and a plain nested tuple, still match.
 
 - **Fix: the REPL announces only the assignments that ran when a `^` ends a multi-statement eval (BT-5852, #6142).** Variables assigned only by statements the `^` skipped no longer get a spurious `BindingChanged` with an unchanged value.
