@@ -1,0 +1,269 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_install_job_tests).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc """
+BT-5923 (ADR 0157, stage A1a): the install job. What the job boundary
+guarantees, apart from the loader: it outlives its caller, holds the class
+lock, carries the caller's context both ways, raises what it raised, and ends
+at its own memory bound and deadline.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+job_test_() ->
+    {foreach, fun start/0, fun stop/1, [
+        fun runs_in_a_supervised_job_that_holds_the_lock/1,
+        fun a_killed_caller_does_not_stop_the_job/1,
+        fun a_raise_comes_back_unchanged/1,
+        fun caller_context_reaches_the_job/1,
+        fun changelog_warnings_come_back/1,
+        fun a_nested_edit_runs_inline/1,
+        fun a_caller_holding_a_lock_runs_inline/1,
+        fun the_memory_bound_ends_the_job/1,
+        fun the_deadline_ends_the_job/1,
+        fun no_lock_server_runs_inline/1,
+        fun no_job_supervisor_still_unlinks_the_job/1
+    ]}.
+
+start() ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    {ok, Lock} = beamtalk_workspace_class_lock:start_link(),
+    {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
+    #{lock => Lock, sup => Sup}.
+
+stop(_) ->
+    application:unset_env(beamtalk_workspace, install_job_max_heap_mb),
+    application:unset_env(beamtalk_workspace, install_job_deadline_ms),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock).
+
+runs_in_a_supervised_job_that_holds_the_lock(_) ->
+    fun() ->
+        Caller = self(),
+        {JobPid, Held, Children} =
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                {self(), beamtalk_workspace_class_lock:held(), [
+                    P
+                 || {_, P, _, _} <- supervisor:which_children(beamtalk_workspace_install_job_sup)
+                ]}
+            end),
+        ?assertNotEqual(Caller, JobPid),
+        ?assertEqual([<<"Foo">>], Held),
+        ?assert(lists:member(JobPid, Children)),
+        %% The job is gone and the lock with it.
+        ?assertEqual([], beamtalk_workspace_class_lock:held()),
+        ?assertEqual(ok, beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> ok end))
+    end.
+
+a_killed_caller_does_not_stop_the_job(_) ->
+    fun() ->
+        Test = self(),
+        Caller = spawn(fun() ->
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                Test ! {in_job, self()},
+                receive
+                    finish -> ok
+                end,
+                %% The work after the kill: the part a killed caller used to lose.
+                Test ! {finished, self()}
+            end)
+        end),
+        Job =
+            receive
+                {in_job, J} -> J
+            after 5000 -> error(job_did_not_start)
+            end,
+        exit(Caller, kill),
+        ?assert(is_process_alive(Job)),
+        %% The job still holds the class lock: another edit waits for it.
+        Other = spawn(fun() ->
+            Test ! {other, beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> done end)}
+        end),
+        wait_queued(<<"Foo">>, Other),
+        Job ! finish,
+        receive
+            {finished, Job} -> ok
+        after 5000 -> error(job_did_not_finish)
+        end,
+        receive
+            {other, done} -> ok
+        after 5000 -> error(next_edit_did_not_run)
+        end
+    end.
+
+a_raise_comes_back_unchanged(_) ->
+    fun() ->
+        ?assertError(
+            {class_lock_busy, <<"K">>},
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                erlang:error({class_lock_busy, <<"K">>})
+            end)
+        ),
+        ?assertThrow(
+            thrown,
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() -> throw(thrown) end)
+        ),
+        ?assertEqual([], beamtalk_workspace_class_lock:held())
+    end.
+
+caller_context_reaches_the_job(_) ->
+    fun() ->
+        Keys = beamtalk_workspace_install_job:context_keys(),
+        Stamped = [{K, {stamp, K}} || K <- Keys],
+        [erlang:put(K, V) || {K, V} <- Stamped],
+        GroupLeader = spawn(fun() ->
+            receive
+                stop -> ok
+            end
+        end),
+        erlang:group_leader(GroupLeader, self()),
+        try
+            Seen = beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                {[{K, erlang:get(K)} || K <- Keys], erlang:group_leader()}
+            end),
+            ?assertEqual({Stamped, GroupLeader}, Seen)
+        after
+            GroupLeader ! stop,
+            [erlang:erase(K) || K <- Keys]
+        end
+    end.
+
+changelog_warnings_come_back(_) ->
+    fun() ->
+        %% The caller collects warnings (an eval worker); the install queues them
+        %% where it runs, and they reach the caller's queue, oldest last as kept.
+        {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                ok = beamtalk_refactor_support:note_changelog_result({warning, <<"one">>}),
+                ok = beamtalk_refactor_support:note_changelog_result({warning, <<"two">>}),
+                result
+            end)
+        end),
+        ?assertEqual(result, Result),
+        ?assertEqual([<<"one">>, <<"two">>], Warnings)
+    end.
+
+a_nested_edit_runs_inline(_) ->
+    fun() ->
+        beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+            Job = self(),
+            ?assert(beamtalk_workspace_install_job:in_job()),
+            ?assertEqual(
+                Job,
+                beamtalk_workspace_install_job:with_available([<<"Foo">>, <<"Zed">>], fun() ->
+                    self()
+                end)
+            )
+        end)
+    end.
+
+a_caller_holding_a_lock_runs_inline(_) ->
+    fun() ->
+        Self = self(),
+        beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() ->
+            ?assertEqual(
+                Self,
+                beamtalk_workspace_install_job:with_available([<<"Foo">>], fun() -> self() end)
+            )
+        end)
+    end.
+
+the_memory_bound_ends_the_job(_) ->
+    fun() ->
+        application:set_env(beamtalk_workspace, install_job_max_heap_mb, 1),
+        Error = try_error(fun() ->
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                %% Grow the heap past 1 MB, keeping every term live.
+                lists:foldl(fun(I, Acc) -> [{I, Acc} | Acc] end, [], lists:seq(1, 3000000))
+            end)
+        end),
+        ?assertMatch(#beamtalk_error{kind = load_error}, Error),
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "memory")),
+        %% The lock is free again.
+        ?assertEqual([], beamtalk_workspace_class_lock:held()),
+        ?assertEqual(ok, beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> ok end))
+    end.
+
+the_deadline_ends_the_job(_) ->
+    fun() ->
+        application:set_env(beamtalk_workspace, install_job_deadline_ms, 200),
+        Error = try_error(fun() ->
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                %% sleep: the job outlasts its deadline; the watchdog ends it.
+                timer:sleep(30000)
+            end)
+        end),
+        ?assertMatch(#beamtalk_error{kind = load_error}, Error),
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "200 ms")),
+        ?assertEqual(ok, beamtalk_workspace_class_lock:with_class(<<"Foo">>, fun() -> ok end))
+    end.
+
+no_lock_server_runs_inline(_) ->
+    fun() ->
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+        Self = self(),
+        ?assertEqual(
+            Self, beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() -> self() end)
+        )
+    end.
+
+no_job_supervisor_still_unlinks_the_job(_) ->
+    fun() ->
+        beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
+        Test = self(),
+        Caller = spawn(fun() ->
+            beamtalk_workspace_install_job:with_classes([<<"Foo">>], fun() ->
+                Test ! {in_job, self()},
+                receive
+                    finish -> Test ! finished
+                end
+            end)
+        end),
+        Job =
+            receive
+                {in_job, J} -> J
+            after 5000 -> error(job_did_not_start)
+            end,
+        exit(Caller, kill),
+        ?assert(is_process_alive(Job)),
+        Job ! finish,
+        receive
+            finished -> ok
+        after 5000 -> error(job_did_not_finish)
+        end
+    end.
+
+%%% Helpers
+
+message_text(#beamtalk_error{message = {beamtalk_string, Text}}) -> Text;
+message_text(#beamtalk_error{message = Text}) -> Text.
+
+try_error(Fun) ->
+    try
+        Fun(),
+        no_error
+    catch
+        error:Error -> Error
+    end.
+
+%% Poll until `Waiter`'s edit is queued behind the holder of class `Key`.
+wait_queued(Key, Waiter) ->
+    wait_queued(Key, Waiter, 500).
+
+wait_queued(Key, _Waiter, 0) ->
+    error({not_queued, Key});
+wait_queued(Key, Waiter, N) ->
+    case beamtalk_workspace_class_lock:queued(Key) of
+        [_ | _] ->
+            ok;
+        [] ->
+            %% sleep: polling for the other edit's job to queue on the lock.
+            timer:sleep(10),
+            wait_queued(Key, Waiter, N - 1)
+    end.

@@ -1,0 +1,332 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_workspace_install_job).
+
+%%% **DDD Context:** Workspace Context
+
+-moduledoc """
+Run the class-locked critical section of an edit in a job its caller cannot
+kill (ADR 0157, stage A1a, BT-5923).
+
+An install is a sequence with no transaction: read the stored source, compile,
+`code:load_binary/3`, activate, store the class source, write the ChangeLog
+entry. The class is live as soon as the load returns, so a caller killed
+between the load and the store (`interrupt` and the eval heap limit use
+`exit(Worker, kill)`; so do `cancel-tests` and a closing shell) left loaded
+code and stored source disagreeing, and the next save of another method
+silently dropped the live one.
+
+`with_classes/2`, `with_available/2`, `with_discovered/2` and
+`with_discovered_payload/2` are the class-lock entry points of
+`beamtalk_workspace_class_lock` with the whole of the locked region, lock
+acquisition included, run in a job started by
+`beamtalk_workspace_install_job_sup`:
+
+* The job is linked to its supervisor only, so it is not killed with the
+  eval worker, WebSocket handler or class process that asked for the edit. The
+  class lock holder is the job.
+* The caller waits on a monitor. If the caller dies, the job carries on and
+  its reply is dropped.
+* The caller context the install reads (author stamp, session metadata,
+  propagated author, ChangeLog-warning collection) and its group leader are
+  snapshotted in the caller and handed to the job (`context_keys/0`); the
+  warnings the job queued come back with the reply and are queued in the
+  caller. A raise in the job is raised again in the caller, so the
+  `{class_lock_busy, Key}` protocol of the lock module is unchanged.
+* The job runs outside the eval heap limit, so it has its own bounds:
+  `max_heap_size` on the job (application env `install_job_max_heap_mb` of
+  `beamtalk_workspace`, 512 by default, `0` unlimited) and a deadline
+  (`install_job_deadline_ms`, five minutes by default, `infinity` for none),
+  alongside the compiler server's own 30 s call budget. Either one ends the
+  job and releases the class lock; the caller gets a structured
+  `#beamtalk_error{}` (kind `load_error`) saying so. Both fire after the load
+  may have returned, so such a job can leave code and source apart; repairing
+  that is the journal and recovery rule of ADR 0157 stage A1b.
+
+A caller that already holds class locks (a nested edit inside a job, or a
+test holding a lock), holds a shared lock (`with_free/3`), or runs in a job
+already, runs the region inline: the lock module keys re-entry and its
+ordering rules on the calling process. With no class lock server running (a
+unit test, or a node without the workspace supervisor) the region also runs
+inline, as `beamtalk_workspace_class_lock` does. When the job supervisor is
+not running but the lock server is, the job is started unsupervised.
+""".
+
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
+
+-export([
+    with_classes/2,
+    with_available/2,
+    with_discovered/2,
+    with_discovered_payload/2,
+    run/1,
+    in_job/0,
+    context_keys/0
+]).
+-export([start_link/1, job_main/1]).
+
+-export_type([job/0]).
+
+-define(IN_JOB_KEY, '$beamtalk_install_job').
+-define(WARNINGS_KEY, '$beamtalk_changelog_warnings').
+-define(DEFAULT_MAX_HEAP_MB, 512).
+-define(DEFAULT_DEADLINE_MS, 300000).
+
+%% The caller state the install reads (ADR 0157, "Caller context, passed
+%% explicitly"): author stamp and kind, session metadata and id, the author an
+%% actor message or `fork` carried in, and whether the caller is collecting
+%% ChangeLog warnings. The one list; `beamtalk_refactor_support` owns the
+%% reads.
+-define(CONTEXT_KEYS, [
+    '$beamtalk_author',
+    '$beamtalk_author_kind',
+    beamtalk_session_meta,
+    beamtalk_session_id,
+    '$beamtalk_propagated_author',
+    '$beamtalk_changelog_eval'
+]).
+
+-type job() :: #{
+    caller := pid(),
+    ref := reference(),
+    fun_ := fun(() -> term()),
+    context := [{term(), term()}],
+    group_leader := pid(),
+    max_heap_mb := non_neg_integer(),
+    deadline := timeout()
+}.
+
+%%% Public API
+
+-doc "The process-dictionary keys copied from the caller into a job.".
+-spec context_keys() -> [term()].
+context_keys() -> ?CONTEXT_KEYS.
+
+-doc "Whether the calling process is an install job.".
+-spec in_job() -> boolean().
+in_job() ->
+    erlang:get(?IN_JOB_KEY) =:= true.
+
+-doc "`beamtalk_workspace_class_lock:with_classes/2`, run in a job.".
+-spec with_classes([binary() | atom() | string()], fun(() -> T)) -> T.
+with_classes(ClassNames, Fun) ->
+    run(fun() -> beamtalk_workspace_class_lock:with_classes(ClassNames, Fun) end).
+
+-doc "`beamtalk_workspace_class_lock:with_available/2`, run in a job.".
+-spec with_available([binary() | atom() | string()], fun(() -> T)) -> T.
+with_available(ClassNames, Fun) ->
+    run(fun() -> beamtalk_workspace_class_lock:with_available(ClassNames, Fun) end).
+
+-doc "`beamtalk_workspace_class_lock:with_discovered/2`, run in a job.".
+-spec with_discovered(fun(() -> [binary() | atom()]), fun(([binary()]) -> T)) -> T.
+with_discovered(Discover, Fun) ->
+    run(fun() -> beamtalk_workspace_class_lock:with_discovered(Discover, Fun) end).
+
+-doc "`beamtalk_workspace_class_lock:with_discovered_payload/2`, run in a job.".
+-spec with_discovered_payload(
+    fun(() -> {[binary() | atom()], P}), fun(([binary()], P) -> T)
+) -> T.
+with_discovered_payload(Discover, Fun) ->
+    run(fun() -> beamtalk_workspace_class_lock:with_discovered_payload(Discover, Fun) end).
+
+-doc """
+Run `Fun` in an install job and answer its result, or re-raise what it raised.
+Runs `Fun` inline when the caller cannot hand its lock context to another
+process (see the module doc). Raises a structured `#beamtalk_error{}` when the
+job dies without answering (memory bound, deadline, killed).
+""".
+-spec run(fun(() -> T)) -> T.
+run(Fun) ->
+    case inline() of
+        true -> Fun();
+        false -> run_in_job(Fun)
+    end.
+
+%%% Job process
+
+-doc false.
+-spec start_link(job()) -> {ok, pid()}.
+start_link(Job) ->
+    {ok, proc_lib:spawn_link(?MODULE, job_main, [Job])}.
+
+-doc false.
+-spec job_main(job()) -> ok.
+job_main(
+    #{
+        caller := Caller,
+        ref := Ref,
+        fun_ := Fun,
+        context := Context,
+        group_leader := GroupLeader,
+        max_heap_mb := HeapMb,
+        deadline := Deadline
+    }
+) ->
+    logger:set_process_metadata(#{domain => [beamtalk, runtime]}),
+    ok = limit_heap(HeapMb),
+    erlang:group_leader(GroupLeader, self()),
+    lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Context),
+    erlang:put(?IN_JOB_KEY, true),
+    ok = start_watchdog(Deadline),
+    Result =
+        try
+            {ok, Fun()}
+        catch
+            Class:Reason:Stack -> {raised, Class, Reason, Stack}
+        end,
+    Caller ! {Ref, Result, take_warnings()},
+    ok.
+
+%%% Internal
+
+-spec inline() -> boolean().
+inline() ->
+    in_job() orelse
+        whereis(beamtalk_workspace_class_lock) =:= undefined orelse
+        beamtalk_workspace_class_lock:held() =/= [] orelse
+        beamtalk_workspace_class_lock:held_shared() =/= [].
+
+-spec run_in_job(fun(() -> T)) -> T.
+run_in_job(Fun) ->
+    Ref = make_ref(),
+    Job = #{
+        caller => self(),
+        ref => Ref,
+        fun_ => Fun,
+        context => snapshot_context(),
+        group_leader => erlang:group_leader(),
+        max_heap_mb => env(install_job_max_heap_mb, ?DEFAULT_MAX_HEAP_MB),
+        deadline => env_deadline()
+    },
+    Pid = start_job(Job),
+    Mon = erlang:monitor(process, Pid),
+    receive
+        {Ref, Result, Warnings} ->
+            erlang:demonitor(Mon, [flush]),
+            requeue_warnings(Warnings),
+            case Result of
+                {ok, Value} -> Value;
+                {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
+            end;
+        {'DOWN', Mon, process, Pid, Reason} ->
+            erlang:error(job_died_error(Reason))
+    end.
+
+-spec start_job(job()) -> pid().
+start_job(Job) ->
+    %% The supervisor can be down between the check and the call (its restart
+    %% gap), or refuse the child: nothing has started then, so start the job
+    %% unsupervised rather than crash the caller with a bare `badmatch`.
+    try beamtalk_workspace_install_job_sup:start_job(Job) of
+        {ok, Pid} ->
+            Pid;
+        _Refused ->
+            {ok, Pid} = start_link_detached(Job),
+            Pid
+    catch
+        exit:_ ->
+            {ok, Pid} = start_link_detached(Job),
+            Pid
+    end.
+
+%% No job supervisor (the lock server runs without the workspace supervisor):
+%% an unlinked job, so the kill still cannot reach it.
+-spec start_link_detached(job()) -> {ok, pid()}.
+start_link_detached(Job) ->
+    {ok, proc_lib:spawn(?MODULE, job_main, [Job])}.
+
+-spec snapshot_context() -> [{term(), term()}].
+snapshot_context() ->
+    [{K, V} || K <- ?CONTEXT_KEYS, V <- [erlang:get(K)], V =/= undefined].
+
+%% The ChangeLog warnings the job queued, newest first as the queue keeps them.
+-spec take_warnings() -> [binary()].
+take_warnings() ->
+    case erlang:erase(?WARNINGS_KEY) of
+        undefined -> [];
+        List -> List
+    end.
+
+-spec requeue_warnings([binary()]) -> ok.
+requeue_warnings([]) ->
+    ok;
+requeue_warnings(Warnings) ->
+    Queued =
+        case erlang:get(?WARNINGS_KEY) of
+            undefined -> [];
+            List -> List
+        end,
+    _ = erlang:put(?WARNINGS_KEY, Warnings ++ Queued),
+    ok.
+
+%% Kill the job at its deadline. A separate process, not a timer message the
+%% busy job cannot read; it ends when the job does. The exit reason is the
+%% caller's evidence that the deadline, not memory, ended the job.
+-spec start_watchdog(timeout()) -> ok.
+start_watchdog(infinity) ->
+    ok;
+start_watchdog(Deadline) ->
+    Job = self(),
+    _ = spawn(fun() ->
+        Mon = erlang:monitor(process, Job),
+        receive
+            {'DOWN', Mon, process, Job, _} -> ok
+        after Deadline ->
+            exit(Job, {install_job_deadline, Deadline})
+        end
+    end),
+    ok.
+
+-spec limit_heap(non_neg_integer()) -> ok.
+limit_heap(0) ->
+    ok;
+limit_heap(Mb) ->
+    Words = Mb * 1024 * 1024 div erlang:system_info(wordsize),
+    _ = erlang:process_flag(max_heap_size, #{size => Words, kill => true, error_logger => true}),
+    ok.
+
+-spec env(atom(), non_neg_integer()) -> non_neg_integer().
+env(Key, Default) ->
+    case application:get_env(beamtalk_workspace, Key) of
+        {ok, N} when is_integer(N), N >= 0 -> N;
+        _ -> Default
+    end.
+
+-spec env_deadline() -> timeout().
+env_deadline() ->
+    case application:get_env(beamtalk_workspace, install_job_deadline_ms) of
+        {ok, infinity} -> infinity;
+        {ok, N} when is_integer(N), N > 0 -> N;
+        _ -> ?DEFAULT_DEADLINE_MS
+    end.
+
+-spec job_died_error(term()) -> #beamtalk_error{}.
+job_died_error({install_job_deadline, Ms}) ->
+    error_with(
+        iolist_to_binary([
+            <<"The edit did not finish within ">>,
+            integer_to_binary(Ms),
+            <<" ms and was stopped">>
+        ]),
+        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
+    );
+job_died_error(killed) ->
+    error_with(
+        <<"The edit was killed, most likely for using more memory than an install may (install_job_max_heap_mb)">>,
+        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
+    );
+job_died_error(Reason) ->
+    error_with(
+        iolist_to_binary([
+            <<"The edit stopped before it finished: ">>, io_lib:format("~0p", [Reason])
+        ]),
+        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
+    ).
+
+-spec error_with(binary(), binary()) -> #beamtalk_error{}.
+error_with(Message, Hint) ->
+    beamtalk_error:with_hint(
+        beamtalk_error:with_message(beamtalk_error:new(load_error, 'Workspace'), Message), Hint
+    ).

@@ -196,7 +196,7 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
             %% agree, and a concurrent save runs wholly before or after this.
             %% (`with_available`: `remove_method/3` reaches here holding its
             %% class's lock.)
-            InstallResult = beamtalk_workspace_class_lock:with_available(
+            InstallResult = beamtalk_workspace_install_job:with_available(
                 beamtalk_repl_loader_support:class_lock_keys(ClassNames),
                 fun() ->
                     case install_reload_result(CompiledResult, Path) of
