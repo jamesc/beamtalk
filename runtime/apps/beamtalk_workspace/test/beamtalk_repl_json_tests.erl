@@ -1345,3 +1345,34 @@ bound_ms_floor_is_granted_once_test() ->
         ?assertEqual(0, beamtalk_actor_print:bound_ms(50))
     end),
     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_floor_used')).
+
+%% BT-5906: the test-oracle formatter (beamtalk_stdlib_test:format_result/1)
+%% is not subject to the REPL's 250 ms budget: a value whose printString takes
+%% ~400 ms (slow but terminating) formats in full there, while the REPL path
+%% falls back to the structural label.
+oracle_path_formats_slow_value_in_full_test_() ->
+    {setup,
+        fun() ->
+            ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+            ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
+                ('printString', [], _Self, State, 'SlowPrint') ->
+                    %% sleep: simulates a slow but terminating printString (~400 ms)
+                    timer:sleep(400),
+                    {reply, {beamtalk_string, <<"slow text">>}, State};
+                (Sel, Args, Self, State, Class) ->
+                    meck:passthrough([Sel, Args, Self, State, Class])
+            end)
+        end,
+        fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
+            [
+                {timeout, 20, fun() ->
+                    Slow = #{'$beamtalk_class' => 'SlowPrint', n => 7},
+                    ?assertEqual(
+                        <<"[\"slow text\",\"slow text\"]">>,
+                        beamtalk_stdlib_test:format_result([Slow, Slow])
+                    ),
+                    %% The REPL path stays bounded.
+                    ?assertEqual(<<"SlowPrint(n: 7)">>, beamtalk_repl_json:term_to_json(Slow))
+                end}
+            ]
+        end}.

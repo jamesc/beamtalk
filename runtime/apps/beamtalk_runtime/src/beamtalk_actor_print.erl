@@ -37,13 +37,23 @@ code running in the caller's own process, like any method it calls.
 
 -include("beamtalk.hrl").
 
--export([render/1, with_budget/1, reply_text/1, timeout_ms/0, credit/1, bound_ms/1]).
+-export([
+    render/1,
+    with_budget/1,
+    with_value_guard/2,
+    reply_text/1,
+    timeout_ms/0,
+    value_timeout_ms/0,
+    credit/1,
+    bound_ms/1
+]).
 
 -define(ACTOR_PRINT_TIMEOUT_MS, 250).
 -define(RENDER_BUDGET_MS, 250).
 -define(DEADLINE_KEY, '$beamtalk_actor_print_deadline').
 -define(CREDIT_KEY, '$beamtalk_actor_print_credit').
 -define(FLOOR_KEY, '$beamtalk_actor_print_floor_used').
+-define(VALUE_GUARD_KEY, '$beamtalk_actor_print_value_guard').
 %% BT-5906: credit() limits (see its doc).
 -define(CREDIT_MAX_CALL_MS, 25).
 -define(CREDIT_MAX_TOTAL_MS, 5000).
@@ -138,6 +148,39 @@ credit(_) ->
     ok.
 
 -doc """
+Run `Fun` with the value-object bound (BT-5906) widened to `GuardMs`: a hang
+guard, not a budget. For callers that must not change output with load, e.g.
+the stdlib test-oracle formatter, where a slow but terminating `printString`
+must still format in full. Actor rendering is unaffected. A nested call keeps
+the enclosing guard.
+""".
+-spec with_value_guard(pos_integer(), fun(() -> T)) -> T when T :: term().
+with_value_guard(GuardMs, Fun) ->
+    case erlang:get(?VALUE_GUARD_KEY) of
+        undefined ->
+            erlang:put(?VALUE_GUARD_KEY, GuardMs),
+            try
+                Fun()
+            after
+                erlang:erase(?VALUE_GUARD_KEY)
+            end;
+        _ ->
+            Fun()
+    end.
+
+-doc """
+Milliseconds a value object's `printString` dispatch may take (BT-5906): what is
+left of the result budget, or the `with_value_guard/2` hang guard if one is set.
+`0` means the budget is spent.
+""".
+-spec value_timeout_ms() -> non_neg_integer().
+value_timeout_ms() ->
+    case erlang:get(?VALUE_GUARD_KEY) of
+        undefined -> timeout_ms();
+        GuardMs -> GuardMs
+    end.
+
+-doc """
 Milliseconds a bounded render (BT-5906) may take: what is left of the budget,
 or, once the budget is spent, `FloorMs` for the first render in the scope only,
 then `0` (answer the label without running anything), so a result of N looping
@@ -145,6 +188,13 @@ values cannot cost N floors.
 """.
 -spec bound_ms(pos_integer()) -> non_neg_integer().
 bound_ms(FloorMs) ->
+    case erlang:get(?VALUE_GUARD_KEY) of
+        undefined -> budget_bound_ms(FloorMs);
+        GuardMs -> GuardMs
+    end.
+
+-spec budget_bound_ms(pos_integer()) -> non_neg_integer().
+budget_bound_ms(FloorMs) ->
     case timeout_ms() of
         0 ->
             case erlang:get(?FLOOR_KEY) of

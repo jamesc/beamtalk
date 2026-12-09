@@ -451,7 +451,7 @@ once it is spent the rest render with the structural label (as actors do).
 """.
 -spec value_object_label_with_fallback(map(), atom()) -> term().
 value_object_label_with_fallback(Value, ClassName) ->
-    case beamtalk_actor_print:timeout_ms() of
+    case beamtalk_actor_print:value_timeout_ms() of
         0 ->
             value_object_label(Value);
         Timeout ->
@@ -585,41 +585,56 @@ Run `Fun` in a heap-capped worker and wait at most `Timeout` ms for its
 answer: `{ok, Result}`, or `error` if it raised, was heap-killed or timed out.
 
 The worker never outlives the call or the caller: the caller kills it on
-timeout, and a watchdog process (monitoring the caller and the worker, with a
-backstop timer) kills it if the caller dies while waiting, e.g. on a client
-disconnect. A plain link would not do: a heap-kill would propagate to the
+timeout, and a watchdog process (which spawns the worker, and monitors the
+caller and the worker, with a backstop timer) kills it if the caller dies at any
+point, e.g. on a client disconnect. A plain link would not do: a heap-kill would propagate to the
 caller.
 """.
 -spec run_bounded(fun(() -> term()), pos_integer()) -> {ok, term()} | error.
 run_bounded(Fun, Timeout) ->
     Caller = self(),
     Tag = make_ref(),
-    {Pid, Ref} = spawn_opt(
-        fun() ->
-            Result =
-                try
-                    {ok, Fun()}
-                catch
-                    _:_ -> error
-                end,
-            Caller ! {Tag, Result}
-        end,
-        [
-            monitor,
-            {max_heap_size, #{
-                size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false
-            }}
-        ]
-    ),
+    %% The watchdog is spawned first and itself spawns the worker, so there is
+    %% no instant at which a live worker has no watchdog: if the caller dies at
+    %% any point, the watchdog (monitoring it from its first action; a monitor
+    %% on an already dead process fires at once) kills the worker.
     _Watchdog = spawn(fun() ->
-        _ = erlang:monitor(process, Caller),
-        _ = erlang:monitor(process, Pid),
+        CallerRef = erlang:monitor(process, Caller),
+        {Worker, WorkerRef} = spawn_opt(
+            fun() ->
+                Result =
+                    try
+                        {ok, Fun()}
+                    catch
+                        _:_ -> error
+                    end,
+                Caller ! {Tag, Result}
+            end,
+            [
+                monitor,
+                {max_heap_size, #{
+                    size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false
+                }}
+            ]
+        ),
+        Caller ! {Tag, worker, Worker},
         receive
-            {'DOWN', _, process, _, _} -> ok
+            {'DOWN', CallerRef, process, _, _} -> ok;
+            {'DOWN', WorkerRef, process, _, _} -> ok
         after Timeout + ?VALUE_PRINT_WATCHDOG_GRACE_MS -> ok
         end,
-        exit(Pid, kill)
+        exit(Worker, kill)
     end),
+    receive
+        {Tag, worker, Pid} ->
+            await_bounded(Pid, Tag, Timeout)
+    after ?VALUE_PRINT_WATCHDOG_GRACE_MS * 5 ->
+        error
+    end.
+
+-spec await_bounded(pid(), reference(), pos_integer()) -> {ok, term()} | error.
+await_bounded(Pid, Tag, Timeout) ->
+    Ref = erlang:monitor(process, Pid),
     receive
         {Tag, Result} ->
             erlang:demonitor(Ref, [flush]),
