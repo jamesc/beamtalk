@@ -281,7 +281,7 @@ dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
                 {ok, _Module} ->
                     case beamtalk_class_registry:restart_class(ClassName) of
                         {ok, NewPid} ->
-                            {beamtalk_object, ClassName, beamtalk_object_class, NewPid};
+                            beamtalk_class_object:new(ClassName, NewPid);
                         {error, _} ->
                             nil
                     end;
@@ -289,7 +289,7 @@ dispatch('classNamed:', [ClassName], _Receiver) when is_atom(ClassName) ->
                     nil
             end;
         Pid ->
-            {beamtalk_object, ClassName, beamtalk_object_class, Pid}
+            beamtalk_class_object:new(ClassName, Pid)
     end;
 dispatch(version, [], _Receiver) ->
     %% Return Beamtalk version from OTP application metadata

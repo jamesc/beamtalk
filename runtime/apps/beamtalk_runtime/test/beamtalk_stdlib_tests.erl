@@ -271,10 +271,10 @@ beamtalk_class_named_found_test() ->
     Result = beamtalk_stdlib:dispatch('classNamed:', ['Integer'], 'Beamtalk'),
 
     %% Should return a wrapped class object
-    ?assertMatch({beamtalk_object, 'Integer', beamtalk_object_class, _Pid}, Result),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _Pid}, Result),
 
     %% Extract the pid and verify it's the Integer class
-    {beamtalk_object, 'Integer', beamtalk_object_class, Pid} = Result,
+    {?BT_CLASS_OBJECT_TAG, 'Integer', Pid} = Result,
     ?assert(is_pid(Pid)),
     ?assertEqual('Integer', beamtalk_object_class:class_name(Pid)).
 
