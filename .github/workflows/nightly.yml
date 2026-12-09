@@ -216,6 +216,9 @@ jobs:
         if: matrix.part == 'erlang'
         run: just test-repl-protocol
 
+      # Self-contained: `install` depends on build-release, build-stdlib and
+      # build-corpus, so the dist leg needs no `just build` or artifacts from the
+      # other legs (matrix legs share no filesystem, and none is assumed).
       - name: Build distribution
         if: matrix.part == 'dist'
         run: just install dist
