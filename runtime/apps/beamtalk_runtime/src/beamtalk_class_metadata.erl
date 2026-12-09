@@ -472,7 +472,7 @@ know `is_abstract` — ADR 0109 amendment).
 Do NOT call this to update an **existing** row — besides wiping any
 field you don't pass explicitly, it silently drops
 `has_runtime_class_methods`, discarding every runtime class method unless the
-caller remembers a follow-up `seed_runtime_class_methods/2`. Use
+caller remembers to seed the runtime funs again. Use
 `merge_identity/5` for updating an existing row instead; it never touches
 the gate.
 """.
@@ -634,14 +634,9 @@ publish_update(Name, #{method_records := Records, runtime_funs := Funs} = Facts)
                 true -> beamtalk_class_shadow_flags:set(runtime_fun, Name, self());
                 false -> ok
             end,
-            %% Re-read: the funs and records above took time, and the row is the
-            %% single store, so build on what is there now.
-            Base =
-                case row(Name) of
-                    {ok, Current} -> Current;
-                    not_found -> Existing
-                end,
-            insert_row(Base#class_metadata{
+            %% The class process is the row's only writer, so `Existing` is
+            %% still current; building on it keeps the missing-row no-op above.
+            insert_row(Existing#class_metadata{
                 selectors = maps:get(selectors, Facts),
                 has_runtime_class_methods = HasFuns,
                 instance_methods = maps:get(instance_methods, Facts),
@@ -738,7 +733,7 @@ Per-field update of `module`, `selectors`, `superclass`, and
 `is_abstract` via `ets:update_element/3`; unlike `insert/5` it never touches
 `has_runtime_class_methods`, so a caller that reloads a class's identity
 cannot accidentally wipe its runtime class methods by forgetting a follow-up
-`seed_runtime_class_methods/2` call. A caller that genuinely needs to drop the
+seeding call. A caller that genuinely needs to drop the
 gate (e.g. because it just purged the funs table via
 `delete_class_method_funs/1`) must say so explicitly via
 `reset_runtime_class_methods/1` — the two are never an implicit side effect of

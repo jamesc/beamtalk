@@ -9,8 +9,8 @@ Pins what `beamtalk_object_class` publishes about a class: the
 `beamtalk_class_metadata` writes (`put_reflection`, `put_flags`,
 `put_method_records`, `put_class_doc`, and since BT-5938 the single whole-row
 `publish_update`, which the hot patch now uses instead of the four per-field
-writers, so the traces assert those four are no longer called) and the hot-patch notification to the
-compiler server, in call order.
+writers, so the traces assert those four are no longer called) and the
+hot-patch notification to the compiler server, in call order.
 
 Captured for a value class, an actor class, and a class with class methods and
 return types, at registration, after a hot reload (`update_class/2`) and after a
