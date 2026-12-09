@@ -570,7 +570,7 @@ impl CoreErlangGenerator {
             self.begin_fold_plan(body, kind, handler, fold_threads_self(label), guard_discard)?;
         // Add is_list guard for non-list collection types.
         let list_var = self.fresh_temp_var("temp");
-        let recv_code = self.expression_doc(receiver)?;
+        let recv_code = self.lower_expression(receiver)?.into_doc();
         let safe_list_var = self.fresh_temp_var("temp");
         let lambda_var = self.fresh_temp_var("temp");
         let item_param = body.parameters.first().map_or("_", |p| p.name.as_str());
