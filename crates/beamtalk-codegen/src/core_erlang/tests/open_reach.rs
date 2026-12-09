@@ -113,6 +113,44 @@ fn the_exception_construct_open_is_reached_by_user_source_on_its_way_to_a_reject
     );
 }
 
+/// BT-5914: the legacy Tier 2 `fun` builder (`generate_block_stateful_fun`) is
+/// reached by validated source. A `match:` whose arms assign a captured local,
+/// inside a loop of an actor method, lowers each arm as a stateful `fun`
+/// (`StateAcc` in, `{Result, StateAcc}` out). The validator accepts it (an arm is
+/// not a stored block), and no `stdlib`, `BUnit`, example or REPL corpus case
+/// holds it, so a corpus-wide zero-hit run does not prove the builder dead.
+/// Delete Tier 2 only after this shape lowers in place; until then this row
+/// fails the day the builder stops being reached, so the note below cannot go
+/// stale. The shapes that are NOT reached (the prescan promotion of
+/// `v := [writing block]` and the merged builder) are rejected by ADR 0133
+/// (`Escape::Stored`, the `adr0132stored_value_*.bt.rejected` fixtures).
+#[test]
+fn the_tier2_stateful_fun_is_reached_by_a_writing_match_arm_in_a_loop() {
+    let src = "Actor subclass: Tier2ReachProbe\n  state: x = 0\n\n  run: _items =>\n    count := 0\n    1 to: 3 do: [:i |\n      count := count + 1\n      i match: [1 -> [count := count + 1]; _ -> [count := count + 2]]\n    ]\n    count\n";
+    let (module, parse_diagnostics) = parse(lex_with_eof(src));
+    assert!(parse_diagnostics.is_empty(), "{parse_diagnostics:?}");
+    let analysis = analyse_full(&module, AnalysisContext::default());
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == beamtalk_core::source_analysis::Severity::Error),
+        "the validator must accept the shape: {:?}",
+        analysis.diagnostics
+    );
+    let (hits, result) = compile(src);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        hits.contains("tier2_stateful_fun"),
+        "the legacy Tier 2 builder is no longer reached by this shape ({hits:?}): \
+         if match arms lower in place now, Tier 2 can be deleted (BT-5914)"
+    );
+    assert!(
+        !hits.contains("tier2_merged_fun") && !hits.contains("prescan_tier2_promotion"),
+        "these were proven unreachable by the validator: {hits:?}"
+    );
+}
+
 /// BT-5041: a class method has no `*_open` lowering for a conditional or an
 /// `on:do:`/`ensure:` that rebinds an outer local; the local-threading producer
 /// takes them first, and `generate_class_method_non_last_expr` reports an internal

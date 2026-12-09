@@ -28,6 +28,7 @@
 //! | `escaping_block_assignment`  | ADR 0133 escaping-block assignment |
 //! | `lint_verdict_parity`        | CLI/MCP lint verdict parity (BT-4585) |
 //! | `lint_verdict_erl`           | `.erl` lint counted on both lint surfaces (BT-4585) |
+//! | `stdlib_shadow`              | stdlib-name shadowing reported by lint too (BT-5911) |
 //!
 //! Each fixture is checked four ways. A minimum diagnostic count is
 //! locked in **per surface** so legitimate-but-bounded divergences (e.g.
@@ -233,6 +234,20 @@ fn corpus_cases() -> Vec<CorpusCase> {
             },
             unreadable_files: &[],
             why: "Sealed-subclass errors must surface on every diagnostic surface",
+        },
+        CorpusCase {
+            name: "stdlib_shadow",
+            lsp_target: "src/json.bt",
+            lint_target: "",
+            expected: ExpectedCounts {
+                cli_lint: 1,
+                mcp_lint: 1,
+                mcp_summary: 1,
+                lsp: 1,
+            },
+            unreadable_files: &[],
+            why: "BT-5911: stdlib-name shadowing is a pre-check of the one finalizer, so lint \
+                  reports it like build and the LSP",
         },
         CorpusCase {
             name: "stdlib_mode",

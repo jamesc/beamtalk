@@ -10,12 +10,12 @@
 //! `(class, superclass)` list for the response. Those steps live here so a
 //! change to one (a new ambient input, a new validator) reaches every handler.
 //!
-//! Deliberately **not** shared: `check_stdlib_name_shadowing`. It is a
-//! whole-file check run by `handle_compile` only, because a name that shadows a
-//! stdlib class is introduced by the file that *declares* the class. A
-//! `compile_method` patch never declares a new class, and the original
-//! declaration was already checked when the class was first compiled, so
-//! repeating the check there would re-warn on every method edit.
+//! The stdlib-shadowing check is whole-file only (`AmbientContext::stdlib_shadowing`,
+//! set by `handle_compile`): a name that shadows a stdlib class is introduced by
+//! the file that *declares* the class. A `compile_method` patch never declares a
+//! new class, and the original declaration was already checked when the class
+//! was first compiled, so repeating the check there would re-warn on every
+//! method edit.
 
 use std::collections::HashMap;
 
@@ -41,40 +41,52 @@ pub(super) struct AmbientContext<'a> {
     pub(super) scope: &'a RequestScope,
     /// Whether the module belongs to the stdlib (`@primitive` is allowed).
     pub(super) stdlib_mode: bool,
+    /// Whole-file compiles of user code warn when a class or protocol name
+    /// shadows the stdlib's.
+    pub(super) stdlib_shadowing: bool,
+    /// Errors the caller computed from the module (package class names),
+    /// finalized with the rest so `@expect` and the `[diagnostics]` table
+    /// apply to them.
+    pub(super) extra: Vec<Diagnostic>,
 }
 
-/// Run semantic analysis on `module` and append `@primitive` validation
-/// diagnostics. Returns every diagnostic plus the full [`AnalysisResult`], which
-/// callers hand to codegen via `CodegenOptions::with_analysis`.
+/// Run semantic analysis on `module` and finalize its diagnostics, with
+/// `@primitive` validation among the pre-checks so `@expect` and the
+/// `[diagnostics]` table apply to it like every other diagnostic. Returns
+/// every diagnostic plus the full [`AnalysisResult`], which callers hand to
+/// codegen via `CodegenOptions::with_analysis`.
 pub(super) fn analyse_module(
     module: &Module,
     parse_diagnostics: Vec<Diagnostic>,
     ctx: AmbientContext<'_>,
 ) -> (Vec<Diagnostic>, AnalysisResult) {
-    let (mut diagnostics, analysis) =
-        beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
-            module,
-            parse_diagnostics,
-            ctx.known_vars,
-            ctx.class_hierarchy,
-            ctx.protocols,
-            ctx.protocol_defs,
-            ctx.aliases,
-            ctx.scope.diagnostics_table(),
-            ctx.scope.analysis_project(),
-        );
     let options = beamtalk_core::CompilerOptions {
         stdlib_mode: ctx.stdlib_mode,
         allow_primitives: false,
         suppress_warnings: false,
         ..Default::default()
     };
-    diagnostics.extend(
-        beamtalk_core::semantic_analysis::primitive_validator::validate_primitives(
-            module, &options,
-        ),
+    let mut extra = beamtalk_core::semantic_analysis::primitive_validator::validate_primitives(
+        module, &options,
     );
-    (diagnostics, analysis)
+    extra.extend(ctx.extra);
+    beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
+        module,
+        parse_diagnostics,
+        ctx.known_vars,
+        ctx.class_hierarchy,
+        ctx.protocols,
+        ctx.protocol_defs,
+        ctx.aliases,
+        ctx.scope.diagnostics_table(),
+        ctx.scope.analysis_project(),
+        &options,
+        beamtalk_core::compilation::diagnostics_policy::PreChecks {
+            stdlib_shadowing: ctx.stdlib_shadowing,
+            extra,
+            ..Default::default()
+        },
+    )
 }
 
 /// `(class_module_index, class_superclass_index)` wire maps.

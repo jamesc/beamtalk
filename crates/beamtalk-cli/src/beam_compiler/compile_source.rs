@@ -403,46 +403,45 @@ pub(crate) fn analyse_source_with_bindings(
             &ctx.hierarchy.pre_loaded_classes,
             &module,
         );
-    let diag_ctx =
-        beamtalk_language_service::queries::diagnostic_provider::ProjectDiagnosticContext {
-            options: options.clone(),
-            cross_file_classes,
-            pre_loaded_protocols: ctx.hierarchy.pre_loaded_protocols.clone(),
-            pre_loaded_protocol_defs: ctx.hierarchy.pre_loaded_protocol_defs.clone(),
-            pre_loaded_protocol_sources: ctx.hierarchy.pre_loaded_protocol_sources.clone(),
-            // Cross-file/package type aliases from Pass 1 — see
-            // `ClassHierarchyContext::pre_loaded_aliases`'s doc. `analyse_full`
-            // filters out any name the current module redeclares itself, so no
-            // "current file's own aliases" pre-filter is needed here (mirrors
-            // `pre_loaded_protocols` immediately above).
-            pre_loaded_aliases: ctx.hierarchy.pre_loaded_aliases.clone(),
-            native_type_registry: ctx.native_type_registry.clone(),
-            dep_registry: ctx.dep_registry,
-            strict_deps: ctx.strict_deps,
-            // ADR 0100 Rule 3: `compute_project_diagnostics`
-            // applies this table itself (after `@expect` suppression, before
-            // returning) — the single shared pipeline both the CLI and the LSP
-            // call, so severity can never drift between the two surfaces.
-            diagnostics_overrides: ctx.diagnostics_overrides.clone(),
-            // This compile pipeline never reaches a `stubs/`
-            // file — `find_source_files`/`collect_lint_files` exclude
-            // `stubs/` from the walk that feeds it, and `declare native:`
-            // stub declarations are parsed separately by
-            // `load_project_stub_registry`, never through here.
-            is_stub_file: false,
-            // File basename (without extension), so the shared
-            // pipeline can validate it agrees with the class declared here —
-            // see `ProjectDiagnosticContext::source_file_stem`'s doc.
-            source_file_stem: source_path
-                .file_stem()
-                .map(std::string::ToString::to_string),
-        };
+    let diag_ctx = beamtalk_core::compilation::project_diagnostics::ProjectDiagnosticContext {
+        options: options.clone(),
+        cross_file_classes,
+        pre_loaded_protocols: ctx.hierarchy.pre_loaded_protocols.clone(),
+        pre_loaded_protocol_defs: ctx.hierarchy.pre_loaded_protocol_defs.clone(),
+        pre_loaded_protocol_sources: ctx.hierarchy.pre_loaded_protocol_sources.clone(),
+        // Cross-file/package type aliases from Pass 1 — see
+        // `ClassHierarchyContext::pre_loaded_aliases`'s doc. `analyse_full`
+        // filters out any name the current module redeclares itself, so no
+        // "current file's own aliases" pre-filter is needed here (mirrors
+        // `pre_loaded_protocols` immediately above).
+        pre_loaded_aliases: ctx.hierarchy.pre_loaded_aliases.clone(),
+        native_type_registry: ctx.native_type_registry.clone(),
+        dep_registry: ctx.dep_registry,
+        strict_deps: ctx.strict_deps,
+        // ADR 0100 Rule 3: `compute_project_diagnostics`
+        // applies this table itself (after `@expect` suppression, before
+        // returning) — the single shared pipeline both the CLI and the LSP
+        // call, so severity can never drift between the two surfaces.
+        diagnostics_overrides: ctx.diagnostics_overrides.clone(),
+        // This compile pipeline never reaches a `stubs/`
+        // file — `find_source_files`/`collect_lint_files` exclude
+        // `stubs/` from the walk that feeds it, and `declare native:`
+        // stub declarations are parsed separately by
+        // `load_project_stub_registry`, never through here.
+        is_stub_file: false,
+        // File basename (without extension), so the shared
+        // pipeline can validate it agrees with the class declared here —
+        // see `ProjectDiagnosticContext::source_file_stem`'s doc.
+        source_file_stem: source_path
+            .file_stem()
+            .map(std::string::ToString::to_string),
+    };
     // Capture the `AnalysisResult` this pipeline's `analyse_full`
     // call already produced, so it can be handed to codegen below instead of
     // codegen re-deriving the class hierarchy, semantic facts, and inferred
     // method return types from scratch (a second full type-checking pass).
     let (new_diagnostics, analysis_result) =
-        beamtalk_language_service::queries::diagnostic_provider::compute_project_diagnostics_with_analysis(
+        beamtalk_core::compilation::project_diagnostics::compute_project_diagnostics_with_analysis(
             &module,
             &source,
             diagnostics,
