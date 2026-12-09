@@ -3,7 +3,7 @@
 ## Status
 Proposed
 
-This ADR does not decide the two questions the issue marks as the owner's: whether removing the per-class process is wanted at all, and whether a class object's identity may change. It lays out what the code says about each, and recommends a staging in which the first two stages are worth doing whichever way those are decided. See [Questions for the owner](#questions-for-the-owner).
+This ADR does not decide the two questions the issue marks as the owner's: whether removing the per-class process is wanted at all, and whether a class object's identity may change. Review found a third that is also the owner's: who owns the resources a class-side constructor creates (see [§3](#3-how-new-new-and-spawn-run-in-the-caller)). The ADR lays out what the code says about each. Everything under Decision is a proposal; every outcome that depends on an owner answer is marked **(owner)** or described as conditional. See [Questions for the owner](#questions-for-the-owner).
 
 ## Context
 
@@ -53,12 +53,13 @@ ADR 0153 §5 gives three reasons for the process-bound selectors. Reading the co
 
 | Selectors | ADR 0153 §5 reason | What the code shows |
 |---|---|---|
-| `new`, `new:`, `startLink`, `startLink:` | "`basicNew` reads the class name and module from the class process's dictionary" | The compiled `basicNew` / `basicNewWith` bodies pass a closure-captured class name and module to `class_self_new` (`intrinsic_bodies.rs:405-446`). The pdict is read only on a class's send to itself and in `generic_field_defaults` (`beamtalk_class_instantiation.erl:530`), which falls back to the row. What actually keeps `new` off the caller is `call_new` (`beamtalk_object_class.erl:1468-1539`): `constructor_shadowed`, `has_class_new_in_chain` (a superclass walk by `gen_server:call`, with a `SuperPid =:= self()` guard at 1745), `inherits_user_class_new` and the `is_constructible` cache. The caller already builds directly in the common case (`lookup_direct_constructor`, `beamtalk_class_dispatch.erl:214-247`). `startLink` has no dedicated clause: the selector is on the list so the class-side body runs in the class process, and for a `Supervisor` that process is `supervisor:start_link`'s parent (`stdlib/src/supervisor.bt:124`; the link-parent reading is *inferred* from the comment at `beamtalk_supervisor.erl:2215-2220`) |
+| `new`, `new:` | "`basicNew` / `basicNewWith` read the class name and module from the class process's dictionary" | **That reason is out of date; a different one is real.** The compiled `basicNew` / `basicNewWith` bodies pass a closure-captured class name and module to `class_self_new` (`intrinsic_bodies.rs:405-446`). The pdict is read only on a class's send to itself and in `generic_field_defaults` (`beamtalk_class_instantiation.erl:530`), which falls back to the row. What keeps `new` off the caller today is `call_new` (`beamtalk_object_class.erl:1468-1539`): `constructor_shadowed`, `has_class_new_in_chain` (a superclass walk by `gen_server:call`, with a `SuperPid =:= self()` guard at 1745), `inherits_user_class_new` and the `is_constructible` cache. All of these can be answered from the row. **The real reason is resource ownership:** a user-written `class new` or `new:` that creates something tied to the calling process (`ets new:`, `spawn_link`, `gen_udp open:`, a link or monitor) must make it in a process that outlives the caller. The class process is that owner, and `AtomicCounter new:` depends on it (`docs/beamtalk-language-features.md:1460-1465`, ADR 0142's BT-4464 amendment, ADR 0153:147). The `class-method-process-resource` lint deliberately does not inspect process-bound selectors. The caller already builds directly where the body is a plain FFI forward outside the curated table (`lookup_direct_constructor`, `beamtalk_class_dispatch.erl:214-247`) |
+| `startLink`, `startLink:` | "same" | **These are not class selectors.** No stdlib `.bt` file defines a class-side `startLink`. `startLink:` appears only as an FFI call, `(Erlang beamtalk_supervisor) startLink: self`, inside `supervise` (`stdlib/src/supervisor.bt:124`, `stdlib/src/dynamic_supervisor.bt:69`), and `supervise` already starts in the caller (ADR 0135 §1, `beamtalk_class_dispatch.erl:146-161`). The entry on the list keeps a user-defined class-side `startLink` in the class process |
 | `spawn`, `spawnWith:` | "dedicated clauses" | True: `beamtalk_class_dispatch.erl:248-255` calls `gen_server:call(P, {spawn, Args})`, handled at `beamtalk_object_class.erl:995`. But `do_handle_spawn` (`beamtalk_class_instantiation.erl:117-185`) needs only the name, module and `is_abstract`, all in the row. `safe_spawn` is unlinked by default (`beamtalk_actor.erl:~505-540`), so no link to the class process is created. Supervisor and DynamicSupervisor classes already start in the caller (`beamtalk_class_dispatch.erl:151-161`) |
 | `supervise`, `spawnAs:`, `spawnWith:as:` | already started in the caller (ADR 0135 §1; `beamtalk_class_dispatch.erl:146-153`) | Nothing to change: they are on the list but do not run in the class process |
 | `runAll`, `runAll:`, `run:`, `run:method:` | "need the gen_server's `noreply`" | `beamtalk_test_case:spawn_test_execution/6` (`runtime/apps/beamtalk_stdlib/src/beamtalk_test_case.erl:1446`) already spawns a fresh process and answers the original caller with `gen_server:reply`. The run itself is not in the class process. Only the reply plumbing is |
 
-So the issue's suspicion that the reasons "look incidental" is correct for `new`, `new:`, `spawn` and the `TestCase` selectors. The real blockers are narrower, and listed in [§3](#3-how-new-new-and-spawn-run-in-the-caller).
+So the issue's suspicion that the reasons "look incidental" is correct for `spawn`, `spawnWith:` and the `TestCase` selectors, and for the bookkeeping behind `new`. It is **not** correct for `new` and `new:` as a whole: they keep a real reason, resource ownership, that the issue and ADR 0153 §5 do not name. The blockers are listed in [§3](#3-how-new-new-and-spawn-run-in-the-caller).
 
 ### Constraints
 
@@ -75,28 +76,36 @@ This section is the **proposal**. Status is Proposed; items marked **(owner)** w
 
 Answer to the first question: **yes**, with three additions to the row so that nothing is read from `#class_state{}`:
 
-- `shadowed_class_methods` moves into the per-method record table (a `shadowed` field on the record of the runtime fun that replaced it), because it is keyed by selector and must change atomically with that record.
+- `shadowed_class_methods` is deleted with `put_class_method`. It is written only by `call_put_class_method` (`beamtalk_object_class.erl:1342`), which has no production caller *(inferred from grep)*, so in production the stash is always empty. If the implementing issue finds a production writer, the stash becomes a field on the per-method record of the runtime fun that replaced the selector, because it is keyed by selector and must change atomically with that record.
 - `is_constructible` moves into `beamtalk_class_derived_cache` under a `{constructible, Class}` key, or is computed at publish time. It is a function of the module and the superclass chain, and both are already published.
 - The process-dictionary mirror is deleted. Self-call guards that read it fall away with stage (iii). Until then they read the row.
 
-Per-method records and runtime funs cannot ride in the same insert (BT-5908 orders them around it: new entries before the row, stale entries after). That ordering is the one exception to "one insert", and it stays. The row carries a monotonically increasing `version` so that a reader that needs a consistent view of row plus records can detect a torn one by re-reading.
+Per-method records and runtime funs cannot ride in the same insert (BT-5908 orders them around it: new entries before the row, stale entries after). That ordering is the one exception to "one insert", and it stays. No reader today needs a version to detect a torn row-plus-records view, so this ADR does not add one. If stage (ii) finds one, it adds a version then.
 
-### 2. Writers are serialised by a per-class lock, not by a process **(owner: only if the process is removed)**
+### 2. Writers are serialised by a per-class lock or a registrar, not by a process **(owner: only if the process is removed)**
 
-If the process stays (Option B below), nothing changes: its mailbox is the lock. If it goes (Option C), writers need a lock, and the codebase already has one:
+If the process stays (Option B below), nothing changes: its mailbox is the lock. If it goes (Option C), writers need something else. The existing pieces, and what the code says about using them:
 
-- `beamtalk_fifo_lock:with_lock/2`, a node-local FIFO mutex, used today by supervisor starts and `remove_module_less_class` (`beamtalk_class_registry.erl:~1293`). The code base moved off `global:set_lock` (`beamtalk_fifo_lock.erl:12`).
-- The workspace class edit lock (`beamtalk_workspace_class_lock`, FIFO, re-entrant, ordered keys) is a **workspace** feature, reached through `beamtalk_workspace_callback:with_class_edit_lock`. With no workspace registered, `Fun()` just runs. It orders edits by people and tools. It was never the runtime's writer lock, and should stay a layer above it.
+- `beamtalk_fifo_lock:with_lock/3` is a node-local FIFO mutex (`with_lock(Key, TimeoutMs, Fun)`, `beamtalk_fifo_lock.erl:101`) with a bounded wait, used today by supervisor starts and `remove_module_less_class`. It is **not re-entrant** (a nested take of one key raises `{recursive_lock, Key}`), so a write path that calls another write path under the same key needs an explicit "already held" form. The codebase moved off `global:set_lock` (`beamtalk_fifo_lock.erl:12`).
+- The workspace class edit lock (`beamtalk_workspace_class_lock`: FIFO, re-entrant, ordered keys) is a **workspace** feature, reached through `beamtalk_workspace_callback:with_class_edit_lock`. With no workspace registered, `Fun()` just runs. It orders edits by people and tools. It was never the runtime's writer lock, and stays a layer above it.
+- **`on_load` registration deliberately takes no lock (BT-5850, `beamtalk_class_builder.erl:161-170`).** The workspace loader already holds the class's lock when it loads, so taking it again deadlocks, and "a lock taken from an arbitrary loading process risks deadlock against an edit that is itself waiting on that load". A second hazard follows from the same fact: a lock holder that calls into the module while its `on_load` is still running blocks on the code server, while the `on_load` waits for the lock. `ensure_is_constructible` recomputes from the module, so it is such a caller. **Any design for Option C must keep `on_load` lock-free.** That is a requirement, not a detail: a per-class `with_lock` around `on_load` is not an option.
+- Shadow-flag writes already take a per-tag FIFO lock (`beamtalk_class_shadow_flags.erl:461,473`). If the class writer lock is added, the order is fixed as *class lock outside, shadow-flag tag lock inside*, and stated in the module docs.
 
 The writer set is small and known: `on_load` registration, `ClassBuilder` registration (`beamtalk_class_builder.erl:258-269`, today decided by the registered-name race `{already_started, _}`), `update_class` (`beamtalk_class_builder.erl:267`, `beamtalk_bootstrap_stub.erl:73`), `remove_class_method` (`beamtalk_class_refactor.erl:221`), `rename` (`beamtalk_class_refactor.erl:1085`), `set_doc`, `set_method_doc`. `put_method` and `put_class_method` have no production caller outside the module *(inferred from grep)*, so they can become test helpers or go.
 
-Table ownership is not a new problem: the metadata tables already have an heir owned by the app master (`beamtalk_class_metadata.erl:40-46`), so rows outlive any class process today and would outlive none. Registration needs `ets:insert_new` (claim) before `publish/3` (fill), so that two simultaneous loads of one class cannot both think they are first. Every read-modify-write (`call_put_method`, `call_put_class_method`, `do_remove_class_method`, `set_method_doc` rebuild all records from a snapshot of state) must run under the class's lock and re-read the row inside it.
+Table ownership is not a new problem: the metadata tables already have an heir owned by the app master (`beamtalk_class_metadata.erl:40-46`), so rows outlive any class process today and would outlive none.
 
-A registrar `gen_server` (one process for all classes, or one per package) is the alternative to a lock. It is simpler to reason about and puts the whole write path back behind a mailbox. It costs one hop per write and nothing per read. I recommend the per-class `beamtalk_fifo_lock`, because class writes are rare and the lock exists, but either is correct.
+**Registration without a half-written row.** The first idea, `ets:insert_new` of the row to claim the key and then `publish/3` to fill it, would let readers see a partly filled row between the two steps. That undoes the atomicity BT-5908 added. The claim therefore uses its own key or table (`ets:insert_new` on a claims table keyed by class name), and the row is written once, whole, after the claim is held. Duplicate or racing registrations lose at the claim.
+
+**Read-modify-write.** Every read-modify-write (`call_put_method`, `call_put_class_method`, `do_remove_class_method`, `set_method_doc` rebuild all records from a snapshot of state) must run under the writer and re-read the row inside it.
+
+**A registrar instead of a lock.** A registrar `gen_server` (one process for all classes, or one per package) is the alternative. It is simpler to reason about, it is naturally outside `on_load` (a loader casts to it or does an `insert_new` claim), and it needs no lock-order rule. It costs one hop per write and nothing per read. It puts the whole write path back behind a mailbox, which is the thing Option C removes per class. Both are correct. **(owner)** which one; I lean to the registrar because of the `on_load` and lock-order findings above.
 
 ### 3. How `new`, `new:` and `spawn` run in the caller
 
-Answer to the third and fourth questions. From the row alone, a caller needs:
+Answer to the third and fourth questions. They split into things the row can answer and one thing it cannot.
+
+**What the row can answer.** For `spawn`, `spawnWith:`, the abstract check and the `TestCase` run selectors, a caller needs only:
 
 | Need | Source |
 |---|---|
@@ -105,19 +114,29 @@ Answer to the third and fourth questions. From the row alone, a caller needs:
 | `constructor_shadowed`, `inherits_user_class_new` | row facts (`constructor`, `constant`, `caller_safe` fields BT-5908 added) |
 | `has_class_new_in_chain` | one resolver call ([§6](#6-one-resolver)) instead of a `gen_server` walk |
 | `is_constructible` | derived cache or publish-time, per [§1](#1-the-row-is-the-only-store-it-is-written-by-one-whole-row-insert-built-from-classinfo) |
-| `spawn` | `beamtalk_class_instantiation:do_handle_spawn/…`, called directly |
+| `spawn` | `beamtalk_class_instantiation:handle_spawn/4`, called directly. The spawned actor is unlinked by default, so no link to the class process is lost |
 | `TestCase` `runAll` etc. | `spawn_test_execution/6` with the caller as the reply target; the `noreply` disappears |
 
-The process-bound list in `class_info.rs:489-503` (13 selectors) would shrink to the selectors that really need a particular process. *(ADR 0153 cites lines 507-539, which no longer match.)* The candidates that stay are `startLink` and `startLink:` for `Supervisor` and `DynamicSupervisor` classes, until it is decided who the link parent should be. Today the class process is the parent. A caller-run `startLink` makes the *caller* the parent. For a supervisor started from a short-lived REPL evaluation process, that is a behaviour change. It is a bug-in-waiting, not an incidental detail, and it is why `startLink` is the last selector to move.
+These are safe to move: the result is identical for the user, only the process that executes it changes.
 
-Blockers found, to be dealt with in stage (i):
+**What the row cannot answer: who owns what a constructor creates.** A class-side `new` or `new:` written by a user can create a resource tied to the process that runs it: an ETS table, a linked process, a port, a monitor, a timer. Today the class process runs such a constructor, so the resource belongs to the class and lives as long as it does (`AtomicCounter new: #x` creates a table that stays after the REPL evaluation that asked for it ends). Run in the caller, the resource dies with the caller. The documented rule keeps these constructors in the class process on purpose (`docs/beamtalk-language-features.md:1460-1465`; ADR 0142 BT-4464 amendment; ADR 0153:147), and the `class-method-process-resource` lint does not inspect process-bound selectors (language features, v1 limits). So moving `new` and `new:` wholesale into the caller is **not** a bookkeeping change. It is a change to a documented language rule, and it changes the compile error shown for blocks passed to `new:` (language features, line 3912). That is the owner's decision, not this ADR's.
+
+Options for the owner, if the class process goes (stage iii), because stage (iii) removes the long-lived owner altogether:
+
+1. Keep `new` and `new:` on the process-bound list and keep one owning process, either per class that declares a resource-creating constructor (the hybrid, [Alternative G](#g-hybrid-keep-a-process-only-where-a-constructor-owns-resources)) or one shared "resource owner" process for all classes.
+2. Move them to the caller and extend the lint to cover `new` / `new:`, so a resource-creating constructor is a compile-time warning that points at an `Actor`, as for every other class method. `AtomicCounter` would be reworked to hold its table in an actor.
+3. Keep them as they are and never do stage (iii).
+
+Other blockers, to be dealt with in the stage that moves the selector:
 
 - `beamtalk_dispatch_caller_pid` is set only in the class process.
 - `instantiation_call_timeout` and the 5-minute test timeout are `gen_server:call` timeouts. An in-caller run has no bound unless the caller adds one.
 - `ClassSelf.pid` still identifies the class to static call keys, the pg group `beamtalk_classes` and `class_name_for_pid`. These move under [§5](#5-class-object-identity), not under this stage.
 
+The process-bound list in `class_info.rs:489-503` has 13 selectors: `new`, `new:`, `startLink`, `startLink:`, `spawn`, `spawnWith:`, `supervise`, `spawnAs:`, `spawnWith:as:`, `runAll`, `runAll:`, `run:`, `run:method:`. *(ADR 0153 cites lines 507-539, which no longer match.)* Of these, `supervise`, `spawnAs:` and `spawnWith:as:` already start in the caller and are on the list only to keep their routing; `spawn`, `spawnWith:` and the four `TestCase` selectors can leave the list under this ADR's proposal without touching the resource-ownership rule; `new`, `new:`, `startLink`, `startLink:` stay until the owner answers the question above.
+
 ```beamtalk
-// Unchanged for users:
+// Unchanged for users in every option:
 c := Counter spawn.            // => a Counter
 SampleTestCase runAll.         // => a TestResult
 Shape new.                     // => Error: Shape is abstract (instantiation_error), same as today
@@ -129,13 +148,13 @@ The issue proposes (i) `new`/`spawn` in the caller, (ii) delete `#class_state{}`
 
 | Stage | Lands | Independent? | Safety net (existing unless marked new) |
 |---|---|---|---|
-| (i) `new`, `new:`, `spawn`, `spawnWith:`, `TestCase` runs in the caller; shrink `PROCESS_BOUND_CLASS_SELECTORS` | removes the abstract/constructible/chain calls into the process; fixes the ADR 0153 §5 table | yes | `stdlib/test/*` BUnit suites, `just test-stdlib`, `beamtalk_class_instantiation` EUnit, ADR 0142 in-caller tests; **new**: a test that every selector removed from the list is also callable from a process that is not the class process, with the class process suspended (`sys:suspend`), proving the call never reaches it |
+| (i) `spawn`, `spawnWith:` and the `TestCase` run selectors in the caller; shrink `PROCESS_BOUND_CLASS_SELECTORS` by those six; answer the abstract, constructible and chain checks of `new` from the row. **`new` / `new:` stay process-bound** | removes calls into the process from the paths that do not own resources; fixes the ADR 0153 §5 table | yes, and invisible to users | `stdlib/test/*` BUnit suites, `just test-stdlib`, `beamtalk_class_instantiation` EUnit, ADR 0142 in-caller tests; **new**: a test that every selector removed from the list is also callable with the class process suspended (`sys:suspend`), proving the call never reaches it; and a `dispatch-overhead` row for a class-side `gen_server:call`, which the harness does not have today |
 | (ii) read-only clauses answered from the row; `#class_state{}` reads deleted; `shadowed_class_methods` and `is_constructible` moved; pdict mirror deleted | process is a writer only | yes, after (i) | `beamtalk_class_metadata_tests`, `beamtalk_object_class_tests`, `beamtalk_class_publish_pin_tests` (its fixtures are pinned to the write order), `beamtalk_hot_reload_tests`; **new**: a property test that, for every class in the stdlib, each of the 20 read clauses returns the same value from the row as from `#class_state{}`, run before the clauses are deleted |
-| (iii) drop the per-class process: registrar or lock for writers, `on_load` writes the row, delete recovery, monitor, pid table, owner-stamping, 17 guards | the large deletion | needs the owner's decisions on identity ([§5](#5-class-object-identity)) and on whether to do it at all | all of the above plus `just test-repl-protocol`, `just test-corpus`, the distribution suites (`beamtalk_dist_*`), **new**: a concurrent-writers test (N processes republishing, adding and removing methods on one class, readers asserting whole-row consistency, as BT-5908 did for `publish/3`) |
+| (iii) drop the per-class process: registrar or lock for writers, `on_load` writes the row (lock-free, [§2](#2-writers-are-serialised-by-a-per-class-lock-or-a-registrar-not-by-a-process-owner-only-if-the-process-is-removed)), delete recovery, monitor, pid table, owner-stamping, session-context mirroring (`beamtalk_class_session`), the 17 guards | the large deletion | needs the owner's decisions on identity ([§5](#5-class-object-identity)), on resource ownership ([§3](#3-how-new-new-and-spawn-run-in-the-caller)) and on whether to do it at all | all of the above plus `just test-repl-protocol`, `just test-corpus`, the distribution suites (`beamtalk_dist_*`), **new**: a concurrent-writers test (N processes republishing, adding and removing methods on one class, readers asserting whole-row consistency, as BT-5908 did for `publish/3`) |
 | (iv) class objects get their own tuple tag | removes the `" class"`-suffix read on every send | needs (iii)'s identity | codegen conformance fixture (`util.rs:89,521`) |
 | (v) one resolver; cache collapse | see [§6](#6-one-resolver) and [§7](#7-caches) | mostly independent of (iii) | dispatch-overhead and derived-cache benchmarks, below |
 
-Stages (i) and (ii) shrink the process to a writer and leave class identity alone, so they carry no wire or identity risk. They are worth doing even if the owner decides to keep the process, because they delete code that exists only to route around it.
+Stages (i) and (ii), *as scoped above*, shrink the process to a writer and its resource-owning constructors, and leave class identity and the constructor rule alone, so they carry no wire, identity or language-rule risk. They are worth doing even if the owner decides to keep the process, because they delete code that exists only to route around it.
 
 ### 5. Class object identity
 
@@ -149,22 +168,25 @@ Answer to the fifth question. This is the decision most likely to need the owner
 
 | Identity | Shape | Receiver kind | Rename | Held reference after reload |
 |---|---|---|---|---|
-| **P. pid (today)** | `{beamtalk_object, 'Foo class', Mod, Pid}` | atom suffix | pid survives rename, tag does not | stale pid, lazy recovery |
+| **P. pid (today)** | `{beamtalk_object, 'Foo class', Mod, Pid}` | atom suffix | ordinary class: a **new pid** is installed and the old one stopped; ClassBuilder class: pid kept | reload of the same name keeps the pid; a crash restart leaves a stale pid with lazy recovery |
 | **N. name in the existing record** | `{beamtalk_object, 'Foo class', Mod, 'Foo'}` | atom suffix (unchanged) | held ref goes stale: tag atom changes | always valid by name |
+| **O. opaque id** | `{beamtalk_object, 'Foo class', Mod, ClassId}`, `ClassId` a ref or unique integer; name→id in the row | atom suffix, or an own tag as in T | id survives rename if the row keeps it | always valid; two same-named classes from different packages are distinguishable |
 | **T. own tuple tag** | `{'$beamtalk_class', 'Foo'}` and a metaclass counterpart | first tuple element | held ref goes stale on rename | always valid by name |
 
 Findings that constrain the choice *(read unless marked)*:
 
 - **Metaclass objects are named only through the pid.** `Foo class` is `#beamtalk_object{class = 'Metaclass', class_mod = beamtalk_metaclass_bt, pid = <Foo's pid>}`; `Foo class class` is the same tuple (ADR 0036). There is no name in the tuple. Any pid-free identity has to put the name in. That is a hard requirement for N and T.
-- **Equality and hash.** `Foo == Foo` is structural equality on the tuple, so a restarted class makes an old reference unequal to a fresh one *(inferred)*. A name-based identity fixes this. A `Dictionary` keyed by a class object is today pid-sensitive and not stable across restart or node.
-- **Rename.** `rename_class` keeps the pid and moves the dead incarnations (`rename_class_pids/2`, `beamtalk_class_registry.erl:968`). Under N or T a held reference to the old name goes stale. This is a **behaviour change** to specify, not an implementation detail.
+- **Equality and hash.** `Foo == Foo` is structural equality on the tuple. A **reload** of the same name keeps the pid (`beamtalk_class_refactor.erl:1063-1066`, update in place), so equality already holds across reload. Only a **crash restart** gives a new pid and makes an old reference unequal to a fresh one *(inferred)*. A name-based identity fixes the crash case, and the gain is that narrow. A `Dictionary` keyed by a class object is today pid-sensitive and not stable across restart or node.
+- **Rename.** For an ordinary (project) class, rename installs a **new pid** under the new name and stops the old one with `gen_server:stop(OldPid)` (`beamtalk_class_refactor.erl:1110-1117`), so a held reference to the old name is already dead today. Only ClassBuilder classes keep their pid (`rename_class_pids/2`, `beamtalk_class_registry.erl:968`). Under N or T a held reference to the old name goes stale for both kinds. So the change is real for ClassBuilder classes and nil for ordinary ones. It is still a behaviour to specify.
 - **Packages.** Class atoms are a flat namespace today (ADR 0031, ADR 0070): the registry has `{Package, ClassName}` rows only in the warning tables (`beamtalk_class_registry.erl:349,403`). Two same-named classes from different packages cannot coexist. A name-keyed identity makes that limit permanent unless the key becomes qualified. I did not find a collision test *(inferred)*.
 - **Static-call maps and the owner memo key on the pid** (`beamtalk_class_shadow_flags.erl:88-93,174-181`; `class_method_owner(ClassPid, …)`) and would need re-keying by name.
 - **Actors and classes share one record**, so changing the shape touches `is_actor`, `classify_receiver` and codegen's tuple emission.
 
-**Recommendation on the shape, if the owner allows identity to change: T over N.** N keeps the suffix check, which is the thing the issue wants gone, and adds a field that means "pid" for actors and "name" for classes in the same position. T removes the atom-suffix read from every send and makes `classify_receiver` a tuple-tag match. T is also the larger change (about 70 pid pattern sites and the codegen tuple emission). N can be a stepping stone to T, because it changes only the contents of the pid slot.
+**Recommendation on the shape, if the owner allows identity to change: T over N, with O considered.** O is the only candidate that handles rename and package collisions, at the cost of an id that carries no meaning on the wire (the wire still sends the name).
 
-**(owner)** whether any of P→N→T is acceptable, and what rename and package collisions should mean for a held reference.
+T over N: N keeps the suffix check, which is the thing the issue wants gone, and adds a field that means "pid" for actors and "name" for classes in the same position. T removes the atom-suffix read from every send and makes `classify_receiver` a tuple-tag match. T is also the larger change (about 70 pid pattern sites and the codegen tuple emission). N can be a stepping stone to T, because it changes only the contents of the pid slot.
+
+**(owner)** whether any of P→N→T or O is acceptable, and what rename and package collisions should mean for a held reference.
 
 ### 6. One resolver
 
@@ -205,7 +227,7 @@ Answer to the seventh question. There are three schemes *(read)*:
 
 | Write | Where | When |
 |---|---|---|
-| `erase` of a present key | `erase_if_present`, `beamtalk_class_shadow_flags.erl:491-495` | every class reload, class-side method write or class removal, for the class and each descendant |
+| `erase` of a present key | `erase_if_present` (`beamtalk_class_shadow_flags.erl:359`), reached from `clear/2` (`:489`) | every class reload, class-side method write or class removal, for the class and each descendant |
 | `put` onto an existing static-call map | `install_static_call_locked`, `:758-764` | every time a new static call target warms in a class that already has a map, so **also in steady state** |
 | `put` replacing the raw flag | `set/3`, `:326` | only if the value differs (a rebuilt class's pid) |
 | `put` of a new key | `:641`, `class_dispatch:2007` | no scan |
@@ -233,7 +255,7 @@ What this says:
 - **Making the cache cheaper is within reach.** The derived cache's `named_table` + `read_concurrency` combination costs 3x a plain table for a single-field read. A per-process, generation-tagged memo is 3-6 ns on a hit. That is the sound way to remove the *steady-state* replacing put (`install_static_call_locked`): hold warmed static targets in a per-process memo tagged with the generation, with the derived cache as the fallback, and keep the `persistent_term` key only for the write-once "this class is statically callable" fact. A cold process then pays an ETS read once per target instead of every process paying for a global scan each time a target warms.
 - **Not measured:** how often a steady-state warm happens in a real session, and so the real aggregate scan cost; and the reload-time erase cost under a large process count. Both need a workload, and are what the implementing issue for stage (v) should measure before deciding.
 
-Answer: **partly.** Schemes 1 and 2 are already one generation scheme. Scheme 3 can lose its steady-state replacements. It cannot join the generation scheme, and "no `persistent_term` value is ever replaced or erased" is not reachable, because reload and removal must erase a class's keys. The honest target is: *no replace on the warm path; erase only on reload and removal.*
+Answer to the seventh question: **partly.** Schemes 1 and 2 are already one generation scheme. Scheme 3 can lose its steady-state replacements. It cannot join the generation scheme, and "no `persistent_term` value is ever replaced or erased" is not reachable, because reload and removal must erase a class's keys. The honest target is: *no replace on the warm path; erase only on reload and removal.*
 
 ### 8. A class object's own tuple tag
 
@@ -273,10 +295,10 @@ The one place Beamtalk differs from Erlang is that a Beamtalk class is a first-c
 
 ## User Impact
 
-- **Newcomer.** No change. `Counter spawn` and `Foo new` read the same. The visible improvement is that `Foo == Foo` stays true across a class reload and a class held in a variable keeps working after it (today a restart makes it stale).
-- **Smalltalk developer.** Closer to Pharo's behaviour for held class references, achieved by name. The thing that changes is rename: a held reference to a renamed class goes stale under N and T (Pharo keeps it live). It should be raised in the rename documentation, or kept working by an alias entry in the row.
-- **Erlang/Elixir developer.** `observer` would stop showing one process per class. `sys:get_state` on a class process stops working, and `ets:lookup(beamtalk_class_metadata, 'Foo')` is the replacement. Tools that did `whereis('Foo class')` break. A class is no longer addressable as a process, which matches how a module is. The wire format they see is unchanged.
-- **Production operator.** Fewer processes and no class-crash recovery path to reason about, but more reliance on a single lock for writers. A hung writer under the lock blocks class edits for that class, where today it blocks the one class process. Reads are never blocked. Hot reload is a row publish, so a reload is atomic to readers where today the process serialises it.
+- **Newcomer.** No change. `Counter spawn` and `Foo new` read the same. There is no visible change from stages (i) and (ii). If stage (iii) is chosen **(owner)**, the visible improvement is that a class held in a variable keeps working after a crash restart of that class (today the pid goes stale and recovers lazily). Reload of the same name already keeps the pid.
+- **Smalltalk developer.** Closer to Pharo's behaviour for held class references, achieved by name. If stage (iii) is chosen, a held reference to a renamed ClassBuilder class goes stale under N and T (Pharo keeps it live). Ordinary classes already behave this way, because rename installs a new pid. It should be raised in the rename documentation, or kept working by an alias entry in the row.
+- **Erlang/Elixir developer** (stage iii only). `observer` would stop showing one process per class. `sys:get_state` on a class process stops working, and `ets:lookup(beamtalk_class_metadata, 'Foo')` is the replacement. Tools that did `whereis('Foo class')` break. A class is no longer addressable as a process, which matches how a module is. The wire format they see is unchanged.
+- **Production operator** (stage iii only). Fewer processes and no class-crash recovery path to reason about, but more reliance on a single lock for writers. A hung writer under the lock blocks class edits for that class, where today it blocks the one class process. Reads are never blocked. Hot reload is a row publish, so a reload is atomic to readers where today the process serialises it.
 - **Tooling developer.** One place to read class facts and one resolver. LSP and REPL surface parity (`docs/development/surface-parity.md`) gain a single source. Anything that called `gen_server:call` on a class pid must move to the row API.
 
 ## Steelman Analysis
@@ -318,7 +340,7 @@ The one place Beamtalk differs from Erlang is that a Beamtalk class is a first-c
 The row remains a mirror of a truth that lives in the process. Every new fact still needs a record field, a row field, a publish step and an invalidation. The 17 self-call guards, the recovery machinery and the pid-in-class-object stay. **Not recommended**: BT-5908 already did the hard part (an atomic row), and leaving the process as truth wastes it. It is a defensible choice if the owner wants no identity change at all.
 
 ### B. Row is the truth; the process stays as the single writer (stages i and ii) — recommended
-Reads and `new`/`spawn`/`TestCase` run from the row in the caller. The process is a serialising writer and the owner of the class object's identity. No wire or identity change. Removes the stale ADR 0153 table, the `call_new` calls into the process, 20 read clauses and the pdict mirror. Leaves `class_monitor`, recovery, the pid table, owner-stamping and the 17 guards (some become dead, and are removed as they do).
+Reads, `spawn` and `TestCase` runs, and the abstract/constructible/chain checks of `new`, are answered from the row. The process is a serialising writer, the owner of resources created by `new` / `new:`, and the owner of the class object's identity. No wire, identity or language-rule change. Removes the stale ADR 0153 table, the `call_new` calls into the process, 20 read clauses and the pdict mirror. Leaves `class_monitor`, recovery, the pid table, owner-stamping and the 17 guards (some become dead, and are removed as they do).
 
 ### C. No per-class process; row plus per-class lock; name-keyed identity (stage iii onward)
 `on_load` and `ClassBuilder` write the row under `beamtalk_fifo_lock`. Class objects are by name (N, then T). Deletes the machinery above. Needs the owner's decisions in [§5](#5-class-object-identity). Largest change and largest payoff. **Recommended as the target, if the owner wants it**, and only after B has landed, because B proves the row can carry every read and every construction path before the process is removed.
@@ -326,31 +348,40 @@ Reads and `new`/`spawn`/`TestCase` run from the row in the caller. The process i
 ### D. As C, but writers coordinate with `ets:insert_new` and a version field
 No lock. Correct for whole-row replacement. Read-modify-write of per-method records spans several tables and a retry loop over them is harder to prove than a lock. The per-method tables are the reason. **Rejected** unless the method records are folded into the row.
 
+### F. An opaque class id in the class object
+A ref or unique integer in the pid slot, with name→id in the row (identity O in [§5](#5-class-object-identity)). References survive rename (the row keeps the id) and same-named classes from different packages are distinguishable, which neither N nor T allows. Costs: an id that means nothing on the wire (the wire keeps sending the name, as now); a name→id lookup per send unless the id is cached; and the same metaclass and static-call re-keying as N and T. **Not rejected.** It is the only candidate that solves rename and packages, and it belongs in the owner's identity decision.
+
+### G. Hybrid: keep a process only where a constructor owns resources
+Remove the per-class process for ordinary classes, and keep an owning process for classes whose `new` / `new:` creates process-tied resources (`AtomicCounter` and the like), or for ClassBuilder classes. Resolves the ownership question without changing the language rule. Costs: two kinds of class, so the guards, recovery and pid-identity code survive for one of them, which is most of what Option C was meant to delete. A variant, one shared "resource owner" process for all such constructors, avoids two kinds of class and gives resources a single owner that outlives callers. **A serious candidate for the owner**, and the answer if resource ownership is to stay as documented.
+
 ### E. One registrar `gen_server` for all classes instead of a per-class lock
 One process, one mailbox, all writes. Simple. It puts a hop and a mailbox on every class write and serialises unrelated classes. Class writes are rare, so the cost is small, and it is the more conservative form of C. **A reasonable variant of C**, not rejected. The owner can choose it at stage (iii).
 
 ## Consequences
 
 ### Positive
-- One place holds class facts. A new fact is a row field and a publish.
-- The `new` / `spawn` / `TestCase` paths stop depending on one process, and ADR 0153 §5's table becomes true.
-- With stage (iii): about 17 self-call guards, `beamtalk_class_dispatch_recovery`, `beamtalk_class_monitor`, the pid table, owner-stamping and dead-incarnation pruning go. Class references never go stale on restart. `Foo == Foo` holds across reload.
-- One resolver replaces a dozen, and caches misses uniformly.
-- Steady-state `persistent_term` replacement can be removed from the warm path.
+- Stages (i) and (ii): one place holds class facts, so a new fact is a row field and a publish; `spawn` and `TestCase` runs stop depending on one process; ADR 0153 §5's table becomes true.
+- One resolver replaces a dozen, and caches misses uniformly (stage v).
+- Steady-state `persistent_term` replacement can be removed from the warm path (stage v).
+- *Only if the owner chooses stage (iii):* about 17 self-call guards, `beamtalk_class_dispatch_recovery`, `beamtalk_class_monitor`, the pid table, owner-stamping, dead-incarnation pruning and the session-context mirroring into the class process (`beamtalk_class_session`) go. A class held across a crash restart stays valid. The local-pid patching for raw FFI and `erpc` results (`local_class_pid/3`, `ensure_local_class_object`) goes.
 
 ### Negative
-- Stage (iii) is a large, cross-cutting change (about 70 pid pattern sites in 28 files, the metaclass shape, static-call keys, codegen's tuple emission).
-- Writers need a lock the process gave for free, and read-modify-write paths must re-read inside it.
-- Held class references go stale on rename under N and T.
+- Stage (iii) is a large, cross-cutting change: about 70 pid pattern sites in 28 files, the metaclass shape, static-call keys, codegen's tuple emission.
+- Stage (iii) changes approved boundaries and conventions: `beamtalk_runtime_api` (the only cross-context API) exports `all_classes() -> [pid()]`, `whereis_class/1`, `class_name(pid())` and `module_name(pid())`; 17 workspace modules use `whereis_class` or the `beamtalk_classes` pg group; 41 test files use `beamtalk_test_class`, which the banned-pattern lint requires for stopping a class process. All move to the row API.
+- Writers need something the process gave for free, and read-modify-write paths must re-read inside it. `on_load` cannot take it (BT-5850).
+- Nothing owns a ClassBuilder class's lifetime once the process goes. Today a crashed one is removed by `restart_class` (BT-4646), and a crash in the middle of a multi-table write is repaired by a `create`-mode republish on restart. Without a process, a partly applied write is not repaired by anything, unless the registrar or a startup sweep does it.
+- Resource ownership of `new` / `new:` constructors needs an answer ([§3](#3-how-new-new-and-spawn-run-in-the-caller)) before stage (iii) can finish.
+- Held class references to a renamed ClassBuilder class go stale under N and T (ordinary classes already do).
 - A class stops being observable as a process in `observer`.
-- Same-named classes from different packages remain impossible unless the key is made qualified.
-- A hung writer under the lock blocks edits to that class.
+- Same-named classes from different packages remain impossible unless the key is made qualified (or identity O is chosen).
+- A hung writer under a lock blocks edits to that class (not with a registrar's bounded call).
 
 ### Neutral
 - The wire format is unchanged. Distribution already ships classes by name.
 - The per-method record and runtime-fun tables stay separate from the row. The "one insert" has the BT-5908 ordering exception.
 - The workspace class edit lock is untouched.
-- Reads from ETS are about 10x a trivial `gen_server:call`, uncontended; the real fallback is slower again. Readers already use ETS first, so read latency is unchanged by this ADR.
+- The ETS tables are not at risk: the app master owns them and `beamtalk_ets_heir` is the heir, so they already outlive any class process.
+- Reads from ETS are about 10x a trivial `gen_server:call`, uncontended; the real fallback is slower again. Readers already use ETS first, so read latency is unchanged by stages (i) and (ii).
 
 ## Implementation
 
@@ -365,21 +396,23 @@ Single-source-of-truth notes for implementers (per `AGENTS.md`):
 
 ## Migration Path
 
-- Stages (i) and (ii): none visible to users.
-- Stage (iii): user code that compared or held class objects across a restart sees fewer stale references, not more. Erlang code that called `whereis('Foo class')` or `gen_server:call` on a class pid must switch to the row API (`beamtalk_class_metadata`, `beamtalk_object_class_read`). The class edit lock keeps its API.
+- Stages (i) and (ii): none visible to users. `new` / `new:` keep their routing.
+- Stage (iii), **only if the owner chooses it**: Erlang code that called `whereis('Foo class')` or `gen_server:call` on a class pid, including the `beamtalk_runtime_api` exports and the workspace modules above, must switch to the row API (`beamtalk_class_metadata`, `beamtalk_object_class_read`). Test code switches from `beamtalk_test_class` stop helpers to whatever replaces them. The class edit lock keeps its API.
+- If `new` / `new:` move to the caller **(owner)**: resource-creating constructors (`AtomicCounter` and any user class with `ets new:`, `spawn_link`, `gen_udp open:` in `new`) must be reworked to hold the resource in an actor, with the lint extended to warn.
 - Rename (stage iii, **owner**): either document that a held reference to the old name goes stale, or keep a short-lived alias row from the old name.
 
 ## Questions for the owner
 
-These are the two issue-level questions this ADR does not decide, with what the code says about each:
+Two are the issue's, one came out of review. None is decided here.
 
-1. **Is removing the per-class process wanted at all?** The code supports it: 20 of 33 clauses are already reads, the writers are a known short list, and the reasons ADR 0153 gives for the process-bound selectors do not hold. The costs are the lock the process gave for free, losing a containment boundary, and a large stage (iii). Stages (i), (ii), (v) and the cache change are worth doing either way.
-2. **May a class object's identity change?** On the wire it need not: distribution already ships by name. In memory it changes the pid slot, the metaclass shape, rename and package semantics, and what `==` and `hash` mean across a reload. I recommend T over N if yes, and nothing beyond stages (i) and (ii) if no.
+1. **Is removing the per-class process wanted at all?** For: 20 of 33 clauses are already reads, the writers are a known short list, and the reasons ADR 0153 gives for most process-bound selectors do not hold. Against: the lock the process gave for free (and `on_load` cannot take it), losing a containment boundary and the crash-repair path, an API boundary change, and a large stage (iii). Stages (i), (ii) and (v), as scoped, are worth doing either way.
+2. **May a class object's identity change?** On the wire it need not: distribution already ships by name. In memory it changes the pid slot, the metaclass shape, rename and package semantics, and what `==` and `hash` mean across a crash restart. If yes, I recommend considering O (opaque id) and T before N. If no, nothing beyond stages (i) and (ii).
+3. **Who owns what a class-side constructor creates?** Today the class process, which is why `new` / `new:` are process-bound and why `AtomicCounter new:` works. Options are in [§3](#3-how-new-new-and-spawn-run-in-the-caller): keep an owner (hybrid G, or a shared resource-owner process), move to the caller and extend the lint, or keep the process.
 
-Two smaller choices for stage (iii) that I did not settle: per-class `beamtalk_fifo_lock` versus one registrar (E); and who the link parent of a `Supervisor` `startLink` should be once the class process is gone.
+Smaller choices for stage (iii) that I did not settle: registrar versus per-class lock (§2; I lean to the registrar); and the order of the class lock and the shadow-flag lock if a lock is used.
 
 ## References
-- Related issues: BT-5916 (this ADR), BT-5908 (atomic class row publish, beamtalk#6172, merged)
-- Related ADRs: ADR 0142 (class process owns only class state), ADR 0153 (remove class variables; §5 is the process-bound table), ADR 0084 (class-side runtime funs), ADR 0126 (distribution; §5.1/§5.5 class refs by name), ADR 0036 (metaclass tower), ADR 0031 and ADR 0070 (flat namespace and package namespaces)
-- Documentation: `docs/internal/class-keyed-ets-tables-investigation.md`, `docs/development/architecture-principles.md` § Duplication & the Shared-Leaf-Module Pattern, `docs/beamtalk-principles.md` §4 (no image mechanics)
+- Related issues: BT-5916 (this ADR), BT-5908 (atomic class row publish, beamtalk#6172, merged), BT-5850 (`on_load` takes no lock)
+- Related ADRs: ADR 0142 (class process owns only class state; BT-4464 amendment on resource ownership), ADR 0153 (remove class variables; §5 is the process-bound table), ADR 0135 (`supervise` starts in the caller), ADR 0084 (class-side runtime funs), ADR 0126 (distribution; §5.1/§5.5 class refs by name), ADR 0036 (metaclass tower), ADR 0031 and ADR 0070 (flat namespace and package namespaces)
+- Documentation: `docs/internal/class-keyed-ets-tables-investigation.md`, `docs/beamtalk-language-features.md` § Where a class method runs, `docs/development/architecture-principles.md` § Duplication & the Shared-Leaf-Module Pattern, `docs/beamtalk-principles.md` §4 (no image mechanics)
 - Benchmarks: `benchmarks/dispatch-overhead`, `benchmarks/derived-cache`, `benchmarks/class-row-store`
