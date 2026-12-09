@@ -69,6 +69,7 @@
 //! §Decision / §Constraints for the full narrow-scope rationale.
 
 mod build;
+mod census;
 mod emit;
 mod fold_acc;
 mod ir;
