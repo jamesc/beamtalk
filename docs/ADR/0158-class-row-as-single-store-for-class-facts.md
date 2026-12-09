@@ -273,7 +273,7 @@ Answer to the seventh question. There are three schemes *(read)*:
 | `ets:insert`, whole row | 3490 (1 writer) | 4 writers on one key: 61 µs/op, contention |
 | `ets:lookup_element`, 1 field of a 170-word 25-field row | 106 | the earlier, smaller benchmark row; the field cost does not depend on row size |
 | same, plain table / `read_concurrency` only | 35 / 76 | table options are up to 3x; single-process, so it shows `read_concurrency`'s cost and not its benefit |
-| derived cache `fetch`, hit | 192-200 (172-185 earlier run) | flat from 1 to 4000 other keys; a hit copies the `{Key,Gen,Value}` tuple. Miss: 141-167 |
+| derived cache `fetch`, hit | 178-202 (three runs, 172-200) | flat from 1 to 4000 other keys; a hit copies the `{Key,Gen,Value}` tuple |
 | dynamic class-side call, class in a variable (row c5) | 270-279 (26 reductions) | derived cache `fetch` + `body_route` read + message-dispatch chain |
 | `gen_server:call`, trivial local server | 974-1073 (1 reader) | 4 readers queue on the one server: 8.4-9.4 µs per call |
 | `persistent_term:put` replacing a value | 22-30 µs for the putting process | see below |
@@ -292,7 +292,7 @@ Answer to the seventh question. There are three schemes *(read)*:
 What this says:
 
 - **Scalar fields read from the row are about 10x a trivial `gen_server:call`** (95-109 ns against 974-1073 ns, uncontended). **That ratio holds only for scalar fields.** A 40-entry map field costs 938 ns and a whole-row `lookup` 1780 ns, both about the cost of the call. So the row API must expose scalar `lookup_element` reads, and a reader that needs the method map should read the per-method records it needs, not the whole map or row. The real `handle_call` adds its own work on top of the 974 ns, so the process path is slower than the trivial figure. No class-side `gen_server:call` row exists in `dispatch-overhead`; the nearest proxy is the actor round trip (row p7, 1921 ns). Readers are not what the process costs today. It costs on the write path and in code size.
-- **Collapsing the static-call path into the derived cache is a regression.** A static hit is 6.7 ns for the read (15.7 ns end to end); a `fetch` hit is 192-200 ns. Scheme 3 must not be folded into scheme 1 as it stands.
+- **Collapsing the static-call path into the derived cache is a regression.** A static hit is 6.7 ns for the read (15.7 ns end to end); a `fetch` hit is about 180-200 ns. Scheme 3 must not be folded into scheme 1 as it stands.
 - **The per-process, generation-tagged memo I first proposed for the static targets does not work either.** The 3 ns figure is a memo hit with no generation check. A hit that is valid must read the generation (`persistent_term:get` of the atomics ref and `atomics:get`, `beamtalk_class_derived_cache:generation/0`), which measured 42 ns here (30 ns independently): about 6x the 6.7 ns static read it would replace, and so against this ADR's own constraint that a replacement must not slow that read. **There is no measured design yet for removing the steady-state replacing put (`install_static_call_locked`).** Ways worth measuring in stage (v): a generation-free per-class map put once and never replaced (new targets in a new key, not the same key), or erasing only on reload; each trades the replace for more keys.
 - The derived cache's own cost is mostly table options (`named_table` + `read_concurrency` is 3x a plain table for a single-field read, single-process), which stage (v) can tune.
 - **Not measured:** how often a steady-state warm happens in a real session; the cost of a replace or erase to the holders' GC (above); and a class-side `gen_server:call` end to end. Stage (v) should measure them before deciding.
@@ -326,7 +326,7 @@ benchmarks/class-row-store/run.sh                           # ETS / persistent_t
 Caveats, in plain terms:
 
 - `dispatch-overhead/run.sh` ran against the installed runtime (`beamtalk 0.8.0-edge+e75d1ad`), not this working tree. An independent run reproduced c1/c5/p7 at 15.6/268.5/1946.5 ns.
-- `benchmarks/derived-cache/bench_fetch.escript` **fails as shipped**: it names git rev `7f38838`, which is absent from shallow clones. `benchmarks/class-row-store/bench_fetch.escript` is a copy trimmed to the current module, and is what the `fetch` numbers come from.
+- `benchmarks/derived-cache/bench_fetch.escript` used to **fail in shallow clones**: its `map` variant loads git rev `7f38838`. It now skips that variant when the rev is absent and runs the current module (`ets`), which is where the `fetch` numbers come from. `run.sh` calls it with `TMPDIR` set to a scratch directory, because the script compiles a renamed copy of the module into `$TMPDIR`.
 - `ets_options.escript` is single-process: it shows what `read_concurrency` and `named_table` cost one reader and cannot show `read_concurrency`'s benefit, which is contention-free reads from many schedulers.
 - The `persistent_term` replacement rows use ~19 KB heaps, not 10 KB. "Extra GCs" is the node-wide GC count, which is noisy.
 - The class-side `gen_server:call` fallback has no row in `dispatch-overhead`. Adding one is part of stage (i)'s safety net.

@@ -11,7 +11,8 @@ erlc -o "$out" gs.erl
 ERL_FLAGS="-pa $out" escript micro.escript
 escript ets_options.escript
 if ls ../../runtime/_build/*/lib/*/ebin >/dev/null 2>&1; then
-    escript "$PWD/bench_fetch.escript" 1000000
+    # the script compiles a renamed copy of the module into $TMPDIR
+    TMPDIR="$out" escript "$(cd ../derived-cache && pwd)/bench_fetch.escript" 1000000
 else
     echo "bench_fetch skipped: run 'cd runtime && rebar3 compile' first"
 fi
