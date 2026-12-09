@@ -146,7 +146,7 @@ instance_variables_safe(ClassPid) ->
 Local (non-inherited) class-side method selectors, preferring a message-free read.
 
 The selectors are the `selectors` field of the unified metadata row that
-`sync_identity/6` keeps current (and `put_class_method` refreshes), the same
+`publish_class/3` keeps current (and `put_class_method` refreshes), the same
 source `beamtalk_class_dispatch` reads -- so unlike `beamtalk_object_class:local_class_methods/1` this
 never queues behind the owning class. Falls back to `beamtalk_object_class:local_class_methods/1`
 under the same conditions as `instance_methods_safe/1`.
