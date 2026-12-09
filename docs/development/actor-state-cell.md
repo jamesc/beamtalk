@@ -752,3 +752,82 @@ and `docs/agents/expanded.md` § State-Threading Codegen.
 
 #4452, #4455 and #4463 landed as stopgaps because each removed a silent wrong
 answer. No new actor-state rejection should be added before Phase 3.
+
+## 10. Pinned rules before the cell-only change (ADR 0156, C1 and C2)
+
+[ADR 0156](../ADR/0156-single-home-for-actor-state-in-compiled-methods.md)
+(Accepted) moves actor state to a single home, the cell. These rules hold
+under either of its options. They are pinned by
+`stdlib/test/bt5946actor_state_rules_test.bt` (fixture
+`stdlib/test/fixtures/bt5946pin.bt`, `bt5946sink.bt`) before any threading code
+changes (BT-5946). Tests of kept behaviour pass on `main` now and must pass
+unchanged in cell mode.
+
+### Exception rules
+
+| Situation | Rule | Pinned by |
+|---|---|---|
+| `on:do:` catches an error | The handler continues with the state from before the protected block, whether the write was lexical, in a self-send callee or in a `do:` block. The handler's own writes then commit. A protected block that does not raise keeps its writes. | `testOnDo*` |
+| `ensure:`, error raised | The cleanup sees every write the code made, whatever the callee's shape. Intended: lexical 7, `viaSelfSend` 9, `viaDoBlock` 9 (ADR 0156 owner decision 3). | `testEnsure*` |
+| Error escapes a callback | The wrapper returns the pre-call state; every write of the call, the cleanup's included, is discarded. | `testEscapingError*` |
+| `^` inside a protected block | The `^` commits: the method answers the cell, so body writes and the cleanup's writes made while unwinding persist. | `testNlr*` |
+
+**Known change.** Today `viaSelfSend` prints **0**: the callee held its write
+in its locals when it raised (§5 limit). Cell-only mode makes it 9. The BUnit
+runner has no known-red or expected-failure mechanism (`skip:` stops the test
+from running at all), so `testEnsureViaSelfSendCleanup` pins today's value 0.
+BT-5948 (Phase 1, cell mode) flips that one assertion to 9 and lists the change
+in the CHANGELOG. `lexical` and `viaDoBlock` already answer 7 and 9.
+
+### Runtime catch sites that carry on after an error
+
+`protect/1` in `beamtalk_actor_state.erl` restores the cell to its value at
+entry and re-raises (a `^` passes through). **It has no caller today**, so
+every site below that runs user code at home needs a rule. Under cell-only mode
+a catcher that carries on would otherwise see a failed callee's partial
+writes, which threaded state discarded.
+
+A site matters only if it runs user code in the actor's own process (at home).
+Sites that run user code in another process are away: there is no cell of the
+actor's, a field access raises `actor_state_unreachable`, and nothing carries
+over.
+
+| Site | Runs user code | Carries on with | Rule |
+|---|---|---|---|
+| `on:do:` (compiled `OnDoCatch`) | at home | the handler | Snapshot the cell at entry, restore it on catch (BT-5948). |
+| `beamtalk_result:tryDo/1` (`Result tryDo:`) | at home | `Result error:` | Wrap in `protect/1`: the block's partial writes are discarded, as `on:do:`. `^` passes through. |
+| `beamtalk_result:tryDo/2` (threaded) | at home | `{Result error:, StateAcc}` | Already returns the entry `StateAcc`; same rule, no change. |
+| `beamtalk_dispatch` (`dispatch/4` try/catch, both arms) | at home | returns `{error, _}` to the callback wrapper | The wrapper returns the pre-call state, so the writes are discarded (rule 3 above). Nothing to add. |
+| `beamtalk_class_dispatch` (`apply_class_method_fun/5`, `apply_compiled_class_method/7`) | in the caller, at home if the caller is an actor | re-raises (`class_send_dispatch/3`) | Does not carry on, so no rule. The caller's own catcher applies. |
+| `beamtalk_telemetry` span (`Fun()`) | at home | re-raises | Does not carry on. |
+| `terminate/2` callback | at home | stops | Caught and ignored, cell erased (§5). |
+| `handle_continue(initialize)` | at home | stops | Stops with the state before the failing step (§5). |
+| `Timer after:do:` (`beamtalk_timer`) | away (spawned process) | exits quietly | Away: no cell, no rule. |
+| `beamtalk_announcements` handlers (`dispatch_one_veneer`, `gather_replies`) | away (spawned or bus process) | logs the crash | Away: no cell, no rule. |
+| `beamtalk_parallel` worker | away | collects the error | Away: no cell, no rule. |
+| `beamtalk_actor_print` `printString`, `beamtalk_actor_send` | in the target actor's process | the caller | The caller's cell is untouched; the target's wrapper discards its own writes. |
+| `TestCase should:raise:` (`beamtalk_test_case`) | in the test process | the test | A `TestCase` is not an actor: no cell. |
+
+Any new catcher that runs user code at home and carries on must either call
+`protect/1` or appear in this table with a rule.
+
+### Evaluation order (C2)
+
+Operands of a send, and the arguments of a keyword send, are evaluated left to
+right, and a field read takes the field's value at that point. A send
+evaluated earlier in the same expression, a self-send that writes the field
+included, is therefore visible to a field read written after it, and not to
+one written before it:
+
+| Expression (`x` is 1, `bumpX` adds 10 and answers `x`) | Answer |
+|---|---|
+| `self.x + (self bumpX)` | 12 |
+| `(self bumpX) + self.x` | 22 |
+| `self pair: self.x with: (self bumpX)` | 1011 |
+| `self pair: (self bumpX) with: self.x` | 11011 |
+
+Today `self.x` is `maps:get/2` on a fixed `State` version, so the order is
+fixed by which version the lowering binds. Under cell-only mode a field read is
+`erlang:get`, which is impure, and erlc must not be left to pick the argument
+order: the lowering makes this order explicit (BT-5948). Pinned by
+`testFieldRead*`.
