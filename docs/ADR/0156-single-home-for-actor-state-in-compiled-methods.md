@@ -2,19 +2,47 @@
 
 ## Status
 
-Proposed (2026-12-09)
+Accepted (2026-12-09): Option 1 (cell only), with the conditions in
+[Owner decisions](#owner-decisions). Option 2 with strict (syntactic) regions is
+the recorded fallback if condition C3 fails.
 
-This ADR presents three options with measurements and a provisional
-recommendation. It does not decide the trade-off, and it has no Decision
-section: Options and Recommendation stand in for it until the owner chooses. The owner decides how much per-access cost is
-acceptable in exchange for removing the reconciliation machinery (see
-[What the owner decides](#what-the-owner-decides)). No implementation happens
-under BT-5918; `/plan-adr` cuts the implementation issues after acceptance.
-
-Amends nothing yet. If Option 1 or 2 is accepted it amends
-[ADR 0137](0137-actor-closures-see-live-state.md) (which chose the current
+Amends [ADR 0137](0137-actor-closures-see-live-state.md) (which chose the current
 split) and [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md)
-(the verifier whose actor-state rules it retires).
+(the verifier whose actor-state rules it retires). The amendment notes land with
+Phase 4.
+
+## Owner decisions
+
+Decided 2026-12-09, answering [What the owner decides](#what-the-owner-decides):
+
+1. **Per-access cost (Q1, Q2):** accepted. About 1.0x on a real actor call
+   (resolution about ±10%), including self-send-heavy work, is acceptable.
+2. **`Hybrid` (Q3):** may be lost. It is selected by 4 of 5,764 loops, all in one
+   regression fixture, and by none of ten package repos.
+3. **`ensure:` (Q4):** accepted. An `ensure:` cleanup sees every write the code
+   made, including a raising callee's, whatever the callee's shape (7, 9, 9 in the
+   example above). This is the intended new behaviour: it replaces a
+   shape-dependent answer with a consistent one, and is listed in the CHANGELOG.
+4. **Threshold (Q5):** condition C3 below.
+
+Conditions, each a gate in [Implementation](#implementation):
+
+- **C1, exception rule pinned before anything is deleted.** `on:do:` keeps
+  today's rollback: the handler continues with the state from before the
+  protected block (`OnDoCatch` snapshot and restore). `ensure:` follows decision
+  3. Tests that pin both rules (the `on:do:` rollback, the three `ensure:` cases
+  above, an error escaping a callback, `^` from inside a protected block) land in
+  Phase 0, pass against the threaded code where its behaviour is kept, and gate
+  Phases 1 and 2. Every runtime catch site that carries on after an error without
+  `protect/1` is listed and given an explicit rule in the same phase.
+- **C2, evaluation order pinned.** The order in which a field read is evaluated
+  relative to a send in the same expression (erlc argument order) is stated as a
+  rule, made explicit by the lowering where it would otherwise depend on erlc,
+  and covered by a test in Phase 0.
+- **C3, the lower-noise re-run.** `bench_actor_state_home.escript` is re-run on
+  quieter (production-like) hardware in Phase 0. If Option 1's real self-send
+  cost exceeds 1.05x, implement Option 2 with strict regions instead. C1 and C2
+  hold under either option.
 
 ## Context
 
@@ -1205,7 +1233,7 @@ proposed phases for Option 1 (Option 2 shares 0 and 1):
 
 | Phase | Content | Gate |
 |---|---|---|
-| 0 | `ThreadingMode` histogram in `just verify-threaded-ir`; re-run `bench_actor_state_home.escript` on production hardware; decide inline cell form (tagged or bare) | Owner has both numbers |
+| 0 | `ThreadingMode` histogram in `just verify-threaded-ir`; re-run `bench_actor_state_home.escript` on production hardware (C3); decide inline cell form (tagged or bare); land the C1 exception-rule tests and runtime catch-site list, and the C2 evaluation-order rule and test | C3 within 1.05x (else Option 2); C1 and C2 tests merged |
 | 1 | Temporary compile flag: actor instance method bodies lower in cell mode. Add `OnDoCatch` snapshot/restore for every actor `on:do:`. Whole corpus compiles under both settings | Stdlib BUnit, REPL protocol, generated actor-closure corpus (260 + 6 cells) and `just verify-threaded-ir` agree under both |
 | 2 | Flip the default; delete `SyncedCall`, the bracket classification (keep `is_no_user_code_send` for late-field assignment) and the bracket-only `VerifyError`s with their `Fault`s and corpora, in the order of the tables above | `just ci`, `just test-corpus` |
 | 3 | Delete `Hybrid` and `BEAMTALK_CHECK_NLR_COMMIT`; rework `super_send/5`, `reflect_cell/2`, `adapt/1`; bump `module_abi`; change the meaning of the `threads_actor_state` flag | `just ci`, mixed-mode (old superclass/new subclass and reverse) cells |
