@@ -49,6 +49,10 @@ acquisition included, run in a job started by
   (activation, source store, ChangeLog), one that died before it is
   discarded. The journal format and the rule live in that module.
 
+A caller that is a class process (a process-bound selector body, BT-5942) runs
+the region inline too, since a job would call back into it while it waits; an
+edit of its own class is refused at once with a structured `load_error`.
+
 A caller that already holds class locks (a nested edit inside a job, or a
 test holding a lock), holds a shared lock (`with_free/3`), or runs in a job
 already, runs the region inline: the lock module keys re-entry and its
@@ -121,24 +125,36 @@ in_job() ->
 -doc "`beamtalk_workspace_class_lock:with_classes/2`, run in a job.".
 -spec with_classes([binary() | atom() | string()], fun(() -> T)) -> T.
 with_classes(ClassNames, Fun) ->
+    ok = refuse_own_class([beamtalk_workspace_class_lock:key(N) || N <- ClassNames]),
     run(fun() -> beamtalk_workspace_class_lock:with_classes(ClassNames, Fun) end).
 
 -doc "`beamtalk_workspace_class_lock:with_available/2`, run in a job.".
 -spec with_available([binary() | atom() | string()], fun(() -> T)) -> T.
 with_available(ClassNames, Fun) ->
+    ok = refuse_own_class([beamtalk_workspace_class_lock:key(N) || N <- ClassNames]),
     run(fun() -> beamtalk_workspace_class_lock:with_available(ClassNames, Fun) end).
 
 -doc "`beamtalk_workspace_class_lock:with_discovered/2`, run in a job.".
 -spec with_discovered(fun(() -> [binary() | atom()]), fun(([binary()]) -> T)) -> T.
 with_discovered(Discover, Fun) ->
-    run(fun() -> beamtalk_workspace_class_lock:with_discovered(Discover, Fun) end).
+    run(fun() ->
+        beamtalk_workspace_class_lock:with_discovered(Discover, fun(Keys) ->
+            ok = refuse_own_class(Keys),
+            Fun(Keys)
+        end)
+    end).
 
 -doc "`beamtalk_workspace_class_lock:with_discovered_payload/2`, run in a job.".
 -spec with_discovered_payload(
     fun(() -> {[binary() | atom()], P}), fun(([binary()], P) -> T)
 ) -> T.
 with_discovered_payload(Discover, Fun) ->
-    run(fun() -> beamtalk_workspace_class_lock:with_discovered_payload(Discover, Fun) end).
+    run(fun() ->
+        beamtalk_workspace_class_lock:with_discovered_payload(Discover, fun(Keys, Payload) ->
+            ok = refuse_own_class(Keys),
+            Fun(Keys, Payload)
+        end)
+    end).
 
 -doc """
 Run `Fun` in an install job and answer its result, or re-raise what it raised.
@@ -250,9 +266,58 @@ job_main(
 -spec inline() -> boolean().
 inline() ->
     in_job() orelse
+        is_class_process() orelse
         whereis(beamtalk_workspace_class_lock) =:= undefined orelse
         beamtalk_workspace_class_lock:held() =/= [] orelse
         beamtalk_workspace_class_lock:held_shared() =/= [].
+
+%% The caller is a class gen_server: code a process-bound selector (`new`,
+%% `spawn`, ...) runs there. A job it waits for would call back into it (the
+%% class's own name, module and hot reload are answered by that process), so the
+%% region runs in the class process itself, which then holds the locks as the
+%% job would (ADR 0157, "Re-entrant edits", case 1; BT-5942).
+-spec is_class_process() -> boolean().
+is_class_process() ->
+    own_class_name() =/= undefined.
+
+-spec own_class_name() -> atom() | undefined.
+own_class_name() ->
+    case beamtalk_class_registry:class_name_for_pid(self()) of
+        {ok, Name} -> Name;
+        not_found -> undefined
+    end.
+
+%% An edit of the calling class process's own class (or of a class sharing its
+%% module) cannot run: the install stops, reloads or asks the very process that
+%% is running it. Refuse it at once, before anything changes, so it is a
+%% structured error and not a wait for a timeout (BT-5942).
+-spec refuse_own_class([binary()]) -> ok.
+refuse_own_class(Keys) ->
+    case own_class_name() of
+        undefined ->
+            ok;
+        Name ->
+            case lists:member(beamtalk_workspace_class_lock:key(Name), Keys) of
+                false -> ok;
+                true -> beamtalk_error:raise(own_class_edit_error(Name))
+            end
+    end.
+
+-spec own_class_edit_error(atom()) -> #beamtalk_error{}.
+own_class_edit_error(Name) ->
+    Error0 = beamtalk_error:new(load_error, Name),
+    Error1 = beamtalk_error:with_message(
+        Error0,
+        iolist_to_binary([
+            <<"Class ">>,
+            atom_to_binary(Name, utf8),
+            <<" cannot be edited from its own class process">>
+        ])
+    ),
+    beamtalk_error:with_hint(
+        Error1,
+        <<"Nothing changed. Make the edit from outside the class's process-bound methods (new, spawn, startLink, ...), for example from the REPL or a request.">>
+    ).
 
 -spec run_in_job(fun(() -> T)) -> T.
 run_in_job(Fun) ->
