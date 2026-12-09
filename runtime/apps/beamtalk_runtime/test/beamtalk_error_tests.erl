@@ -718,3 +718,30 @@ is_does_not_understand_test() ->
     %% BT-4593: total over any other term.
     ?assertNot(beamtalk_error:is_does_not_understand(badarith)),
     ?assertNot(beamtalk_error:is_does_not_understand({some, tuple})).
+
+%%% BT-5973: `await`, `awaitForever` and `await:` on a non-future are a
+%%% `does_not_understand` whose hint names futures and the receiver's class.
+await_on_non_future_dnu_hint_test_() ->
+    [
+        {atom_to_list(Selector), fun() ->
+            Error = beamtalk_error:does_not_understand('Integer', Selector),
+            Formatted = beamtalk_error:format(Error),
+            SelBin = atom_to_binary(Selector, utf8),
+            Expected = <<
+                "'",
+                SelBin/binary,
+                "' is only understood by a Future, and this receiver is a Integer."
+            >>,
+            ?assertNotEqual(nomatch, binary:match(Formatted, Expected)),
+            ?assertNotEqual(nomatch, binary:match(Formatted, <<"Actor sends are synchronous">>))
+        end}
+     || Selector <- [await, awaitForever, 'await:']
+    ].
+
+%%% BT-5973: other selectors keep the shared `respondsTo:` hint.
+non_await_dnu_hint_unchanged_test() ->
+    Error = beamtalk_error:does_not_understand('Integer', foo),
+    ?assertNotEqual(
+        nomatch,
+        binary:match(beamtalk_error:format(Error), <<"Check spelling or use 'respondsTo:'">>)
+    ).

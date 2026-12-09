@@ -83,6 +83,10 @@ init(Parent) ->
     %% before any user module loads so that on_load hooks can call ClassBuilder.
     beamtalk_class_builder_bt:register_class(),
 
+    %% BT-5973: a future handle reports its class as `Future`; the runtime-only
+    %% built-in has no `.bt` source, so register its class here.
+    beamtalk_future_class_bt:register_class(),
+
     %% ADR 0087 Phase 2: The Erlang stub classes above do not compile
     %% through codegen, so their `register_class/0` carries no baked method_xref
     %% (it defaults to []). Their methods are genuine sourceless runtime funs —

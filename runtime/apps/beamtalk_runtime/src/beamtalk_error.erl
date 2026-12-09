@@ -676,6 +676,24 @@ generate_message(Kind, Class, Selector) ->
 %% access it. Degrades gracefully if the class registry is unavailable.
 -spec maybe_enrich_dnu_hint(#beamtalk_error{}) -> #beamtalk_error{}.
 maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Error) when
+    is_atom(Class),
+    Class =/= 'Future',
+    (Selector =:= await orelse Selector =:= awaitForever orelse Selector =:= 'await:')
+->
+    %% BT-5973: `await` is understood only by futures (BT-5909), so a mistaken
+    %% `await` on any other receiver says so and names the receiver's class.
+    SelBin = atom_to_binary(Selector, utf8),
+    Hint = iolist_to_binary([
+        <<"'">>,
+        SelBin,
+        <<"' is only understood by a Future, and this receiver is a ">>,
+        atom_to_binary(Class, utf8),
+        <<". Actor sends are synchronous and return the value directly, so drop the '">>,
+        SelBin,
+        <<"'">>
+    ]),
+    Error#beamtalk_error{hint = beamtalk_primitive:string_from_binary(Hint)};
+maybe_enrich_dnu_hint(#beamtalk_error{class = Class, selector = Selector} = Error) when
     is_atom(Class), is_atom(Selector), Selector =/= undefined
 ->
     try beamtalk_dispatch:responds_to(Selector, 'Class') of
