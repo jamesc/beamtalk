@@ -16,7 +16,8 @@
 //!   It raises `arity_mismatch`, so the analyser reports no write for it, in
 //!   any position;
 //! - compiled as a closure (a selector codegen does not inline): the ADR 0133
-//!   escaping-block check reports the block.
+//!   escaping-block check reports the block, and codegen, which has no closure
+//!   lowering for a block that writes a captured local, refuses it.
 
 use super::codegen;
 use beamtalk_core::ast::{Expression, WellKnownSelector};
@@ -174,12 +175,24 @@ fn analyser_view_of_a_block_literal_send_agrees_with_codegen_lowering() {
             assert_eq!(view, expected, "{src}: the analyser's view");
             for &(kind, header) in KINDS {
                 let method = format!("{header}    t := 0\n    {src}\n    t\n");
-                let code = codegen(&method);
-                assert_eq!(
-                    lowering(&code),
-                    view,
-                    "{kind}: {src}: codegen's lowering is the analyser's view\n{code}"
-                );
+                if view == Lowering::Closure {
+                    // A block that writes a captured local has no closure that
+                    // runs it: codegen lowers the literal as a closed `fun` that
+                    // raises `stateful_block_dispatch` (BT-5919), and the
+                    // analyser rejects the send (below).
+                    let code = codegen(&method);
+                    assert!(
+                        code.contains("stateful_block_dispatch"),
+                        "{kind}: {src}: a writing closure is the raising stand-in\n{code}"
+                    );
+                } else {
+                    let code = codegen(&method);
+                    assert_eq!(
+                        lowering(&code),
+                        view,
+                        "{kind}: {src}: codegen's lowering is the analyser's view\n{code}"
+                    );
+                }
                 // The escape-check arm: the block is reported as escaping
                 // exactly when codegen compiles it as a closure, never when it
                 // is inlined or applied.

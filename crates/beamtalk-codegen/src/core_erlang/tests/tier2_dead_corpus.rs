@@ -75,7 +75,10 @@ const POSITIONS: &[&str] = &[
 const HOLDERS: &[(&str, &str)] = &[
     ("stored", "v := [{w}]. v value"),
     ("stored-unused", "v := [{w}]"),
-    ("stored-conditional", "v := c ifTrue: [[{w}]] ifFalse: [[0]]. v value"),
+    (
+        "stored-conditional",
+        "v := c ifTrue: [[{w}]] ifFalse: [[0]]. v value",
+    ),
     ("returned", "^[{w}]"),
     ("passed", "xs collect: [{w}. 1]"),
     ("passed-block", "self probeTake: [{w}]"),
@@ -94,20 +97,50 @@ const HOLDERS: &[(&str, &str)] = &[
     // The arm answers the block without running it (the repro of BT-5914).
     ("arm-block", "c match: [#a -> [{w}]; _ -> [{w}]]"),
     ("arm-block-one", "c match: [#a -> [{w}]; _ -> 0]"),
-    ("arm-block-param", "c match: [#a -> [:x | {w}]; _ -> [:x | 0]]"),
+    (
+        "arm-block-param",
+        "c match: [#a -> [:x | {w}]; _ -> [:x | 0]]",
+    ),
     ("arm-block-paren", "c match: [#a -> ([{w}]); _ -> 0]"),
-    ("arm-block-guard", "c match: [x when: [x isNil] -> [{w}]; _ -> 0]"),
-    ("arm-block-assigned", "r := c match: [#a -> [{w}]; _ -> [{w}]]. r"),
+    (
+        "arm-block-guard",
+        "c match: [x when: [x isNil] -> [{w}]; _ -> 0]",
+    ),
+    (
+        "arm-block-assigned",
+        "r := c match: [#a -> [{w}]; _ -> [{w}]]. r",
+    ),
     ("arm-block-returned", "^c match: [#a -> [{w}]; _ -> [{w}]]"),
-    ("arm-block-passed", "self probeTake: (c match: [#a -> [{w}]; _ -> [{w}]])"),
-    ("arm-block-collected", "xs collect: [:e | c match: [#a -> [{w}]; _ -> [{w}]]]"),
-    ("arm-block-folded", "xs inject: 0 into: [:a :e | c match: [#a -> [{w}]; _ -> [{w}]]]"),
+    (
+        "arm-block-passed",
+        "self probeTake: (c match: [#a -> [{w}]; _ -> [{w}]])",
+    ),
+    (
+        "arm-block-collected",
+        "xs collect: [:e | c match: [#a -> [{w}]; _ -> [{w}]]]",
+    ),
+    (
+        "arm-block-folded",
+        "xs inject: 0 into: [:a :e | c match: [#a -> [{w}]; _ -> [{w}]]]",
+    ),
     ("arm-inplace", "c match: [#a -> ({w}); _ -> 0]"),
-    ("arm-mixed-write", "c match: [#a -> (t := t + 1); _ -> [{w}]]"),
-    ("arm-mixed-write-first", "c match: [#a -> [{w}]; _ -> (t := t + 1)]"),
+    (
+        "arm-mixed-write",
+        "c match: [#a -> (t := t + 1); _ -> [{w}]]",
+    ),
+    (
+        "arm-mixed-write-first",
+        "c match: [#a -> [{w}]; _ -> (t := t + 1)]",
+    ),
     ("arm-mixed-value", "c match: [#a -> 0; _ -> [{w}] value]"),
-    ("arm-block-three", "c match: [#a -> [{w}]; #b -> [{w}]; _ -> 0]"),
-    ("arm-nested-match", "c match: [#a -> (c match: [#a -> [{w}]; _ -> 0]); _ -> 0]"),
+    (
+        "arm-block-three",
+        "c match: [#a -> [{w}]; #b -> [{w}]; _ -> 0]",
+    ),
+    (
+        "arm-nested-match",
+        "c match: [#a -> (c match: [#a -> [{w}]; _ -> 0]); _ -> 0]",
+    ),
     ("arm-binding", "c match: [x -> [{w}]]"),
     ("arm-tuple", "{c, 1} match: [{#a, k} -> [{w}]; _ -> 0]"),
     ("cond-arm-block", "c ifTrue: [[{w}]] ifFalse: [0]"),
@@ -115,7 +148,10 @@ const HOLDERS: &[(&str, &str)] = &[
     ("loop-block-body", "xs do: [:e | [{w}]]"),
     ("block-in-block", "[[{w}]] value"),
     ("block-last-of-handler", "[0] on: Error do: [:e | [{w}]]"),
-    ("cond-block-value", "(c ifTrue: [[{w}]] ifFalse: [[0]]) value"),
+    (
+        "cond-block-value",
+        "(c ifTrue: [[{w}]] ifFalse: [[0]]) value",
+    ),
 ];
 
 /// Holders whose construct runs the writing block (or whose source the
@@ -166,7 +202,9 @@ const ANSWERED_HOLDERS: &[&str] = &[
 ];
 
 fn method_source(host: Host, body: &str) -> String {
-    let indented: String = body.lines().map(|l| format!("    {l}\n")).collect();
+    let indented: String = body
+        .lines()
+        .fold(String::new(), |acc, l| acc + "    " + l + "\n");
     let prelude = "    t := 0\n    u := 0\n    c := #a\n    xs := #(1, 2, 3)\n";
     match host {
         Host::Class => format!(
@@ -278,7 +316,9 @@ fn no_validated_source_reaches_a_closure_that_writes_a_captured_local() {
                     match result {
                         Ok(()) => compiled += 1,
                         Err(CodeGenError::Internal(message)) => {
-                            internal.push(format!("{host:?}/{write_label}/{holder_label}: {message}\n{src}"));
+                            internal.push(format!(
+                                "{host:?}/{write_label}/{holder_label}: {message}\n{src}"
+                            ));
                         }
                         // A structured rejection is allowed: it names the construct.
                         Err(_) => {}

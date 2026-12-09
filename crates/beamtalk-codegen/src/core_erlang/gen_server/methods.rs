@@ -1549,7 +1549,7 @@ impl CoreErlangGenerator {
 
             // Extract captured local mutations from NewState
             let mut doc_parts: Vec<Document<'static>> = Vec::new();
-            if let Some(mutations) = self.get_inline_block_captured_mutations(expr) {
+            if let Some(mutations) = Self::get_inline_block_captured_mutations(expr) {
                 doc_parts.extend(self.rebind_threaded_locals(
                     &mutations,
                     |_, v| Self::local_state_key(v),

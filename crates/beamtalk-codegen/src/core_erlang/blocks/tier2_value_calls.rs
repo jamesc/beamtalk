@@ -94,7 +94,6 @@ impl CoreErlangGenerator {
     // statement inside a conditional branch, mirroring this file's own
     // `Tier2ValueCall` handling.
     pub(in crate::core_erlang) fn get_inline_block_captured_mutations(
-        &self,
         expr: &Expression,
     ) -> Option<Vec<String>> {
         Self::inline_block_captured_mutations(expr)
