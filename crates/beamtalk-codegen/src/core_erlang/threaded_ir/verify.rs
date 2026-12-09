@@ -913,19 +913,6 @@ pub(in crate::core_erlang) enum VerifyError {
         at: Span,
     },
 
-    /// BT-4122 (ADR 0137 Tier 2 merge): a field read from a Tier 2 block's
-    /// `StateAcc`. After the merge a Tier 2 `StateAcc` carries only locals —
-    /// fields go through the cell — so a Tier 2 fun body accessing fields
-    /// via `StateAcc` (a read or a write in a legacy `fun`) is reported
-    /// here, forcing the merged shape. `selector` names the access,
-    /// suffixed with which arm fired. Own shaping, own gaps list, same
-    /// separability pattern as `UnbracketedGuardedOperator`.
-    FieldReadFromStateAcc {
-        selector: String,
-        region: UserCodeRegion,
-        at: Span,
-    },
-
     /// BT-4194 (ADR 0137): a [`ThreadedStmt::SyncedCall`] built in a frame
     /// whose `StateAcc` is a private scratch map, not the actor's whole
     /// `State`: a direct-params or tuple-accumulator loop frame, or an arm
@@ -956,9 +943,9 @@ pub(in crate::core_erlang) enum VerifyError {
 
     /// BT-4279: a [`ThreadedStmt::SyncedCall`] carries a
     /// [`FastPath`](super::ir::FastPath) but is not a value bracket that
-    /// reloads (`result` and `load` both set, no Tier 2 rebinds): the fast
+    /// reloads (`result` and `load` both set): the fast
     /// arm hands the stored `State` through as `load` and answers the bracket's
-    /// `result`, so a store-only, statement-form or Tier 2 merge bracket has
+    /// `result`, so a store-only or statement-form bracket has
     /// no shape for it. The emitter renders such a node as the plain bracket.
     FastPathOnUnsplittableBracket { at: Span },
 
@@ -2353,7 +2340,6 @@ impl VerifyWalk<'_> {
                 load,
                 span,
                 on_private_scratch,
-                tier2_local_rebinds,
                 fast_path,
                 ..
             } => {
@@ -2362,9 +2348,7 @@ impl VerifyWalk<'_> {
                     self.errors
                         .push(VerifyError::SyncedCallOnPrivateScratch { at: *span });
                 }
-                if fast_path.is_some()
-                    && (result.is_none() || load.is_none() || !tier2_local_rebinds.is_empty())
-                {
+                if fast_path.is_some() && (result.is_none() || load.is_none()) {
                     self.errors
                         .push(VerifyError::FastPathOnUnsplittableBracket { at: *span });
                 }
