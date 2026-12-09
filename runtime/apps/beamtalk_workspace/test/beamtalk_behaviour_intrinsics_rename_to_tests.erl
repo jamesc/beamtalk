@@ -1162,20 +1162,25 @@ run_in_holder(Holder, Fun) ->
     end.
 
 %% Block until `Pid` is waiting to take a class lock.
-await_waiting_for_lock(Pid) ->
-    beamtalk_test_wait:until(fun() ->
-        case erlang:process_info(Pid, current_stacktrace) of
-            {current_stacktrace, Stack} ->
-                lists:any(
-                    fun({M, F, _, _}) ->
-                        M =:= beamtalk_workspace_class_lock andalso F =:= acquire_all
-                    end,
-                    Stack
-                );
-            undefined ->
-                false
-        end
-    end).
+%% `Pid`'s edit waits for a class lock. Since BT-5923 the edit runs in an
+%% install job (started under the job supervisor, or unlinked without one), so
+%% the process blocked in `acquire_all` is that job, not `Pid`; the one edit
+%% each caller starts here is the only one waiting.
+await_waiting_for_lock(_Pid) ->
+    beamtalk_test_wait:until(fun() -> lists:any(fun waiting_for_lock/1, processes()) end).
+
+waiting_for_lock(Pid) ->
+    case erlang:process_info(Pid, current_stacktrace) of
+        {current_stacktrace, Stack} ->
+            lists:any(
+                fun({M, F, _, _}) ->
+                    M =:= beamtalk_workspace_class_lock andalso F =:= acquire_all
+                end,
+                Stack
+            );
+        undefined ->
+            false
+    end.
 
 receive_tagged(Tag) ->
     receive

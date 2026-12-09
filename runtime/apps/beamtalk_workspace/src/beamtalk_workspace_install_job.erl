@@ -216,12 +216,18 @@ run_in_job(Fun) ->
 
 -spec start_job(job()) -> pid().
 start_job(Job) ->
-    case whereis(beamtalk_workspace_install_job_sup) of
-        undefined ->
-            {ok, Pid} = start_link_detached(Job),
+    %% The supervisor can be down between the check and the call (its restart
+    %% gap), or refuse the child: nothing has started then, so start the job
+    %% unsupervised rather than crash the caller with a bare `badmatch`.
+    try beamtalk_workspace_install_job_sup:start_job(Job) of
+        {ok, Pid} ->
             Pid;
-        _ ->
-            {ok, Pid} = beamtalk_workspace_install_job_sup:start_job(Job),
+        _Refused ->
+            {ok, Pid} = start_link_detached(Job),
+            Pid
+    catch
+        exit:_ ->
+            {ok, Pid} = start_link_detached(Job),
             Pid
     end.
 
@@ -304,19 +310,19 @@ job_died_error({install_job_deadline, Ms}) ->
             integer_to_binary(Ms),
             <<" ms and was stopped">>
         ]),
-        <<"The class may have been loaded without its source being stored; check it before editing it again.">>
+        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
     );
 job_died_error(killed) ->
     error_with(
-        <<"The edit used more memory than an install may (install_job_max_heap_mb) and was stopped">>,
-        <<"The class may have been loaded without its source being stored; check it before editing it again.">>
+        <<"The edit was killed, most likely for using more memory than an install may (install_job_max_heap_mb)">>,
+        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
     );
 job_died_error(Reason) ->
     error_with(
         iolist_to_binary([
             <<"The edit stopped before it finished: ">>, io_lib:format("~0p", [Reason])
         ]),
-        <<"The class may have been loaded without its source being stored; check it before editing it again.">>
+        <<"If the class had already loaded, its source may not have been stored; check it before editing it again.">>
     ).
 
 -spec error_with(binary(), binary()) -> #beamtalk_error{}.

@@ -31,6 +31,8 @@ job_test_() ->
     ]}.
 
 start() ->
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
     {ok, Lock} = beamtalk_workspace_class_lock:start_link(),
     {ok, Sup} = beamtalk_workspace_install_job_sup:start_link(),
     #{lock => Lock, sup => Sup}.
