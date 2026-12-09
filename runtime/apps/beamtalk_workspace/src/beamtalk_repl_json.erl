@@ -219,8 +219,9 @@ render_term(Value) when is_map(Value) ->
     case beamtalk_runtime_api:tagged_map_class_of(Value) of
         undefined ->
             %% A plain map prints each value through its own printString, so a
-            %% looping value object inside it must not run unbounded here.
-            bounded_print_string(Value, <<"Dictionary">>);
+            %% looping value object inside it must not run unbounded here
+            %% (a map with no value object inside prints directly, as before).
+            print_composite(Value, <<"Dictionary">>);
         ClassName ->
             value_object_label_with_fallback(Value, ClassName)
     end;
@@ -469,38 +470,53 @@ value_object_label_with_fallback(Value, ClassName) ->
     end.
 
 -doc """
-A tuple element for the generic tuple label. Anything that can reach a user
-`printString` is bounded: a tagged value object takes the value-object path
-(own fallback), and a list, a plain map or a plain nested tuple prints in a
-bounded worker with a label that runs nothing. Other elements (numbers, atoms,
-strings, actors, futures, ...) print directly, as before.
+A tuple element for the generic tuple label. An element that holds a tagged
+value object, directly or nested in a list, tuple or map, can reach a user
+`printString`, so it is bounded: a tagged map takes the value-object path (own
+fallback), a list, plain map or tuple prints in a bounded worker with a label
+that runs nothing. Every other element prints directly, as before.
 """.
 -spec print_tuple_element(term()) -> binary().
 print_tuple_element(E) when is_map(E) ->
     case beamtalk_runtime_api:tagged_map_class_of(E) of
-        undefined -> bounded_print_string(E, <<"Dictionary">>);
+        undefined -> print_composite(E, <<"Dictionary">>);
         ClassName -> value_object_label_with_fallback(E, ClassName)
     end;
-print_tuple_element(E) when is_list(E), E =/= [] ->
-    bounded_print_string(E, <<"List">>);
-print_tuple_element(E) when is_tuple(E), tuple_size(E) > 0 ->
-    case is_runtime_tuple(element(1, E)) of
-        true -> beamtalk_runtime_api:print_string(E);
-        false -> bounded_print_string(E, <<"Tuple">>)
-    end;
+print_tuple_element(E) when is_list(E) ->
+    print_composite(E, <<"List">>);
+print_tuple_element(E) when is_tuple(E) ->
+    print_composite(E, <<"Tuple">>);
 print_tuple_element(E) ->
     beamtalk_runtime_api:print_string(E).
 
-%% Tuples the runtime renders itself (strings, characters, objects, futures,
-%% supervisors, ...): tagged by a `beamtalk_*` / `future_*` atom.
--spec is_runtime_tuple(term()) -> boolean().
-is_runtime_tuple(Tag) when is_atom(Tag) ->
-    case atom_to_list(Tag) of
-        "beamtalk_" ++ _ -> true;
-        "future_" ++ _ -> true;
-        _ -> false
-    end;
-is_runtime_tuple(_) ->
+-doc """
+`print_string/1` of a list, plain map or tuple. If a tagged value object is
+reachable inside it, the print runs in a bounded worker (see
+`bounded_print_string/2`); otherwise no user code can run and it prints
+directly, whatever its size, exactly as before BT-5906.
+""".
+-spec print_composite(term(), binary()) -> binary().
+print_composite(Term, Fallback) ->
+    case contains_tagged_map(Term) of
+        true -> bounded_print_string(Term, Fallback);
+        false -> beamtalk_runtime_api:print_string(Term)
+    end.
+
+%% True if a tagged map (a user value object, whose `printString` may be
+%% user code) is reachable inside `Term`. A plain walk: it runs no user code.
+-spec contains_tagged_map(term()) -> boolean().
+contains_tagged_map(Map) when is_map(Map) ->
+    beamtalk_runtime_api:tagged_map_class_of(Map) =/= undefined orelse
+        maps:fold(
+            fun(K, V, Acc) -> Acc orelse contains_tagged_map(K) orelse contains_tagged_map(V) end,
+            false,
+            Map
+        );
+contains_tagged_map([H | T]) ->
+    contains_tagged_map(H) orelse contains_tagged_map(T);
+contains_tagged_map(Tuple) when is_tuple(Tuple) ->
+    contains_tagged_map(tuple_to_list(Tuple));
+contains_tagged_map(_) ->
     false.
 
 -doc """

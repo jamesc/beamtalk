@@ -1218,7 +1218,8 @@ looping_value_object_print_string_is_bounded_test_() ->
                         <<"{Spinner(n: 7)}">>, beamtalk_repl_json:term_to_json({Spinner})
                     ),
                     ?assertEqual(
-                        <<"Dictionary">>, beamtalk_repl_json:term_to_json(#{loop => true})
+                        <<"Dictionary">>,
+                        beamtalk_repl_json:term_to_json(#{loop => true, v => Spinner})
                     ),
                     %% Every runaway worker is killed, not left spinning.
                     Workers = collect_spinner_workers([]),
@@ -1276,3 +1277,13 @@ wait_dead(Pid, N) ->
             timer:sleep(100),
             wait_dead(Pid, N - 1)
     end.
+
+%% BT-5906: a large plain Dictionary / tuple with no value object inside is
+%% not bounded or truncated: it prints in full, as before.
+large_plain_collections_print_in_full_test() ->
+    Big = maps:from_list([{I, I} || I <- lists:seq(1, 60000)]),
+    Expected = beamtalk_runtime_api:print_string(Big),
+    ?assertEqual(Expected, beamtalk_repl_json:term_to_json(Big)),
+    ?assertNotEqual(<<"Dictionary">>, beamtalk_repl_json:term_to_json(Big)),
+    Result = beamtalk_repl_json:term_to_json({Big, [Big], 3}),
+    ?assert(binary:match(Result, <<"Dictionary">>) =:= nomatch).
