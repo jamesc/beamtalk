@@ -88,6 +88,11 @@ impl CarrierRef {
     }
 }
 
+/// The message of the `Internal` error a carrier read as a value raises
+/// (`Lowered::into_value`). The fault-injection tests match on it.
+pub(in crate::core_erlang) const CARRIER_IN_VALUE_POSITION: &str =
+    "a state-threading construct answered a carrier where a value is read";
+
 /// What lowering one expression produced: a plain value, or a threading
 /// construct's carrier tuple. `generate_expression` accepts only a value;
 /// a caller that expects a carrier asks `generate_carrier_expression`.
@@ -132,7 +137,7 @@ impl Lowered {
         match self {
             Self::Value(doc) => Ok(doc),
             Self::Carrier(_) => Err(super::error::CodeGenError::Internal(format!(
-                "{what}: a state-threading construct answered a carrier where a value is read"
+                "{what}: {CARRIER_IN_VALUE_POSITION}"
             ))),
         }
     }

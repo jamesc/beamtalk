@@ -11,6 +11,7 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
+use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::expr_shape::is_character_typed_receiver;
 use crate::core_erlang::routing;
 use crate::core_erlang::sentinel_tags;
@@ -249,7 +250,7 @@ impl CoreErlangGenerator {
         receiver: &Expression,
         selector: &MessageSelector,
         arguments: &[Expression],
-    ) -> Result<Option<Document<'static>>> {
+    ) -> Result<Option<Lowered>> {
         if !is_character_typed_receiver(receiver) {
             return Ok(None);
         }
@@ -266,22 +267,26 @@ impl CoreErlangGenerator {
                 let call_doc = Document::Str(
                     "call 'beamtalk_primitive':'class_of_object_by_name'('Character')",
                 );
-                return Ok(Some(self.close_prelude(&preamble, call_doc, "CharClsRes")));
+                return Ok(Some(Lowered::Value(self.close_prelude(
+                    &preamble,
+                    call_doc,
+                    "CharClsRes",
+                ))));
             }
             Some(WellKnownSelector::RespondsTo) => {
                 let exprs: [&Expression; 2] = [receiver, &arguments[0]];
-                return Ok(Some(self.sequenced_runtime_call(
+                return Ok(Some(Lowered::Value(self.sequenced_runtime_call(
                     "bt@stdlib@character",
                     "has_method",
                     &exprs,
                     "CharResp",
                     |operands| operands.into_iter().skip(1).collect(),
-                )?));
+                )?)));
             }
             Some(WellKnownSelector::Perform | WellKnownSelector::PerformWithArgs) => {
-                return Ok(Some(self.generate_character_typed_dispatch(
-                    receiver, selector, arguments,
-                )?));
+                return Ok(Some(Lowered::Value(
+                    self.generate_character_typed_dispatch(receiver, selector, arguments)?,
+                )));
             }
             _ => {}
         }
@@ -301,16 +306,16 @@ impl CoreErlangGenerator {
         // One walk for both, so a literal-block `ifFalse:ifTrue:` the
         // conditional lowering declines reaches the later handlers and the
         // Character dispatch under the selector as written (BT-4991).
-        Ok(Some(
-            self.dispatch_send_through_handlers(
-                receiver,
-                selector,
-                arguments,
-                Some("character_typed"),
-                Self::generate_character_typed_dispatch,
-            )?
-            .into_value("typed re-dispatch")?,
-        ))
+        // The remaining handlers may answer a carrier (the `object` handler's
+        // inlined nil conditional, `$a ifNotNil: [:c | n := n + 1]`), so the
+        // walk's `Lowered` passes straight through.
+        Ok(Some(self.dispatch_send_through_handlers(
+            receiver,
+            selector,
+            arguments,
+            Some("character_typed"),
+            Self::generate_character_typed_dispatch,
+        )?))
     }
 
     /// Routes a non-binary message to the Character module's

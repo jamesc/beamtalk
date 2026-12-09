@@ -158,7 +158,7 @@ pub(in crate::core_erlang) const CONDITIONAL_LOWERING_HANDLER: &str = "boolean_p
 pub(in crate::core_erlang) const HANDLERS: &[(&str, SendHandler)] = &[
     (
         "character_typed",
-        value_handler!(CoreErlangGenerator::try_handle_character_typed_message),
+        CoreErlangGenerator::try_handle_character_typed_message,
     ),
     (
         "protoobject",

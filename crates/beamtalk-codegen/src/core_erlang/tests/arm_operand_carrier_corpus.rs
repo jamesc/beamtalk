@@ -52,7 +52,8 @@ fn clause<'a>(code: &'a str, selector: &str) -> &'a str {
 /// `ConstructCarrierInPlace` verifier finding at the sites that still accept
 /// either shape; both are the fault being caught.
 fn reported_in_place(report: &str) -> bool {
-    report.contains("ConstructCarrierInPlace") || report.contains("carrier where a value is read")
+    report.contains("ConstructCarrierInPlace")
+        || report.contains(crate::core_erlang::carrier::CARRIER_IN_VALUE_POSITION)
 }
 
 #[test]

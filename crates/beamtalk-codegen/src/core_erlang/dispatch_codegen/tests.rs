@@ -1685,3 +1685,34 @@ fn binary_send_dispatches_to_self_admits_an_own_class_reference() {
     ));
     assert!(!binary_send_dispatches_to_self(&value_instance, &own, "+"));
 }
+
+/// BT-5913 review: a Character receiver re-dispatches through the rest of
+/// `HANDLERS`, and the `object` handler's inlined nil conditional answers a
+/// carrier when its block writes an outer local in a loop body (a value-type
+/// method) or a field (an actor method). That carrier must pass through the
+/// Character re-dispatch, not become a codegen error.
+#[test]
+fn character_receiver_nil_conditional_that_writes_threads_state() {
+    for receiver in ["$a", "(Character value: 97)", "$a uppercase"] {
+        let in_loop = format!(
+            "Object subclass: CharLoopProbe
+  probe =>
+    n := 0.
+    #(1, 2) do: [:x | {receiver} ifNotNil: [:c | n := n + 1]].
+    n
+"
+        );
+        let code = crate::core_erlang::tests::codegen(&in_loop);
+        assert!(code.contains("__local__n"), "{receiver} in a loop:\n{code}");
+        let in_actor = format!(
+            "Actor subclass: CharProbe
+  state: last = 0
+  probe =>
+    {receiver} ifNotNil: [:c | self.last := c]
+    self.last
+"
+        );
+        let code = crate::core_erlang::tests::codegen(&in_actor);
+        assert!(code.contains("'last'"), "{receiver} in an actor:\n{code}");
+    }
+}

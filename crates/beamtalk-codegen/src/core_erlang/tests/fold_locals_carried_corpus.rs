@@ -154,7 +154,9 @@ fn a_split_gate_in_any_other_fold_kind_is_caught_by_the_producer_agreement_check
                         // BT-5913: a carrier read where a value is expected is a typed
                         // codegen error now, which is the split gate caught earlier.
                         Ok(Err(AgreementFailure::Codegen(e)))
-                            if e.contains("carrier where a value is read") => {}
+                            if e.contains(
+                                crate::core_erlang::carrier::CARRIER_IN_VALUE_POSITION,
+                            ) => {}
                         Ok(Err(AgreementFailure::Codegen(e))) => uncaught.push(format!(
                             "{frame} / {statement} / {construct}: codegen failed, not an \
                              agreement finding: {e}"
