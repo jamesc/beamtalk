@@ -1,9 +1,9 @@
 # ADR 0157: One Owner for Live-Image Edits and Per-Request Jobs in the Workspace
 
 ## Status
-Proposed (2026-12-09)
+Accepted (2026-12-09)
 
-This ADR is a proposal for owner review. It lays out the options, gives evidence from the code, and recommends one. It does **not** decide the two questions the issue reserves to the owner (see [Decisions reserved to the owner](#decisions-reserved-to-the-owner)). Nothing here is implemented.
+The owner decided on 2026-12-09. The decisions are in [Owner decisions](#owner-decisions-2026-12-09). The options, evidence and steelmans below are kept as the record of why. Nothing here is implemented yet; implementation is planned in Linear under the Epic cut from this ADR.
 
 ## Context
 
@@ -94,6 +94,17 @@ The worker returns a whole `#state{}` and the shell adopts it (`handle_info({eva
 
 ## Decision
 
+### Owner decisions (2026-12-09)
+
+1. **A1 is accepted and is done first.** A1 is the unkillable supervised install job, with the journal and roll-forward recovery from the point `code:load_binary` returns. It fixes BT-5923. Two conditions apply:
+   - **(a) Own memory bound.** The job runs outside the eval heap limit, so it gets its own memory bound (a `max_heap_size` on the job process, reported as a structured error), alongside the existing 30 s compile budget and the job deadline.
+   - **(b) Explicit interrupt notice.** When an interrupt arrives after the install has committed, the REPL and MCP response says so: the edit landed despite the interrupt. It is a distinct, additive field and message, not a generic `interrupted`.
+2. **Reserved decision 1: single writer (A2) instead of per-class parallel edits is accepted in principle.** Implementation stays gated on the ADR's measured critical-section p99 target and on the audit of edit entry points reachable from process-bound class selectors. It is not built until that measurement passes. If the measurement fails, G (prepare in the caller, commit under a short writer) or C (per-class writers) is chosen instead, recorded in this ADR.
+3. **Reserved decision 2: protocol-visible ordering.**
+   - **W6 is accepted:** an interrupted edit may still land, with the explicit notice in 1(b).
+   - **W9 (immediate same-socket interrupt) is opt-in only.** The default ordering stays as today. MCP gets nothing from it until its client correlates replies by request `id`. That is a follow-up.
+4. **Part B (per-request jobs) is accepted, opt-in, and sequenced after A1.**
+
 ### Recommendation
 
 **Adopt in stages, each justified by its own evidence, and gate the biggest stage on measurement.** An adversarial review of the first draft of this ADR made the case that the cheap stages deliver most of the value; the evidence supports that, so the recommendation is staged rather than all-at-once.
@@ -114,7 +125,7 @@ The recommendation is mine, with evidence below. Where the issue reserves a deci
 
 A1 has two parts that can ship separately: **A1a, an unlinked job**, and **A1b, the journal and recovery rule**. A1a alone removes the interrupt, heap-limit and `cancel-tests` kills; A1b repairs the rest.
 
-**Job boundary.** The job is the whole class-locked critical section, not only load → activate → store → ChangeLog: the lock also spans the read of the stored source and the compile (`with_module_classes_locked`, BT-5415, called from `reload_method_definition/4`, `install_class_method/9` and the other entry points). The job therefore starts at the lock and includes the compile, which carries the compiler server's 30 s call budget. Consequences the owner should know: Ctrl-C no longer stops an in-progress `Class >> sel =>` compile; the job runs outside the eval heap limit, so what bounds it is the compiler budget and a job deadline, not the eval limit; the lock holder is the job, not the caller.
+**Job boundary.** The job is the whole class-locked critical section, not only load → activate → store → ChangeLog: the lock also spans the read of the stored source and the compile (`with_module_classes_locked`, BT-5415, called from `reload_method_definition/4`, `install_class_method/9` and the other entry points). The job therefore starts at the lock and includes the compile, which carries the compiler server's 30 s call budget. Consequences the owner should know: Ctrl-C no longer stops an in-progress `Class >> sel =>` compile; the job runs outside the eval heap limit, so what bounds it is the compiler budget, a job deadline and the job's own memory bound (owner condition 1a), not the eval limit; the lock holder is the job, not the caller.
 
 **Caller context is an A1a dependency**, not a later phase. The job runs outside the caller's process, so it needs the caller-context snapshot (author, changelog-warning delivery, group leader; see "Caller context, passed explicitly") from the first step. The REPL path takes its author from the evaluating process (BT-5805, `beamtalk_repl_loader`).
 
@@ -228,7 +239,7 @@ Every request on a socket becomes a job process, supervised per connection, regi
 
 - `interrupt {target}` kills the **request job**. If that job is waiting on an edit job (A1/A2), the edit job continues and the edit lands; if it is executing its own work (a test run, `load-project` compile), the work stops.
 - The WebSocket process only decodes, routes and writes frames. It never runs an op, so it can push at any time and a cancel is never stuck behind a running op's code. This removes the slow-op-in-the-socket-process shape for every op. It does **not** by itself move the rendering of an eval result, which is the actual BT-5906 site: `beamtalk_repl_json` renders the value in the WebSocket process on `eval_done`, under `beamtalk_actor_print:with_budget` (a 250 ms budget, up to 5 s per result, #6167). Moving rendering into the job is the step #6167 deferred; this ADR leaves it as an option and does not claim it.
-- **Default ordering is today's.** `eval` and `run-entry` stay asynchronous; every other op is answered in the order it arrived, even while an eval runs (today `handle_eval_async/3` returns at once and later frames go to `default_protocol_op/3`). For a client that has not opted in, the connection's non-eval jobs run one after another, so nothing is reordered. **Whether `interrupt` and `cancel-tests` may then jump the queue on the same socket is a separate, protocol-visible ordering change for every client (W9), and it is the owner's call under reserved decision 2.** If the owner says no, they wait behind a running op exactly as today, and the second-connection interrupt stays the only way in until the client opts in under W1.
+- **Default ordering is today's.** `eval` and `run-entry` stay asynchronous; every other op is answered in the order it arrived, even while an eval runs (today `handle_eval_async/3` returns at once and later frames go to `default_protocol_op/3`). For a client that has not opted in, the connection's non-eval jobs run one after another, so nothing is reordered. **Whether `interrupt` and `cancel-tests` may then jump the queue on the same socket is a separate, protocol-visible ordering change for every client (W9), and the owner decided it is opt-in only (decision 3).** Without the opt-in they wait behind a running op exactly as today, and the second-connection interrupt stays the only way in until the client opts in under W1. MCP gets nothing from W9 until its client correlates replies by request `id` (follow-up).
 - `cancel-tests` becomes an alias that resolves its `run` id to a job. `beamtalk_repl_test_runs` already registers each run's process under its id, which is exactly a job registry for one op family; the work is generalising it, not inventing it. `beamtalk_repl_test_stops` (stop-before-start across connections, BT-5826) stays until every client that sends `cancel-tests` from outside the run's connection has moved to `interrupt`.
 - **Connection close.** Today the CLI, REPL and MCP stop a test run by ending the client call, and a run dies with its requester (`beamtalk_repl_test_runs`, surface-parity line ~348). Rule: a job for a read-only or cancellable op dies when its connection closes, as test runs do now. An edit job never does (A1/A2): closing the socket cannot split an install.
 - **MCP.** The MCP client sends one request at a time behind a socket mutex and takes the first frame with a `status` field, so cancellable jobs change nothing for it until it correlates by `id`. Mapping MCP's `notifications/cancelled` (it carries the request id) to `interrupt {target}` is the natural follow-up, and belongs to the MCP client work, not the server's.
@@ -249,7 +260,7 @@ This is the list the issue's acceptance criteria ask for. "Compat rule" is the c
 | W6 | An `interrupt` that lands while an edit is in the executor: the request answers `interrupted`, the edit **may still land**. New optional field `details.edit_in_flight: true` on that error. | VS Code, MCP (they show the error text) | Additive field. The owner must accept the semantics (reserved decision 2). |
 | W7 | A refused edit (`edit_queue_timeout`, `class_busy`) is the same structured error shape as today's `class_lock_busy` reply. Whether refusals become rarer or more frequent under A2 depends on the measurement that gates it. | all | Same `#beamtalk_error{kind = load_error}` shape. |
 | W8 | `describe` advertises the W1 opt-in. | all | Additive. |
-| W9 | **Owner's call.** `interrupt` and `cancel-tests` are handled immediately on the same socket instead of waiting behind a running op. | every client that sends them on the connection that is running an op (today none do: the CLI and MCP use a second connection, and the LiveView facade sends `cancel-tests` from a task) | Off by default: they wait as today unless the owner decides otherwise. |
+| W9 | **Opt-in only (owner, 2026-12-09).** `interrupt` and `cancel-tests` are handled immediately on the same socket instead of waiting behind a running op. | every client that sends them on the connection that is running an op (today none do: the CLI and MCP use a second connection, and the LiveView facade sends `cancel-tests` from a task) | Off by default: they wait as today; only an opted-in client gets the immediate handling. |
 | W10 | A request whose `id` equals a live job's id is refused with a `duplicate_request_id` error. | a client that reuses an id in flight | Additive refusal; no correlating client reuses an id in flight. |
 
 #### Surface-parity impact (`docs/development/surface-parity.md`)
@@ -257,7 +268,7 @@ This is the list the issue's acceptance criteria ask for. "Compat rule" is the c
 Operations not marked `surface-specific` must produce equivalent output across surfaces. When implemented:
 
 - `interrupt` row (line ~267): target now applies to any op, still out-of-band by definition.
-- `cancel-tests` row (line ~348): becomes "alias of `interrupt` for a run id"; the sentence "the WebSocket transport serves a connection's requests one at a time, so a stop on the same connection waits behind the run" is deleted for opted-in clients (and for every client if the owner accepts W9).
+- `cancel-tests` row (line ~348): becomes "alias of `interrupt` for a run id"; the sentence "the WebSocket transport serves a connection's requests one at a time, so a stop on the same connection waits behind the run" is deleted for opted-in clients (and for clients that opt in to W9).
 - `repl-join` row (line ~346): `eval_busy` wording (W5).
 - A new row for the W1 capability.
 - `docs/repl-protocol.md` (`interrupt`, `cancel-tests`, framing) and `docs/internal/repl-internals.md` (session state, evaluation flow) are updated in the same PRs as the behaviour.
@@ -462,10 +473,10 @@ Single sources of truth touched: the lock key normalisation (`beamtalk_workspace
 
 ## Decisions reserved to the owner
 
-The issue lists these under "Why needs-spec". This ADR gives a default and no more.
+Both reserved decisions are resolved; see [Owner decisions](#owner-decisions-2026-12-09).
 
-1. **Trade per-class parallel edits for a single writer (A2)?** Default recommended: decide after the two A2 gate results (measured critical-section p99; process-bound-selector audit). A1 and B do not need this decision. Alternatives: A1 alone, G (prepare in the caller, commit under a short writer) or C (per-class writers).
-2. **May protocol-visible ordering change?** Default recommended: not for existing clients (W1 is opt-in); W6 (an interrupted edit may still land) is a semantic choice the owner should accept or replace with "interrupt waits for the edit to finish".
+1. **Single writer (A2) vs per-class parallel edits:** accepted in principle, gated on the measured p99 and the process-bound-selector audit. A1 and B do not depend on it.
+2. **Protocol-visible ordering:** W6 accepted with an explicit post-commit interrupt notice; W9 is opt-in only; the default ordering is unchanged. The MCP `id`-correlation follow-up is tracked separately.
 
 ## Migration Path
 
