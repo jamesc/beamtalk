@@ -1159,51 +1159,120 @@ looping_value_object_print_string_is_bounded_test_() ->
         fun() ->
             ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
             ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
-                ('printString', [], _Self, _State, 'Spinner') ->
-                    spinner_collector ! {spinner_worker, self()},
-                    %% Never returns, like `[true] whileTrue: [nil]`.
-                    (fun Loop() -> Loop() end)();
+                ('printString', [], _Self, _State, Class) when
+                    Class =:= 'Spinner'; Class =:= 'Holder'
+                ->
+                    notify_spinner_worker(),
+                    spin();
                 (Sel, Args, Self, State, Class) ->
                     meck:passthrough([Sel, Args, Self, State, Class])
             end),
             %% The fallback must never re-dispatch a tagged value's
-            %% printString (that would re-run the override unbounded in the
-            %% caller): a tagged map reaching print_string/1 is a bug.
+            %% printString through print_string/1 (that would re-run the
+            %% override unbounded in the caller).
             ok = meck:expect(beamtalk_runtime_api, print_string, fun
-                (#{'$beamtalk_class' := _} = V) -> exit({unbounded_redispatch, V});
-                (Other) -> meck:passthrough([Other])
+                (#{'$beamtalk_class' := _} = V) ->
+                    exit({unbounded_redispatch, V});
+                (#{loop := true}) ->
+                    notify_spinner_worker(),
+                    spin();
+                (Other) ->
+                    meck:passthrough([Other])
+            end),
+            ok = meck:new(beamtalk_object_printer, [passthrough, no_link]),
+            %% A value whose structural render reaches a nested looping
+            %% override (a field holding a collection of such values) loops
+            %% in the fallback too.
+            ok = meck:expect(beamtalk_object_printer, structural_from_state, fun
+                (#{'$beamtalk_class' := 'Holder'}) ->
+                    notify_spinner_worker(),
+                    spin();
+                (State) ->
+                    meck:passthrough([State])
             end)
         end,
-        fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
+        fun(_) ->
+            meck:unload(beamtalk_object_printer),
+            meck:unload(beamtalk_runtime_api)
+        end,
+        fun(_) ->
             [
                 {timeout, 10, fun() ->
                     true = register(spinner_collector, self()),
                     Spinner = #{'$beamtalk_class' => 'Spinner', n => 7},
                     Start = erlang:monotonic_time(millisecond),
                     Result = beamtalk_repl_json:term_to_json(Spinner),
-                    Elapsed = erlang:monotonic_time(millisecond) - Start,
                     ?assertEqual(<<"Spinner(n: 7)">>, Result),
-                    ?assert(Elapsed < 1500),
+                    ?assert(erlang:monotonic_time(millisecond) - Start < 1500),
                     %% Nested in a collection takes the same bounded path.
-                    NestedStart = erlang:monotonic_time(millisecond),
-                    [NestedResult] = beamtalk_repl_json:term_to_json([Spinner]),
-                    ?assertEqual(<<"Spinner(n: 7)">>, NestedResult),
-                    ?assert(erlang:monotonic_time(millisecond) - NestedStart < 1500),
-                    %% The runaway workers are killed, not left spinning.
+                    ?assertEqual([<<"Spinner(n: 7)">>], beamtalk_repl_json:term_to_json([Spinner])),
+                    %% Both the override and its structural fallback loop:
+                    %% the answer is the bare class name, still bounded.
+                    Holder = #{'$beamtalk_class' => 'Holder', items => [Spinner]},
+                    HStart = erlang:monotonic_time(millisecond),
+                    ?assertEqual(<<"Holder">>, beamtalk_repl_json:term_to_json(Holder)),
+                    ?assert(erlang:monotonic_time(millisecond) - HStart < 1500),
+                    %% A tuple holding a looping value, and a plain map whose
+                    %% own print loops: bounded, with a label that runs nothing.
+                    ?assertEqual(
+                        <<"{Spinner(n: 7)}">>, beamtalk_repl_json:term_to_json({Spinner})
+                    ),
+                    ?assertEqual(
+                        <<"Dictionary">>, beamtalk_repl_json:term_to_json(#{loop => true})
+                    ),
+                    %% Every runaway worker is killed, not left spinning.
                     Workers = collect_spinner_workers([]),
                     true = unregister(spinner_collector),
-                    ?assertEqual(2, length(Workers)),
-                    [
-                        ?assertEqual(false, is_process_alive(W))
-                     || W <- Workers
-                    ],
+                    ?assertEqual(6, length(Workers)),
+                    [?assertEqual(false, is_process_alive(W)) || W <- Workers],
                     ?assertEqual(undefined, erlang:get('$beamtalk_actor_print_deadline'))
+                end},
+                {timeout, 10, fun() ->
+                    %% A caller that dies mid-render must not leak the worker.
+                    true = register(spinner_collector, self()),
+                    Spinner = #{'$beamtalk_class' => 'Spinner', n => 7},
+                    {Caller, MRef} = spawn_monitor(fun() ->
+                        beamtalk_repl_json:term_to_json(Spinner)
+                    end),
+                    Worker =
+                        receive
+                            {spinner_worker, W} -> W
+                        after 2000 -> error(no_worker)
+                        end,
+                    exit(Caller, kill),
+                    receive
+                        {'DOWN', MRef, process, Caller, _} -> ok
+                    end,
+                    true = unregister(spinner_collector),
+                    ?assertEqual(ok, wait_dead(Worker, 50))
                 end}
             ]
         end}.
+
+notify_spinner_worker() ->
+    case whereis(spinner_collector) of
+        undefined -> ok;
+        Collector -> Collector ! {spinner_worker, self()}
+    end.
+
+%% Never returns, like `[true] whileTrue: [nil]`.
+spin() ->
+    spin().
 
 collect_spinner_workers(Acc) ->
     receive
         {spinner_worker, W} -> collect_spinner_workers([W | Acc])
     after 0 -> Acc
+    end.
+
+wait_dead(_Pid, 0) ->
+    still_alive;
+wait_dead(Pid, N) ->
+    case is_process_alive(Pid) of
+        false ->
+            ok;
+        true ->
+            %% sleep: the watchdog kills the worker asynchronously after the caller dies
+            timer:sleep(100),
+            wait_dead(Pid, N - 1)
     end.

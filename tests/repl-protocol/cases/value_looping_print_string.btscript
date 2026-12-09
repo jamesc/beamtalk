@@ -7,6 +7,7 @@
 // ClassName(field: value) label, and the session answers the next request.
 
 // @load tests/repl-protocol/fixtures/value_looping_print_fixture.bt
+// @load tests/repl-protocol/fixtures/value_looping_print_holder_fixture.bt
 
 1 + 1
 // => 2
@@ -19,8 +20,21 @@ LoopingPrintValue new
 // => 7
 
 // Nested in a collection takes the same bounded path.
+#(LoopingPrintValue new)
+// => ["LoopingPrintValue(n: 7)"]
+
+// ... and in a tuple.
 {LoopingPrintValue new}
-// => #(LoopingPrintValue(n: 7))
+// => {LoopingPrintValue(n: 7)}
+
+3 + 4
+// => 7
+
+// A value holding a looping value in a collection field: its own printString
+// and the structural fallback both reach the looping override, so it renders
+// as the bare class name, still bounded.
+LoopingPrintHolder new
+// => LoopingPrintHolder
 
 3 + 4
 // => 7
