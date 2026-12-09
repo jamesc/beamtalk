@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// E2E tests for the interrupt / install interplay (BT-5928, ADR 0157).
+//
+// An interrupt that arrives after an install committed answers
+// "Interrupted, but the edit had already been installed and stays in place"
+// with `edit_landed: true`. That race needs a concurrent send, which the
+// sequential btscript harness cannot make, so the post-commit and pre-commit
+// replies are covered by `beamtalk_repl_loader_tests` (commit-gated `meck`)
+// and the wire shape by the op-payload fixture. What this case pins end to end:
+// an interrupt with no install in flight leaves no state behind that would
+// stop, cancel or mislabel the next edit.
+
+Value subclass: IntrEditProbe
+  v => 1
+// => "IntrEditProbe"
+
+:interrupt
+// => Interrupt sent.
+
+IntrEditProbe >> doubled => self v * 2
+// => "IntrEditProbe>>doubled"
+
+IntrEditProbe new doubled
+// => 2
+
+:interrupt
+// => Interrupt sent.
+
+IntrEditProbe >> tripled => self v * 3
+// => "IntrEditProbe>>tripled"
+
+IntrEditProbe new tripled
+// => 3
+
+IntrEditProbe new doubled
+// => 2

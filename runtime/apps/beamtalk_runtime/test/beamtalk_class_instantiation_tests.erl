@@ -1098,10 +1098,10 @@ test_declared_fields_put_reflection_invalidates() ->
     try
         ?assertEqual(#{a => 1}, check_new(Child, #{a => 1})),
         ?assertBtErrorDetails(unknown_field, _, _, #{key := c}, check_new(Child, #{c => 1})),
-        ok = beamtalk_class_metadata:put_reflection(Parent, reflection([a, c])),
+        ok = beamtalk_test_class_row:put_reflection(Parent, reflection([a, c])),
         ?assertEqual(#{c => 1}, check_new(Child, #{c => 1})),
         %% And the other direction: a removed field stops being accepted.
-        ok = beamtalk_class_metadata:put_reflection(Parent, reflection([c])),
+        ok = beamtalk_test_class_row:put_reflection(Parent, reflection([c])),
         ?assertBtErrorDetails(unknown_field, _, _, #{key := a}, check_new(Child, #{a => 1}))
     after
         delete_classes([Child, Parent])
@@ -1152,7 +1152,7 @@ test_declared_fields_ignore_stale_meta() ->
     Module = bt4281_stale_meta_mod,
     load_meta_module(Module, [x, y]),
     ok = beamtalk_class_metadata:insert(Class, Module, undefined, none, false),
-    ok = beamtalk_class_metadata:put_reflection(Class, reflection([x])),
+    ok = beamtalk_test_class_row:put_reflection(Class, reflection([x])),
     try
         ?assertEqual(#{x => 1}, check_new(Class, #{x => 1})),
         ?assertBtErrorDetails(unknown_field, _, _, #{key := y}, check_new(Class, #{y => 1}))
@@ -1171,7 +1171,7 @@ load_meta_module(Module, Fields) ->
 %% instance variables (the builder-class shape `own_declared_fields/1` reads).
 register_ivar_class(Name, Superclass, IVars) ->
     ok = beamtalk_class_metadata:insert(Name, undefined, undefined, Superclass, false),
-    ok = beamtalk_class_metadata:put_reflection(Name, reflection(IVars)).
+    ok = beamtalk_test_class_row:put_reflection(Name, reflection(IVars)).
 
 reflection(IVars) ->
     #{

@@ -267,7 +267,7 @@ recheck_users(Result, _Classes, _Snapshot) ->
 %% protocols found under the lock (`with_discovered/2`). `Fun` gets the keys held.
 -spec with_recheck_locks([map()], [atom()], fun(([binary()]) -> T)) -> T.
 with_recheck_locks(Classes, ClassAtoms, Fun) ->
-    beamtalk_workspace_class_lock:with_discovered(
+    beamtalk_workspace_install_job:with_discovered(
         fun() ->
             beamtalk_repl_loader_support:class_lock_keys(Classes) ++ used_protocols(ClassAtoms)
         end,
@@ -495,7 +495,7 @@ loaded_protocol_sources(ProtocolAtoms, Snapshot) ->
 %% replaces too. `Fun` gets the keys held.
 -spec with_protocol_and_users([binary()], [atom()], fun(([binary()]) -> T)) -> T.
 with_protocol_and_users(ProtocolKeys, ProtocolAtoms, Fun) ->
-    beamtalk_workspace_class_lock:with_discovered(
+    beamtalk_workspace_install_job:with_discovered(
         fun() ->
             {TargetAtoms, _Skipped} = discover_fanout_targets(ProtocolAtoms),
             ProtocolKeys ++

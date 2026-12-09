@@ -463,9 +463,46 @@ Phased, each phase shippable alone. `/plan-adr` cuts the issues after acceptance
 
 Single sources of truth touched: the lock key normalisation (`beamtalk_workspace_class_lock:key/1`, `normalize_class_source_key/1`) moves into the executor rather than being copied; the wire-visible fields (W1 to W8) go into the existing op-payload fixture (`beamtalk_repl_op_payload_examples`, `crates/beamtalk-repl-protocol/tests/op_payloads.rs`), which is the conformance mechanism across Erlang, Rust and TypeScript.
 
+### A2 gate results (BT-5929, 2026-12-09)
+
+Harness, method, noise and raw reports: `benchmarks/edit-critical-section/`. Production code unchanged; measured on `main` after BT-5923 (installs run in `beamtalk_workspace_install_job`).
+
+**The pass target.** The ADR had no number, so the benchmark fixed one before measuring. **The owner should confirm or change it.** T1: p99 of one edit end to end, live actors, at most 250 ms. T2: p99 of an edit with four editors sharing one writer and 200 ms think time (queue wait plus section) at most 1000 ms. Both at every world size.
+
+**Measurement** (moderate load: 140 live actors messaged continuously, about 19M messages per run, none failed; 3 VM runs x 300 edits, n=900 per cell; 4 vCPU, OTP 28, release compiler port; per-run p99 spread in the README):
+
+| Loaded classes | one edit p99 (T1 <= 250) | four editors, one writer (emulated), 200 ms think p99 (T2 <= 1000) | same, today's per-class locks p99 |
+|---|---|---|---|
+| 135 | 124 ms | 308 ms | 136 ms |
+| 535 | 145 ms | 360 ms | 178 ms |
+| 935 | 184 ms | 401 ms | 198 ms |
+
+Saturated load (about 230k messages/s, 2 runs, the third was lost) gave lower numbers and also passes (T1 p99 98 / 111 / 135 ms; T2 197 / 166 / 291 ms). I do not know why it was faster; it is not a load-sensitivity result. The whole-world index builds are 1.3 ms p99 at 935 classes. About 70% of the section is the two compile steps (the Erlang-side `compile_core_forms` alone is 56% under trace); load and hot reload with live actors are about 13 ms each.
+
+**Result: the A2 gate passes against T1 and T2.** What the pass hides: the one writer is not free. Per-class locks give 4 concurrent editors 37 / 30 / 27 edits/s at the three sizes; one writer gives 11 / 9 / 8, about a third. So the ADR's "per-class concurrency is hardly available today" (Consequences, Smalltalk developer) is **wrong as measured**: today's locks do run edits to different classes concurrently, and the compiler server and code server do not serialise them here. A2 trades that away; at four editors with think time it costs 170 to 200 ms of p99, inside the target. Limits that matter: trivial synthetic classes (a real class compiles slower; T1 headroom is 65 ms at 935 classes), the one writer is a mutex emulation not an executor, no `load-project`-sized edit was timed, and one machine. Because the compile is about 70% of the section and does not depend on the world, **G (prepare in the caller, commit under a short writer) would cut the section to about 30 ms** and is the cheaper way to keep both properties; the owner may prefer it even though A2 passes.
+
+**Audit: edit entry points reachable from a process-bound class selector** (`new`, `new:`, `startLink`, `startLink:`, `spawn`, `spawnWith:`, `supervise`, `spawnAs:`, `spawnWith:as:`; the `TestCase` `runAll`/`run:` family answers `test_spawn`, so the test body runs in a spawned process and not in the class gen_server).
+
+* The class gen_server's own code (`beamtalk_object_class`, `_read`, `_teardown`, `beamtalk_class_lifecycle`, `beamtalk_class_dispatch`) calls **no** edit entry point; grep finds no use of `beamtalk_workspace_callback`, `beamtalk_class_refactor`, `beamtalk_selector_refactor` or the loader there. So nothing in the runtime reaches an edit by itself from the class process.
+* Edit entry points that Beamtalk code can call, and so can run in a class process if a process-bound selector's body calls them: `removeFromSystem` (`beamtalk_behaviour_intrinsics:classRemoveFromSystemByName/1`, `with_class_edit_lock`), class rename (`beamtalk_class_refactor`, `with_discovered_classes_edit_lock`, two sites), selector rename (`beamtalk_selector_refactor`, one site), `ClassBuilder` registration (`beamtalk_class_builder:register_locked/4`, `with_free_class_edit_lock`; it runs in the builder actor, not the class), and `Workspace load:` / the loader entry points (shell and eval processes). Which bodies run in the class process: a user cannot override `new` as a class method on a `Value` subclass in the way I tried (the compiler refused the definition; I did not establish the rule), so I did not reach the case through user syntax. I **did** reproduce it by running the call inside the class gen_server (`sys:replace_state`, the same process context):
+
+| Called from inside class process of X | Result today (BT-5923 on main) |
+|---|---|
+| no edit (control) | returns, 2 ms |
+| `removeFromSystem` of a different class Y | returns, 27 ms (346 ms on a cold first call) |
+| `removeFromSystem` of **X itself** | **no completion in 40 s** (the harness's limit) |
+
+The self-edit case hangs today, with the job (not the caller) holding the class lock: the job calls the class process, which is blocked waiting for the job. This is the ADR's re-entrancy case 1 and it is **not caused by A2**, but **A2 does not fix it either**, and it widens: under one writer a class process that submits an edit waits for every earlier edit, and blocks all process-bound sends to its class meanwhile. The "other class" case works today and would still work under A2 when the writer is idle; it can deadlock under A2 when the job needs the submitting class process (the submitter is a superclass or subclass that the hot reload touches).
+
+**Does a single writer deadlock them?** A self-edit from a class process: yes, exactly as it hangs now. An edit of another class from a class process: no, unless the job calls back into the submitter. Neither case is reachable from the runtime's own code. The rule the ADR proposed, that a submitter that is a class process is granted the exclusion and runs `Fun` in its own process, resolves the self-edit case and must be part of the executor's first issue, with a test for it (the probe `reentrancy_probe.escript` is the starting point).
+
+**Fix for the self-edit hang (BT-5942, 2026-12-09).** The class-process submitter rule is in place today, in `beamtalk_workspace_install_job`, ahead of the executor. A caller that is a class process (`beamtalk_class_registry:class_name_for_pid(self())`) runs the locked region in its own process instead of in a job, so the job cannot call back into a process that waits for it. An edit whose locks include the caller's own class (including the classes sharing its module) is refused at once, before anything changes, with a structured `load_error` (`Class X cannot be edited from its own class process`); it would otherwise stop, reload or ask the process that is running it. Every entry point of the audit that takes a job (`removeFromSystem`, class rename, selector rename, the loader's method save and class install, protocol fan-out, reload) goes through `with_classes/2`, `with_available/2`, `with_discovered/2` or `with_discovered_payload/2`, so one rule covers them. The `ClassBuilder` registration lock (`with_free/3`) runs no job and cannot call back, so it needed no change. Tests: `beamtalk_workspace_revert_tests` (`class_process_*`, one per entry point) and `beamtalk_workspace_install_job_tests`. BT-5930's executor keeps the same rule.
+
+**Decision.** A2 passes the gate as defined. Proceed to BT-5930 with: (1) the owner confirming T1/T2 (they are mine); (2) the class-process submitter rule as an acceptance criterion; (3) the owner noting the 3x throughput cost to concurrent editors, with G as the lower-cost alternative the numbers support. No fail occurred, so no fail sign-off is requested; the choice between A2 and G is the owner's.
+
 ### Open questions for the first implementation issue
-- Which entry points are reachable from a process-bound class selector (re-entrancy case 1)? This is an A2 gate, not an implementation detail.
-- What is the critical section's p99 with live actors (A2 gate)?
+- Which entry points are reachable from a process-bound class selector (re-entrancy case 1)? Answered in "A2 gate results" (BT-5929).
+- What is the critical section's p99 with live actors (A2 gate)? Answered in "A2 gate results" (BT-5929): 124 to 184 ms.
 - Group leader and IO capture for an install job (caller-context table).
 - Does `clear_bindings` / `load_file` during an eval get overwritten when the worker returns? (Read from `handle_call(clear_bindings, …)` and `handle_info({eval_result, …})`; not reproduced. If it reproduces, it is a separate bug and A1, A2 and B do not fix `clear_bindings`.)
 - What `describe`/`auth` field carries the W1 opt-in?

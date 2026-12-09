@@ -835,6 +835,11 @@ loader_setup() ->
         undefined -> {ok, _} = beamtalk_workspace_class_lock:start_link();
         _ -> ok
     end,
+    %% BT-5923: the install jobs run under their own supervisor, as in a workspace.
+    case whereis(beamtalk_workspace_install_job_sup) of
+        undefined -> {ok, _} = beamtalk_workspace_install_job_sup:start_link();
+        _ -> ok
+    end,
     %% ADR 0105 Phase 1: a live signature-generation store lets
     %% capture_signature_generation/1 actually record into the store instead
     %% of taking only its best-effort catch path (`noproc`).
@@ -856,6 +861,7 @@ loader_teardown(Proj) ->
     beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_signature_store),
     beamtalk_test_proc:stop_registered(beamtalk_workspace_class_lock),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_install_job_sup),
     %% Stop the compiler app so later test modules in the shared EUnit node see
     %% the baseline "compiler not running" state (noproc error-path tests in
     %% beamtalk_repl_eval_tests depend on it).
@@ -2020,22 +2026,29 @@ race(GateMod, GateFun, Key, First, Second) ->
     ok = meck:new(GateMod, [passthrough, no_link]),
     try
         meck:expect(GateMod, GateFun, gate_fun(GateMod, GateFun)),
+        %% The first process to reach the gate parks there. The install runs in
+        %% a job (BT-5923), not in `First`'s process, so the gate is armed for
+        %% whoever gets there first rather than marked in `First`'s dictionary.
+        Gate = ets:new(bt5724_gate, [public]),
+        true = ets:insert(Gate, {armed, Parent}),
+        persistent_term:put(bt5724_gate, Gate),
         A = spawn(fun() ->
-            put(bt5724_gate, Parent),
             Parent ! {race_result, self(), run_caught(First)}
         end),
-        receive
-            {gated, A} -> ok;
-            %% `First` never reached the gate: report what it returned.
-            {race_result, A, Early} -> error({first_finished_ungated, Early})
-        after 30000 -> error(gate_timeout)
-        end,
+        GatedJob =
+            receive
+                {gated, Gated} -> Gated;
+                %% `First` never reached the gate: report what it returned.
+                {race_result, A, Early} -> error({first_finished_ungated, Early})
+            after 30000 -> error(gate_timeout)
+            end,
         B = spawn(fun() -> Parent ! {race_result, self(), run_caught(Second)} end),
         %% Generous: B compiles before it reaches the lock.
         wait_done_or_waiting(B, Key, 60000),
-        A ! go,
+        GatedJob ! go,
         {race_result(A), race_result(B)}
     after
+        persistent_term:erase(bt5724_gate),
         meck:unload(GateMod)
     end.
 
@@ -2056,14 +2069,15 @@ gate_fun(beamtalk_repl_loader_reload, install_reload_result) ->
     end.
 
 gate() ->
-    case erase(bt5724_gate) of
-        undefined ->
-            ok;
-        Parent ->
+    Gate = persistent_term:get(bt5724_gate, undefined),
+    case Gate =/= undefined andalso ets:take(Gate, armed) of
+        [{armed, Parent}] ->
             Parent ! {gated, self()},
             receive
                 go -> ok
-            end
+            end;
+        _ ->
+            ok
     end.
 
 %% A raise in a race arm comes back as a value, so the test reports it.
@@ -2082,7 +2096,10 @@ race_result(Pid) ->
 
 %% Poll until `Pid` has finished or is queued for class `Key`'s lock.
 wait_done_or_waiting(Pid, Key, Deadline) when Deadline > 0 ->
-    Waiting = lists:member(Pid, beamtalk_workspace_class_lock:queued(Key)),
+    %% The edit waits in its install job (BT-5923), not in `Pid`, and the only
+    %% process that can be queued for `Key` here is that job: the other edit
+    %% holds the lock.
+    Waiting = beamtalk_workspace_class_lock:queued(Key) =/= [],
     case Waiting orelse not is_process_alive(Pid) of
         true ->
             ok;
@@ -2320,8 +2337,20 @@ loader_integration_test_() ->
             {"install_method accumulation preserves sibling methods + state", fun() ->
                 t_install_method_accumulation_preserves_siblings(Proj)
             end},
-            {"a worker killed after the load (before activation, or before the source store) leaves code and source diverged (BT-5923)",
-                {timeout, 120, fun() -> t_kill_mid_install_diverges(Proj) end}},
+            {"a caller killed after the load (before activation, or before the source store) cannot split the install (BT-5923)",
+                {timeout, 120, fun() -> t_kill_mid_install_consistent(Proj) end}},
+            {"an interrupt after the install committed says the edit landed (BT-5928)",
+                {timeout, 120, fun() -> t_interrupt_after_commit_reports_landed(Proj) end}},
+            {"an interrupt before the install committed installs nothing (BT-5928)",
+                {timeout, 120, fun() -> t_interrupt_before_commit_installs_nothing(Proj) end}},
+            {"a job killed after the load, at each journal marker, is recovered (BT-5927)",
+                {timeout, 300, fun() -> t_kill_job_mid_install_recovers(Proj) end}},
+            {"a job killed during hot reload with live actors is recovered, instances intact (BT-5927)",
+                {timeout, 120, fun() -> t_kill_job_during_hot_reload(Proj) end}},
+            {"a job killed before the load is discarded without a trace (BT-5927)",
+                {timeout, 120, fun() -> t_kill_job_before_load_discards(Proj) end}},
+            {"a caller killed before the source store cannot lose it at any store site (BT-5923)",
+                {timeout, 300, fun() -> t_kill_before_store_each_site(Proj) end}},
             {"concurrent install_method writers on one class all land (BT-5415)",
                 {timeout, 120, fun() -> t_install_method_concurrent_writers(Proj) end}},
             %% BT-5724: every other install path takes the class lock too. Each
@@ -2569,27 +2598,133 @@ t_reload_method_definition_success(Proj) ->
 %% BT-5923 (found for BT-5917, ADR 0157): a REPL `Class >> sel => ...` runs in
 %% the eval worker (`beamtalk_repl_shell:spawn_eval_worker/1`), and `interrupt`
 %% and the heap limit stop that worker with `exit(Pid, kill)`, which cannot be
-%% trapped. The install is load -> activate -> store source -> ChangeLog, with
-%% no transaction. Each case below parks the worker at one point of that
-%% sequence, kills it as an interrupt would, and reads back what is left.
-%%
-%% THIS TEST PINS THE BUG. It asserts the divergence BT-5923 describes; when
-%% BT-5923 is fixed, flip the assertions to consistency (and keep the cases).
+%% trapped. The install is load -> activate -> store source -> ChangeLog.
+%% Each case below parks the install at one point of that sequence, kills the
+%% caller as an interrupt would, lets the install go on, and reads back what is
+%% left: the install runs in a job the kill does not reach
+%% (`beamtalk_workspace_install_job`), so loaded code, stored source and the
+%% ChangeLog agree.
 %%
 %% The class is live as soon as `code:load_binary/3` returns: every generated
 %% class module runs `register_class/0` as its `on_load`, so a kill any time
-%% after that, including before `activate_module/2` is entered, leaves the
+%% after that, including before `activate_module/2` is entered, would leave the
 %% method live. `meck` is the fault-injection seam, as in the BT-5724 gates
 %% above: the kill is untrappable, so it lands the same wherever the process
 %% happens to be.
-t_kill_mid_install_diverges(Proj) ->
+t_kill_mid_install_consistent(Proj) ->
     %% Parked at the start of the source store (after load and activation).
     kill_mid_install(Proj, store),
     %% Parked on entry to activation (after load, before activation runs).
     kill_mid_install(Proj, activate).
 
-%% Park the install of `NameBin` at `Point`, kill it, and check what is left.
+%% BT-5927 (ADR 0157, A1b): the job itself dies (a crash, a node-level kill, a
+%% hot-reload failure), not only its caller. The class is live from the load,
+%% so recovery rolls forward: the wrapper that monitors the job finishes
+%% activation, stores the journaled source and writes the ChangeLog entry. One
+%% case per journal marker the job can leave behind:
+%%   store               `activated` (the start of the source store)
+%%   activate            `activating` (entry to activation)
+%%   after_load          `journaled`, but the module is live (md5 matches)
+%%   {before_mark, M}    the marker before `M`
+t_kill_job_mid_install_recovers(Proj) ->
+    lists:foreach(
+        fun(Point) -> kill_mid_install(Proj, Point, job) end,
+        [
+            store,
+            activate,
+            after_load,
+            {before_mark, activating},
+            {before_mark, activated},
+            {before_mark, stored},
+            {before_mark, logged}
+        ]
+    ).
+
+%% Killed inside hot reload (parked on entry to `trigger_code_change/3`, with the
+%% new code live and two actors running the class): recovery runs activation
+%% again and the actors end up running the new code with their state intact.
+t_kill_job_during_hot_reload(Proj) ->
+    Name = "KillHot" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    NameAtom = list_to_atom(Name),
+    Path = write_bt(
+        Proj,
+        Name ++ ".bt",
+        list_to_binary("Actor subclass: " ++ Name ++ "\n  state: v = 3\n\n  value => self.v\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    ClassPid0 = beamtalk_class_registry:whereis_class(NameAtom),
+    Actors = [beamtalk_class_dispatch:class_send(ClassPid0, spawn, []) || _ <- [1, 2]],
+    MethodInfo = #{
+        class_name => NameBin,
+        selector => <<"doubled">>,
+        method_source => <<"doubled => self.v * 2">>
+    },
+    try
+        kill_at(hot_reload, job, NameBin, NameAtom, fun() ->
+            beamtalk_repl_loader:reload_method_definition(
+                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            )
+        end),
+        ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+        ?assertEqual(1, length(class_changelog_entries(NameBin))),
+        lists:foreach(
+            fun(Actor) ->
+                ?assertEqual(6, beamtalk_message_dispatch:send(Actor, doubled, [])),
+                ?assertEqual(3, beamtalk_message_dispatch:send(Actor, value, []))
+            end,
+            Actors
+        )
+    after
+        %% Leave no live actors behind for the suites that list them.
+        lists:foreach(fun(#beamtalk_object{pid = Pid}) -> beamtalk_test_proc:stop(Pid) end, Actors)
+    end.
+
+%% Killed before `code:load_binary/3` returns: nothing took effect, so the
+%% journal entry is dropped and the signature generation rolled back.
+t_kill_job_before_load_discards(Proj) ->
+    Name = "KillPre" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    NameAtom = list_to_atom(Name),
+    Path = write_bt(
+        Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    SourceBefore = beamtalk_workspace_meta:get_class_source(NameBin),
+    EntriesBefore = class_changelog_entries(NameBin),
+    MethodInfo = #{
+        class_name => NameBin,
+        selector => <<"doubled">>,
+        method_source => <<"doubled => self.v * 2">>
+    },
+    kill_at(before_load, job, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader:reload_method_definition(
+            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+        )
+    end),
+    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
+    ?assertNot(beamtalk_object_class:has_method_local(ClassPid, doubled)),
+    ?assertEqual(SourceBefore, beamtalk_workspace_meta:get_class_source(NameBin)),
+    ?assertEqual(length(EntriesBefore), length(class_changelog_entries(NameBin))),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    %% The class still takes the next edit.
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+    ),
+    ?assert(
+        beamtalk_object_class:has_method_local(
+            beamtalk_class_registry:whereis_class(NameAtom), tripled
+        )
+    ).
+
+%% Park the install of `NameBin` at `Point`, kill the caller, let the install
+%% go on, and check what is left.
 kill_mid_install(Proj, Point) ->
+    kill_mid_install(Proj, Point, caller).
+
+kill_mid_install(Proj, Point, Victim) ->
     Name = "KillMid" ++ beamtalk_test_unique:id(),
     NameBin = list_to_binary(Name),
     NameAtom = list_to_atom(Name),
@@ -2600,25 +2735,122 @@ kill_mid_install(Proj, Point) ->
     {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
     SourceBefore = beamtalk_workspace_meta:get_class_source(NameBin),
     EntriesBefore = class_changelog_entries(NameBin),
+    MethodInfo = #{
+        class_name => NameBin,
+        selector => <<"doubled">>,
+        method_source => <<"doubled => self.v * 2">>
+    },
+    kill_at(Point, Victim, NameBin, NameAtom, fun() ->
+        beamtalk_repl_loader:reload_method_definition(
+            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+        )
+    end),
+    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
+    ?assertEqual([], beamtalk_workspace_install_journal:entries()),
+    %% Loaded code has the method, and the stored source and ChangeLog agree.
+    ?assert(beamtalk_object_class:has_method_local(ClassPid, doubled)),
+    SourceAfter = beamtalk_workspace_meta:get_class_source(NameBin),
+    ?assertNotEqual(SourceBefore, SourceAfter),
+    ?assertNotEqual(nomatch, string:find(SourceAfter, "doubled")),
+    ?assertEqual(1, length(class_changelog_entries(NameBin)) - length(EntriesBefore)),
+    %% The next save of another method merges into the stored source and keeps
+    %% the method the killed caller installed.
+    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
+        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+    ),
+    ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
+    ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
+    ?assert(beamtalk_object_class:has_method_local(ClassPid2, doubled)).
+
+%% Run `Install` in a spawned caller, park whoever reaches `Point` for the class
+%% `NameBin`/`NameAtom` (`store`: the start of `set_class_source/2`; `activate`:
+%% entry to `activate_module/2`), kill the caller with `exit(Pid, kill)` (what
+%% `handle_call(interrupt, ...)` does to the eval worker), then release the
+%% parked process and wait for it to finish. The parked process is the caller
+%% itself when the install runs in it (the bug), or the install job.
+kill_caller_at(Point, NameBin, NameAtom, Install) ->
+    kill_at(Point, caller, NameBin, NameAtom, Install).
+
+%% `Victim` is who gets `exit(_, kill)` at the park point: `caller` (an
+%% interrupt, BT-5923) or `job` (the install job itself, BT-5927: a job that
+%% dies anyway). With `job`, the caller's call returns or raises only after
+%% recovery has run, and that is awaited.
+kill_at(Point, Victim, NameBin, NameAtom, Install) ->
     Test = self(),
+    %% Only the first arrival parks: a path may reach the gate again after it.
+    Armed = atomics:new(1, []),
     Park = fun() ->
-        Test ! {parked, self()},
-        receive
-            never_sent -> ok
+        case atomics:compare_exchange(Armed, 1, 0, 1) of
+            ok ->
+                Test ! {parked, self()},
+                receive
+                    release -> ok
+                end;
+            _ ->
+                ok
         end
     end,
     GateModule =
         case Point of
             store -> beamtalk_workspace_meta;
-            activate -> beamtalk_repl_loader_activate
+            activate -> beamtalk_repl_loader_activate;
+            before_load -> beamtalk_repl_loader_support;
+            after_load -> beamtalk_repl_loader_support;
+            hot_reload -> beamtalk_runtime_api;
+            {before_mark, _} -> beamtalk_workspace_install_journal
         end,
     ok = meck:new(GateModule, [passthrough]),
     try
         case Point of
+            before_load ->
+                ok = meck:expect(GateModule, load_binary_scoped, fun(Mod, P, Bin, Classes) ->
+                    case
+                        lists:member(
+                            NameAtom, beamtalk_repl_loader_support:class_name_atoms(Classes)
+                        )
+                    of
+                        true -> Park();
+                        false -> ok
+                    end,
+                    meck:passthrough([Mod, P, Bin, Classes])
+                end);
+            after_load ->
+                ok = meck:expect(GateModule, load_binary_scoped, fun(Mod, P, Bin, Classes) ->
+                    Result = meck:passthrough([Mod, P, Bin, Classes]),
+                    case
+                        lists:member(
+                            NameAtom, beamtalk_repl_loader_support:class_name_atoms(Classes)
+                        )
+                    of
+                        true -> Park();
+                        false -> ok
+                    end,
+                    Result
+                end);
+            hot_reload ->
+                ok = meck:expect(GateModule, trigger_code_change, fun(Mod, Pids, Extra) ->
+                    %% Only a reload that has instances to migrate.
+                    case Pids of
+                        [] -> ok;
+                        _ -> Park()
+                    end,
+                    meck:passthrough([Mod, Pids, Extra])
+                end);
+            {before_mark, Marker} ->
+                ok = meck:expect(GateModule, mark, fun(Id, M) ->
+                    case M =:= Marker of
+                        true -> Park();
+                        false -> ok
+                    end,
+                    meck:passthrough([Id, M])
+                end);
             store ->
                 ok = meck:expect(GateModule, set_class_source, fun
-                    (Key, _Src) when Key =:= NameBin -> Park();
-                    (Key, Src) -> meck:passthrough([Key, Src])
+                    (Key, Src) when Key =:= NameBin ->
+                        Park(),
+                        meck:passthrough([Key, Src]);
+                    (Key, Src) ->
+                        meck:passthrough([Key, Src])
                 end);
             activate ->
                 ok = meck:expect(GateModule, activate_module, fun(Mod, Classes) ->
@@ -2627,52 +2859,248 @@ kill_mid_install(Proj, Point) ->
                             NameAtom, beamtalk_repl_loader_support:class_name_atoms(Classes)
                         )
                     of
-                        true -> Park();
-                        false -> meck:passthrough([Mod, Classes])
+                        true ->
+                            Park(),
+                            meck:passthrough([Mod, Classes]);
+                        false ->
+                            meck:passthrough([Mod, Classes])
                     end
                 end)
         end,
-        MethodInfo = #{
-            class_name => NameBin,
-            selector => <<"doubled">>,
-            method_source => <<"doubled => self.v * 2">>
-        },
-        {Worker, Mon} = spawn_monitor(fun() ->
-            beamtalk_repl_loader:reload_method_definition(
-                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
-            )
-        end),
+        {Worker, Mon} = spawn_monitor(fun() -> Install() end),
         Parked =
             receive
-                {parked, Worker} -> parked
+                {parked, ParkedPid} -> ParkedPid
             after 60000 -> timeout
             end,
-        ?assertEqual(parked, Parked),
-        %% What `handle_call(interrupt, ...)` does to the eval worker.
-        exit(Worker, kill),
-        receive
-            {'DOWN', Mon, process, Worker, killed} -> ok
-        after 5000 -> error(worker_not_killed)
+        ?assert(is_pid(Parked)),
+        case Victim of
+            caller ->
+                exit(Worker, kill),
+                receive
+                    {'DOWN', Mon, process, Worker, killed} -> ok
+                after 5000 -> error(worker_not_killed)
+                end;
+            job ->
+                ?assertNotEqual(Parked, Worker),
+                ?assert(is_process_alive(Parked)),
+                JobDown = erlang:monitor(process, Parked),
+                exit(Parked, kill),
+                receive
+                    {'DOWN', JobDown, process, Parked, killed} -> ok
+                after 5000 -> error(job_not_killed)
+                end,
+                receive
+                    {'DOWN', Mon, process, Worker, _} -> ok
+                after 60000 -> error(recovery_did_not_finish)
+                end
+        end,
+        case Victim =:= job orelse Parked =:= Worker of
+            %% The install ran in the killed caller: nothing is left to finish it.
+            true ->
+                ok;
+            false ->
+                ?assert(is_process_alive(Parked)),
+                JobMon = erlang:monitor(process, Parked),
+                Parked ! release,
+                receive
+                    {'DOWN', JobMon, process, Parked, _} -> ok
+                after 60000 -> error(install_job_did_not_finish)
+                end
         end
     after
         meck:unload(GateModule)
-    end,
-    ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
-    %% Loaded code has the method ...
-    ?assert(beamtalk_object_class:has_method_local(ClassPid, doubled)),
-    %% ... the stored source and the ChangeLog do not.
-    SourceAfter = beamtalk_workspace_meta:get_class_source(NameBin),
-    ?assertEqual(SourceBefore, SourceAfter),
-    ?assertEqual(nomatch, string:find(SourceAfter, "doubled")),
-    ?assertEqual(EntriesBefore, class_changelog_entries(NameBin)),
-    %% The next save of another method merges into the stale stored source and
-    %% silently drops the live `doubled`.
-    {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
-        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+    end.
+
+%% BT-5928 (ADR 0157 owner decision 1(b)): `interrupt` reaches the shell while an
+%% eval worker waits on an install job. The worker stands in as a shell eval
+%% worker; the shell answers its eval. Parked just after the commit claim
+%% (`landed`: the source store) the edit lands and the reply says so; parked just
+%% before it (`before`: the load-error scrub that precedes the claim) the job is
+%% cancelled and nothing is installed.
+t_interrupt_after_commit_reports_landed(Proj) ->
+    {Err, NameAtom} = interrupt_install(Proj, landed),
+    ?assertMatch(#beamtalk_error{kind = interrupted, details = #{edit_landed := true}}, Err),
+    {beamtalk_string, Msg} = Err#beamtalk_error.message,
+    ?assertNotEqual(nomatch, string:find(Msg, <<"already been installed">>)),
+    ?assert(
+        beamtalk_object_class:has_method_local(
+            beamtalk_class_registry:whereis_class(NameAtom), doubled
+        )
+    ).
+
+t_interrupt_before_commit_installs_nothing(Proj) ->
+    {Err, NameAtom} = interrupt_install(Proj, before),
+    ?assertMatch(
+        #beamtalk_error{kind = interrupted, message = {beamtalk_string, <<"Interrupted">>}}, Err
     ),
-    ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
-    ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
-    ?assertNot(beamtalk_object_class:has_method_local(ClassPid2, doubled)).
+    ?assertEqual(#{}, Err#beamtalk_error.details),
+    ?assertNot(
+        beamtalk_object_class:has_method_local(
+            beamtalk_class_registry:whereis_class(NameAtom), doubled
+        )
+    ).
+
+interrupt_install(Proj, Point) ->
+    Name = "IntrCommit" ++ beamtalk_test_unique:id(),
+    NameBin = list_to_binary(Name),
+    NameAtom = list_to_atom(Name),
+    Path = write_bt(
+        Proj, Name ++ ".bt", list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n")
+    ),
+    State0 = beamtalk_repl_state:new(undefined, 0),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(Path, State0),
+    MethodInfo = #{
+        class_name => NameBin,
+        selector => <<"doubled">>,
+        method_source => <<"doubled => self.v * 2">>
+    },
+    Test = self(),
+    Armed = atomics:new(1, []),
+    Park = fun() ->
+        case atomics:compare_exchange(Armed, 1, 0, 1) of
+            ok ->
+                Test ! {parked, self()},
+                receive
+                    release -> ok
+                end;
+            _ ->
+                ok
+        end
+    end,
+    {GateModule, GateFun} =
+        case Point of
+            landed -> {beamtalk_workspace_meta, set_class_source};
+            before -> {beamtalk_runtime_api, clear_pending_load_errors_by_names}
+        end,
+    ok = meck:new(GateModule, [passthrough]),
+    try
+        case Point of
+            landed ->
+                ok = meck:expect(GateModule, GateFun, fun
+                    (Key, Src) when Key =:= NameBin ->
+                        Park(),
+                        meck:passthrough([Key, Src]);
+                    (Key, Src) ->
+                        meck:passthrough([Key, Src])
+                end);
+            before ->
+                ok = meck:expect(GateModule, GateFun, fun(Names) ->
+                    case lists:member(NameAtom, Names) of
+                        true -> Park();
+                        false -> ok
+                    end,
+                    meck:passthrough([Names])
+                end)
+        end,
+        Worker = spawn(fun() ->
+            _ = beamtalk_repl_loader:reload_method_definition(
+                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            ),
+            receive
+                done -> ok
+            end
+        end),
+        Job =
+            receive
+                {parked, J} -> J
+            after 60000 -> error(install_did_not_park)
+            end,
+        ?assertNotEqual(Worker, Job),
+        {ok, Shell} = beamtalk_repl_shell:start_link(list_to_binary("intr-" ++ Name)),
+        sys:replace_state(Shell, fun({SId, St, undefined}) ->
+            {SId, St, {Worker, make_ref(), {async, Test}}}
+        end),
+        ok = beamtalk_repl_shell:interrupt(Shell),
+        Err =
+            receive
+                {eval_error, E, _, _} -> E
+            after 5000 -> error(no_interrupt_reply)
+            end,
+        JobMon = erlang:monitor(process, Job),
+        Job ! release,
+        receive
+            {'DOWN', JobMon, process, Job, _} -> ok
+        after 60000 -> error(install_job_did_not_finish)
+        end,
+        beamtalk_repl_shell:stop(Shell),
+        {Err, NameAtom}
+    after
+        meck:unload(GateModule)
+    end.
+
+%% BT-5923: the same kill, parked at the start of the source store, at every
+%% other path that stores source after a load: file load, inline load, reload,
+%% method removal, new class and rewrite. After the killed caller's install has
+%% finished, the stored source is the source that was loaded.
+t_kill_before_store_each_site(Proj) ->
+    Id = beamtalk_test_unique:id(),
+    %% file load of a new class
+    N1 = "KillSiteFile" ++ Id,
+    P1 = write_bt(Proj, N1 ++ ".bt", class_with_marker(N1, "fileMarker")),
+    kill_site(N1, "fileMarker", fun() ->
+        beamtalk_repl_loader:handle_load(P1, beamtalk_repl_state:new(undefined, 0))
+    end),
+    %% inline load of a new class
+    N2 = "KillSiteInline" ++ Id,
+    kill_site(N2, "inlineMarker", fun() ->
+        beamtalk_repl_loader:handle_load_source(
+            class_with_marker(N2, "inlineMarker"), "inline", beamtalk_repl_state:new(undefined, 0)
+        )
+    end),
+    %% stateless reload of a changed file
+    N3 = "KillSiteReload" ++ Id,
+    P3 = write_bt(Proj, N3 ++ ".bt", class_with_marker(N3, "base")),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(P3, beamtalk_repl_state:new(undefined, 0)),
+    ok = file:write_file(P3, class_with_marker(N3, "reloadMarker")),
+    kill_site(N3, "reloadMarker", fun() -> beamtalk_repl_loader_reload:reload_class_file(P3) end),
+    %% method removal
+    N4 = "KillSiteRemove" ++ Id,
+    P4 = write_bt(Proj, N4 ++ ".bt", class_with_marker(N4, "doomed")),
+    {ok, _, _} = beamtalk_repl_loader:handle_load(P4, beamtalk_repl_state:new(undefined, 0)),
+    kill_site(N4, {absent, "doomed"}, fun() ->
+        beamtalk_repl_loader_methods:remove_method(list_to_binary(N4), doomed, instance)
+    end),
+    %% new class from the REPL
+    N5 = "KillSiteNew" ++ Id,
+    P5 = filename:join(live_project_dir(), N5 ++ ".bt"),
+    kill_site(N5, "newMarker", fun() ->
+        beamtalk_repl_loader_newclass:new_class(
+            class_with_marker(N5, "newMarker"), list_to_binary(P5)
+        )
+    end),
+    %% rewrite (the install half of a rename)
+    N6 = "KillSiteRewrite" ++ Id,
+    {_, _} = load_race_class(N6),
+    Source = unicode:characters_to_binary(
+        beamtalk_workspace_meta:get_class_source(list_to_binary(N6))
+    ),
+    {Start, 1} = binary:match(Source, <<"0">>, [{scope, {byte_size(Source) - 3, 3}}]),
+    Site = #{
+        class => list_to_binary(N6),
+        source_file => undefined,
+        span => #{start => Start, 'end' => Start + 1},
+        new_text => <<"5">>
+    },
+    kill_site(N6, "\n    5\n", fun() ->
+        beamtalk_repl_loader_rewrite:rewrite_sites(undefined, [Site])
+    end).
+
+class_with_marker(Name, Marker) ->
+    list_to_binary("Object subclass: " ++ Name ++ "\n  v => 1\n  " ++ Marker ++ " => 2\n").
+
+%% Kill the caller of `Install` at the start of `Name`'s source store, finish
+%% the job, and check the stored source: it holds `Marker`, or (`{absent, M}`) no
+%% longer holds it.
+kill_site(Name, Expect, Install) ->
+    NameBin = list_to_binary(Name),
+    kill_caller_at(store, NameBin, list_to_atom(Name), Install),
+    Stored = beamtalk_workspace_meta:get_class_source(NameBin),
+    ?assertNotEqual(undefined, Stored),
+    case Expect of
+        {absent, M} -> ?assertEqual({Name, false}, {Name, string:find(Stored, M) =/= nomatch});
+        M -> ?assertEqual({Name, true}, {Name, string:find(Stored, M) =/= nomatch})
+    end.
 
 %% The ChangeLog entries recorded for one class, so the test does not clear the
 %% shared log other cases in this fixture read.

@@ -92,7 +92,10 @@ shadow_flag_test_() ->
             try
                 ?assert(direct(Tag, Name, bt3700_probe)),
                 ?assert(beamtalk_class_shadow_flags:is_direct_flag_set(Tag)),
-                ok = beamtalk_class_metadata:set_runtime_class_methods(Name, [bt3700_rt]),
+                ok = beamtalk_class_metadata:put_class_method_fun(Name, bt3700_rt, #{
+                    block => fun(_, CV) -> CV end, arity => 2
+                }),
+                ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [bt3700_rt]),
                 ?assertNot(beamtalk_class_shadow_flags:is_direct_flag_set(Tag)),
                 ?assertNot(direct(Tag, Name, bt3700_probe)),
                 ok = beamtalk_class_metadata:reset_runtime_class_methods(Name),
@@ -140,16 +143,19 @@ shadow_flag_test_() ->
             ok = beamtalk_class_metadata:insert(Name, undefined, [], 'Object', false),
             try
                 ?assert(direct(Tag, Name, foo)),
-                ok = beamtalk_class_metadata:set_runtime_class_methods(Name, [foo]),
+                ok = beamtalk_class_metadata:put_class_method_fun(Name, foo, #{
+                    block => fun(_, CV) -> CV end, arity => 2
+                }),
+                ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
                 ok = beamtalk_class_metadata:reset_runtime_class_methods(Name),
                 ?assert(direct(Tag, Name, foo)),
-                ok = beamtalk_class_metadata:set_runtime_class_methods(Name, [foo]),
+                ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
                 %% A full-row overwrite resets the gate, so it must reset the flag.
                 ok = beamtalk_class_metadata:insert(Name, undefined, [], 'Object', false),
                 ?assert(direct(Tag, Name, foo)),
-                ok = beamtalk_class_metadata:set_runtime_class_methods(Name, [foo]),
+                ok = beamtalk_test_class_row:set_runtime_class_methods(Name, [foo]),
                 ?assertNot(direct(Tag, Name, foo)),
                 ok = beamtalk_class_metadata:delete(Name),
                 ?assert(direct(Tag, Name, foo))

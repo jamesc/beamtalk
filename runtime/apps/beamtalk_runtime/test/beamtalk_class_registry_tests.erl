@@ -2676,7 +2676,7 @@ bt4808_delete_if_owner_without_row_drops_own_dependents_test() ->
 %% `call_rename_class` copies the process-bound selector list (and the rest)
 %% from the old name. A class registered under the old name between the unregister and
 %% the copy must not supply them. The interloper is created while the renaming
-%% class is parked at `sync_identity` (just after the old name is released):
+%% class is parked at `publish_class` (just after the old name is released):
 %% the facts have to come from the renaming class itself.
 bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     Old = 'BT4808RenameOld',
@@ -2686,15 +2686,15 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     ok = beamtalk_class_metadata:put_process_bound_selectors(Old, [ping]),
     Test = self(),
     ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_class_publish, sync_identity, fun(N, M, S, A, C, Mode) ->
-        case N =:= New andalso self() =:= Pid of
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
             true ->
                 Test ! {bt4808_parked, self()},
                 ?awaitMessage(bt4808_go);
             false ->
                 ok
         end,
-        meck:passthrough([N, M, S, A, C, Mode])
+        meck:passthrough([Mode, View, Meta])
     end),
     try
         Renamer = spawn_link(fun() ->

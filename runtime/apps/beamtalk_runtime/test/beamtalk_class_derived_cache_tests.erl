@@ -80,7 +80,13 @@ metadata_writes_invalidate() ->
         fun() -> beamtalk_class_metadata:merge_identity(Class, m2, [], none, false) end,
         %% ADR 0142 §2 (BT-4299): a runtime fun at an ancestor changes a
         %% descendant's resolved owner, so it must drop derived facts too.
-        fun() -> beamtalk_class_metadata:set_runtime_class_methods(Class, [foo]) end,
+        fun() ->
+            %% The gate follows the installed funs (whole-row write, BT-5941).
+            ok = beamtalk_class_metadata:put_class_method_fun(Class, foo, #{
+                block => fun(_, CV) -> CV end, arity => 2
+            }),
+            beamtalk_test_class_row:set_runtime_class_methods(Class, [foo])
+        end,
         %% BT-4299: so must a change to the process-bound list (it feeds the
         %% in-caller owner memo).
         fun() -> beamtalk_class_metadata:put_process_bound_selectors(Class, [new]) end,
