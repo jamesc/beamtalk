@@ -57,7 +57,6 @@ pub(crate) trait MethodValidator {
     }
 }
 
-/// Registry mapping message selectors to their validators.
 /// Selectors whose arguments must be integer literals. Not control constructs,
 /// so not rows of the construct table; `argument_selector_lists_match_the_stdlib_signatures`
 /// pins each to a stdlib definition taking an `Integer` parameter.
@@ -69,6 +68,7 @@ const STRING_ARG_SELECTORS: &[&str] = &["startsWith:", "endsWith:", "splitOn:"];
 /// Polymorphic selectors that take a string only on `String` receivers.
 const TYPE_AWARE_STRING_SELECTORS: &[&str] = &["includes:", "indexOf:"];
 
+/// Registry mapping message selectors to their validators.
 pub(crate) struct MethodValidatorRegistry {
     validators: HashMap<&'static str, Box<dyn MethodValidator>>,
 }
@@ -724,11 +724,6 @@ mod tests {
     use crate::semantic_analysis::test_helpers::test_span;
     use crate::source_analysis::Span;
 
-    /// BT-5912: the block parameter counts in the construct table restate what
-    /// the stdlib `.bt` signatures declare (`Block(E, Object)` is a one-parameter
-    /// block: the last type argument is the result). Every selector with a
-    /// validator must exist in the hierarchy, and every definition that takes a
-    /// `Block(...)` at the construct's block position must agree with the table.
     /// BT-5912: the integer and string argument lists restate what the stdlib
     /// signatures declare. Each listed selector must have a stdlib definition
     /// with an `Integer` (resp. `String`) parameter, and the type-aware `at:`
@@ -786,6 +781,11 @@ mod tests {
         }
     }
 
+    /// BT-5912: the block parameter counts in the construct table restate what
+    /// the stdlib `.bt` signatures declare (`Block(E, Object)` is a one-parameter
+    /// block: the last type argument is the result). Every selector with a
+    /// validator must exist in the hierarchy, and every definition that takes a
+    /// `Block(...)` at the construct's block position must agree with the table.
     #[test]
     fn block_arity_matches_the_stdlib_signature() {
         use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
