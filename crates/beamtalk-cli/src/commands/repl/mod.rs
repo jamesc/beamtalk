@@ -756,7 +756,7 @@ fn display_eval_response(response: &ReplResponse, raw_mfa: bool) {
     }
     if response.is_error() {
         if let Some(msg) = response.error_message() {
-            if is_interrupt_notice(&response) {
+            if is_interrupt_notice(response) {
                 // Clean interrupt message, including the BT-5928 notice that
                 // an install had already committed.
                 eprintln!("{msg}");

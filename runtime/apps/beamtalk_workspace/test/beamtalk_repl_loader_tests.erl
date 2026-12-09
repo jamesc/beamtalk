@@ -2740,7 +2740,8 @@ kill_caller_at(Point, NameBin, NameAtom, Install) ->
 t_interrupt_after_commit_reports_landed(Proj) ->
     {Err, NameAtom} = interrupt_install(Proj, landed),
     ?assertMatch(#beamtalk_error{kind = interrupted, details = #{edit_landed := true}}, Err),
-    ?assertNotEqual(nomatch, string:find(Err#beamtalk_error.message, <<"already been installed">>)),
+    {beamtalk_string, Msg} = Err#beamtalk_error.message,
+    ?assertNotEqual(nomatch, string:find(Msg, <<"already been installed">>)),
     ?assert(
         beamtalk_object_class:has_method_local(
             beamtalk_class_registry:whereis_class(NameAtom), doubled
@@ -2749,7 +2750,9 @@ t_interrupt_after_commit_reports_landed(Proj) ->
 
 t_interrupt_before_commit_installs_nothing(Proj) ->
     {Err, NameAtom} = interrupt_install(Proj, before),
-    ?assertMatch(#beamtalk_error{kind = interrupted, message = <<"Interrupted">>}, Err),
+    ?assertMatch(
+        #beamtalk_error{kind = interrupted, message = {beamtalk_string, <<"Interrupted">>}}, Err
+    ),
     ?assertEqual(#{}, Err#beamtalk_error.details),
     ?assertNot(
         beamtalk_object_class:has_method_local(

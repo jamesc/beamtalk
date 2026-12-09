@@ -743,6 +743,7 @@ mod tests {
             message: Some(String::new()),
             error: Some(String::new()),
             error_kind: Some(String::new()),
+            edit_landed: Some(true),
             frames: Some(vec![]),
             classes: Some(vec![]),
             class_list: Some(vec![]),
