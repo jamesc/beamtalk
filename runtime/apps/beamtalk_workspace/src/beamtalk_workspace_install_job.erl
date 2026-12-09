@@ -172,14 +172,8 @@ claim_commit() ->
         false ->
             ok;
         true ->
-            Self = self(),
-            Spec = [
-                {
-                    {'$1', '$2', pending},
-                    [{'=:=', '$2', {const, Self}}],
-                    [{{'$1', '$2', committed}}]
-                }
-            ],
+            Caller = erlang:get(?CALLER_KEY),
+            Spec = [{{Caller, '$2', pending}, [], [{{{const, Caller}, '$2', committed}}]}],
             case ets:select_replace(?COMMITS, Spec) of
                 1 -> ok;
                 0 -> claimed_or_cancelled()
@@ -260,19 +254,34 @@ job_main(
         catch
             Class:Reason:Stack -> {raised, Class, Reason, Stack}
         end,
+    Warnings = take_warnings(),
+    Caller ! {Ref, Result, Warnings},
+    %% After the reply: an interrupt in between still finds the committed row.
     untrack(Caller),
-    Caller ! {Ref, Result, take_warnings()},
     ok.
 
 %%% Internal
 
+%% The caller inserts the row before the job starts, so an `interrupt` that
+%% arrives while the job is still starting already finds it and cancels it.
+-spec track_caller(pid()) -> ok.
+track_caller(Caller) ->
+    case ets:whereis(?COMMITS) of
+        undefined ->
+            ok;
+        _ ->
+            ets:insert(?COMMITS, {Caller, starting, pending}),
+            ok
+    end.
+
+%% The job fills in its own pid, for `interrupt/1`'s liveness check.
 -spec track(pid()) -> ok.
 track(Caller) ->
     case ets:whereis(?COMMITS) of
         undefined ->
             ok;
         _ ->
-            ets:insert(?COMMITS, {Caller, self(), pending}),
+            ets:update_element(?COMMITS, Caller, {2, self()}),
             ok
     end.
 
@@ -287,16 +296,15 @@ untrack(Caller) ->
             ok
     end.
 
--spec untrack_dead(pid()) -> ok.
-untrack_dead(Job) ->
+-spec untrack_caller(pid()) -> ok.
+untrack_caller(Caller) ->
     case ets:whereis(?COMMITS) of
         undefined ->
             ok;
         _ ->
-            ets:match_delete(?COMMITS, {'_', Job, '_'}),
+            ets:delete(?COMMITS, Caller),
             ok
     end.
-
 -spec inline() -> boolean().
 inline() ->
     in_job() orelse
@@ -316,7 +324,15 @@ run_in_job(Fun) ->
         max_heap_mb => env(install_job_max_heap_mb, ?DEFAULT_MAX_HEAP_MB),
         deadline => env_deadline()
     },
-    Pid = start_job(Job),
+    track_caller(self()),
+    Pid =
+        try
+            start_job(Job)
+        catch
+            StartClass:StartReason:StartStack ->
+                untrack_caller(self()),
+                erlang:raise(StartClass, StartReason, StartStack)
+        end,
     Mon = erlang:monitor(process, Pid),
     receive
         {Ref, Result, Warnings} ->
@@ -327,7 +343,7 @@ run_in_job(Fun) ->
                 {raised, Class, Reason, Stack} -> erlang:raise(Class, Reason, Stack)
             end;
         {'DOWN', Mon, process, Pid, Reason} ->
-            untrack_dead(Pid),
+            untrack_caller(self()),
             erlang:error(job_died_error(Reason))
     end.
 

@@ -30,7 +30,9 @@ job_test_() ->
         fun no_job_supervisor_still_unlinks_the_job/1,
         fun interrupt_after_the_claim_reports_committed/1,
         fun interrupt_before_the_claim_cancels_the_job/1,
-        fun interrupt_without_a_job_is_none/1
+        fun interrupt_without_a_job_is_none/1,
+        fun interrupt_while_the_job_is_starting_cancels_it/1,
+        fun the_row_outlives_the_reply_until_the_job_ends/1
     ]}.
 
 start() ->
@@ -334,4 +336,31 @@ await_done(Caller) ->
     receive
         {result, Caller, R} -> R
     after 5000 -> error(caller_did_not_finish)
+    end.
+
+%% Review of BT-5928: the caller's row exists before the job runs, so an
+%% interrupt that arrives while the job is still starting cancels it.
+interrupt_while_the_job_is_starting_cancels_it(_) ->
+    fun() ->
+        Caller = self(),
+        true = ets:insert(beamtalk_install_job_commits, {Caller, starting, pending}),
+        ?assertEqual(cancelled, beamtalk_workspace_install_job:interrupt(Caller)),
+        true = ets:delete(beamtalk_install_job_commits, Caller)
+    end.
+
+%% The job drops its row after it has sent the reply, not before: an interrupt
+%% between the two still reads `committed`.
+the_row_outlives_the_reply_until_the_job_ends(_) ->
+    fun() ->
+        {Caller, Job} = park_job(claim_first),
+        ?assertEqual(committed, beamtalk_workspace_install_job:interrupt(Caller)),
+        ?assertEqual(committed, beamtalk_workspace_install_job:interrupt(Caller)),
+        Job ! release,
+        ?assertEqual(done, await_done(Caller)),
+        JobMon = erlang:monitor(process, Job),
+        receive
+            {'DOWN', JobMon, process, Job, _} -> ok
+        after 5000 -> error(job_did_not_end)
+        end,
+        ?assertEqual(none, beamtalk_workspace_install_job:interrupt(Caller))
     end.
