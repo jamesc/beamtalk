@@ -535,6 +535,16 @@ Answered 2026-12-09 (see [Owner decisions](#owner-decisions-2026-12-09)).
 
 Not settled because stage (iii) is deferred: registrar versus per-class lock (§2), and the order of the class lock and the shadow-flag lock.
 
+## Implementation Tracking
+
+**Epic:** BT-5937 (accepted stages only)
+
+| Issue | Stage | Status |
+|---|---|---|
+| BT-5938 | Atomic whole-row class-row writes | Backlog |
+| BT-5939 | Tagged class and metaclass tuples, metaclass wire fix | Backlog |
+| BT-5940 | Remove the per-class process (deferred, parked) | Backlog |
+
 ## References
 - Related issues: BT-5916 (this ADR), BT-5908 (atomic class row publish, beamtalk#6172, merged), BT-5850 (`on_load` takes no lock)
 - Related ADRs: ADR 0142 (class process owns only class state; BT-4464 amendment on resource ownership), ADR 0153 (remove class variables; §5 is the process-bound table), ADR 0135 (`supervise` starts in the caller), ADR 0084 (class-side runtime funs), ADR 0126 (distribution; §5.1/§5.5 class refs by name), ADR 0036 (metaclass tower), ADR 0031 and ADR 0070 (flat namespace and package namespaces)
