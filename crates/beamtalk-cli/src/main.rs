@@ -512,6 +512,17 @@ enum Command {
     /// workflow never hardcodes the window itself.
     #[command(hide = true)]
     OtpMatrix,
+
+    /// Start a program and return without waiting, leaving it with no live parent
+    ///
+    /// Internal: how `beamtalk repl` starts a workspace node on Windows so a
+    /// kill of the REPL's process tree does not reach it (BT-5966).
+    #[command(hide = true)]
+    SpawnOrphan {
+        /// The program and its arguments
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
+        argv: Vec<std::ffi::OsString>,
+    },
 }
 
 /// The default stack size (1 MiB on Windows) is too small for deep AST recursion
@@ -847,6 +858,7 @@ fn dispatch_command(command: Command) -> Result<()> {
             class_filter,
         } => commands::type_coverage::run(&path, detail, format, at_least, class_filter.as_deref()),
         Command::WarmOtpCache => commands::warm_otp_cache::run(),
+        Command::SpawnOrphan { argv } => commands::workspace::run_spawn_orphan(&argv),
         Command::OtpMatrix => {
             println!("{}", beamtalk_cli::otp_support::majors_as_json_array());
             Ok(())
